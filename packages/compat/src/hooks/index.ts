@@ -15,6 +15,7 @@ export {
   TIER_2_EVENTS,
   type Tier1Event,
   type Tier2Event,
+  UNSUPPORTED_EVENT_REASONS,
 } from "./events.ts";
 export {
   headerVariables,

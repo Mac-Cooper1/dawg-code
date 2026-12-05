@@ -5,16 +5,20 @@
  * another definition of the same name replaces, so the page accounts for everything it found.
  *
  * Statuses: a definition whose project file supplies power (tool grants, a looser mode, MCP
- * servers of its own) is "needs-approval" until the person approves the project's code; the
- * agent still loads, without that power (registry.ts, `agentMode`; ./mcp.ts).
+ * servers or, from round 4, hooks of its own) is "needs-approval" until the person approves the
+ * project's code; the agent still loads, without that power (registry.ts, `agentMode`; ./mcp.ts).
  */
 import path from "node:path";
 import {
   type AgentDefinition,
+  agentHookEvent,
+  agentHooksNeedConsent,
   agentServersNeedConsent,
+  hookItemName,
   inlineMcpServers,
   isProjectAgentCode,
   loadAgents,
+  runnableAgentHooks,
   toolGrants,
 } from "@dawg/compat";
 import type { SubagentDefinition } from "@dawg/protocol";
@@ -76,6 +80,13 @@ function pendingPower(def: AgentDefinition): { what: string; plural: boolean } {
       plural: servers.length > 1,
     });
   }
+  // Added (round 4): its hooks, from a project's file or Claude Code's in the home folder.
+  if (agentHooksNeedConsent(def)) {
+    parts.push({
+      text: def.hooks.length === 1 ? "its hook" : "its hooks",
+      plural: def.hooks.length > 1,
+    });
+  }
   return {
     what: parts.map((p) => p.text).join(" and "),
     plural: parts.length > 1 || parts.some((p) => p.plural),
@@ -84,7 +95,20 @@ function pendingPower(def: AgentDefinition): { what: string; plural: boolean } {
 
 /** Whether a definition holds power that waits for the person's approval. */
 function needsConsent(def: AgentDefinition): boolean {
-  return isProjectAgentCode(def) || agentServersNeedConsent(def);
+  return isProjectAgentCode(def) || agentServersNeedConsent(def) || agentHooksNeedConsent(def);
+}
+
+/** Added (round 4): an agent file's hooks as the page lists them, each as it runs in the agent. */
+function hooksOf(def: AgentDefinition): SubagentDefinition["hooks"] {
+  return def.hooks.map((hook) => {
+    const event = agentHookEvent(hook.event);
+    return {
+      event,
+      matcher: hook.matcher,
+      name: hookItemName({ ...hook, event }),
+      runs: runnableAgentHooks({ ...def, hooks: [hook] }).length > 0,
+    };
+  });
 }
 
 function fromFile(
@@ -106,7 +130,10 @@ function fromFile(
     status = "needs-approval";
     // The reader's own sentence about project code says the same at more length.
     const kept = notes.filter(
-      (note) => !note.startsWith("Project code:") && !note.startsWith("Its MCP server"),
+      (note) =>
+        !note.startsWith("Project code:") &&
+        !note.startsWith("Its MCP server") &&
+        !note.startsWith("Its hooks run only"),
     );
     const { what, plural } = pendingPower(def);
     notes.length = 0;
@@ -142,11 +169,24 @@ function fromFile(
     memory: def.memory,
     memoryDirectory,
     mcpServers: def.mcpServers.map((s) => ({ name: s.name, inline: s.inline !== null })),
-    background: def.background,
+    // Round 4: custom agents start in the background unless their file says `background: false`.
+    background: def.background !== false,
     isolation: def.isolation,
     status,
     overriddenBy,
     notes,
+    hooks: hooksOf(def),
+    consent:
+      def.status === "invalid" || !needsConsent(def)
+        ? "not-needed"
+        : approved
+          ? "approved"
+          : "needs-approval",
+    effort: def.effort,
+    omitClaudeMd: def.omitClaudeMd,
+    initialPrompt: def.initialPrompt,
+    autoCompactWindow: def.autoCompactWindow,
+    color: def.color,
   };
 }
 
@@ -193,6 +233,13 @@ export async function projectSubagents(input: ProjectSubagentsInput): Promise<Pr
         by === null
           ? []
           : [`Not used: ${shown(by, input.homeDir)} defines “${spec.name}” and takes its place.`],
+      hooks: [],
+      consent: "not-needed" as const,
+      effort: null,
+      omitClaudeMd: false,
+      initialPrompt: null,
+      autoCompactWindow: null,
+      color: null,
     };
   });
   return {

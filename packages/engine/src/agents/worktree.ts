@@ -13,10 +13,16 @@
  * When the agent ends, a worktree with no changes (nothing uncommitted, no new commits) is
  * removed with its branch, as Claude Code documents; one with changes is kept, and the parent is
  * told where.
+ *
+ * Added (Phase 4, round 4): WorktreeCreate hooks replace git when there are any (../hooks/
+ * worktree.ts). The worktree is then the path the hook returned, the agent works at its top, and
+ * it is always kept when the agent ends ("Claude Code keeps the worktree your WorktreeCreate hook
+ * made for it and doesn't run your WorktreeRemove hook").
  */
 import { execFile } from "node:child_process";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { hookWorktreePath, type WorktreeHooks } from "../hooks/worktree.ts";
 
 export interface AgentWorktree {
   /** The worktree's root (absolute). */
@@ -28,6 +34,8 @@ export interface AgentWorktree {
   top: string;
   /** The commit it started from. */
   base: string;
+  /** Added (round 4): a WorktreeCreate hook made it; `branch` and `base` may be empty. */
+  byHook?: boolean;
 }
 
 const GIT_TIMEOUT_MS = 10 * 60_000;
@@ -70,9 +78,24 @@ async function excludeWorktrees(top: string): Promise<void> {
 
 /**
  * Makes a worktree named `name` for an agent whose parent works in `cwd`. Throws an error with a
- * sentence for the model when `cwd` is not in a git repository or git refuses.
+ * sentence for the model when `cwd` is not in a git repository or git refuses. With `hooks`, the
+ * parent session's WorktreeCreate hooks make it instead when there are any.
  */
-export async function createAgentWorktree(cwd: string, name: string): Promise<AgentWorktree> {
+export async function createAgentWorktree(
+  cwd: string,
+  name: string,
+  hooks?: WorktreeHooks | null,
+): Promise<AgentWorktree> {
+  if (hooks != null) {
+    const made = await hookWorktreePath(hooks, { cwd, name, turnId: null });
+    if (made !== null) {
+      // Its branch, when the hook made a git checkout; nothing else is known about it.
+      const branch = (await git(["rev-parse", "--abbrev-ref", "HEAD"], made).catch(() => ""))
+        .trim()
+        .replace(/^HEAD$/, "");
+      return { path: made, branch, cwd: made, top: made, base: "", byHook: true };
+    }
+  }
   let top: string;
   try {
     top = (await git(["rev-parse", "--show-toplevel"], cwd)).trim();
@@ -100,6 +123,12 @@ export async function createAgentWorktree(cwd: string, name: string): Promise<Ag
 export async function finishAgentWorktree(
   worktree: AgentWorktree,
 ): Promise<{ kept: boolean; summary: string }> {
+  if (worktree.byHook === true) {
+    return {
+      kept: true,
+      summary: "what the agent left (a WorktreeCreate hook made it, so dawg leaves it in place)",
+    };
+  }
   try {
     const status = (await git(["status", "--porcelain"], worktree.path)).trim();
     const commits = (await git(["rev-list", "--count", `${worktree.base}..HEAD`], worktree.path))

@@ -81,3 +81,56 @@ jobs:
           path: apps/desktop/test-results
           retention-days: 7
           if-no-files-found: ignore
+
+  # The unsigned app for each Mac, as people will download it: packaged, checked by the
+  # packaged-app test, and kept for a week. No secrets: signing and notarization come later.
+  package:
+    name: Package (macOS ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # What the app bundles, pinned and checked against runtime.lock.json and ripgrep.lock.json.
+      - name: Fetch the pinned llama.cpp runtime and ripgrep
+        run: |
+          pnpm fetch-runtime --arch ${{ matrix.arch }}
+          pnpm fetch-ripgrep --target darwin-${{ matrix.arch }}
+      # Builds with electron-vite, writes the third-party notices (failing on a licence outside
+      # PLAN.md's list), then the .app, checked after packing, the .dmg and the .zip.
+      - name: Package, unsigned
+        run: pnpm --filter @dawg/desktop package:${{ matrix.arch }}
+      - name: Test the packaged app
+        working-directory: apps/desktop
+        env:
+          DAWG_PACKAGED_APP: ${{ github.workspace }}/apps/desktop/dist/${{ matrix.arch == 'arm64' && 'mac-arm64' || 'mac' }}/dawg-code.app
+        run: pnpm exec playwright test e2e/packaged.spec.ts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dawg-code-macos-${{ matrix.arch }}
+          path: |
+            apps/desktop/dist/*.dmg
+            apps/desktop/dist/*.zip
+          retention-days: 7
+          if-no-files-found: error
+      - name: Keep the test output of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-test-results-${{ matrix.arch }}
+          path: apps/desktop/test-results
+          retention-days: 7
+          if-no-files-found: ignore

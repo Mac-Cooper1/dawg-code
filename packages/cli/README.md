@@ -70,8 +70,9 @@ family (`qwen3.8`, `qwen3.6`, `laguna-xs-2.1`, `gpt-oss`), else the default prof
 | `--add-dir <dir...>` | More directories the agent may read and edit. Several may follow one flag. |
 | `--verbose` | Diagnostics on standard error: the endpoint chosen, one line per tool call, protocol problems. |
 | `--approve-project-code` | Approve the hooks, skills and MCP servers the project defines now, without asking (see "Project code"). |
-| `--mcp-config <file or JSON...>` | The session's own MCP servers: a file, or a JSON string, holding an `mcpServers` object as `.mcp.json` does. Repeatable (and several may follow one flag); a later one wins for a name. They come before the project's and yours and need no approval. New sessions only. |
+| `--mcp-config <file or JSON...>` | The session's own MCP servers: a file, or a JSON string, holding an `mcpServers` object as `.mcp.json` does. Repeatable (and several may follow one flag); a later one wins for a name. They come before the project's and yours and need no approval. With `--resume` or `--continue` they apply to the resumed session for this run only. |
 | `--strict-mcp-config` | Only the `--mcp-config` servers, none of the project's or yours. |
+| `--agents <JSON>` | The session's own subagents, in the documented JSON shape (`{"name": {"description": …, "prompt": …, "tools": …, "model": …}}`). A file path works only with `-p`, as in Claude Code. They win over agent files of the same name and need no approval. With `--resume` or `--continue` they apply to the resumed session for this run only. |
 | `-h`, `--help`; `-v`, `--version` | |
 
 Settings are layered as the engine's spec says (flags, then `.dawg/settings.local.json`, then

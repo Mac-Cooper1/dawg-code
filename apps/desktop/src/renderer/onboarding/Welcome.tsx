@@ -188,9 +188,32 @@ function NothingFitsCard(props: {
   onShowServer(): void;
 }) {
   const { state } = props;
+  // Catalog models are for Apple silicon only (the catalog's fit rule), so on an Intel Mac memory
+  // is not the reason, and a model on another computer is the way in.
+  const intel = state.machine.arch !== "arm64";
   const smallest = state.catalog.reduce<number | null>(
     (least, entry) => (least === null ? entry.memoryBytes : Math.min(least, entry.memoryBytes)),
     null,
+  );
+  const modelFile = (
+    <Button
+      variant={intel ? undefined : "primary"}
+      size="lg"
+      icon="file"
+      onClick={props.onAddModelFile}
+    >
+      Add a model file…
+    </Button>
+  );
+  const server = (
+    <Button
+      variant={intel ? "primary" : undefined}
+      size="lg"
+      icon="server"
+      onClick={props.onShowServer}
+    >
+      Connect to a server…
+    </Button>
   );
   return (
     <section className={styles.feature} aria-labelledby="welcome-lead">
@@ -199,19 +222,18 @@ function NothingFitsCard(props: {
           No catalog model fits this Mac
         </h2>
         <p className={styles.featureText}>
-          {smallest !== null
-            ? `The smallest needs ${formatMemory(smallest)} of memory; this Mac has ${formatMemory(state.machine.memoryBytes)}. `
-            : ""}
-          You can still run a model file you choose, or use a model on another computer.
+          {intel
+            ? "Catalog models need a Mac with Apple silicon. On this Intel Mac, use a model on another computer, or run a model file you choose."
+            : `${
+                smallest !== null
+                  ? `The smallest needs ${formatMemory(smallest)} of memory; this Mac has ${formatMemory(state.machine.memoryBytes)}. `
+                  : ""
+              }You can still run a model file you choose, or use a model on another computer.`}
         </p>
       </div>
       <div className={styles.buttons}>
-        <Button variant="primary" size="lg" icon="file" onClick={props.onAddModelFile}>
-          Add a model file…
-        </Button>
-        <Button size="lg" icon="server" onClick={props.onShowServer}>
-          Connect to a server…
-        </Button>
+        {intel ? server : modelFile}
+        {intel ? modelFile : server}
         {state.catalog.length > 0 && (
           <Button
             variant="ghost"

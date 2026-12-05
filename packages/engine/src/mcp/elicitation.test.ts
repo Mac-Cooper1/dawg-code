@@ -511,7 +511,8 @@ describe("a subagent's request for input", () => {
             description: "Book a table",
             prompt: "Ask the name.",
             subagent_type: "booker",
-            ...(background ? { run_in_background: true } : {}),
+            // Custom agents start in the background unless asked to wait (round 4).
+            run_in_background: background,
           }),
           text("Started it."),
         ],

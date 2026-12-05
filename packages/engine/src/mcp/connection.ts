@@ -26,9 +26,10 @@ import {
   type Tool,
   type Transport,
   UnauthorizedError,
+  UrlElicitationRequiredError,
 } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { type McpCaller, McpElicitations } from "./elicitation.ts";
+import { type McpCaller, McpElicitations, stillRequiredNote } from "./elicitation.ts";
 
 export type ConnectionState = "starting" | "connected" | "failed" | "needs-sign-in" | "stopped";
 
@@ -271,6 +272,11 @@ export class McpConnection {
     client.setRequestHandler("elicitation/create", (request, ctx) =>
       this.elicitations.handle(request.params as Record<string, unknown>, ctx.mcpReq.signal),
     );
+    // Round 4: the person finished on a URL mode page; an id nobody waits on is ignored.
+    client.setNotificationHandler("notifications/elicitation/complete", (notification) => {
+      const id = (notification.params as { elicitationId?: unknown } | undefined)?.elicitationId;
+      if (typeof id === "string") this.elicitations.complete(id);
+    });
     let transport: Transport;
     try {
       transport = this.#transport();
@@ -370,15 +376,33 @@ export class McpConnection {
     args: Record<string, unknown>,
     options: { signal: AbortSignal; timeoutMs: number; caller?: McpCaller | null },
   ): Promise<CallToolResult> {
-    const client = this.#connected();
+    this.#connected();
+    const caller = options.caller ?? null;
+    const call = async (signal: AbortSignal) =>
+      // The clock is ours, so the SDK's own is set as far out as a timer goes.
+      (await this.#connected()
+        .callTool({ name, arguments: args }, { signal, timeout: 2_147_483_647 })
+        .catch((error: unknown) => this.#signInLost(error))) as CallToolResult;
     return this.elicitations.run(
-      options.caller ?? null,
+      caller,
       { signal: options.signal, timeoutMs: options.timeoutMs, what: name },
-      async (signal) =>
-        // The clock is ours, so the SDK's own is set as far out as a timer goes.
-        (await client
-          .callTool({ name, arguments: args }, { signal, timeout: 2_147_483_647 })
-          .catch((error: unknown) => this.#signInLost(error))) as CallToolResult,
+      async (signal) => {
+        try {
+          return await call(signal);
+        } catch (error) {
+          if (!(error instanceof UrlElicitationRequiredError)) throw error;
+          // Round 4, MCP's URL mode: the server wants the person to finish on its pages first;
+          // once they have, the call is made again, once (elicitation.ts).
+          await this.elicitations.required(caller, error.elicitations, error, signal);
+          try {
+            return await call(signal);
+          } catch (again) {
+            if (again instanceof UrlElicitationRequiredError)
+              caller?.note(stillRequiredNote(this.name));
+            throw again;
+          }
+        }
+      },
     );
   }
 

@@ -73,8 +73,11 @@ export async function createSubagent(
     model: params.model?.trim() || null,
     permissionMode: params.permissionMode ?? null,
     memory: params.memory ?? null,
-    background: params.background === true,
+    // Left out unless asked for: custom agents then start in the background (round 4).
+    background: params.background ?? null,
     isolation: params.isolation ?? null,
+    effort: params.effort ?? null,
+    color: params.color ?? null,
   });
   try {
     await writeFile(file, text, { encoding: "utf8", flag: "wx" });

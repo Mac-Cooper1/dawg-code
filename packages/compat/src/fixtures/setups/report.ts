@@ -336,6 +336,84 @@ export const FIXTURES: Record<string, CompatFixture> = {
     },
   },
 
+  "report/subagent-fields": {
+    description:
+      "An agent file's hooks, effort, omitClaudeMd, autoCompactWindow, color and initialPrompt, valid and not; hooks in a project file and in Claude Code's home folder wait for approval, the person's own .dawg file's do not (docs: sub-agents, Supported frontmatter fields and Hooks in subagent frontmatter).",
+    files: {
+      "project/.claude/agents/reviewer.md": agent(
+        "reviewer",
+        "Reviews code",
+        [
+          "hooks:",
+          "  PreToolUse:",
+          '    - matcher: "Bash"',
+          "      hooks:",
+          "        - type: command",
+          '          command: "./scripts/validate-command.sh"',
+          "  Stop:",
+          "    - hooks:",
+          "        - type: command",
+          '          command: "./scripts/notify.sh"',
+          "effort: high",
+          "omitClaudeMd: true",
+          "autoCompactWindow: 200000",
+          "color: blue",
+          "",
+        ].join("\n"),
+      ),
+      "project/.claude/agents/odd.md": agent(
+        "odd",
+        "Odd values",
+        "effort: extreme\ncolor: magenta\nautoCompactWindow: 200k\ninitialPrompt: Start with the tests\n",
+      ),
+      "home/.claude/agents/notifier.md": agent(
+        "notifier",
+        "Notifies when done",
+        "hooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: ~/bin/notify.sh\n",
+      ),
+      "home/.dawg/agents/mine.md": agent(
+        "mine",
+        "Mine",
+        "hooks:\n  PostToolUse:\n    - matcher: Edit\n      hooks:\n        - type: command\n          command: ./lint.sh\ncolor: green\n",
+      ),
+    },
+    expected: {
+      items: [
+        {
+          kind: "agent",
+          name: "notifier",
+          scope: "user",
+          origin: "claude",
+          status: "loaded",
+          notes: ["Its Stop hooks run as SubagentStop", "Its hooks run only once you approve them"],
+        },
+        { kind: "agent", name: "mine", scope: "user", origin: "dawg", status: "loaded" },
+        {
+          kind: "agent",
+          name: "reviewer",
+          scope: "project",
+          origin: "claude",
+          status: "loaded",
+          notes: ["Its Stop hooks run as SubagentStop", "its hooks take effect only once you approve"],
+        },
+        {
+          kind: "agent",
+          name: "odd",
+          scope: "project",
+          origin: "claude",
+          status: "partly-supported",
+          notes: [
+            "effort “extreme” is not low, medium, high, xhigh or max",
+            "color “magenta” is not one of",
+            "autoCompactWindow \"200k\" is not a whole number",
+            "initialPrompt applies only when an agent runs as the main session",
+          ],
+        },
+      ],
+      approval: { items: 2 },
+    },
+  },
+
   "report/mcp-locations": {
     description:
       "MCP servers in each place they can be defined: .mcp.json, ~/.claude.json (the person's and per project), ~/.dawg/mcp.json, and a definition that is wrong (docs: mcp).",

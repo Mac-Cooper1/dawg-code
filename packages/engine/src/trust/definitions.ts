@@ -15,6 +15,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   type AgentDefinition,
+  agentHooksNeedConsent,
   agentServersNeedConsent,
   defineSkill,
   eventTier,
@@ -326,9 +327,19 @@ function agentDefinition(def: AgentDefinition): TrustDefinition | null {
   if (mode !== null) notes.push(`Runs in ${mode} mode when the session asks first.`);
   const servers = agentServers(def);
   notes.push(...servers.map(serverNote));
-  const what = { kind: "agent", file: skillLabel(def.path), grants, mode };
+  // Added (round 4): the file's hooks, which run commands while the agent works.
+  const hooks = agentHooks(def);
+  notes.push(...def.hooks.map(agentHookNote));
+  const what = {
+    kind: "agent",
+    file: skillLabel(def.path),
+    grants,
+    mode,
+    ...(servers.length === 0 ? {} : { servers }),
+    ...(hooks.length === 0 ? {} : { hooks }),
+  };
   return {
-    hash: sha256(canonicalJson(servers.length === 0 ? what : { ...what, servers })),
+    hash: sha256(canonicalJson(what)),
     scope: "project",
     item: { kind: "agent", name: def.name, source: def.source, status: "needs-approval", notes },
   };
@@ -337,6 +348,26 @@ function agentDefinition(def: AgentDefinition): TrustDefinition | null {
 /** An agent file's own MCP servers, as they are hashed: name and definition as written. */
 function agentServers(def: AgentDefinition): { name: string; config: unknown }[] {
   return inlineMcpServers(def).map((entry) => ({ name: entry.name, config: entry.inline }));
+}
+
+/**
+ * Added (round 4): an agent file's hooks as they are hashed, exactly as written (a Stop hook stays
+ * Stop, though it runs as SubagentStop). A file without hooks hashes as it did before they were
+ * read, so nobody is asked again for a file that did not change.
+ */
+function agentHooks(
+  def: AgentDefinition,
+): { event: string; matcher: string | null; handler: unknown }[] {
+  return def.hooks.map((hook) => ({
+    event: hook.event,
+    matcher: hook.matcher,
+    handler: hook.handler.raw,
+  }));
+}
+
+/** What one of an agent's hooks does, for the person deciding. */
+function agentHookNote(hook: HookDefinition): string {
+  return `Runs a hook while the agent works: ${hookItemName(hook)}.`;
 }
 
 /** What one of an agent's own servers does, for the person deciding. */
@@ -354,17 +385,20 @@ function serverNote(server: { name: string; config: unknown }): string {
 
 /**
  * Added (round 3): one of Claude Code's agent files in the person's home (`~/.claude/agents`) as
- * a definition, when it defines MCP servers of its own. Like Claude Code's user hooks they run
- * code dawg did not write, so they are approved once, for every project (scope "user"). Only the
- * servers are hashed: that file's tool grants and mode stay the person's own, and its prompt can
- * be reworded without asking again. `~/.dawg/agents` files need no approval.
+ * a definition, when it defines MCP servers of its own or (round 4) hooks. Like Claude Code's user
+ * hooks they run code dawg did not write, so they are approved once, for every project (scope
+ * "user"). Only the servers and hooks are hashed: that file's tool grants and mode stay the
+ * person's own, and its prompt can be reworded without asking again. `~/.dawg/agents` files need
+ * no approval.
  */
 function userAgentDefinition(def: AgentDefinition): TrustDefinition | null {
   if (def.status === "invalid" || def.source.scope !== "user") return null;
-  if (!agentServersNeedConsent(def)) return null;
+  if (!agentServersNeedConsent(def) && !agentHooksNeedConsent(def)) return null;
   const servers = agentServers(def);
+  const hooks = agentHooks(def);
+  const what = { kind: "agent", file: `~/${skillLabel(def.path)}`, servers };
   return {
-    hash: sha256(canonicalJson({ kind: "agent", file: `~/${skillLabel(def.path)}`, servers })),
+    hash: sha256(canonicalJson(hooks.length === 0 ? what : { ...what, hooks })),
     scope: "user",
     item: {
       kind: "agent",
@@ -373,13 +407,17 @@ function userAgentDefinition(def: AgentDefinition): TrustDefinition | null {
       status: "needs-approval",
       notes: [
         ...servers.map(serverNote),
+        ...def.hooks.map(agentHookNote),
         "From Claude Code's agent files in your home folder; approving it covers every project.",
       ],
     },
   };
 }
 
-/** The agent files that supply power: the project's, and the MCP servers of Claude Code's own. */
+/**
+ * The agent files that supply power: the project's, and the MCP servers and hooks of Claude
+ * Code's own.
+ */
 async function agentDefinitions(options: CollectOptions): Promise<TrustDefinition[]> {
   const set = await loadAgents({ homeDir: options.homeDir, cwd: options.projectDir });
   return set.all.flatMap((def) => {

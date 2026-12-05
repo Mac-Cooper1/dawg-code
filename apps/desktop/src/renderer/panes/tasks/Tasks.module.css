@@ -158,6 +158,16 @@
   font-weight: 600;
 }
 
+/* Round 4: an agent's colour (its definition's `color`), before its type. */
+.agentColor {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: 1px;
+}
+
 .mark[data-status="queued"] {
   color: var(--ink-3);
 }

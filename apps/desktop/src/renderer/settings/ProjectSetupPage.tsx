@@ -4,12 +4,23 @@
  * settings files, skills, commands, subagents, hooks, MCP servers and the rest), grouped by what
  * dawg does with it, each with its source file and notes. The consent the project's code has is
  * shown read-only; "Review…" opens the trust dialog, where it is given or taken back.
+ *
+ * Round 4: Claude Code's auto memory for the project has "Import…" while there is something to
+ * import. It shows what the import would copy first (each file with its size and what happens to
+ * it, and the lines for dawg's MEMORY.md), and copies exactly that once the person confirms.
+ * `/memory import` in a session opens the page on it.
  */
-import type { CodeApproval, CompatItem, CompatReport } from "@dawg/protocol";
+import type {
+  CodeApproval,
+  CompatItem,
+  CompatReport,
+  MemoryImportPlan,
+  MemoryImportResult,
+} from "@dawg/protocol";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { basename, shortenPath } from "../lib/format.ts";
 import { isSandboxHost } from "../lib/sandbox.ts";
-import { Button, Icon, IconButton, Tag, type TagTone } from "../ui/index.ts";
+import { Button, ConfirmDialog, Icon, IconButton, Tag, type TagTone } from "../ui/index.ts";
 import type { PermissionsProject } from "./PermissionsPage.tsx";
 import styles from "./ProjectSetupPage.module.css";
 import settingsStyles from "./Settings.module.css";
@@ -59,6 +70,29 @@ export const KIND_LABEL: Record<CompatItem["kind"], string> = {
   other: "Other",
 };
 
+/** The report's name for Claude Code's memory for the project (the engine's memory/host-handlers.ts). */
+export const CLAUDE_MEMORY_ITEM = "Claude Code's auto memory for this project";
+
+/** A size as a person reads it, as `/memory import` writes it. */
+function size(bytes: number): string {
+  if (bytes < 1024) return `${bytes} ${bytes === 1 ? "byte" : "bytes"}`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+/** What an import did, in a sentence (the engine's `memoryImportDone`). */
+export function memoryImportDone(result: MemoryImportResult): string {
+  const files = `${result.copied} ${result.copied === 1 ? "file" : "files"}`;
+  const renamed =
+    result.renamed === 0
+      ? ""
+      : ` (${result.renamed} under another name, since dawg’s memory had a different file of that name, which stays as it is)`;
+  const index =
+    result.indexLines === 0
+      ? ""
+      : ` and added ${result.indexLines} ${result.indexLines === 1 ? "line" : "lines"} to its MEMORY.md`;
+  return `Copied ${files} into dawg’s memory${renamed}${index}. Sessions see them from their next start.`;
+}
+
 const SCOPE_LABEL: Record<CompatItem["source"]["scope"], string> = {
   user: "Yours",
   project: "Project",
@@ -95,6 +129,14 @@ export interface ProjectSetupPageProps {
   inspect(projectDir: string | null): Promise<CompatReport | { error: string }>;
   /** Opens the project trust dialog. */
   onReview(projectDir: string): void;
+  /** What importing Claude Code's memory for the project would copy (`memory.importPreview`). */
+  previewMemoryImport(projectDir: string): Promise<MemoryImportPlan | { error: string }>;
+  /** Copies exactly what was shown (`memory.import`). */
+  importMemory(projectDir: string, hash: string): Promise<MemoryImportResult | { error: string }>;
+  /** A project whose memory import to show on arrival (`/memory import`), else null. */
+  memoryImport: string | null;
+  /** Called once the page has taken `memoryImport`. */
+  onMemoryImportShown(): void;
 }
 
 export function ProjectSetupPage(props: ProjectSetupPageProps) {
@@ -108,6 +150,8 @@ export function ProjectSetupPage(props: ProjectSetupPageProps) {
   const [report, setReport] = useState<CompatReport | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState<MemoryImportPlan | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const shown = useRef<string | null>(projectDir);
   shown.current = projectDir;
 
@@ -132,6 +176,41 @@ export function ProjectSetupPage(props: ProjectSetupPageProps) {
   useEffect(() => {
     void load(projectDir);
   }, [load, projectDir]);
+
+  const preview = useRef(props.previewMemoryImport);
+  preview.current = props.previewMemoryImport;
+  const openImport = useCallback(async (dir: string) => {
+    setMessage(null);
+    const plan = await preview.current(dir);
+    if ("error" in plan) {
+      setProblem(`Could not read Claude Code’s memory: ${plan.error}`);
+      return;
+    }
+    setImporting(plan);
+  }, []);
+
+  // `/memory import` opens the page on the session's project, with the import shown.
+  const { memoryImport, onMemoryImportShown } = props;
+  useEffect(() => {
+    if (memoryImport === null) return;
+    onMemoryImportShown();
+    setPicked(true);
+    setProjectDir(memoryImport);
+    void openImport(memoryImport);
+  }, [memoryImport, onMemoryImportShown, openImport]);
+
+  const confirmImport = async () => {
+    const plan = importing;
+    setImporting(null);
+    if (plan === null || plan.hash === null) return;
+    const result = await props.importMemory(plan.projectDir, plan.hash);
+    if ("error" in result) {
+      setProblem(`Nothing was imported: ${result.error}`);
+      return;
+    }
+    setMessage(memoryImportDone(result));
+    void load(shown.current);
+  };
 
   // Files edited elsewhere, and consent given in the dialog, show when the window comes back.
   useEffect(() => {
@@ -159,6 +238,13 @@ export function ProjectSetupPage(props: ProjectSetupPageProps) {
           <Icon name="alert" size={14} />
           <span className={styles.noticeText}>{problem}</span>
           <IconButton icon="close" size="sm" label="Dismiss" onClick={() => setProblem(null)} />
+        </p>
+      )}
+      {message !== null && (
+        <p className={styles.done} role="status">
+          <Icon name="check" size={14} />
+          <span className={styles.noticeText}>{message}</span>
+          <IconButton icon="close" size="sm" label="Dismiss" onClick={() => setMessage(null)} />
         </p>
       )}
 
@@ -198,13 +284,86 @@ export function ProjectSetupPage(props: ProjectSetupPageProps) {
           report={report}
           homeDir={homeDir}
           onReview={projectDir === null ? null : () => props.onReview(projectDir)}
+          onImportMemory={projectDir === null ? null : () => void openImport(projectDir)}
         />
       )}
+
+      <ConfirmDialog
+        open={importing !== null}
+        onOpenChange={(open) => {
+          if (!open) setImporting(null);
+        }}
+        title={
+          importing?.hash == null
+            ? "Nothing to import"
+            : `Import Claude Code’s memory for ${basename(importing.projectDir)}?`
+        }
+        confirmLabel={importing?.hash == null ? "Close" : "Import"}
+        onConfirm={() => void confirmImport()}
+      >
+        {importing !== null && <MemoryImportList plan={importing} homeDir={homeDir} />}
+      </ConfirmDialog>
     </div>
   );
 }
 
-function Report(props: { report: CompatReport; homeDir: string; onReview: (() => void) | null }) {
+/** What the memory import would do: the folders, each file and the lines for dawg's index. */
+function MemoryImportList(props: { plan: MemoryImportPlan; homeDir: string }) {
+  const { plan, homeDir } = props;
+  const captionId = useId();
+  if (plan.from === null) {
+    return <p>Claude Code has no memory for this project, so there is nothing to import.</p>;
+  }
+  const what = (file: MemoryImportPlan["files"][number]): string => {
+    const lines = plan.indexLines.length;
+    switch (file.action) {
+      case "copy":
+        return "Copied";
+      case "merge":
+        return lines === 0
+          ? "Nothing added to dawg’s MEMORY.md"
+          : `${lines} ${lines === 1 ? "line" : "lines"} added to dawg’s MEMORY.md`;
+      case "keep-both":
+        return `Both kept: ${file.reason ?? ""}`;
+      case "skip":
+        return `Left out: ${file.reason ?? ""}`;
+    }
+  };
+  return (
+    <>
+      <p>
+        From <code>{shortenPath(plan.from, homeDir)}</code>, which stays as it is, into{" "}
+        <code>{shortenPath(plan.to, homeDir)}</code>. No file of dawg’s is overwritten.
+      </p>
+      <ul className={styles.importList} aria-label="What the import does">
+        {plan.files.map((file) => (
+          <li key={file.name} className={styles.importItem}>
+            <span className={styles.importName}>{file.name}</span>{" "}
+            <span className={styles.muted}>{size(file.bytes)}</span>
+            <span className={styles.importWhat}>{what(file)}</span>
+          </li>
+        ))}
+      </ul>
+      {plan.indexLines.length > 0 && (
+        // Named by its caption for every screen reader, not only those that read figcaption.
+        <figure className={styles.importFigure} aria-labelledby={captionId}>
+          <figcaption id={captionId} className={styles.importLead}>
+            Lines for dawg’s MEMORY.md, under “{plan.heading.replace(/^#+\s*/, "")}”:
+          </figcaption>
+          <pre className={styles.indexLines}>{plan.indexLines.join("\n")}</pre>
+        </figure>
+      )}
+      {plan.hash === null && <p>dawg’s memory has all of it already.</p>}
+    </>
+  );
+}
+
+function Report(props: {
+  report: CompatReport;
+  homeDir: string;
+  onReview: (() => void) | null;
+  onImportMemory: (() => void) | null;
+}) {
   const { report, homeDir } = props;
   const sections = SECTIONS.map((section) => ({
     ...section,
@@ -249,6 +408,7 @@ function Report(props: { report: CompatReport; homeDir: string; onReview: (() =>
               lead={section.lead}
               items={section.items}
               homeDir={homeDir}
+              onImportMemory={props.onImportMemory}
             />
           ))
       )}
@@ -292,6 +452,7 @@ function Section(props: {
   lead: string;
   items: readonly CompatItem[];
   homeDir: string;
+  onImportMemory: (() => void) | null;
 }) {
   const headingId = useId();
   return (
@@ -306,6 +467,7 @@ function Section(props: {
             key={`${item.kind}\0${item.source.path}\0${item.name}\0${item.source.scope}`}
             item={item}
             homeDir={props.homeDir}
+            onImportMemory={props.onImportMemory}
           />
         ))}
       </ul>
@@ -313,9 +475,15 @@ function Section(props: {
   );
 }
 
-function Item(props: { item: CompatItem; homeDir: string }) {
+function Item(props: { item: CompatItem; homeDir: string; onImportMemory: (() => void) | null }) {
   const { item } = props;
   const origin = item.source.origin === "claude" ? "Claude Code" : "dawg";
+  // Claude Code's memory, while some of it is not in dawg's yet (the engine says "not-supported").
+  const importable =
+    props.onImportMemory !== null &&
+    item.kind === "other" &&
+    item.name === CLAUDE_MEMORY_ITEM &&
+    item.status === "not-supported";
   return (
     <li className={styles.item}>
       <div className={styles.itemLine}>
@@ -324,6 +492,11 @@ function Item(props: { item: CompatItem; homeDir: string }) {
         <span className={styles.where}>
           {SCOPE_LABEL[item.source.scope]} · {origin}
         </span>
+        {importable && (
+          <Button size="sm" className={styles.itemAction} onClick={() => props.onImportMemory?.()}>
+            Import…
+          </Button>
+        )}
       </div>
       <code className={styles.path}>{shortenPath(item.source.path, props.homeDir)}</code>
       {item.notes.length > 0 && (

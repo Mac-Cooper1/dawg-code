@@ -13,6 +13,7 @@ import {
   RpcError,
   type SessionSnapshot,
 } from "@dawg/protocol";
+import { AgentsFlagError, readAgentsFlag } from "./agents-flag.ts";
 import type { CliOptions } from "./args.ts";
 import { EXIT } from "./exit-codes.ts";
 import { McpConfigError, readMcpConfigs } from "./mcp-config.ts";
@@ -92,6 +93,15 @@ export async function openSession(
     if (error instanceof McpConfigError) throw new RunError(EXIT.usage, error.message);
     throw error;
   }
+  // Round 4: `--agents`, the session's own subagents, for this run (new or resumed), as
+  // `--mcp-config` gives its servers.
+  let agents: Record<string, Record<string, unknown>> | null;
+  try {
+    agents = await readAgentsFlag(options.agents, { cwd: configDir, print: options.print });
+  } catch (error) {
+    if (error instanceof AgentsFlagError) throw new RunError(EXIT.usage, error.message);
+    throw error;
+  }
   const create = () => {
     const params: MethodParams<"session.create"> = { cwd };
     if (options.permissionMode !== null) params.mode = options.permissionMode;
@@ -99,12 +109,22 @@ export async function openSession(
     // The person's own servers for this run: they need no approval (Phase 4, MCP).
     if (mcpServers !== null) params.mcpServers = mcpServers;
     if (options.strictMcpConfig) params.strictMcpConfig = true;
+    if (agents !== null) params.agents = agents;
     return client.request("session.create", params);
+  };
+  // Round 4: `--mcp-config` and `--strict-mcp-config` apply to a resumed session too, for this
+  // run only, as they do to a new one.
+  const resume = (sessionId: string) => {
+    const params: MethodParams<"session.resume"> = { sessionId };
+    if (mcpServers !== null) params.mcpServers = mcpServers;
+    if (options.strictMcpConfig) params.strictMcpConfig = true;
+    if (agents !== null) params.agents = agents;
+    return client.request("session.resume", params);
   };
   let snapshot: SessionSnapshot;
   let resumed = false;
   if (options.resume !== null) {
-    snapshot = await client.request("session.resume", { sessionId: options.resume });
+    snapshot = await resume(options.resume);
     resumed = true;
   } else if (options.continue) {
     const { sessions } = await client.request("session.list", { projectDir: cwd, limit: 1 });
@@ -113,18 +133,13 @@ export async function openSession(
       log(`No earlier session in ${cwd}; starting a new one.`);
       snapshot = await create();
     } else {
-      snapshot = await client.request("session.resume", { sessionId: latest.id });
+      snapshot = await resume(latest.id);
       resumed = true;
     }
   } else {
     snapshot = await create();
   }
   const id = snapshot.session.id;
-  if (resumed && (mcpServers !== null || options.strictMcpConfig)) {
-    log(
-      "--mcp-config and --strict-mcp-config apply to new sessions; the resumed session gets the project's and your servers.",
-    );
-  }
   if (resumed) {
     if (options.model !== null && options.model !== snapshot.session.model) {
       await client.request("session.setModel", { sessionId: id, model: options.model });

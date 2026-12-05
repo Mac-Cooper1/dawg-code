@@ -49,6 +49,17 @@ export const McpSignInInfoSchema = z.object({
   status: z.enum(["signed-out", "signing-in", "signed-in"]),
   /** Why the last sign-in did not finish, in plain words; null when it did or none was tried. */
   problem: z.string().nullable(),
+  /**
+   * Added (Phase 4, round 4): the client registered in advance that the definition names
+   * (`oauth.clientId`), or null when dawg registers itself. Such a server can take a client
+   * secret at sign-in (`mcp.signIn`'s `clientSecret`). Not a secret. Missing means null.
+   */
+  clientId: z.string().nullable().optional(),
+  /**
+   * Added (Phase 4, round 4): true when dawg keeps a client secret for it with the sign-in, in
+   * its credential store. Never the secret itself. Missing means false.
+   */
+  clientSecretSaved: z.boolean().optional(),
 });
 export type McpSignInInfo = z.infer<typeof McpSignInInfoSchema>;
 
@@ -221,11 +232,22 @@ export const McpSessionResultSchema = z.object({
  * InvalidState for a server that cannot sign in (local, waiting for approval, off, or one whose
  * definition sends its own Authorization header), and in a run with nobody to answer.
  */
-export const McpSignInParamsSchema = z.object({
+const McpServerRefSchema = z.object({
   projectDir: z.string().min(1).nullable(),
   name: z.string().min(1),
   /** A server of this open session's (its own ones included), as in `mcp.list`. */
   sessionId: SessionIdSchema.optional(),
+});
+
+export const McpSignInParamsSchema = McpServerRefSchema.extend({
+  /**
+   * Added (Phase 4, round 4): the client secret of the client registered in advance
+   * (`signIn.clientId`), as the person typed it. It replaces the one kept, and is kept with the
+   * sign-in in the credential store (the Keychain by default), never in a file of settings, a
+   * log or an event; signing out forgets it. Left out: the one kept, else `MCP_CLIENT_SECRET`.
+   * InvalidParams for a server that registers dawg itself.
+   */
+  clientSecret: z.string().min(1).max(4096).optional(),
 });
 
 export const McpSignInResultSchema = z.object({
@@ -233,15 +255,18 @@ export const McpSignInResultSchema = z.object({
   url: z.string().min(1),
 });
 
-/** Forgets the server's tokens and dawg's registration with it, and stops a sign-in on its way. */
-export const McpSignOutParamsSchema = McpSignInParamsSchema;
+/**
+ * Forgets the server's tokens, dawg's registration with it and a client secret kept with them,
+ * and stops a sign-in on its way.
+ */
+export const McpSignOutParamsSchema = McpServerRefSchema;
 
 export const McpSignOutResultSchema = z.object({
   server: McpServerInfoSchema,
 });
 
 /** Stops a sign-in on its way: the browser's return is no longer accepted. */
-export const McpCancelSignInParamsSchema = McpSignInParamsSchema;
+export const McpCancelSignInParamsSchema = McpServerRefSchema;
 
 export const McpCancelSignInResultSchema = z.object({
   server: McpServerInfoSchema,

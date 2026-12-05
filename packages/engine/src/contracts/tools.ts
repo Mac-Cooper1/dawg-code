@@ -116,6 +116,16 @@ export interface ElicitationRequest {
   requestedSchema?: unknown;
   /** Added (Phase 4, hooks): the server's `elicitationId` (URL mode), when it sent one. */
   elicitationId?: string | null;
+  /**
+   * Added (Phase 4, round 4), URL mode: the server refused a call until the person finishes on
+   * the page (-32042). Opening it does not answer; "accept" means they are done.
+   */
+  completion?: boolean;
+  /**
+   * Added (round 4): aborts when the server says the person finished on the page
+   * (`notifications/elicitation/complete`); the request is then answered "accept" for them.
+   */
+  completed?: AbortSignal;
 }
 
 /** The subset of the context available while a call is only being judged, not run. */

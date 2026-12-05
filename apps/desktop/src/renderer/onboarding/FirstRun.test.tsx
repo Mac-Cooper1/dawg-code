@@ -280,6 +280,28 @@ describe.each(THEMES)("First run (%s)", (theme) => {
     expect(await screen.findByRole("navigation", { name: "Sessions" })).toBeInTheDocument();
   });
 
+  it("on an Intel Mac, says catalog models need Apple silicon and leads with a server", async () => {
+    await setup(theme, "small", (state) => ({
+      ...state,
+      // Plenty of memory: on Intel, memory is not why nothing fits.
+      machine: { ...state.machine, chip: "Intel Core i9", arch: "x64", memoryBytes: 64 * 2 ** 30 },
+      catalog: state.catalog.map((entry) => ({
+        ...entry,
+        fitNote: "Needs a Mac with Apple silicon.",
+      })),
+    }));
+    const card = screen.getByRole("region", { name: "No catalog model fits this Mac" });
+    expect(card).toHaveTextContent(
+      "Catalog models need a Mac with Apple silicon. On this Intel Mac, use a model on another computer, or run a model file you choose.",
+    );
+    expect(card).not.toHaveTextContent(/smallest needs/);
+    expect(
+      within(card)
+        .getAllByRole("button")
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(["Connect to a server…", "Add a model file…", "Show the catalog"]);
+  });
+
   it("on a Mac nothing fits, says so and leads with a model file and a server", async () => {
     const { user } = await setup(theme, "small");
     expect(

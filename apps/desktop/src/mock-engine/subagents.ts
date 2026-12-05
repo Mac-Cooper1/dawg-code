@@ -185,6 +185,8 @@ export class MockAgents {
     if (run.info.status !== "queued" && run.info.status !== "running") return { stopped: false };
     run.player?.stop();
     run.player = null;
+    // Round 4: the person's stop is kept on the agent (and refuses a SendMessage to it later).
+    run.info = { ...run.info, stoppedByPerson: true };
     this.#end(session, run, "stopped");
     const call = run.waitingCall;
     if (call !== null) {

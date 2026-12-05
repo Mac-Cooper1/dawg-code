@@ -18,6 +18,7 @@
  * "Response schema" says for each event.
  */
 import type { HookHandler } from "@dawg/compat";
+import { stripTerminalEscapes } from "../tools/exec/terminal.ts";
 import type { CommandRun } from "./command.ts";
 
 export type HookOutcome = "success" | "blocked" | "error" | "timeout";
@@ -58,6 +59,11 @@ export interface HandlerResult {
     action: "accept" | "decline" | "cancel";
     content: Record<string, unknown> | null;
   } | null;
+  /**
+   * WorktreeCreate: the path of the worktree the hook made (a command's last line of output, an
+   * http answer's `worktreePath`), or null when it gave none.
+   */
+  worktreePath: string | null;
   /** The line the person sees in `hook.ran`. */
   message: string | null;
 }
@@ -67,7 +73,13 @@ export interface HandlerResult {
  * PreCompact the instructions for the summary ("Claude Code uses its stdout as instructions for
  * the compaction summary").
  */
-const PLAIN_OUTPUT_IS_CONTEXT = new Set(["UserPromptSubmit", "SessionStart", "PreCompact"]);
+const PLAIN_OUTPUT_IS_CONTEXT = new Set([
+  "UserPromptSubmit",
+  "SessionStart",
+  "PreCompact",
+  // "Claude Code takes your hook's plain-text stdout on exit 0 ... with the next request."
+  "PostModelSwitch",
+]);
 /** Events exit 2 (and `onFailure: "block"`) can block. */
 const CAN_BLOCK = new Set([
   "PreToolUse",
@@ -81,6 +93,9 @@ const CAN_BLOCK = new Set([
   "UserPromptExpansion",
   "Elicitation",
   "ElicitationResult",
+  "PreSkillShellCommand",
+  "ConfigChange",
+  "PreModelSwitch",
 ]);
 /** Events whose top-level `decision: "block"` counts (the reference's decision control table). */
 const TOP_LEVEL_BLOCK = new Set([
@@ -94,6 +109,9 @@ const TOP_LEVEL_BLOCK = new Set([
   "UserPromptExpansion",
   "Elicitation",
   "ElicitationResult",
+  "ConfigChange",
+  "PreSkillShellCommand",
+  "PreModelSwitch",
 ]);
 /** Elicitation events: a block declines, and the person and the server are not told why. */
 const ELICITATION_EVENTS = new Set(["Elicitation", "ElicitationResult"]);
@@ -108,7 +126,17 @@ const DISCARDS_GENERAL_FIELDS = new Set([
   "StopFailure",
   "Elicitation",
   "ElicitationResult",
+  "InstructionsLoaded",
+  "ConfigChange",
+  "WorktreeCreate",
 ]);
+/** Events that read `systemMessage` but discard `continue`: they cannot stop anything. */
+const DISCARDS_CONTINUE = new Set(["CwdChanged", "DirectoryAdded"]);
+/**
+ * Events whose `hookSpecificOutput` follows PreToolUse's: a script written for PreToolUse may
+ * leave `hookEventName` as "PreToolUse" ("To use one script on both events").
+ */
+const PRE_TOOL_USE_FORMAT = new Set(["PreSkillShellCommand"]);
 /** Events where `onFailure: "block"` has no effect, as documented. */
 const FAILURE_NEVER_BLOCKS = new Set([
   "Stop",
@@ -156,6 +184,7 @@ function blank(run: Pick<CommandRun, "exitCode" | "durationMs">): HandlerResult 
     updatedPermissions: [],
     interrupt: false,
     elicitation: null,
+    worktreePath: null,
     message: null,
   };
 }
@@ -187,6 +216,9 @@ function block(event: string, result: HandlerResult, reason: string | null): Han
     case "ElicitationResult":
       // "An exit-2 hook's hookSpecificOutput is ignored", and nobody is shown its reason.
       return { ...result, outcome: "blocked", decision: "block", elicitation: null };
+    case "ConfigChange":
+      // "A blocked change surfaces no message to you or to Claude."
+      return { ...result, outcome: "blocked", decision: "block", reason, message: null };
     case "UserPromptSubmit":
     case "Stop":
     case "SubagentStop":
@@ -195,6 +227,8 @@ function block(event: string, result: HandlerResult, reason: string | null): Han
     case "PreCompact":
     case "PostToolBatch":
     case "UserPromptExpansion":
+    case "PreSkillShellCommand":
+    case "PreModelSwitch":
       return {
         ...result,
         outcome: "blocked",
@@ -218,6 +252,10 @@ function failure(
 ): HandlerResult {
   const failed = { ...result, outcome, message: shortLine(detail) };
   const what = outcome === "timeout" ? "timed out" : "failed";
+  if (event === "PreModelSwitch" && outcome === "timeout") {
+    // "A PreModelSwitch hook that doesn't respond before its timeout blocks the switch."
+    return block(event, failed, `The hook timed out, so the model switch was blocked. ${detail}`);
+  }
   if (event === "PermissionRequest" && handler.onFailure === "block") {
     // "With "block" set, a failure does what exit code 2 does ..., except on PermissionRequest,
     // where it denies the request."
@@ -242,14 +280,19 @@ function applyJson(
 ): HandlerResult {
   const out = { ...result, context: [...result.context] };
   if (!DISCARDS_GENERAL_FIELDS.has(event)) {
-    if (json.continue === false) out.stop = { reason: str(json.stopReason) };
+    if (json.continue === false && !DISCARDS_CONTINUE.has(event)) {
+      out.stop = { reason: str(json.stopReason) };
+    }
     out.systemMessage = str(json.systemMessage);
   }
 
   const specific = isPlainObject(json.hookSpecificOutput) ? json.hookSpecificOutput : null;
   // `hookSpecificOutput` is for the event it names; one naming another event is not ours.
   const mine =
-    specific !== null && (specific.hookEventName === undefined || specific.hookEventName === event)
+    specific !== null &&
+    (specific.hookEventName === undefined ||
+      specific.hookEventName === event ||
+      (PRE_TOOL_USE_FORMAT.has(event) && specific.hookEventName === "PreToolUse"))
       ? specific
       : null;
   const context = str(mine?.additionalContext);
@@ -281,6 +324,36 @@ function applyJson(
       out.reason = str(answer.message);
       out.interrupt = answer.interrupt === true;
     }
+  } else if (event === "PreSkillShellCommand") {
+    // "You can block a command from this hook, but you can't approve or change one": deny, ask,
+    // defer and any updatedInput all block it; allow lets it run unless another hook blocks.
+    const raw = mine?.permissionDecision;
+    if (
+      json.decision === "block" ||
+      raw === "deny" ||
+      raw === "ask" ||
+      raw === "defer" ||
+      mine?.updatedInput !== undefined
+    ) {
+      out.decision = "block";
+      out.reason = str(mine?.permissionDecisionReason) ?? str(json.reason) ?? "blocked by a hook";
+    }
+  } else if (event === "PreModelSwitch") {
+    // `permissionDecision` allow, deny or ask, or a top-level block (which cancels it too).
+    const raw = mine?.permissionDecision;
+    if (json.decision === "block") {
+      out.decision = "block";
+      out.reason = str(json.reason) ?? str(mine?.permissionDecisionReason);
+    } else if (raw === "allow" || raw === "deny" || raw === "ask") {
+      out.decision = raw;
+      out.reason = raw === "allow" ? null : str(mine?.permissionDecisionReason);
+    }
+    // It "doesn't accept ... additionalContext".
+    out.context = [];
+  } else if (event === "WorktreeCreate") {
+    // An http hook names the path in `hookSpecificOutput.worktreePath`.
+    out.worktreePath = str(mine?.worktreePath);
+    out.context = [];
   } else if (ELICITATION_EVENTS.has(event)) {
     // `hookSpecificOutput.action` answers (or changes) the request; a top-level block declines,
     // and overrides it. Claude Code discards `reason`.
@@ -305,15 +378,62 @@ function applyJson(
     out.sessionTitle = str(mine?.sessionTitle);
   }
 
-  if (out.decision === "deny" || out.decision === "block" || out.stop !== null) {
+  if (
+    out.decision === "deny" ||
+    out.decision === "block" ||
+    out.stop !== null ||
+    (event === "PreModelSwitch" && out.decision === "ask")
+  ) {
     out.outcome = "blocked";
   }
   out.message = shortLine(out.reason ?? out.stop?.reason ?? out.systemMessage ?? null);
+  // ConfigChange: `reason` is "Accepted but never shown".
+  if (event === "ConfigChange") out.message = null;
   return out;
+}
+
+/**
+ * A WorktreeCreate command hook: "print the path as the last non-empty line of stdout", with ANSI
+ * escape codes stripped; "any non-zero exit code makes worktree creation fail, whatever your JSON
+ * says"; its stdout is never read as JSON.
+ */
+function worktreeRun(run: CommandRun): HandlerResult {
+  const result = blank(run);
+  if (run.startError !== null) {
+    return {
+      ...result,
+      outcome: "error",
+      message: shortLine(`It could not start: ${run.startError}`),
+    };
+  }
+  if (run.timedOut) {
+    const seconds = Math.round(run.durationMs / 100) / 10;
+    return { ...result, outcome: "timeout", message: `It did not finish within ${seconds} s.` };
+  }
+  if (run.aborted) return { ...result, outcome: "error", message: "Stopped with the turn." };
+  if (run.exitCode !== 0) {
+    const said = shortReason(run.stderr) ?? "";
+    return {
+      ...result,
+      outcome: "error",
+      message: shortLine(
+        `Failed with exit code ${run.exitCode ?? "(none)"}${said === "" ? "" : `: ${said}`}`,
+      ),
+    };
+  }
+  const lines = stripTerminalEscapes(run.stdout)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const path = lines.at(-1) ?? null;
+  return path === null
+    ? { ...result, outcome: "error", message: "It printed no worktree path." }
+    : { ...result, worktreePath: path, message: shortLine(path) };
 }
 
 /** What one finished run of a command `handler` on `event` means. Pure. */
 export function interpretRun(event: string, handler: HookHandler, run: CommandRun): HandlerResult {
+  if (event === "WorktreeCreate") return worktreeRun(run);
   const result = blank(run);
   if (run.startError !== null) {
     return failure(event, handler, result, "error", `It could not start: ${run.startError}`);
@@ -424,6 +544,12 @@ export function interpretHandler(
       }
       if (json === "none") {
         if (run.text.trim() === "") return result;
+        if (event === "WorktreeCreate" && run.from === "mcp_tool") {
+          // Read like a command's output: the last non-empty line is the path.
+          const lines = run.text.split(/\r?\n/).filter((line) => line.trim() !== "");
+          const path = lines.at(-1)?.trim() ?? null;
+          return { ...result, worktreePath: path, message: shortLine(path) };
+        }
         if (run.from === "http") {
           return failure(
             event,
@@ -503,6 +629,8 @@ function verdict(
     case "PostToolUseFailure":
     // PostToolBatch: "The turn ends and the reason appears as a warning line."
     case "PostToolBatch":
+    // Only reached when dawg refuses to run one there: it blocks the command.
+    case "PreSkillShellCommand":
       return blocked({ decision: "block" });
     default:
       // PermissionRequest: "`ok: false` doesn't deny the request"; the prompt is shown.

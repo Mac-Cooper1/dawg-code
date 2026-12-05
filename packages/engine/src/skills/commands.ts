@@ -54,7 +54,7 @@ export function skillCommand(skill: SkillDefinition): SlashCommand | null {
       });
       if (blocked !== null) throw new CommandError(name, blocked);
       const skills = session.skills;
-      const rendered = await skills.render(skill, ctx.args, new AbortController().signal);
+      const rendered = await skills.render(skill, ctx.args, new AbortController().signal, "user");
       if (!rendered.ok) throw new CommandError(name, rendered.message);
       // `context: fork`: the agent is asked to run it as a subagent (../agents), which gives it
       // the skill's instructions as the task.

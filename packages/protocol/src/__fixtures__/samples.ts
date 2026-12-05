@@ -244,7 +244,7 @@ export const mcpRemoteServer: McpServerInfo = {
   reason: "The server wants you to sign in first.",
   tools: [],
   prompts: 0,
-  signIn: { status: "signed-out", problem: null },
+  signIn: { status: "signed-out", problem: null, clientId: "dawg-linear", clientSecretSaved: true },
 };
 
 export const subagentInfo: SubagentInfo = {
@@ -265,6 +265,9 @@ export const subagentInfo: SubagentInfo = {
   activity: "Read src/config.ts",
   result: null,
   error: null,
+  name: "config-finder",
+  color: "cyan",
+  stoppedByPerson: false,
 };
 
 export const subagentDefinition: SubagentDefinition = {
@@ -288,6 +291,20 @@ export const subagentDefinition: SubagentDefinition = {
   status: "loaded",
   overriddenBy: null,
   notes: ["model “sonnet” is mapped to the session's model: model names are mapped, not obeyed."],
+  hooks: [
+    {
+      event: "PreToolUse",
+      matcher: "Bash",
+      name: "PreToolUse on Bash: ./scripts/validate-command.sh",
+      runs: true,
+    },
+  ],
+  consent: "not-needed",
+  effort: "high",
+  omitClaudeMd: false,
+  initialPrompt: null,
+  autoCompactWindow: null,
+  color: "blue",
 };
 
 export const methodSamples: MethodSamples = {
@@ -311,13 +328,19 @@ export const methodSamples: MethodSamples = {
       mode: "plan",
       mcpServers: { docs: { type: "http", url: "https://docs.example.com/mcp" } },
       strictMcpConfig: false,
+      agents: { reviewer: { description: "Reviews code", prompt: "You review code.", tools: ["Read"] } },
     },
     result: snapshot,
     badParams: { cwd: "" },
     badResult: { ...snapshot, pending: [{ kind: "telepathy" }] },
   },
   "session.resume": {
-    params: { sessionId: "s1" },
+    params: {
+      sessionId: "s1",
+      mcpServers: { docs: { command: "npx", args: ["docs-server"] } },
+      strictMcpConfig: true,
+      agents: { reviewer: { description: "Reviews code" } },
+    },
     result: snapshot,
     badParams: { sessionId: 7 },
     badResult: { session: summary },
@@ -552,6 +575,8 @@ export const methodSamples: MethodSamples = {
       prompt: "You review code.",
       tools: ["Read", "Grep"],
       memory: "project",
+      effort: "high",
+      color: "blue",
     },
     result: { path: "/Users/me/tally/.dawg/agents/code-reviewer.md", agent: subagentDefinition },
     badParams: { projectDir: null, scope: "team", name: "x", description: "X" },
@@ -633,7 +658,12 @@ export const methodSamples: MethodSamples = {
     badResult: { resources: [{ server: "docs" }], prompts: [] },
   },
   "mcp.signIn": {
-    params: { projectDir: "/Users/me/tally", name: "linear", sessionId: "s1" },
+    params: {
+      projectDir: "/Users/me/tally",
+      name: "linear",
+      sessionId: "s1",
+      clientSecret: "typed-by-the-person",
+    },
     result: {
       url: "https://auth.example.com/authorize?response_type=code&client_id=dawg&code_challenge=abc&code_challenge_method=S256&state=xyz",
     },
@@ -700,6 +730,41 @@ export const methodSamples: MethodSamples = {
     result: {},
     badParams: { sessionId: "s1", requestId: "e1", action: "maybe" },
     badResult: "ok",
+  },
+  "memory.importPreview": {
+    params: { projectDir: "/Users/me/tally" },
+    result: {
+      projectDir: "/Users/me/tally",
+      from: "/Users/me/.claude/projects/-Users-me-tally/memory",
+      to: "/Users/me/.dawg/projects/tally-1a2b3c/memory",
+      hash: "sha256:abc",
+      files: [
+        { name: "MEMORY.md", bytes: 120, action: "merge", target: "MEMORY.md", reason: null },
+        {
+          name: "testing.md",
+          bytes: 300,
+          action: "keep-both",
+          target: "testing.claude-code.md",
+          reason: "dawg has a different testing.md, which stays as it is.",
+        },
+      ],
+      indexLines: ["- [Testing](testing.claude-code.md): run the suite with pnpm test"],
+      heading: "## Imported from Claude Code's memory (2026-12-04)",
+      importedAt: null,
+    },
+    badParams: { projectDir: "" },
+    badResult: { projectDir: "/Users/me/tally", from: null, to: "x", hash: null, files: [{}] },
+  },
+  "memory.import": {
+    params: { projectDir: "/Users/me/tally", hash: "sha256:abc" },
+    result: {
+      copied: 1,
+      renamed: 1,
+      indexLines: 1,
+      path: "/Users/me/.dawg/projects/tally-1a2b3c/memory",
+    },
+    badParams: { projectDir: "/Users/me/tally" },
+    badResult: { copied: -1, renamed: 0, indexLines: 0, path: "x" },
   },
 };
 

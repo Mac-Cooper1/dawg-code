@@ -5,12 +5,17 @@
  * tool's description, which is part of the cached prefix.
  */
 import {
+  type AgentColor,
   type AgentDefinition,
+  type AgentEffort,
   type AgentMcpServer,
   type AgentMemoryScope,
+  agentHooksNeedConsent,
   agentServersNeedConsent,
+  type HookDefinition,
   isProjectAgentCode,
   loadAgents,
+  runnableAgentHooks,
   toolGrants,
   toolNameOf,
 } from "@dawg/compat";
@@ -61,6 +66,7 @@ export interface AgentSpec {
   readOnly: boolean;
   maxTurns: number | null;
   skills: readonly string[];
+  /** Always in the background: its file says `background: true`. */
   background: boolean;
   isolation: "worktree" | null;
   /** The file it came from; null for a built-in. */
@@ -76,6 +82,29 @@ export interface AgentSpec {
    * Claude Code's in the home folder; not `~/.dawg`'s).
    */
   serversNeedConsent?: boolean;
+  /**
+   * Added (round 4): starts in the background unless the call asks to wait: a custom agent whose
+   * definition does not set `background` (Claude Code's documented default). `background: false`
+   * keeps it in the foreground unless the call asks for the background.
+   */
+  startsInBackground?: boolean;
+  /**
+   * Added (round 4): its definition's hooks that run while it works, Stop already converted to
+   * SubagentStop (compat's runnableAgentHooks).
+   */
+  hooks?: readonly HookDefinition[];
+  /** Added (round 4): its hooks wait for the person's approval, as its servers do. */
+  hooksNeedConsent?: boolean;
+  /** Added (round 4): `model` as written (mapped to the session's model, principle 4). */
+  model?: string | null;
+  /** Added (round 4): `effort` as written, mapped onto the model's levels when it starts. */
+  effort?: AgentEffort | null;
+  /** Added (round 4): it starts without the CLAUDE.md files and rules. */
+  omitClaudeMd?: boolean;
+  /** Added (round 4): the context size its compaction counts against, when below the model's. */
+  autoCompactWindow?: number | null;
+  /** Added (round 4): the colour shown for it. */
+  color?: AgentColor | null;
 }
 
 function builtIn(name: string, description: string, prompt: string, readOnly: boolean): AgentSpec {
@@ -132,13 +161,21 @@ function fromFile(def: AgentDefinition): AgentSpec {
     readOnly: false,
     maxTurns: def.maxTurns,
     skills: def.skills,
-    background: def.background,
+    background: def.background === true,
     isolation: def.isolation,
     source: def.source,
     projectCode: isProjectAgentCode(def),
     memory: def.memory,
     mcpServers: def.mcpServers,
     serversNeedConsent: agentServersNeedConsent(def),
+    startsInBackground: def.background === null,
+    hooks: runnableAgentHooks(def),
+    hooksNeedConsent: agentHooksNeedConsent(def),
+    model: def.model,
+    effort: def.effort,
+    omitClaudeMd: def.omitClaudeMd,
+    autoCompactWindow: def.autoCompactWindow,
+    color: def.color,
   };
 }
 
@@ -146,10 +183,14 @@ export class AgentRegistry {
   /** In listing order: the built-ins (or the files that replace them), then the others by name. */
   readonly specs: readonly AgentSpec[];
 
-  constructor(files: readonly AgentDefinition[]) {
+  /**
+   * `session` (added in round 4) is the session's own agents (`--agents`), which come before
+   * every file of the same name, as documented.
+   */
+  constructor(files: readonly AgentDefinition[], session: readonly AgentDefinition[] = []) {
     const byName = new Map<string, AgentSpec>();
     for (const spec of BUILT_IN_AGENTS) byName.set(spec.name, spec);
-    for (const def of files) {
+    for (const def of [...files, ...session]) {
       // A file can never take the fork's name: that one means a copy of the conversation.
       if (def.name === FORK_TYPE) continue;
       byName.set(def.name, fromFile(def));
@@ -163,13 +204,15 @@ export class AgentRegistry {
     homeDir: string;
     cwd: string;
     projectDir: string;
+    /** Added (round 4): the session's own agents (`--agents`), read by compat's readSessionAgents. */
+    sessionAgents?: readonly AgentDefinition[];
   }): Promise<AgentRegistry> {
     const set = await loadAgents({
       homeDir: input.homeDir,
       cwd: input.cwd,
       projectDir: input.projectDir,
     }).catch(() => ({ all: [], active: [] }));
-    return new AgentRegistry(set.active);
+    return new AgentRegistry(set.active, input.sessionAgents ?? []);
   }
 
   find(name: string): AgentSpec | undefined {

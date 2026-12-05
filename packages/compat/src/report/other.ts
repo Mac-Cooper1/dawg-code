@@ -166,7 +166,8 @@ async function homeFiles(context: ReportContext): Promise<CompatItem[]> {
     if ((await readText(memory)).kind === "ok") {
       items.push(
         other("Claude Code's auto memory for this project", user(memory), "not-supported", [
-          "dawg keeps its own memory, which arrives later in Phase 4; Claude Code's notes are not read.",
+          // The engine replaces this line with what its import sees (round 4: engine/src/memory).
+          "Available to import into dawg's memory for this project: /memory import, or Import in Settings → Project setup. dawg never reads Claude Code's folder for a session.",
         ]),
       );
     }

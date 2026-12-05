@@ -101,6 +101,7 @@ describe("an agent's own memory", () => {
                 description: "Save",
                 prompt: "Save it.",
                 subagent_type: "scribe",
+                run_in_background: false,
               }),
             ],
           },
@@ -139,7 +140,12 @@ describe("an agent's own memory", () => {
           parent: {
             match: { lastUser: "Go" },
             replies: [
-              toolCall("Agent", { description: "Go", prompt: "Go.", subagent_type: "scribe" }),
+              toolCall("Agent", {
+                description: "Go",
+                prompt: "Go.",
+                subagent_type: "scribe",
+                run_in_background: false,
+              }),
             ],
           },
         },
@@ -190,7 +196,12 @@ describe("MCP tools for typed agents", () => {
               toolCalls(
                 ["everything", "narrow", "wild", "no-other", "granted"].map((type) => ({
                   name: "Agent",
-                  arguments: { description: type, prompt: "Go.", subagent_type: type },
+                  arguments: {
+                    description: type,
+                    prompt: "Go.",
+                    subagent_type: type,
+                    run_in_background: false,
+                  },
                 })),
               ),
             ],
@@ -257,7 +268,12 @@ describe("MCP tools for typed agents", () => {
           parent: {
             match: { lastUser: "Go" },
             replies: [
-              toolCall("Agent", { description: "Go", prompt: "Go.", subagent_type: "narrow" }),
+              toolCall("Agent", {
+                description: "Go",
+                prompt: "Go.",
+                subagent_type: "narrow",
+                run_in_background: false,
+              }),
             ],
           },
         },
@@ -322,7 +338,12 @@ describe("MCP tools for typed agents", () => {
               toolCalls(
                 ["personal-own", "project-own"].map((type) => ({
                   name: "Agent",
-                  arguments: { description: type, prompt: "Go.", subagent_type: type },
+                  arguments: {
+                    description: type,
+                    prompt: "Go.",
+                    subagent_type: type,
+                    run_in_background: false,
+                  },
                 })),
               ),
             ],
@@ -476,7 +497,12 @@ describe("a server of its own in Claude Code's agent file in the home folder", (
           parent: {
             match: { lastUser: "Go" },
             replies: [1, 2].map(() =>
-              toolCall("Agent", { description: "Go", prompt: "Go.", subagent_type: "browser" }),
+              toolCall("Agent", {
+                description: "Go",
+                prompt: "Go.",
+                subagent_type: "browser",
+                run_in_background: false,
+              }),
             ),
           },
         },

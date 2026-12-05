@@ -7,10 +7,11 @@
  * The setup it pretends to read:
  * - dawg's built-ins: Explore and Plan (read-only) and general-purpose.
  * - The home folder: a personal `test-runner` in `~/.claude/agents` with project memory, and a
- *   `release-notes` in `~/.dawg/agents`.
- * - `~/code/tally`: a `code-reviewer` whose tools grant `Bash(npm test *)` and so waits for the
- *   project's code to be approved, a `test-runner` that takes the personal one's place, and a
- *   `designer` file without a description, which cannot be loaded.
+ *   `release-notes` in `~/.dawg/agents` (green, with a SubagentStop hook that needs no approval).
+ * - `~/code/tally`: a `code-reviewer` whose tools grant `Bash(npm test *)` and whose PreToolUse
+ *   hook (round 4) both wait for the project's code to be approved, orange with high effort, a
+ *   `test-runner` that takes the personal one's place, and a `designer` file without a
+ *   description, which cannot be loaded.
  * - Other projects have none of their own.
  *
  * Files the form writes are kept in memory for the engine's life and listed from then on.
@@ -62,6 +63,13 @@ function definition(
     status: "loaded",
     overriddenBy: null,
     notes: [],
+    hooks: [],
+    consent: "not-needed",
+    effort: null,
+    omitClaudeMd: false,
+    initialPrompt: null,
+    autoCompactWindow: null,
+    color: null,
     ...partial,
   };
 }
@@ -145,6 +153,10 @@ export class MockSubagentFiles {
         source: { path: `${home}/.dawg/agents/release-notes.md`, origin: "dawg", scope: "user" },
         tools: ["Read", "Grep", "Glob", "Bash(git log *)"],
         background: true,
+        color: "green",
+        hooks: [
+          { event: "SubagentStop", matcher: null, name: "say 'Release notes ready'", runs: true },
+        ],
       }),
     ];
     const project: SubagentDefinition[] = inTally
@@ -160,11 +172,22 @@ export class MockSubagentFiles {
             tools: ["Read", "Grep", "Glob", "Bash(npm test *)", "mcp__github__*"],
             model: "sonnet",
             mcpServers: [{ name: "github", inline: false }],
+            background: true,
             status: "needs-approval",
+            consent: "needs-approval",
+            color: "orange",
+            effort: "high",
+            hooks: [
+              {
+                event: "PreToolUse",
+                matcher: "Bash",
+                name: "./scripts/check-command.sh",
+                runs: true,
+              },
+            ],
             notes: [
-              "Lets these run without asking while the agent works: Bash(npm test *), so it waits for your approval.",
+              "It loads, but its tool grants (Bash(npm test *)) and its hook wait for you to approve the project's code.",
               MAPPED("sonnet"),
-              "Project code: its tool grants take effect only once you approve the project's code.",
             ],
           }),
           definition({
@@ -240,6 +263,11 @@ export class MockSubagentFiles {
       description: params.description.replace(/\s+/g, " ").trim(),
       source: { path, origin: "dawg", scope: params.scope === "user" ? "user" : "project" },
       tools: params.tools ?? null,
+      // Round 4: the form writes no `background`, so it starts in the background; effort and
+      // colour as chosen.
+      background: true,
+      effort: params.effort ?? null,
+      color: params.color ?? null,
       memory,
       memoryDirectory:
         memory === null

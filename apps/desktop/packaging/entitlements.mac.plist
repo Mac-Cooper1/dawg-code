@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The hardened runtime's entitlements for the signed app (Phase 5, Part A, "Signing and
+  notarization"): the minimum Electron needs, JIT for V8. Library validation stays on, because
+  everything bundled (llama-server and its libraries, rg, node-pty) is signed by us. Not used
+  until electron-builder.config.ts has a signing identity.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+</dict>
+</plist>

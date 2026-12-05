@@ -68,6 +68,7 @@ export function initialAppState(
       interruptedTurns: {},
       openSubagent: null,
       memoryShown: {},
+      memoryImport: null,
     },
     settings: DEFAULT_SETTINGS,
     models: [],

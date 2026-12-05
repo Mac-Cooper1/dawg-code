@@ -610,6 +610,7 @@ describe("agent files", () => {
                 description: "Review",
                 prompt: "Review.",
                 subagent_type: "reviewer",
+                run_in_background: false,
               }),
             ],
           },
@@ -624,9 +625,9 @@ describe("agent files", () => {
     };
     expect(request.tools.map((t) => t.function.name).sort()).toEqual(["Grep", "Read"]);
     expect(String(request.messages[0]?.content)).toContain("You are the reviewer agent.");
-    // The Agent tool lists it beside the built-ins.
+    // The Agent tool lists it beside the built-ins, starting in the background (round 4).
     const parent = h.mock.chatRequests.find((r) => r.lane === "parent")?.rawBody ?? "";
-    expect(parent).toContain("reviewer: Reviews code");
+    expect(parent).toContain("reviewer (background): Reviews code");
     expect(textOf(session.view.at(-1))).toBe("Reviewed.");
   });
 });
@@ -714,7 +715,12 @@ describe("project agents need consent for their grants", () => {
           next: {
             match: { bodyIncludes: "Tried." },
             replies: [
-              toolCall("Agent", { description: "Mine", prompt: "go", subagent_type: "my-runner" }),
+              toolCall("Agent", {
+                description: "Mine",
+                prompt: "go",
+                subagent_type: "my-runner",
+                run_in_background: false,
+              }),
             ],
           },
           parent: {
@@ -724,6 +730,7 @@ describe("project agents need consent for their grants", () => {
                 description: "Project",
                 prompt: "go",
                 subagent_type: "project-runner",
+                run_in_background: false,
               }),
             ],
           },

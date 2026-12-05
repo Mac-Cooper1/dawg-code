@@ -18,6 +18,9 @@
  * - Permissions: the agent's calls are judged by the parent's rules (and mode, unless its file
  *   sets one; see `agentMode`); its prompts are raised in the parent, labelled with it.
  * - SubagentStart and SubagentStop hooks run from the parent's settings.
+ * - Added (round 4): the `Agent` tool's `name`, `model` and `effort`; `SendMessage` by name; the
+ *   definitions' own hooks, effort, colour, compaction window and `omitClaudeMd`; custom agents
+ *   starting in the background by default; "stopped by you" kept across a resume.
  */
 import path from "node:path";
 import type {
@@ -70,7 +73,13 @@ export interface OpenChildInput {
   /** Where the agent works: the parent's directory, or its worktree. */
   cwd: string;
   /** Set to create its transcript; null to open the one it has. */
-  create: { title: string; mode: PermissionMode; initialMessages: Message[] } | null;
+  create: {
+    title: string;
+    mode: PermissionMode;
+    initialMessages: Message[];
+    /** Added (round 4): its own effort level; absent for the parent's. */
+    effort?: string | null;
+  } | null;
   role: SubagentRole;
 }
 
@@ -121,6 +130,11 @@ export interface AgentHost {
   storedEvents(): readonly LoggedEvent[];
   /** Whether project code from this file may take effect (the trust store). */
   allows(source: CompatSource): Promise<boolean>;
+  /**
+   * Added (round 4): the effort levels the session's model accepts, lowest first as its template
+   * lists them; empty when it has none. Absent: none.
+   */
+  effortLevels?(): readonly string[];
   /** The scheduler of the parent's conversation slots, or null when they are not ours. */
   scheduler(): SlotScheduler | null;
   /** What a fork copies: the parent's prefix, tools and view now. */
@@ -171,8 +185,6 @@ interface Agent {
   stopRuns: number;
   /** Added (round 3): its own memory as first loaded, kept for its later tasks; undefined until then. */
   memory?: AgentMemory | null;
-  /** Added (round 3): the person stopped it, so it takes no more messages (as documented). */
-  stoppedByPerson?: boolean;
 }
 
 type TaskResult =
@@ -186,6 +198,44 @@ export interface AgentInput {
   subagent_type?: string;
   run_in_background?: boolean;
   isolation?: "worktree";
+  /** Added (round 4): a name `SendMessage` reaches it by, as well as its id. */
+  name?: string;
+  /** Added (round 4): a model alias for this agent; mapped to the session's model (principle 4). */
+  model?: string;
+  /** Added (round 4): its effort level, mapped onto the model's levels. */
+  effort?: string;
+}
+
+/** The model aliases the `Agent` tool's `model` takes, as documented (not full ids or `inherit`). */
+export const MODEL_ALIASES: readonly string[] = ["sonnet", "opus", "haiku", "fable"];
+
+/** The documented effort levels, lowest first. */
+export const EFFORT_LEVELS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
+
+/**
+ * Added (round 4): a documented effort level as one the model accepts: the level itself when the
+ * model has it, else the highest it has below it, else the lowest it has above it. Levels the
+ * model lists that are not documented ones are never chosen. Null when it has none to choose.
+ */
+export function mapEffort(level: string, levels: readonly string[]): string | null {
+  const rank = EFFORT_LEVELS.indexOf(level);
+  if (rank < 0) return null;
+  if (levels.includes(level)) return level;
+  const known = EFFORT_LEVELS.filter((l) => levels.includes(l));
+  const below = known.filter((l) => EFFORT_LEVELS.indexOf(l) < rank);
+  if (below.length > 0) return below[below.length - 1] ?? null;
+  return known[0] ?? null;
+}
+
+/** Why a name the model gave an agent cannot be used, or null when it can. */
+function nameProblem(name: string): string | null {
+  if (/^agent-\d+$/.test(name)) {
+    return `"${name}" looks like an agent id, so it cannot be a name: give the agent a name of words, such as "reviewer".`;
+  }
+  if (name.length > 64 || /[\r\n]/.test(name)) {
+    return "An agent's name must be one line of at most 64 characters.";
+  }
+  return null;
 }
 
 export interface SendMessageInput {
@@ -195,6 +245,20 @@ export interface SendMessageInput {
 
 function text(content: string, isError = false): ToolOutput {
   return { content: [{ type: "text", text: content }], ...(isError ? { isError: true } : {}) };
+}
+
+/** Added (round 4): the notes about a call's `model` and `effort`, as a line for the model. */
+function notesLine(notes: readonly string[]): string {
+  return notes.length === 0 ? "" : `\n\nNotes: ${notes.join(" ")}`;
+}
+
+/** A result with the call's notes after it. */
+function withNotes(output: ToolOutput, notes: readonly string[]): ToolOutput {
+  if (notes.length === 0) return output;
+  return {
+    ...output,
+    content: [...output.content, { type: "text", text: notesLine(notes).trim() }],
+  };
 }
 
 function oneLine(value: string, max: number): string {
@@ -222,6 +286,12 @@ const FORK_DIRECTIVE = (task: string) =>
 export class SubagentManager {
   readonly registry: AgentRegistry;
   readonly #agents = new Map<string, Agent>();
+  /**
+   * Added (round 4): the agent each name reached when the model last used it to send a message,
+   * so a name a newer agent took since is refused rather than misrouted (as documented). Kept
+   * while the session is open.
+   */
+  readonly #reached = new Map<string, string>();
   #host: AgentHost | null = null;
   #next = 1;
   #closing = false;
@@ -239,6 +309,8 @@ export class SubagentManager {
     homeDir: string;
     cwd: string;
     projectDir: string;
+    /** Added (round 4): the session's own agents (`--agents`). */
+    sessionAgents?: Parameters<typeof AgentRegistry.load>[0]["sessionAgents"];
   }): Promise<SubagentManager> {
     return new SubagentManager(await AgentRegistry.load(input));
   }
@@ -365,14 +437,32 @@ export class SubagentManager {
         );
       }
     }
-    const background = input.run_in_background === true || (spec?.background ?? false);
+    // Added (round 4): a name, unique among the agents still working.
+    const name = (input.name ?? "").trim() || null;
+    if (name !== null) {
+      const problem = nameProblem(name);
+      if (problem !== null) return text(problem, true);
+      const holder = this.#holderOf(name);
+      if (holder !== undefined && holder.task !== null) {
+        return text(
+          `The name "${name}" belongs to ${holder.info.agentId}, which is still working: names are unique among the agents still working. Give this agent another name, or wait for ${holder.info.agentId} and send it more with SendMessage.`,
+          true,
+        );
+      }
+    }
+    const notes = [...this.#modelNotes(input.model, spec ?? null)];
+    const effort = this.#effortOf(input.effort, spec ?? null, notes);
+    // Custom agents start in the background unless the call asks to wait, as documented; a
+    // definition's `background: true` always does, and `false` waits unless the call asks not to.
+    const background =
+      spec?.background === true || (input.run_in_background ?? spec?.startsInBackground === true);
     const isolation = input.isolation ?? spec?.isolation ?? null;
     // Consent is asked of the trust store only for what needs it: a project file's power, and
-    // the servers of an agent file that is not the person's own dawg one (./mcp.ts).
+    // the servers and hooks of an agent file that is not the person's own (./mcp.ts).
     const approved =
       spec !== undefined &&
       spec !== null &&
-      (spec.projectCode || spec.serversNeedConsent === true) &&
+      (spec.projectCode || spec.serversNeedConsent === true || spec.hooksNeedConsent === true) &&
       spec.source !== null
         ? await host.allows(spec.source).catch(() => false)
         : true;
@@ -402,6 +492,8 @@ export class SubagentManager {
         activity: from.skill === undefined ? null : `Running the ${from.skill} skill`,
         result: null,
         error: null,
+        ...(name === null ? {} : { name }),
+        ...((spec?.color ?? null) === null ? {} : { color: spec?.color ?? null }),
       },
       spec: spec ?? null,
       cwd: host.cwd,
@@ -417,7 +509,11 @@ export class SubagentManager {
     // Its own git worktree, when asked for (./worktree.ts says why the engine makes it).
     if (isolation === "worktree") {
       try {
-        agent.worktree = await createAgentWorktree(host.cwd, `agent-${shortId(childId)}`);
+        agent.worktree = await createAgentWorktree(
+          host.cwd,
+          `agent-${shortId(childId)}`,
+          host.hooks,
+        );
         agent.cwd = agent.worktree.cwd;
         agent.info.worktree = { path: agent.worktree.path, branch: agent.worktree.branch };
       } catch (error) {
@@ -435,7 +531,12 @@ export class SubagentManager {
       agent.runtime = await host.open({
         childId,
         cwd: agent.cwd,
-        create: { title: description, mode: this.#modeOf(agent), initialMessages: initial },
+        create: {
+          title: description,
+          mode: this.#modeOf(agent),
+          initialMessages: initial,
+          ...(effort === null ? {} : { effort }),
+        },
         role: this.#role(agent),
       });
     } catch (error) {
@@ -452,11 +553,73 @@ export class SubagentManager {
     if (background) {
       this.#launch(agent, prompt, null);
       return text(
-        `Started ${agentId} (${agent.info.agentType}) in the background. A note will tell you when it finishes, with its final message. Carry on with other work meanwhile; do not wait for it or check on it.${this.#worktreeLine(agent)}`,
+        `Started ${agentId} (${agent.info.agentType}${name === null ? "" : `, named "${name}"`}) in the background. A note will tell you when it finishes, with its final message. Carry on with other work meanwhile; do not wait for it or check on it.${this.#worktreeLine(agent)}${notesLine(notes)}`,
       );
     }
     const result = await this.#foreground(agent, prompt, ctx.signal);
-    return this.#resultOutput(agent, result);
+    return withNotes(this.#resultOutput(agent, result), notes);
+  }
+
+  /**
+   * Added (round 4): the agent that holds a name now: the newest given it. Names are unique among
+   * agents still working, so an older holder has finished.
+   */
+  #holderOf(name: string): Agent | undefined {
+    let found: Agent | undefined;
+    for (const agent of this.#agents.values()) if (agent.info.name === name) found = agent;
+    return found;
+  }
+
+  /** Added (round 4): what the call's `model` comes to: the session's model, said in a note. */
+  #modelNotes(model: string | undefined, spec: AgentSpec | null): string[] {
+    const asked = (model ?? "").trim();
+    if (asked === "") return [];
+    const own = spec?.model ?? null;
+    if (!MODEL_ALIASES.includes(asked.toLowerCase())) {
+      return [
+        `model “${asked}” is not one of the aliases the Agent tool takes (${MODEL_ALIASES.join(", ")}), so it was ignored: the agent runs on the session's model.`,
+      ];
+    }
+    return [
+      `model “${asked}” is mapped to the session's model: model names are mapped, not obeyed${own === null ? "" : `. It takes the place of the definition's “${own}”`}.`,
+    ];
+  }
+
+  /**
+   * Added (round 4): the effort level the agent runs at: the call's, else its definition's,
+   * mapped onto the model's levels; null for the parent's. What was changed or could not be
+   * honoured goes in `notes`; nothing fails.
+   */
+  #effortOf(asked: string | undefined, spec: AgentSpec | null, notes: string[]): string | null {
+    const own = spec?.effort ?? null;
+    let level: string | null = own;
+    let from = "the definition's";
+    const call = (asked ?? "").trim().toLowerCase();
+    if (call !== "") {
+      if (EFFORT_LEVELS.includes(call)) {
+        level = call;
+        from = "the call's";
+      } else {
+        notes.push(
+          `effort “${asked}” is not ${EFFORT_LEVELS.slice(0, -1).join(", ")} or ${EFFORT_LEVELS.at(-1)}, so ${own === null ? "the session's effort applies" : `the definition's “${own}” applies`}.`,
+        );
+      }
+    }
+    if (level === null) return null;
+    const levels = this.#requireHost().effortLevels?.() ?? [];
+    const mapped = mapEffort(level, levels);
+    if (mapped === null) {
+      notes.push(
+        `effort “${level}” (${from}) was accepted, but the session's model has no effort levels to map it to, so it runs at the model's default.`,
+      );
+      return null;
+    }
+    if (mapped !== level) {
+      notes.push(
+        `effort “${level}” (${from}) is mapped to “${mapped}”, the nearest level the session's model has.`,
+      );
+    }
+    return mapped;
   }
 
   /** The `SendMessage` tool: another task for an agent that has finished. */
@@ -465,9 +628,27 @@ export class SubagentManager {
     if (ctx.sessionId !== host.sessionId) {
       return text("A subagent cannot send messages to other agents.", true);
     }
-    const agent = this.#agents.get(input.to.trim());
+    const to = input.to.trim();
+    let agent = this.#agents.get(to);
+    let byName = false;
     if (agent === undefined) {
-      const known = [...this.#agents.keys()];
+      // Added (round 4): by name. A name is checked against the agent it reached before, so a
+      // name a newer agent took is refused rather than misrouted (as documented).
+      const holder = this.#holderOf(to);
+      const earlier = this.#reached.get(to);
+      if (holder !== undefined && earlier !== undefined && earlier !== holder.info.agentId) {
+        return text(
+          `The name "${to}" now reaches ${holder.info.agentId}, a newer agent, not ${earlier}, which it reached earlier. Nothing was sent. Use an id instead: "${holder.info.agentId}" for the newer agent, "${earlier}" for the earlier one.`,
+          true,
+        );
+      }
+      agent = holder;
+      byName = holder !== undefined;
+    }
+    if (agent === undefined) {
+      const known = [...this.#agents.values()].map((a) =>
+        a.info.name == null ? a.info.agentId : `${a.info.agentId} ("${a.info.name}")`,
+      );
       return text(
         known.length === 0
           ? `There is no agent "${input.to}": this session has not started any.`
@@ -481,11 +662,17 @@ export class SubagentManager {
         true,
       );
     }
-    if (agent.stoppedByPerson === true) {
+    if (agent.info.stoppedByPerson === true) {
       return text(
         `${agent.info.agentId} was stopped by the user, so it takes no more messages. Start a new agent if the work still needs doing.`,
         true,
       );
+    }
+    // The name now reaches this agent: by name, or by id when it holds its name.
+    const ownName = agent.info.name ?? null;
+    if (byName) this.#reached.set(to, agent.info.agentId);
+    else if (ownName !== null && this.#holderOf(ownName) === agent) {
+      this.#reached.set(ownName, agent.info.agentId);
     }
     if (agent.memory === undefined && agent.spec !== null) {
       agent.memory = await this.#memoryFor(agent.spec);
@@ -502,6 +689,7 @@ export class SubagentManager {
         agent.worktree = await createAgentWorktree(
           host.cwd,
           path.basename(agent.info.worktree.path),
+          host.hooks,
         );
         agent.cwd = agent.worktree.cwd;
       } catch {
@@ -543,8 +731,8 @@ export class SubagentManager {
     const task = agent.task;
     if (task === null) return false;
     // Only the person stops an agent this way (the Tasks pane); as documented, it then takes no
-    // more messages from the model.
-    agent.stoppedByPerson = true;
+    // more messages from the model. Kept in its state, so a resumed session still refuses.
+    this.#update(agent, { stoppedByPerson: true });
     task.controller.abort();
     await task.done;
     return true;
@@ -727,7 +915,7 @@ export class SubagentManager {
       const finished = await finishAgentWorktree(agent.worktree);
       if (!finished.kept) agent.worktree = null;
       worktreeNote = finished.kept
-        ? `Its worktree ${agent.info.worktree?.path} (branch ${agent.info.worktree?.branch}) holds ${finished.summary}.`
+        ? `Its worktree ${agent.info.worktree?.path}${agent.info.worktree?.branch ? ` (branch ${agent.info.worktree.branch})` : ""} holds ${finished.summary}.`
         : "Its worktree had no changes and was removed.";
     }
     agent.task = null;
@@ -811,7 +999,8 @@ export class SubagentManager {
     const host = this.#host;
     if (host === null || this.#closing || host.closed()) return;
     const { agentId, agentType, description } = agent.info;
-    const who = `${agentId} (${agentType}: ${description})`;
+    const named = agent.info.name == null ? "" : `, named "${agent.info.name}"`;
+    const who = `${agentId} (${agentType}${named}: ${description})`;
     let note: string;
     switch (result.kind) {
       case "completed":
@@ -837,10 +1026,13 @@ export class SubagentManager {
   #resultOutput(agent: Agent, result: TaskResult): ToolOutput {
     const id = agent.info.agentId;
     switch (result.kind) {
-      case "completed":
+      case "completed": {
+        const name = agent.info.name ?? null;
+        const to = name === null ? `to: "${id}"` : `to: "${name}" (or "${id}")`;
         return text(
-          `${result.text}\n\n[${id}${result.partial ? " stopped at its turn limit" : " finished"}. To give it more work with its history, use SendMessage with to: "${id}".${this.#worktreeLine(agent)}]`,
+          `${result.text}\n\n[${id}${result.partial ? " stopped at its turn limit" : " finished"}. To give it more work with its history, use SendMessage with ${to}.${this.#worktreeLine(agent)}]`,
         );
+      }
       case "failed":
         return text(`${id} failed: ${result.error.message}${this.#worktreeLine(agent)}`, true);
       case "stopped":
@@ -854,7 +1046,7 @@ export class SubagentManager {
     if (agent.worktree === null && agent.task === null && agent.info.status !== "queued") {
       return " Its worktree had no changes and was removed.";
     }
-    return ` It works in the git worktree ${wt.path} on branch ${wt.branch}; its changes stay there until someone merges them.`;
+    return ` It works in the git worktree ${wt.path}${wt.branch === "" ? "" : ` on branch ${wt.branch}`}; its changes stay there until someone merges them.`;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -988,6 +1180,9 @@ export class SubagentManager {
     const fork = agent.info.fork ? host.forkBasis() : null;
     const memory = agent.memory ?? null;
     const elicit = host.elicit;
+    // Added (round 4): its definition's hooks run once the person approved them, where needed.
+    const ownHooks =
+      spec !== null && (agent.approved || spec.hooksNeedConsent !== true) ? (spec.hooks ?? []) : [];
     return {
       label,
       systemText: spec === null ? null : subagentSystemText(spec.prompt),
@@ -1031,6 +1226,10 @@ export class SubagentManager {
           }),
       allowAlways: (rules) => host.allowAlways(rules),
       maxTurns: spec?.maxTurns ?? null,
+      // Added (round 4): its definition's own hooks, its compaction window and instructions.
+      hooks: ownHooks.filter((hook) => hook.event !== "SubagentStop"),
+      autoCompactWindow: spec?.autoCompactWindow ?? null,
+      omitClaudeMd: spec?.omitClaudeMd === true,
       onStop: async (turn) => {
         if (agent.stopRuns >= STOP_HOOK_CAP) return null;
         const note = await host.hooks
@@ -1042,6 +1241,8 @@ export class SubagentManager {
             stopHookActive: agent.stopRuns > 0,
             turnId: host.activeTurnId(),
             signal: turn.signal,
+            // Its definition's Stop hooks run as SubagentStop, as documented.
+            agentHooks: ownHooks.filter((hook) => hook.event === "SubagentStop"),
           })
           .catch(() => null);
         if (note !== null) agent.stopRuns += 1;
@@ -1119,7 +1320,10 @@ function shortId(childId: string): string {
 // ---------------------------------------------------------------------------------------------
 
 function agentToolDescription(registry: AgentRegistry): string {
-  const lines = registry.specs.map((spec) => `- ${spec.name}: ${oneLine(spec.description, 400)}`);
+  const lines = registry.specs.map(
+    (spec) =>
+      `- ${spec.name}${spec.background || spec.startsInBackground === true ? " (background)" : ""}: ${oneLine(spec.description, 400)}`,
+  );
   lines.push(
     `- ${FORK_TYPE}: a copy of you with this whole conversation so far, for a side task that needs everything you know. It shares your prompt cache, so it starts quickly.`,
   );
@@ -1131,7 +1335,7 @@ function agentToolDescription(registry: AgentRegistry): string {
     "Agent types (subagent_type):",
     ...lines,
     "",
-    "With run_in_background the call returns at once, and a note tells you when the agent finishes, with its final message. To give a finished agent more work, use SendMessage with its id.",
+    "With run_in_background the call returns at once, and a note tells you when the agent finishes, with its final message. Agent types marked (background) start that way unless you pass run_in_background: false. To give a finished agent more work, use SendMessage with its id, or with the name you gave it.",
   ].join("\n");
 }
 
@@ -1168,6 +1372,20 @@ function makeAgentTool(manager: SubagentManager): AnyTool {
           description:
             "worktree: the agent works in a new git worktree, so its file changes stay apart from the user's checkout.",
         },
+        name: {
+          type: "string",
+          description:
+            'A short name for the agent, such as "reviewer", so you can send it more work with SendMessage by name as well as by id. Unique among the agents still working.',
+        },
+        model: {
+          type: "string",
+          // Not an enum: a model that names another model is told so in the result, not refused.
+          description: `A model alias for this agent (${MODEL_ALIASES.join(", ")}), over its definition's. The session has one model, so this is noted rather than obeyed.`,
+        },
+        effort: {
+          type: "string",
+          description: `How hard the agent thinks (${EFFORT_LEVELS.join(", ")}), over its definition's; mapped onto the levels the model has.`,
+        },
       },
       required: ["description", "prompt"],
       additionalProperties: false,
@@ -1189,11 +1407,14 @@ function makeSendMessageTool(manager: SubagentManager): AnyTool {
   return {
     name: "SendMessage",
     description:
-      'Sends another message to a subagent you started earlier, by its id ("agent-1"). It carries on with its whole history, and its reply is this call\'s result. Only an agent that has finished can be sent a message: one still working reports back when it ends.',
+      'Sends another message to a subagent you started earlier, by its id ("agent-1") or the name you gave it. It carries on with its whole history, and its reply is this call\'s result. Only an agent that has finished can be sent a message: one still working reports back when it ends.',
     inputSchema: {
       type: "object",
       properties: {
-        to: { type: "string", description: 'The agent\'s id, for example "agent-1".' },
+        to: {
+          type: "string",
+          description: 'The agent\'s id, for example "agent-1", or the name you gave it.',
+        },
         message: {
           type: "string",
           description: "What to tell or ask it, with everything new it needs.",
@@ -1229,6 +1450,8 @@ export async function runSkillAsAgent(input: {
       description: `Skill ${input.skill.name}`,
       prompt: input.body,
       subagent_type: input.skill.agent ?? GENERAL_PURPOSE,
+      // The skill's result is the agent's final message, so it never starts in the background.
+      run_in_background: false,
     },
     input.ctx,
     { skill: input.skill.name },

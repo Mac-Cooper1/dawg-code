@@ -140,6 +140,28 @@ describe("hookLine", () => {
       }),
     ).toBe("PostToolBatch hook ended the turn: Run pytest");
   });
+
+  it("says what the round 4 blocking events did", () => {
+    const at = (event: string, message: string) =>
+      hookLine(
+        hookItem({
+          hook: { ...hookItem().hook, event },
+          toolCallId: null,
+          toolName: null,
+          decision: "block",
+          message,
+        }),
+      );
+    expect(at("PreSkillShellCommand", "No rm")).toBe(
+      "PreSkillShellCommand hook blocked a skill's command: No rm",
+    );
+    expect(at("ConfigChange", "Frozen")).toBe(
+      "ConfigChange hook kept the settings as they were: Frozen",
+    );
+    expect(at("PreModelSwitch", "Retired")).toBe(
+      "PreModelSwitch hook blocked the model switch: Retired",
+    );
+  });
 });
 
 describe.each(THEMES)("HookView (%s)", (theme) => {

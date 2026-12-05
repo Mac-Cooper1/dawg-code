@@ -31,6 +31,37 @@ import {
 export const SubagentStatusSchema = z.enum(["queued", "running", "completed", "failed", "stopped"]);
 export type SubagentStatus = z.infer<typeof SubagentStatusSchema>;
 
+// Added (Phase 4, round 4): an agent's effort, colour and hooks.
+
+/** An agent file's `effort`: the levels Claude Code documents. Mapped onto the model's own. */
+export const SubagentEffortSchema = z.enum(["low", "medium", "high", "xhigh", "max"]);
+export type SubagentEffort = z.infer<typeof SubagentEffortSchema>;
+
+/** An agent file's `color`: the colours Claude Code documents. */
+export const SubagentColorSchema = z.enum([
+  "red",
+  "blue",
+  "green",
+  "yellow",
+  "purple",
+  "orange",
+  "pink",
+  "cyan",
+]);
+export type SubagentColor = z.infer<typeof SubagentColorSchema>;
+
+/** One of an agent file's hooks, as Settings → Subagents lists it. */
+export const SubagentHookSchema = z.object({
+  /** The event it runs on inside the agent: a file's Stop hook runs as SubagentStop. */
+  event: z.string().min(1),
+  matcher: z.string().nullable(),
+  /** One line for people: "PreToolUse on Bash: ./scripts/check.sh". */
+  name: z.string(),
+  /** False when dawg does not run it inside a subagent; the definition's notes say why. */
+  runs: z.boolean(),
+});
+export type SubagentHook = z.infer<typeof SubagentHookSchema>;
+
 export const SubagentInfoSchema = SubagentLabelSchema.extend({
   /** The parent's call that started its current task (`Agent`, `SendMessage` or `Skill`), or null. */
   toolCallId: z.string().nullable(),
@@ -56,6 +87,18 @@ export const SubagentInfoSchema = SubagentLabelSchema.extend({
   result: z.string().nullable(),
   /** Set when status is "failed". */
   error: ErrorInfoSchema.nullable(),
+  /**
+   * Added (Phase 4, round 4): the name the model gave it (the `Agent` tool's `name`), by which
+   * `SendMessage` reaches it as well as by `agentId`. Null or absent when it has none.
+   */
+  name: z.string().min(1).nullable().optional(),
+  /** Added (Phase 4, round 4): its definition's `color`, for the card's colour mark. */
+  color: SubagentColorSchema.nullable().optional(),
+  /**
+   * Added (Phase 4, round 4): the person stopped it, so the model cannot send it more work. Kept
+   * with the session's agents, so a resumed session still refuses.
+   */
+  stoppedByPerson: z.boolean().optional(),
 });
 export type SubagentInfo = z.infer<typeof SubagentInfoSchema>;
 
@@ -140,6 +183,10 @@ export const SubagentDefinitionSchema = z.object({
   memoryDirectory: z.string().nullable(),
   /** `mcpServers`: each a configured server's name, or one of its own (`inline`). */
   mcpServers: z.array(z.object({ name: z.string().min(1), inline: z.boolean() })),
+  /**
+   * Whether it starts in the background (the parent goes on at once). As built in round 4, custom
+   * agents do unless their file says `background: false`; the built-ins wait.
+   */
   background: z.boolean(),
   isolation: z.enum(["worktree"]).nullable(),
   status: SubagentDefinitionStatusSchema,
@@ -147,6 +194,24 @@ export const SubagentDefinitionSchema = z.object({
   overriddenBy: z.string().nullable(),
   /** Sentences: fields ignored or mapped, what waits for approval, why it is not used. */
   notes: z.array(z.string()).default([]),
+  /** Added (Phase 4, round 4): the file's `hooks`, which run only while the agent runs. */
+  hooks: z.array(SubagentHookSchema).default([]),
+  /**
+   * Added (Phase 4, round 4): whether the code the file supplies (tool grants, a looser mode, MCP
+   * servers or hooks of its own) waits for the person: not-needed for the person's own `~/.dawg`
+   * files and files without such code.
+   */
+  consent: z.enum(["not-needed", "needs-approval", "approved"]).default("not-needed"),
+  /** Added (Phase 4, round 4): `effort` as written, when it is a documented level. */
+  effort: SubagentEffortSchema.nullable().default(null),
+  /** Added (Phase 4, round 4): the agent starts without the project's CLAUDE.md files. */
+  omitClaudeMd: z.boolean().default(false),
+  /** Added (Phase 4, round 4): `initialPrompt`, which applies only to a main-session agent. */
+  initialPrompt: z.string().nullable().default(null),
+  /** Added (Phase 4, round 4): the context size its compaction counts against, when set. */
+  autoCompactWindow: z.number().int().positive().nullable().default(null),
+  /** Added (Phase 4, round 4): `color`, shown as a colour mark beside the name. */
+  color: SubagentColorSchema.nullable().default(null),
 });
 export type SubagentDefinition = z.infer<typeof SubagentDefinitionSchema>;
 
@@ -190,6 +255,10 @@ export const SubagentCreateParamsSchema = z.object({
   memory: SubagentMemoryScopeSchema.nullable().optional(),
   background: z.boolean().optional(),
   isolation: z.enum(["worktree"]).nullable().optional(),
+  /** Added (Phase 4, round 4). */
+  effort: SubagentEffortSchema.nullable().optional(),
+  /** Added (Phase 4, round 4). */
+  color: SubagentColorSchema.nullable().optional(),
 });
 
 export const SubagentCreateResultSchema = z.object({
@@ -198,3 +267,17 @@ export const SubagentCreateResultSchema = z.object({
   /** The new agent as the listing now shows it. */
   agent: SubagentDefinitionSchema,
 });
+
+// ---------------------------------------------------------------------------------------------
+// Added (Phase 4, round 4): the session's own agents
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A session's own agents (`session.create`'s `agents`, the command line's `--agents`), in the
+ * documented JSON shape: agent name to its front matter fields, with `prompt` for the system
+ * prompt. They come before the project's and the person's files of the same name, need no
+ * approval, and last for this opening of the session only. A value the engine cannot read whole
+ * is InvalidParams, naming each problem.
+ */
+export const SessionAgentsSchema = z.record(z.string().min(1), z.record(z.string(), z.unknown()));
+export type SessionAgents = z.infer<typeof SessionAgentsSchema>;

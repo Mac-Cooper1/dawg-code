@@ -43,6 +43,7 @@ import {
 import { createMenuBar } from "./menu-bar.ts";
 import { createModelService, engineMode, resolveResourcesDir } from "./models/index.ts";
 import { answerHostMessage } from "./models/service.ts";
+import { noticesFile, showThirdPartyNotices } from "./notices.ts";
 import { createNotificationService } from "./notifications.ts";
 import { homeDirFrom, resolveDataRoot, settingsFile, stateFile, workspaceFile } from "./paths.ts";
 import { createPermissionSettingsService } from "./permissions.ts";
@@ -80,6 +81,9 @@ const homeDir = homeDirFrom();
 const dataRoot = resolveDataRoot(process.env, homeDir);
 const settings = createSettingsStore(settingsFile(dataRoot), log);
 const windowState = createWindowStateStore(stateFile(dataRoot), log);
+// A packaged app always runs the real engine: the mock engine and its recorded sessions are for
+// tests and demos in a checkout, so DAWG_ENGINE=mock is ignored there.
+if (app.isPackaged) delete process.env.DAWG_ENGINE;
 const mode = engineMode(process.env);
 const resourcesDir = resolveResourcesDir(app.isPackaged, here);
 const models = createModelService({
@@ -174,6 +178,14 @@ const menuBar = createMenuBar({
     isDev,
     platform: process.platform,
     onRestartEngineHost: () => supervisor?.restart(),
+    onShowThirdPartyNotices: () =>
+      void showThirdPartyNotices({
+        file: noticesFile(app.isPackaged, resourcesDir, here),
+        isPackaged: app.isPackaged,
+        openPath: (file) => shell.openPath(file),
+        showMessage: (message, detail) =>
+          void dialog.showMessageBox({ type: "warning", message, detail }),
+      }),
   },
   show: (bar, dock) => {
     Menu.setApplicationMenu(Menu.buildFromTemplate(bar));

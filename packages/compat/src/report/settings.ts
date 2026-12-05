@@ -13,13 +13,12 @@ import { displayPath, sentence } from "./files.ts";
 import { type KeyGroup, keyGroup, MCP_APPROVAL_KEYS } from "./settings-keys.ts";
 import type { ReportProvider } from "./types.ts";
 
+/** The groups of keys dawg ignores, each with a note. Keys it uses have none. */
+type IgnoredGroup = Exclude<KeyGroup, "own-item" | "honoured">;
+
 /** The note for each group of ignored keys, for one key and for several. */
-const GROUP_NOTES: Record<Exclude<KeyGroup, "own-item">, [one: string, several: string]> = {
+const GROUP_NOTES: Record<IgnoredGroup, [one: string, several: string]> = {
   unused: ["Not used by dawg yet", "Not used by dawg yet"],
-  later: [
-    "For a feature that arrives later in Phase 4, so ignored for now",
-    "For features that arrive later in Phase 4, so ignored for now",
-  ],
   cloud: [
     "Depends on Anthropic's cloud or an Anthropic account, so it does nothing in dawg",
     "Depend on Anthropic's cloud or an Anthropic account, so they do nothing in dawg",
@@ -34,13 +33,7 @@ const GROUP_NOTES: Record<Exclude<KeyGroup, "own-item">, [one: string, several: 
   ],
 };
 
-const GROUP_ORDER: readonly Exclude<KeyGroup, "own-item">[] = [
-  "unused",
-  "later",
-  "model",
-  "cloud",
-  "hosted-env",
-];
+const GROUP_ORDER: readonly IgnoredGroup[] = ["unused", "model", "cloud", "hosted-env"];
 
 export const settingsProvider: ReportProvider = async (context) => {
   const homeDir = resolve(context.homeDir);

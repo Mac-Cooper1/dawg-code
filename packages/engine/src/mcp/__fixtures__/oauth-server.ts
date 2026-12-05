@@ -56,6 +56,8 @@ export interface OAuthTestServer {
   refuseRefresh: boolean;
   /** The next authorize request redirects back with this error instead of a code. */
   denyNext: string | null;
+  /** Changes the secret of a client registered in advance, as an administrator would. */
+  setClientSecret(clientId: string, secret: string): void;
   close(): Promise<void>;
 }
 
@@ -131,6 +133,10 @@ export async function startOAuthTestServer(
     expireAccessTokens: () => access.clear(),
     refuseRefresh: false,
     denyNext: null,
+    setClientSecret: (clientId, secret) => {
+      const client = clients.get(clientId);
+      if (client !== undefined) clients.set(clientId, { ...client, secret });
+    },
     close: async () => {
       for (const server of [as, rs]) {
         server.closeAllConnections();
@@ -384,7 +390,16 @@ export async function startOAuthTestServer(
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const server = await startOAuthTestServer();
+  // `--clients <json>`: clients registered in advance (round 4), as `clients` takes them; then
+  // the server registers nobody itself.
+  const at = process.argv.indexOf("--clients");
+  const clients =
+    at === -1
+      ? undefined
+      : (JSON.parse(process.argv[at + 1] ?? "{}") as OAuthTestServerOptions["clients"]);
+  const server = await startOAuthTestServer(
+    clients === undefined ? {} : { clients, registration: false },
+  );
   process.stdout.write(`${JSON.stringify({ mcpUrl: server.mcpUrl, issuer: server.issuer })}\n`);
   process.on("SIGTERM", () => void server.close().then(() => process.exit(0)));
 }

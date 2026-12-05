@@ -6,7 +6,9 @@
  *   the protocol's own rules (`elicitationFieldIssue`) when a field is left and on Submit, with
  *   the message next to the field; empty optional fields are left out of the answer;
  * - URL mode: the site and the whole address, opened in the browser only when the person clicks
- *   Open page (never fetched before), which answers "accept".
+ *   Open page (never fetched before), which answers "accept". Round 4: when the server refused a
+ *   call until the person finishes there (`completion`), opening does not answer; the card stays,
+ *   saying so, with Done ("accept") and Cancel, until the person or the server says it is done.
  *
  * Everything the server wrote (its message, labels, descriptions, choices, the address) is
  * untrusted: drawn as plain text, never as Markdown or a link.
@@ -16,7 +18,16 @@ import {
   type ElicitationField,
   elicitationFieldIssue,
 } from "@dawg/protocol";
-import { type FormEvent, memo, type ReactNode, useCallback, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { agentTitle } from "../lib/agents.ts";
 import type { ElicitationAnswer, ElicitationItem } from "../state/types.ts";
 import type { TranscriptEnv } from "../transcript/env.ts";
@@ -525,7 +536,11 @@ function ElicitationPage({ item, env, autoFocus, readOnly }: FormProps) {
   const url = item.url ?? "";
   const host = hostOf(url);
   const [sent, setSent] = useState(false);
+  // A page the server waits on (round 4): opened, and waiting for the person or the server.
+  const waits = item.completion === true;
+  const [opened, setOpened] = useState(false);
   const openRef = useRef<HTMLButtonElement>(null);
+  const doneRef = useRef<HTMLButtonElement>(null);
   useFocusOnAppear(openRef, autoFocus && !readOnly);
   const respond = (answer: ElicitationAnswer) => {
     if (sent || readOnly) return;
@@ -536,8 +551,17 @@ function ElicitationPage({ item, env, autoFocus, readOnly }: FormProps) {
   const open = () => {
     if (sent || readOnly) return;
     env.openLink(url);
-    respond({ action: "accept" });
+    if (!waits) {
+      respond({ action: "accept" });
+      return;
+    }
+    setOpened(true);
   };
+  // Focus moves to Done, the next thing to press once the page is finished.
+  useEffect(() => {
+    if (opened) doneRef.current?.focus();
+  }, [opened]);
+  const done = () => respond({ action: "accept" });
   const heading = readOnly
     ? `${item.server} asked you to open a page`
     : `${item.server} asks you to open a page`;
@@ -549,7 +573,11 @@ function ElicitationPage({ item, env, autoFocus, readOnly }: FormProps) {
       shortcuts={
         readOnly || sent
           ? null
-          : { primary: open, secondary: open, escape: () => respond({ action: "cancel" }) }
+          : {
+              primary: opened ? done : open,
+              secondary: opened ? done : open,
+              escape: () => respond({ action: "cancel" }),
+            }
       }
       readOnly={readOnly}
     >
@@ -570,10 +598,48 @@ function ElicitationPage({ item, env, autoFocus, readOnly }: FormProps) {
           </span>
         </p>
       )}
-      {readOnly ? null : (
+      {readOnly ? null : opened ? (
+        <>
+          <p className={styles.hint} role="status">
+            Opened in your browser. Finish there; dawg goes on by itself when {item.server} says you
+            are done.
+          </p>
+          <div className={styles.actions}>
+            <Button
+              ref={doneRef}
+              variant="primary"
+              icon="check"
+              kbd="⏎"
+              aria-keyshortcuts="Enter Meta+Enter"
+              disabled={sent}
+              onClick={done}
+            >
+              Done
+            </Button>
+            <Button
+              variant="default"
+              icon="external"
+              disabled={sent}
+              onClick={() => env.openLink(url)}
+            >
+              Open again
+            </Button>
+            <Button
+              variant="ghost"
+              kbd="esc"
+              aria-keyshortcuts="Escape"
+              disabled={sent}
+              onClick={() => respond({ action: "cancel" })}
+            >
+              Cancel
+            </Button>
+          </div>
+        </>
+      ) : (
         <>
           <p className={styles.hint}>
             It opens in your browser. What you type there goes to the site, not through dawg.
+            {waits && ` ${item.server} waits until you finish there, then dawg tries again.`}
           </p>
           <div className={styles.actions}>
             <Button

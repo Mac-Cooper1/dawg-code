@@ -154,6 +154,7 @@ test("macOS's menus keep their roles around dawg's", async () => {
     (values ?? []).map((value) => value.toLowerCase());
   expect(lower(menus[0]?.items)).toEqual([
     "about",
+    "app.thirdpartynotices",
     "separator",
     "settings.open",
     "separator",

@@ -1,6 +1,12 @@
 import type { SubagentInfo } from "@dawg/protocol";
 import { memo, useState } from "react";
-import { agentActive, agentName, agentStatusText, agentTitle } from "../../lib/agents.ts";
+import {
+  agentActive,
+  agentColorValue,
+  agentName,
+  agentStatusText,
+  agentTitle,
+} from "../../lib/agents.ts";
 import { Button, ConfirmDialog, Icon } from "../../ui/index.ts";
 import styles from "./Tasks.module.css";
 
@@ -33,7 +39,17 @@ export const AgentRow = memo(function AgentRow({ agent, onOpen, onStop }: AgentR
         <StatusMark status={agent.status} />
         <div className={styles.info}>
           <span className={styles.agentText} title={title}>
+            {/* Round 4: its colour beside its type and name, which say the same in words. */}
+            {agent.color && (
+              <span
+                className={styles.agentColor}
+                data-color={agent.color}
+                style={{ background: agentColorValue(agent.color) }}
+                aria-hidden="true"
+              />
+            )}
             <span className={styles.agentType}>{agentName(agent.agentType)}</span>
+            {agent.name && ` “${agent.name}”`}
             {description !== "" && ` · ${description}`}
           </span>
           <span className={styles.meta} data-status={agent.status}>

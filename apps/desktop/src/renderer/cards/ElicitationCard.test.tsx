@@ -302,6 +302,55 @@ describe.each(THEMES)("ElicitationCard (%s)", (theme) => {
     expect(env.respondElicitation).toHaveBeenCalledWith("e1", { action: "accept" });
   });
 
+  it("keeps a page the server waits on until the person says they are done (round 4)", async () => {
+    const user = userEvent.setup();
+    const env = makeEnv();
+    renderInTheme(
+      <ElicitationCard
+        item={pageItem({ completion: true })}
+        shownAgain={false}
+        autoFocus
+        env={env}
+      />,
+      theme,
+    );
+    const card = screen.getByRole("region", { name: "forms asks you to open a page" });
+    expect(card).toHaveTextContent("forms waits until you finish there, then dawg tries again.");
+    expect(within(card).getByRole("button", { name: /^Open page/ })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(env.openLink).toHaveBeenCalledWith("https://example.com/connect?session=test");
+    // Opening does not answer: the card stays, and Done is next.
+    expect(env.respondElicitation).not.toHaveBeenCalled();
+    expect(within(card).getByRole("status")).toHaveTextContent(
+      "Opened in your browser. Finish there; dawg goes on by itself when forms says you are done.",
+    );
+    const done = within(card).getByRole("button", { name: /^Done/ });
+    expect(done).toHaveFocus();
+    await user.click(within(card).getByRole("button", { name: "Open again" }));
+    expect(env.openLink).toHaveBeenCalledTimes(2);
+    expect(env.respondElicitation).not.toHaveBeenCalled();
+    await user.click(done);
+    expect(env.respondElicitation).toHaveBeenCalledWith("e1", { action: "accept" });
+    expect(env.respondElicitation).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up a page the server waits on with Escape", async () => {
+    const user = userEvent.setup();
+    const env = makeEnv();
+    renderInTheme(
+      <ElicitationCard
+        item={pageItem({ completion: true })}
+        shownAgain={false}
+        autoFocus
+        env={env}
+      />,
+      theme,
+    );
+    await user.click(screen.getByRole("button", { name: /^Open page/ }));
+    await user.keyboard("{Escape}");
+    expect(env.respondElicitation).toHaveBeenCalledWith("e1", { action: "cancel" });
+  });
+
   it("warns about an address with letters from another alphabet", () => {
     const env = makeEnv();
     renderInTheme(
@@ -395,6 +444,15 @@ describe("the record and the host", () => {
         pageItem({ state: "answered", response: { action: "accept", content: null } }),
       ),
     ).toBe("You opened the page forms asked for");
+    expect(
+      elicitationRecord(
+        pageItem({
+          completion: true,
+          state: "answered",
+          response: { action: "accept", content: null },
+        }),
+      ),
+    ).toBe("Done on the page forms asked for");
   });
 
   it("names the host of an address, or the address when it does not parse", () => {

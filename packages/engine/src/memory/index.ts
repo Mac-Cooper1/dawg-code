@@ -1,4 +1,12 @@
 export {
+  claudeMemoryFolder,
+  claudeMemoryOffer,
+  claudeProjectKeys,
+  importMemory,
+  type MemoryImportOptions,
+  planMemoryImport,
+} from "./import.ts";
+export {
   type AgentMemoryScope,
   agentMemoryDirectory,
   autoMemoryEnabled,

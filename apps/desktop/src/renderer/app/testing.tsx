@@ -86,6 +86,11 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     markUnread: vi.fn(),
     reviewProjectCode: vi.fn(),
     inspectProject: vi.fn(async (projectDir) => ({ projectDir, items: [], approval: null })),
+    previewMemoryImport: vi.fn(async () => ({ error: "Not in this test." })),
+    importMemory: vi.fn(async () => ({ error: "Not in this test." })),
+    showMemoryImport: vi.fn((projectDir: string | null) =>
+      set({ ui: { ...get().ui, memoryImport: projectDir } }),
+    ),
     answerTrustReview: vi.fn(async () => set({ trustReview: null })),
     listHooks: vi.fn(async (projectDir) => ({ projectDir, hooks: [], disabledBy: null })),
     listSkills: vi.fn(async (projectDir) => ({ projectDir, skills: [], commands: [] })),

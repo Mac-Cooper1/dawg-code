@@ -6,13 +6,19 @@
 import { randomUUID } from "node:crypto";
 import { open as openFile, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { loadInstructions, type Settings } from "@dawg/compat";
+import {
+  type AgentDefinition,
+  loadInstructions,
+  readSessionAgents,
+  type Settings,
+} from "@dawg/compat";
 import type {
   ClientCapabilities,
   ForkPoint,
   SessionSummary as ProtocolSummary,
   SessionStatus,
 } from "@dawg/protocol";
+import { SubagentManager } from "../agents/manager.ts";
 import { childPaths, parentOfChild } from "../agents/store.ts";
 import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/index.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
@@ -45,7 +51,7 @@ import {
   type ForkSessionOptions,
   type ListSessionsOptions,
   type NewSessionOptions,
-  type OpenSessionOptions,
+  type ResumeSessionOptions,
 } from "./types.ts";
 
 const EVENTS_FILE = "events.jsonl";
@@ -180,6 +186,8 @@ export class Engine {
     const ctx = this.#ctx;
     const cwd = path.resolve(options.cwd);
     await assertDirectory(cwd);
+    // Added (round 4): `--agents`, read whole before anything is written.
+    const sessionAgents = sessionAgentsOf(options.agents);
     // A worktree session belongs to its main project: personal settings come from there.
     const projectDir = options.projectDir === undefined ? cwd : path.resolve(options.projectDir);
     if (projectDir !== cwd) await assertDirectory(projectDir);
@@ -233,6 +241,7 @@ export class Engine {
     return this.#start(writer, cwd, {
       ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
       ...(options.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
+      ...(sessionAgents === undefined ? {} : { sessionAgents }),
       settings,
       settingsStamp,
       instructions,
@@ -252,14 +261,30 @@ export class Engine {
     });
   }
 
-  /** Opens a stored session. An already open one is returned as it is. */
+  /**
+   * Opens a stored session. An already open one is returned as it is; it cannot take other MCP
+   * servers then (round 4: they start with the opening).
+   */
   async resumeSession(
     sessionId: string,
-    options: OpenSessionOptions = {},
+    options: ResumeSessionOptions = {},
   ): Promise<SessionRuntime> {
     this.#assertNotDeleting(sessionId);
     const live = this.#open.get(sessionId);
     if (live !== undefined) {
+      if (options.mcpServers !== undefined || options.strictMcpConfig === true) {
+        throw new RuntimeError(
+          "InvalidState",
+          "This session is open already, so its MCP servers stay as they are. Close it to open it with others.",
+        );
+      }
+      // Added (round 4): so do its own agents (`--agents`).
+      if (options.agents !== undefined) {
+        throw new RuntimeError(
+          "InvalidState",
+          "This session is open already, so its agents stay as they are. Close it to open it with others.",
+        );
+      }
       if (options.capabilities !== undefined) live.setCapabilities(options.capabilities);
       return live;
     }
@@ -464,13 +489,15 @@ export class Engine {
   async #openStored(
     cwd: string,
     sessionId: string,
-    options: OpenSessionOptions,
+    options: ResumeSessionOptions,
     forkPoint: ForkPoint | null,
     /** The project when the session's side folder does not say (a new fork). */
     projectFallback: string = cwd,
   ): Promise<SessionRuntime> {
     this.#assertNotDeleting(sessionId);
     const ctx = this.#ctx;
+    // Added (round 4): `--agents` with `--resume`, read whole before the session opens.
+    const sessionAgents = sessionAgentsOf(options.agents);
     const writer = await this.#withStoreErrors(() => this.store.open(cwd, sessionId));
     try {
       const paths = await this.store.paths(cwd, sessionId);
@@ -501,6 +528,12 @@ export class Engine {
         forkPoint: forkPoint ?? stored?.forkPoint ?? null,
       };
       return await this.#start(writer, cwd, {
+        // Round 4: the servers given for this opening (`--mcp-config` with `--resume`), never
+        // those of an earlier one.
+        ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
+        ...(options.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
+        // Round 4: likewise the agents given for this opening (`--agents` with `--resume`).
+        ...(sessionAgents === undefined ? {} : { sessionAgents }),
         settings,
         settingsStamp,
         instructions,
@@ -531,6 +564,8 @@ export class Engine {
       mcpServers?: Readonly<Record<string, unknown>>;
       /** Only `mcpServers` (`--strict-mcp-config`). */
       strictMcpConfig?: boolean;
+      /** Added (round 4): the session's own agents (`--agents`), over every agent file. */
+      sessionAgents?: readonly AgentDefinition[];
     },
   ): Promise<SessionRuntime> {
     const ctx = this.#ctx;
@@ -545,6 +580,17 @@ export class Engine {
         for (const e of eventsFromRecords(records)) log.emit(e.event, e.fields as never, e.time);
       }
       await writeSidecar(paths.dir, init.sidecar);
+      // Added (round 4): with agents of its own, the session's subagents are loaded here with
+      // them; otherwise the runtime loads them from the folders.
+      const agents =
+        init.sessionAgents === undefined || !ctx.subagents
+          ? undefined
+          : await SubagentManager.load({
+              homeDir: ctx.homeDir,
+              cwd,
+              projectDir: init.sidecar.projectDir,
+              sessionAgents: init.sessionAgents,
+            });
       const runtime = await SessionRuntime.start({
         ctx,
         writer,
@@ -560,6 +606,7 @@ export class Engine {
         startSource: init.startSource,
         ...(init.mcpServers === undefined ? {} : { mcpServers: init.mcpServers }),
         ...(init.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
+        ...(agents === undefined ? {} : { agents }),
       });
       this.#open.set(sessionId, runtime);
       return runtime;
@@ -765,4 +812,22 @@ function unique(values: readonly string[]): string[] {
 function storedStatus(sidecar: Sidecar | null, failed: boolean): SessionStatus {
   if (sidecar?.waitingOn) return "waiting";
   return sidecar?.lastTurnFailed || failed ? "error" : "idle";
+}
+
+/**
+ * Added (round 4): the session's own agents (`session.create`'s and `session.resume`'s `agents`,
+ * the command line's `--agents`), read whole: a value with any problem is refused, naming each.
+ */
+function sessionAgentsOf(
+  value: Readonly<Record<string, unknown>> | undefined,
+): AgentDefinition[] | undefined {
+  if (value === undefined) return undefined;
+  const read = readSessionAgents(value);
+  if (read.problems.length > 0) {
+    throw new RuntimeError(
+      "InvalidParams",
+      `The session's agents (--agents) cannot be used: ${read.problems.join(" ")}`,
+    );
+  }
+  return read.agents;
 }

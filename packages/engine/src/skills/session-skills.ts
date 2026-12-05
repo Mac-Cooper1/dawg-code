@@ -14,6 +14,7 @@
  * The session hands itself in through `bind`; the `Skill` tool finds this object in the
  * session's state bag.
  */
+import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -30,6 +31,7 @@ import type { CompatSource } from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
 import type { PermissionEngine, PermissionState } from "../contracts/permissions.ts";
 import type { SessionStateBag, ToolLimits } from "../contracts/tools.ts";
+import type { SkillShellVerdict } from "../hooks/session-hooks.ts";
 import { describeReason } from "../permissions/index.ts";
 import { listingBudgetChars, renderSkillListing } from "./listing.ts";
 import { runInjectedCommand } from "./shell.ts";
@@ -60,7 +62,23 @@ export interface SkillHost {
    * project). Asked only about project code; the person's own skills need no approval.
    */
   allows(source: CompatSource): Promise<boolean>;
+  /**
+   * Added (Phase 4, round 4): PreSkillShellCommand hooks, asked about a skill's `!` commands
+   * once they passed the permission check and before the first runs. Absent: no hooks.
+   */
+  shellHooks?(
+    load: {
+      commandName: string;
+      commandSource: string;
+      invokedBy: SkillInvoker;
+      commands: readonly { command: string; id: string }[];
+    },
+    signal: AbortSignal,
+  ): Promise<SkillShellVerdict>;
 }
+
+/** Who ran a skill, as PreSkillShellCommand hooks are told (`invoked_by`). */
+export type SkillInvoker = "user" | "claude" | "other";
 
 /**
  * A rendered body. `grants` is false when the skill's `allowed-tools` must not apply: project
@@ -249,7 +267,13 @@ export class SessionSkills {
    * output put in their place, and the files `@path` names attached. Fails (with a sentence for
    * whoever ran it) when a command is refused or fails, as documented.
    */
-  async render(skill: SkillDefinition, args: string, signal: AbortSignal): Promise<RenderOutcome> {
+  async render(
+    skill: SkillDefinition,
+    args: string,
+    signal: AbortSignal,
+    /** Added (Phase 4, round 4): who ran it, for PreSkillShellCommand hooks. */
+    invokedBy: SkillInvoker = "other",
+  ): Promise<RenderOutcome> {
     const host = this.#requireHost();
     const expanded = expandSkillBody(
       skill.body,
@@ -265,15 +289,52 @@ export class SessionSkills {
     const approved = isProjectCode(skill)
       ? await host.allows(skill.source).catch(() => false)
       : true;
+    // Each command's id "names no tool call in the transcript" (reference).
+    const ids = new Map<number, string>();
+    const commands = expanded.segments.flatMap((segment, i) => {
+      if (segment.type === "text") return [];
+      ids.set(i, `skill-shell-${randomUUID()}`);
+      return [{ command: segment.command, id: ids.get(i) as string }];
+    });
+    if (commands.length > 0 && !approved) return { ok: false, message: needsApproval(skill) };
+    // Every command passes the permission check, then the hooks answer, before the first runs.
+    for (const { command } of commands) {
+      const refused = this.#checkCommand(skill, command);
+      if (refused !== null) return refused;
+    }
+    const verdict =
+      commands.length === 0 || host.shellHooks === undefined
+        ? null
+        : await host.shellHooks(
+            {
+              commandName: skill.name,
+              // As UserPromptExpansion hooks are told (./commands.ts).
+              commandSource: skill.source.scope === "user" ? "userSettings" : "projectSettings",
+              invokedBy,
+              commands,
+            },
+            signal,
+          );
+    if (verdict?.stop != null) {
+      return {
+        ok: false,
+        message: `Operation stopped by hook: ${verdict.stop.reason ?? ""}`.trim(),
+      };
+    }
     let body = "";
     let prose = "";
-    for (const segment of expanded.segments) {
+    for (const [i, segment] of expanded.segments.entries()) {
       if (segment.type === "text") {
         body += segment.text;
         prose += segment.text;
         continue;
       }
-      if (!approved) return { ok: false, message: needsApproval(skill) };
+      const blocked = verdict?.blocked.get(ids.get(i) ?? "");
+      if (blocked !== undefined) {
+        body += `[not run: blocked by hook: ${blocked}]`;
+        prose += "\n";
+        continue;
+      }
       const ran = await this.#runCommand(skill, segment.command, signal);
       if (!ran.ok) return ran;
       body += ran.body;
@@ -288,11 +349,8 @@ export class SessionSkills {
     return { ok: true, body: text, grants: approved };
   }
 
-  async #runCommand(
-    skill: SkillDefinition,
-    command: string,
-    signal: AbortSignal,
-  ): Promise<CommandOutcome> {
+  /** The permission check on a skill's command: null when it may run, else why it may not. */
+  #checkCommand(skill: SkillDefinition, command: string): { ok: false; message: string } | null {
     const host = this.#requireHost();
     const shown = command.includes("\n") ? command.split("\n")[0]?.concat(" …") : command;
     const state = host.permissionState();
@@ -320,6 +378,17 @@ export class SessionSkills {
         message: `The command \`${shown}\` in ${who} needs permission, and a skill's commands cannot ask for it, so ${who} did not run. Allow it with a permission rule, or in the skill's allowed-tools.`,
       };
     }
+    return null;
+  }
+
+  async #runCommand(
+    skill: SkillDefinition,
+    command: string,
+    signal: AbortSignal,
+  ): Promise<CommandOutcome> {
+    const host = this.#requireHost();
+    const shown = command.includes("\n") ? command.split("\n")[0]?.concat(" …") : command;
+    const who = `/${skill.name}`;
     const result = await runInjectedCommand({
       command,
       cwd: host.cwd,

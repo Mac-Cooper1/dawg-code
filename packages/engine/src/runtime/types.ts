@@ -182,6 +182,24 @@ export interface NewSessionOptions extends OpenSessionOptions {
   mcpServers?: Readonly<Record<string, unknown>>;
   /** Added (round 3): only `mcpServers`, none of the project's or the person's. */
   strictMcpConfig?: boolean;
+  /**
+   * Added (round 4): the session's own agents, in `--agents`'s JSON shape (name to front matter
+   * fields and `prompt`). They come before every agent file and need no approval. InvalidParams
+   * when any cannot be read.
+   */
+  agents?: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Added (round 4): opening a stored session with its own MCP servers, as the command line's
+ * `--mcp-config` and `--strict-mcp-config` give them with `--resume` and `--continue`. They hold
+ * for this opening only: a session keeps nothing of the servers an earlier opening had.
+ */
+export interface ResumeSessionOptions extends OpenSessionOptions {
+  mcpServers?: Readonly<Record<string, unknown>>;
+  strictMcpConfig?: boolean;
+  /** Added (round 4, subagents): the session's own agents for this opening, as for a new one. */
+  agents?: Readonly<Record<string, unknown>>;
 }
 
 export interface ForkSessionOptions extends OpenSessionOptions {

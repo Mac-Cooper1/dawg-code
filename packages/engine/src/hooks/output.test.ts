@@ -444,6 +444,184 @@ describe("tier 3 events: exit codes and JSON output", () => {
   });
 });
 
+describe("round 4 tier 3 events: exit codes and JSON output", () => {
+  const json = (event: string, value: unknown, extra: Partial<HookHandler> = {}) =>
+    interpretRun(event, handler(extra), run({ stdout: JSON.stringify(value) }));
+  const exit2 = (event: string, stderr = "Not now") =>
+    interpretRun(event, handler(), run({ exitCode: 2, stderr }));
+
+  it("PreSkillShellCommand: exit 2, deny, ask, defer, updatedInput and a top-level block block the command", () => {
+    expect(exit2("PreSkillShellCommand", "Destructive command")).toMatchObject({
+      outcome: "blocked",
+      decision: "block",
+      reason: "Destructive command",
+    });
+    // The PreToolUse format, `hookEventName` left as "PreToolUse" so one script serves both.
+    for (const hookEventName of ["PreToolUse", "PreSkillShellCommand"]) {
+      expect(
+        json("PreSkillShellCommand", {
+          hookSpecificOutput: {
+            hookEventName,
+            permissionDecision: "deny",
+            permissionDecisionReason: "No rm",
+          },
+        }),
+      ).toMatchObject({ outcome: "blocked", decision: "block", reason: "No rm", message: "No rm" });
+    }
+    for (const permissionDecision of ["ask", "defer"]) {
+      expect(
+        json("PreSkillShellCommand", { hookSpecificOutput: { permissionDecision } }),
+      ).toMatchObject({ decision: "block", reason: "blocked by a hook" });
+    }
+    expect(
+      json("PreSkillShellCommand", {
+        hookSpecificOutput: { permissionDecision: "allow", updatedInput: { command: "ls" } },
+      }),
+    ).toMatchObject({ decision: "block" });
+    expect(json("PreSkillShellCommand", { decision: "block", reason: "Later" })).toMatchObject({
+      decision: "block",
+      reason: "Later",
+    });
+    // Allow approves nothing: the command runs unless another hook blocks it.
+    expect(
+      json("PreSkillShellCommand", { hookSpecificOutput: { permissionDecision: "allow" } }),
+    ).toMatchObject({ outcome: "success", decision: null });
+    // continue: false fails the invocation.
+    expect(json("PreSkillShellCommand", { continue: false, stopReason: "Frozen" }).stop).toEqual({
+      reason: "Frozen",
+    });
+    // A failure lets the command run, unless onFailure blocks.
+    expect(interpretRun("PreSkillShellCommand", handler(), run({ exitCode: 1 }))).toMatchObject({
+      outcome: "error",
+      decision: null,
+    });
+    expect(
+      interpretRun("PreSkillShellCommand", handler({ onFailure: "block" }), run({ exitCode: 1 })),
+    ).toMatchObject({ outcome: "blocked", decision: "block" });
+  });
+
+  it("ConfigChange: exit 2 and decision block skip the reload, and the reason is never shown", () => {
+    expect(exit2("ConfigChange", "Needs approval")).toMatchObject({
+      outcome: "blocked",
+      decision: "block",
+      message: null,
+    });
+    expect(json("ConfigChange", { decision: "block", reason: "Admins only" })).toMatchObject({
+      outcome: "blocked",
+      decision: "block",
+      message: null,
+    });
+    // systemMessage and continue are discarded.
+    expect(json("ConfigChange", { continue: false, systemMessage: "x" })).toMatchObject({
+      outcome: "success",
+      stop: null,
+      systemMessage: null,
+    });
+  });
+
+  it("PreModelSwitch: exit 2, deny, ask, a block and a timeout cancel the switch; allow and context do not", () => {
+    expect(exit2("PreModelSwitch", "Opus 4.6 is retired")).toMatchObject({
+      outcome: "blocked",
+      decision: "block",
+      reason: "Opus 4.6 is retired",
+    });
+    expect(
+      json("PreModelSwitch", {
+        hookSpecificOutput: {
+          hookEventName: "PreModelSwitch",
+          permissionDecision: "deny",
+          permissionDecisionReason: "Costly",
+          additionalContext: "ignored",
+        },
+      }),
+    ).toMatchObject({ outcome: "blocked", decision: "deny", reason: "Costly", context: [] });
+    expect(
+      json("PreModelSwitch", { hookSpecificOutput: { permissionDecision: "ask" } }),
+    ).toMatchObject({ outcome: "blocked", decision: "ask" });
+    expect(
+      json("PreModelSwitch", { hookSpecificOutput: { permissionDecision: "allow" } }),
+    ).toMatchObject({ outcome: "success", decision: "allow" });
+    expect(json("PreModelSwitch", { decision: "block", reason: "No" })).toMatchObject({
+      decision: "block",
+      reason: "No",
+    });
+    expect(
+      interpretRun("PreModelSwitch", handler(), run({ timedOut: true, exitCode: null })),
+    ).toMatchObject({ outcome: "blocked", decision: "block" });
+    // Plain text is not context on PreModelSwitch.
+    expect(interpretRun("PreModelSwitch", handler(), run({ stdout: "hello" })).context).toEqual([]);
+  });
+
+  it("PostModelSwitch: plain output and additionalContext are context; exit 2 changes nothing", () => {
+    expect(
+      interpretRun("PostModelSwitch", handler(), run({ stdout: "Delegate to subagents." })).context,
+    ).toEqual(["Delegate to subagents."]);
+    expect(
+      json("PostModelSwitch", {
+        hookSpecificOutput: { hookEventName: "PostModelSwitch", additionalContext: "On Opus" },
+      }).context,
+    ).toEqual(["On Opus"]);
+    expect(exit2("PostModelSwitch")).toMatchObject({ outcome: "error", decision: null });
+  });
+
+  it("InstructionsLoaded, CwdChanged and DirectoryAdded: no decision; continue is discarded", () => {
+    for (const event of ["InstructionsLoaded", "CwdChanged", "DirectoryAdded"]) {
+      expect(exit2(event)).toMatchObject({ decision: null });
+      const out = json(event, { continue: false, systemMessage: "Hi", decision: "block" });
+      expect(out).toMatchObject({ decision: null, stop: null });
+      // InstructionsLoaded discards systemMessage too; the other two keep it.
+      expect(out.systemMessage).toBe(event === "InstructionsLoaded" ? null : "Hi");
+    }
+  });
+
+  it("WorktreeCreate: the last non-empty line is the path; any other exit fails; http names it", () => {
+    expect(
+      interpretRun(
+        "WorktreeCreate",
+        handler(),
+        run({ stdout: "\u001b[32mWelcome\u001b[0m\n/tmp/wt/feature-auth\n\n" }),
+      ),
+    ).toMatchObject({ outcome: "success", worktreePath: "/tmp/wt/feature-auth" });
+    // JSON is not read: a command's output is a path, whatever it says.
+    expect(
+      interpretRun("WorktreeCreate", handler(), run({ stdout: '{"decision":"block"}' })),
+    ).toMatchObject({ outcome: "success", worktreePath: '{"decision":"block"}' });
+    for (const exitCode of [1, 2]) {
+      expect(
+        interpretRun("WorktreeCreate", handler(), run({ exitCode, stdout: "/tmp/wt/x" })),
+      ).toMatchObject({ outcome: "error", worktreePath: null });
+    }
+    expect(interpretRun("WorktreeCreate", handler(), run({ stdout: "  \n" }))).toMatchObject({
+      outcome: "error",
+      worktreePath: null,
+    });
+    const http = handler({ type: "http", command: null, url: "http://localhost/x" });
+    expect(
+      interpretHandler("WorktreeCreate", http, {
+        kind: "output",
+        from: "http",
+        text: JSON.stringify({
+          hookSpecificOutput: { hookEventName: "WorktreeCreate", worktreePath: "/abs/wt" },
+        }),
+        durationMs: 3,
+      }),
+    ).toMatchObject({ outcome: "success", worktreePath: "/abs/wt" });
+  });
+
+  it("prompt and agent hooks on PreSkillShellCommand block what they match", () => {
+    const prompt = handler({ type: "prompt", command: null, prompt: "x" });
+    expect(
+      interpretHandler("PreSkillShellCommand", prompt, {
+        kind: "verdict",
+        ok: false,
+        reason: "cannot run",
+        impossible: false,
+        durationMs: 0,
+      }),
+    ).toMatchObject({ outcome: "blocked", decision: "block", reason: "cannot run" });
+  });
+});
+
 describe("Elicitation and ElicitationResult: exit codes and JSON output", () => {
   const json = (event: string, value: unknown) =>
     interpretRun(event, handler(), run({ stdout: JSON.stringify(value) }));

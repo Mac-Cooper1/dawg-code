@@ -98,7 +98,14 @@ export function mcpHandlers(
       }
       const { plan, cwd } = await serverOf(params);
       try {
-        return { url: await manager.signIn(plan, cwd) };
+        const secret = params.clientSecret;
+        return {
+          url: await manager.signIn(
+            plan,
+            cwd,
+            secret === undefined ? {} : { clientSecret: secret },
+          ),
+        };
       } catch (error) {
         return asRuntimeError(error);
       }

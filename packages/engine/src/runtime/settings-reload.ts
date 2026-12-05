@@ -19,12 +19,18 @@
  * A file that was readable and now is not (half-saved, not JSON) would silently drop its rules,
  * deny rules included, so a reload that finds one keeps the settings the session had, says so
  * once, and tries again next turn.
+ *
+ * Added (Phase 4, round 4): ConfigChange hooks are asked before a reload applies (the session's
+ * gate). A block keeps the settings in force; the change is asked about again, with every file
+ * that still differs, only once the files change again. The session's own writes ("always
+ * allow", a hook's rule change) apply without asking, as Claude Code applies the rules it saves.
  */
 import { stat } from "node:fs/promises";
 import {
   type LoadSettingsOptions,
   loadSettings,
   type Settings,
+  type SettingsFileSpec,
   type SettingsProblem,
   settingsFilePaths,
 } from "@dawg/compat";
@@ -82,28 +88,61 @@ export type SettingsCheck =
   | { kind: "unchanged" }
   | { kind: "changed"; settings: Settings }
   /** A file became unreadable: keep the current settings. Reported once per state of the files. */
-  | { kind: "unreadable"; problems: SettingsProblem[] };
+  | { kind: "unreadable"; problems: SettingsProblem[] }
+  /** Added (Phase 4, round 4): a ConfigChange hook blocked the reload. Keep the current settings. */
+  | { kind: "blocked" };
+
+/** Added (Phase 4, round 4): a settings file that differs from the settings in force. */
+export interface ChangedSettingsFile extends SettingsFileSpec {
+  /** This session wrote it ("always allow", a hook's rule change), and nothing else since. */
+  own: boolean;
+}
+
+/**
+ * Added (Phase 4, round 4): asked before a reload applies, with the files that changed; false
+ * keeps the settings in force (ConfigChange hooks).
+ */
+export type SettingsGate = (files: readonly ChangedSettingsFile[]) => Promise<boolean>;
 
 /** Watches one session's settings files, checked at the start of each turn. */
 export class SettingsReloader {
   readonly #options: LoadSettingsOptions;
+  readonly #specs: readonly SettingsFileSpec[];
   readonly #paths: readonly string[];
   /** The stamp of the settings in force; null to load on the first check. */
   #stamp: string | null;
   /** The stamp of files found unreadable and already reported. */
   #reported: string | null = null;
+  /** The stamp of files whose reload a gate refused: asked again only once they change. */
+  #refused: string | null = null;
+  /** Each file's stamp right after this session wrote it. */
+  readonly #own = new Map<string, string>();
 
   constructor(options: LoadSettingsOptions, stamp: string | null) {
     this.#options = options;
-    this.#paths = sessionSettingsPaths(options);
+    this.#specs = settingsFilePaths(options.projectDir, options.homeDir, options.localDir);
+    this.#paths = this.#specs.map((file) => file.path);
     this.#stamp = stamp;
   }
 
-  /** Never throws: a failure to look counts as no change. */
-  async check(current: Settings): Promise<SettingsCheck> {
+  /**
+   * Added (Phase 4, round 4): this session just wrote `path`. A change that is only that write is
+   * passed to the gate as `own`. Never throws.
+   */
+  async noteOwnWrite(path: string): Promise<void> {
+    if (!this.#paths.includes(path)) return;
+    this.#own.set(path, await settingsStamp([path]).catch(() => ""));
+  }
+
+  /**
+   * Never throws: a failure to look counts as no change. With a `gate`, a change that loaded
+   * cleanly is applied only when the gate agrees; it is asked about every file that differs from
+   * the settings in force, and asked again only once the files change again.
+   */
+  async check(current: Settings, gate?: SettingsGate): Promise<SettingsCheck> {
     try {
       const stamp = await settingsStamp(this.#paths);
-      if (stamp === this.#stamp) return { kind: "unchanged" };
+      if (stamp === this.#stamp || stamp === this.#refused) return { kind: "unchanged" };
       const settings = await loadSettings(this.#options);
       const before = unreadable(current);
       const lost = [...unreadable(settings)].filter(([path]) => !before.has(path));
@@ -112,8 +151,21 @@ export class SettingsReloader {
         this.#reported = stamp;
         return { kind: "unreadable", problems: lost.map(([, problem]) => problem) };
       }
+      if (gate !== undefined && this.#stamp !== null) {
+        const now = stamp.split("|");
+        const was = this.#stamp.split("|");
+        const files = this.#specs.flatMap((spec, i): ChangedSettingsFile[] =>
+          now[i] === was[i] ? [] : [{ ...spec, own: this.#own.get(spec.path) === now[i] }],
+        );
+        if (files.length > 0 && !(await gate(files))) {
+          this.#refused = stamp;
+          return { kind: "blocked" };
+        }
+      }
       this.#stamp = stamp;
       this.#reported = null;
+      this.#refused = null;
+      this.#own.clear();
       return { kind: "changed", settings };
     } catch {
       return { kind: "unchanged" };

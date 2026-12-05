@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useActions, useAppStore } from "../state/store.ts";
 import { permissionProjects } from "./PermissionsPage.tsx";
 import { ProjectSetupPage } from "./ProjectSetupPage.tsx";
@@ -6,6 +6,8 @@ import { ProjectSetupPage } from "./ProjectSetupPage.tsx";
 /**
  * Settings → Project setup, connected to the store: the sidebar's projects, starting with the
  * selected session's (else the first), and the report through the engine (`inspectProject`).
+ * Round 4: importing Claude Code's memory (`previewMemoryImport`, `importMemory`), shown on
+ * arrival when `/memory import` asked for it.
  */
 export function ProjectSetupPageContainer() {
   const sessions = useAppStore((store) => store.sessions);
@@ -16,7 +18,9 @@ export function ProjectSetupPageContainer() {
       ? null
       : (store.sessions[store.layout.selectedSessionId]?.summary.projectDir ?? null),
   );
+  const memoryImport = useAppStore((store) => store.ui.memoryImport);
   const actions = useActions();
+  const memoryImportShown = useCallback(() => actions.showMemoryImport(null), [actions]);
   const projects = useMemo(() => permissionProjects(sessions, names), [sessions, names]);
   return (
     <ProjectSetupPage
@@ -25,6 +29,10 @@ export function ProjectSetupPageContainer() {
       homeDir={homeDir}
       inspect={(projectDir) => actions.inspectProject(projectDir)}
       onReview={(projectDir) => actions.reviewProjectCode(projectDir)}
+      previewMemoryImport={(projectDir) => actions.previewMemoryImport(projectDir)}
+      importMemory={(projectDir, hash) => actions.importMemory(projectDir, hash)}
+      memoryImport={memoryImport}
+      onMemoryImportShown={memoryImportShown}
     />
   );
 }

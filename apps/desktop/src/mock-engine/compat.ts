@@ -100,12 +100,10 @@ function tallyItems(project: string): CompatItem[] {
       "partly-supported",
       [
         "Not used by dawg yet: spinnerTipsEnabled.",
-        "For a feature that arrives later in Phase 4, so ignored for now: sandbox.",
+        "Depends on Anthropic's cloud or an Anthropic account, so it does nothing in dawg: apiKeyHelper.",
       ],
     ),
-    item("agent", "reviewer", `${project}/.claude/agents/reviewer.md`, "project", "not-supported", [
-      "Subagents arrive later in Phase 4.",
-    ]),
+    item("agent", "reviewer", `${project}/.claude/agents/reviewer.md`, "project", "loaded"),
     item(
       "agent",
       "release-notes",

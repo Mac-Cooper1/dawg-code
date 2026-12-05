@@ -8,3 +8,5 @@ packages:
 # prebuilt binaries for arm64 and x64 built against Node-API, which Electron loads as they are.
 allowBuilds:
   node-pty: false
+  # electron-builder brings it for Windows installers, which dawg does not build.
+  electron-winstaller: false

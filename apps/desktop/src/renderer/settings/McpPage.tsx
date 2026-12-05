@@ -10,6 +10,11 @@
  * in the browser (through `onOpenLink`, main's validated `openExternal`); the row says "Signing
  * in…" with Cancel while the engine waits for the browser, and follows the server to connected.
  * A signed-in server offers "Sign out".
+ *
+ * A client secret (round 4): a server whose definition names a client registered in advance
+ * (`oauth.clientId`) asks for its secret in the row before signing in, in a password field. It
+ * goes only to the engine, which keeps it with the sign-in in the Keychain; left empty, the one
+ * kept stays (else `MCP_CLIENT_SECRET`). "Change secret…" signs in again with a new one.
  */
 import type { McpImportPlan, McpServerInfo, McpServerState } from "@dawg/protocol";
 import { Switch } from "radix-ui";
@@ -59,6 +64,8 @@ export interface McpPageProps {
   signInMcpServer(
     projectDir: string | null,
     name: string,
+    /** For a client registered in advance (round 4); never shown again or logged. */
+    clientSecret?: string,
   ): Promise<{ url: string } | { error: string }>;
   signOutMcpServer(projectDir: string | null, name: string): Promise<McpServerInfo | null>;
   cancelMcpSignIn(projectDir: string | null, name: string): Promise<McpServerInfo | null>;
@@ -178,14 +185,20 @@ export function McpPage(props: McpPageProps) {
   );
 
   const signIn = useCallback(
-    async (server: McpServerInfo) => {
+    async (server: McpServerInfo, clientSecret?: string) => {
       const dir = shown.current;
       setProblem(null);
-      replace({ ...server, signIn: { status: "signing-in", problem: null } });
+      replace({
+        ...server,
+        signIn: { ...(server.signIn ?? {}), status: "signing-in", problem: null },
+      });
       busy.current += 1;
       let result: Awaited<ReturnType<McpPageProps["signInMcpServer"]>>;
       try {
-        result = await props.signInMcpServer(dir, server.name);
+        result =
+          clientSecret === undefined
+            ? await props.signInMcpServer(dir, server.name)
+            : await props.signInMcpServer(dir, server.name, clientSecret);
       } finally {
         busy.current -= 1;
       }
@@ -362,7 +375,7 @@ export function McpPage(props: McpPageProps) {
                   homeDir={homeDir}
                   onRestart={() => void restart(server)}
                   onToggle={(enabled) => void toggle(server, enabled)}
-                  onSignIn={() => void signIn(server)}
+                  onSignIn={(clientSecret) => void signIn(server, clientSecret)}
                   onSignOut={() => void signOut(server)}
                   onCancelSignIn={() => void cancelSignIn(server)}
                 />
@@ -429,13 +442,27 @@ function ServerRow(props: {
   homeDir: string;
   onRestart(): void;
   onToggle(enabled: boolean): void;
-  onSignIn(): void;
+  onSignIn(clientSecret?: string): void;
   onSignOut(): void;
   onCancelSignIn(): void;
 }) {
   const { server } = props;
   const signIn = server.signIn;
   const signingIn = signIn?.status === "signing-in";
+  // A client registered in advance asks for its secret before signing in (round 4).
+  const clientId = signIn?.clientId ?? null;
+  const [asking, setAsking] = useState(false);
+  const [secret, setSecret] = useState("");
+  const secretId = useId();
+  const secretHintId = useId();
+  const startSignIn = () => {
+    if (clientId === null) props.onSignIn();
+    else setAsking(true);
+  };
+  const stopAsking = () => {
+    setSecret("");
+    setAsking(false);
+  };
   // A sign-in's problem is the state's reason when the server still needs one; said once.
   const problem =
     signIn?.problem != null && signIn.problem !== server.reason ? signIn.problem : null;
@@ -469,6 +496,60 @@ function ServerRow(props: {
             <p className={styles.signingIn} role="status">
               Signing in… Finish in your browser; dawg waits five minutes for it.
             </p>
+          )}
+          {clientId !== null && (
+            <p className={styles.source}>
+              Client registered in advance: <code className={styles.path}>{clientId}</code>
+              {signIn?.clientSecretSaved === true && " · its secret is kept in the Keychain"}
+            </p>
+          )}
+          {asking && !signingIn && (
+            <form
+              className={styles.secretForm}
+              aria-label={`Sign in to ${server.name}`}
+              onSubmit={(event) => {
+                event.preventDefault();
+                const typed = secret.trim();
+                stopAsking();
+                props.onSignIn(typed === "" ? undefined : typed);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  stopAsking();
+                }
+              }}
+            >
+              <label className={styles.fieldLabel} htmlFor={secretId}>
+                Client secret
+              </label>
+              <div className={styles.secretRow}>
+                <input
+                  id={secretId}
+                  className={styles.secretInput}
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  // biome-ignore lint/a11y/noAutofocus: the person just asked for this field.
+                  autoFocus
+                  value={secret}
+                  aria-describedby={secretHintId}
+                  onChange={(event) => setSecret(event.target.value)}
+                />
+                <Button size="sm" variant="primary" type="submit">
+                  Sign in
+                </Button>
+                <Button size="sm" variant="ghost" type="button" onClick={stopAsking}>
+                  Cancel
+                </Button>
+              </div>
+              <p id={secretHintId} className={styles.secretHint}>
+                Kept with the sign-in in the Keychain, never in a settings file.{" "}
+                {signIn?.clientSecretSaved === true
+                  ? "Leave it empty to keep the one dawg has."
+                  : "Leave it empty if the client has none, or to use MCP_CLIENT_SECRET."}
+              </p>
+            </form>
           )}
           {server.notes.length > 0 && (
             <ul className={styles.notes}>
@@ -519,11 +600,25 @@ function ServerRow(props: {
           >
             Cancel
           </Button>
-        ) : server.state === "needs-sign-in" && signIn !== null && server.enabled ? (
-          <Button size="sm" onClick={props.onSignIn} aria-label={`Sign in to ${server.name}`}>
+        ) : server.state === "needs-sign-in" && signIn !== null && server.enabled && !asking ? (
+          <Button size="sm" onClick={startSignIn} aria-label={`Sign in to ${server.name}`}>
             Sign in
           </Button>
         ) : null}
+        {!signingIn &&
+          !asking &&
+          clientId !== null &&
+          signIn?.status === "signed-in" &&
+          server.enabled && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setAsking(true)}
+              aria-label={`Change the client secret for ${server.name}`}
+            >
+              Change secret…
+            </Button>
+          )}
         {!signingIn && signIn?.status === "signed-in" && (
           <Button
             size="sm"

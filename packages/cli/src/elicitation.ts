@@ -5,6 +5,10 @@
  * change. URL mode shows the address and its site, and opens it in the browser only when the
  * person says so. `/decline` and `/cancel` at any prompt stop there.
  *
+ * A page the server refused a call for until the person finishes there (round 4, `completion`):
+ * opening it does not answer, so dawg then waits for Enter (done) or `c`; when the server says
+ * they are done first, the request closes by itself and the call goes on.
+ *
  * The server's message, titles and descriptions are untrusted: they are printed as plain text
  * with control characters taken out, so they cannot move the cursor or recolour the terminal.
  */
@@ -256,6 +260,14 @@ async function answerUrl(
     ).toLowerCase();
     if (text === "o" || text === "open" || text === "y") {
       const opened = await terminal.open(url);
+      if (payload.completion === true) {
+        terminal.line(
+          opened
+            ? "Opened in your browser. Finish there; dawg goes on by itself when the server says you are done."
+            : "Could not open the browser. Open the address above yourself; dawg goes on by itself when the server says you are done.",
+        );
+        return await doneThere(terminal);
+      }
       terminal.line(
         opened
           ? "Opened in your browser. Finish there; the server goes on when it is done."
@@ -265,6 +277,17 @@ async function answerUrl(
     }
     if (text === "n" || text === "no") return { action: "decline" };
     if (text === "c") return { action: "cancel" };
+  }
+}
+
+/** After the page opened, for a call waiting on it: the person says they are done, or cancel. */
+async function doneThere(terminal: ElicitationTerminal): Promise<ElicitationAnswer> {
+  for (;;) {
+    const text = (
+      await prompt(terminal, "Press Enter when you are done there, or c to cancel: ")
+    ).toLowerCase();
+    if (text === "" || text === "d" || text === "done" || text === "y") return { action: "accept" };
+    if (text === "c" || text === "cancel") return { action: "cancel" };
   }
 }
 

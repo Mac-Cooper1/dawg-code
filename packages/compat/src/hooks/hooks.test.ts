@@ -5,12 +5,14 @@ import path from "node:path";
 import type { CompatSource } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  DOCUMENTED_EVENTS,
   eventTier,
   handlerRunsOn,
   isRunningEvent,
   isTier1Event,
   RUNNING_TIER_3_EVENTS,
   TIER_2_EVENTS,
+  UNSUPPORTED_EVENT_REASONS,
 } from "./events.ts";
 import {
   headerVariablesAllowed,
@@ -177,12 +179,12 @@ describe("what dawg does with a handler", () => {
         hookSupport(one({ [event]: [{ hooks: [{ type: "command", command: "x" }] }] })).status,
       ).toBe("loaded");
     }
-    // The tier 3 events whose feature exists run too; the rest do not yet.
+    // The tier 3 events whose feature exists run too; the rest do not, each with why.
     for (const event of RUNNING_TIER_3_EVENTS) {
       expect(eventTier(event)).toBe(3);
       expect(
         hookSupport(one({ [event]: [{ hooks: [{ type: "command", command: "x" }] }] })).status,
-      ).toBe("loaded");
+      ).toBe(event === "WorktreeCreate" ? "partly-supported" : "loaded");
     }
     expect(isRunningEvent("FileChanged")).toBe(false);
     expect(eventTier("PreCompact")).toBe(2);
@@ -220,7 +222,10 @@ describe("what dawg does with a handler", () => {
         { SessionEnd: [{ hooks: [{ type: "prompt", prompt: "x" }] }] },
         "does not run prompt hooks on SessionEnd",
       ],
-      [{ CwdChanged: [{ hooks: [{ type: "command", command: "x" }] }] }, "CwdChanged hooks yet"],
+      [
+        { FileChanged: [{ hooks: [{ type: "command", command: "x" }] }] },
+        "dawg does not run FileChanged hooks: it needs a file watcher",
+      ],
       [
         { Stop: [{ hooks: [{ type: "command", command: "x", shell: "powershell" }] }] },
         "powershell",
@@ -231,6 +236,70 @@ describe("what dawg does with a handler", () => {
       const support = hookSupport(one(value));
       expect(support.status).toBe("not-supported");
       expect(support.notes.join(" ")).toContain(note);
+    }
+  });
+
+  it("round 4: says why each tier 3 event dawg does not run is left out", () => {
+    for (const [event, why] of Object.entries(UNSUPPORTED_EVENT_REASONS)) {
+      expect(eventTier(event)).toBe(3);
+      expect(isRunningEvent(event)).toBe(false);
+      const support = hookSupport(
+        one({ [event]: [{ hooks: [{ type: "command", command: "x" }] }] }),
+      );
+      expect(support).toEqual({
+        status: "not-supported",
+        notes: [`dawg does not run ${event} hooks: ${why}`],
+      });
+    }
+    // Every documented event either runs or has a reason.
+    const tier3 = DOCUMENTED_EVENTS.filter((event) => eventTier(event) === 3);
+    for (const event of tier3) {
+      expect(isRunningEvent(event) || UNSUPPORTED_EVENT_REASONS[event] !== undefined).toBe(true);
+    }
+    for (const event of ["Setup", "PermissionDenied", "TeammateIdle", "FileChanged"]) {
+      expect(UNSUPPORTED_EVENT_REASONS[event]).toBeDefined();
+    }
+    for (const event of ["MessageDisplay", "WorktreeRemove", "TaskCreated", "TaskCompleted"]) {
+      expect(UNSUPPORTED_EVENT_REASONS[event]).toBeDefined();
+    }
+  });
+
+  it("round 4: notes what the new events do differently", () => {
+    // A prompt or agent hook on PreSkillShellCommand loads: it blocks what it matches, as documented.
+    const prompt = hookSupport(
+      one({
+        PreSkillShellCommand: [{ matcher: "Bash", hooks: [{ type: "prompt", prompt: "x" }] }],
+      }),
+    );
+    expect(prompt.status).toBe("loaded");
+    expect(prompt.notes.join(" ")).toContain("every skill command it matches is blocked");
+    // `if` counts on PreSkillShellCommand, as on the tool events.
+    const withIf = hookSupport(
+      one({
+        PreSkillShellCommand: [{ hooks: [{ type: "command", command: "x", if: "Bash(rm *)" }] }],
+      }),
+    );
+    expect(withIf).toEqual({ status: "loaded", notes: [] });
+    // WorktreeCreate makes subagents' worktrees, not the app's worktree sessions.
+    const worktree = hookSupport(
+      one({ WorktreeCreate: [{ hooks: [{ type: "command", command: "x" }] }] }),
+    );
+    expect(worktree.status).toBe("partly-supported");
+    expect(worktree.notes.join(" ")).toContain("isolation: worktree");
+    // CwdChanged has no matcher; the model-switch events take the target model's name.
+    expect(
+      hookSupport(
+        one({ CwdChanged: [{ matcher: "src", hooks: [{ type: "command", command: "x" }] }] }),
+      ).notes,
+    ).toContain("CwdChanged hooks have no matcher, so “src” is ignored (as in Claude Code).");
+    for (const event of [
+      "InstructionsLoaded",
+      "ConfigChange",
+      "DirectoryAdded",
+      "PreModelSwitch",
+    ]) {
+      expect(handlerRunsOn("prompt", event)).toBe(false);
+      expect(handlerRunsOn("http", event)).toBe(true);
     }
   });
 

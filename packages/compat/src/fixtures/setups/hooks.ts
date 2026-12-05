@@ -208,7 +208,7 @@ export const FIXTURES: Record<string, CompatFixture> = {
           scope: "project",
           origin: "claude",
           status: "not-supported",
-          notes: ["FileChanged hooks yet"],
+          notes: ["dawg does not run FileChanged hooks: it needs a file watcher"],
         },
         {
           kind: "hook",
@@ -427,6 +427,64 @@ export const FIXTURES: Record<string, CompatFixture> = {
           origin: "claude",
           status: "invalid",
           notes: ["needs a list of hooks"],
+        },
+      ],
+      approval: null,
+    },
+    ignoreKinds: ["settings"],
+  },
+
+  "hooks/tier-3-round-4": {
+    description:
+      "Tier 3 events added in round 4 load from the person's own settings; a documented event whose feature dawg lacks is reported with why (hooks reference).",
+    files: {
+      "home/.dawg/settings.json": json({
+        hooks: {
+          InstructionsLoaded: [{ matcher: "session_start", hooks: [command("./log-load.sh")] }],
+          ConfigChange: [{ matcher: "project_settings", hooks: [command("./audit-config.sh")] }],
+          PreSkillShellCommand: [{ matcher: "Bash", hooks: [command("./block-rm.sh")] }],
+          PreModelSwitch: [{ matcher: "claude-opus-4-6", hooks: [command("./retired.sh")] }],
+          MessageDisplay: [{ hooks: [command("./plain.sh")] }],
+        },
+      }),
+    },
+    expected: {
+      items: [
+        {
+          kind: "hook",
+          name: "InstructionsLoaded on session_start: ./log-load.sh",
+          scope: "user",
+          origin: "dawg",
+          status: "loaded",
+        },
+        {
+          kind: "hook",
+          name: "ConfigChange on project_settings: ./audit-config.sh",
+          scope: "user",
+          origin: "dawg",
+          status: "loaded",
+        },
+        {
+          kind: "hook",
+          name: "PreSkillShellCommand on Bash: ./block-rm.sh",
+          scope: "user",
+          origin: "dawg",
+          status: "loaded",
+        },
+        {
+          kind: "hook",
+          name: "PreModelSwitch on claude-opus-4-6: ./retired.sh",
+          scope: "user",
+          origin: "dawg",
+          status: "loaded",
+        },
+        {
+          kind: "hook",
+          name: "MessageDisplay: ./plain.sh",
+          scope: "user",
+          origin: "dawg",
+          status: "not-supported",
+          notes: ["dawg does not run MessageDisplay hooks: dawg shows the model's text as it streams"],
         },
       ],
       approval: null,

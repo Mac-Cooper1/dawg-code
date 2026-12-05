@@ -398,9 +398,15 @@ describe("Bash output size", () => {
   });
 
   it("keeps memory bounded for very large output", async () => {
+    // What the tool keeps, not garbage the collector has yet to reach: with the whole suite
+    // running at once, collection lags and the peak measured the machine's load instead. The
+    // config's --expose-gc provides `gc`; without it, this is the looser check it was.
+    const collect = (globalThis as { gc?: () => void }).gc;
+    collect?.();
     const before = process.memoryUsage();
     let peak = 0;
     const sampler = setInterval(() => {
+      collect?.();
       const now = process.memoryUsage();
       peak = Math.max(
         peak,

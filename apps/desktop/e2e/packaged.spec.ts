@@ -1,0 +1,383 @@
+/**
+ * The packaged app end to end: a dawg-code.app built by `pnpm --filter @dawg/desktop package`
+ * (packaging/package.ts), launched as it ships, through Playwright's Electron support. Runs only
+ * when DAWG_PACKAGED_APP names the .app, for example
+ *
+ *   DAWG_PACKAGED_APP=$PWD/dist/mac/dawg-code.app pnpm exec playwright test e2e/packaged.spec.ts
+ *
+ * and is skipped otherwise (the other specs drive the unpacked build in out/).
+ *
+ * The app runs with a temporary HOME, DAWG_HOME and TMPDIR, PATH limited to the system's own
+ * folders (so a ripgrep found must be the bundled one), and DAWG_ENGINE=mock, which a packaged
+ * app ignores. It checks that the window opens on the real engine; that a session's agent
+ * searches with the bundled ripgrep and runs a command in the sandbox (the engine host and the
+ * sandbox runtime work from inside app.asar); that a terminal spawns through node-pty's bundled
+ * build; that llama-server runs from the bundle with its libraries, started as main starts it
+ * (through the watchdog, Electron running as Node from app.asar); that the app menu opens the
+ * third-party notices; and that nothing is written to the person's real home.
+ */
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import {
+  access,
+  constants,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import {
+  type ElectronApplication,
+  _electron as electron,
+  expect,
+  type Page,
+  test,
+} from "@playwright/test";
+
+const appDir = path.resolve(import.meta.dirname, "..");
+const repoRoot = path.resolve(appDir, "..", "..");
+const mockCli = path.join(repoRoot, "packages", "mock-model", "src", "cli.ts");
+
+const packagedApp = process.env.DAWG_PACKAGED_APP?.trim() ?? "";
+const resources = path.join(packagedApp, "Contents", "Resources");
+const executable = path.join(packagedApp, "Contents", "MacOS", "dawg-code");
+
+const MARKER = "packaged-needle-4217";
+const ANSWER = "The bundled programs all answered.";
+
+let root: string;
+let project: string;
+let outside: string;
+let env: Record<string, string>;
+let mock: ChildProcess | null = null;
+let app: ElectronApplication | null = null;
+let page: Page;
+let appId: string;
+/** This person's own temporary folder (macOS's, not the test's). */
+let systemTemp: string;
+/** Everything main and the engine host printed. */
+let appOutput = "";
+const pageErrors: string[] = [];
+/** The person's real files the app could write to, as they were before it ran. */
+let realHomeBefore: Map<string, string>;
+
+test.describe.configure({ mode: "serial" });
+test.skip(
+  packagedApp === "",
+  "Set DAWG_PACKAGED_APP to a built dawg-code.app (pnpm --filter @dawg/desktop package).",
+);
+
+/** Where an app called dawg-code with this bundle id keeps things in a home, if it does. */
+function realHomeCandidates(): string[] {
+  const home = homedir();
+  const library = path.join(home, "Library");
+  return [
+    path.join(home, ".dawg"),
+    path.join(home, ".claude"),
+    path.join(home, ".claude.json"),
+    ...["dawg-code", appId, "Electron"].map((name) =>
+      path.join(library, "Application Support", name),
+    ),
+    ...["dawg-code", appId, `${appId}.ShipIt`].map((name) => path.join(library, "Caches", name)),
+    path.join(library, "Preferences", `${appId}.plist`),
+    path.join(library, "Saved Application State", `${appId}.savedState`),
+    path.join(library, "HTTPStorages", appId),
+    path.join(library, "WebKit", appId),
+    path.join(library, "Logs", "dawg-code"),
+    // Where the notices copy would go if the app ignored TMPDIR.
+    path.join(systemTemp, "dawg-code-notices"),
+  ];
+}
+
+/** Whether each candidate is there, and when it last changed. Reads no file's contents. */
+async function snapshotRealHome(): Promise<Map<string, string>> {
+  const snapshot = new Map<string, string>();
+  for (const file of realHomeCandidates()) {
+    try {
+      const info = await lstat(file);
+      snapshot.set(file, `${info.isDirectory() ? "folder" : "file"} ${info.mtimeMs}`);
+    } catch {
+      snapshot.set(file, "absent");
+    }
+  }
+  return snapshot;
+}
+
+async function startMockServer(scriptFile: string): Promise<string> {
+  const child = spawn(process.execPath, [mockCli, "--script", scriptFile, "--port", "0"], {
+    cwd: repoRoot,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  mock = child;
+  createInterface({ input: child.stderr as NodeJS.ReadableStream }).on("line", (line) => {
+    process.stdout.write(`[mock-model] ${line}\n`);
+  });
+  return new Promise<string>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error("The mock model server did not start")),
+      15_000,
+    );
+    child.once("exit", (code) => reject(new Error(`The mock model server exited (${code})`)));
+    createInterface({ input: child.stdout as NodeJS.ReadableStream }).once("line", (line) => {
+      clearTimeout(timer);
+      const listening = JSON.parse(line) as { event: string; baseUrl: string };
+      if (listening.event === "listening") resolve(listening.baseUrl);
+      else reject(new Error(`Unexpected first line from the mock model server: ${line}`));
+    });
+  });
+}
+
+async function put(file: string, text: string): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, text);
+}
+
+/** The one architecture the app was packaged for: the runtime folder it carries. */
+async function bundledArch(): Promise<string> {
+  const arches = await readdir(path.join(resources, "runtime"));
+  expect(arches).toHaveLength(1);
+  return arches[0] as string;
+}
+
+test.beforeAll(async () => {
+  expect(existsSync(executable), `${executable} is not there`).toBe(true);
+  appId = execFileSync(
+    "/usr/bin/plutil",
+    [
+      "-extract",
+      "CFBundleIdentifier",
+      "raw",
+      "-o",
+      "-",
+      path.join(packagedApp, "Contents", "Info.plist"),
+    ],
+    { encoding: "utf8" },
+  ).trim();
+  systemTemp = execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], {
+    encoding: "utf8",
+  }).trim();
+  realHomeBefore = await snapshotRealHome();
+
+  root = await realpath(await mkdtemp(path.join(tmpdir(), "dawg-packaged-")));
+  project = path.join(root, "project");
+  outside = path.join(root, "outside");
+  const home = path.join(root, "home");
+  await mkdir(home, { recursive: true });
+  await mkdir(outside, { recursive: true });
+  await mkdir(path.join(root, "tmp"), { recursive: true });
+  await put(path.join(project, "README.md"), "# A packaged-app test\n");
+  await put(path.join(project, "src", "marker.ts"), `export const marker = "${MARKER}";\n`);
+  // The project's personal file turns the sandbox on, with sandboxed commands allowed.
+  await put(
+    path.join(project, ".dawg", "settings.local.json"),
+    JSON.stringify({ sandbox: { enabled: true, autoAllowBashIfSandboxed: true } }),
+  );
+  const script = {
+    server: { model: "e2e-model", contextWindow: 32_768 },
+    replies: [
+      {
+        toolCalls: [
+          {
+            id: "call_grep",
+            name: "Grep",
+            arguments: { pattern: "packaged-needle-[0-9]+", path: project, output_mode: "content" },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            id: "call_escape",
+            name: "Bash",
+            arguments: {
+              command: `echo hi > '${path.join(outside, "escaped.txt")}'`,
+              description: "Write outside the project",
+            },
+          },
+        ],
+      },
+      { text: ANSWER },
+    ],
+    lanes: { title: { match: { system: "short title" }, replies: [{ text: "Packaged" }] } },
+  };
+  const scriptFile = path.join(root, "script.json");
+  await writeFile(scriptFile, JSON.stringify(script));
+  const serverUrl = await startMockServer(scriptFile);
+
+  env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) env[key] = value;
+  }
+  delete env.ELECTRON_RENDERER_URL;
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.DAWG_RG_PATH;
+  delete env.DAWG_RUNTIME_BIN;
+  // A packaged app runs the real engine whatever this says.
+  env.DAWG_ENGINE = "mock";
+  env.DAWG_HOME = path.join(root, "data");
+  env.HOME = home;
+  env.TMPDIR = `${path.join(root, "tmp")}/`;
+  // No ripgrep on the way: Grep must find the app's own.
+  env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+  env.SHELL = "/bin/zsh";
+  env.DAWG_TEST_SERVER_URL = serverUrl;
+
+  app = await electron.launch({
+    executablePath: executable,
+    args: [],
+    cwd: root,
+    env,
+    timeout: 30_000,
+  });
+  const record = (chunk: Buffer) => {
+    appOutput += chunk.toString();
+    process.stdout.write(`[app] ${chunk}`);
+  };
+  app.process().stdout?.on("data", record);
+  app.process().stderr?.on("data", record);
+  page = await app.firstWindow();
+  page.on("pageerror", (error) => pageErrors.push(String(error)));
+  await app.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = (() =>
+      Promise.resolve({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
+  }, project);
+});
+
+test.afterAll(async () => {
+  await app?.close();
+  mock?.kill("SIGTERM");
+  if (root) await rm(root, { recursive: true, force: true });
+  if (pageErrors.length > 0) console.log(`Errors in the page:\n${pageErrors.join("\n")}`);
+});
+
+const transcript = () => page.getByRole("log", { name: "Transcript" });
+const composer = () => page.getByRole("textbox", { name: "Message to dawg" });
+const dock = () => page.getByRole("complementary", { name: "Side panes" });
+
+test("the packaged app opens its window on the real engine", async () => {
+  expect(await app?.evaluate(({ app: electronApp }) => electronApp.isPackaged)).toBe(true);
+  const engine = await page.evaluate(
+    () =>
+      (window as Window & { dawgPreload?: { platform: { engine: string } } }).dawgPreload?.platform
+        .engine,
+  );
+  expect(engine).toBe("real");
+  // Main and the app's paths point into the bundle and the temporary data folder.
+  const paths = await app?.evaluate(({ app: electronApp }) => ({
+    resources: process.resourcesPath,
+    appPath: electronApp.getAppPath(),
+    userData: electronApp.getPath("userData"),
+  }));
+  expect(paths?.resources).toBe(await realpath(resources));
+  expect(paths?.appPath).toBe(path.join(await realpath(resources), "app.asar"));
+  expect(paths?.userData.startsWith(root)).toBe(true);
+});
+
+test("the agent searches with the bundled ripgrep and runs a command in the sandbox", async () => {
+  await page
+    .getByRole("button", { name: /^New session/ })
+    .first()
+    .click();
+  await expect(composer()).toBeVisible();
+  await composer().fill("Find the marker, then try writing outside the project.");
+  await composer().press("Enter");
+  await expect(transcript().getByText(ANSWER)).toBeVisible({ timeout: 45_000 });
+
+  // Grep ran: the engine host found rg inside the bundle (PATH has none).
+  expect(appOutput).not.toContain("No ripgrep at");
+  const search = transcript().getByRole("button", { name: /^Searched/ });
+  await expect(search).toBeVisible();
+  if ((await search.getAttribute("aria-expanded")) !== "true") await search.click();
+  await expect(transcript()).toContainText(MARKER);
+  await expect(transcript()).not.toContainText("ripgrep (rg) is not available");
+
+  // The sandbox runtime refused the write from inside the packaged engine host.
+  await expect(
+    transcript().getByRole("button", { name: /sandbox blocked 1 action/ }),
+  ).toBeVisible();
+  expect(existsSync(path.join(outside, "escaped.txt"))).toBe(false);
+});
+
+test("a terminal spawns through the bundled node-pty", async () => {
+  await page
+    .getByRole("navigation", { name: "Side panes" })
+    .getByRole("button", { name: /^Terminal/ })
+    .click();
+  await expect(dock().getByRole("tab", { name: /^Terminal/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await dock().getByRole("button", { name: "New terminal" }).click();
+  const screen = dock().locator(".xterm-rows");
+  await expect(screen).toBeVisible();
+  await dock().locator(".xterm").first().click();
+  await page.keyboard.type("echo packaged-pty-$((40 + 2))");
+  await page.keyboard.press("Enter");
+  await expect(screen).toContainText("packaged-pty-42", { timeout: 15_000 });
+});
+
+test("ripgrep and llama-server run from the bundle, llama-server as main starts it", async () => {
+  const arch = await bundledArch();
+  expect(await app?.evaluate(() => process.arch)).toBe(arch);
+
+  const rg = path.join(resources, "bin", `darwin-${arch}`, "rg");
+  await access(rg, constants.X_OK);
+  expect(execFileSync(rg, ["--version"], { encoding: "utf8", env })).toMatch(/^ripgrep \d+\.\d+/);
+
+  // As the model manager does: Electron runs the watchdog as Node, from inside app.asar, and the
+  // watchdog runs llama-server, which loads its libraries from beside it.
+  const llamaServer = path.join(resources, "runtime", arch, "llama-server");
+  const watchdog = path.join(resources, "app.asar", "out", "main", "watchdog.js");
+  const run = spawnSync(executable, [watchdog, "--", llamaServer, "--version"], {
+    encoding: "utf8",
+    env: { ...env, ELECTRON_RUN_AS_NODE: "1" },
+    timeout: 30_000,
+  });
+  const both = `${run.stdout}${run.stderr}`;
+  expect(run.status, both).toBe(0);
+  expect(both).toMatch(/version: \d+/);
+  expect(both).toContain(arch === "arm64" ? "arm64" : "x86_64");
+});
+
+test("the app menu opens the third-party notices, as a read-only copy", async () => {
+  await app?.evaluate(({ shell }) => {
+    const opened: string[] = [];
+    (globalThis as { openedForTest?: string[] }).openedForTest = opened;
+    shell.openPath = (file: string) => {
+      opened.push(file);
+      return Promise.resolve("");
+    };
+  });
+  await app?.evaluate(({ Menu }) => {
+    Menu.getApplicationMenu()?.getMenuItemById("app.thirdPartyNotices")?.click();
+  });
+  await expect
+    .poll(() => app?.evaluate(() => (globalThis as { openedForTest?: string[] }).openedForTest))
+    .toHaveLength(1);
+  const [copy] =
+    (await app?.evaluate(() => (globalThis as { openedForTest?: string[] }).openedForTest)) ?? [];
+  expect(copy).toBeDefined();
+  // In the app's temporary folder, not inside the bundle.
+  expect((await realpath(copy as string)).startsWith(root)).toBe(true);
+  await expect(access(copy as string, constants.W_OK)).rejects.toThrow();
+  const text = await readFile(copy as string, "utf8");
+  expect(text).toBe(await readFile(path.join(resources, "THIRD-PARTY-NOTICES.txt"), "utf8"));
+  for (const section of ["llama.cpp", "ripgrep", "node-pty", "Electron", "Chromium"]) {
+    expect(text).toContain(section);
+  }
+});
+
+test("nothing is written to the person's real home", async () => {
+  await app?.close();
+  app = null;
+  const after = await snapshotRealHome();
+  const changed = [...after].filter(([file, state]) => realHomeBefore.get(file) !== state);
+  expect(changed).toEqual([]);
+});

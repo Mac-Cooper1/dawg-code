@@ -8,7 +8,7 @@
 import type { PermissionMode } from "@dawg/protocol";
 import { stringify } from "yaml";
 import { BUILT_IN_AGENT_NAMES, refusedAgentName } from "./read.ts";
-import type { AgentMemoryScope } from "./types.ts";
+import type { AgentColor, AgentEffort, AgentMemoryScope } from "./types.ts";
 
 /** Longest name the form accepts; a file name has room for it. */
 export const NEW_AGENT_NAME_MAX = 64;
@@ -48,8 +48,16 @@ export interface NewAgentFile {
   model: string | null;
   permissionMode: PermissionMode | null;
   memory: AgentMemoryScope | null;
-  background: boolean;
+  /**
+   * true or false is written as given; null leaves it out, so the agent takes Claude Code's
+   * default (custom agents start in the background, as built in round 4).
+   */
+  background: boolean | null;
   isolation: "worktree" | null;
+  /** Added (round 4): its display colour; null or absent for none. */
+  color?: AgentColor | null;
+  /** Added (round 4): its effort level; null or absent for the session's. */
+  effort?: AgentEffort | null;
 }
 
 /** One line: front matter values are kept on a single line. */
@@ -71,8 +79,10 @@ export function renderAgentFile(file: NewAgentFile): string {
   if (file.model !== null) fields.model = flat(file.model);
   if (file.permissionMode !== null) fields.permissionMode = file.permissionMode;
   if (file.memory !== null) fields.memory = file.memory;
-  if (file.background) fields.background = true;
+  if (file.background !== null) fields.background = file.background;
   if (file.isolation !== null) fields.isolation = file.isolation;
+  if (file.effort != null) fields.effort = file.effort;
+  if (file.color != null) fields.color = file.color;
   const yaml = stringify(fields, { lineWidth: 0 }).trimEnd();
   const body = file.prompt.replace(/\r\n?/g, "\n").trim();
   return `---\n${yaml}\n---\n${body === "" ? "" : `\n${body}\n`}`;

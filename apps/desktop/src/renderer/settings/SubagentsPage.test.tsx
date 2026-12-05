@@ -40,6 +40,13 @@ function agent(
     status: "loaded",
     overriddenBy: null,
     notes: [],
+    hooks: [],
+    consent: "not-needed",
+    effort: null,
+    omitClaudeMd: false,
+    initialPrompt: null,
+    autoCompactWindow: null,
+    color: null,
     ...partial,
   };
 }
@@ -163,7 +170,9 @@ describe.each(THEMES)("SubagentsPage (%s)", (theme) => {
       "MemoryThe project’s, shared: ~/code/tally/.dawg/agent-memory/code-reviewer",
     );
     expect(reviewer).toHaveTextContent("MCP serversgithub, browser (its own)");
-    expect(reviewer).toHaveTextContent("In the background; In a git worktree of its own");
+    expect(reviewer).toHaveTextContent(
+      "In the background, unless the model waits for it; In a git worktree of its own",
+    );
     expect(reviewer).toHaveTextContent("12 model requests per task");
     expect(reviewer).toHaveTextContent("Skillslint");
     expect(reviewer).toHaveTextContent("The parent’s");
@@ -299,12 +308,102 @@ describe.each(THEMES)("SubagentsPage (%s)", (theme) => {
       prompt: "You check things.",
       tools: ["Read", "Grep"],
       memory: "user",
+      effort: null,
+      color: null,
     });
     await waitFor(() => expect(screen.queryByRole("region", { name: "New subagent" })).toBeNull());
     const yours = await group(/^Yours/);
     await waitFor(() => expect(rowOf(yours, "checker")).toHaveFocus());
     expect(screen.getByRole("status")).toHaveTextContent(
       "Made checker: ~/.dawg/agents/checker.md. New sessions can start it.",
+    );
+  });
+
+  it("shows the round-4 fields, and hooks with whether they wait for approval", async () => {
+    const hook = (event: string, matcher: string | null, name: string, runs = true) => ({
+      event,
+      matcher,
+      name,
+      runs,
+    });
+    const waiting = agent({
+      name: "guarded",
+      description: "Runs with hooks",
+      source: { path: `${TALLY}/.claude/agents/guarded.md`, origin: "claude", scope: "project" },
+      background: true,
+      status: "needs-approval",
+      consent: "needs-approval",
+      hooks: [
+        hook("PreToolUse", "Bash", "./check.sh"),
+        hook("SubagentStop", null, "./done.sh"),
+        hook("Notification", null, "./notify.sh", false),
+      ],
+      color: "purple",
+      effort: "xhigh",
+      omitClaudeMd: true,
+      autoCompactWindow: 150_000,
+      initialPrompt: "Start with the tests.",
+    });
+    const approved = agent({
+      name: "approved",
+      description: "Approved hooks",
+      source: { path: `${TALLY}/.claude/agents/approved.md`, origin: "claude", scope: "project" },
+      consent: "approved",
+      hooks: [hook("PostToolUse", "Edit|Write", "npm run lint")],
+    });
+    const own = agent({
+      name: "own",
+      description: "The person's own",
+      source: { path: `${HOME}/.dawg/agents/own.md`, origin: "dawg", scope: "user" },
+      hooks: [hook("SubagentStop", null, "say done")],
+    });
+    setup(theme, {
+      listSubagents: vi.fn(async () => listing({ agents: [EXPLORE, own, waiting, approved] })),
+    });
+    const project = await group(/^This project/);
+    const row = rowOf(project, "guarded");
+    // The colour by name, with its mark beside it (hidden from VoiceOver).
+    expect(row).toHaveTextContent("ColourPurple");
+    const mark = row.querySelector('[data-color="purple"]');
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect((mark as HTMLElement).style.background).toBe("var(--agent-purple)");
+    expect(row).toHaveTextContent("EffortExtra high, or the nearest level the model has");
+    expect(row).toHaveTextContent("InstructionsStarts without CLAUDE.md and the project’s rules");
+    expect(row).toHaveTextContent("CompactionCounts against 150,000 tokens");
+    expect(row).toHaveTextContent("Initial promptStart with the tests.");
+    const hooks = within(row).getByRole("list", { name: "Hooks, while it works" });
+    const items = within(hooks).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "PreToolUse · Bash./check.sh",
+      "SubagentStop./done.sh",
+      "Notification./notify.shNot run in dawg",
+    ]);
+    expect(row).toHaveTextContent("Hooks, while it worksWait for your approval");
+    const ok = rowOf(project, "approved");
+    expect(ok).toHaveTextContent("Hook, while it worksApproved");
+    expect(ok).not.toHaveTextContent("Colour");
+    const yours = screen.getByRole("list", { name: /^Yours/ });
+    expect(rowOf(yours, "own")).toHaveTextContent("Hook, while it worksRun without asking");
+  });
+
+  it("writes the effort and colour chosen", async () => {
+    const { props, user } = setup(theme);
+    await group(/^This project/);
+    await user.click(screen.getByRole("button", { name: "New subagent" }));
+    const form = screen.getByRole("region", { name: "New subagent" });
+    await user.type(within(form).getByRole("textbox", { name: "Name" }), "checker");
+    await user.type(within(form).getByRole("textbox", { name: "Description" }), "Checks");
+    const effort = within(form).getByRole("combobox", { name: "Effort" });
+    expect(effort).toHaveDisplayValue("The session’s");
+    await user.selectOptions(effort, "High");
+    const colour = within(form).getByRole("combobox", { name: "Colour" });
+    expect(colour).toHaveDisplayValue("None");
+    await user.selectOptions(colour, "Orange");
+    // The swatch beside it follows the choice; the select says it in words.
+    expect(form.querySelector('[data-color="orange"]')).toHaveAttribute("aria-hidden", "true");
+    await user.click(within(form).getByRole("button", { name: "Make subagent" }));
+    expect(props.createSubagent).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "checker", effort: "high", color: "orange" }),
     );
   });
 

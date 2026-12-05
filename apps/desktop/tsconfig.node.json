@@ -18,7 +18,9 @@
     "src/shared",
     "src/mock-engine",
     "e2e",
+    "packaging",
     "electron.vite.config.ts",
+    "electron-builder.config.ts",
     "vitest.config.ts",
     "playwright.config.ts"
   ]

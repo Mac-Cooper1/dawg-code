@@ -247,6 +247,84 @@ describe.each(THEMES)("McpPage (%s)", (theme) => {
     expect(props.cancelMcpSignIn).toHaveBeenCalledWith(TALLY, "linear");
   });
 
+  it("asks for the client secret of a client registered in advance, then signs in with it", async () => {
+    const user = userEvent.setup();
+    const partner: McpServerInfo = {
+      ...LINEAR,
+      name: "partner",
+      signIn: { status: "signed-out", problem: null, clientId: "my-app", clientSecretSaved: false },
+    };
+    const props = setup(theme, {
+      listMcpServers: vi.fn(async (projectDir: string | null) =>
+        listing({ projectDir, servers: [partner] }),
+      ),
+      signInMcpServer: vi.fn(async () => ({ url: AUTHORIZE })),
+    });
+    const list = await screen.findByRole("list", { name: "MCP servers" });
+    expect(list).toHaveTextContent("Client registered in advance: my-app");
+
+    // Escape puts the field away without signing in.
+    await user.click(within(list).getByRole("button", { name: "Sign in to partner" }));
+    const form = screen.getByRole("form", { name: "Sign in to partner" });
+    const field = within(form).getByLabelText("Client secret");
+    expect(field).toHaveFocus();
+    expect(field).toHaveAttribute("type", "password");
+    expect(field).toHaveAccessibleDescription(
+      "Kept with the sign-in in the Keychain, never in a settings file. Leave it empty if the client has none, or to use MCP_CLIENT_SECRET.",
+    );
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("form", { name: "Sign in to partner" })).toBeNull();
+    expect(props.signInMcpServer).not.toHaveBeenCalled();
+
+    await user.click(within(list).getByRole("button", { name: "Sign in to partner" }));
+    await user.keyboard("s3cret-typed{Enter}");
+    expect(props.signInMcpServer).toHaveBeenCalledWith(TALLY, "partner", "s3cret-typed");
+    expect(props.onOpenLink).toHaveBeenCalledWith(AUTHORIZE);
+    expect(screen.queryByRole("form", { name: "Sign in to partner" })).toBeNull();
+    // The page keeps no copy of it.
+    expect(document.body.innerHTML).not.toContain("s3cret-typed");
+
+    // Empty: the engine uses the one it has, or MCP_CLIENT_SECRET.
+    await user.click(await screen.findByRole("button", { name: "Sign in to partner" }));
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(props.signInMcpServer).toHaveBeenLastCalledWith(TALLY, "partner");
+  });
+
+  it("offers to change the secret of a signed-in client registered in advance", async () => {
+    const user = userEvent.setup();
+    const props = setup(theme, {
+      listMcpServers: vi.fn(async (projectDir: string | null) =>
+        listing({
+          projectDir,
+          servers: [
+            {
+              ...SIGNED_IN,
+              signIn: {
+                status: "signed-in",
+                problem: null,
+                clientId: "my-app",
+                clientSecretSaved: true,
+              },
+            },
+          ],
+        }),
+      ),
+      signInMcpServer: vi.fn(async () => ({ url: AUTHORIZE })),
+    });
+    const list = await screen.findByRole("list", { name: "MCP servers" });
+    expect(list).toHaveTextContent(
+      "Client registered in advance: my-app · its secret is kept in the Keychain",
+    );
+    await user.click(
+      within(list).getByRole("button", { name: "Change the client secret for linear" }),
+    );
+    const field = screen.getByLabelText("Client secret");
+    expect(field).toHaveAccessibleDescription(/Leave it empty to keep the one dawg has\.$/);
+    await user.type(field, "new-secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(props.signInMcpServer).toHaveBeenCalledWith(TALLY, "linear", "new-secret");
+  });
+
   it("signs out of a signed-in server", async () => {
     const user = userEvent.setup();
     const props = setup(theme, {

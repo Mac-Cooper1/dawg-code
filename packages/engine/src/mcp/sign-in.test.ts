@@ -4,9 +4,10 @@
  * `/mcp login|logout`), against the scripted model, the stdio test server and the test
  * authorization server. The browser is played by `fetch`.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Setup, setup } from "../host/__fixtures__/setup.ts";
 import { type OAuthTestServer, startOAuthTestServer } from "./__fixtures__/oauth-server.ts";
 import { TEST_SERVER } from "./__fixtures__/servers.ts";
@@ -114,6 +115,51 @@ describe("a session's own MCP servers", () => {
       sessionId: other.session.id,
     });
     expect(its.servers.map((s) => s.name)).toEqual(["db", "mine"]);
+  });
+
+  it("are given again when a stored session is resumed, for that opening only (round 4)", async () => {
+    const st = await start();
+    await writeJson(path.join(st.home, ".dawg", "mcp.json"), {
+      mcpServers: { mine: stdio("mine") },
+    });
+    const c = await st.connect();
+    const snap = await c.client.request("session.create", {
+      cwd: st.project,
+      mcpServers: { own: stdio("own") },
+      strictMcpConfig: true,
+    });
+    const sessionId = snap.session.id;
+    const names = async () =>
+      (await c.client.request("mcp.list", { projectDir: st.project, sessionId })).servers.map(
+        (s) => [s.name, s.scope],
+      );
+    expect(await names()).toEqual([["own", "session"]]);
+    // An open session keeps the servers it opened with.
+    await expect(
+      c.client.request("session.resume", { sessionId, mcpServers: { other: stdio("other") } }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("open already") });
+    // Resuming it without them is fine.
+    await c.client.request("session.resume", { sessionId });
+
+    await st.engine.get(sessionId)?.close();
+    await c.client.request("session.resume", {
+      sessionId,
+      mcpServers: { other: stdio("other") },
+    });
+    expect(await names()).toEqual([
+      ["mine", "user"],
+      ["other", "session"],
+    ]);
+
+    await st.engine.get(sessionId)?.close();
+    await c.client.request("session.resume", { sessionId });
+    // Nothing is kept from an earlier opening.
+    expect(await names()).toEqual([["mine", "user"]]);
+
+    await st.engine.get(sessionId)?.close();
+    await c.client.request("session.resume", { sessionId, strictMcpConfig: true });
+    // Strict with none given: no servers at all.
+    expect(await names()).toEqual([]);
   });
 
   it("are refused when they are not an mcpServers object", async () => {
@@ -237,6 +283,94 @@ describe("signing in over the protocol", () => {
     for (const secret of auth.issued) {
       expect(JSON.stringify(c.events)).not.toContain(secret);
     }
+  });
+
+  it("takes a client secret through mcp.signIn, and never shows it in an event or a log (round 4)", async () => {
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer();
+      probe.listen(0, "127.0.0.1", () => {
+        const free = (probe.address() as { port: number }).port;
+        probe.close(() => resolve(free));
+      });
+    });
+    const SECRET = "typed-in-settings-7f3a";
+    const auth = await startOAuthTestServer({
+      registration: false,
+      clients: {
+        "my-app": { secret: SECRET, redirectUris: [`http://localhost:${port}/callback`] },
+      },
+    });
+    cleanups.push(() => auth.close());
+    const st = await start();
+    await writeJson(path.join(st.home, ".dawg", "mcp.json"), {
+      mcpServers: {
+        secure: {
+          type: "http",
+          url: auth.mcpUrl,
+          oauth: { clientId: "my-app", callbackPort: port },
+        },
+        open: { type: "http", url: `${auth.mcpUrl}?other=1` },
+      },
+    });
+    const written: string[] = [];
+    const write = process.stderr.write.bind(process.stderr);
+    const spies = [
+      vi.spyOn(process.stderr, "write").mockImplementation((chunk, ...rest) => {
+        written.push(String(chunk));
+        return write(chunk, ...(rest as []));
+      }),
+      ...(["log", "info", "warn", "error", "debug"] as const).map((level) =>
+        vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+          written.push(args.map(String).join(" "));
+        }),
+      ),
+    ];
+    cleanups.push(async () => {
+      for (const spy of spies) spy.mockRestore();
+    });
+
+    const c = await st.connect();
+    const secure = async () =>
+      (await c.client.request("mcp.list", { projectDir: null })).servers.find(
+        (s) => s.name === "secure",
+      );
+    expect((await secure())?.signIn).toEqual({
+      status: "signed-out",
+      problem: null,
+      clientId: "my-app",
+      clientSecretSaved: false,
+    });
+    // A server that registers dawg itself takes no secret.
+    await expect(
+      c.client.request("mcp.signIn", { projectDir: null, name: "open", clientSecret: SECRET }),
+    ).rejects.toMatchObject({ code: -32602 });
+
+    const { url } = await c.client.request("mcp.signIn", {
+      projectDir: null,
+      name: "secure",
+      clientSecret: SECRET,
+    });
+    expect(url).not.toContain(SECRET);
+    expect(await follow(url)).toContain("Signed in to secure.");
+    await expect
+      .poll(async () => (await secure())?.signIn, { timeout: 10_000 })
+      .toEqual({ status: "signed-in", problem: null, clientId: "my-app", clientSecretSaved: true });
+    expect(auth.tokenRequests.at(-1)).toEqual({
+      grant: "authorization_code",
+      clientId: "my-app",
+      secret: SECRET,
+    });
+    const out = await c.client.request("mcp.signOut", { projectDir: null, name: "secure" });
+    expect(out.server.signIn).toEqual({
+      status: "signed-out",
+      problem: null,
+      clientId: "my-app",
+      clientSecretSaved: false,
+    });
+
+    expect(JSON.stringify(c.events)).not.toContain(SECRET);
+    expect(written.join("\n")).not.toContain(SECRET);
+    expect(await readFile(path.join(st.home, ".dawg", "mcp.json"), "utf8")).not.toContain(SECRET);
   });
 
   it("refuses /mcp login in a run nobody answers", async () => {

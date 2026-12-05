@@ -49,6 +49,8 @@ describe("sandbox host items", () => {
     expect(isSandboxHost(HOOK)).toBe(false);
     expect(isSandboxHost({ kind: "other", name: "Output style: terse" })).toBe(false);
     expect(codeWords([HOOK, HOST])).toBe("hooks and network hosts");
+    // Round 4: an agent file's hooks, servers or grants are named as a subagent's.
+    expect(codeWords([HOOK, { ...HOOK, kind: "agent" }])).toBe("hooks and subagents");
   });
 });
 

@@ -36,6 +36,7 @@ export {
   type ModelProvider,
   type NewSessionOptions,
   type OpenSessionOptions,
+  type ResumeSessionOptions,
   type RuntimeLimits,
   type TurnOutcome,
 } from "./types.ts";

@@ -9,12 +9,16 @@
  *   main process, so no browser opens: the test follows the address with `fetch`, as a browser
  *   would, and the engine's listener on 127.0.0.1 takes the return;
  * - the server shows connected, with its tools, and offers "Sign out".
+ * - round 4: a server whose definition has a client registered in advance (`oauth.clientId`)
+ *   asks for its client secret in a hidden field first. The secret reaches the authorization
+ *   server and the credential store only: never the page, the settings files or the logs.
  *
  * Sign-ins are kept in a file under the temporary data root (playwright.config.ts sets
  * DAWG_CREDENTIAL_STORE=file), never in the Keychain. Nothing leaves the machine.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -51,11 +55,32 @@ let dataRoot: string;
 let mock: ChildProcess | null = null;
 let auth: ChildProcess | null = null;
 let issuer = "";
+/** Round 4: the authorization server with a client registered in advance, and its secret. */
+let pinnedAuth: ChildProcess | null = null;
+let pinnedIssuer = "";
+const CLIENT_SECRET = "e2e-client-secret-7c41a9";
 let app: ElectronApplication | null = null;
 let page: Page;
 const pageErrors: string[] = [];
 
 test.describe.configure({ mode: "serial" });
+
+/** A port nothing listens on now, for the fixed redirect URI a pinned client registers. */
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+/** Every file under a folder, with its path. */
+async function filesUnder(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true, recursive: true });
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name));
+}
 
 /** Starts a child that prints one JSON line once it listens, and resolves with that line. */
 async function startChild(
@@ -89,9 +114,32 @@ test.beforeAll(async () => {
   const started = await startChild([oauthServer], "oauth");
   auth = started.child;
   issuer = started.first.issuer as string;
+  // Round 4: `partner` has a client registered in advance, with a secret and a fixed callback.
+  const callbackPort = await freePort();
+  const clients = {
+    "my-app": {
+      secret: CLIENT_SECRET,
+      redirectUris: [`http://localhost:${callbackPort}/callback`],
+    },
+  };
+  const pinned = await startChild(
+    [oauthServer, "--clients", JSON.stringify(clients)],
+    "oauth-pinned",
+  );
+  pinnedAuth = pinned.child;
+  pinnedIssuer = pinned.first.issuer as string;
   await writeFile(
     path.join(project, ".mcp.json"),
-    JSON.stringify({ mcpServers: { secure: { type: "http", url: started.first.mcpUrl } } }),
+    JSON.stringify({
+      mcpServers: {
+        secure: { type: "http", url: started.first.mcpUrl },
+        partner: {
+          type: "http",
+          url: pinned.first.mcpUrl,
+          oauth: { clientId: "my-app", callbackPort },
+        },
+      },
+    }),
   );
 
   const scriptFile = path.join(root, "script.json");
@@ -131,6 +179,7 @@ test.afterAll(async () => {
   await app?.close();
   mock?.kill("SIGTERM");
   auth?.kill("SIGTERM");
+  pinnedAuth?.kill("SIGTERM");
   if (root) await rm(root, { recursive: true, force: true });
   if (pageErrors.length > 0) console.log(`Errors in the page:\n${pageErrors.join("\n")}`);
 });
@@ -210,5 +259,69 @@ test("Sign in opens the authorization page; following it connects the server, wi
   expect(kept).toContain(state.issued[0] as string);
   const shown = await page.content();
   for (const secret of state.issued) expect(shown).not.toContain(secret);
+  expect(pageErrors).toEqual([]);
+});
+
+test("a client registered in advance asks for its secret, kept only in the credential store (round 4)", async () => {
+  const row = serverList().getByRole("listitem").filter({ hasText: "partner" });
+  await expect(row).toContainText("Client registered in advance: my-app");
+  await row.getByRole("button", { name: "Sign in to partner" }).click();
+  const form = settingsMain().getByRole("form", { name: "Sign in to partner" });
+  const field = form.getByLabel("Client secret");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("type", "password");
+  await page.keyboard.type(CLIENT_SECRET);
+  await page.keyboard.press("Enter");
+  await expect(form).toHaveCount(0);
+
+  // Main was asked to open the pinned authorization server's page, for the client given.
+  let url = "";
+  await expect
+    .poll(async () => {
+      const opened = await app?.evaluate(
+        () => (globalThis as { openedUrls?: string[] }).openedUrls ?? [],
+      );
+      url = opened?.find((u) => u.startsWith(pinnedIssuer)) ?? "";
+      return url;
+    })
+    .not.toBe("");
+  expect(new URL(url).searchParams.get("client_id")).toBe("my-app");
+  const sent = await fetch(url, { redirect: "manual" });
+  expect(sent.status).toBe(302);
+  const landed = await fetch(sent.headers.get("location") ?? "");
+  expect(await landed.text()).toBe("Signed in to partner. You can close this tab.\n");
+
+  await expect(row).toContainText("Connected", { timeout: 15_000 });
+  await expect(row).toContainText("its secret is kept in the Keychain");
+  await expect(
+    row.getByRole("button", { name: "Change the client secret for partner" }),
+  ).toBeVisible();
+
+  // The authorization server got the secret with the code.
+  const state = (await (await fetch(`${pinnedIssuer}/test/state`)).json()) as {
+    tokenRequests: { grant: string; clientId: string | null; secret: string | null }[];
+  };
+  expect(state.tokenRequests.at(-1)).toEqual({
+    grant: "authorization_code",
+    clientId: "my-app",
+    secret: CLIENT_SECRET,
+  });
+  // Only the credential store holds it: not the page, the project's files or dawg's other files
+  // (settings, logs, sessions).
+  expect(await page.content()).not.toContain(CLIENT_SECRET);
+  expect(await readFile(path.join(project, ".mcp.json"), "utf8")).not.toContain(CLIENT_SECRET);
+  const holding: string[] = [];
+  for (const file of await filesUnder(dataRoot)) {
+    const text = await readFile(file, "utf8").catch(() => "");
+    if (text.includes(CLIENT_SECRET)) holding.push(path.relative(dataRoot, file));
+  }
+  expect(holding).toEqual(["mcp-credentials.json"]);
+
+  // Signing out forgets it.
+  await row.getByRole("button", { name: "Sign out of partner" }).click();
+  await expect(row).toContainText("Needs sign-in", { timeout: 15_000 });
+  await expect
+    .poll(async () => readFile(path.join(dataRoot, "mcp-credentials.json"), "utf8"))
+    .not.toContain(CLIENT_SECRET);
   expect(pageErrors).toEqual([]);
 });
