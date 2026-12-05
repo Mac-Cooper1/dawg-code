@@ -1,0 +1,318 @@
+# dawg-code user guide
+
+dawg-code is a Mac app for working with a coding agent that runs on a model you choose: one it downloads and runs on your Mac, one already in Ollama or LM Studio, or one on another computer. The agent reads code, edits files and runs commands, and asks you first where it should.
+
+dawg-code is in early development and parts of this guide will change. It is compatible with Claude Code configuration files. It is an independent project, not affiliated with Anthropic.
+
+Contents:
+
+- [Getting started](#getting-started)
+- [Models](#models)
+- [Sessions](#sessions)
+- [Permissions](#permissions)
+- [An existing Claude Code setup](#an-existing-claude-code-setup)
+- [The dawg command](#the-dawg-command)
+- [Diagnostics](#diagnostics)
+- [Where dawg keeps things](#where-dawg-keeps-things)
+
+## Getting started
+
+### Install
+
+See [Install](../README.md#install) in the README: which file to download for your Mac, and how to open a build that is not signed yet.
+
+What you need:
+
+- macOS 14 or later.
+- To run catalog models on the Mac: Apple silicon and 24 GB of memory or more. More memory brings larger, more precise models and longer context.
+- Free disk space for the model you choose. The welcome screen shows each model's download size.
+- With less memory, or an Intel Mac, you can still add a model file of your own or connect to a model on another computer.
+
+### The welcome screen
+
+The first time dawg-code opens, it looks at your Mac and shows what it found: the chip, the memory, the free disk space where models are kept, and the macOS version.
+
+Below that is the model it recommends for this Mac, with its download size, the memory it needs, its licence (with a link to read it) and its context window. **Download and start** downloads the model and starts it. On Macs with 48 GB or more it also gets a small helper model, about 1.2 GB, for session titles and web page summaries, so the main model stays on your conversation.
+
+While a model downloads you see its progress, speed and time left, with Pause and Cancel. A dropped connection or a relaunch resumes the download where it stopped. Every file is checked against its SHA-256 before it is used.
+
+Other choices:
+
+- **Use the copy from Ollama** (or LM Studio) appears in place of the download when one of those apps already has the same model. dawg uses that file where it is.
+- **More options** lists the other catalog models, with whether each fits this Mac, and models you already have.
+- **Add a model file…** runs any GGUF file you choose. The memory check is skipped after a warning. This is the way to try a small model on a smaller Mac.
+- **Connect to a server…** uses a model on another computer: llama-server, LM Studio, Ollama or any OpenAI-compatible server.
+
+When no catalog model fits, the screen says so and offers a model file and a server instead. On an Intel Mac it says that catalog models need Apple silicon and offers Connect to a server first. The Intel build running on an Apple silicon Mac, through Rosetta, cannot run models there; the app says so and points to the Apple silicon download.
+
+After the download, nothing needs an account, and nothing leaves your Mac unless you connect a server or the agent uses a web tool.
+
+### Appearance
+
+Dark and light themes are both complete. Settings → General → Appearance offers Match macOS (the default), Dark and Light. The moon or sun button in the title bar switches between Dark and Light.
+
+### Getting around
+
+- ⌘K opens the command palette, which lists every action and session.
+- ⌘, opens Settings. ⌘/ shows the keyboard shortcuts, as does Settings → Shortcuts.
+- Every action can be reached from the keyboard, and controls carry VoiceOver labels.
+
+## Models
+
+Settings → Models manages everything that runs your sessions.
+
+| Section                | What it holds                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------- |
+| Running now            | The model in use, the memory it takes, and idle unload                                            |
+| On this Mac            | Models you have, with Start, make default and delete; **Add a model file (.gguf)…**               |
+| Helper model           | The small helper model: download, turn off, remove                                                |
+| Downloads              | Downloads in progress, with pause and cancel                                                      |
+| Available for this Mac | Catalog models that fit, each with its size and licence                                           |
+| Servers                | Ollama and LM Studio when they are running, and servers you added; **Look again** checks for them |
+
+**The catalog.** A list of models chosen for coding with tools, each with a fixed file, size, SHA-256 and the memory it needs. dawg recommends the best one that fits your Mac's memory and chip.
+
+**Where model files go.** Downloads go to the shared Hugging Face cache, `~/.cache/huggingface/hub`, so other tools can use them too. `HF_HOME` and `HF_HUB_CACHE` are honoured. Models that LM Studio or Ollama already downloaded are found and used in place; dawg never moves or changes their files.
+
+**Model files.** Any GGUF file works. dawg warns when it may not fit in memory and lets you start it anyway.
+
+**Ollama and LM Studio.** When either is running on this Mac, its models are offered under Servers. dawg never switches to one without you choosing it.
+
+**Remote servers.** Any OpenAI-compatible server: give its address and, if it needs one, a key. The key is kept encrypted with the macOS Keychain, not in a settings file. dawg reads the server's real context window rather than assuming one.
+
+**The helper model.** A tiny catalog model (MiniCPM5 1B) that runs beside the main one and answers side requests: session titles and WebFetch's page summaries. It starts with the main model, whatever kind that is. Turn it off in Settings → Models; the main model then answers those requests, as it does whenever the helper is not answering.
+
+**Idle unload.** Off by default. Choose a time, and the model is unloaded after it sits idle that long, giving the memory back. It loads again with your next message.
+
+**Switching models.** The model picker in the composer changes a session's model. Changing the bundled model or its context restarts the runtime.
+
+## Sessions
+
+### Starting a session
+
+- **New session…** (⌘N) asks for a folder and opens a session there.
+- **New session in a worktree…** is for git projects. dawg makes `.dawg/worktrees/<name>` on a new branch `dawg/<name>` from the base you choose, copies in the untracked files `.worktreeinclude` lists (such as local environment files), and runs the session there. Several worktree sessions can run at once without getting in each other's way.
+
+The sidebar groups sessions by project, newest activity first. ⌥⌘F searches them by title. A mark beside each says where it stands:
+
+| Mark          | Meaning                                       |
+| ------------- | --------------------------------------------- |
+| Spinning ring | Working                                       |
+| Amber "!"     | Needs you: a permission, a question or a plan |
+| Blue dot      | Finished since you last looked                |
+| Dashed ring   | Queued, waiting for the model                 |
+| Red ×         | The last turn failed                          |
+| None          | Idle                                          |
+
+Several sessions can run at once. With one local model they take turns on it, and the sidebar shows which are queued. When the window is not in front, a notification says when a session needs you or finishes, and the Dock badge counts sessions that need you. Both can be turned off in Settings → General.
+
+### The composer
+
+- Enter sends. Shift+Enter starts a new line.
+- `/` opens the command menu: built-in commands, your custom commands and skills, and prompts from MCP servers.
+- `@` opens a fuzzy search of the project's files and inserts a mention. MCP servers' resources appear there too.
+- Images can be pasted or dropped when the model can see images.
+- The **mode picker** sets the permission mode (see [Permissions](#permissions)). Shift+Tab cycles through Ask first, Accept edits and Plan; the other modes are in the menu.
+- The **model picker** changes the session's model. The **effort picker** sets how long the model thinks, from the levels the model offers. Lower effort is the biggest speed lever on a slower Mac.
+- The **context meter** shows how much of the context window is used. Its tooltip breaks that down and offers `/compact`.
+- The Stop button, or Esc, stops the turn.
+
+**Queued messages.** Messages you send while the agent is working wait in a queue and show as queued. Stopping a turn holds them above the composer, unsent, with Send now and Remove.
+
+**Compaction.** When the conversation fills about 65% of the context window (the threshold depends on the model), dawg summarises it so work can go on. `/compact`, optionally followed by what to focus on, does it now. The transcript keeps everything; only what the model sees shrinks.
+
+### Decision cards
+
+When the agent needs you, a card appears in the transcript where it stopped:
+
+- **Permission:** what will run or change, and why it asks. Allow once; Always allow, which shows the exact rule it will save; or Deny, with an optional note to the agent.
+- **Question:** the agent's options, or an answer of your own.
+- **Plan:** the proposed plan, with Approve, Approve and accept edits, or Keep planning with your feedback.
+
+Text you send from the composer while a card is open answers that card: it denies the command with your note, answers the question, or keeps planning with your feedback.
+
+### Resuming after a relaunch
+
+You can quit even in the middle of a turn. When dawg-code opens again, every session comes back with its transcript, cards still waiting, your unsent draft and your queued messages. Queued messages come back held, so nothing is sent until you choose Send now. Images in unsent messages are not kept; the message says so.
+
+### Session actions
+
+From the sidebar or the command palette:
+
+- **Rename** a session (titles are written by the model after the first turn).
+- **Fork** it: a new session that starts with a copy of this one's conversation.
+- **Archive** it. For a worktree session, archiving removes the worktree and its branch only when nothing would be lost: no uncommitted changes, and the branch merged into its base. Otherwise the worktree is kept and dawg says why.
+- **Mark as unread**, or **Delete**.
+
+### Rewind
+
+Press Esc twice in an empty composer while nothing is running, type `/rewind`, or choose "Rewind to an earlier point…" in the command palette. dawg lists the points you can go back to, newest first, with each message, its time and the files its turn changed. Then choose:
+
+1. Restore files and conversation.
+2. Restore the conversation.
+3. Restore files (only when there are files to put back).
+4. Summarise from here.
+
+Restoring the conversation opens a fork from before that message, with the message back in the composer. The original session stays in the sidebar. If a file was changed outside dawg since, it asks before overwriting it.
+
+Changes made by shell commands are not tracked by rewind. The Changes pane, which uses git, shows the full picture.
+
+### Side panes
+
+The pane dock sits to the right of the transcript. ⌥⌘B shows or hides it, and ⌥⌘1 to ⌥⌘5 open each pane.
+
+| Pane     | What it does                                                                                                                                                                                                 |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Changes  | Everything changed in the session's working tree, per file, side by side or inline. Select lines to comment; comments go to the agent as one message with file and line references. Revert a file or a hunk. |
+| Files    | The project tree and an editor. Files the agent touched are marked. The agent notices edits you save here.                                                                                                   |
+| Terminal | Your own shell tabs in the session's folder. The agent never types here. Selected output can be sent to the composer.                                                                                        |
+| Plan     | The current or last approved plan.                                                                                                                                                                           |
+| Tasks    | The agent's task list, background commands and background subagents, with their output and Stop.                                                                                                             |
+
+### Plans, memory and subagents
+
+- **Plan mode** (`/plan`, or the mode picker) lets the agent read and plan without changing anything, then shows the plan on a card for approval.
+- **Instruction files.** `/init` asks the agent to study the project and write or improve its instruction file (`CLAUDE.md`, or `AGENTS.md` where the project uses those).
+- **Memory.** Each project has a memory folder the agent keeps notes in, with a `MEMORY.md` index whose first lines are read at the start of each session. `/memory` opens it in the Files pane.
+- **Subagents.** The agent can hand work to subagents: the built-in Explore, Plan and general-purpose agents, or ones you define. Each shows as a card in the transcript; "Open transcript" shows its own conversation. Background agents are listed in the Tasks pane. Settings → Subagents lists every agent a project's sessions can use, and "New subagent" writes a new one under `.dawg/agents`.
+- **Web tools.** WebFetch reads a page and asks before each new domain. It refuses addresses on your Mac and your local network. WebSearch has no built-in service: choose Brave Search, Tavily or a SearXNG instance in Settings → Web, or leave it off.
+
+## Permissions
+
+### Modes
+
+| Mode in the app | Setting name        | File edits                                 | Shell commands                     |
+| --------------- | ------------------- | ------------------------------------------ | ---------------------------------- |
+| Ask first       | `default`           | Ask                                        | Ask, except read-only commands     |
+| Accept edits    | `acceptEdits`       | Allowed inside the working folders         | Ask, except read-only commands     |
+| Plan            | `plan`              | Blocked                                    | Read-only commands run; others ask |
+| Don't ask       | `dontAsk`           | Only what rules allow; the rest is refused | Same                               |
+| Bypass          | `bypassPermissions` | Allowed                                    | Allowed                            |
+
+- The command line also accepts `manual` for `default`.
+- Reading and searching never ask. A read-only command is one on a short, conservative list of programs and flags that cannot change anything, such as listing, reading, searching and read-only git commands.
+- Whatever the mode, except Bypass, dawg always asks before writing to `.git/`, to settings files under `.dawg/` or `.claude/`, or outside the working folders.
+- In Bypass, deny rules still apply, ask rules still ask, and so do commands dawg cannot parse and removing the filesystem root, your home folder or a working folder. A project's own settings cannot turn Bypass on, and `permissions.disableBypassPermissionsMode` turns it off entirely.
+
+### Rules
+
+Rules use the `Tool(specifier)` form in `permissions.allow`, `permissions.ask` and `permissions.deny`:
+
+| Rule                   | Matches                            |
+| ---------------------- | ---------------------------------- |
+| `Bash(npm run test *)` | Commands starting with that prefix |
+| `Read(./secrets/**)`   | Paths, in gitignore-style patterns |
+| `Edit(src/**)`         | Edits and writes under `src/`      |
+| `Bash`                 | Every use of the tool              |
+
+Deny rules win, then ask rules, then allow rules, then the mode. A shell command joined with `&&`, `;` or `|`, or holding a substitution, is split, and every part must be allowed. A command dawg cannot read with confidence always asks. A redirection that writes a file (`>`, `>>`) counts as a file edit.
+
+Rules are not a sandbox. An allowed `python -c`, or a package script, can do anything. To protect secrets, use deny rules such as `Read(./.env)`, and the sandbox.
+
+### Settings → Permissions
+
+Set the default mode, and view and edit allow, ask and deny rules in each scope:
+
+| Scope                     | File                        | Who it applies to                                                                   |
+| ------------------------- | --------------------------- | ----------------------------------------------------------------------------------- |
+| Personal for this project | `.dawg/settings.local.json` | You, in this project and its worktrees. Kept out of git. "Always allow" saves here. |
+| Shared with the project   | `.dawg/settings.json`       | Everyone who works on the project, through git.                                     |
+| Yours everywhere          | `~/.dawg/settings.json`     | You, in every project.                                                              |
+
+Claude Code's files at each scope are shown beside dawg's, read-only. Open sessions pick up a change at their next turn.
+
+### The sandbox for shell commands
+
+Shell commands can run inside macOS's own sandbox. It is off until you turn it on in Settings → Permissions, with `"sandbox": { "enabled": true }` in a settings file, or with `dawg --sandbox`. With it on:
+
+- Commands can write only inside the working folders and a temporary folder of their own.
+- They reach the network only through a local proxy that allows the hosts you list (`sandbox.network.allowedDomains`). `WebFetch(domain:…)` rules count too.
+- A command that fails in the sandbox can be retried outside it, after a normal permission prompt.
+- "Run sandboxed commands without asking" is off by default. Only your own settings can turn it on, not a project's shared file.
+
+A project's shared settings cannot loosen the sandbox, and hosts a project's files open wait for your approval of the project's setup. The [README](../README.md#compatibility) has the details.
+
+## An existing Claude Code setup
+
+dawg-code reads Claude Code's configuration files, so a project and a home folder already set up for Claude Code work without conversion. What it reads:
+
+- **Instructions:** `CLAUDE.md`, `CLAUDE.local.md` and `.claude/rules/` from your home folder down to the project, with `@` imports. `AGENTS.md` is read when there is no `CLAUDE.md`.
+- **Settings:** permissions, environment variables, extra directories, the sandbox, hooks and the MCP settings, from Claude Code's settings files at each scope.
+- **Hooks**, with every handler type and most events.
+- **Skills** (`skills/<name>/SKILL.md`) and **custom commands** (`commands/**/*.md`).
+- **Subagents** (`agents/*.md`).
+- **MCP servers** from a project's `.mcp.json`. Servers in Claude Code's own user configuration are listed and can be imported (Settings → MCP servers, or `/mcp import`), which shows what will be copied first.
+- **Memory.** Claude Code's auto memory for a project can be imported once into dawg's memory: "Import…" in Settings → Project setup, or `/memory import`. dawg shows what it will copy first and never overwrites its own files.
+
+How dawg treats them:
+
+- **Claude Code's files are only read.** dawg writes its own files under `.dawg/` and `~/.dawg/`, never under `.claude/`.
+- **`.dawg` wins on conflict.** Settings, skills and agents in `.dawg/` folders sit beside the `.claude/` ones and take their place when both define the same thing.
+- **Project code waits for your consent.** Hooks, MCP servers, skills and commands that run shell commands or allow tools, and sandbox hosts that come from a project's files, run only after you approve them. The trust dialog opens the first time you open such a project, and again whenever those definitions change. It lists each item and what it does. Hooks in Claude Code's own `~/.claude/settings.json` wait for your approval too, since dawg did not write them; hooks in your own `~/.dawg/settings.json` do not.
+- **Model names are mapped.** Agent and skill files may name Anthropic models. dawg runs them on the session's model instead.
+- **Unsupported fields are reported, not dropped silently.**
+
+**Settings → Project setup** shows the compatibility report for the project of the session in front and your home folder: every item found, grouped as Loaded, Needs approval, Partly supported, Not supported and Invalid, each with where it came from and what dawg ignores and why. "Review…" opens the trust dialog. The first time you open a project with a Claude Code setup, a notice links there. `dawg compat` prints the same report.
+
+Settings → Hooks, Settings → Skills and commands, Settings → Subagents and Settings → MCP servers list each kind of item with its source. MCP servers can be signed in to, restarted and turned off there.
+
+[compatibility.md](compatibility.md) lists every Claude Code feature and where dawg stands on it.
+
+## The dawg command
+
+`dawg` is the same engine on the command line. For now it runs from a checkout of this repository (`pnpm dawg …`); the app does not install it. The full reference is [packages/cli/README.md](../packages/cli/README.md).
+
+```sh
+dawg [options] [prompt]          interactive session
+dawg -p [options] [prompt]       one unattended turn; prints the result and exits
+dawg serve [options]             the engine protocol on standard input and output
+dawg compat [path] [--json]      the compatibility report for a folder
+```
+
+It needs a model: `--endpoint <url>` for any OpenAI-compatible server, or `--model-file <path.gguf>` to run a file with the bundled runtime. An API key comes only from the `DAWG_API_KEY` environment variable.
+
+`-p` runs one turn with nobody to ask: a permission request is refused unless a rule or the mode allows it. `--output-format` chooses `text`, `json` (one object with the result, usage and session id) or `stream-json` (every engine event, one per line). Other common options: `--permission-mode`, `--allowedTools`, `--disallowedTools`, `--max-turns`, `--continue`, `--resume <id>`, `--effort`, `--sandbox`. A `-p` run never runs project code you have not approved. `--approve-project-code` approves what the project defines now; use it only in projects you trust.
+
+```sh
+pnpm dawg -p "fix the failing test" --endpoint http://127.0.0.1:8080/v1 \
+  --permission-mode acceptEdits --allowedTools "Bash(npm test *)" --output-format json
+```
+
+## Diagnostics
+
+**Logs.** Main's and the engine host's output goes to `<data root>/logs/main.log`, rotated at 5 MB with three older files kept. The bundled runtime keeps `runtime.log` and `llama-server.log` in the same folder, and `helper-runtime.log` and `helper-llama-server.log` for the helper model. The data root is `~/.dawg`, or `$DAWG_HOME` when that is set. Nothing goes to `~/Library/Logs`. Before each line of `main.log` is written, dawg takes out the keys and tokens it knows how to find (Authorization headers, values under names such as `apiKey` or `GITHUB_TOKEN`, OAuth values, private key blocks, keys of the shapes services hand out, and the keys you stored in dawg), and prompt and file text become their length. Every log is put through the same redaction again when it goes into an export. Redaction only knows those names and shapes, so look through a log before you share it. What prints in the terminal, when you run the app from source, is unchanged.
+
+**Crash reports.** Electron's crash reporter saves them locally, under `<data root>/crashes`. Nothing is uploaded. An export includes them only if you ask (below).
+
+**Export diagnostics.** Choose Help → Export diagnostics…, Settings → General → Diagnostics, or Export diagnostics in the command palette (⌘K). A dialog lists everything that will go in before anything is saved:
+
+- the logs;
+- the hardware profile;
+- the app, Electron and runtime versions;
+- the model and runtime settings;
+- a summary of the compatibility report for your own setup and the project of the session shown.
+
+In every text file your home folder is written `~`, and the app's settings give the projects dawg has told you about only as a count.
+
+Two more parts go in only if you tick their boxes, both off by default:
+
+- **"Include this session's transcript"**: the conversation of the session shown (its last 10 MB), with the keys and tokens dawg knows taken out.
+- **"Include crash reports"**: the newest ten crash reports, with how many there are and the date of the newest. A crash report holds pieces of what was in memory when the app crashed, such as prompt text, file contents or keys, and nothing can be taken out of it. When there are none, the dialog says so and offers no box.
+
+Save… writes a zip where you choose. dawg uploads nothing; attach the zip to an issue yourself if you want to. Look through it before you attach it to a public issue.
+
+## Where dawg keeps things
+
+| What                                     | Where                                                               |
+| ---------------------------------------- | ------------------------------------------------------------------- |
+| Your settings                            | `~/.dawg/settings.json`                                             |
+| Sessions, checkpoints and project memory | `~/.dawg/projects/<project>/`                                       |
+| Logs and crash reports                   | `~/.dawg/logs/`, `~/.dawg/crashes/`                                 |
+| Approvals of project code                | `~/.dawg/trust.json`                                                |
+| Model files                              | `~/.cache/huggingface/hub`                                          |
+| Keys for servers and web search          | `~/.dawg/`, encrypted with the macOS Keychain                       |
+| MCP sign-ins                             | The macOS Keychain                                                  |
+| A project's settings                     | `.dawg/settings.json` (shared), `.dawg/settings.local.json` (yours) |
+| Worktrees                                | `.dawg/worktrees/` in the project                                   |
+
+Setting `DAWG_HOME` moves everything kept under `~/.dawg`.

@@ -91,6 +91,27 @@ export function buildScript(command: string, cwdFile: string | null): string {
   return `__dawg_cwd_file=${shellQuote(cwdFile)}; trap 'pwd >| "$__dawg_cwd_file" 2>/dev/null' EXIT; ${command}`;
 }
 
+/**
+ * Added (round 5): where a session keeps the function that lists its `CLAUDE_ENV_FILE` files
+ * (../../hooks): what SessionStart, CwdChanged and FileChanged hooks wrote there.
+ */
+export const ENV_FILES_STATE_KEY = "bash.envFiles";
+
+/** The session's env files now, in order; none where the session keeps none. */
+export function sessionEnvFiles(state: SessionStateBag): readonly string[] {
+  return state.get<(() => readonly string[]) | null>(ENV_FILES_STATE_KEY, () => null)?.() ?? [];
+}
+
+/**
+ * Added (round 5): the start of a command's script that runs the env files first, as
+ * documented ("Each Bash command runs the file's contents as shell code before the command
+ * itself"). What they print is dropped, so the command's output stays its own. On the same line
+ * as the command, so its line numbers still match.
+ */
+export function envFilePrelude(files: readonly string[]): string {
+  return files.map((file) => `{ . ${shellQuote(file)}; } >/dev/null 2>&1; `).join("");
+}
+
 // ---------------------------------------------------------------------------------------------
 // The shell's working directory, which persists between calls
 // ---------------------------------------------------------------------------------------------

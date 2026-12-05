@@ -11,6 +11,7 @@ export {
   isProjectCode,
   listingDescription,
   MAX_LISTING_DESCRIPTION_CHARS,
+  readSkillFile,
   refusedName,
 } from "./read.ts";
 export { skillItem, skillItemName, skillsReportProvider } from "./report.ts";

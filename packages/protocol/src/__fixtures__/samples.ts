@@ -17,12 +17,53 @@ import type {
 import { PROTOCOL_VERSION } from "../common.ts";
 import type { EventName, EventPayloadInput } from "../events.ts";
 import type { McpServerInfo } from "../mcp.ts";
+import type { MarketplaceInfo, PluginInfo } from "../plugins.ts";
+import type { OutputStyleChoice, OutputStyleInfo, StatusLine } from "../presentation.ts";
 import type { SubagentDefinition, SubagentInfo } from "../subagents.ts";
 import type { MethodName, MethodParams, ResultInput } from "../methods.ts";
 import type { SessionSnapshot } from "../methods.ts";
 
 const base = { sessionId: "s1", seq: 1, time: 1_700_000_000_000 };
 const cwd = "/tmp/project";
+
+/** Added (round 5): output styles and the status line (presentation.ts). */
+const outputStyleDefault: OutputStyleInfo = {
+  name: "default",
+  description: "dawg's own way of working, with no style added",
+  builtIn: true,
+  source: null,
+  label: null,
+  keepCodingInstructions: true,
+  status: "loaded",
+  overriddenBy: null,
+  notes: [],
+};
+const outputStyleCustom: OutputStyleInfo = {
+  name: "Diagrams first",
+  description: "Lead every explanation with a diagram",
+  builtIn: false,
+  source: { path: "/Users/me/.dawg/output-styles/diagrams.md", origin: "dawg", scope: "user" },
+  label: null,
+  keepCodingInstructions: true,
+  status: "partly-supported",
+  overriddenBy: null,
+  notes: ["Ignored front matter: colour."],
+};
+const outputStyleChoice: OutputStyleChoice = {
+  value: "Diagrams first",
+  name: "Diagrams first",
+  source: { path: "/Users/me/tally/.dawg/settings.local.json", origin: "dawg", scope: "local" },
+  unknown: false,
+};
+const statusLine: StatusLine = {
+  command: "~/.dawg/statusline.sh",
+  source: { path: "/Users/me/.dawg/settings.json", origin: "dawg", scope: "user" },
+  padding: 0,
+  lines: ["\u001b[32mmain\u001b[0m 12% context"],
+  problem: null,
+  needsApproval: false,
+  updatedAt: 1_700_000_000_000,
+};
 
 export const summary: SessionSummary = {
   id: "s1",
@@ -307,7 +348,173 @@ export const subagentDefinition: SubagentDefinition = {
   color: "blue",
 };
 
+const pluginInfo: PluginInfo = {
+  id: "formatter@acme",
+  name: "formatter",
+  marketplace: "acme",
+  version: "1.2.0",
+  description: "Formats code after each edit",
+  installedBy: "dawg",
+  scope: "user",
+  installPath: "/Users/me/.dawg/plugins/cache/acme/formatter/1.2.0",
+  source: "acme (github: acme/plugins)",
+  enabled: true,
+  enabledIn: "/Users/me/.dawg/settings.json",
+  consent: "approved",
+  codeHash: "sha256:abc",
+  status: "loaded",
+  notes: [],
+  components: [
+    {
+      kind: "command",
+      name: "/formatter:fmt",
+      detail: "Format the files you name",
+      status: "loaded",
+      notes: [],
+      code: false,
+    },
+    {
+      kind: "hook",
+      name: "PostToolUse (Write|Edit)",
+      detail: "${CLAUDE_PLUGIN_ROOT}/scripts/format.sh",
+      status: "loaded",
+      notes: [],
+      code: true,
+    },
+  ],
+  installedAt: "2026-12-04T10:00:00.000Z",
+  lastUpdated: "2026-12-04T10:00:00.000Z",
+};
+
+const marketplaceInfo: MarketplaceInfo = {
+  name: "acme",
+  source: "github: acme/plugins",
+  addedBy: "dawg",
+  installLocation: "/Users/me/.dawg/plugins/marketplaces/acme",
+  lastUpdated: "2026-12-04T10:00:00.000Z",
+  pluginCount: 3,
+  problems: [],
+};
+
+const pluginSamples = {
+  "plugins.list": {
+    params: { projectDir: "/Users/me/tally" },
+    result: {
+      projectDir: "/Users/me/tally",
+      plugins: [pluginInfo],
+      marketplaces: [marketplaceInfo],
+      offers: [
+        {
+          kind: "plugin" as const,
+          name: "linter@acme",
+          source: null,
+          declaredIn: "/Users/me/tally/.claude/settings.json",
+        },
+      ],
+      storeDir: "/Users/me/.dawg/plugins",
+    },
+    badParams: { projectDir: 3 },
+    badResult: {
+      projectDir: null,
+      plugins: [{ ...pluginInfo, scope: "team" }],
+      marketplaces: [],
+      offers: [],
+      storeDir: "x",
+    },
+  },
+  "plugins.preview": {
+    params: { projectDir: "/Users/me/tally", source: "formatter@acme" },
+    result: {
+      previewId: "p1",
+      id: "formatter@acme",
+      name: "formatter",
+      marketplace: "acme",
+      version: "1.2.0",
+      description: "Formats code after each edit",
+      source: "acme (github: acme/plugins)",
+      status: "loaded" as const,
+      notes: [],
+      components: pluginInfo.components,
+      codeHash: "sha256:abc",
+      installedIn: [],
+      defaultEnabled: true,
+    },
+    badParams: { projectDir: "/Users/me/tally", source: "" },
+    badResult: { previewId: "", id: "x" },
+  },
+  "plugins.install": {
+    params: { projectDir: "/Users/me/tally", previewId: "p1", scope: "project" as const },
+    result: { plugin: pluginInfo, settingsPath: "/Users/me/tally/.dawg/settings.json" },
+    badParams: { projectDir: "/Users/me/tally", previewId: "p1", scope: "team" },
+    badResult: { plugin: null, settingsPath: null },
+  },
+  "plugins.update": {
+    params: { projectDir: "/Users/me/tally", id: "formatter@acme" },
+    result: { plugin: pluginInfo, from: "1.1.0", to: "1.2.0", changed: true },
+    badParams: { projectDir: "/Users/me/tally" },
+    badResult: { plugin: pluginInfo, from: null, to: null },
+  },
+  "plugins.remove": {
+    params: { projectDir: "/Users/me/tally", id: "formatter@acme", keepData: true },
+    result: { scope: "user" as const },
+    badParams: { projectDir: "/Users/me/tally", id: "" },
+    badResult: { scope: "everywhere" },
+  },
+  "plugins.setEnabled": {
+    params: { projectDir: "/Users/me/tally", id: "formatter@acme", enabled: false, scope: "local" as const },
+    result: { path: "/Users/me/tally/.dawg/settings.local.json", plugin: pluginInfo },
+    badParams: { projectDir: "/Users/me/tally", id: "formatter@acme" },
+    badResult: { path: 3, plugin: null },
+  },
+  "plugins.approve": {
+    params: { projectDir: "/Users/me/tally", id: "formatter@acme", hash: "sha256:abc" },
+    result: { plugin: pluginInfo },
+    badParams: { projectDir: "/Users/me/tally", id: "formatter@acme", hash: "" },
+    badResult: { plugin: { ...pluginInfo, consent: "maybe" } },
+  },
+  "plugins.marketplaceAdd": {
+    params: { projectDir: null, source: "acme/plugins" },
+    result: { marketplace: marketplaceInfo },
+    badParams: { projectDir: null, source: "" },
+    badResult: { marketplace: { ...marketplaceInfo, addedBy: "someone" } },
+  },
+  "plugins.marketplaceUpdate": {
+    params: { name: null },
+    result: { updated: [marketplaceInfo] },
+    badParams: { name: "" },
+    badResult: { updated: [{}] },
+  },
+  "plugins.marketplaceRemove": {
+    params: { name: "acme" },
+    result: { removedPlugins: ["formatter@acme"] },
+    badParams: {},
+    badResult: { removedPlugins: [3] },
+  },
+  "plugins.marketplaceBrowse": {
+    params: { projectDir: "/Users/me/tally", name: "acme" },
+    result: {
+      marketplace: marketplaceInfo,
+      entries: [
+        {
+          name: "formatter",
+          id: "formatter@acme",
+          description: "Formats code after each edit",
+          version: "1.2.0",
+          category: "productivity",
+          source: "./plugins/formatter",
+          fetchable: true,
+          reason: null,
+          installed: true,
+        },
+      ],
+    },
+    badParams: { projectDir: "/Users/me/tally" },
+    badResult: { marketplace: marketplaceInfo, entries: [{ name: "formatter" }] },
+  },
+};
+
 export const methodSamples: MethodSamples = {
+  ...pluginSamples,
   initialize: {
     params: {
       protocolVersion: PROTOCOL_VERSION,
@@ -329,8 +536,9 @@ export const methodSamples: MethodSamples = {
       mcpServers: { docs: { type: "http", url: "https://docs.example.com/mcp" } },
       strictMcpConfig: false,
       agents: { reviewer: { description: "Reviews code", prompt: "You review code.", tools: ["Read"] } },
+      agent: "reviewer",
     },
-    result: snapshot,
+    result: { ...snapshot, session: { ...snapshot.session, agent: "reviewer" } },
     badParams: { cwd: "" },
     badResult: { ...snapshot, pending: [{ kind: "telepathy" }] },
   },
@@ -498,6 +706,13 @@ export const methodSamples: MethodSamples = {
     badParams: { sessionId: "s1", agentId: "" },
     badResult: { stopped: "yes" },
   },
+  // Added (Phase 4, round 5): the person's own message to a stopped or finished agent.
+  "subagent.send": {
+    params: { sessionId: "s1", agentId: "agent-1", message: "Carry on with the tests too." },
+    result: { agent: { ...subagentInfo, status: "queued", background: true } },
+    badParams: { sessionId: "s1", agentId: "agent-1", message: "  " },
+    badResult: { agent: { ...subagentInfo, status: "thinking" } },
+  },
   "project.inspect": {
     params: { projectDir: "/Users/me/tally" },
     result: compatReport,
@@ -525,6 +740,24 @@ export const methodSamples: MethodSamples = {
     result: { enabled: false },
     badParams: { projectDir: "/Users/me/tally", id: "", enabled: false },
     badResult: { enabled: null },
+  },
+  // Added (Phase 4, round 5): a project's WorktreeCreate and WorktreeRemove hooks for the app.
+  "worktreeHooks.create": {
+    params: { projectDir: "/Users/me/tally", name: "fix-login" },
+    result: { path: "/Users/me/tally-worktrees/fix-login", waitingForApproval: false },
+    badParams: { projectDir: "/Users/me/tally", name: "" },
+    badResult: { path: 3, waitingForApproval: false },
+  },
+  "worktreeHooks.remove": {
+    params: {
+      projectDir: "/Users/me/tally",
+      worktreePath: "/Users/me/tally-worktrees/fix-login",
+      sessionId: "s1",
+      confirmed: true,
+    },
+    result: { handled: true, removed: false, reason: "The WorktreeRemove hook failed." },
+    badParams: { projectDir: "/Users/me/tally" },
+    badResult: { handled: "yes", removed: false, reason: null },
   },
   "project.skills": {
     params: { projectDir: "/Users/me/tally" },
@@ -558,6 +791,10 @@ export const methodSamples: MethodSamples = {
       projectDir: "/Users/me/tally",
       agents: [subagentDefinition],
       folders: { user: "/Users/me/.dawg/agents", project: "/Users/me/tally/.dawg/agents" },
+      defaultAgent: {
+        name: "reviewer",
+        source: { path: "/Users/me/tally/.dawg/settings.json", origin: "dawg", scope: "project" },
+      },
     },
     badParams: { projectDir: "" },
     badResult: {
@@ -765,6 +1002,37 @@ export const methodSamples: MethodSamples = {
     },
     badParams: { projectDir: "/Users/me/tally" },
     badResult: { copied: -1, renamed: 0, indexLines: 0, path: "x" },
+  },
+  "outputStyles.list": {
+    params: { projectDir: "/Users/me/tally", sessionId: "s1" },
+    result: {
+      projectDir: "/Users/me/tally",
+      styles: [outputStyleDefault, outputStyleCustom],
+      selected: outputStyleChoice,
+      active: "default",
+      files: {
+        local: "/Users/me/tally/.dawg/settings.local.json",
+        user: "/Users/me/.dawg/settings.json",
+      },
+    },
+    badParams: { projectDir: "" },
+    badResult: {
+      projectDir: null,
+      styles: [{ ...outputStyleCustom, status: "sleeping" }],
+      selected: outputStyleChoice,
+      active: null,
+      files: { local: null, user: "x" },
+    },
+  },
+  "outputStyles.select": {
+    params: { projectDir: "/Users/me/tally", name: "Diagrams first", scope: "local" },
+    result: {
+      name: "Diagrams first",
+      path: "/Users/me/tally/.dawg/settings.local.json",
+      selected: outputStyleChoice,
+    },
+    badParams: { projectDir: "/Users/me/tally", name: "", scope: "project" },
+    badResult: { name: "Diagrams first", path: "x" },
   },
 };
 
@@ -1067,6 +1335,10 @@ export const eventSamples: EventSamples = {
       error: null,
     },
     bad: { ...base, compactionId: "k1", outcome: "completed" },
+  },
+  "statusLine.updated": {
+    payload: { ...base, statusLine },
+    bad: { ...base, statusLine: { ...statusLine, lines: "main" } },
   },
   error: {
     payload: { ...base, turnId: null, error: errorInfo },

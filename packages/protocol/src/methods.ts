@@ -29,7 +29,10 @@ import * as elicitation from "./elicitation.ts";
 import { PendingRequestSchema, ReplayedEventsSchema } from "./events.ts";
 import * as mcp from "./mcp.ts";
 import * as memory from "./memory.ts";
+import * as plugins from "./plugins.ts";
+import * as presentation from "./presentation.ts";
 import * as subagents from "./subagents.ts";
+import * as worktrees from "./worktrees.ts";
 
 const IdSchema = z.string().min(1);
 const AbsolutePathSchema = z.string().min(1);
@@ -107,6 +110,8 @@ export const SessionSnapshotSchema = z.object({
   commands: z.array(CommandInfoSchema),
   /** The session's background commands, running and ended, oldest first. */
   background: z.array(BackgroundTaskSchema).default([]),
+  /** Added (round 5): the session's status line as last run, or null when it has none. */
+  statusLine: presentation.StatusLineSchema.nullable().optional(),
 });
 export type SessionSnapshot = z.infer<typeof SessionSnapshotSchema>;
 
@@ -128,6 +133,18 @@ export const SessionCreateParamsSchema = z.object({
   strictMcpConfig: z.boolean().optional(),
   /** Added (Phase 4, round 4): the session's own agents (`--agents`), over every agent file. */
   agents: subagents.SessionAgentsSchema.optional(),
+  /**
+   * Added (Phase 4, round 5): run the session as this agent (`--agent`), over the `agent`
+   * setting. InvalidParams when no agent of that name is defined. Round 5 (review): null runs it
+   * as no agent, whatever the `agent` setting names (the New session dialog's "None").
+   */
+  agent: subagents.MainAgentNameSchema.nullable().optional(),
+  /**
+   * Added (Phase 4, round 5): the client sends the first prompt itself at once (`dawg --agent x
+   * "task"`). An agent's `initialPrompt` then goes before that prompt; without this it is
+   * submitted on its own as the session's first turn once the session is created.
+   */
+  promptFollows: z.boolean().optional(),
 });
 
 export const SessionResumeParamsSchema = z.object({
@@ -468,6 +485,7 @@ export const methods = {
     params: subagents.SubagentStopParamsSchema,
     result: subagents.SubagentStopResultSchema,
   },
+  "subagent.send": subagents.SubagentSendMethod,
   "project.inspect": { params: ProjectInspectParamsSchema, result: CompatReportSchema },
   "project.trust": { params: ProjectTrustParamsSchema, result: ProjectTrustResultSchema },
   "hooks.list": { params: HooksListParamsSchema, result: HooksListResultSchema },
@@ -475,6 +493,8 @@ export const methods = {
     params: HooksSetEnabledParamsSchema,
     result: HooksSetEnabledResultSchema,
   },
+  "worktreeHooks.create": worktrees.WorktreeHooksCreateMethod,
+  "worktreeHooks.remove": worktrees.WorktreeHooksRemoveMethod,
   "project.skills": { params: ProjectSkillsParamsSchema, result: ProjectSkillsResultSchema },
   "project.subagents": {
     params: subagents.ProjectSubagentsParamsSchema,
@@ -517,6 +537,25 @@ export const methods = {
     params: memory.MemoryImportParamsSchema,
     result: memory.MemoryImportResultSchema,
   },
+  "outputStyles.list": {
+    params: presentation.OutputStylesListParamsSchema,
+    result: presentation.OutputStylesListResultSchema,
+  },
+  "outputStyles.select": {
+    params: presentation.OutputStylesSelectParamsSchema,
+    result: presentation.OutputStylesSelectResultSchema,
+  },
+  "plugins.list": plugins.PluginsListMethod,
+  "plugins.preview": plugins.PluginsPreviewMethod,
+  "plugins.install": plugins.PluginsInstallMethod,
+  "plugins.update": plugins.PluginsUpdateMethod,
+  "plugins.remove": plugins.PluginsRemoveMethod,
+  "plugins.setEnabled": plugins.PluginsSetEnabledMethod,
+  "plugins.approve": plugins.PluginsApproveMethod,
+  "plugins.marketplaceAdd": plugins.MarketplaceAddMethod,
+  "plugins.marketplaceUpdate": plugins.MarketplaceUpdateMethod,
+  "plugins.marketplaceRemove": plugins.MarketplaceRemoveMethod,
+  "plugins.marketplaceBrowse": plugins.MarketplaceBrowseMethod,
 } as const satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 export type MethodName = keyof typeof methods;

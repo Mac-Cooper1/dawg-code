@@ -447,6 +447,8 @@ describe("selectTitleBar", () => {
       worktreeTitle: "Runs in a worktree",
       changes: { files: 2, additions: 12, deletions: 3 },
       tasks: { done: 1, total: 3 },
+      // Round 5: the agent a session runs as; none here.
+      agentName: null,
     });
     expect(selectTitleBar(state)).toBe(view);
     expect(selectTitleBar(withSelection(state, null))).toMatchObject({

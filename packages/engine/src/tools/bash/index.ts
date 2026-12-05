@@ -25,12 +25,15 @@ export {
 export {
   buildScript,
   buildShellEnv,
+  ENV_FILES_STATE_KEY,
+  envFilePrelude,
   findBash,
   getShellState,
   NON_INTERACTIVE_ENV,
   nextCommandCwd,
   SHELL_STATE_KEY,
   type ShellState,
+  sessionEnvFiles,
 } from "./shell.ts";
 export {
   type TaskOutputInput,

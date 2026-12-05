@@ -25,6 +25,7 @@ import type { SearchProvider } from "../contracts/web.ts";
 import type { IdKind, LoopLimits } from "../loop/types.ts";
 import type { McpManagerOptions } from "../mcp/manager.ts";
 import type { SlotPool } from "../model/slots.ts";
+import type { GitOptions } from "../plugins/git.ts";
 import type { Durability } from "../session/index.ts";
 import type { CodeTrust } from "../trust/index.ts";
 import type { EnvironmentInput } from "./environment.ts";
@@ -149,8 +150,16 @@ export interface EngineOptions {
    * file's `autoMemoryEnabled: false` turns it off for a session.
    */
   autoMemory?: boolean;
+  /**
+   * Round 5: whether main sessions run the settings' `statusLine` command (../status-line).
+   * Default true. `dawg -p` turns it off: nobody sees the line, so the person's command would run
+   * for nothing.
+   */
+  statusLine?: boolean;
   /** MCP servers: timeouts, the pauses between restarts, how long an unused one runs on. */
   mcp?: Partial<Omit<McpManagerOptions, "homeDir" | "storeRoot" | "trust">>;
+  /** Added (round 5): how plugins are fetched: git's timeout and environment (../plugins). */
+  plugins?: { git?: GitOptions };
 }
 
 export interface OpenSessionOptions {
@@ -188,6 +197,12 @@ export interface NewSessionOptions extends OpenSessionOptions {
    * when any cannot be read.
    */
   agents?: Readonly<Record<string, unknown>>;
+  /**
+   * Added (round 5): run the session as this agent (`--agent`), over the `agent` setting.
+   * InvalidParams when no agent of that name is defined. Round 5 (review): null runs it as no
+   * agent, whatever the setting names.
+   */
+  agent?: string | null;
 }
 
 /**

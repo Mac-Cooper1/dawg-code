@@ -6,10 +6,10 @@ import { ModelsStateSchema } from "../../shared/bridge.ts";
 import { MainToHostSchema } from "../../shared/engine-host-messages.ts";
 import { MOCK_DEFAULT_MODEL_ID, MOCK_MODELS } from "../../shared/mock-models.ts";
 import { remoteServerId } from "./format.ts";
-import { NO_MODEL_MESSAGE } from "./manager.ts";
+import { NO_MODEL_MESSAGE, TRANSLATED_FIT_NOTE, TRANSLATED_MESSAGE } from "./manager.ts";
 import { createMockModelService } from "./mock.ts";
 import { answerHostMessage } from "./service.ts";
-import { GB, harness, M4_MAX, sha, testEntry } from "./test-fakes.ts";
+import { GB, harness, M4_MAX, sha, testEntry, testHelperEntry } from "./test-fakes.ts";
 
 const small = testEntry("small-q4", { rank: 10, minMemoryGb: 24 });
 const mid = testEntry("mid-q6", { rank: 40, minMemoryGb: 48, vision: true });
@@ -105,6 +105,71 @@ describe("models state", () => {
     const state = await h.manager.state();
     expect(state.catalog).toEqual([]);
     expect(h.logs.some((line) => line.includes("bundled catalog is invalid"))).toBe(true);
+  });
+});
+
+describe("the Intel app on an Apple silicon Mac (Rosetta)", () => {
+  // The detection is Electron's (app.runningUnderARM64Translation), stubbed here as the option
+  // main passes; no environment variable reaches it.
+  it("offers no catalog model, and says the Apple silicon download runs them", async () => {
+    const h = await setup({ translated: true, catalog: [...CATALOG, testHelperEntry()] });
+    const state = await h.manager.state();
+    expect(() => ModelsStateSchema.parse(state)).not.toThrow();
+    // The Mac is still described as it is.
+    expect(state.machine).toMatchObject({ chip: "Apple M4 Max", arch: "arm64", translated: true });
+    expect(state.catalog.some((m) => m.recommended)).toBe(false);
+    expect(state.catalog.every((m) => !m.fits && m.fitNote === TRANSLATED_FIT_NOTE)).toBe(true);
+    expect(state.helper).toMatchObject({ recommended: false, fits: false });
+    await expect(h.manager.download("small-q4")).rejects.toThrow(TRANSLATED_MESSAGE);
+    let asked = false;
+    await expect(
+      h.manager.addModelFile(async () => {
+        asked = true;
+        return null;
+      }),
+    ).rejects.toThrow(TRANSLATED_MESSAGE);
+    expect(asked).toBe(false);
+    expect(h.downloads).toHaveLength(0);
+  });
+
+  it("does not load a model an Apple silicon run installed, but a server's model works", async () => {
+    const ROOT = "http://remote.test/v1";
+    const first = await setup({ catalog: [...CATALOG, testHelperEntry()] });
+    await downloaded(first, "small-q4");
+    await first.manager.download("tiny-helper-q8");
+    const helperCall = await vi.waitFor(
+      () => first.downloads.find((d) => d.entry.id === "tiny-helper-q8") ?? Promise.reject(),
+    );
+    await helperCall.finish();
+    await vi.waitFor(async () => expect((await first.manager.state()).helper?.state).toBe("ready"));
+    await first.manager.dispose();
+
+    const again = await harness({
+      catalog: [...CATALOG, testHelperEntry()],
+      dir: first.dir,
+      translated: true,
+      remote: { [ROOT]: { models: ["gpt-oss-120b"] } },
+    });
+    current.unshift(again);
+    await again.manager.init();
+    expect(await again.manager.requestModel("small-q4")).toEqual({
+      ok: false,
+      message: TRANSLATED_MESSAGE,
+      retryable: false,
+    });
+    await expect(again.manager.start("small-q4")).rejects.toThrow(TRANSLATED_MESSAGE);
+    const server = await again.manager.connectServer({ url: ROOT });
+    const answer = await again.manager.requestModel(`${server.id}/gpt-oss-120b`);
+    expect(answer.ok && answer.grant.endpoint).toMatchObject({ kind: "remote", baseUrl: ROOT });
+    // Neither the main model nor the helper ever started on the runtime it does not carry.
+    expect(again.runtimes).toHaveLength(0);
+  });
+
+  it("is an Apple silicon Mac like any other without the flag", async () => {
+    const h = await setup();
+    const state = await h.manager.state();
+    expect(state.machine.translated).toBeUndefined();
+    expect(state.catalog.some((m) => m.recommended)).toBe(true);
   });
 });
 

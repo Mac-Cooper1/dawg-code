@@ -24,7 +24,8 @@ export const MCP_APPROVAL_KEYS: ReadonlySet<string> = new Set([
 
 /**
  * Keys another part of the report lists as items of their own, so the settings file's note does
- * not repeat them: hooks (one item per handler), and the Phase 5 items in other.ts.
+ * not repeat them: hooks (one item per handler), the status line, the output style, and the
+ * Phase 5 items in other.ts.
  */
 export const KEYS_WITH_OWN_ITEMS: ReadonlySet<string> = new Set([
   "hooks",
@@ -33,8 +34,11 @@ export const KEYS_WITH_OWN_ITEMS: ReadonlySet<string> = new Set([
   // Honoured by HTTP hooks: each hook's item says when the list keeps it from running.
   "allowedHttpHookUrls",
   "httpHookAllowedEnvVars",
+  // Honoured (round 5): one item per file that sets them (../status-line, ../output-styles).
   "statusLine",
   "outputStyle",
+  // Honoured (round 5): each plugin, and each plugin or marketplace a file asks for, has an item
+  // of its own (../plugins/report.ts).
   "enabledPlugins",
   "extraKnownMarketplaces",
   // Honoured by MCP (../mcp/settings.ts): each server's item says when one keeps it off. The
@@ -42,6 +46,8 @@ export const KEYS_WITH_OWN_ITEMS: ReadonlySet<string> = new Set([
   ...MCP_SETTINGS_KEYS,
   // Honoured: one item per file that has it (../sandbox/report.ts).
   "sandbox",
+  // Honoured (round 5): the agent new sessions run as, one item per file (./agents.ts).
+  "agent",
 ]);
 
 /**

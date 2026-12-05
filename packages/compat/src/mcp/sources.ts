@@ -59,6 +59,12 @@ export interface McpSourcesOptions {
    * are not read for servers. Claude Code's own are still listed, for the import offer.
    */
   strict?: boolean;
+  /**
+   * Added (round 5): the MCP servers of the plugins in force (../plugins), named
+   * "plugin:<plugin>:<server>", with the plugin variables written in. They come last, in the
+   * scope the plugin applies in; their consent is the plugin's, settled before they are passed.
+   */
+  plugins?: readonly { name: string; source: CompatSource; raw: unknown }[];
 }
 
 export interface McpSources {
@@ -213,6 +219,10 @@ export async function readMcpSources(options: McpSourcesOptions): Promise<McpSou
     for (const [name, raw] of entriesOf(dawg.data.mcpServers, dawgPath, problems)) {
       add(name, "user", { path: dawgPath, origin: "dawg", scope: "user" }, raw);
     }
+  }
+
+  if (options.strict !== true) {
+    for (const server of options.plugins ?? []) add(server.name, "user", server.source, server.raw);
   }
 
   // One name, one server: the first definition in precedence order is used.

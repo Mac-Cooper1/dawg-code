@@ -56,6 +56,8 @@ export async function start(
   input: {
     capabilities: ClientCapabilities;
     generateTitles: boolean;
+    /** Round 5: run the settings' status line command (default true). */
+    statusLine?: boolean;
     log: (line: string) => void;
     verbose: (line: string) => void;
   },
@@ -69,6 +71,7 @@ export async function start(
       paths,
       models,
       generateTitles: input.generateTitles,
+      ...(input.statusLine === undefined ? {} : { statusLine: input.statusLine }),
       search,
       env: io.env,
     });

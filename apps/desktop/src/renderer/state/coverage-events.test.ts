@@ -541,6 +541,23 @@ const COVERAGE: Record<EventName, Scenario[]> = {
         }),
     },
   ],
+  "statusLine.updated": [
+    {
+      shows: { view: "composer", what: "the status line under the composer (round 5)" },
+      event: (s) =>
+        s.emit("statusLine.updated", {
+          statusLine: {
+            command: "~/.dawg/statusline.sh",
+            source: { path: `${HOME}/.dawg/settings.json`, origin: "dawg", scope: "user" },
+            padding: 0,
+            lines: ["\u001b[32mmain\u001b[0m · 42% of context"],
+            problem: null,
+            needsApproval: false,
+            updatedAt: T0,
+          },
+        }),
+    },
+  ],
   "usage.updated": [
     {
       shows: { view: "composer", what: "the context meter" },

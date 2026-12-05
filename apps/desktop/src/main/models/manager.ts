@@ -98,6 +98,14 @@ import type {
 
 export const NO_MODEL_MESSAGE = "No model is installed yet. Download one in Settings → Models.";
 
+/**
+ * The Intel app on an Apple silicon Mac (through Rosetta) carries only the Intel runtime, which
+ * cannot run there: nothing loads on this Mac, and models on a server still work.
+ */
+export const TRANSLATED_MESSAGE =
+  "This is the Intel version of dawg-code, running through Rosetta, so it cannot run models on this Mac. The Apple silicon download can. Until then, use a model on a server.";
+export const TRANSLATED_FIT_NOTE = "Needs the Apple silicon download of dawg-code.";
+
 /** Everything the manager reaches outside itself. `models/index.ts` plugs in @dawg/models. */
 export interface ModelBackend {
   probeHardware(): Promise<HardwareProfile>;
@@ -158,6 +166,13 @@ export interface ModelManagerOptions {
   pollIntervalMs?: number;
   /** The helper on/off setting. Without it the helper is on and the choice is not saved. */
   helperPreference?: HelperPreference;
+  /**
+   * The app runs through Rosetta: the Intel app on an Apple silicon Mac. Its bundle has no
+   * runtime for this Mac, so it is treated like an Intel Mac for local models: no catalog model
+   * fits or is recommended, nothing loads on the bundled runtime (the helper included), and
+   * servers work as usual.
+   */
+  translated?: boolean;
 }
 
 type ServerKind = "ollama" | "lmstudio" | "remote";
@@ -469,6 +484,7 @@ export class ModelManager implements ModelService {
       memoryBytes: machine?.memoryBytes ?? 0,
       freeDiskBytes: machine?.freeDiskBytes ?? 0,
       macosVersion: machine?.macosVersion ?? "",
+      ...(this.options.translated ? { translated: true } : {}),
     };
   }
 
@@ -502,7 +518,8 @@ export class ModelManager implements ModelService {
 
   /** Entries that fit this Mac, best first, then the rest by rank. */
   private orderedCatalog(): { entries: CatalogEntry[]; recommendedId: string | null } {
-    const fitting = this.machine ? recommend(this.machine, this.catalog) : [];
+    const fitting =
+      this.machine && !this.options.translated ? recommend(this.machine, this.catalog) : [];
     const fitIds = new Set(fitting.map((entry) => entry.id));
     // Helpers are never offered as a model to chat with; they have their own section.
     const rest = this.catalog
@@ -536,6 +553,7 @@ export class ModelManager implements ModelService {
   }
 
   private fitNote(entry: CatalogEntry, installed: boolean): string | null {
+    if (this.options.translated) return TRANSLATED_FIT_NOTE;
     const machine = this.machine;
     if (!machine) return null;
     if (machine.arch !== "arm64" || machine.chipClass === "intel") {
@@ -645,6 +663,7 @@ export class ModelManager implements ModelService {
 
   async download(modelId: string): Promise<void> {
     await this.init();
+    if (this.options.translated) throw new Error(TRANSLATED_MESSAGE);
     const entry = this.entry(modelId);
     if (!entry) throw new Error(`The catalog has no model “${modelId}”.`);
     if (this.installedRecord(modelId)) return;
@@ -877,6 +896,7 @@ export class ModelManager implements ModelService {
 
   async useExisting(modelId: string): Promise<void> {
     await this.init();
+    if (this.options.translated) throw new Error(TRANSLATED_MESSAGE);
     const entry = this.entry(modelId);
     if (!entry) throw new Error(`The catalog has no model “${modelId}”.`);
     if (this.installedRecord(modelId)) return;
@@ -906,6 +926,7 @@ export class ModelManager implements ModelService {
 
   async addModelFile(choose: () => Promise<string | null>): Promise<AddedModelFile | null> {
     await this.init();
+    if (this.options.translated) throw new Error(TRANSLATED_MESSAGE);
     const picked = await choose();
     if (picked === null) return null;
     const filePath = path.resolve(picked);
@@ -1347,7 +1368,12 @@ export class ModelManager implements ModelService {
   /** The helper is downloaded and the person has not turned it off. */
   private helperUsable(): boolean {
     const entry = this.helperEntry();
-    return entry !== null && this.helperEnabled && this.installedRecord(entry.id) !== undefined;
+    return (
+      entry !== null &&
+      this.helperEnabled &&
+      !this.options.translated &&
+      this.installedRecord(entry.id) !== undefined
+    );
   }
 
   /** Memory the helper takes while it runs, kept out of the main model's window. */
@@ -1545,7 +1571,8 @@ export class ModelManager implements ModelService {
     if (!entry) return null;
     const installed = this.installedRecord(entry.id) !== undefined;
     const fitNote = this.fitNote(entry, installed);
-    const offered = this.machine ? recommendHelper(this.machine, this.catalog) : null;
+    const offered =
+      this.machine && !this.options.translated ? recommendHelper(this.machine, this.catalog) : null;
     const runtime = this.helper?.modelId === entry.id ? this.helper : null;
     const copy = this.found.get(entry.id);
     let state: HelperInfo["state"];
@@ -1864,6 +1891,9 @@ export class ModelManager implements ModelService {
       };
     }
     if (this.installedRecord(modelId) || this.fileRecord(modelId)) {
+      if (this.options.translated) {
+        return { ok: false, message: TRANSLATED_MESSAGE, retryable: false };
+      }
       // The helper loads beside the main model, at the same time: it is small, so it is
       // normally ready by the time the main model is, and the first grant carries it. A model
       // that has to load is a fresh chance for a helper that failed before.

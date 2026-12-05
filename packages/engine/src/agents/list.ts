@@ -13,15 +13,17 @@ import {
   type AgentDefinition,
   agentHookEvent,
   agentHooksNeedConsent,
+  agentInitialPromptNeedsConsent,
   agentServersNeedConsent,
   hookItemName,
   inlineMcpServers,
   isProjectAgentCode,
   loadAgents,
+  readAgentSetting,
   runnableAgentHooks,
   toolGrants,
 } from "@dawg/compat";
-import type { SubagentDefinition } from "@dawg/protocol";
+import type { CompatSource, SubagentDefinition } from "@dawg/protocol";
 import { agentMemoryDirectory } from "../memory/index.ts";
 import type { CodeTrust } from "../trust/index.ts";
 import { BUILT_IN_AGENTS, FORK_TYPE } from "./registry.ts";
@@ -33,12 +35,16 @@ export interface ProjectSubagentsInput {
   /** An absolute folder, or null for only the built-ins and the person's own files. */
   projectDir: string | null;
   trust: CodeTrust;
+  /** Round 5: the agents of the plugins that are on (../plugins). */
+  plugins?: readonly AgentDefinition[];
 }
 
 export interface ProjectSubagents {
   projectDir: string | null;
   agents: SubagentDefinition[];
   folders: { user: string; project: string | null };
+  /** Round 5 (review): the agent the `agent` setting names, with its file; null for none. */
+  defaultAgent: { name: string; source: CompatSource } | null;
 }
 
 /** Where new agent files go: always `.dawg`, never `.claude`. */
@@ -87,6 +93,10 @@ function pendingPower(def: AgentDefinition): { what: string; plural: boolean } {
       plural: def.hooks.length > 1,
     });
   }
+  // Added (round 5, review): its initialPrompt, a first turn nobody typed.
+  if (agentInitialPromptNeedsConsent(def)) {
+    parts.push({ text: "its initialPrompt", plural: false });
+  }
   return {
     what: parts.map((p) => p.text).join(" and "),
     plural: parts.length > 1 || parts.some((p) => p.plural),
@@ -95,7 +105,12 @@ function pendingPower(def: AgentDefinition): { what: string; plural: boolean } {
 
 /** Whether a definition holds power that waits for the person's approval. */
 function needsConsent(def: AgentDefinition): boolean {
-  return isProjectAgentCode(def) || agentServersNeedConsent(def) || agentHooksNeedConsent(def);
+  return (
+    isProjectAgentCode(def) ||
+    agentServersNeedConsent(def) ||
+    agentHooksNeedConsent(def) ||
+    agentInitialPromptNeedsConsent(def)
+  );
 }
 
 /** Added (round 4): an agent file's hooks as the page lists them, each as it runs in the agent. */
@@ -192,7 +207,11 @@ function fromFile(
 
 /** The listing. Never throws for a file: one that cannot be used is listed as invalid. */
 export async function projectSubagents(input: ProjectSubagentsInput): Promise<ProjectSubagents> {
-  const set = await loadAgents({ homeDir: input.homeDir, cwd: input.projectDir }).catch(() => ({
+  const set = await loadAgents({
+    homeDir: input.homeDir,
+    cwd: input.projectDir,
+    ...(input.plugins === undefined ? {} : { plugins: input.plugins }),
+  }).catch(() => ({
     all: [] as AgentDefinition[],
     active: [] as AgentDefinition[],
   }));
@@ -242,9 +261,14 @@ export async function projectSubagents(input: ProjectSubagentsInput): Promise<Pr
       color: null,
     };
   });
+  // Round 5 (review): so the New session dialog can say which file names the default.
+  const setting = await readAgentSetting({ projectDir: input.projectDir, homeDir: input.homeDir })
+    .then((read) => read.setting)
+    .catch(() => null);
   return {
     projectDir: input.projectDir,
     agents: [...builtIns, ...files],
     folders: agentFolders(input.homeDir, input.projectDir),
+    defaultAgent: setting,
   };
 }

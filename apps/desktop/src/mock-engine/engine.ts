@@ -60,8 +60,10 @@ import {
 import { idsIn, newSessionId } from "./ids.ts";
 import { MockMcp } from "./mcp.ts";
 import { MockMemory } from "./memory.ts";
+import { MockOutputStyles } from "./output-styles.ts";
 import { expandHome } from "./paths.ts";
 import { Player, type Step, scaledDelay } from "./player.ts";
+import { MockPlugins } from "./plugins.ts";
 import {
   MockSession,
   type RecordedContext,
@@ -125,6 +127,8 @@ class Engine implements MockEngine {
   readonly #agentFiles: MockSubagentFiles;
   /** Claude Code's auto memory, to import (memory.ts, round 4). */
   readonly #memory: MockMemory;
+  readonly #plugins: MockPlugins;
+  readonly #outputStyles: MockOutputStyles;
   /** Sessions made from scenarios, in the order given. */
   readonly #scenarioSessions: MockSession[];
   #playbackStarted = false;
@@ -139,6 +143,8 @@ class Engine implements MockEngine {
     this.#mcp = new MockMcp(options.homeDir);
     this.#agentFiles = new MockSubagentFiles(options.homeDir);
     this.#memory = new MockMemory(options.homeDir, () => this.#clock.now());
+    this.#plugins = new MockPlugins(options.homeDir);
+    this.#outputStyles = new MockOutputStyles(options.homeDir);
     this.#agents = new MockAgents({
       clock: this.#clock,
       speed: this.#speed,
@@ -509,6 +515,17 @@ class Engine implements MockEngine {
       // Subagents (subagents.ts).
       "subagent.stop": (params) =>
         this.#agents.stop(this.#openHere(connection, params.sessionId), params.agentId),
+      // Round 5: the person's message to an agent whose turn is over (subagents.ts).
+      "subagent.send": (params) =>
+        this.#agents.send(
+          this.#openHere(connection, params.sessionId),
+          params.agentId,
+          params.message,
+        ),
+      // Round 5: the mock projects have no WorktreeCreate or WorktreeRemove hooks, so the app
+      // makes and removes worktrees with git, as before.
+      "worktreeHooks.create": () => ({ path: null, waitingForApproval: false }),
+      "worktreeHooks.remove": () => ({ handled: false, removed: false, reason: null }),
       // Settings → Skills and commands (skills.ts).
       "project.skills": (params) => mockSkills(params.projectDir, this.#homeDir),
       // Settings → Subagents (subagent-files.ts).
@@ -532,6 +549,21 @@ class Engine implements MockEngine {
       // Importing Claude Code's auto memory (memory.ts).
       "memory.importPreview": (params) => this.#memory.preview(params.projectDir),
       "memory.import": (params) => this.#memory.import(params.projectDir, params.hash),
+      // Plugins and marketplaces (plugins.ts), round 5.
+      "plugins.list": (params) => this.#plugins.list(params.projectDir),
+      "plugins.preview": (params) => this.#plugins.preview(params),
+      "plugins.install": (params) => this.#plugins.install(params),
+      "plugins.update": (params) => this.#plugins.update(params),
+      "plugins.remove": (params) => this.#plugins.remove(params),
+      "plugins.setEnabled": (params) => this.#plugins.setEnabled(params),
+      "plugins.approve": (params) => this.#plugins.approve(params),
+      "plugins.marketplaceAdd": (params) => this.#plugins.marketplaceAdd(params),
+      "plugins.marketplaceUpdate": (params) => this.#plugins.marketplaceUpdate(params),
+      "plugins.marketplaceRemove": (params) => this.#plugins.marketplaceRemove(params),
+      "plugins.marketplaceBrowse": (params) => this.#plugins.marketplaceBrowse(params),
+      // Output styles (output-styles.ts), round 5.
+      "outputStyles.list": (params) => this.#outputStyles.list(params),
+      "outputStyles.select": (params) => this.#outputStyles.select(params),
       "permission.respond": (params) =>
         this.#respond(connection, params, { kind: "permission", response: params.response }),
       "question.respond": (params) =>
@@ -616,6 +648,8 @@ class Engine implements MockEngine {
       effort,
       archived: false,
       additionalDirectories: params.additionalDirectories ?? [],
+      // Round 5: the agent it runs as, by name.
+      ...(params.agent === undefined ? {} : { agent: params.agent }),
     });
     // The session's own MCP servers come from the person: no approval (mcp.ts).
     this.#mcp.setSessionServers(session.id, params.mcpServers, params.strictMcpConfig);
@@ -804,6 +838,8 @@ class Engine implements MockEngine {
         return { ...none, output: memoryText(session.settings.projectDir) };
       case "agents":
         return { ...none, output: this.#agentFiles.text(session.settings.projectDir) };
+      case "plugin":
+        return { ...none, output: this.#plugins.text(session.settings.projectDir) };
       case "context":
         return { ...none, output: contextText(session) };
       case "compact":

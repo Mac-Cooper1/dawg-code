@@ -25,6 +25,8 @@ export interface Sidecar {
    * Absent in files written before engines kept it.
    */
   waitingOn?: "permission" | "question" | "plan" | "elicitation" | null;
+  /** Added (Phase 4, round 5): the agent the session runs as, for listings; absent for none. */
+  agent?: string | null;
 }
 
 export function sidecarPath(sessionDir: string): string {

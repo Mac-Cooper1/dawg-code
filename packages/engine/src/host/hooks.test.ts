@@ -115,7 +115,8 @@ describe("hooks.list and hooks.setEnabled", () => {
       files: {
         ".claude/settings.json": hooks({
           Stop: [{ hooks: [{ type: "command", command: "./notify.sh", timeout: 5 }] }],
-          FileChanged: [{ hooks: [{ type: "command", command: "./later.sh" }] }],
+          // Round 5: FileChanged runs now; Setup still does not (no start-up modes).
+          Setup: [{ hooks: [{ type: "command", command: "./later.sh" }] }],
           PermissionRequest: [{ hooks: [{ type: "http", url: "http://localhost:8080/ask" }] }],
         }),
       },
@@ -143,7 +144,7 @@ describe("hooks.list and hooks.setEnabled", () => {
       ]),
     ).toEqual([
       ["Stop", null, "./notify.sh", 5, "project", "needs-approval", true],
-      ["FileChanged", null, "./later.sh", null, "project", "not-supported", true],
+      ["Setup", null, "./later.sh", null, "project", "not-supported", true],
       [
         "PermissionRequest",
         null,

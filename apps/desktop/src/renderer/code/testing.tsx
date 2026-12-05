@@ -107,6 +107,7 @@ export function sessionView(
     background: [],
     subagents: [],
     usage: null,
+    statusLine: null,
     commands: [],
     activeTurnId: null,
     promptProgress: null,

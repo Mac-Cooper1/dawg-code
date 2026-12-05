@@ -184,9 +184,12 @@ describe("what dawg does with a handler", () => {
       expect(eventTier(event)).toBe(3);
       expect(
         hookSupport(one({ [event]: [{ hooks: [{ type: "command", command: "x" }] }] })).status,
-      ).toBe(event === "WorktreeCreate" ? "partly-supported" : "loaded");
+      ).toBe("loaded");
     }
-    expect(isRunningEvent("FileChanged")).toBe(false);
+    // Round 5: FileChanged and WorktreeRemove run; Setup still does not.
+    expect(isRunningEvent("FileChanged")).toBe(true);
+    expect(isRunningEvent("WorktreeRemove")).toBe(true);
+    expect(isRunningEvent("Setup")).toBe(false);
     expect(eventTier("PreCompact")).toBe(2);
     expect(eventTier("FileChanged")).toBe(3);
     expect(eventTier("Nope")).toBeNull();
@@ -223,8 +226,12 @@ describe("what dawg does with a handler", () => {
         "does not run prompt hooks on SessionEnd",
       ],
       [
-        { FileChanged: [{ hooks: [{ type: "command", command: "x" }] }] },
-        "dawg does not run FileChanged hooks: it needs a file watcher",
+        { Setup: [{ hooks: [{ type: "command", command: "x" }] }] },
+        "dawg does not run Setup hooks: it fires only when Claude Code starts with --init-only",
+      ],
+      [
+        { FileChanged: [{ hooks: [{ type: "prompt", prompt: "x" }] }] },
+        "does not run prompt hooks on FileChanged",
       ],
       [
         { Stop: [{ hooks: [{ type: "command", command: "x", shell: "powershell" }] }] },
@@ -256,12 +263,15 @@ describe("what dawg does with a handler", () => {
     for (const event of tier3) {
       expect(isRunningEvent(event) || UNSUPPORTED_EVENT_REASONS[event] !== undefined).toBe(true);
     }
-    for (const event of ["Setup", "PermissionDenied", "TeammateIdle", "FileChanged"]) {
+    for (const event of ["Setup", "PermissionDenied", "TeammateIdle", "MessageDisplay"]) {
       expect(UNSUPPORTED_EVENT_REASONS[event]).toBeDefined();
     }
-    for (const event of ["MessageDisplay", "WorktreeRemove", "TaskCreated", "TaskCompleted"]) {
+    for (const event of ["TaskCreated", "TaskCompleted"]) {
       expect(UNSUPPORTED_EVENT_REASONS[event]).toBeDefined();
     }
+    // Round 5 built these two.
+    expect(UNSUPPORTED_EVENT_REASONS.FileChanged).toBeUndefined();
+    expect(UNSUPPORTED_EVENT_REASONS.WorktreeRemove).toBeUndefined();
   });
 
   it("round 4: notes what the new events do differently", () => {
@@ -280,12 +290,25 @@ describe("what dawg does with a handler", () => {
       }),
     );
     expect(withIf).toEqual({ status: "loaded", notes: [] });
-    // WorktreeCreate makes subagents' worktrees, not the app's worktree sessions.
+    // Round 5: WorktreeCreate makes subagents' worktrees and the app's worktree sessions.
     const worktree = hookSupport(
       one({ WorktreeCreate: [{ hooks: [{ type: "command", command: "x" }] }] }),
     );
-    expect(worktree.status).toBe("partly-supported");
-    expect(worktree.notes.join(" ")).toContain("isolation: worktree");
+    expect(worktree.status).toBe("loaded");
+    expect(worktree.notes.join(" ")).toContain("the app's worktree sessions");
+    const remove = hookSupport(
+      one({ WorktreeRemove: [{ hooks: [{ type: "command", command: "x" }] }] }),
+    );
+    expect(remove.status).toBe("loaded");
+    expect(remove.notes.join(" ")).toContain("a subagent's worktree is kept");
+    // FileChanged names the files its matcher watches.
+    const watched = hookSupport(
+      one({
+        FileChanged: [{ matcher: ".envrc|.env", hooks: [{ type: "command", command: "x" }] }],
+      }),
+    );
+    expect(watched.status).toBe("loaded");
+    expect(watched.notes).toContain("Watches .envrc, .env in the session's working folder.");
     // CwdChanged has no matcher; the model-switch events take the target model's name.
     expect(
       hookSupport(

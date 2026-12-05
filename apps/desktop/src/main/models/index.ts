@@ -31,7 +31,7 @@ import {
 } from "@dawg/models";
 import { safeStorage } from "electron";
 import type { Logger } from "../json-file.ts";
-import { createKeyStore } from "./keys.ts";
+import { createKeyStore, reportingKeys } from "./keys.ts";
 import { type ModelBackend, ModelManager } from "./manager.ts";
 import { createMockModelService } from "./mock.ts";
 import { bundledRuntimeFactory, residentBytes, type WatchdogLaunch } from "./runtime.ts";
@@ -74,7 +74,14 @@ export interface ModelServiceOptions {
   isPackaged: boolean;
   /** Where main's bundle is (`out/main`): the runtime's watchdog is built beside it. */
   mainDir: string;
+  /**
+   * The app runs through Rosetta (Electron's `app.runningUnderARM64Translation`): the Intel app
+   * on an Apple silicon Mac, whose bundle has no runtime for that Mac.
+   */
+  translated?: boolean;
   log: Logger;
+  /** Called with each server key as it is read or stored, so main's log can take it out. */
+  onKey?: (key: string) => void;
 }
 
 /**
@@ -130,7 +137,9 @@ export function createModelService(options: ModelServiceOptions): ModelService {
   return new ModelManager({
     backend,
     store: createModelsStore(modelsFilePath(dataRoot), log),
-    keys: createKeyStore(dataRoot, safeStorage, log),
+    keys: options.onKey
+      ? reportingKeys(createKeyStore(dataRoot, safeStorage, log), options.onKey)
+      : createKeyStore(dataRoot, safeStorage, log),
     hubDir,
     log,
     // Shared with the command line, which follows the same choice.
@@ -138,6 +147,7 @@ export function createModelService(options: ModelServiceOptions): ModelService {
       read: () => readHelperEnabled(dataRoot),
       write: (enabled) => writeHelperEnabled(dataRoot, enabled),
     },
+    ...(options.translated ? { translated: true } : {}),
     ...(testServerUrl ? { testServerUrl } : {}),
     ...(testServerUrl && env.DAWG_TEST_SERVER_SLOTS === "1" ? { testServerSlots: true } : {}),
   });

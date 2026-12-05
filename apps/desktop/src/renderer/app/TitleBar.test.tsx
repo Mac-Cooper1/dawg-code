@@ -45,6 +45,19 @@ describe.each(THEMES)("TitleBar (%s)", (theme) => {
     expect(screen.queryByText(/worktree/)).not.toBeInTheDocument();
   });
 
+  it("names the agent a session runs as, and leaves the chip out without one (round 5)", () => {
+    setup(theme, { view: { agentName: "reviewer" } });
+    expect(screen.getByText("agent · reviewer")).toHaveAttribute(
+      "title",
+      "Runs as the reviewer agent",
+    );
+  });
+
+  it("shows no agent chip for a session run as dawg", () => {
+    setup(theme, { view: { agentName: null } });
+    expect(screen.queryByText(/^agent ·/)).not.toBeInTheDocument();
+  });
+
   it("toggles the sidebar and names the button after what it does", async () => {
     const props = setup(theme);
     await userEvent.click(screen.getByRole("button", { name: "Hide the sidebar" }));

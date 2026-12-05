@@ -3,9 +3,12 @@
  * engine host. See README.md ("Processes") for how the pieces talk.
  */
 import path from "node:path";
+import { resolveRuntimeBinary } from "@dawg/models";
+import { PROTOCOL_VERSION } from "@dawg/protocol";
 import {
   app,
   BrowserWindow,
+  crashReporter,
   dialog,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
@@ -33,6 +36,10 @@ import {
 import type { MainToHost } from "../shared/engine-host-messages.ts";
 import { appLocation, appUrl, describeRefusedSender, isTrustedSender } from "./app-url.ts";
 import { checkConfigFile } from "./config-files.ts";
+import { startLocalCrashReports } from "./diagnostics/crash.ts";
+import { createDiagnosticsService, llamaServerVersion } from "./diagnostics/export.ts";
+import { createDiagnosticsInvokeHandlers } from "./diagnostics/ipc.ts";
+import { type ConsoleLike, createAppLog, logsDir, teeConsole } from "./diagnostics/log.ts";
 import { spawnEngineHost } from "./engine-host-process.ts";
 import { createEngineSupervisor, type EngineSupervisor } from "./engine-supervisor.ts";
 import {
@@ -40,6 +47,7 @@ import {
   createMenuSendHandlers,
   createSendHandlers,
 } from "./ipc-handlers.ts";
+import { createKeybindingsInvokeHandlers, createKeybindingsService } from "./keybindings.ts";
 import { createMenuBar } from "./menu-bar.ts";
 import { createModelService, engineMode, resolveResourcesDir } from "./models/index.ts";
 import { answerHostMessage } from "./models/service.ts";
@@ -79,6 +87,22 @@ const engineHostPath = path.join(here, "engine-host.js");
 
 const homeDir = homeDirFrom();
 const dataRoot = resolveDataRoot(process.env, homeDir);
+// Diagnostics (diagnostics/): everything main prints, the engine host's output with it, also goes
+// to <data root>/logs/main.log, redacted and rotated; crash reports stay in <data root>/crashes.
+// Both are set up before anything else runs, and neither touches ~/Library. Keys main holds (a
+// server's, a search service's) are added to what the log takes out as they are read.
+const appLog = createAppLog({ dir: logsDir(dataRoot) });
+teeConsole(console as unknown as ConsoleLike, appLog);
+startLocalCrashReports(
+  {
+    setPath: (name, value) => app.setPath(name, value),
+    setAppLogsPath: (value) => app.setAppLogsPath(value),
+    start: (options) => crashReporter.start(options),
+  },
+  dataRoot,
+  logsDir(dataRoot),
+  log,
+);
 const settings = createSettingsStore(settingsFile(dataRoot), log);
 const windowState = createWindowStateStore(stateFile(dataRoot), log);
 // A packaged app always runs the real engine: the mock engine and its recorded sessions are for
@@ -93,13 +117,61 @@ const models = createModelService({
   resourcesDir,
   isPackaged: app.isPackaged,
   mainDir: here,
+  // The Intel app on an Apple silicon Mac carries no runtime that can run there: no catalog
+  // model is offered, and servers are (Phase 5, "Packaging"). Only Electron's answer counts; no
+  // environment variable can fake it in a packaged app.
+  translated: app.runningUnderARM64Translation,
   log: (message) => log(`[models] ${message}`),
+  onKey: (key) => appLog.addSecrets([key]),
+});
+// Help → Export diagnostics… and Settings → General (diagnostics/export.ts).
+const diagnostics = createDiagnosticsService({
+  dataRoot,
+  homeDir,
+  app: {
+    version: app.getVersion(),
+    packaged: app.isPackaged,
+    arch: process.arch,
+    translated: app.runningUnderARM64Translation,
+  },
+  versions: process.versions,
+  protocolVersion: PROTOCOL_VERSION,
+  modelsState: () => models.state(),
+  desktopSettings: () => settings.get(),
+  runtimeVersion: async () => {
+    try {
+      const { binary } = await resolveRuntimeBinary({
+        env: process.env,
+        runtimeDir: path.join(resourcesDir, "runtime"),
+      });
+      return await llamaServerVersion(binary);
+    } catch {
+      return null;
+    }
+  },
+  compatReport: async (projectDir) =>
+    (await import("@dawg/compat")).buildCompatReport({ projectDir, homeDir }),
+  transcriptFile: async (projectDir, sessionId) => {
+    const engine = await import("@dawg/engine");
+    const folder = await engine.resolveProjectDir(dataRoot, projectDir, { create: false });
+    return engine.sessionPaths(folder, sessionId).file;
+  },
+  secrets: () => appLog.secrets(),
 });
 // Settings → Web: the search service WebSearch uses, its key in the Keychain (web/service.ts).
 const web = createWebSettingsService({
   dataRoot,
   encryption: safeStorage,
   log: (message) => log(`[web] ${message}`),
+});
+// Keybindings (keybindings.ts): ~/.dawg/keybindings.json over Claude Code's, watched for changes.
+const keybindings = createKeybindingsService({
+  homeDir,
+  openFile: async (file) => {
+    const failure = await shell.openPath(file);
+    if (failure !== "") throw new Error(failure);
+  },
+  log: (message) => log(`[keybindings] ${message}`),
 });
 // The panes' files, git and shells (Changes, Files, Terminal), each limited to a session's folders.
 const workspaceStore = createWorkspaceStore(workspaceFile(dataRoot), (message) =>
@@ -239,6 +311,8 @@ async function start(): Promise<void> {
   models.onState((state) => broadcast(IPC.modelsStateChanged, state));
   models.onStatus((status) => broadcast(IPC.modelsStatusChanged, status));
   workspace.onChanged((event) => broadcast(IPC.workspaceChanged, event));
+  keybindings.onChanged((state) => broadcast(IPC.keybindingsChanged, state));
+  keybindings.start();
   terminals.onData((event) => broadcast(IPC.terminalData, event));
   terminals.onExit((event) => broadcast(IPC.terminalExit, event));
   models.onModelsChanged(() => {
@@ -255,7 +329,11 @@ async function start(): Promise<void> {
   await web.load().catch((error: unknown) => {
     log(`Web settings did not load: ${error instanceof Error ? error.message : String(error)}`);
   });
+  // The search key in use, for main's log to take out (diagnostics/log.ts).
+  const searchKey = web.hostConfig()?.apiKey;
+  if (searchKey !== undefined) appLog.addSecrets([searchKey]);
   web.onChange((search) => {
+    if (search?.apiKey !== undefined) appLog.addSecrets([search.apiKey]);
     const message: MainToHost = { type: "web-config", search };
     supervisor?.post(message);
   });
@@ -306,6 +384,8 @@ function engineHostEnv(): Record<string, string> {
   env.DAWG_HOME = dataRoot;
   env.DAWG_ENGINE = mode;
   env.DAWG_RESOURCES_DIR = resourcesDir;
+  // Round 5: the status line's `version` (engine/src/status-line).
+  env.DAWG_VERSION = app.getVersion();
   if (process.env.DAWG_MOCK_SPEED !== undefined) env.DAWG_MOCK_SPEED = process.env.DAWG_MOCK_SPEED;
   return env;
 }
@@ -529,6 +609,24 @@ function registerIpc(): void {
   for (const [channel, handler] of Object.entries({
     ...handlers,
     ...createWebInvokeHandlers<WebContents>(web),
+    ...createKeybindingsInvokeHandlers<WebContents>(keybindings),
+    ...createDiagnosticsInvokeHandlers<WebContents>({
+      service: diagnostics,
+      chooseDestination: async (sender, suggestedName) => {
+        const owner = BrowserWindow.fromWebContents(sender);
+        const options = {
+          title: "Export diagnostics",
+          buttonLabel: "Save",
+          defaultPath: path.join(app.getPath("downloads"), suggestedName),
+          filters: [{ name: "Zip archive", extensions: ["zip"] }],
+        };
+        const result = owner
+          ? await dialog.showSaveDialog(owner, options)
+          : await dialog.showSaveDialog(options);
+        return result.canceled || !result.filePath ? null : result.filePath;
+      },
+      reveal: (file) => shell.showItemInFolder(file),
+    }),
   })) {
     ipcMain.handle(channel, (event, ...args: unknown[]) => {
       if (!trusted(event, channel))
@@ -617,6 +715,7 @@ app.on("will-quit", () => {
   // No shell outlives the app.
   terminals.disposeAll();
   workspace.dispose();
+  keybindings.close();
   // A notification clicked after quitting would reach nothing.
   notifications.closeAll();
 });

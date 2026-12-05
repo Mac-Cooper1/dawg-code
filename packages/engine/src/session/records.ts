@@ -182,6 +182,23 @@ export const StateChangesSchema = z
     tasks: z.array(TaskItemSchema),
     /** Directories added with /add-dir (absolute); each change replaces the list. */
     additionalDirectories: z.array(z.string()),
+    /**
+     * Added (Phase 4, round 5): the agent the session runs as (`--agent`, the `agent` setting),
+     * by name; written once, when the session is created. Null for none.
+     */
+    agent: z.string().min(1).nullable(),
+    /**
+     * Added (round 5, review): true while the session's mode is the one its agent gave it, so
+     * each opening (resume, `/clear`) works it out again from the agent as it is then, approval
+     * included. A mode the person or the model chooses later writes false.
+     */
+    modeFromAgent: z.boolean(),
+    /**
+     * Added (round 5, review): the agent was named by a project's settings file (its `agent` key),
+     * not by `--agent`, the New session dialog or the person's own settings. Such an agent never
+     * gets bypassPermissions. Written once, when the session is created.
+     */
+    agentFromProject: z.boolean(),
   })
   .partial()
   .refine((changes) => Object.keys(changes).length > 0, "a state record must change something");

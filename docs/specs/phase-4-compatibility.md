@@ -115,7 +115,22 @@ As built (2026-12-04, round 4): tier 3 also runs InstructionsLoaded, CwdChanged,
   - FileChanged: dawg has no file watcher in the session.
   - MessageDisplay: dawg streams the model's text and keeps no display text that a hook's replacement could take the place of.
   - WorktreeRemove: the app removes its worktrees without hooks, and Claude Code does not run it for a subagent's worktree.
-- Left for later in tier 3: FileChanged (with CwdChanged's `watchPaths` and `CLAUDE_ENV_FILE`), WorktreeCreate and WorktreeRemove for the app's worktree sessions, MessageDisplay, and Setup if dawg gains an init or maintenance mode.
+- Left for later in tier 3: built in round 5 (below), except Setup and MessageDisplay.
+
+As built (2026-12-05, round 5): tier 3 also runs FileChanged and WorktreeRemove, and WorktreeCreate reaches the app's worktree sessions. The report and Settings → Hooks list them as running.
+
+- **FileChanged** runs in the background, in a main session. It watches the literal names its matchers give (`.envrc|.env`) in the shell's folder, following it after a CwdChanged, and the absolute paths the last SessionStart, CwdChanged or FileChanged hook returned as `watchPaths`. Each return replaces that list, and an empty one clears it. Each file is followed through its folder with Node's own watcher (not recursive), so a create, an editor's replace and a delete are all seen. Changes within 200 ms make one event: `add`, `change` or `unlink`. A file whose folder does not exist yet is watched from the nearest folder above it that does (at most eight folders up, still not recursive). The watch moves down as each folder appears, and a file already there when its folder is reached counts as added.
+- **`CLAUDE_ENV_FILE`** goes to SessionStart, CwdChanged and FileChanged hooks. It is a file beside the session's transcript: `hook-env/session.sh` for SessionStart, and `hook-env/cwd.sh` for the other two, emptied at each CwdChanged. Bash sources both, in that order, before each command, so their `export` lines reach later commands. Opening the session again (resume, `/clear`, a fork) empties them; a compaction keeps them. A subagent's commands do not source them.
+- **WorktreeCreate and WorktreeRemove for the app's worktree sessions** (`worktreeHooks.create` and `worktreeHooks.remove`):
+  - Before it makes a worktree, the app asks the engine. The project's WorktreeCreate hooks, read with its settings and its approvals, replace git when the person approved them. The path they give is checked as for a subagent's worktree.
+  - Hooks still waiting for approval do not run: git makes the worktree, and the app says why.
+  - dawg records the worktrees hooks made, in the data root. When such a session cannot start, its WorktreeRemove hooks remove the worktree in place of git. A folder they leave is kept, and its branch is never touched.
+  - Review fix: archiving or deleting the session never removes a worktree a hook made, because the hook chose where it is and what is in it. The folder is kept, and the notice says where it is and that a project hook made it. `worktreeHooks.remove` runs the hooks only when the removal is `confirmed`. The app confirms one on its own only for a worktree its session never used. It has no place yet for removing a worktree on purpose (left).
+  - Review fix: the path a WorktreeCreate hook returns, for an app worktree or a subagent's, is refused when it is `/`, the home folder or one of its parents, the project folder or one of its parents, the data root, or anything inside a `.git` folder. `<project>/.worktrees/x` is fine.
+  - `session_id` is empty at create, since no session exists yet; `transcript_path` is always empty.
+- An agent run as the main session adds its file's hooks on every event, with `agent_type` set to its name (Subagents, below).
+- Still not supported: Setup, since dawg has no `--init`, `--init-only` or `--maintenance`; MessageDisplay, since the app and `dawg` show the streamed text itself and keep no display-only copy for a hook to replace. PermissionDenied, TeammateIdle, TaskCreated and TaskCompleted are as in round 4.
+- Left for later in tier 3: Setup if dawg gains an init or maintenance mode, and MessageDisplay if it gains a display-only copy of the model's text.
 
 ### Skills
 
@@ -172,7 +187,45 @@ As built (2026-12-04, round 4):
 - **Background.** A custom agent whose file does not set `background` starts in the background unless the call passes `run_in_background: false`; `background: false` keeps it in the foreground unless the call asks; `background: true` always runs there. Built-ins and forks stay in the foreground unless asked.
 - **Stopped by you** is kept on the agent (`stoppedByPerson`) and survives a resume, so `SendMessage` to it, by id or name, is still refused.
 - **Settings → Subagents** shows colour (by name, with its mark), effort, instructions, compaction, initial prompt, and each hook with whether it waits for approval, is approved or runs without asking. "New subagent" gains effort and colour, and still writes only under `.dawg`.
-- Left: `--agent` and the `agent` setting (an agent as the main session), and with them `initialPrompt`; typing into a stopped agent's transcript to resume it; names for agent teams; `CLAUDE_CODE_SUBAGENT_MODEL` and the effort variables; agent-file hooks on events other than the tool events and Stop (reported, not run).
+- Left at round 4: built in round 5 (below), except agent-team names.
+
+As built (2026-12-05, round 5):
+
+- **An agent as the main session.** It is started three ways:
+  - `--agent <name>`, interactive and with `-p`;
+  - the `agent` setting, from the highest-precedence settings file that sets it (`--agent` wins);
+  - an Agent choice in the app's New session dialog, which offers the person's, the project's and the plugins' agents. It starts on the agent the `agent` setting names, and its hint says which file names it. "None" runs the session as no agent at all (`session.create`'s `agent: null`), whatever the setting says.
+
+  The agent travels as `session.create`'s `agent` and is kept in the session's record, so a resume runs as the same agent; `--agent` is refused with `--continue` and `--resume`. An unknown `--agent` is refused (exit code 2 in `dawg`); an unknown `agent` setting is skipped with a notice. `--agent` and the setting find plugin agents too (`plugin:name`), on the plugin's own approval.
+- **What the session takes from the agent.**
+  - Its prompt replaces dawg's core instructions. An empty prompt keeps them, and a built-in adds its role. CLAUDE.md files still load, and `omitClaudeMd` and `autoCompactWindow` are ignored, as documented.
+  - Its `tools` and `disallowedTools` narrow the session's tools. `Agent(a, b)` limits the agents it may start.
+  - Its `permissionMode` and `effort` apply unless the person chose others. Its `model` is mapped, and a notice names it.
+  - Its MCP servers, memory folder and hooks join the session's, with the same approvals as for a subagent.
+  - Review fixes:
+    - An agent that a project's settings file names (`.claude/settings.json`, `.claude/settings.local.json`, `.dawg/settings.json`, `.dawg/settings.local.json`) never gets bypassPermissions, approved or not. The session starts in its usual mode, with a notice. `--agent`, the dialog's choice and the person's own settings keep the rules above.
+    - The session records that its mode came from the agent. Each opening (resume, `/clear`) works the mode out again from the agent as it is then: its approval, the rule above and the settings. A mode the person or the model chose later is the session's own and is kept.
+- **`initialPrompt`** is the first turn of a new session: the engine submits it once `session.create` has answered. When a prompt follows at once (`promptFollows`: `dawg -p`, or a prompt on the command line), it goes before that prompt instead, with a blank line between. It is not sent again on a resume or after `/clear`.
+  - Review fixes:
+    - A custom command or skill in it runs as the command, with its own consent. One of dawg's own commands (`/mode`, `/add-dir`, `/permissions` and the rest) never runs: the prompt is not submitted, and a notice names the command. This is a deliberate difference from Claude Code, because a prompt nobody typed must not change the session's own settings.
+    - An agent file that needs approval (a project's, Claude Code's `~/.claude/agents`, or a plugin's) needs it for its `initialPrompt` too. The prompt is in the trust hash, and the approval list shows it word for word. Until it is approved, the session opens without it, with a notice. The person's `~/.dawg/agents` need none.
+- **The agent's name** shows in the app's title bar ("agent · name"), in `dawg`'s opening line, and in `-p`'s JSON (`agent`). Session info carries it as `agent`.
+- **Typing into an agent's transcript** (`subagent.send`).
+  - In the app, a finished, failed or stopped agent's transcript takes a message, and the agent goes on with it in the background. When it ends, the session hears that it was the one "the user sent a message to". A running agent takes none.
+  - The person's message lifts "stopped by you", so the model may send it more again. Until then the model's `SendMessage` to it stays refused.
+  - `dawg` has no view of an agent's transcript, so there is no natural place for this there; it is not offered.
+- **Environment variables.**
+  - `CLAUDE_CODE_SUBAGENT_MODEL` (with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`), `CLAUDE_CODE_EFFORT_LEVEL` and `CLAUDE_CODE_SUBAGENT_EFFORT` are read from the engine's environment, with the settings files' `env` laid over it.
+  - A subagent's model comes from its call, then its definition, then the variable, then the session, unless forced. `CLAUDE_CODE_EFFORT_LEVEL` sets every request's effort, over everything; `auto` sends none.
+  - Models are mapped and named in a note, and effort levels go to the model's nearest level.
+- **Agent-file hooks** now also run inside a subagent on PostToolBatch, PreCompact, PostCompact, StopFailure, PreSkillShellCommand and InstructionsLoaded. Hooks on other events are reported, with the reason, and run when the agent is the main session.
+- **Agent memory folders (review fix, for subagents and the main session alike).** A memory folder is used only when its real path is the real project folder (or, for `user` scope, the data root) followed by `.dawg/agent-memory/<name>` (`agent-memory-local` for `local`). When a link anywhere on that path leads elsewhere, the agent's memory is off, with a notice. The permission to write there without asking follows where each file really leads, and is checked again at every call.
+- Left:
+  - names for agent teams (reported; dawg has no agent teams);
+  - an agent choice for a folder that is not a git repository, which the app starts without the dialog;
+  - built-in agents in the dialog;
+  - an `initialPrompt` that is a command answering without a turn is dropped when no prompt follows;
+  - a deliberate "Remove worktree" in the app, with a confirmation naming the folder, for a worktree a hook made.
 
 ### MCP
 

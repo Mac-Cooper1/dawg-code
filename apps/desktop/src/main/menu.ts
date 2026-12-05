@@ -36,6 +36,8 @@ export const WITHOUT_A_WINDOW: ReadonlySet<string> = new Set([
   "session.new",
   "settings.open",
   "help.shortcuts",
+  // The dialog lives in the window; with none open, one opens first.
+  "help.export-diagnostics",
   PROJECT_PAGE_ACTION,
   // Opens a file with the system's viewer (notices.ts), so it needs no window either.
   THIRD_PARTY_NOTICES_ACTION,

@@ -109,6 +109,33 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     signOutMcpServer: vi.fn(async () => null),
     cancelMcpSignIn: vi.fn(async () => null),
     mcpOffer: vi.fn(async () => ({ resources: [], prompts: [] })),
+    // Settings → General's output style (round 5): the built-ins, the default chosen.
+    listOutputStyles: vi.fn(async (projectDir) => ({
+      projectDir,
+      styles: [],
+      selected: { value: null, name: "default", source: null, unknown: false },
+      active: null,
+      files: { local: null, user: "/Users/me/.dawg/settings.json" },
+    })),
+    selectOutputStyle: vi.fn(async () => ({ error: "Not in this test." })),
+    // Settings → Plugins (round 5): nothing installed, and every change refused.
+    listPlugins: vi.fn(async (projectDir) => ({
+      projectDir,
+      plugins: [],
+      marketplaces: [],
+      offers: [],
+      storeDir: "/Users/me/.dawg/plugins",
+    })),
+    previewPlugin: vi.fn(async () => ({ error: "Not in this test." })),
+    installPlugin: vi.fn(async () => ({ error: "Not in this test." })),
+    updatePlugin: vi.fn(async () => ({ error: "Not in this test." })),
+    removePlugin: vi.fn(async () => ({ error: "Not in this test." })),
+    setPluginEnabled: vi.fn(async () => ({ error: "Not in this test." })),
+    approvePlugin: vi.fn(async () => ({ error: "Not in this test." })),
+    addMarketplace: vi.fn(async () => ({ error: "Not in this test." })),
+    updateMarketplace: vi.fn(async () => ({ error: "Not in this test." })),
+    removeMarketplace: vi.fn(async () => ({ error: "Not in this test." })),
+    browseMarketplace: vi.fn(async () => ({ error: "Not in this test." })),
     setHookEnabled: vi.fn(async () => true),
     setDraft: vi.fn((sessionId, text) =>
       set({ ui: { ...get().ui, drafts: { ...get().ui.drafts, [sessionId]: text } } }),
@@ -150,6 +177,7 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     refreshServers: vi.fn(done),
     openExternal: vi.fn(done),
     openConfigFile: vi.fn(done),
+    openKeybindings: vi.fn(done),
     setUpModel: vi.fn(done),
     showWelcome: vi.fn(() => set({ onboarding: { step: "welcome" } })),
     respondPermission: vi.fn(done),
@@ -170,6 +198,7 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     ),
     closeSubagent: vi.fn(() => set({ ui: { ...get().ui, openSubagent: null } })),
     stopSubagent: vi.fn(async () => true),
+    sendToSubagent: vi.fn(async () => true),
     openRewind: vi.fn(done),
     closeRewind: vi.fn(() => set({ rewind: null })),
     dismissRewindConflict: vi.fn(),
@@ -334,6 +363,7 @@ export function sampleComposer(overrides: Partial<ComposerView> = {}): ComposerV
     draft: "",
     draftImagesNotKept: 0,
     canAttachImages: true,
+    statusLine: null,
     ...overrides,
   };
 }

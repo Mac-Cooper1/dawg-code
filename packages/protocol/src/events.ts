@@ -30,6 +30,7 @@ import {
   UsageSchema,
 } from "./common.ts";
 import * as elicitation from "./elicitation.ts";
+import * as presentation from "./presentation.ts";
 import * as subagents from "./subagents.ts";
 
 const IdSchema = z.string().min(1);
@@ -391,6 +392,7 @@ export const events = {
   "prompt.progress": PromptProgressEventSchema,
   "compaction.started": CompactionStartedEventSchema,
   "compaction.finished": CompactionFinishedEventSchema,
+  "statusLine.updated": presentation.StatusLineUpdatedEventSchema,
   error: ErrorEventSchema,
 } as const satisfies Record<string, z.ZodType>;
 

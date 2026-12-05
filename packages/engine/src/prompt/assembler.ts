@@ -9,6 +9,8 @@
  *   4. instruction files        (the caller's rendered text; absent when empty)
  *   5. memory                   (../memory: how to keep it, and MEMORY.md as the session opened;
  *                                fixed for a session; absent when auto memory is off)
+ *   6. output style             (../output-styles: its instructions; settled when the session
+ *                                opens and at compaction; absent for the default style)
  *
  * Segments are joined by one blank line. The output depends only on the tools (names,
  * descriptions, schemas, in the order given) and the instruction text: nothing is read from the
@@ -48,6 +50,22 @@ export function toToolSchema(tool: AnyTool): ToolSchema {
   };
 }
 
+/** The core instructions' section on working on code, which a custom style may leave out. */
+const CODING_SECTION = "# How to work";
+
+/**
+ * The core instructions without their section on working on code, for an output style that
+ * does not keep it (round 5: `keep-coding-instructions: false`, the default for custom styles).
+ */
+export const CORE_WITHOUT_CODING = withoutSection(CORE_INSTRUCTIONS, CODING_SECTION);
+
+function withoutSection(text: string, heading: string): string {
+  const start = text.indexOf(`\n\n${heading}\n`);
+  if (start === -1) return text;
+  const next = text.indexOf("\n\n# ", start + 2);
+  return next === -1 ? text.slice(0, start) : text.slice(0, start) + text.slice(next);
+}
+
 export function buildPromptPrefix(input: {
   tools: readonly AnyTool[];
   instructions: string;
@@ -56,6 +74,8 @@ export function buildPromptPrefix(input: {
   memory?: string;
   /** A subagent's own instructions, in place of the core instructions (../agents). */
   agent?: string;
+  /** Added (round 5): the session's output style (../output-styles); absent for the default. */
+  style?: { name: string; prompt: string; keepCodingInstructions: boolean };
 }): PromptPrefix {
   const seen = new Set<string>();
   for (const tool of input.tools) {
@@ -63,13 +83,19 @@ export function buildPromptPrefix(input: {
     seen.add(tool.name);
   }
   const agent = input.agent ?? "";
-  const segments = [agent !== "" ? agent : CORE_INSTRUCTIONS];
+  const style = input.style;
+  const core =
+    style !== undefined && !style.keepCodingInstructions ? CORE_WITHOUT_CODING : CORE_INSTRUCTIONS;
+  const segments = [agent !== "" ? agent : core];
   const guidance = renderToolGuidance(seen);
   if (guidance !== "") segments.push(guidance);
   if (input.skills !== undefined && input.skills.trim() !== "") segments.push(input.skills);
   if (input.mcp !== undefined && input.mcp.trim() !== "") segments.push(input.mcp);
   if (input.instructions.trim() !== "") segments.push(input.instructions);
   if (input.memory !== undefined && input.memory.trim() !== "") segments.push(input.memory);
+  if (style !== undefined && style.prompt.trim() !== "") {
+    segments.push(`# Output style: ${style.name}\n\n${style.prompt.trim()}`);
+  }
   return {
     system: { role: "system", content: segments.join(SEGMENT_SEPARATOR) },
     tools: input.tools.map(toToolSchema),

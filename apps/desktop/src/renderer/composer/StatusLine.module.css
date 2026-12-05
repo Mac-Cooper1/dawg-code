@@ -1,0 +1,25 @@
+/*
+ * The status line under the composer: monospaced like the terminal it was written for, muted so
+ * it stays out of the way, and cut with an ellipsis when wider than the composer. Its colours are
+ * the theme's (AnsiText.module.css), so it reads on the dark and the light background.
+ */
+
+.statusLine {
+  margin-top: 6px;
+  padding: 0 4px;
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.line {
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.problem {
+  font-family: var(--sans);
+  color: var(--ink-3);
+}

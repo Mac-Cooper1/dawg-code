@@ -112,6 +112,7 @@ function newSession(summary: SessionSummary, open: boolean): MutableSession {
     background: [],
     subagents: [],
     usage: null,
+    statusLine: null,
     commands: [],
     activeTurnId: null,
     promptProgress: null,
@@ -213,6 +214,7 @@ function applySnapshot(draft: Draft, snapshot: SessionSnapshot): void {
   session.tasks = snapshot.tasks;
   session.background = snapshot.background;
   session.usage = snapshot.usage;
+  session.statusLine = snapshot.statusLine ?? null;
   session.commands = snapshot.commands;
   session.activeTurnId = snapshot.activeTurnId;
   if (snapshot.activeTurnId === null) {
@@ -397,6 +399,9 @@ function applyEvent(draft: Draft, event: EngineEvent, live: boolean): void {
     }
     case "prompt.progress":
       applyPromptProgress(session, event.payload);
+      return;
+    case "statusLine.updated":
+      session.statusLine = event.payload.statusLine;
       return;
     case "compaction.started":
       session.compactionId = event.payload.compactionId;

@@ -24,8 +24,17 @@ export interface CodeTrust {
    * code nobody saw.
    */
   decide(projectDir: string, hash: string, approved: boolean): Promise<boolean>;
-  /** Whether code defined in this file may run now, for a session in `projectDir`. */
+  /**
+   * Whether code defined in this file may run now, for a session in `projectDir`. False when the
+   * file is there but cannot be read as its loader reads it.
+   */
   allows(source: CompatSource, projectDir: string | null): Promise<boolean>;
+  /**
+   * Round 5: whether one definition, by its hash (`statusLineId`...), has the person's consent:
+   * the exact thing about to run, rather than the file read again. Absent in stores that keep no
+   * hashes; callers then ask `allows`.
+   */
+  allowsDefinition?(source: CompatSource, id: string, projectDir: string | null): Promise<boolean>;
   /**
    * The person's switches for single hooks (Settings → Hooks), kept with consent. Absent: every
    * hook is on and none can be turned off.
@@ -58,7 +67,9 @@ export const NO_CODE_TRUST: CodeTrust = {
   decide: async () => {
     throw new Error("Approving a project's code is not in this build yet.");
   },
-  allows: async (source) => source.scope === "user" && source.origin === "dawg",
+  // A plugin's parts arrive only once its code is approved (../plugins).
+  allows: async (source) =>
+    source.plugin !== undefined || (source.scope === "user" && source.origin === "dawg"),
 };
 
 export {
@@ -66,9 +77,11 @@ export {
   canonicalJson,
   collectDefinitions,
   definitionsIn,
+  type FileDefinitions,
   fileLabel,
   hookId,
   needsConsent,
+  readDefinitionsIn,
   sandboxHostId,
   sandboxHostName,
   sandboxHostsIn,

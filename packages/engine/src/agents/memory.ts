@@ -14,6 +14,8 @@
  * so the permission state's `memoryDirectories` holds it). Nothing happens when auto memory is
  * off. Claude Code's own folders (`.claude/agent-memory`) are not read: dawg keeps its own state.
  */
+import { existsSync, realpathSync } from "node:fs";
+import path from "node:path";
 import {
   type AgentMemoryScope,
   agentMemoryDirectory,
@@ -21,6 +23,7 @@ import {
   MEMORY_INDEX,
   MEMORY_MAX_LINES,
   type MemoryIndex,
+  memoryProjectRoot,
 } from "../memory/index.ts";
 
 /** The tools a memory-enabled agent always gets, so it can keep its folder. */
@@ -43,19 +46,94 @@ export interface AgentMemory {
   prompt: string;
 }
 
-/** Reads an agent's MEMORY.md and renders its segment. Never throws. */
+/** An agent's memory, or why it is off. */
+export type AgentMemoryLoad =
+  | { memory: AgentMemory; problem: null }
+  | { memory: null; problem: string };
+
+/**
+ * Where `p` really leads: its real path, or for a path that does not exist yet, its nearest
+ * existing folder's real path with the rest added. Null when nothing of it can be resolved.
+ */
+export function realPathOf(p: string): string | null {
+  let at = path.resolve(p);
+  const rest: string[] = [];
+  for (;;) {
+    if (existsSync(at)) {
+      try {
+        return path.join(realpathSync(at), ...rest.reverse());
+      } catch {
+        return null;
+      }
+    }
+    const parent = path.dirname(at);
+    if (parent === at) return null;
+    rest.push(path.basename(at));
+    at = parent;
+  }
+}
+
+/**
+ * Added (round 5, review): the agent's memory folder, where it really is. The file tools keep it
+ * without asking, so it must be the folder it claims to be: a project could commit
+ * `.dawg/agent-memory/<agent>` (or a folder on the way) as a link to anywhere, the home folder
+ * included. The folder counts only when its real path is the real project folder (or the data
+ * root, for `user`) followed by the expected names; a link anywhere below that turns the memory
+ * off. Links above it (the person's own, or `/var` on macOS) are fine.
+ */
+export function checkedAgentMemoryDirectory(input: {
+  scope: AgentMemoryScope;
+  agentName: string;
+  storeRoot: string;
+  projectDir: string;
+}): { directory: string; problem: null } | { directory: null; problem: string } {
+  const written = agentMemoryDirectory(input);
+  const base = input.scope === "user" ? input.storeRoot : memoryProjectRoot(input.projectDir);
+  const realBase = realPathOf(base);
+  const real = realPathOf(written);
+  const expected =
+    realBase === null ? null : path.join(realBase, path.relative(path.resolve(base), written));
+  if (expected === null || real === null || real !== expected) {
+    return {
+      directory: null,
+      problem: `The ${input.agentName} agent's memory is off: its folder ${written} leads to ${real ?? "a place that cannot be found"}, not where an agent's memory belongs.`,
+    };
+  }
+  // The folder keeps the name it was written with (the prompt shows it); where it really is was
+  // checked here, and stillAgentMemory checks it again at each use.
+  checkedRealPaths.set(written, expected);
+  return { directory: written, problem: null };
+}
+
+/** Where each memory folder checked above really is, by the name it was written with. */
+const checkedRealPaths = new Map<string, string>();
+
+/**
+ * Added (round 5, review): whether a memory folder checked as above still leads where it did, so
+ * a folder swapped for a link while the session runs stops counting at once.
+ */
+export function stillAgentMemory(directory: string): boolean {
+  const expected = checkedRealPaths.get(directory);
+  return expected !== undefined && realPathOf(directory) === expected;
+}
+
+/** Reads an agent's MEMORY.md and renders its segment, when its folder is sound. Never throws. */
 export async function loadAgentMemory(input: {
   scope: AgentMemoryScope;
   agentName: string;
   storeRoot: string;
   projectDir: string;
-}): Promise<AgentMemory> {
-  const directory = agentMemoryDirectory(input);
-  const index = await loadMemoryIndex(directory);
+}): Promise<AgentMemoryLoad> {
+  const checked = checkedAgentMemoryDirectory(input);
+  if (checked.directory === null) return { memory: null, problem: checked.problem };
+  const index = await loadMemoryIndex(checked.directory);
   return {
-    scope: input.scope,
-    index,
-    prompt: renderAgentMemoryPrompt(index, input.scope, input.agentName),
+    memory: {
+      scope: input.scope,
+      index,
+      prompt: renderAgentMemoryPrompt(index, input.scope, input.agentName),
+    },
+    problem: null,
   };
 }
 

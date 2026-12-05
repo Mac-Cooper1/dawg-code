@@ -338,7 +338,7 @@ export const FIXTURES: Record<string, CompatFixture> = {
 
   "report/subagent-fields": {
     description:
-      "An agent file's hooks, effort, omitClaudeMd, autoCompactWindow, color and initialPrompt, valid and not; hooks in a project file and in Claude Code's home folder wait for approval, the person's own .dawg file's do not (docs: sub-agents, Supported frontmatter fields and Hooks in subagent frontmatter).",
+      "An agent file's hooks, effort, omitClaudeMd, autoCompactWindow, color and initialPrompt, valid and not; hooks and an initialPrompt in a project file, and hooks in Claude Code's home folder, wait for approval, the person's own .dawg file's do not (docs: sub-agents, Supported frontmatter fields and Hooks in subagent frontmatter).",
     files: {
       "project/.claude/agents/reviewer.md": agent(
         "reviewer",
@@ -407,11 +407,70 @@ export const FIXTURES: Record<string, CompatFixture> = {
             "color “magenta” is not one of",
             "autoCompactWindow \"200k\" is not a whole number",
             "initialPrompt applies only when an agent runs as the main session",
+            "its initialPrompt take effect only once you approve",
           ],
         },
       ],
-      approval: { items: 2 },
+      // Round 5 (review): odd's initialPrompt waits for approval too.
+      approval: { items: 3 },
     },
+  },
+
+  "report/main-session-agent": {
+    description:
+      "The agent setting, in each place it can be set: the highest file wins, one naming no agent is invalid, and one that is not a name is reported; the project agent's initialPrompt waits for approval (docs: settings, agent; sub-agents, Run the whole session as a subagent).",
+    files: {
+      "project/.claude/agents/reviewer.md": agent(
+        "reviewer",
+        "Reviews code",
+        "initialPrompt: Review the last commit\n",
+      ),
+      "project/.claude/settings.json": JSON.stringify({ agent: "reviewer" }),
+      "home/.claude/settings.json": JSON.stringify({ agent: "ghost" }),
+      "home/.dawg/settings.json": JSON.stringify({ agent: 42 }),
+    },
+    expected: {
+      items: [
+        {
+          kind: "agent",
+          name: "reviewer",
+          scope: "project",
+          origin: "claude",
+          status: "loaded",
+          notes: [
+            "initialPrompt applies only when an agent runs as the main session",
+            "its initialPrompt take effect only once you approve",
+          ],
+        },
+        {
+          kind: "other",
+          name: "Main session agent: reviewer",
+          scope: "project",
+          origin: "claude",
+          status: "loaded",
+          notes: ["New sessions run as reviewer"],
+        },
+        {
+          kind: "other",
+          name: "Main session agent: ghost",
+          scope: "user",
+          origin: "claude",
+          status: "invalid",
+          notes: ["No agent is named ghost", "Not used: .claude/settings.json sets agent too."],
+        },
+        {
+          kind: "other",
+          name: "Main session agent",
+          scope: "user",
+          origin: "dawg",
+          status: "invalid",
+          notes: ["agent should be the name of an agent"],
+        },
+      ],
+      // Round 5 (review): the reviewer's initialPrompt, a first turn nobody typed.
+      approval: { items: 1 },
+    },
+    ignoreKinds: ["settings"],
   },
 
   "report/mcp-locations": {
@@ -526,51 +585,53 @@ export const FIXTURES: Record<string, CompatFixture> = {
           name: "Status line",
           scope: "user",
           origin: "claude",
-          status: "not-supported",
-          notes: ["Runs ~/.claude/statusline.sh.", "Custom status lines arrive in Phase 5."],
+          // Round 5: the engine's consent marks it as needing approval.
+          status: "loaded",
+          notes: ["Runs ~/.claude/statusline.sh."],
         },
         {
           kind: "other",
           name: "Output style setting: Explanatory",
           scope: "user",
           origin: "claude",
-          status: "not-supported",
-          notes: ["Output styles arrive in Phase 5."],
+          status: "loaded",
+          notes: ["Sessions use “Explanatory”."],
         },
         {
           kind: "other",
           name: "Plugin: formatter@acme-tools",
           scope: "user",
           origin: "claude",
-          status: "not-supported",
-          notes: ["Plugins and marketplaces arrive in Phase 5."],
+          // Round 5: turned on but not installed, so offered, never installed by itself.
+          status: "needs-approval",
+          notes: ["not installed"],
         },
         {
           kind: "other",
           name: "Plugin: linter@acme-tools",
           scope: "user",
           origin: "claude",
-          status: "not-supported",
-          notes: ["Turned off in this file."],
+          status: "loaded",
+          notes: ["Turned off in this file"],
         },
         {
           kind: "other",
           name: "Plugin marketplace: acme-tools",
           scope: "user",
           origin: "claude",
-          status: "not-supported",
+          status: "needs-approval",
+          notes: ["source acme/tools"],
         },
-        { kind: "other", name: "Output style: Teacher", scope: "user", origin: "claude", status: "not-supported" },
-        { kind: "other", name: "Output style: review", scope: "project", origin: "claude", status: "not-supported" },
+        { kind: "other", name: "Output style: Teacher", scope: "user", origin: "claude", status: "loaded" },
+        { kind: "other", name: "Output style: review", scope: "project", origin: "claude", status: "loaded" },
         {
           kind: "other",
           name: "Keybindings",
           scope: "user",
           origin: "claude",
-          status: "not-supported",
-          notes: ["custom keybindings arrive in Phase 5"],
+          status: "loaded",
+          notes: ["0 bindings in effect."],
         },
-        { kind: "other", name: "Installed plugins", scope: "user", origin: "claude", status: "not-supported" },
         { kind: "other", name: "Terminal theme: dusk", scope: "user", origin: "claude", status: "not-supported" },
         {
           kind: "other",
@@ -589,7 +650,8 @@ export const FIXTURES: Record<string, CompatFixture> = {
           notes: ["into each new worktree"],
         },
       ],
-      approval: null,
+      // Round 5: the status line in Claude Code's user settings waits for consent.
+      approval: { items: 1 },
     },
   },
 

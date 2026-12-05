@@ -1,0 +1,312 @@
+/**
+ * Which plugins apply to a project, whether each is on and approved, and the parts the session's
+ * loaders get from them (skills and commands, agents, hooks, MCP servers, output style folders).
+ *
+ * - Installs: dawg's own (`<data root>/plugins/installed_plugins.json`) and Claude Code's
+ *   (`~/.claude/plugins/installed_plugins.json`, read in place). A user install applies
+ *   everywhere; a project or local one to its project. dawg's install of an id wins over Claude
+ *   Code's.
+ * - On or off: `enabledPlugins` in the settings files (./settings.ts). A plugin no settings file
+ *   turns on stays off.
+ * - Consent: a plugin's hooks and MCP servers, and its skills, commands and agents that run
+ *   commands or grant tools, are passed on only while the person's approval covers their hash
+ *   (`consent.json`). Installing through dawg after its preview approves it; Claude Code's
+ *   installs need one approval in dawg each; an update that changes that code asks again.
+ * - A project's settings never install or fetch anything: a plugin they turn on that is not
+ *   installed, and a marketplace they name that dawg does not know, are offered to the person.
+ */
+import path from "node:path";
+import type { PluginInfo, PluginOffer } from "@dawg/protocol";
+import { toolGrants } from "../agents/read.ts";
+import type { AgentDefinition } from "../agents/types.ts";
+import type { HookFile } from "../hooks/read.ts";
+import type { OutputStyleFolder } from "../output-styles/types.ts";
+import type { SkillDefinition } from "../skills/types.ts";
+import { readMarketplace } from "./marketplace.ts";
+import { type PluginMcpServer, type PluginRead, readPlugin } from "./read.ts";
+import { type PluginSettings, readPluginSettings } from "./settings.ts";
+import { describeMarketplaceSource, splitPluginId } from "./sources.ts";
+import {
+  claudePluginsDir,
+  INSTALLED_FILE,
+  type InstallRecord,
+  type KnownMarketplace,
+  MARKETPLACES_FILE,
+  pluginStoreDir,
+  readInstalledPlugins,
+  readKnownMarketplaces,
+  readPluginConsent,
+} from "./store.ts";
+
+export interface PluginContext {
+  homeDir: string;
+  /** dawg's data root (`~/.dawg` by default). */
+  storeRoot: string;
+  /** The project (absolute), or null for only the person's own setup. */
+  projectDir: string | null;
+  /** Where the personal files are read from (a worktree's main project); default the project. */
+  localDir?: string | null;
+}
+
+/** One installed plugin as it applies here. */
+export interface ResolvedPlugin {
+  id: string;
+  installedBy: "dawg" | "claude";
+  record: InstallRecord;
+  read: PluginRead;
+  enabled: boolean;
+  /** The settings file that decides `enabled`; null when none mentions it. */
+  enabledIn: string | null;
+  consent: PluginInfo["consent"];
+  /** Where it came from, for people. */
+  sourceText: string;
+}
+
+export interface PluginComponents {
+  /** Every installed plugin that applies here, on or off, sorted by id. */
+  plugins: ResolvedPlugin[];
+  /** What the session's loaders get: only from plugins that are on, valid and approved. */
+  skills: SkillDefinition[];
+  agents: AgentDefinition[];
+  hooks: HookFile[];
+  mcpServers: PluginMcpServer[];
+  outputStyleFolders: OutputStyleFolder[];
+  /** Data folders the parts in use name, to be made before they run. */
+  dataDirs: string[];
+  /** What settings ask for that the person has not installed or added. */
+  offers: PluginOffer[];
+  /** Marketplaces Claude Code knows (read in place). */
+  claudeMarketplaces: KnownMarketplace[];
+  /** Marketplaces dawg added. */
+  dawgMarketplaces: KnownMarketplace[];
+  settings: PluginSettings;
+}
+
+/** Whether an install applies to `projectDir`. */
+function applies(record: InstallRecord, projectDirs: readonly string[]): boolean {
+  if (record.scope === "user") return true;
+  return record.projectPath !== null && projectDirs.includes(record.projectPath);
+}
+
+const SCOPE_RANK = { local: 3, project: 2, user: 1 } as const;
+
+/** The install of an id that applies here: the narrowest scope. */
+function pick(records: readonly InstallRecord[], projectDirs: readonly string[]) {
+  return (
+    records
+      .filter((record) => applies(record, projectDirs))
+      .sort((a, b) => SCOPE_RANK[b.scope] - SCOPE_RANK[a.scope])[0] ?? null
+  );
+}
+
+/** The marketplace entry Claude Code installed a plugin from, read from its own clone. */
+async function claudeEntry(
+  id: string,
+  marketplaces: readonly KnownMarketplace[],
+): Promise<Record<string, unknown> | null> {
+  const split = splitPluginId(id);
+  if (split === null) return null;
+  const known = marketplaces.find((m) => m.name === split.marketplace);
+  if (known === undefined || known.installLocation === null) return null;
+  const read = await readMarketplace(known.installLocation);
+  return read.entries.find((entry) => entry.name === split.name)?.raw ?? null;
+}
+
+function describeInstallSource(record: InstallRecord, id: string): string {
+  const source = record.source;
+  if (source === null) return `Claude Code (${splitPluginId(id)?.marketplace ?? id})`;
+  switch (source.kind) {
+    case "directory":
+      return source.path;
+    case "github":
+      return `github: ${source.repo}${source.ref === undefined ? "" : `#${source.ref}`}`;
+    case "git":
+      return `${source.url}${source.ref === undefined ? "" : `#${source.ref}`}`;
+    case "marketplace":
+      return `marketplace ${source.marketplace}`;
+  }
+}
+
+/** Whether a skill or command runs code consent covers. */
+function skillIsCode(def: SkillDefinition): boolean {
+  return def.inlineShell || def.allowedTools.length > 0;
+}
+
+/** Reads every plugin that applies to a project, and what its sessions get from them. */
+export async function resolvePlugins(context: PluginContext): Promise<PluginComponents> {
+  const homeDir = path.resolve(context.homeDir);
+  const projectDir = context.projectDir === null ? null : path.resolve(context.projectDir);
+  const localDir =
+    context.localDir === undefined || context.localDir === null
+      ? projectDir
+      : path.resolve(context.localDir);
+  const projectDirs = [projectDir, localDir].filter((dir): dir is string => dir !== null);
+  const store = pluginStoreDir(context.storeRoot);
+  const claudeDir = claudePluginsDir(homeDir);
+  const [settings, dawgInstalled, claudeInstalled, consent, dawgKnown, claudeKnown] =
+    await Promise.all([
+      readPluginSettings({ projectDir, homeDir, localDir }),
+      readInstalledPlugins(path.join(store, INSTALLED_FILE)),
+      readInstalledPlugins(path.join(claudeDir, INSTALLED_FILE)),
+      readPluginConsent(context.storeRoot),
+      readKnownMarketplaces(path.join(store, MARKETPLACES_FILE)),
+      readKnownMarketplaces(path.join(claudeDir, MARKETPLACES_FILE)),
+    ]);
+
+  const chosen = new Map<string, { record: InstallRecord; by: "dawg" | "claude" }>();
+  for (const [id, records] of claudeInstalled.plugins) {
+    const record = pick(records, projectDirs);
+    if (record !== null) chosen.set(id, { record, by: "claude" });
+  }
+  for (const [id, records] of dawgInstalled.plugins) {
+    const record = pick(records, projectDirs);
+    if (record !== null) chosen.set(id, { record, by: "dawg" });
+  }
+
+  const plugins: ResolvedPlugin[] = [];
+  for (const [id, { record, by }] of [...chosen].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const entry =
+      record.source?.kind === "marketplace"
+        ? record.source.entry
+        : by === "claude"
+          ? await claudeEntry(id, claudeKnown.marketplaces)
+          : null;
+    const read = await readPlugin({
+      root: record.installPath,
+      id,
+      origin: by,
+      scope: record.scope,
+      storeRoot: context.storeRoot,
+      projectDir,
+      entry,
+    });
+    const decided = settings.decided.get(id);
+    const approved = consent.get(id);
+    plugins.push({
+      id,
+      installedBy: by,
+      record,
+      read,
+      enabled: decided?.enabled === true,
+      enabledIn: decided?.path ?? null,
+      consent:
+        read.codeHash === null
+          ? "not-needed"
+          : approved === read.codeHash
+            ? "approved"
+            : "needs-approval",
+      sourceText: describeInstallSource(record, id),
+    });
+  }
+
+  const out: PluginComponents = {
+    plugins,
+    skills: [],
+    agents: [],
+    hooks: [],
+    mcpServers: [],
+    outputStyleFolders: [],
+    dataDirs: [],
+    offers: [],
+    claudeMarketplaces: claudeKnown.marketplaces,
+    dawgMarketplaces: dawgKnown.marketplaces,
+    settings,
+  };
+  for (const plugin of plugins) {
+    const { read } = plugin;
+    if (!plugin.enabled || read.problems.length > 0) continue;
+    const code = plugin.consent !== "needs-approval";
+    out.skills.push(...read.skills.filter((def) => code || !skillIsCode(def)));
+    out.agents.push(...read.agents.filter((def) => code || toolGrants(def).length === 0));
+    if (code) {
+      out.hooks.push(...read.hooks);
+      out.mcpServers.push(...read.mcpServers);
+      if (read.usesData) out.dataDirs.push(read.dataDir);
+    }
+    for (const dir of read.outputStyleDirs) {
+      out.outputStyleFolders.push({
+        dir,
+        label: `plugin ${read.name}`,
+        origin: plugin.installedBy,
+        scope: plugin.record.scope,
+        plugin: true,
+        pluginId: plugin.id,
+      });
+    }
+  }
+
+  // What settings ask for and the person has not done.
+  for (const setting of settings.decided.values()) {
+    if (!setting.enabled || chosen.has(setting.id)) continue;
+    out.offers.push({ kind: "plugin", name: setting.id, source: null, declaredIn: setting.path });
+  }
+  const known = new Set([
+    ...dawgKnown.marketplaces.map((m) => m.name),
+    ...claudeKnown.marketplaces.map((m) => m.name),
+  ]);
+  for (const marketplace of settings.marketplaces) {
+    if (known.has(marketplace.name)) continue;
+    out.offers.push({
+      kind: "marketplace",
+      name: marketplace.name,
+      source: marketplace.source.ok ? describeMarketplaceSource(marketplace.source.source) : null,
+      declaredIn: marketplace.path,
+    });
+  }
+  return out;
+}
+
+/** A plugin for the protocol: Settings → Plugins, `/plugin`, `dawg plugin list`. */
+export function pluginInfo(plugin: ResolvedPlugin): PluginInfo {
+  const { read } = plugin;
+  const notes = [...read.problems, ...read.notes];
+  if (plugin.installedBy === "claude") {
+    notes.push("Installed with Claude Code: dawg reads it in place and never changes it.");
+  }
+  if (!plugin.enabled) {
+    notes.push(
+      plugin.enabledIn === null
+        ? "Off: no settings file turns it on."
+        : `Off: turned off in ${plugin.enabledIn}.`,
+    );
+  }
+  if (plugin.consent === "needs-approval") {
+    notes.push(
+      "Its hooks, MCP servers, and the commands, skills and agents that run commands or grant tools wait for your approval.",
+    );
+  }
+  const partial = read.components.some((part) => part.status !== "loaded");
+  const status: PluginInfo["status"] =
+    read.problems.length > 0
+      ? "invalid"
+      : plugin.consent === "needs-approval"
+        ? "needs-approval"
+        : partial || read.notes.length > 0
+          ? "partly-supported"
+          : "loaded";
+  const components = read.components.map((part) =>
+    part.code && plugin.consent === "needs-approval" && part.status !== "not-supported"
+      ? { ...part, status: "needs-approval" as const }
+      : part,
+  );
+  return {
+    id: plugin.id,
+    name: read.name,
+    marketplace: splitPluginId(plugin.id)?.marketplace ?? "direct",
+    version: read.version ?? plugin.record.version,
+    description: read.description,
+    installedBy: plugin.installedBy,
+    scope: plugin.record.scope,
+    installPath: plugin.record.installPath,
+    source: plugin.sourceText,
+    enabled: plugin.enabled,
+    enabledIn: plugin.enabledIn,
+    consent: plugin.consent,
+    codeHash: read.codeHash,
+    status,
+    notes,
+    components,
+    installedAt: plugin.record.installedAt,
+    lastUpdated: plugin.record.lastUpdated,
+  };
+}

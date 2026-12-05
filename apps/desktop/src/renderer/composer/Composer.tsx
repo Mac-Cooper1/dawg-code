@@ -34,6 +34,7 @@ import { ModeMenu } from "./ModeMenu.tsx";
 import { isResourceMatch } from "./mcpResources.ts";
 import { activeMention, applyMention, resolveMentions } from "./mentions.ts";
 import { imagesNotKeptText, QueueList } from "./QueueList.tsx";
+import { StatusLineBar } from "./StatusLine.tsx";
 import { useFileSearch } from "./useFileSearch.ts";
 
 /** How long a one-line notice about attaching stays. */
@@ -454,6 +455,8 @@ export function Composer(props: ComposerProps) {
             value={view.draft}
             placeholder={view.placeholder}
             aria-label="Message to dawg"
+            // The keybindings files' "Chat" context (app/commands/keymap.ts).
+            data-composer-input=""
             aria-haspopup="listbox"
             aria-autocomplete="list"
             aria-controls={listOpen ? listId : undefined}
@@ -540,6 +543,7 @@ export function Composer(props: ComposerProps) {
             )}
           </div>
         </div>
+        {view.statusLine && <StatusLineBar statusLine={view.statusLine} />}
       </div>
     </section>
   );

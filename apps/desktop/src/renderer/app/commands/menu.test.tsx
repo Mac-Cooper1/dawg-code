@@ -135,7 +135,12 @@ describe("the menu model", () => {
     expect(labels(submenu(model.session, "Effort").items)).toEqual(
       expect.arrayContaining(["Model default", "high", "xhigh"]),
     );
-    expect(labels(model.help)).toEqual(["Keyboard shortcuts", "—", "dawg-code on GitHub"]);
+    expect(labels(model.help)).toEqual([
+      "Keyboard shortcuts",
+      "—",
+      "Export diagnostics…",
+      "dawg-code on GitHub",
+    ]);
   });
 
   it("shows the keys the window runs, and only those", () => {
@@ -160,6 +165,46 @@ describe("the menu model", () => {
     }
     // ⇧Tab cycles the mode only in the message field: not shown, and not in the menu at all.
     expect(everyItem(model).some((entry) => entry.id === "mode.cycle")).toBe(false);
+  });
+
+  it("follows the keybindings files: a bound key shows, a taken or unbound one does not", () => {
+    const { store } = sessionsStore();
+    const stroke = (key: string, cmd = true) => ({
+      key,
+      ctrl: false,
+      alt: false,
+      shift: false,
+      cmd,
+    });
+    const bound = (keys: string, chord: ReturnType<typeof stroke>[], target: unknown) => ({
+      context: "Global",
+      keys,
+      chord,
+      action: null,
+      origin: "dawg" as const,
+      path: "/Users/you/.dawg/keybindings.json",
+      target: target as { kind: "unbind" },
+      reason: null,
+    });
+    store.setState({
+      keybindings: {
+        files: [],
+        bindings: [
+          bound("cmd+j", [stroke("j")], { kind: "action", id: "palette.toggle" }),
+          bound("cmd+n", [stroke("n")], { kind: "unbind" }),
+          bound("cmd+g", [stroke("g")], { kind: "action", id: "help.github" }),
+          bound("cmd+k cmd+s", [stroke("k"), stroke("s")], { kind: "action", id: "settings.open" }),
+        ],
+        overridden: [],
+        problems: [],
+      },
+    });
+    const model = buildMenuModel(store.getState());
+    expect(item(model, "palette.toggle").accelerator).toBe("CmdOrCtrl+J");
+    expect(item(model, "session.new").accelerator).toBeUndefined();
+    // An action with no keys of its own gets the bound ones; a chord cannot be an accelerator.
+    expect(item(model, "help.github").accelerator).toBe("CmdOrCtrl+G");
+    expect(item(model, "settings.open").accelerator).toBe("CmdOrCtrl+,");
   });
 
   it("converts shortcuts to Electron's accelerators", () => {
@@ -250,6 +295,7 @@ describe("the menu model", () => {
       "tool-calls.smart",
       "palette.toggle",
       "help.shortcuts",
+      "help.export-diagnostics",
       "help.github",
     ]) {
       expect(item(model, id).enabled, id).toBe(true);

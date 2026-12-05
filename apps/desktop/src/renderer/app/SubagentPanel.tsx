@@ -1,12 +1,25 @@
 /**
- * A subagent's own transcript, shown in place of its session's: read-only (no composer), in the
- * same transcript component, under a bar with the agent's type and task, how it is doing, and a
- * way back. Esc goes back too, unless something inside handles it first.
+ * A subagent's own transcript, shown in place of its session's, in the same transcript
+ * component, under a bar with the agent's type and task, how it is doing, and a way back. Esc
+ * goes back too, unless something inside handles it first.
+ *
+ * Read-only while the agent works. Round 5: once its turn is over (done, failed, or stopped by
+ * the person), a message field below lets the person give it more to do (`subagent.send`); it
+ * goes on in the background, as when the model sends it a message. Enter sends, Shift+Enter
+ * starts a new line.
  *
  * Going back puts focus on the agent card's "Open transcript" button, so the person is where
  * they left off.
  */
-import { useEffect, useLayoutEffect, useRef } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { agentPlacement, agentStatusText } from "../lib/agents.ts";
 import type { SubagentPanelView } from "../state/types.ts";
 import { Transcript } from "../transcript/Transcript.tsx";
@@ -24,6 +37,68 @@ export interface SubagentPanelProps {
   onRetry(): void;
   onSetItemOpen(itemId: string, open: boolean): void;
   onOpenLink(url: string): void;
+  /** Round 5: sends the person's message to the agent; resolves false when it failed. */
+  onSend?(message: string): Promise<boolean>;
+}
+
+/** The states in which an agent takes a message from the person: its turn is over. */
+const TAKES_MESSAGES: ReadonlySet<string> = new Set(["completed", "failed", "stopped"]);
+
+/** The message field under an agent's transcript, for an agent whose turn is over. */
+function AgentReply(props: {
+  name: string;
+  stopped: boolean;
+  onSend(message: string): Promise<boolean>;
+}) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const hintId = useId();
+  const canSend = !busy && text.trim() !== "";
+
+  const send = async () => {
+    if (!canSend) return;
+    setBusy(true);
+    try {
+      if (await props.onSend(text)) setText("");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void send();
+  };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    void send();
+  };
+
+  return (
+    <form className={panel.reply} onSubmit={submit} aria-label={`Message to ${props.name}`}>
+      <textarea
+        className={panel.replyField}
+        aria-label="Message to the agent"
+        aria-describedby={hintId}
+        placeholder={`Give ${props.name} more to do`}
+        rows={2}
+        value={text}
+        disabled={busy}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <div className={panel.replyRow}>
+        <p id={hintId} className={panel.replyHint}>
+          {props.stopped
+            ? "You stopped it. A message lets it go on, in the background."
+            : "It goes on with your message in the background."}
+        </p>
+        <Button type="submit" variant="primary" size="sm" disabled={!canSend} kbd="⏎">
+          Send
+        </Button>
+      </div>
+    </form>
+  );
 }
 
 const ignore = () => {};
@@ -71,6 +146,8 @@ export function SubagentPanel(props: SubagentPanelProps) {
   }, []);
 
   const placement = agentPlacement(view.agent);
+  const onSend = props.onSend;
+  const replying = onSend !== undefined && TAKES_MESSAGES.has(view.agent.status);
   return (
     <>
       <section className={panel.bar} aria-labelledby="subagent-title">
@@ -92,7 +169,7 @@ export function SubagentPanel(props: SubagentPanelProps) {
           <p className={panel.status} data-status={view.agent.status}>
             {agentStatusText(view.agent)}
             {placement !== null && ` · ${placement}`}
-            {" · read-only"}
+            {!replying && " · read-only"}
           </p>
         </div>
       </section>
@@ -122,6 +199,13 @@ export function SubagentPanel(props: SubagentPanelProps) {
           <p className={styles.loading}>Loading the agent's transcript…</p>
         )}
       </div>
+      {replying && (
+        <AgentReply
+          name={view.agent.name ?? `the ${view.agent.agentType} agent`}
+          stopped={view.agent.stoppedByPerson === true}
+          onSend={onSend}
+        />
+      )}
     </>
   );
 }

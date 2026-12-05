@@ -12,7 +12,7 @@ import {
   shortLabelFor,
   splitServerModelId,
 } from "./format.ts";
-import { createKeyStore, KEYS_FILE } from "./keys.ts";
+import { createKeyStore, KEYS_FILE, reportingKeys } from "./keys.ts";
 import { createModelsStore, modelsFilePath } from "./store.ts";
 import { fakeEncryption } from "./test-fakes.ts";
 
@@ -47,6 +47,21 @@ describe("server keys", () => {
     await again.delete("remote:abc123");
     expect(again.has("remote:abc123")).toBe(false);
     await expect(stat(file)).rejects.toThrow();
+  });
+
+  it("can report each key as it is stored or read, for main's log to take out", async () => {
+    const dir = await tempDir();
+    const reported: string[] = [];
+    const keys = reportingKeys(
+      createKeyStore(dir, fakeEncryption, () => {}),
+      (key) => reported.push(key),
+    );
+    await keys.load();
+    await keys.set("remote:abc123", "sk-secret-key");
+    expect(await keys.get("remote:abc123")).toBe("sk-secret-key");
+    expect(await keys.get("remote:other")).toBeUndefined();
+    expect(keys.has("remote:abc123")).toBe(true);
+    expect(reported).toEqual(["sk-secret-key", "sk-secret-key"]);
   });
 
   it("refuses to store a key when the Keychain is not available", async () => {

@@ -28,6 +28,7 @@ import { answerElicitation } from "./elicitation.ts";
 import { cliVersion, resolvePaths } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
 import type { Io } from "./io.ts";
+import { CliKeybindings, type LineEditor } from "./keybindings.ts";
 import { openInBrowser, signInFromTerminal } from "./mcp-sign-in.ts";
 import { importMemoryInteractively } from "./memory-import.ts";
 import {
@@ -41,6 +42,7 @@ import {
 import { editorCommand, openInEditor, rewindInteractively } from "./rewind.ts";
 import { openSession, runErrorFrom } from "./session.ts";
 import { type Running, start } from "./start.ts";
+import { redrawStatusRows, statusLineRows } from "./status-line.ts";
 import { approveProjectCode, askProjectCode, hookLine, skippedLine } from "./trust.ts";
 
 type RequestEvent = Extract<
@@ -119,8 +121,17 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
     };
   }
 
+  // Round 5: the status line's `version` (engine/src/status-line), for the in-process engine.
+  process.env.DAWG_VERSION ??= cliVersion();
   let running: Running | null = null;
   let current: SessionSnapshot | null = null;
+  /** Round 5: the session's status line as last sent, drawn above the prompt. */
+  let statusLine: SessionSnapshot["statusLine"] = null;
+  /** How many status line rows sit above the prompt now, to replace them in place. */
+  let statusRowsDrawn = 0;
+  /** True while the prompt waits for a line between turns. */
+  let atPrompt = false;
+  let keybindings: CliKeybindings | null = null;
   /** The turn being followed, if any. */
   let active: { sessionId: string; turnId: string } | null = null;
   let interrupting = false;
@@ -175,15 +186,51 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
       }
     };
     if (options.resume === null) await consent(cwd);
+    // Round 5: the first turn of each session, to follow one an agent's initialPrompt starts.
+    const firstTurns = new Map<string, string>();
+    const stopFirstTurns = client.onEvent((event) => {
+      if (event.event === "turn.started" && !firstTurns.has(event.payload.sessionId)) {
+        firstTurns.set(event.payload.sessionId, event.payload.turnId);
+      }
+    });
     current = await openSession(client, options, cwd, err, io.cwd);
     if (options.resume !== null) await consent(current.session.projectDir);
     err(
       `dawg ${cliVersion()}: ${current.modelInfo?.id ?? "model"} in ${current.session.cwd}, ` +
-        `session ${current.session.id}, ${current.session.mode} mode.`,
+        `session ${current.session.id}, ${current.session.mode} mode${asAgent(current)}.`,
     );
     err("Type /help for commands, /exit to quit. Ctrl+C interrupts a turn.");
 
     const view = new View(io, () => current?.session.cwd ?? cwd);
+    statusLine = current.statusLine ?? null;
+    /** The status line's rows for this terminal, drawn only at an interactive terminal. */
+    const statusRows = () =>
+      tty
+        ? statusLineRows(statusLine ?? null, {
+            columns: (io.stdout as { columns?: number }).columns ?? 80,
+            colour: colourOn(io),
+          })
+        : [];
+    // Round 5: keybindings (./keybindings.ts), at an interactive terminal.
+    if (tty) {
+      keybindings = new CliKeybindings({
+        homeDir: resolvePaths(io.env).homeDir,
+        notice: (text) => err(text),
+        runCommand: (name) => {
+          if (!atPrompt) {
+            err(`(/${name} waits until the turn ends)`);
+            return;
+          }
+          io.stdout.write(`/${name}\n`);
+          lines.push(`/${name}`);
+        },
+      });
+      await keybindings
+        .attach(rl as unknown as LineEditor)
+        .catch((error: unknown) =>
+          err(`Keybindings: ${error instanceof Error ? error.message : String(error)}`),
+        );
+    }
     /** Aborted to stop waiting for a line at the prompt, when a request needs asking there. */
     let idleWait: AbortController | null = null;
     const requests: RequestEvent[] = [];
@@ -193,6 +240,17 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
     let wake = () => {};
     client.onEvent((event) => {
       if (event.payload.sessionId !== current?.session.id) return;
+      if (event.event === "statusLine.updated") {
+        statusLine = event.payload.statusLine;
+        // Between turns, the new line replaces the old one above the prompt at once.
+        if (atPrompt && tty) {
+          const rows = statusRows();
+          io.stdout.write(redrawStatusRows(statusRowsDrawn, rows));
+          statusRowsDrawn = rows.length;
+          rl.prompt(true);
+        }
+        return;
+      }
       view.render(event);
       if (
         event.event === "permission.requested" ||
@@ -325,9 +383,13 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
           if (result.output !== null) out(`${result.output}\n`);
           // `/memory`: MEMORY.md opens in the person's editor, when one is set.
           if (command.name === "memory" && command.args === "") await editMemory(sessionId);
+          // Round 5: `/keybindings` opens ~/.dawg/keybindings.json the same way.
+          if (command.name === "keybindings") {
+            await editFile(path.join(resolvePaths(io.env).homeDir, ".dawg", "keybindings.json"));
+          }
           if (result.openedSession !== null) {
             current = result.openedSession;
-            err(`Session ${current.session.id} in ${current.session.cwd}.`);
+            err(`Session ${current.session.id} in ${current.session.cwd}${asAgent(current)}.`);
           }
           if (result.turnId !== null) await follow(sessionId, result.turnId);
           else if (compacting) await follow(sessionId, "compaction");
@@ -347,11 +409,14 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
     /** Opens the session's MEMORY.md in `$VISUAL` or `$EDITOR`, at an interactive terminal. */
     const editMemory = async (sessionId: string) => {
       const index = running?.engine.get(sessionId)?.memory?.indexPath ?? null;
+      if (index !== null) await editFile(index);
+    };
+
+    /** Opens a file in `$VISUAL` or `$EDITOR`, at an interactive terminal. */
+    const editFile = async (index: string) => {
       const editor = editorCommand(io.env);
-      if (index === null || editor === null || !tty) {
-        if (index !== null && editor === null && tty) {
-          err("Set $EDITOR to open MEMORY.md from here.");
-        }
+      if (editor === null || !tty) {
+        if (editor === null && tty) err(`Set $EDITOR to open ${path.basename(index)} from here.`);
         return;
       }
       rl.pause();
@@ -377,6 +442,13 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
       await follow(opened.session.id, opened.activeTurnId);
     }
     if (options.prompt !== null && options.prompt.trim() !== "") await send(options.prompt);
+    else {
+      // Round 5: with no prompt given, a new agent session's initialPrompt is its first turn,
+      // which the engine starts itself: follow it as if it had been typed.
+      const first = await initialTurnOf(running.engine, opened.session.id, firstTurns);
+      if (first !== null) await follow(opened.session.id, first);
+    }
+    stopFirstTurns();
     while (!quitting) {
       // Between turns, a background agent's request for input is asked here.
       const asking = requests[0];
@@ -387,6 +459,11 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
         continue;
       }
       if (tty) {
+        // Round 5: the status line sits just above the prompt.
+        view.endLine();
+        const rows = statusRows();
+        for (const row of rows) io.stdout.write(`${row}\n`);
+        statusRowsDrawn = rows.length;
         rl.prompt();
         // A rewound message comes back on the line, to send again or change.
         if (refill !== null) rl.write(refill);
@@ -394,6 +471,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
       refill = null;
       idleWait = new AbortController();
       let line: string | null;
+      atPrompt = true;
       try {
         line = await lines.next(idleWait.signal);
       } catch (error) {
@@ -401,6 +479,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
         throw error;
       } finally {
         idleWait = null;
+        atPrompt = false;
       }
       if (line === null) break;
       // Between turns, a line answers a background agent's permission request first.
@@ -431,6 +510,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
     return failure.exitCode;
   } finally {
     stopSignals();
+    keybindings?.close();
     rl.close();
     await running?.close();
   }
@@ -552,6 +632,29 @@ class View {
         break;
     }
   }
+}
+
+/** Round 5: ", as the reviewer agent" for a session run as an agent, for its opening line. */
+function asAgent(snapshot: SessionSnapshot): string {
+  const agent = snapshot.session.agent ?? null;
+  return agent === null ? "" : `, as the ${agent} agent`;
+}
+
+/**
+ * Round 5: the turn a new session's agent initialPrompt started on its own, once it has; null
+ * when there is none to wait for.
+ */
+async function initialTurnOf(
+  engine: { get(sessionId: string): { initialPromptPending: boolean } | undefined },
+  sessionId: string,
+  started: ReadonlyMap<string, string>,
+): Promise<string | null> {
+  const end = Date.now() + 5_000;
+  while (!started.has(sessionId)) {
+    if (engine.get(sessionId)?.initialPromptPending !== true || Date.now() > end) return null;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return started.get(sessionId) ?? null;
 }
 
 // ---------------------------------------------------------------------------------------------

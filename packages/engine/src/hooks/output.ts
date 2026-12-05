@@ -64,6 +64,12 @@ export interface HandlerResult {
    * http answer's `worktreePath`), or null when it gave none.
    */
   worktreePath: string | null;
+  /**
+   * Added (round 5): SessionStart, CwdChanged and FileChanged's `watchPaths` ("Array of absolute
+   * paths"; it replaces the session's list of watched files), or null when the hook gave none.
+   * An empty list clears it. Paths that are not absolute are left out.
+   */
+  watchPaths: string[] | null;
   /** The line the person sees in `hook.ran`. */
   message: string | null;
 }
@@ -129,9 +135,13 @@ const DISCARDS_GENERAL_FIELDS = new Set([
   "InstructionsLoaded",
   "ConfigChange",
   "WorktreeCreate",
+  // Added (round 5): "Claude Code discards a WorktreeRemove hook's JSON output fields".
+  "WorktreeRemove",
 ]);
 /** Events that read `systemMessage` but discard `continue`: they cannot stop anything. */
-const DISCARDS_CONTINUE = new Set(["CwdChanged", "DirectoryAdded"]);
+const DISCARDS_CONTINUE = new Set(["CwdChanged", "DirectoryAdded", "FileChanged"]);
+/** Added (round 5): the events whose output may name files to watch (`watchPaths`). */
+const WATCH_PATHS_EVENTS = new Set(["SessionStart", "CwdChanged", "FileChanged"]);
 /**
  * Events whose `hookSpecificOutput` follows PreToolUse's: a script written for PreToolUse may
  * leave `hookEventName` as "PreToolUse" ("To use one script on both events").
@@ -185,6 +195,7 @@ function blank(run: Pick<CommandRun, "exitCode" | "durationMs">): HandlerResult 
     interrupt: false,
     elicitation: null,
     worktreePath: null,
+    watchPaths: null,
     message: null,
   };
 }
@@ -376,6 +387,19 @@ function applyJson(
   }
   if (event === "UserPromptSubmit" || event === "SessionStart") {
     out.sessionTitle = str(mine?.sessionTitle);
+  }
+  if (WATCH_PATHS_EVENTS.has(event)) {
+    // The reference gives the field without saying where it sits, so either place is read.
+    const raw = mine?.watchPaths ?? json.watchPaths;
+    if (Array.isArray(raw)) {
+      out.watchPaths = raw.filter(
+        (path): path is string => typeof path === "string" && path.startsWith("/"),
+      );
+    }
+  }
+  if (event === "CwdChanged" || event === "FileChanged") {
+    // Neither takes context: their only output is `watchPaths` (and a message for the person).
+    out.context = [];
   }
 
   if (

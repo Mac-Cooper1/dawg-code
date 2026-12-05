@@ -79,6 +79,7 @@ export class CommandRegistry {
       argumentHint: c.argumentHint,
       source: c.source ?? "builtin",
       kind: c.kind ?? "command",
+      ...(c.plugin === undefined ? {} : { plugin: c.plugin }),
     }));
   }
 

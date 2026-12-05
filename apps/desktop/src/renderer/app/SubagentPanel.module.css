@@ -57,3 +57,47 @@
 .problem p {
   margin: 0;
 }
+
+/* Round 5: the message field under an agent's transcript once its turn is over. */
+
+.reply {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.replyField {
+  width: 100%;
+  min-height: 44px;
+  max-height: 160px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text);
+  resize: vertical;
+}
+
+.replyField:focus-visible {
+  outline-offset: 0;
+  border-color: var(--focus);
+}
+
+.replyRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.replyHint {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}

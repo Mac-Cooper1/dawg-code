@@ -147,6 +147,7 @@ describe("opening sessions", () => {
       "rewind",
       "memory",
       "agents",
+      "plugin",
     ]);
     const other = await peer.request("session.create", {
       cwd: "/work/app/.dawg/worktrees/x",
@@ -433,7 +434,7 @@ describe("commands", () => {
     expect(help.turnId).toBeNull();
     expect(help.openedSession).toBeNull();
     expect(help.output).toContain("| `/compact [focus]` |");
-    expect(help.output?.split("\n").filter((l) => l.startsWith("| `/"))).toHaveLength(7);
+    expect(help.output?.split("\n").filter((l) => l.startsWith("| `/"))).toHaveLength(8);
     const one = await peer.request("session.command", {
       sessionId: "fix-split",
       name: "help",

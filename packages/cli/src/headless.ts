@@ -78,6 +78,8 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
       capabilities: NOBODY,
       // A title costs a model request after the turn; a one-shot run would only abort it.
       generateTitles: false,
+      // Nobody sees a status line here, so the person's command never runs for nothing.
+      statusLine: false,
       log,
       verbose,
     });
@@ -100,6 +102,7 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
       await approveProjectCode(client, snapshot.session.projectDir, log);
     }
     let sessionId = snapshot.session.id;
+    if (snapshot.session.agent != null) verbose(`Running as the ${snapshot.session.agent} agent.`);
     const startRequests = snapshot.usage?.totals.requests ?? 0;
     let usage: Usage | null = snapshot.usage;
     let status: SessionStatus = snapshot.session.status;
@@ -244,6 +247,8 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
           error: end?.error ?? null,
           sessionId,
           turnId,
+          // Round 5: the agent the session runs as (`--agent`, the `agent` setting), or null.
+          agent: snapshot.session.agent ?? null,
           numRequests: requests,
           durationMs: end?.durationMs ?? 0,
           usage: finalUsage,

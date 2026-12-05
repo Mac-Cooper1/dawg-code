@@ -38,12 +38,23 @@ import type { PermissionState } from "../contracts/permissions.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool, ElicitationRequest, ToolContext, ToolOutput } from "../contracts/tools.ts";
 import type { SessionHooks } from "../hooks/session-hooks.ts";
+import type { WorktreeGuard } from "../hooks/worktree.ts";
 import type { Emit } from "../loop/types.ts";
 import type { SlotScheduler } from "../model/slots.ts";
+import { RuntimeError } from "../runtime/errors.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { TurnOutcome } from "../runtime/types.ts";
 import type { SessionSkills } from "../skills/session-skills.ts";
+import {
+  type AgentEnvironment,
+  agentEffortChoice,
+  agentModelChoice,
+  EFFORT_LEVEL_VARIABLE,
+  SUBAGENT_EFFORT_VARIABLE,
+  SUBAGENT_MODEL_FORCE_VARIABLE,
+  SUBAGENT_MODEL_VARIABLE,
+} from "./env.ts";
 import { agentMcpAccess } from "./mcp.ts";
 import { type AgentMemory, loadAgentMemory } from "./memory.ts";
 import { subagentSystemText } from "./prompts.ts";
@@ -92,6 +103,8 @@ export interface AgentHost {
   readonly sessionDir: string;
   /** Added (round 3): the engine's data root, where the person's agents keep their memory. */
   readonly storeRoot?: string;
+  /** Added (round 5, review): the person's home folder, which a hook's worktree may not be. */
+  readonly homeDir?: string;
   /** Added (round 3): whether auto memory is on for the session, so its agents' memory is too. */
   memoryOn?(): Promise<boolean>;
   readonly hooks: SessionHooks;
@@ -135,6 +148,11 @@ export interface AgentHost {
    * lists them; empty when it has none. Absent: none.
    */
   effortLevels?(): readonly string[];
+  /**
+   * Added (round 5): the subagent model and effort variables (./env.ts), from the engine's
+   * environment with the settings' `env` laid over. Absent: none set.
+   */
+  agentEnvironment?(): AgentEnvironment;
   /** The scheduler of the parent's conversation slots, or null when they are not ours. */
   scheduler(): SlotScheduler | null;
   /** What a fork copies: the parent's prefix, tools and view now. */
@@ -185,6 +203,8 @@ interface Agent {
   stopRuns: number;
   /** Added (round 3): its own memory as first loaded, kept for its later tasks; undefined until then. */
   memory?: AgentMemory | null;
+  /** Added (round 5): its current task came from the person (`subagent.send`), not the model. */
+  fromPerson?: boolean;
 }
 
 type TaskResult =
@@ -311,6 +331,8 @@ export class SubagentManager {
     projectDir: string;
     /** Added (round 4): the session's own agents (`--agents`). */
     sessionAgents?: Parameters<typeof AgentRegistry.load>[0]["sessionAgents"];
+    /** Added (round 5): the agents of the plugins in force (../plugins). */
+    plugins?: Parameters<typeof AgentRegistry.load>[0]["plugins"];
   }): Promise<SubagentManager> {
     return new SubagentManager(await AgentRegistry.load(input));
   }
@@ -451,7 +473,7 @@ export class SubagentManager {
       }
     }
     const notes = [...this.#modelNotes(input.model, spec ?? null)];
-    const effort = this.#effortOf(input.effort, spec ?? null, notes);
+    const effort = this.#effortOf(input.effort, spec ?? null, notes, fork);
     // Custom agents start in the background unless the call asks to wait, as documented; a
     // definition's `background: true` always does, and `false` waits unless the call asks not to.
     const background =
@@ -513,6 +535,7 @@ export class SubagentManager {
           host.cwd,
           `agent-${shortId(childId)}`,
           host.hooks,
+          this.#worktreeGuard(),
         );
         agent.cwd = agent.worktree.cwd;
         agent.info.worktree = { path: agent.worktree.path, branch: agent.worktree.branch };
@@ -570,42 +593,105 @@ export class SubagentManager {
     return found;
   }
 
-  /** Added (round 4): what the call's `model` comes to: the session's model, said in a note. */
+  /** The variables of ./env.ts in force now; none set without a host that reads them. */
+  #environment(): AgentEnvironment {
+    return (
+      this.#host?.agentEnvironment?.() ?? {
+        subagentModel: null,
+        forceSubagentModel: false,
+        effortLevel: null,
+        subagentEffort: null,
+        problems: [],
+      }
+    );
+  }
+
+  /**
+   * Added (round 4): what the call's `model` comes to: the session's model, said in a note.
+   * Round 5: by the documented order with `CLAUDE_CODE_SUBAGENT_MODEL` and its force switch.
+   */
   #modelNotes(model: string | undefined, spec: AgentSpec | null): string[] {
     const asked = (model ?? "").trim();
-    if (asked === "") return [];
     const own = spec?.model ?? null;
-    if (!MODEL_ALIASES.includes(asked.toLowerCase())) {
-      return [
+    const env = this.#environment();
+    const notes: string[] = [...env.problems.filter((p) => p.includes("SUBAGENT_MODEL"))];
+    const alias = MODEL_ALIASES.includes(asked.toLowerCase()) ? asked : null;
+    if (asked !== "" && alias === null) {
+      notes.push(
         `model “${asked}” is not one of the aliases the Agent tool takes (${MODEL_ALIASES.join(", ")}), so it was ignored: the agent runs on the session's model.`,
-      ];
+      );
     }
-    return [
-      `model “${asked}” is mapped to the session's model: model names are mapped, not obeyed${own === null ? "" : `. It takes the place of the definition's “${own}”`}.`,
-    ];
+    const choice = agentModelChoice({
+      call: alias,
+      definition: own ?? (spec?.modelInherit === true ? "inherit" : null),
+      env,
+    });
+    if (env.forceSubagentModel && (alias !== null || own !== null)) {
+      notes.push(
+        `${SUBAGENT_MODEL_FORCE_VARIABLE} is on, so ${choice.name === null ? "the main conversation's model" : `${SUBAGENT_MODEL_VARIABLE} “${choice.name}”`} takes the place of ${alias !== null ? `the call's “${alias}”` : `the definition's “${own}”`}.`,
+      );
+    }
+    if (choice.from === "call") {
+      notes.push(
+        `model “${asked}” is mapped to the session's model: model names are mapped, not obeyed${own === null ? "" : `. It takes the place of the definition's “${own}”`}.`,
+      );
+    } else if (choice.from === "environment" && choice.name !== null) {
+      notes.push(
+        `${SUBAGENT_MODEL_VARIABLE} “${choice.name}” is mapped to the session's model: model names are mapped, not obeyed.`,
+      );
+    }
+    return notes;
   }
 
   /**
    * Added (round 4): the effort level the agent runs at: the call's, else its definition's,
    * mapped onto the model's levels; null for the parent's. What was changed or could not be
-   * honoured goes in `notes`; nothing fails.
+   * honoured goes in `notes`; nothing fails. Round 5: `CLAUDE_CODE_EFFORT_LEVEL` wins over both
+   * (it sets every request's effort, ../runtime/session.ts), and `CLAUDE_CODE_SUBAGENT_EFFORT`
+   * comes after them, except for a fork.
    */
-  #effortOf(asked: string | undefined, spec: AgentSpec | null, notes: string[]): string | null {
+  #effortOf(
+    asked: string | undefined,
+    spec: AgentSpec | null,
+    notes: string[],
+    fork = false,
+  ): string | null {
     const own = spec?.effort ?? null;
-    let level: string | null = own;
-    let from = "the definition's";
     const call = (asked ?? "").trim().toLowerCase();
-    if (call !== "") {
-      if (EFFORT_LEVELS.includes(call)) {
-        level = call;
-        from = "the call's";
-      } else {
-        notes.push(
-          `effort “${asked}” is not ${EFFORT_LEVELS.slice(0, -1).join(", ")} or ${EFFORT_LEVELS.at(-1)}, so ${own === null ? "the session's effort applies" : `the definition's “${own}” applies`}.`,
-        );
+    if (call !== "" && !EFFORT_LEVELS.includes(call)) {
+      notes.push(
+        `effort “${asked}” is not ${EFFORT_LEVELS.slice(0, -1).join(", ")} or ${EFFORT_LEVELS.at(-1)}, so ${own === null ? "the session's effort applies" : `the definition's “${own}” applies`}.`,
+      );
+    }
+    const env = this.#environment();
+    for (const problem of env.problems) {
+      if (problem.includes(EFFORT_LEVEL_VARIABLE) || problem.includes(SUBAGENT_EFFORT_VARIABLE)) {
+        notes.push(problem);
       }
     }
+    const choice = agentEffortChoice({
+      call: call !== "" && EFFORT_LEVELS.includes(call) ? call : null,
+      definition: own,
+      fork,
+      env,
+    });
+    if (choice.from === "environment") {
+      // Every request's effort comes from the variable, so the agent's own is not used.
+      if (call !== "" || own !== null) {
+        notes.push(
+          `effort ${call !== "" ? `“${call}” (the call's)` : `“${own}” (the definition's)`} gives way to ${EFFORT_LEVEL_VARIABLE}, which sets the effort of every request.`,
+        );
+      }
+      return null;
+    }
+    const level = choice.level;
     if (level === null) return null;
+    const from =
+      choice.from === "call"
+        ? "the call's"
+        : choice.from === "definition"
+          ? "the definition's"
+          : SUBAGENT_EFFORT_VARIABLE;
     const levels = this.#requireHost().effortLevels?.() ?? [];
     const mapped = mapEffort(level, levels);
     if (mapped === null) {
@@ -674,14 +760,34 @@ export class SubagentManager {
     else if (ownName !== null && this.#holderOf(ownName) === agent) {
       this.#reached.set(ownName, agent.info.agentId);
     }
+    const problem = await this.#reopen(agent);
+    if (problem !== null) return text(problem, true);
+    agent.fromPerson = false;
+    this.#update(agent, {
+      toolCallId: ctx.toolCallId,
+      turnId: host.activeTurnId(),
+      background: false,
+      status: "queued",
+      endedAt: null,
+      result: null,
+      error: null,
+      activity: null,
+    });
+    const result = await this.#foreground(agent, input.message, ctx.signal);
+    return this.#resultOutput(agent, result);
+  }
+
+  /**
+   * Opens a finished agent's session again for another task, in its worktree when it had one.
+   * Resolves with why it cannot, or null.
+   */
+  async #reopen(agent: Agent): Promise<string | null> {
+    const host = this.#requireHost();
     if (agent.memory === undefined && agent.spec !== null) {
       agent.memory = await this.#memoryFor(agent.spec);
     }
     if (agent.spec === null && !agent.info.fork) {
-      return text(
-        `${agent.info.agentId} cannot be sent more: its agent type "${agent.info.agentType}" is no longer defined.`,
-        true,
-      );
+      return `${agent.info.agentId} cannot be sent more: its agent type "${agent.info.agentType}" is no longer defined.`;
     }
     if (agent.worktree === null && agent.info.worktree !== null) {
       // Its worktree was removed when it had nothing in it; it works in a fresh one.
@@ -690,6 +796,7 @@ export class SubagentManager {
           host.cwd,
           path.basename(agent.info.worktree.path),
           host.hooks,
+          this.#worktreeGuard(),
         );
         agent.cwd = agent.worktree.cwd;
       } catch {
@@ -705,23 +812,59 @@ export class SubagentManager {
         role: this.#role(agent),
       });
     } catch (error) {
-      return text(
-        `Could not reopen ${agent.info.agentId}: ${error instanceof Error ? error.message : String(error)}`,
-        true,
+      return `Could not reopen ${agent.info.agentId}: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    return null;
+  }
+
+  /**
+   * Added (round 5): the person's message to an agent that has finished, failed or been stopped,
+   * typed into its transcript (`subagent.send`; the subagents docs: "type a message into a
+   * stopped or completed subagent's transcript to resume it"). It goes to the agent as the
+   * model's SendMessage would, and resumes even an agent the person stopped, since the person
+   * asks for it; the model's SendMessage to that agent stays refused. The task runs in the
+   * background, and the main conversation hears when it ends, as for a background agent.
+   * Throws a RuntimeError: InvalidParams for an unknown agent, InvalidState while it works or when
+   * it cannot be resumed.
+   */
+  async sendFromPerson(agentId: string, message: string): Promise<SubagentInfo> {
+    const host = this.#requireHost();
+    const agent = this.#agents.get(agentId);
+    if (agent === undefined) {
+      throw new RuntimeError("InvalidParams", `There is no agent ${agentId} in this session.`);
+    }
+    if (this.#closing || host.closed()) {
+      throw new RuntimeError("InvalidState", "The session is closing.");
+    }
+    if (agent.task !== null) {
+      throw new RuntimeError(
+        "InvalidState",
+        `${agentId} is still working. Send it more once it finishes, or stop it first.`,
       );
     }
+    if (agent.info.agentType === "hook" && (agent.spec?.source ?? null) === null) {
+      throw new RuntimeError(
+        "InvalidState",
+        `${agentId} checked a hook's condition; it cannot be sent more.`,
+      );
+    }
+    const problem = await this.#reopen(agent);
+    if (problem !== null) throw new RuntimeError("InvalidState", problem);
+    agent.fromPerson = true;
     this.#update(agent, {
-      toolCallId: ctx.toolCallId,
+      toolCallId: null,
       turnId: host.activeTurnId(),
-      background: false,
+      background: true,
       status: "queued",
       endedAt: null,
       result: null,
       error: null,
       activity: null,
+      // The person resumed it: the model may send it more again.
+      stoppedByPerson: false,
     });
-    const result = await this.#foreground(agent, input.message, ctx.signal);
-    return this.#resultOutput(agent, result);
+    this.#launch(agent, message, null);
+    return { ...agent.info };
   }
 
   /** Stops a queued or running agent. False when it had ended. */
@@ -1001,10 +1144,12 @@ export class SubagentManager {
     const { agentId, agentType, description } = agent.info;
     const named = agent.info.name == null ? "" : `, named "${agent.info.name}"`;
     const who = `${agentId} (${agentType}${named}: ${description})`;
+    // Round 5: a task the person gave it themselves, in its transcript.
+    const asked = agent.fromPerson === true ? ", which the user sent a message to," : "";
     let note: string;
     switch (result.kind) {
       case "completed":
-        note = `Background agent ${who} finished${result.partial ? " at its turn limit" : ""}. Its final message:\n\n${result.text}`;
+        note = `Background agent ${who}${asked} finished${result.partial ? " at its turn limit" : ""}. Its final message:\n\n${result.text}`;
         break;
       case "failed":
         note = `Background agent ${who} failed: ${result.error.message}`;
@@ -1135,6 +1280,16 @@ export class SubagentManager {
     return out;
   }
 
+  /** Round 5 (review): the folders a WorktreeCreate hook's worktree may not be. */
+  #worktreeGuard(): WorktreeGuard {
+    const host = this.#requireHost();
+    return {
+      projectDir: host.projectDir,
+      ...(host.homeDir === undefined ? {} : { homeDir: host.homeDir }),
+      ...(host.storeRoot === undefined ? {} : { storeRoot: host.storeRoot }),
+    };
+  }
+
   /** An agent type's own memory, when its file sets `memory` and auto memory is on (./memory.ts). */
   async #memoryFor(spec: AgentSpec | null): Promise<AgentMemory | null> {
     const host = this.#requireHost();
@@ -1143,12 +1298,20 @@ export class SubagentManager {
     }
     const on = (await host.memoryOn?.().catch(() => false)) ?? false;
     if (!on) return null;
-    return loadAgentMemory({
+    const loaded = await loadAgentMemory({
       scope: spec.memory as NonNullable<AgentSpec["memory"]>,
       agentName: spec.name,
       storeRoot: host.storeRoot,
       projectDir: host.projectDir,
     }).catch(() => null);
+    // Round 5 (review): a memory folder that leads somewhere else is not used; the person is told.
+    if (loaded?.problem != null) {
+      host.emit("error", {
+        turnId: host.activeTurnId(),
+        error: { kind: "other", message: loaded.problem, detail: null, retryable: false },
+      });
+    }
+    return loaded?.memory ?? null;
   }
 
   /** What a typed agent may use of the session's MCP servers (./mcp.ts); none for a read-only one. */

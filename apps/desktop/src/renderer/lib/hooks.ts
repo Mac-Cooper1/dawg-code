@@ -15,9 +15,14 @@ const SCOPE_WORDS: Record<CompatSource["scope"], string> = {
   flags: "from the command line",
 };
 
-/** "Claude Code’s file, shared with the project". */
-export function sourceLabel(source: Pick<CompatSource, "origin" | "scope">): string {
+/** "Claude Code’s file, shared with the project"; "Plugin formatter@acme, yours everywhere". */
+export function sourceLabel(source: Pick<CompatSource, "origin" | "scope" | "plugin">): string {
   if (source.scope === "flags") return "From the command line";
+  // Round 5: a plugin's part, in the scope the plugin is installed or turned on in.
+  if (source.plugin !== undefined) {
+    const by = source.origin === "claude" ? ", installed with Claude Code" : "";
+    return `Plugin ${source.plugin}${by}, ${SCOPE_WORDS[source.scope]}`;
+  }
   const whose = source.origin === "claude" ? "Claude Code’s file" : "dawg’s file";
   return `${whose}, ${SCOPE_WORDS[source.scope]}`;
 }

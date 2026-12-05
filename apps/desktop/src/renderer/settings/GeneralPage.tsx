@@ -1,11 +1,13 @@
 import { RadioGroup, Switch } from "radix-ui";
-import { useId } from "react";
+import { type ReactNode, useId } from "react";
 import type {
   Appearance,
   NewSessionWorktree,
   ResolvedTheme,
   ToolCallDisplay,
 } from "../../shared/bridge.ts";
+import { openExportDiagnostics } from "../diagnostics/open.ts";
+import { Button } from "../ui/index.ts";
 import { AppearancePicker } from "./AppearancePicker.tsx";
 import page from "./GeneralPage.module.css";
 import styles from "./Settings.module.css";
@@ -25,11 +27,15 @@ export interface GeneralPageProps {
   onSetNotifications(on: boolean): void;
   onSetDockBadge(on: boolean): void;
   onSetNewSessionWorktree(value: NewSessionWorktree): void;
+  /** Diagnostics → "Export diagnostics…". Default: the dialog App shows (diagnostics/open.ts). */
+  onExportDiagnostics?(): void;
+  /** Output style (round 5): the picker, connected to the store by the container. */
+  outputStyle?: ReactNode;
 }
 
 /**
  * Settings → General: appearance, how tool calls show in the transcript, notifications and the
- * Dock badge, and where new sessions run.
+ * Dock badge, where new sessions run, and exporting diagnostics.
  */
 export function GeneralPage(props: GeneralPageProps) {
   return (
@@ -49,6 +55,13 @@ export function GeneralPage(props: GeneralPageProps) {
         The moon and sun button in each window’s title bar switches between Dark and Light and saves
         the choice here.
       </p>
+
+      {props.outputStyle && (
+        <>
+          <h2 className={styles.h2}>Output style</h2>
+          {props.outputStyle}
+        </>
+      )}
 
       <h2 className={styles.h2}>Tool calls in the transcript</h2>
       <ToolCallOptions value={props.toolCalls} onChange={props.onSetToolCallDisplay} />
@@ -78,6 +91,19 @@ export function GeneralPage(props: GeneralPageProps) {
       <p className={styles.note}>
         A folder that is not a git repository has no worktrees, so sessions run in the folder.
       </p>
+
+      <h2 className={styles.h2}>Diagnostics</h2>
+      <p className={styles.note}>
+        A zip to attach to a bug report: logs with prompt text and the kinds of keys and tokens dawg
+        knows taken out, this Mac's hardware, the versions and the model settings. You see
+        everything that goes in before it is saved, and nothing is uploaded; look through it before
+        you share it.
+      </p>
+      <div className={page.actions}>
+        <Button onClick={() => (props.onExportDiagnostics ?? openExportDiagnostics)()}>
+          Export diagnostics…
+        </Button>
+      </div>
     </>
   );
 }

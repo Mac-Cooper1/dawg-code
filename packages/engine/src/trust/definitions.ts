@@ -11,13 +11,12 @@
  * ("~/.claude/settings.json").
  */
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   type AgentDefinition,
   agentHooksNeedConsent,
+  agentInitialPromptNeedsConsent,
   agentServersNeedConsent,
-  defineSkill,
   eventTier,
   HANDLER_TYPES,
   type HookDefinition,
@@ -36,6 +35,7 @@ import {
   projectSandboxHosts,
   readAgentFile,
   readHookFile,
+  readSkillFile,
   SANDBOX_HOST_NOTE,
   type SkillDefinition,
   sandboxHostItemName,
@@ -43,6 +43,8 @@ import {
   toolGrants,
 } from "@dawg/compat";
 import type { CompatItem, CompatSource } from "@dawg/protocol";
+import { statusLineDefinitions, statusLineIdsIn } from "../status-line/trust.ts";
+import { fileExists, readConsentJson, readConsentText } from "./files.ts";
 
 /** One definition that needs consent, as the trust dialog lists it. */
 export interface TrustDefinition {
@@ -107,6 +109,9 @@ export function hookId(
 
 /** True when the code in this file runs only with consent: everything but `~/.dawg`'s. */
 export function needsConsent(source: CompatSource): boolean {
+  // Round 5: a plugin's code is approved for the plugin as a whole (../plugins); only an approved
+  // plugin's parts reach the loaders, so they are not asked about again here.
+  if (source.plugin !== undefined) return false;
   return !(source.scope === "user" && source.origin === "dawg");
 }
 
@@ -191,14 +196,15 @@ function startable(config: unknown): boolean {
 /** The MCP servers of the project's `.mcp.json`, each as a definition. Never throws. */
 async function mcpDefinitions(projectDir: string): Promise<TrustDefinition[]> {
   const file = path.join(projectDir, ".mcp.json");
-  let data: unknown;
-  try {
-    data = JSON.parse(await readFile(file, "utf8"));
-  } catch {
-    return []; // Missing or unreadable: the report says what is wrong with it.
-  }
-  if (data === null || typeof data !== "object" || Array.isArray(data)) return [];
-  const servers = (data as Record<string, unknown>).mcpServers;
+  // Read as the MCP loader reads it (./files.ts). Missing or unreadable, none of it starts, and
+  // the report says what is wrong with it.
+  const read = await readConsentJson(file);
+  return read.kind === "ok" ? mcpServerDefinitions(file, read.value) : [];
+}
+
+/** The servers of one `.mcp.json`'s contents, each as a definition. */
+function mcpServerDefinitions(file: string, data: Record<string, unknown>): TrustDefinition[] {
+  const servers = data.mcpServers;
   if (servers === null || typeof servers !== "object" || Array.isArray(servers)) return [];
   const source: CompatSource = { path: file, origin: "claude", scope: "project" };
   return Object.entries(servers as Record<string, unknown>).flatMap(([name, config]) => {
@@ -330,6 +336,9 @@ function agentDefinition(def: AgentDefinition): TrustDefinition | null {
   // Added (round 4): the file's hooks, which run commands while the agent works.
   const hooks = agentHooks(def);
   notes.push(...def.hooks.map(agentHookNote));
+  // Added (round 5, review): its initialPrompt, a session's first turn that nobody typed.
+  const initialPrompt = initialPromptOf(def);
+  if (initialPrompt !== null) notes.push(initialPromptNote(initialPrompt));
   const what = {
     kind: "agent",
     file: skillLabel(def.path),
@@ -337,6 +346,8 @@ function agentDefinition(def: AgentDefinition): TrustDefinition | null {
     mode,
     ...(servers.length === 0 ? {} : { servers }),
     ...(hooks.length === 0 ? {} : { hooks }),
+    // A file without one hashes as it did before, so nobody is asked again for it.
+    ...(initialPrompt === null ? {} : { initialPrompt }),
   };
   return {
     hash: sha256(canonicalJson(what)),
@@ -363,6 +374,20 @@ function agentHooks(
     matcher: hook.matcher,
     handler: hook.handler.raw,
   }));
+}
+
+/**
+ * Added (round 5, review): an agent's initialPrompt as it is hashed and shown, when it waits for
+ * approval (compat's agentInitialPromptNeedsConsent); null otherwise.
+ */
+function initialPromptOf(def: AgentDefinition): string | null {
+  if (!agentInitialPromptNeedsConsent(def)) return null;
+  return def.initialPrompt?.trim() || null;
+}
+
+/** The initialPrompt, word for word, for the person deciding. */
+function initialPromptNote(text: string): string {
+  return `Starts a session run as this agent with this first prompt, which you did not type: “${text}”`;
 }
 
 /** What one of an agent's hooks does, for the person deciding. */
@@ -393,12 +418,26 @@ function serverNote(server: { name: string; config: unknown }): string {
  */
 function userAgentDefinition(def: AgentDefinition): TrustDefinition | null {
   if (def.status === "invalid" || def.source.scope !== "user") return null;
-  if (!agentServersNeedConsent(def) && !agentHooksNeedConsent(def)) return null;
+  if (
+    !agentServersNeedConsent(def) &&
+    !agentHooksNeedConsent(def) &&
+    !agentInitialPromptNeedsConsent(def)
+  ) {
+    return null;
+  }
   const servers = agentServers(def);
   const hooks = agentHooks(def);
-  const what = { kind: "agent", file: `~/${skillLabel(def.path)}`, servers };
+  // Added (round 5, review): its initialPrompt waits for the same approval.
+  const initialPrompt = initialPromptOf(def);
+  const what = {
+    kind: "agent",
+    file: `~/${skillLabel(def.path)}`,
+    servers,
+    ...(hooks.length === 0 ? {} : { hooks }),
+    ...(initialPrompt === null ? {} : { initialPrompt }),
+  };
   return {
-    hash: sha256(canonicalJson(hooks.length === 0 ? what : { ...what, hooks })),
+    hash: sha256(canonicalJson(what)),
     scope: "user",
     item: {
       kind: "agent",
@@ -408,6 +447,7 @@ function userAgentDefinition(def: AgentDefinition): TrustDefinition | null {
       notes: [
         ...servers.map(serverNote),
         ...def.hooks.map(agentHookNote),
+        ...(initialPrompt === null ? [] : [initialPromptNote(initialPrompt)]),
         "From Claude Code's agent files in your home folder; approving it covers every project.",
       ],
     },
@@ -456,13 +496,9 @@ export function sandboxHostName(host: string): string {
  */
 export async function sandboxHostsIn(source: CompatSource): Promise<string[]> {
   if (source.scope !== "project" && source.scope !== "local") return [];
-  let text: string;
-  try {
-    text = await readFile(source.path, "utf8");
-  } catch {
-    return [];
-  }
-  return projectSandboxHosts(parseSettingsText(text, source.path, source.origin));
+  const read = await readConsentText(source.path);
+  if (read.kind !== "ok") return [];
+  return projectSandboxHosts(parseSettingsText(read.value, source.path, source.origin));
 }
 
 /** The hosts of the project's settings files, each as a definition. */
@@ -510,63 +546,75 @@ export async function collectDefinitions(options: CollectOptions): Promise<Trust
   const mcp = options.projectDir === null ? [] : await mcpDefinitions(options.projectDir);
   const agents = await agentDefinitions(options);
   const hosts = options.projectDir === null ? [] : await sandboxHostDefinitions(options);
+  // Round 5: the status line's command (../status-line/trust.ts).
+  const statusLines = await statusLineDefinitions(options);
   // One handler written identically in two files is one definition for each file: both files
   // must be approved, since either could change on its own.
-  return [...hooks, ...skills, ...mcp, ...agents, ...hosts];
+  return [...hooks, ...skills, ...mcp, ...agents, ...hosts, ...statusLines];
 }
 
 /** The hashes of the definitions in one file now, for checking a hook still is what was approved. */
 export async function definitionsIn(source: CompatSource): Promise<Set<string>> {
+  return (await readDefinitionsIn(source)).hashes;
+}
+
+/**
+ * One file's definitions now, read as its loader reads it (./files.ts). `readable` is false when
+ * the file is there but cannot be read or parsed: consent then refuses it rather than finding
+ * nothing in it to approve.
+ */
+export interface FileDefinitions {
+  readable: boolean;
+  hashes: Set<string>;
+}
+
+const UNREADABLE: FileDefinitions = { readable: false, hashes: new Set() };
+
+function readable(hashes: Iterable<string>): FileDefinitions {
+  return { readable: true, hashes: new Set(hashes) };
+}
+
+/** A definition the loader could not use: unreadable when its file is there, nothing when gone. */
+async function unusable(file: string): Promise<FileDefinitions> {
+  return (await fileExists(file)) ? UNREADABLE : readable([]);
+}
+
+export async function readDefinitionsIn(source: CompatSource): Promise<FileDefinitions> {
   if (source.path.endsWith(".md")) {
     if (isAgentFile(source.path)) {
       const def = await readAgentFile(source.path, source);
+      if (def.status === "invalid") return unusable(source.path);
       const found = source.scope === "user" ? userAgentDefinition(def) : agentDefinition(def);
-      return new Set(found === null ? [] : [found.hash]);
+      return readable(found === null ? [] : [found.hash]);
     }
-    if (source.scope === "user") return new Set();
+    if (source.scope === "user") return readable([]);
     const isSkill = path.basename(source.path) === "SKILL.md";
-    let text: string;
-    try {
-      text = await readFile(source.path, "utf8");
-    } catch {
-      return new Set(); // Gone: nothing of it can run.
-    }
-    const def = defineSkill(
-      {
-        kind: isSkill ? "skill" : "command",
-        name: path.basename(isSkill ? path.dirname(source.path) : source.path, ".md"),
-        description: "",
-        descriptionFrom: "none",
-        whenToUse: null,
-        argumentHint: null,
-        argumentNames: [],
-        allowedTools: [],
-        disallowedTools: [],
-        model: null,
-        fork: false,
-        userInvocable: true,
-        modelInvocable: true,
-        body: "",
-        path: source.path,
-        dir: path.dirname(source.path),
-        source,
-        status: "loaded",
-        notes: [],
-        shadowedBy: null,
-        inlineShell: false,
-      },
-      text,
-    );
+    // The skills loader's own reader: the same checks, byte-order mark and line endings.
+    const def = await readSkillFile({
+      kind: isSkill ? "skill" : "command",
+      path: source.path,
+      dir: path.dirname(source.path),
+      defaultName: path.basename(isSkill ? path.dirname(source.path) : source.path, ".md"),
+      source,
+    });
+    if (def.status === "invalid") return unusable(source.path);
     const found = skillDefinition(def);
-    return new Set(found === null ? [] : [found.hash]);
+    return readable(found === null ? [] : [found.hash]);
   }
   if (path.basename(source.path) === ".mcp.json") {
-    const defs = await mcpDefinitions(path.dirname(source.path));
-    return new Set(defs.map((d) => d.hash));
+    const read = await readConsentJson(source.path);
+    if (read.kind === "unreadable") return UNREADABLE;
+    if (read.kind === "missing") return readable([]);
+    return readable(mcpServerDefinitions(source.path, read.value).map((d) => d.hash));
   }
+  // A settings file: its hooks, sandbox hosts and status line.
+  const read = await readConsentJson(source.path);
+  if (read.kind === "unreadable") return UNREADABLE;
+  if (read.kind === "missing") return readable([]);
   const file = await readHookFile(source);
   const hosts = (await sandboxHostsIn(source)).map((host) => sandboxHostId(source, host));
-  return new Set([...file.hooks.filter(offered).map(hookId), ...hosts]);
+  const statusLine = await statusLineIdsIn(source);
+  return readable([...file.hooks.filter(offered).map(hookId), ...hosts, ...statusLine]);
 }
 
 /** The source of one settings file, by path, among those that apply to a project. */
