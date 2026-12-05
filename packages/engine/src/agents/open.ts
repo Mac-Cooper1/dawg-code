@@ -7,7 +7,7 @@
  * (the model sees it) but not described as events, so its transcript view shows what it did.
  */
 import path from "node:path";
-import { loadInstructions } from "@dawg/compat";
+import { type InstructionSet, loadInstructions } from "@dawg/compat";
 import type { ClientCapabilities, PermissionMode } from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
 import type { EngineContext } from "../runtime/context.ts";
@@ -41,9 +41,27 @@ export interface OpenChildRuntimeInput {
   capabilities: ClientCapabilities;
   childId: string;
   cwd: string;
-  create: { title: string; mode: PermissionMode; initialMessages: Message[] } | null;
+  create: {
+    title: string;
+    mode: PermissionMode;
+    initialMessages: Message[];
+    /**
+     * Added (round 4): its effort level, mapped from the call's or its definition's `effort`;
+     * absent for the parent's. Kept in its transcript, so it holds when it is sent more work.
+     */
+    effort?: string | null;
+  } | null;
   role: SubagentRole;
 }
+
+/** Added (round 4): what an agent with `omitClaudeMd` gets: no instruction files at all. */
+const NO_INSTRUCTIONS: InstructionSet = {
+  files: [],
+  problems: [],
+  externalFiles: [],
+  totalSize: 0,
+  forFile: async () => ({ files: [], problems: [], externalFiles: [] }),
+};
 
 function mcpServersFor(
   parent: OpenChildRuntimeInput["parent"],
@@ -70,7 +88,7 @@ export async function openChildRuntime(input: OpenChildRuntimeInput): Promise<Se
       initialState: {
         mode: input.create.mode,
         model: parent.model,
-        effort: parent.effort,
+        effort: input.create.effort === undefined ? parent.effort : input.create.effort,
         additionalDirectories: [...parent.additionalDirectories],
       },
       initialMessages: input.create.initialMessages,
@@ -97,12 +115,17 @@ export async function openChildRuntime(input: OpenChildRuntimeInput): Promise<Se
       homeDir: ctx.homeDir,
       ...(ctx.settingsFlags === undefined ? {} : { flags: ctx.settingsFlags }),
     });
-    const instructions = await loadInstructions({
-      cwd,
-      homeDir: ctx.homeDir,
-      projectDir: cwd,
-      externalImports: ctx.externalImports,
-    });
+    // An agent whose definition sets `omitClaudeMd` starts without CLAUDE.md files and rules,
+    // and none are added as it reads files (round 4).
+    const instructions =
+      input.role.omitClaudeMd === true
+        ? NO_INSTRUCTIONS
+        : await loadInstructions({
+            cwd,
+            homeDir: ctx.homeDir,
+            projectDir: cwd,
+            externalImports: ctx.externalImports,
+          });
     const state = writer.snapshot.state;
     const sidecar: Sidecar = {
       v: 1,

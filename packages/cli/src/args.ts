@@ -46,6 +46,11 @@ export interface CliOptions {
   mcpConfigs: string[];
   /** `--strict-mcp-config`: only the `--mcp-config` servers, none of the project's or yours. */
   strictMcpConfig: boolean;
+  /**
+   * Added (Phase 4, round 4): `--agents`, the session's own subagents as JSON (or, with `-p`, a
+   * file holding it); read by agents-flag.ts. Null when not given.
+   */
+  agents: string | null;
   /** `dawg compat`: the folder to report on (default: the current one). */
   path: string | null;
   /** `dawg compat --json`: the report as JSON. */
@@ -98,6 +103,7 @@ const FLAGS: Record<string, Spec> = {
   "--sandbox": { type: "boolean", key: "sandbox" },
   "--mcp-config": { type: "list", key: "mcpConfigs", metavar: "file or JSON" },
   "--strict-mcp-config": { type: "boolean", key: "strictMcpConfig" },
+  "--agents": { type: "value", key: "agents", metavar: "JSON" },
   "--json": { type: "boolean", key: "json" },
   "-h": { type: "boolean", key: "help" },
   "--help": { type: "boolean", key: "help" },
@@ -280,6 +286,7 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
     sandbox: flags.has("sandbox"),
     mcpConfigs: lists.mcpConfigs,
     strictMcpConfig: flags.has("strictMcpConfig"),
+    agents: values.agents ?? null,
     path: null,
     json: false,
   };
@@ -307,6 +314,7 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
       options.prompt !== null && "a prompt",
       options.mcpConfigs.length > 0 && "--mcp-config",
       options.strictMcpConfig && "--strict-mcp-config",
+      options.agents !== null && "--agents",
     ].filter((x): x is string => typeof x === "string");
     if (refused.length > 0) {
       throw new UsageError(`dawg serve does not take ${refused.join(", ")}: clients send those.`);
@@ -349,6 +357,7 @@ function compatOptions(
     sandbox: false,
     mcpConfigs: [],
     strictMcpConfig: false,
+    agents: null,
     path: positionals[0] ?? null,
     json: flags.has("json"),
   };
@@ -414,6 +423,12 @@ MCP servers:
                                    an "mcpServers" object as in .mcp.json. Repeatable; a later
                                    one wins for the same name. They need no approval
   --strict-mcp-config              Only the --mcp-config servers, none of the project's or yours
+
+Subagents:
+  --agents <JSON>                  The session's own subagents: '{"name": {"description": ...,
+                                   "prompt": ..., and any agent file field}}'. They come before
+                                   agent files of the same name and need no approval. With -p,
+                                   a file holding the JSON works too
 
 Web search (WebSearch is offered only when a service is set; WebFetch needs nothing):
   DAWG_SEARCH_PROVIDER             brave (the default with a key), tavily or searxng

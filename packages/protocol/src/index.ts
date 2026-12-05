@@ -5,6 +5,7 @@ export * from "./elicitation.ts";
 export * from "./events.ts";
 export * from "./jsonrpc.ts";
 export * from "./mcp.ts";
+export * from "./memory.ts";
 export * from "./methods.ts";
 export * from "./peer/index.ts";
 export * from "./sandbox.ts";

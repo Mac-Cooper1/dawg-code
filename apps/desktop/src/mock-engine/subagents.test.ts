@@ -122,6 +122,8 @@ describe("subagents", () => {
     await h.runAll();
     expect(statuses(peer, id).at(-1)).toBe("stopped");
     expect(statuses(peer, id).filter((status) => status === "stopped")).toHaveLength(1);
+    // Round 4: the person's stop is said, as the real engine keeps it across a resume.
+    expect(all(peer.of(id), "subagent.updated").at(-1)?.payload.agent.stoppedByPerson).toBe(true);
     await expect(
       peer.request("subagent.stop", { sessionId: id, agentId: "agent-1" }),
     ).resolves.toEqual({ stopped: false });

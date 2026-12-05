@@ -46,7 +46,8 @@ export function describeInput(
     case "Agent": {
       const type = str("subagent_type") ?? "general-purpose";
       const background = input.run_in_background === true ? ", in the background" : "";
-      return `${type}: ${oneLine(str("description") ?? "")}${background}`;
+      const name = str("name");
+      return `${type}${name === null ? "" : ` "${oneLine(name, 40)}"`}: ${oneLine(str("description") ?? "")}${background}`;
     }
     case "SendMessage":
       return `to ${str("to") ?? "?"}: ${oneLine(str("message") ?? "", 60)}`;
@@ -176,11 +177,40 @@ export function permissionLines(request: PermissionRequest, cwd: string): string
 }
 
 /**
- * One compact line about a subagent, for each change of its state: "[agent-1 Explore] Find the
- * port: running".
+ * Added (round 4): an agent definition's `color` as a terminal colour: the basic colours where
+ * there is one, the 256-colour palette for orange and pink.
  */
-export function agentLine(agent: SubagentInfo): string {
-  const head = `[${agent.agentId} ${agent.agentType}] ${oneLine(agent.description, 60)}`;
+const AGENT_COLOURS: Readonly<Record<string, string>> = {
+  red: "31",
+  green: "32",
+  yellow: "33",
+  blue: "34",
+  purple: "35",
+  cyan: "36",
+  orange: "38;5;208",
+  pink: "38;5;213",
+};
+
+/**
+ * Whether the terminal shows colour: standard output is a terminal, NO_COLOR is not set (the
+ * no-color.org convention) and TERM is not "dumb".
+ */
+export function colourOn(io: { stdout: { isTTY?: boolean }; env: NodeJS.ProcessEnv }): boolean {
+  return io.stdout.isTTY === true && (io.env.NO_COLOR ?? "") === "" && io.env.TERM !== "dumb";
+}
+
+/**
+ * One compact line about a subagent, for each change of its state: "[agent-1 Explore] Find the
+ * port: running", or with the name the model gave it, `[agent-2 "reviewer" code-reviewer]`.
+ * With `colour`, the bracket is drawn in the agent's colour; the words say the same without it.
+ */
+export function agentLine(agent: SubagentInfo, options: { colour?: boolean } = {}): string {
+  const named = agent.name == null ? "" : ` "${oneLine(agent.name, 40)}"`;
+  const tag = `[${agent.agentId}${named} ${agent.agentType}]`;
+  const code = agent.color == null ? undefined : AGENT_COLOURS[agent.color];
+  const shown =
+    options.colour === true && code !== undefined ? `\u001b[${code}m${tag}\u001b[39m` : tag;
+  const head = `${shown} ${oneLine(agent.description, 60)}`;
   const uses = agent.toolUses === 1 ? "1 tool use" : `${agent.toolUses} tool uses`;
   switch (agent.status) {
     case "queued":
@@ -192,6 +222,6 @@ export function agentLine(agent: SubagentInfo): string {
     case "failed":
       return `${head}: failed${agent.error === null ? "" : `: ${oneLine(agent.error.message)}`}`;
     case "stopped":
-      return `${head}: stopped`;
+      return `${head}: stopped${agent.stoppedByPerson === true ? " by you" : ""}`;
   }
 }

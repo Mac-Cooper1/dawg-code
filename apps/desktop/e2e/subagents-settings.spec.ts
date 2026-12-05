@@ -10,6 +10,10 @@
  * - "New subagent", just for the person, writes `~/.dawg/agents/<name>.md` in the documented
  *   front matter format, and the agent then appears under Yours. Nothing is written under
  *   `.claude`.
+ * - Round 4: the project's agent has a colour, an effort and hooks (Stop shown as SubagentStop),
+ *   which wait for the project's code to be approved (the trust dialog asks, and is put off);
+ *   the person's own `~/.dawg` agent's hook runs without asking. The form writes the effort and
+ *   colour chosen.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -89,9 +93,40 @@ test.beforeAll(async () => {
       "name: test-runner",
       "description: Runs the test suite and reports the failures, with their causes.",
       "tools: Bash, Read, Grep",
+      // Round 4 fields, as documented (sub-agents, "Supported frontmatter fields").
+      "color: orange",
+      "effort: high",
+      "hooks:",
+      "  PreToolUse:",
+      "    - matcher: Bash",
+      "      hooks:",
+      "        - type: command",
+      "          command: ./scripts/check-command.sh",
+      "  Stop:",
+      "    - hooks:",
+      "        - type: command",
+      "          command: ./scripts/notify.sh",
       "---",
       "",
       "You run the project's tests and report what failed and why.",
+      "",
+    ].join("\n"),
+  );
+  // The person's own dawg agent: its hook needs no approval.
+  await put(
+    path.join(home, ".dawg", "agents", "notifier.md"),
+    [
+      "---",
+      "name: notifier",
+      "description: Says when the work is done.",
+      "hooks:",
+      "  Stop:",
+      "    - hooks:",
+      "        - type: command",
+      "          command: say done",
+      "---",
+      "",
+      "You tell the person when the work is done.",
       "",
     ].join("\n"),
   );
@@ -149,6 +184,14 @@ test("/agents in a session's composer opens Settings → Subagents for its proje
     .getByRole("button", { name: /^New session/ })
     .first()
     .click();
+  // Round 4: the project's agent file has hooks, which are project code: dawg asks first.
+  const trust = page.getByRole("dialog", { name: "Approve the subagents in tally?" });
+  await expect(trust).toBeVisible();
+  await expect(trust).toContainText(
+    "Runs a hook while the agent works: PreToolUse on Bash: ./scripts/check-command.sh.",
+  );
+  await trust.getByRole("button", { name: "Not now" }).click();
+  await expect(trust).toHaveCount(0);
   await expect(composer()).toBeVisible();
   await composer().fill("/agents");
   await expect(
@@ -175,6 +218,21 @@ test("it lists the project's agent with its details, and the built-in Explore", 
   await expect(runner).toContainText(agentFile);
   await expect(runner).toContainText("Claude Code’s file, shared with the project");
   await expect(runner).toContainText("Inherits the session’s model");
+  // Round 4: its colour by name, its effort, and its hooks, which wait for approval.
+  await expect(runner).toContainText("ColourOrange");
+  await expect(runner.locator('[data-color="orange"]')).toHaveAttribute("aria-hidden", "true");
+  await expect(runner).toContainText("EffortHigh, or the nearest level the model has");
+  await expect(runner).toContainText("Needs approval");
+  await expect(runner).toContainText("Hooks, while it worksWait for your approval");
+  const hooks = runner.getByRole("list", { name: "Hooks, while it works" });
+  await expect(hooks.getByRole("listitem")).toHaveCount(2);
+  await expect(hooks.getByRole("listitem").first()).toContainText("PreToolUse · Bash");
+  await expect(hooks.getByRole("listitem").first()).toContainText("./scripts/check-command.sh");
+  await expect(hooks.getByRole("listitem").last()).toContainText("SubagentStop");
+  await expect(hooks.getByRole("listitem").last()).toContainText("./scripts/notify.sh");
+  const notifier = group(/^Yours/).getByRole("listitem", { name: "notifier" });
+  await expect(notifier).toContainText("Hook, while it worksRun without asking");
+  await expect(notifier).not.toContainText("Needs approval");
   const explore = group(/^Built in/).getByRole("listitem", { name: "Explore" });
   await expect(explore).toBeVisible();
   await expect(explore).toContainText("Plan (read-only)");
@@ -204,6 +262,8 @@ test("New subagent writes the person's file, which then appears under Yours", as
     .getByRole("textbox", { name: "System prompt" })
     .fill("You write clear, short documentation.");
   await form.getByRole("textbox", { name: "Tools" }).fill("Read, Edit, Write");
+  await form.getByRole("combobox", { name: "Effort" }).selectOption({ label: "Medium" });
+  await form.getByRole("combobox", { name: "Colour" }).selectOption({ label: "Cyan" });
   await form.getByRole("button", { name: "Make subagent" }).click();
 
   await expect(form).toHaveCount(0);
@@ -214,6 +274,10 @@ test("New subagent writes the person's file, which then appears under Yours", as
   await expect(writer).toBeVisible();
   await expect(writer).toBeFocused();
   await expect(writer).toContainText("Read, Edit, Write");
+  await expect(writer).toContainText("ColourCyan");
+  await expect(writer).toContainText("EffortMedium");
+  // No `background` written: a custom agent starts in the background, as documented.
+  await expect(writer).toContainText("In the background, unless the model waits for it");
 
   const text = await readFile(path.join(home, ".dawg", "agents", "doc-writer.md"), "utf8");
   // The documented front matter, then the prompt.
@@ -222,6 +286,9 @@ test("New subagent writes the person's file, which then appears under Yours", as
     /^description: "?Writes and updates the project's docs: guides, READMEs and comments\."?$/m,
   );
   expect(text).toMatch(/^tools: Read, Edit, Write$/m);
+  expect(text).toMatch(/^effort: medium$/m);
+  expect(text).toMatch(/^color: cyan$/m);
+  expect(text).not.toMatch(/^background:/m);
   expect(text.endsWith("---\n\nYou write clear, short documentation.\n")).toBe(true);
   // Nothing under any .claude folder was written.
   expect(await readdir(path.join(project, ".claude", "agents"))).toEqual(["test-runner.md"]);

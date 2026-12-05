@@ -17,7 +17,10 @@ import { MENU_OPEN_SESSION, type MenuModel, SessionRefSchema } from "../shared/b
 import { dockMenuTemplate, type MenuOptions, menuTemplate, PROJECT_PAGE_ACTION } from "./menu.ts";
 
 export interface MenuBarDeps {
-  template: Pick<MenuOptions, "appName" | "isDev" | "platform" | "onRestartEngineHost">;
+  template: Pick<
+    MenuOptions,
+    "appName" | "isDev" | "platform" | "onRestartEngineHost" | "onShowThirdPartyNotices"
+  >;
   /** Shows the menus: `Menu.setApplicationMenu` and `app.dock.setMenu`. */
   show(bar: MenuItemConstructorOptions[], dock: MenuItemConstructorOptions[]): void;
   /** The page id of the dawg window that has focus, or null. */

@@ -136,7 +136,72 @@ Renderer (React, sandboxed) ──typed preload API──▶ Main ──▶ sett
 Node-API, so Electron loads them as they are and its install scripts stay off
 (`allowBuilds` in `pnpm-workspace.yaml`). Version 1.1.0 ships its `spawn-helper` without the
 executable bit; the terminal service sets it before the first shell starts. A packaged build
-(Phase 5) must keep `node-pty` outside the asar archive.
+keeps it outside the asar archive, with the bit set (see Packaging).
+
+## Packaging
+
+`dawg-code.app` for macOS, unsigned for now, one app per architecture: Apple silicon (arm64) first,
+Intel (x64) best-effort. Run from this folder:
+
+| Command | What it builds |
+| --- | --- |
+| `corepack pnpm package` | This Mac's architecture |
+| `corepack pnpm package:arm64` | Apple silicon |
+| `corepack pnpm package:x64` | Intel |
+| `corepack pnpm notices` | Only the third-party notices, into `dist/stage/` (what the menu item opens in a checkout) |
+
+Each first checks that the programs it bundles are fetched for that architecture and stops,
+naming the command, when one is not (`pnpm fetch-runtime --arch <arch>`,
+`pnpm fetch-ripgrep --target darwin-<arch>`, from the repository root). Then it builds with
+electron-vite into `dist/stage/out` (never `out/`, which the end-to-end tests use), writes the
+third-party notices (`scripts/generate-notices.ts`, which fails on a shipped licence outside
+PLAN.md's list), and runs electron-builder with `electron-builder.config.ts`. The results are in
+`dist/`: `dawg-code-<version>-<arch>.dmg` and `.zip`, and the app itself in `dist/mac-arm64/` or
+`dist/mac/`. `node packaging/package.ts --arch x64 --dir` stops at the app. The version is
+`version` in this folder's `package.json`; the bundle id is `APP_ID` in
+`electron-builder.config.ts`, and nowhere else.
+
+What is inside `dawg-code.app/Contents/Resources` (`packaging/bundle.ts` lists it, and checks
+every build after packing: each program is there, is built for the architecture and is
+executable, and every library `llama-server` loads is beside it):
+
+| Path | What |
+| --- | --- |
+| `app.asar` | electron-vite's output (main, the engine host with the engine bundled into it, the watchdog, the preload, the page) and node-pty's JavaScript. No other module: everything else is bundled |
+| `app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-<arch>/` | node-pty's `pty.node` and `spawn-helper`, loaded and run from disk |
+| `runtime/<arch>/` | `llama-server`, the libraries it loads (with their version links) and llama.cpp's licence |
+| `bin/darwin-<arch>/` | `rg` and ripgrep's licence files |
+| `catalog.json` | The model catalog |
+| `THIRD-PARTY-NOTICES.txt` | The licences of everything above, Electron and Chromium; dawg-code → Third-party notices opens a read-only copy (`src/main/notices.ts`) |
+
+Models are not bundled; they are downloaded on first run. The mock engine is compiled in but
+cannot be reached: a packaged app ignores `DAWG_ENGINE=mock`.
+
+`e2e/packaged.spec.ts` tests a built app. It is skipped unless `DAWG_PACKAGED_APP` names one:
+
+```sh
+DAWG_PACKAGED_APP=$PWD/dist/mac/dawg-code.app corepack pnpm exec playwright test e2e/packaged.spec.ts
+```
+
+With a temporary home, data root and temporary folder, and no ripgrep on `PATH`, it checks that
+the window opens on the real engine, that Grep finds the bundled `rg` and a command runs in the
+sandbox, that a terminal starts through node-pty, that `llama-server` runs from the bundle through
+the watchdog as main starts it, that the menu opens the notices, and that nothing is written to
+the real home. CI's `package` job packages both architectures on every pull request, runs this
+test on each, and keeps the `.dmg` and `.zip` for 7 days.
+
+Not yet: signing, notarization, auto-update and the release workflow (Phase 5, Part A). The
+settings signing will need are in `electron-builder.config.ts`, switched off (`identity: null`,
+so no build looks for a certificate). A build made on the Mac itself opens directly. One
+downloaded from the internet (CI's artifacts included) carries the quarantine flag, and
+Gatekeeper refuses it ("cannot be opened" or "is damaged"). To open it on your own Mac, after
+copying it to Applications, clear the flag:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/dawg-code.app
+```
+
+or try to open it once, then choose Open Anyway in System Settings → Privacy & Security.
 
 ## Conventions
 

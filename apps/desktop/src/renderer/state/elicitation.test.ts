@@ -178,6 +178,32 @@ describe("a server's request for input in the state", () => {
     });
   });
 
+  it("keeps a page the server waits on, which the engine closes when the server is done", () => {
+    const stream = createStream("s1");
+    running(stream);
+    stream.emit("elicitation.requested", {
+      ...ASK,
+      mode: "url",
+      fields: [],
+      url: "https://tracker.example.com/connect?id=1",
+      completion: true,
+    });
+    let slice = applyLive(opened(), stream.events);
+    expect(slice.transcripts.s1?.at(-1)).toMatchObject({ mode: "url", completion: true });
+    // The server's notifications/elicitation/complete: the engine answers, the card closes.
+    const next = createStream("s1", { seq: stream.events.length });
+    next.emit("request.resolved", {
+      kind: "elicitation",
+      turnId: "t1",
+      requestId: "e1",
+      outcome: "answered",
+      response: { action: "accept", content: null },
+    });
+    slice = applyLive(slice, next.events);
+    expect(slice.pending.s1).toEqual([]);
+    expect(slice.transcripts.s1?.at(-1)).toMatchObject({ state: "answered", completion: true });
+  });
+
   it("lists one a snapshot has pending", () => {
     const snapshot: SessionSnapshot = makeSnapshot(makeSummary("s1", { status: "waiting" }), {
       pending: [{ kind: "elicitation", ...ASK }],

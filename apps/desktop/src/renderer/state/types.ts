@@ -35,6 +35,8 @@ import type {
   McpImportPlan,
   McpResourceInfo,
   McpServerInfo,
+  MemoryImportPlan,
+  MemoryImportResult,
   ModelInfo,
   PermissionMode,
   PermissionRequest,
@@ -244,6 +246,12 @@ export interface ElicitationItem extends ItemBase {
   fields: ElicitationField[];
   /** The page in URL mode; null in form mode. */
   url: string | null;
+  /**
+   * Round 4, URL mode: the server refused a call until the person finishes on the page, so
+   * opening it does not answer. The card stays until the person says they are done, or the
+   * server does (the engine answers then, and the card closes).
+   */
+  completion?: boolean;
   /** Set when a subagent's call caused it: the card names the agent. */
   agent?: SubagentLabel;
   state: DecisionState;
@@ -559,6 +567,10 @@ export interface NewSubagentInput {
   /** Null for every tool a subagent can have. */
   tools: string[] | null;
   memory: "user" | "project" | "local" | null;
+  /** Added (round 4): `effort`, or null to leave it out (the session's effort). */
+  effort?: "low" | "medium" | "high" | "xhigh" | "max" | null;
+  /** Added (round 4): `color`, or null for none. */
+  color?: "red" | "blue" | "green" | "yellow" | "purple" | "orange" | "pink" | "cyan" | null;
 }
 
 /** Settings → MCP servers: what `mcp.list` answered. */
@@ -662,6 +674,11 @@ export interface UiState {
    * for it: tracking then asks main for it as a root. Not kept across launches.
    */
   memoryShown: Record<SessionId, true>;
+  /**
+   * Round 4: the project whose Claude Code memory import Settings → Project setup shows when it
+   * opens, since `/memory import` asked for it. Cleared once the page has shown it.
+   */
+  memoryImport: string | null;
 }
 
 /**
@@ -1073,6 +1090,18 @@ export interface AppActions {
    */
   inspectProject(projectDir: string | null): Promise<CompatReport | { error: string }>;
   /**
+   * Round 4: what importing Claude Code's auto memory for a project would copy
+   * (`memory.importPreview`). Never throws: a failure comes back as `{ error }`, a sentence.
+   */
+  previewMemoryImport(projectDir: string): Promise<MemoryImportPlan | { error: string }>;
+  /** Copies exactly what the person saw (`memory.import`); `{ error }` when it did not. */
+  importMemory(projectDir: string, hash: string): Promise<MemoryImportResult | { error: string }>;
+  /**
+   * Opens Settings → Project setup on a project's memory import (`/memory import`), or (null)
+   * forgets that it was asked for, once the page has shown it.
+   */
+  showMemoryImport(projectDir: string | null): void;
+  /**
    * Answers the project trust dialog: true approves what it lists (`project.trust`; when the
    * definitions changed meanwhile, the dialog shows the new list and says so), false is "Not
    * now" (asked again on the next launch, or when the definitions change).
@@ -1125,6 +1154,11 @@ export interface AppActions {
   signInMcpServer(
     projectDir: string | null,
     name: string,
+    /**
+     * Round 4: the client secret the person typed, for a client registered in advance. Sent
+     * once, to the engine, which keeps it in the Keychain; the store never holds it.
+     */
+    clientSecret?: string,
   ): Promise<{ url: string } | { error: string }>;
   /** Forgets a server's sign-in (`mcp.signOut`). Null when it failed (a notice says why). */
   signOutMcpServer(projectDir: string | null, name: string): Promise<McpServerInfo | null>;

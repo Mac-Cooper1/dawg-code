@@ -28,6 +28,7 @@ import { type CommandRegistry, createCommandRegistry } from "../commands/index.t
 import type { EndpointDescription } from "../commands/types.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
 import { mcpHandlers, withMcpPrompts } from "../mcp/host-handlers.ts";
+import { memoryHandlers, withClaudeMemory } from "../memory/host-handlers.ts";
 import type { Engine } from "../runtime/engine.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import { rewindSession } from "../runtime/rewind.ts";
@@ -207,12 +208,20 @@ export function createEngineHost(
         // The session's own MCP servers come from the person: no project approval is needed.
         ...(params.mcpServers === undefined ? {} : { mcpServers: params.mcpServers }),
         ...(params.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
+        // Round 4: so do its own agents (`--agents`).
+        ...(params.agents === undefined ? {} : { agents: params.agents }),
       });
       return attach(runtime);
     },
 
     "session.resume": async (params) => {
-      const runtime = await engine.resumeSession(params.sessionId, { capabilities });
+      const runtime = await engine.resumeSession(params.sessionId, {
+        capabilities,
+        // Round 4: the servers for this opening (`--mcp-config` with `--resume`), as for a new one.
+        ...(params.mcpServers === undefined ? {} : { mcpServers: params.mcpServers }),
+        ...(params.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
+        ...(params.agents === undefined ? {} : { agents: params.agents }),
+      });
       return attach(runtime);
     },
 
@@ -366,8 +375,14 @@ export function createEngineHost(
       if (params.projectDir !== null) absolute(params.projectDir, "projectDir");
       const report = await buildCompatReport({ projectDir: params.projectDir, homeDir });
       const approval = await engine.trust.approval(params.projectDir);
+      // Round 4: Claude Code's memory for the project, as the import sees it (../memory).
+      const items = await withClaudeMemory(report.items, {
+        engine,
+        homeDir,
+        projectDir: params.projectDir,
+      });
       // Items that would run but wait for consent say so (../trust/report.ts).
-      return { ...report, items: withApproval(report.items, approval), approval };
+      return { ...report, items: withApproval(items, approval), approval };
     },
 
     "project.trust": async (params) => {
@@ -425,6 +440,9 @@ export function createEngineHost(
 
     // Settings → MCP servers, the import of Claude Code's, and the composer's (../mcp).
     ...mcpHandlers(engine, requireOpen, () => capabilities),
+
+    // Round 4: importing Claude Code's auto memory for a project (../memory/import.ts).
+    ...memoryHandlers(engine, homeDir),
 
     "permission.respond": async (params) => {
       const runtime = await requireOpen(params.sessionId);

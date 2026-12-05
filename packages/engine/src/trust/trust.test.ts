@@ -324,3 +324,66 @@ describe("hosts a project's settings open to the sandbox", () => {
     expect(await s.trust.allows(source, s.project)).toBe(false);
   });
 });
+
+// Added (round 4): an agent file's hooks are code from that file (Phase 4 spec, Subagents).
+describe("hooks in agent files", () => {
+  const agentFile = (name: string, command: string, body = "Review.") =>
+    [
+      "---",
+      `name: ${name}`,
+      "description: Reviews code",
+      "hooks:",
+      "  PreToolUse:",
+      "    - matcher: Bash",
+      "      hooks:",
+      "        - type: command",
+      `          command: ${command}`,
+      "---",
+      body,
+    ].join("\n");
+
+  it("wait for the project's consent, and ask again when a hook changes, not the prompt", async () => {
+    const s = await setup({
+      "project/.claude/agents/reviewer.md": agentFile("reviewer", "./check.sh"),
+    });
+    const source = {
+      path: path.join(s.project, ".claude", "agents", "reviewer.md"),
+      origin: "claude" as const,
+      scope: "project" as const,
+    };
+    const approval = await s.trust.approval(s.project);
+    expect(approval?.items.map((i) => [i.kind, i.name])).toEqual([["agent", "reviewer"]]);
+    expect(approval?.items[0]?.notes).toContain(
+      "Runs a hook while the agent works: PreToolUse on Bash: ./check.sh.",
+    );
+    expect(await s.trust.allows(source, s.project)).toBe(false);
+    await s.trust.decide(s.project, approval?.hash ?? "", true);
+    expect(await s.trust.allows(source, s.project)).toBe(true);
+    await s.write(
+      "project/.claude/agents/reviewer.md",
+      agentFile("reviewer", "./check.sh", "Be brief."),
+    );
+    expect(await s.trust.allows(source, s.project)).toBe(true);
+    await s.write("project/.claude/agents/reviewer.md", agentFile("reviewer", "./other.sh"));
+    expect(await s.trust.allows(source, s.project)).toBe(false);
+  });
+
+  it("need one approval in Claude Code's home folder, and none in the person's ~/.dawg", async () => {
+    const s = await setup({
+      "home/.claude/agents/notifier.md": agentFile("notifier", "~/bin/notify.sh"),
+      "home/.dawg/agents/mine.md": agentFile("mine", "./lint.sh"),
+    });
+    const approval = await s.trust.approval(null);
+    expect(approval?.items.map((i) => [i.name, i.source.origin])).toEqual([["notifier", "claude"]]);
+    const claude = {
+      path: path.join(s.home, ".claude", "agents", "notifier.md"),
+      origin: "claude" as const,
+      scope: "user" as const,
+    };
+    expect(await s.trust.allows(claude, s.project)).toBe(false);
+    await s.trust.decide(s.project, (await s.trust.approval(s.project))?.hash ?? "", true);
+    const other = path.join(s.root, "other");
+    await mkdir(other);
+    expect(await s.trust.allows(claude, other)).toBe(true);
+  });
+});

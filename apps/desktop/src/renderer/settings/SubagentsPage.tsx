@@ -13,6 +13,7 @@
  */
 import type { SubagentDefinition } from "@dawg/protocol";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type AgentColor, agentColorValue } from "../lib/agents.ts";
 import { basename, shortenPath } from "../lib/format.ts";
 import { sourceLabel } from "../lib/hooks.ts";
 import { MODE_INFO } from "../lib/modes.ts";
@@ -34,6 +35,34 @@ const MEMORY_WORDS: Record<NonNullable<SubagentDefinition["memory"]>, string> = 
   user: "Yours, for every project",
   project: "The project’s, shared",
   local: "Yours, for this project",
+};
+
+/** Added (round 4): the documented effort levels, in words. */
+const EFFORT_WORDS: Record<NonNullable<SubagentDefinition["effort"]>, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
+
+/** Added (round 4): the documented colours, in the order the form offers them. */
+const COLOR_WORDS: Record<AgentColor, string> = {
+  red: "Red",
+  orange: "Orange",
+  yellow: "Yellow",
+  green: "Green",
+  cyan: "Cyan",
+  blue: "Blue",
+  purple: "Purple",
+  pink: "Pink",
+};
+
+/** Added (round 4): whether an agent's hooks run, in words, from its consent state. */
+const HOOK_CONSENT: Record<SubagentDefinition["consent"], { label: string; tone: TagTone }> = {
+  "needs-approval": { label: "Wait for your approval", tone: "amber" },
+  approved: { label: "Approved", tone: "green" },
+  "not-needed": { label: "Run without asking", tone: "neutral" },
 };
 
 /** The documented examples of names; the form checks the same rule the engine does. */
@@ -309,8 +338,12 @@ function AgentGroup(props: { group: Group; homeDir: string; onOpen(path: string)
 export function agentDetails(
   agent: SubagentDefinition,
   homeDir: string,
-): { label: string; value: string }[] {
-  const out: { label: string; value: string }[] = [];
+): { label: string; value: string; color?: AgentColor }[] {
+  const out: { label: string; value: string; color?: AgentColor }[] = [];
+  // Round 4: its colour first, by name, with the mark the transcript draws beside it.
+  if (agent.color !== null) {
+    out.push({ label: "Colour", value: COLOR_WORDS[agent.color], color: agent.color });
+  }
   out.push({
     label: "Tools",
     value:
@@ -330,6 +363,12 @@ export function agentDetails(
         ? "Inherits the session’s model"
         : `${agent.model}, runs on ${agent.mappedModel ?? "the session’s model"}`,
   });
+  if (agent.effort !== null) {
+    out.push({
+      label: "Effort",
+      value: `${EFFORT_WORDS[agent.effort]}, or the nearest level the model has`,
+    });
+  }
   out.push({
     label: "Permission mode",
     value: agent.readOnly
@@ -356,7 +395,8 @@ export function agentDetails(
     });
   }
   const runs = [
-    agent.background ? "In the background" : "",
+    // Round 4: custom agents start in the background unless their file says otherwise.
+    agent.background ? "In the background, unless the model waits for it" : "",
     agent.isolation === "worktree" ? "In a git worktree of its own" : "",
   ].filter((part) => part !== "");
   if (runs.length > 0) out.push({ label: "Runs", value: runs.join("; ") });
@@ -367,7 +407,58 @@ export function agentDetails(
     });
   }
   if (agent.skills.length > 0) out.push({ label: "Skills", value: agent.skills.join(", ") });
+  if (agent.omitClaudeMd) {
+    out.push({ label: "Instructions", value: "Starts without CLAUDE.md and the project’s rules" });
+  }
+  if (agent.autoCompactWindow !== null) {
+    out.push({
+      label: "Compaction",
+      value: `Counts against ${agent.autoCompactWindow.toLocaleString("en-US")} tokens`,
+    });
+  }
+  if (agent.initialPrompt !== null) {
+    out.push({ label: "Initial prompt", value: agent.initialPrompt });
+  }
   return out;
+}
+
+/**
+ * Added (round 4): an agent's hooks, which run only while it works, with whether they wait for
+ * the person's approval (a project's file, or Claude Code's in the home folder) or run without
+ * asking (the person's own `~/.dawg` file). The state is in words, not colour alone.
+ */
+function AgentHooks(props: { agent: SubagentDefinition }) {
+  const { agent } = props;
+  const headingId = useId();
+  if (agent.hooks.length === 0) return null;
+  const consent = HOOK_CONSENT[agent.consent];
+  return (
+    <div className={styles.hooks}>
+      <p className={styles.hooksHead}>
+        <span id={headingId} className={styles.hooksTitle}>
+          {agent.hooks.length === 1 ? "Hook" : "Hooks"}, while it works
+        </span>
+        <Tag tone={consent.tone}>{consent.label}</Tag>
+      </p>
+      <ul className={styles.hookList} aria-labelledby={headingId}>
+        {agent.hooks.map((hook, index) => (
+          <li
+            // Two hooks may share an event, a matcher and a command.
+            // biome-ignore lint/suspicious/noArrayIndexKey: the list is the file's, in its order.
+            key={index}
+            className={styles.hook}
+          >
+            <span className={styles.hookEvent}>
+              {hook.event}
+              {hook.matcher !== null && hook.matcher !== "" && ` · ${hook.matcher}`}
+            </span>
+            <code className={styles.hookName}>{hook.name}</code>
+            {!hook.runs && <span className={styles.hookOff}>Not run in dawg</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 function AgentRow(props: {
@@ -428,11 +519,22 @@ function AgentRow(props: {
           {agentDetails(agent, homeDir).map((detail) => (
             <div key={detail.label} className={styles.detail}>
               <dt>{detail.label}</dt>
-              <dd>{detail.value}</dd>
+              <dd>
+                {detail.color !== undefined && (
+                  <span
+                    className={styles.swatch}
+                    data-color={detail.color}
+                    style={{ background: agentColorValue(detail.color) }}
+                    aria-hidden="true"
+                  />
+                )}
+                {detail.value}
+              </dd>
             </div>
           ))}
         </dl>
       )}
+      {agent.status !== "invalid" && <AgentHooks agent={agent} />}
       {(agent.notes.length > 0 || replacedNote !== null) && (
         <ul className={styles.notes} aria-label="Notes">
           {replacedNote !== null && <li>{replacedNote}</li>}
@@ -466,6 +568,8 @@ function NewSubagentForm(props: {
   const toolsId = useId();
   const toolsHintId = useId();
   const memoryId = useId();
+  const effortId = useId();
+  const colorId = useId();
   const whereName = useId();
   const nameInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
@@ -474,6 +578,8 @@ function NewSubagentForm(props: {
   const [prompt, setPrompt] = useState("");
   const [tools, setTools] = useState("");
   const [memory, setMemory] = useState<NewSubagentInput["memory"]>(null);
+  const [effort, setEffort] = useState<NonNullable<NewSubagentInput["effort"]> | null>(null);
+  const [color, setColor] = useState<AgentColor | null>(null);
   const [touched, setTouched] = useState({ name: false, description: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -522,6 +628,8 @@ function NewSubagentForm(props: {
       prompt,
       tools: entries.length === 0 ? null : entries,
       memory,
+      effort,
+      color,
     });
     setBusy(false);
     if ("error" in result) {
@@ -690,6 +798,63 @@ function NewSubagentForm(props: {
               <option value="project">The project’s, shared</option>
               <option value="local">Yours, this project</option>
             </select>
+          </div>
+        </div>
+
+        <div className={styles.pair}>
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor={effortId}>
+              Effort
+            </label>
+            <select
+              id={effortId}
+              className={styles.input}
+              value={effort ?? ""}
+              disabled={busy}
+              onChange={(event) =>
+                setEffort(
+                  event.target.value === ""
+                    ? null
+                    : (event.target.value as NonNullable<NewSubagentInput["effort"]>),
+                )
+              }
+            >
+              <option value="">The session’s</option>
+              {Object.entries(EFFORT_WORDS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor={colorId}>
+              Colour
+            </label>
+            <span className={styles.colorField}>
+              <span
+                className={styles.swatch}
+                data-color={color ?? "none"}
+                style={color === null ? undefined : { background: agentColorValue(color) }}
+                aria-hidden="true"
+              />
+              <select
+                id={colorId}
+                className={styles.input}
+                value={color ?? ""}
+                disabled={busy}
+                onChange={(event) =>
+                  setColor(event.target.value === "" ? null : (event.target.value as AgentColor))
+                }
+              >
+                <option value="">None</option>
+                {Object.entries(COLOR_WORDS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </span>
           </div>
         </div>
 

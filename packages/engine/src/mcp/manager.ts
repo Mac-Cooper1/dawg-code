@@ -475,13 +475,31 @@ export class McpManager {
    * resolves with the address for the browser. It finishes in the background: then the server's
    * connections start again, and one no session uses is started to show it connected.
    */
-  async signIn(plan: McpServerPlan, cwd: string | null): Promise<string> {
+  async signIn(
+    plan: McpServerPlan,
+    cwd: string | null,
+    options: {
+      /**
+       * The client secret the person gave now (round 4), for a server whose definition names a
+       * client registered in advance. Kept with the sign-in, never logged.
+       */
+      clientSecret?: string;
+    } = {},
+  ): Promise<string> {
     if (this.#closed) throw new McpManagerError("InvalidState", "The engine is closing.");
     const target = this.#target(plan);
+    if (options.clientSecret !== undefined && target.oauth?.clientId == null) {
+      throw new McpManagerError(
+        "InvalidParams",
+        `${plan.name} has no client registered in advance (oauth.clientId), so it takes no client secret.`,
+      );
+    }
     const id = credentialId(target.key);
     this.#signingIn.set(id, { plan, cwd: cwd ?? this.homeDir });
     try {
-      const { url, finished } = await this.#auth.signIn(target);
+      const { url, finished } = await this.#auth.signIn(target, {
+        clientSecret: options.clientSecret ?? null,
+      });
       void finished.then(() => {
         if (this.#signingIn.get(id)?.plan === plan) this.#signingIn.delete(id);
       });

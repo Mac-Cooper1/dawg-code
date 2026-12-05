@@ -30,6 +30,8 @@ export function codeWords(items: readonly CompatItem[]): string {
   if (has("skill")) parts.push("skills");
   if (has("command")) parts.push("commands");
   if (has("mcp-server")) parts.push("MCP servers");
+  // Added (round 4): agent files whose servers, grants or hooks wait (they read as "code" before).
+  if (has("agent")) parts.push("subagents");
   // Added (Phase 4, sandbox): hosts the project opens to sandboxed commands.
   if (items.some(isSandboxHost)) parts.push("network hosts");
   if (parts.length === 0) return "code";
@@ -57,6 +59,8 @@ function kindLabel(item: CompatItem): string {
       return "Skill";
     case "command":
       return "Command";
+    case "agent":
+      return "Subagent";
     default:
       return isSandboxHost(item) ? "Network" : "Code";
   }

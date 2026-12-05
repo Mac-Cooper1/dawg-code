@@ -422,4 +422,57 @@ describe("SettingsReloader", () => {
     await writeFile(a, '{"x": 1}');
     expect(await settingsStamp([a, missing])).not.toBe(before);
   });
+
+  it("round 4: a gate is asked with the files that changed; a refusal holds until they change again", async () => {
+    h = await startHarness();
+    const options = { projectDir: h.project, homeDir: h.home };
+    const { settings, stamp } = await loadSessionSettings(options);
+    const reloader = new SettingsReloader(options, stamp);
+    const asked: { source: string; path: string; own: boolean }[][] = [];
+    let allow = false;
+    const gate = async (files: readonly { source: string; path: string; own: boolean }[]) => {
+      asked.push(files.map(({ source, path: p, own }) => ({ source, path: p, own })));
+      return allow;
+    };
+    const user = path.join(h.home, ".dawg", "settings.json");
+    await put(user, { permissions: { deny: ["Bash"] } });
+    expect(await reloader.check(settings, gate)).toEqual({ kind: "blocked" });
+    expect(asked).toEqual([[{ source: "user", path: user, own: false }]]);
+    // Not asked again while nothing else changes.
+    expect(await reloader.check(settings, gate)).toEqual({ kind: "unchanged" });
+    expect(asked).toHaveLength(1);
+    // Another change: asked about every file that still differs from the settings in force.
+    const local = path.join(h.project, ".dawg", "settings.local.json");
+    await put(local, { permissions: { allow: ["Read"] } });
+    allow = true;
+    const changed = await reloader.check(settings, gate);
+    expect(changed.kind).toBe("changed");
+    expect(asked[1]?.map((f) => f.source).sort()).toEqual(["local", "user"]);
+    expect(await reloader.check(settings, gate)).toEqual({ kind: "unchanged" });
+  });
+
+  it("round 4: a write the session made itself is passed to the gate as its own", async () => {
+    h = await startHarness();
+    const options = { projectDir: h.project, homeDir: h.home };
+    const { settings, stamp } = await loadSessionSettings(options);
+    const reloader = new SettingsReloader(options, stamp);
+    const local = path.join(h.project, ".dawg", "settings.local.json");
+    await put(local, { permissions: { allow: ["Read"] } });
+    await reloader.noteOwnWrite(local);
+    let seen: boolean[] = [];
+    const check = await reloader.check(settings, async (files) => {
+      seen = files.map((f) => f.own);
+      return true;
+    });
+    expect(check.kind).toBe("changed");
+    expect(seen).toEqual([true]);
+    // A later edit by someone else is not.
+    const fresh = check.kind === "changed" ? check.settings : settings;
+    await put(local, { permissions: { allow: ["Read", "Grep"] } });
+    await reloader.check(fresh, async (files) => {
+      seen = files.map((f) => f.own);
+      return true;
+    });
+    expect(seen).toEqual([false]);
+  });
 });

@@ -144,6 +144,55 @@ describe.each(THEMES)("AgentCard (%s)", (theme) => {
     expect(screen.getByText("It stopped before it had a final message.")).toBeInTheDocument();
   });
 
+  it("shows the name the model gave it, its colour beside it, and the person's stop", () => {
+    const { container } = renderInTheme(
+      <AgentCard
+        item={agentItem(
+          agent({
+            agentType: "code-reviewer",
+            name: "reviewer",
+            color: "orange",
+            status: "stopped",
+            stoppedByPerson: true,
+            endedAt: T0 + 4_000,
+          }),
+        )}
+        open={false}
+        env={makeEnv({ openSubagent: vi.fn() })}
+      />,
+      theme,
+    );
+    expect(screen.getByText("code-reviewer agent")).toBeInTheDocument();
+    expect(screen.getByText("“reviewer”")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: /^code-reviewer agent “reviewer”: Find the config loader, Stopped by you/,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/^Stopped by you · 3 tool uses/)).toBeInTheDocument();
+    // The colour is a mark beside the words, hidden from VoiceOver, which reads the name.
+    const mark = container.querySelector('[data-color="orange"]');
+    expect(mark).not.toBeNull();
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    expect((mark as HTMLElement).style.background).toBe("var(--agent-orange)");
+  });
+
+  it("shows the name from the call before the engine reports it, and no colour", () => {
+    const { container } = renderInTheme(
+      <AgentCard
+        item={agentItem(undefined, {
+          input: { description: "Review", prompt: "Review it", name: "reviewer" },
+        })}
+        open={false}
+        env={makeEnv()}
+      />,
+      theme,
+    );
+    expect(screen.getByText("“reviewer”")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^General-purpose agent “reviewer”: Review/ }));
+    expect(container.querySelector("[data-color]")).toBeNull();
+  });
+
   it("names the agent from the call before the engine reports it", () => {
     renderInTheme(<AgentCard item={agentItem(undefined)} open={false} env={makeEnv()} />, theme);
     expect(screen.getByText("Explore agent")).toBeInTheDocument();

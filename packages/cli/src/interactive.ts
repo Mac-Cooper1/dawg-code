@@ -25,11 +25,19 @@ import {
 } from "@dawg/protocol";
 import type { CliOptions } from "./args.ts";
 import { answerElicitation } from "./elicitation.ts";
-import { cliVersion } from "./engine.ts";
+import { cliVersion, resolvePaths } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
 import type { Io } from "./io.ts";
 import { openInBrowser, signInFromTerminal } from "./mcp-sign-in.ts";
-import { agentLine, diffLines, permissionLines, sandboxLine, toolLine } from "./render.ts";
+import { importMemoryInteractively } from "./memory-import.ts";
+import {
+  agentLine,
+  colourOn,
+  diffLines,
+  permissionLines,
+  sandboxLine,
+  toolLine,
+} from "./render.ts";
 import { editorCommand, openInEditor, rewindInteractively } from "./rewind.ts";
 import { openSession, runErrorFrom } from "./session.ts";
 import { type Running, start } from "./start.ts";
@@ -101,6 +109,15 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
   });
   rl.on("line", (line) => lines.push(line));
   rl.on("close", () => lines.close());
+  /** While true, what is typed is not echoed: a client secret at `/mcp login` (round 4). */
+  let hidden = false;
+  const echo = rl as unknown as { _writeToOutput?: (text: string) => void; history?: string[] };
+  const write = echo._writeToOutput?.bind(rl);
+  if (tty && write !== undefined) {
+    echo._writeToOutput = (text: string) => {
+      if (!hidden) write(text);
+    };
+  }
 
   let running: Running | null = null;
   let current: SessionSnapshot | null = null;
@@ -243,6 +260,36 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
           await signInFromTerminal(client, session.session, (login[1] as string).trim(), {
             line: (text) => view.line(text),
             env: io.env,
+            askSecret: async (question) => {
+              view.write(question);
+              hidden = true;
+              let typed: string | null = null;
+              try {
+                typed = await lines.next();
+                return typed;
+              } finally {
+                hidden = false;
+                view.endLine();
+                // Kept out of the history, so the Up key never shows it.
+                if (typed !== null && echo.history?.[0] === typed) echo.history.shift();
+              }
+            },
+          });
+          return;
+        }
+        // `/memory import` shows what it would copy and asks here (round 4, ./memory-import.ts).
+        if (command !== null && command.name === "memory" && /^import$/i.test(command.args)) {
+          await importMemoryInteractively(client, session.session, {
+            line: (text) => view.line(text),
+            ask: async (question) => {
+              view.write(question);
+              try {
+                return await lines.next();
+              } finally {
+                view.endLine();
+              }
+            },
+            homeDir: resolvePaths(io.env).homeDir,
           });
           return;
         }
@@ -487,7 +534,8 @@ class View {
         const key = `${agent.status}/${agent.queuePosition ?? ""}`;
         if (this.#agents.get(agent.agentId) === key) break;
         this.#agents.set(agent.agentId, key);
-        this.line(agentLine(agent));
+        // Round 4: the agent's colour, where the terminal shows colour.
+        this.line(agentLine(agent, { colour: colourOn(this.#io) }));
         break;
       }
       case "hook.skipped":
@@ -627,7 +675,9 @@ async function answer(
     }
   } catch (error) {
     if (error instanceof RequestClosed) {
-      view.line("(the request was closed)");
+      // Round 4: a page a call waits on closes when the server says the person is done there.
+      const done = request.event === "elicitation.requested" && request.payload.completion === true;
+      view.line(done ? "(the server says you are done there)" : "(the request was closed)");
       return;
     }
     // Most often the turn ended (an interrupt) before the answer came; nothing waits on it now.

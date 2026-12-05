@@ -5,7 +5,7 @@
  * sign-out; a wrong `state` and a return after the timeout; a server whose URL moved; a client
  * registered in advance. The browser is played by `fetch`; no browser opens.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -447,6 +447,108 @@ describe("signing in to an MCP server", () => {
       clientId: "my-app",
       secret: "app-secret",
     });
+  });
+
+  for (const kind of ["file", "memory"] as const) {
+    it(`takes a client secret given at sign-in, keeps it with the sign-in (${kind} store), replaces it and forgets it`, async () => {
+      const port = await freePort();
+      const auth = await oauthServer({
+        registration: false,
+        clients: {
+          "my-app": { secret: "typed-secret", redirectUris: [`http://localhost:${port}/callback`] },
+        },
+      });
+      const st = await setup({
+        servers: {
+          secure: {
+            type: "http",
+            url: auth.mcpUrl,
+            oauth: { clientId: "my-app", callbackPort: port },
+          },
+        },
+        store: kind === "file" ? (root) => new FileCredentialStore(root) : undefined,
+        // The environment's secret is the wrong one: a secret the person gives wins over it.
+        env: { MCP_CLIENT_SECRET: "stale-env-secret" },
+      });
+      const plan = await st.plan();
+      const connection = await st.hold(plan);
+      const before = await st.manager.list(null);
+      expect(before[0]?.signIn).toEqual({
+        status: "signed-out",
+        problem: null,
+        clientId: "my-app",
+        clientSecretSaved: false,
+      });
+
+      // A wrong secret: the authorization server refuses it, and nothing is kept.
+      await follow(await st.manager.signIn(plan, null, { clientSecret: "wrong-secret" }));
+      await expect
+        .poll(async () => (await st.manager.list(null))[0]?.signIn?.problem ?? null)
+        .not.toBeNull();
+      expect((await st.manager.list(null))[0]?.signIn?.clientSecretSaved).toBe(false);
+
+      await follow(await st.manager.signIn(plan, null, { clientSecret: "typed-secret" }));
+      await settles(connection, "connected");
+      // The SDK tries a refused client once more before giving up, with the same secret.
+      expect(new Set(auth.tokenRequests.map((r) => r.secret))).toEqual(
+        new Set(["wrong-secret", "typed-secret"]),
+      );
+      expect(auth.tokenRequests.at(-1)?.secret).toBe("typed-secret");
+      expect((await st.manager.list(null))[0]?.signIn).toEqual({
+        status: "signed-in",
+        problem: null,
+        clientId: "my-app",
+        clientSecretSaved: true,
+      });
+      const kept = await st.store.get(keyOf(plan, auth));
+      expect((kept?.client as { client_secret?: string } | undefined)?.client_secret).toBe(
+        "typed-secret",
+      );
+      // Never in a file of settings.
+      const settings = await readFile(path.join(st.home, ".dawg", "mcp.json"), "utf8");
+      expect(settings).not.toContain("typed-secret");
+      if (kind === "file") {
+        const file = (st.store as FileCredentialStore).file;
+        expect(file.startsWith(st.root)).toBe(true);
+      }
+
+      // Signing in again without one uses the secret kept, not the environment's stale one.
+      await follow(await st.manager.signIn(plan, null));
+      await settles(connection, "connected");
+      expect(auth.tokenRequests.at(-1)?.secret).toBe("typed-secret");
+
+      // The secret changes at the authorization server: the new one given replaces the one kept.
+      auth.setClientSecret("my-app", "rotated-secret");
+      await follow(await st.manager.signIn(plan, null, { clientSecret: "rotated-secret" }));
+      await settles(connection, "connected");
+      const after = await st.store.get(keyOf(plan, auth));
+      expect((after?.client as { client_secret?: string } | undefined)?.client_secret).toBe(
+        "rotated-secret",
+      );
+      expect(JSON.stringify(after)).not.toContain("typed-secret");
+
+      await st.manager.signOut(plan);
+      expect(await st.store.get(keyOf(plan, auth))).toBeNull();
+      expect((await st.manager.list(null))[0]?.signIn).toEqual({
+        status: "signed-out",
+        problem: null,
+        clientId: "my-app",
+        clientSecretSaved: false,
+      });
+      // With the secret forgotten, the environment's is used again.
+      await follow(await st.manager.signIn(plan, null));
+      await expect.poll(async () => auth.tokenRequests.at(-1)?.secret).toBe("stale-env-secret");
+    });
+  }
+
+  it("refuses a client secret for a server that registers dawg itself", async () => {
+    const auth = await oauthServer();
+    const st = await setup({ servers: { secure: { type: "http", url: auth.mcpUrl } } });
+    const plan = await st.plan();
+    await expect(
+      st.manager.signIn(plan, null, { clientSecret: "no-place-for-it" }),
+    ).rejects.toMatchObject({ code: "InvalidParams" });
+    expect(auth.authorizeRequests).toEqual([]);
   });
 
   it("refuses to sign in to a local server, or one that sends its own Authorization header", async () => {

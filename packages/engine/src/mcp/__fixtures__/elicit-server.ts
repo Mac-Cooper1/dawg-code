@@ -11,6 +11,8 @@
  *   book {}              a form with every field type MCP allows; answers with the content
  *   sign_in {}           URL mode (https://example.com/connect?session=test)
  *   bad_link {}          URL mode with an address that is not a web page
+ *   sign_in_done {ms}    URL mode, then says the page is done after `ms` (round 4:
+ *                        `notifications/elicitation/complete`), after one for an unknown id
  *   ask_later {ms}       waits, then asks for a name (so calls of two sessions can overlap)
  *   wait {ms}            waits, then answers "waited" (a call in flight that asks nothing)
  * Resources: notes://readme (text), notes://logo.png (an image blob), notes://data.bin (a
@@ -126,6 +128,19 @@ async function callTool(name: string, args: Json): Promise<Json> {
       });
       return text(`sign in: ${answerText(answer)}`);
     }
+    case "sign_in_done": {
+      // The person finishes on the page without telling dawg: the server says so instead.
+      send({ jsonrpc: "2.0", method: "notifications/elicitation/complete", params: { elicitationId: "nobody-waits" } });
+      const asked = elicit({
+        mode: "url",
+        message: "Sign in to the forms service to go on.",
+        url: "https://example.com/connect?session=done",
+        elicitationId: "sign-in-2",
+      });
+      await sleep(Number(args.ms ?? 150));
+      send({ jsonrpc: "2.0", method: "notifications/elicitation/complete", params: { elicitationId: "sign-in-2" } });
+      return text(`sign in: ${answerText(await asked)}`);
+    }
     case "bad_link": {
       const answer = await elicit({
         mode: "url",
@@ -163,6 +178,11 @@ const tools = [
   { name: "book", description: "Books a table, asking the details.", inputSchema: { type: "object", properties: {} } },
   { name: "sign_in", description: "Asks the person to sign in on a web page.", inputSchema: { type: "object", properties: {} } },
   { name: "bad_link", description: "Asks the person to open a link that is not a web page.", inputSchema: { type: "object", properties: {} } },
+  {
+    name: "sign_in_done",
+    description: "Asks the person to sign in on a web page, then says when they have.",
+    inputSchema: { type: "object", properties: { ms: { type: "integer" } } },
+  },
   {
     name: "ask_later",
     description: "Waits, then asks for a name.",

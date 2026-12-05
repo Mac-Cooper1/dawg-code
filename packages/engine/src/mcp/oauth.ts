@@ -12,8 +12,13 @@
  *   URI is `http://localhost:PORT/callback`, the form Claude Code documents for clients
  *   registered in advance;
  * - the settings Claude Code documents in a definition's `oauth` object: a client registered in
- *   advance (`clientId`, its secret from `MCP_CLIENT_SECRET` when signing in), a fixed
- *   `callbackPort`, `authServerMetadataUrl` instead of discovery, and pinned `scopes`;
+ *   advance (`clientId`), a fixed `callbackPort`, `authServerMetadataUrl` instead of discovery,
+ *   and pinned `scopes`;
+ * - a client registered in advance may have a secret. The person gives it at sign-in (round 4:
+ *   Settings → MCP servers, `/mcp login` at the terminal); once a sign-in finishes it is kept
+ *   with the tokens, used for renewals and the next sign-in, replaced by one given later, and
+ *   forgotten on signing out. With none given or kept, `MCP_CLIENT_SECRET` holds it, as Claude
+ *   Code documents;
  * - tokens kept in the credential store (credentials.ts), read again when a server refuses one
  *   (another dawg process may have signed in or renewed it since), and renewed with the refresh
  *   token without asking. A refused renewal makes the server "needs sign-in" again;
@@ -202,7 +207,10 @@ interface Flow {
   servers: Server[];
   redirectUrl: string;
   state: string;
-  /** The client secret for a client registered in advance, from MCP_CLIENT_SECRET. */
+  /**
+   * The client secret for a client registered in advance: the one given now, else the one kept
+   * with the last sign-in, else MCP_CLIENT_SECRET's.
+   */
   secret: string | null;
   verifier: string | null;
   discovery: OAuthDiscoveryState | undefined;
@@ -292,12 +300,18 @@ export class McpAuth {
     else await this.store.set(target.key, next);
   }
 
-  /** Where the server's sign-in stands, as `mcp.list` shows it. */
+  /** Where the server's sign-in stands, as `mcp.list` shows it. Never a token or a secret. */
   status(target: McpAuthTarget): McpSignInInfo {
     const state = this.#state(target);
-    if (state.flow !== null) return { status: "signing-in", problem: null };
+    const pinned = target.oauth?.clientId ?? null;
+    // Only a client registered in advance takes a secret; for the rest, missing means none.
+    const client =
+      pinned === null
+        ? {}
+        : { clientId: pinned, clientSecretSaved: this.#savedSecret(target) !== null };
+    if (state.flow !== null) return { status: "signing-in", problem: null, ...client };
     const signedIn = state.credentials?.tokens?.access_token !== undefined;
-    return { status: signedIn ? "signed-in" : "signed-out", problem: state.problem };
+    return { status: signedIn ? "signed-in" : "signed-out", problem: state.problem, ...client };
   }
 
   /** Why the server wants a sign-in now, for its state's reason. */
@@ -305,9 +319,25 @@ export class McpAuth {
     return this.#state(target).problem ?? NEEDS_SIGN_IN;
   }
 
-  /** The secret of a client registered in advance, when signing in. */
-  #secret(target: McpAuthTarget): string | null {
+  /** The secret kept with the last sign-in for the client registered in advance, if any. */
+  #savedSecret(target: McpAuthTarget): string | null {
+    const pinned = target.oauth?.clientId ?? null;
+    const client = this.#state(target).credentials?.client;
+    if (pinned === null || client?.client_id !== pinned) return null;
+    const secret = (client as { client_secret?: unknown }).client_secret;
+    return typeof secret === "string" && secret !== "" ? secret : null;
+  }
+
+  /**
+   * The secret of a client registered in advance, when signing in: the one the person gave now,
+   * else the one kept with the last sign-in (which they gave, so it beats a variable an old shell
+   * profile may still set), else MCP_CLIENT_SECRET's.
+   */
+  #secret(target: McpAuthTarget, given: string | null): string | null {
     if (target.oauth?.clientId == null) return null;
+    if (given !== null && given !== "") return given;
+    const saved = this.#savedSecret(target);
+    if (saved !== null) return saved;
     const secret = (this.#options.env?.() ?? process.env).MCP_CLIENT_SECRET;
     return secret === undefined || secret === "" ? null : secret;
   }
@@ -382,7 +412,8 @@ export class McpAuth {
       clientInformation: (ctx) => {
         const stored = credentials().client;
         if (pinned === null) return stored;
-        if (stored !== undefined && stored.client_id === pinned) return stored;
+        // During a sign-in the secret is the flow's (one given now replaces the one kept).
+        if (flow === null && stored !== undefined && stored.client_id === pinned) return stored;
         const secret = flow?.secret ?? null;
         // Bound to the authorization server it is used with, as the SDK keeps registrations.
         return {
@@ -395,8 +426,9 @@ export class McpAuth {
       saveTokens: async (tokens) => {
         state.problem = null;
         const next: McpCredentials = { ...credentials(), tokens };
-        if (pinned !== null && flow !== null && next.client?.client_id !== pinned) {
-          // The client registered in advance is kept with its secret, for renewals later.
+        if (pinned !== null && flow !== null) {
+          // The client registered in advance is kept with the sign-in's secret, for renewals and
+          // the next sign-in: a secret given now replaces the one kept before.
           next.client = {
             client_id: pinned,
             ...(flow.secret === null ? {} : { client_secret: flow.secret }),
@@ -530,7 +562,22 @@ export class McpAuth {
    * make the authorization URL. Resolves with that URL; `finished` says how it ended. A sign-in
    * already on its way for the server is stopped first.
    */
-  async signIn(target: McpAuthTarget): Promise<SignInStart> {
+  async signIn(
+    target: McpAuthTarget,
+    options: {
+      /** The client secret the person gave now, for a client registered in advance. */
+      clientSecret?: string | null;
+    } = {},
+  ): Promise<SignInStart> {
+    if (
+      options.clientSecret != null &&
+      options.clientSecret !== "" &&
+      target.oauth?.clientId == null
+    ) {
+      throw new McpSignInError(
+        `${target.name} has no client registered in advance (oauth.clientId), so it takes no client secret: dawg registers itself.`,
+      );
+    }
     this.cancel(target);
     const state = this.#state(target);
     state.problem = null;
@@ -574,7 +621,7 @@ export class McpAuth {
       servers: listening.servers,
       redirectUrl,
       state: randomBytes(24).toString("base64url"),
-      secret: this.#secret(target),
+      secret: this.#secret(target, options.clientSecret ?? null),
       verifier: null,
       discovery: undefined,
       authorizationUrl: null,
@@ -706,7 +753,7 @@ export class McpAuth {
     return true;
   }
 
-  /** Forgets the server's tokens and dawg's registration with it. */
+  /** Forgets the server's tokens, dawg's registration with it and a client secret kept with them. */
   async signOut(target: McpAuthTarget): Promise<void> {
     this.cancel(target);
     const state = this.#state(target);

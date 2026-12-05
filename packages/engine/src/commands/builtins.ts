@@ -404,7 +404,16 @@ const model: SlashCommand = {
     if (words.length !== 1) throw new CommandError(ctx.name, "Usage: /model <model>");
     assertIdle(s, "Changing the model");
     const before = s.effort;
-    const result = await s.setModel(words[0] as string);
+    let result: Awaited<ReturnType<typeof s.setModel>>;
+    try {
+      result = await s.setModel(words[0] as string, { source: "command" });
+    } catch (error) {
+      // A PreModelSwitch hook refused it: the model stays, and the person is told why.
+      if (error instanceof RuntimeError && error.message.startsWith("A PreModelSwitch hook")) {
+        throw new CommandError(ctx.name, error.message);
+      }
+      throw error;
+    }
     const reset =
       before !== null && result.effort === null ? ` Effort reset to the model default.` : "";
     return output(
@@ -454,7 +463,7 @@ const addDir: SlashCommand = {
     const target = resolveUserPath(words[0] as string, ctx.session.cwd, ctx.homeDir);
     let dirs: string[];
     try {
-      dirs = await ctx.session.addDirectory(target);
+      dirs = await ctx.session.addDirectory(target, { source: "slash_command" });
     } catch (error) {
       if (error instanceof RuntimeError && error.code === "InvalidState") {
         throw new CommandError(ctx.name, `${target} is not a directory.`);

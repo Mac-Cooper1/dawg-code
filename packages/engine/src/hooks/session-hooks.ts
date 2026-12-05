@@ -1,8 +1,9 @@
 /**
- * One session's hooks: the tier 1 and tier 2 events with every handler type, as the hooks
- * reference documents them (code.claude.com/docs/en/hooks). The runtime calls one method per
- * event and applies what comes back; this class finds the handlers that apply, runs them,
- * reports each run (`hook.ran`), and turns their output into what the event allows.
+ * One session's hooks: the tier 1 and tier 2 events, and the tier 3 events whose feature dawg
+ * has, with every handler type, as the hooks reference documents them
+ * (code.claude.com/docs/en/hooks). The runtime calls one method per event and applies what comes
+ * back; this class finds the handlers that apply, runs them, reports each run (`hook.ran`), and
+ * turns their output into what the event allows.
  *
  * - Only what the person has consented to runs (`CodeTrust.allows`, and the definition must
  *   still be the one on disk); hooks held back for consent are reported once per session for each
@@ -15,9 +16,9 @@
  * - Handler types: `command` (./command.ts), `http` (./http.ts), `prompt` (./prompt.ts), `agent`
  *   (./agent.ts) and `mcp_tool` (./mcp-tool.ts), each on the events the reference lists for it.
  *   Only command hooks run in the background (`async`).
- * - Timeouts: 600 s for command, http and mcp_tool handlers (30 s on UserPromptSubmit), 30 s for
- *   prompt, 60 s for agent; on SessionEnd 1.5 s for a handler without its own (with one, up to
- *   60 s); a handler's `timeout` (seconds) wins.
+ * - Timeouts: 600 s for command, http and mcp_tool handlers (30 s on UserPromptSubmit and the
+ *   model-switch events), 30 s for prompt, 60 s for agent; on SessionEnd 1.5 s for a handler
+ *   without its own (with one, up to 60 s); a handler's `timeout` (seconds) wins.
  */
 import {
   EVENTS_WITH_IF,
@@ -53,7 +54,7 @@ import { runPromptHook } from "./prompt.ts";
 export interface HookTimeouts {
   /** A command handler. Default 600 s. */
   commandMs: number;
-  /** A command handler on UserPromptSubmit. Default 30 s. */
+  /** A command handler on UserPromptSubmit, PreModelSwitch or PostModelSwitch. Default 30 s. */
   promptSubmitMs: number;
   /** A SessionEnd handler without its own timeout. Default 1.5 s. */
   sessionEndMs: number;
@@ -124,6 +125,12 @@ export interface SessionHooksOptions {
    * SubagentStop.
    */
   subagent?: { agentId: string; agentType: string };
+  /**
+   * Added (round 4, subagents): a subagent's own hooks, from its agent file (../agents), which
+   * run with the settings' hooks while it runs. The caller passes only those the person's consent
+   * to that file lets run, so they are not checked against the trust store again.
+   */
+  agentHooks?: readonly HookDefinition[];
   timeouts?: Partial<HookTimeouts>;
   /** What http, prompt, agent and mcp_tool handlers run on. */
   services?: HookServices;
@@ -193,6 +200,8 @@ interface RunContext {
   mcpReady?: boolean;
   /** Checks one handler's result before it is reported and used (an elicitation's answer). */
   check?: (result: HandlerResult) => HandlerResult;
+  /** Added (round 4, subagents): an agent file's own hooks for this run, already consented to. */
+  agentHooks?: readonly HookDefinition[];
 }
 
 /** An MCP server's request for input, as Elicitation and ElicitationResult hooks see it. */
@@ -209,6 +218,66 @@ export interface HookElicitation {
   turnId: string | null;
   toolCallId: string | null;
   signal?: AbortSignal;
+}
+
+/** An instruction file as InstructionsLoaded hooks see it. */
+export interface HookInstructionFile {
+  filePath: string;
+  memoryType: "User" | "Project" | "Local" | "Managed";
+  loadReason: "session_start" | "nested_traversal" | "path_glob_match" | "include" | "compact";
+  /** For `path_glob_match`: the file's `paths:` patterns. */
+  globs?: string[];
+  /** For lazy loads: the file whose access made it relevant. */
+  triggerFilePath?: string;
+  /** For `include`: the instruction file that imported it. */
+  parentFilePath?: string;
+  turnId: string | null;
+}
+
+/** A model switch, as PreModelSwitch and PostModelSwitch hooks see it. */
+export interface HookModelSwitch {
+  fromModel: string;
+  toModel: string;
+  /** The model the request named, or null for the default. */
+  requestedModel: string | null;
+  /** "command" for `/model`, "picker" for the app's model picker. */
+  source: "command" | "picker" | "sdk" | "auto" | "resume";
+  /** Tokens the next request sends again (`context_tokens`); 0 before the first response. */
+  contextTokens: number;
+  /** Whether the current model's prompt cache likely still holds the conversation. */
+  promptCacheWarm: boolean;
+  signal?: AbortSignal;
+}
+
+/** What PreSkillShellCommand hooks said about a skill's commands, by command id. */
+export interface SkillShellVerdict {
+  /** `continue: false`: the invocation fails, with this reason. */
+  stop: { reason: string | null } | null;
+  /** The commands a hook blocked, with its reason. */
+  blocked: Map<string, string>;
+}
+
+/** The name PreModelSwitch matchers test: the model's id, without a `[1m]`-style suffix. */
+function modelMatchName(model: string): string {
+  return model.replace(/\[[^\]]*\]$/, "");
+}
+
+/**
+ * The documented input of both model-switch events. dawg runs local models: there is no prompt
+ * cache lifetime or price to report, so `cache_ttl` is "5m", the cost 0 and `pricing` "default".
+ */
+function modelSwitchFields(change: HookModelSwitch): Record<string, unknown> {
+  return {
+    from_model: change.fromModel,
+    to_model: change.toModel,
+    requested_model: change.requestedModel,
+    source: change.source,
+    context_tokens: change.contextTokens,
+    prompt_cache_warm: change.promptCacheWarm,
+    cache_ttl: "5m",
+    estimated_cache_write_usd: 0,
+    pricing: "default",
+  };
 }
 
 /**
@@ -264,6 +333,8 @@ const SUBAGENT_EVENTS: ReadonlySet<string> = new Set([
   "PostToolUse",
   "PostToolUseFailure",
   "PermissionRequest",
+  // Added (round 4): a skill's inline shell runs inside the agent too.
+  "PreSkillShellCommand",
 ]);
 
 /**
@@ -280,6 +351,17 @@ const DECIDING_EVENTS: ReadonlySet<string> = new Set([
   "Stop",
   "SubagentStop",
   "PreCompact",
+  "PreSkillShellCommand",
+  "ConfigChange",
+  "PreModelSwitch",
+  "WorktreeCreate",
+]);
+
+/** Events whose command, http and mcp_tool handlers default to 30 s instead of 600 s. */
+const SHORT_TIMEOUT_EVENTS: ReadonlySet<string> = new Set([
+  "UserPromptSubmit",
+  "PreModelSwitch",
+  "PostModelSwitch",
 ]);
 
 /** A permission rule written `Tool(specifier)`, as a permission update entry names it. */
@@ -349,9 +431,14 @@ export class SessionHooks {
   /** True when some supported handler for `event` exists (before matchers, trust and switches). */
   has(event: RunningEvent): boolean {
     if (this.#o.subagent !== undefined && !SUBAGENT_EVENTS.has(event)) return false;
+    return this.#hasAny(event, this.#o.agentHooks ?? []);
+  }
+
+  /** `has`, counting `extra` (an agent file's own hooks) too. */
+  #hasAny(event: RunningEvent, extra: readonly HookDefinition[]): boolean {
     const loaded = this.#loaded;
     if (loaded === null || loaded.disabledBy !== null) return false;
-    return loaded.hooks.some(
+    return [...loaded.hooks, ...extra].some(
       (h) => h.event === event && hookSupport(h, loaded.http).status !== "not-supported",
     );
   }
@@ -611,9 +698,16 @@ export class SessionHooks {
     stopHookActive: boolean;
     turnId: string | null;
     signal: AbortSignal;
+    /**
+     * Added (round 4): the agent file's own SubagentStop hooks (its Stop hooks, converted as
+     * documented), already consented to. They run after the settings' hooks.
+     */
+    agentHooks?: readonly HookDefinition[];
   }): Promise<string | null> {
-    if (!this.has("SubagentStop")) return null;
+    const own = agent.agentHooks ?? [];
+    if (!this.#hasAny("SubagentStop", own)) return null;
     const ran = await this.#run("SubagentStop", {
+      agentHooks: own,
       matchValue: agent.agentType,
       fields: {
         agent_id: agent.agentId,
@@ -983,6 +1077,239 @@ export class SessionHooks {
     });
   }
 
+  // Tier 3, round 4 ----------------------------------------------------------------------------
+
+  /**
+   * An instruction file went into the model's context (reference, "InstructionsLoaded"): at
+   * session start, after a compaction, or when a file the agent touched made one relevant.
+   * Matchers match `load_reason`. Observability only: it runs in the background, and nothing it
+   * says or how it exits changes anything.
+   */
+  async instructionsLoaded(file: HookInstructionFile): Promise<void> {
+    if (!this.has("InstructionsLoaded")) return;
+    await this.#run("InstructionsLoaded", {
+      matchValue: file.loadReason,
+      fields: {
+        file_path: file.filePath,
+        memory_type: file.memoryType,
+        load_reason: file.loadReason,
+        ...(file.globs === undefined ? {} : { globs: file.globs }),
+        ...(file.triggerFilePath === undefined ? {} : { trigger_file_path: file.triggerFilePath }),
+        ...(file.parentFilePath === undefined ? {} : { parent_file_path: file.parentFilePath }),
+      },
+      turnId: file.turnId,
+      toolCallId: null,
+      signal: this.#background.signal,
+    });
+  }
+
+  /**
+   * A shell command in the main conversation left the shell in another directory (reference,
+   * "CwdChanged"). No matcher, no decision; `cwd` in its input is the new directory. Runs in
+   * the background; its system message shows in its `hook.ran` line.
+   */
+  async cwdChanged(change: {
+    oldCwd: string;
+    newCwd: string;
+    turnId: string | null;
+  }): Promise<void> {
+    if (!this.has("CwdChanged")) return;
+    await this.#run("CwdChanged", {
+      matchValue: null,
+      fields: { cwd: change.newCwd, old_cwd: change.oldCwd, new_cwd: change.newCwd },
+      turnId: change.turnId,
+      toolCallId: null,
+      signal: this.#background.signal,
+    });
+  }
+
+  /**
+   * A working directory was added mid-session with `/add-dir` (reference, "DirectoryAdded").
+   * The add has happened; the hooks run in the background. What they say (`systemMessage`) and
+   * how many failed reach the model as a note at the next safe point, as Claude reads them.
+   */
+  async directoryAdded(added: {
+    directory: string;
+    source: "slash_command";
+    turnId: string | null;
+  }): Promise<void> {
+    if (!this.has("DirectoryAdded")) return;
+    const ran = await this.#run("DirectoryAdded", {
+      matchValue: added.source,
+      fields: { directory: added.directory, source: added.source },
+      turnId: added.turnId,
+      toolCallId: null,
+      signal: this.#background.signal,
+    });
+    if (this.#background.signal.aborted) return;
+    const said = ran.flatMap((r) =>
+      r.result.systemMessage === null ? [] : [r.result.systemMessage],
+    );
+    const failed = ran.filter(
+      (r) => r.result.outcome === "error" || r.result.outcome === "timeout",
+    );
+    if (said.length === 0 && failed.length === 0) return;
+    const lines = said.map(
+      (text) => `A DirectoryAdded hook said about ${added.directory}: ${text}`,
+    );
+    if (failed.length > 0) {
+      lines.push(
+        `${failed.length} DirectoryAdded ${failed.length === 1 ? "hook" : "hooks"} failed after ${added.directory} was added.`,
+      );
+    }
+    this.#o.queueNote(lines.join("\n"));
+  }
+
+  /**
+   * A settings file changed during the session, before the reload that would apply it
+   * (reference, "ConfigChange"). Matchers match the source (`user_settings`, `project_settings`,
+   * `local_settings`). Exit 2 or `decision: "block"` skips the reload; nobody is told why.
+   */
+  async configChange(change: {
+    source: "user_settings" | "project_settings" | "local_settings";
+    filePath: string;
+    turnId: string | null;
+    signal?: AbortSignal;
+  }): Promise<{ blocked: boolean }> {
+    if (!this.has("ConfigChange")) return { blocked: false };
+    const ran = await this.#run("ConfigChange", {
+      matchValue: change.source,
+      fields: { source: change.source, file_path: change.filePath },
+      turnId: change.turnId,
+      toolCallId: null,
+      ...(change.signal === undefined ? {} : { signal: change.signal }),
+    });
+    return { blocked: ran.some((r) => r.result.decision === "block") };
+  }
+
+  /**
+   * A skill or command is about to run its inline shell commands (reference,
+   * "PreSkillShellCommand"), each already past the permission check. Matchers match the tool
+   * that runs them ("Bash"). For each command: `blocked` with the reason when a hook blocked it
+   * (exit 2, deny, ask, defer, `updatedInput`, a top-level block); `stop` when a hook said
+   * `continue: false`, which fails the whole invocation.
+   */
+  async preSkillShellCommand(load: {
+    commandName: string;
+    /** "userSettings", "projectSettings"... */
+    commandSource: string;
+    invokedBy: "user" | "claude" | "other";
+    commands: readonly { command: string; id: string }[];
+    turnId: string | null;
+    signal?: AbortSignal;
+    ifMatches?: (command: string, rule: string) => boolean;
+  }): Promise<SkillShellVerdict> {
+    const verdict: SkillShellVerdict = { stop: null, blocked: new Map() };
+    if (!this.has("PreSkillShellCommand")) return verdict;
+    // "Claude Code collects your hooks' answers before it runs the first one."
+    for (const { command, id } of load.commands) {
+      const match = load.ifMatches;
+      const ran = await this.#run("PreSkillShellCommand", {
+        matchValue: "Bash",
+        fields: {
+          tool_name: "Bash",
+          tool_input: { command },
+          tool_use_id: id,
+          command_name: load.commandName,
+          command_source: load.commandSource,
+          invoked_by: load.invokedBy,
+        },
+        turnId: load.turnId,
+        toolCallId: null,
+        ...(load.signal === undefined ? {} : { signal: load.signal }),
+        ...(match === undefined ? {} : { ifMatches: (rule: string) => match(command, rule) }),
+      });
+      const stopped = ran.find((r) => r.result.stop !== null);
+      if (stopped !== undefined && verdict.stop === null) {
+        verdict.stop = { reason: stopped.result.stop?.reason ?? null };
+      }
+      const blocking = ran.filter((r) => r.result.decision === "block");
+      if (blocking.length > 0) {
+        const reasons = blocking.map((r) => r.result.reason).filter((r): r is string => r !== null);
+        verdict.blocked.set(id, reasons.length === 0 ? "blocked by a hook" : reasons.join("; "));
+      }
+    }
+    return verdict;
+  }
+
+  /**
+   * The person asked for another model (reference, "PreModelSwitch"). Matchers match the target
+   * model's name. Exit 2, a block, `deny`, a timeout, or `ask` (dawg has no confirmation for a
+   * model switch, so it is a refusal, as everywhere outside Claude Code's interactive `/model`)
+   * cancel it; precedence deny > ask > allow.
+   */
+  async preModelSwitch(
+    change: HookModelSwitch,
+  ): Promise<{ blocked: { reason: string | null } | null }> {
+    if (!this.has("PreModelSwitch")) return { blocked: null };
+    const ran = await this.#run("PreModelSwitch", {
+      matchValue: modelMatchName(change.toModel),
+      fields: modelSwitchFields(change),
+      turnId: null,
+      toolCallId: null,
+      ...(change.signal === undefined ? {} : { signal: change.signal }),
+    });
+    // Exit 2, a top-level block and a timeout ("block") cancel it as a deny does.
+    for (const decision of ["deny", "block", "ask"] as const) {
+      const deciding = ran.filter((r) => r.result.decision === decision);
+      if (deciding.length === 0) continue;
+      const reasons = deciding.map((r) => r.result.reason).filter((r): r is string => r !== null);
+      return { blocked: { reason: reasons.length === 0 ? null : reasons.join("\n") } };
+    }
+    return { blocked: null };
+  }
+
+  /**
+   * The session's model changed (reference, "PostModelSwitch"). Matchers match the new model's
+   * name. What the hooks print on exit 0, or their `additionalContext`, is returned for the
+   * model's next request; nothing they do undoes the switch.
+   */
+  async postModelSwitch(change: HookModelSwitch): Promise<string[]> {
+    if (!this.has("PostModelSwitch")) return [];
+    const ran = await this.#run("PostModelSwitch", {
+      matchValue: modelMatchName(change.toModel),
+      fields: modelSwitchFields(change),
+      turnId: null,
+      toolCallId: null,
+      signal: change.signal ?? this.#background.signal,
+    });
+    return ran.flatMap((r) =>
+      r.result.context.map(
+        (text) =>
+          `A PostModelSwitch hook (${label(r.hook)}) added this after the switch to ${change.toModel}:\n\n${text}`,
+      ),
+    );
+  }
+
+  /**
+   * dawg is about to make a worktree (reference, "WorktreeCreate"): a hook replaces git and
+   * returns the worktree's path. Resolves with null when no hook runs (git makes it, as
+   * before), with the path when the hooks made one, or with an error when one failed or gave no
+   * path, which fails the creation.
+   */
+  async worktreeCreate(request: {
+    name: string;
+    turnId: string | null;
+    signal?: AbortSignal;
+  }): Promise<{ path: string } | { error: string } | null> {
+    if (!this.has("WorktreeCreate")) return null;
+    const ran = await this.#run("WorktreeCreate", {
+      matchValue: null,
+      fields: { name: request.name },
+      turnId: request.turnId,
+      toolCallId: null,
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+    });
+    if (ran.length === 0) return null;
+    const failed = ran.find((r) => r.result.worktreePath === null);
+    if (failed !== undefined) {
+      return {
+        error: `The WorktreeCreate hook (${label(failed.hook)}) did not make the worktree${failed.result.message === null ? "." : `: ${failed.result.message}`}`,
+      };
+    }
+    return { path: ran[0]?.result.worktreePath as string };
+  }
+
   // -------------------------------------------------------------------------------------------
   // Running
   // -------------------------------------------------------------------------------------------
@@ -1011,7 +1338,9 @@ export class SessionHooks {
     if (loaded === null || loaded.disabledBy !== null) return [];
     const out: HookDefinition[] = [];
     const seen = new Set<string>();
-    for (const hook of loaded.hooks) {
+    // An agent file's own hooks come after the settings' (round 4, subagents).
+    const own = [...(this.#o.agentHooks ?? []), ...(ctx.agentHooks ?? [])];
+    for (const hook of [...loaded.hooks, ...own]) {
       if (hook.event !== event) continue;
       if (hookSupport(hook, loaded.http).status === "not-supported") continue;
       if (hook.handler.type === "mcp_tool" && ctx.mcpReady === false) continue;
@@ -1086,7 +1415,9 @@ export class SessionHooks {
     if (own !== null) return own;
     if (hook.handler.type === "prompt") return t.promptMs;
     if (hook.handler.type === "agent") return t.agentMs;
-    return event === "UserPromptSubmit" ? t.promptSubmitMs : t.commandMs;
+    // "Claude Code lowers the default to 30 on UserPromptSubmit, PreModelSwitch, and
+    // PostModelSwitch."
+    return SHORT_TIMEOUT_EVENTS.has(event) ? t.promptSubmitMs : t.commandMs;
   }
 
   #input(event: RunningEvent, fields: Record<string, unknown>): Record<string, unknown> {
@@ -1126,6 +1457,19 @@ export class SessionHooks {
     const timeoutMs = this.#timeoutMs(event, hook);
     const services = this.#o.services ?? {};
     const common = { timeoutMs, now: this.#o.now, ...(signal === undefined ? {} : { signal }) };
+    if (
+      event === "PreSkillShellCommand" &&
+      (handler.type === "prompt" || handler.type === "agent")
+    ) {
+      // "Claude Code can't run it and blocks each command the hook matches."
+      return interpretHandler(event, handler, {
+        kind: "verdict",
+        ok: false,
+        reason: `A ${handler.type} hook cannot run on PreSkillShellCommand, so the command is blocked.`,
+        impossible: false,
+        durationMs: 0,
+      });
+    }
     try {
       switch (handler.type) {
         case "http": {
@@ -1201,7 +1545,17 @@ export class SessionHooks {
   }
 
   async #run(event: RunningEvent, ctx: RunContext): Promise<Ran[]> {
-    const hooks = await this.#permitted(this.#candidates(event, ctx), ctx.turnId);
+    const candidates = this.#candidates(event, ctx);
+    // An agent file's own hooks were consented to with the file (../agents), so only the
+    // settings' hooks are checked here.
+    const own = new Set([...(this.#o.agentHooks ?? []), ...(ctx.agentHooks ?? [])]);
+    const hooks = [
+      ...(await this.#permitted(
+        candidates.filter((hook) => !own.has(hook)),
+        ctx.turnId,
+      )),
+      ...candidates.filter((hook) => own.has(hook)),
+    ];
     if (hooks.length === 0) return [];
     const object = this.#input(event, ctx.fields);
     const input = { object, json: JSON.stringify(object), env: this.#env() };

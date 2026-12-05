@@ -124,6 +124,15 @@ export const ElicitationAskSchema = z.object({
   /** The page to open, in URL mode; null in form mode. Opened only when the person asks. */
   url: z.string().nullable(),
   /**
+   * Added (Phase 4, round 4), URL mode: true when the server refused the call until the person
+   * finishes on this page (MCP's `URLElicitationRequiredError`, -32042), so dawg tries the call
+   * again once it is done. Opening the page then does not answer: the card stays, and "accept"
+   * means the person says they are done. When the server says so first
+   * (`notifications/elicitation/complete`), the engine answers "accept" itself and the card
+   * closes with `request.resolved`. Decline or cancel gives the call up.
+   */
+  completion: z.boolean().optional(),
+  /**
    * Set when a subagent's call caused it: it is raised in the parent session, labelled with the
    * agent, as the agent's permission requests are. `toolCallId` is then a call in the agent's
    * session and `turnId` may be one of its turns.

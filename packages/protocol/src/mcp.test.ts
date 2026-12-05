@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { ToolDisplaySchema } from "./common.ts";
-import { McpServerInfoSchema, McpSignInInfoSchema } from "./mcp.ts";
-import { SessionCreateParamsSchema } from "./methods.ts";
+import {
+  McpServerInfoSchema,
+  McpSignInInfoSchema,
+  McpSignInParamsSchema,
+  McpSignOutParamsSchema,
+} from "./mcp.ts";
+import { SessionCreateParamsSchema, SessionResumeParamsSchema } from "./methods.ts";
 
 describe("MCP schemas", () => {
   it("carries an MCP call's display among the tool displays", () => {
@@ -51,7 +56,41 @@ describe("MCP schemas", () => {
     expect(() =>
       SessionCreateParamsSchema.parse({ cwd: "/x", mcpServers: { "": { command: "x" } } }),
     ).toThrow();
-    // The sign-in shape has no room for a token: a status and a sentence.
-    expect(Object.keys(McpSignInInfoSchema.shape).sort()).toEqual(["problem", "status"]);
+    // The sign-in shape has no room for a token or a secret: a status, a sentence, the client
+    // registered in advance (not a secret) and whether a secret is kept (round 4).
+    expect(Object.keys(McpSignInInfoSchema.shape).sort()).toEqual([
+      "clientId",
+      "clientSecretSaved",
+      "problem",
+      "status",
+    ]);
+    expect(McpSignInInfoSchema.shape.clientSecretSaved.parse(true)).toBe(true);
+  });
+
+  it("takes a client secret at sign-in only, and the servers of a resumed session (round 4)", () => {
+    const signIn = McpSignInParamsSchema.parse({
+      projectDir: null,
+      name: "linear",
+      clientSecret: "typed",
+    });
+    expect(signIn.clientSecret).toBe("typed");
+    expect(() =>
+      McpSignInParamsSchema.parse({ projectDir: null, name: "linear", clientSecret: "" }),
+    ).toThrow();
+    // Signing out and cancelling take no secret: it is dropped, never passed on.
+    expect(
+      McpSignOutParamsSchema.parse({ projectDir: null, name: "linear", clientSecret: "x" }),
+    ).toEqual({ projectDir: null, name: "linear" });
+    const resume = SessionResumeParamsSchema.parse({
+      sessionId: "s1",
+      mcpServers: { docs: { command: "docs" } },
+      strictMcpConfig: true,
+    });
+    expect(resume).toEqual({
+      sessionId: "s1",
+      mcpServers: { docs: { command: "docs" } },
+      strictMcpConfig: true,
+    });
+    expect(SessionResumeParamsSchema.parse({ sessionId: "s1" })).toEqual({ sessionId: "s1" });
   });
 });

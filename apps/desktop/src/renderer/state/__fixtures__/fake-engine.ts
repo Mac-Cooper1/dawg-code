@@ -562,6 +562,23 @@ export class FakeEngine {
       "mcp.signIn": () => ({ url: "https://auth.example.com/authorize?state=s" }),
       "mcp.signOut": (params) => ({ server: signedOut(params.name) }),
       "mcp.cancelSignIn": (params) => ({ server: signedOut(params.name) }),
+      // Round 4: Claude Code's memory for the project, one file to copy.
+      "memory.importPreview": (params) => ({
+        projectDir: params.projectDir,
+        from: "/Users/me/.claude/projects/-Users-me-tally/memory",
+        to: "/Users/me/.dawg/projects/-Users-me-tally/memory",
+        hash: "mem-1a2b",
+        files: [{ name: "notes.md", bytes: 12, action: "copy", target: "notes.md", reason: null }],
+        indexLines: [],
+        heading: "## Imported from Claude Code's memory (2026-12-04)",
+        importedAt: null,
+      }),
+      "memory.import": () => ({
+        copied: 1,
+        renamed: 0,
+        indexLines: 0,
+        path: "/Users/me/.dawg/projects/-Users-me-tally/memory",
+      }),
       // A subagent's latest state is its latest `subagent.updated` in the parent's log.
       "subagent.stop": (params) => {
         const updates = known(params.sessionId).log.flatMap((event) =>

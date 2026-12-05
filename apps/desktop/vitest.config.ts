@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 
 /**
  * Two projects:
- * - `node`: `*.test.ts` anywhere (reducer, store, mock engine, main-process logic).
+ * - `node`: `*.test.ts` anywhere (reducer, store, mock engine, main-process logic, packaging).
  * - `dom`: `*.test.tsx` under `src/renderer` (components, in jsdom, in both themes).
  */
 export default defineConfig({
@@ -15,7 +15,7 @@ export default defineConfig({
         test: {
           name: "node",
           environment: "node",
-          include: ["src/**/*.test.ts"],
+          include: ["src/**/*.test.ts", "packaging/**/*.test.ts"],
         },
       },
       {

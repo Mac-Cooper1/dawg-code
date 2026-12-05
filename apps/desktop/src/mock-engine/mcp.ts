@@ -10,7 +10,9 @@
  *   sign-in. "Sign in" gives an address on docs.example.com; the browser's return is pretended
  *   on the next listing after it, which shows `docs` connected and signed in.
  * - `~/.claude.json` (Claude Code's own): `linear`, for every project, which the import copies
- *   into `~/.dawg/mcp.json`; a WebSocket server it leaves out.
+ *   into `~/.dawg/mcp.json`; a WebSocket server it leaves out. Its definition has a client
+ *   registered in advance (`oauth.clientId`), so signing in to it takes a client secret (round 4),
+ *   which the mock only notes was given.
  *
  * No Node APIs (the mock runs in a browser tab too).
  */
@@ -29,6 +31,9 @@ function tools(server: string, list: [string, string][]): McpServerInfo["tools"]
     .sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
+/** The client `linear`'s definition registers in advance (`oauth.clientId`). */
+const LINEAR_CLIENT = "dawg-desktop-4821";
+
 export class MockMcp {
   readonly #homeDir: string;
   /** Names the person turned off. */
@@ -37,6 +42,8 @@ export class MockMcp {
   /** Remote servers waiting for the browser, and those signed in. */
   readonly #signingIn = new Set<string>();
   readonly #signedIn = new Set<string>();
+  /** Servers whose client secret was given at sign-in (round 4); forgotten at sign-out. */
+  readonly #secrets = new Set<string>();
   /** Each session's own servers (`session.create`'s `mcpServers`), and whether only those. */
   readonly #sessionServers = new Map<
     string,
@@ -85,7 +92,7 @@ export class MockMcp {
         resources: 0,
         enabled: true,
         notes: [],
-        signIn: { status: "signed-out", problem: null },
+        signIn: { status: "signed-out", problem: null, clientId: LINEAR_CLIENT },
       });
     }
     if (projectDir === `${home}/code/tally`) {
@@ -175,11 +182,17 @@ export class MockMcp {
   /** A remote server as its sign-in stands: signing in, or signed in and connected. */
   #withSignIn(server: McpServerInfo): McpServerInfo {
     if (server.signIn === null) return server;
+    // A client registered in advance says so, and whether its secret is kept.
+    const clientId = server.signIn.clientId;
+    const client =
+      clientId === undefined ? {} : { clientId, clientSecretSaved: this.#secrets.has(server.name) };
     if (this.#signingIn.has(server.name)) {
-      return { ...server, signIn: { status: "signing-in", problem: null } };
+      return { ...server, signIn: { status: "signing-in", problem: null, ...client } };
     }
-    if (!this.#signedIn.has(server.name)) return server;
-    const signIn: McpSignInInfo = { status: "signed-in", problem: null };
+    if (!this.#signedIn.has(server.name)) {
+      return { ...server, signIn: { ...server.signIn, ...client } };
+    }
+    const signIn: McpSignInInfo = { status: "signed-in", problem: null, ...client };
     return {
       ...server,
       state: "connected",
@@ -258,8 +271,17 @@ export class MockMcp {
     return server;
   }
 
-  signIn(projectDir: string | null, name: string, sessionId?: string) {
-    this.#remote(projectDir, name, sessionId);
+  signIn(projectDir: string | null, name: string, sessionId?: string, clientSecret?: string) {
+    const server = this.#remote(projectDir, name, sessionId);
+    if (clientSecret !== undefined) {
+      if (server.signIn?.clientId === undefined) {
+        throw new RpcError(
+          ErrorCodes.InvalidParams,
+          `${name} has no client registered in advance (oauth.clientId), so it takes no client secret.`,
+        );
+      }
+      this.#secrets.add(name);
+    }
     this.#signedIn.delete(name);
     this.#signingIn.add(name);
     const host = name === "linear" ? "mcp.linear.app" : "docs.example.com";
@@ -272,6 +294,7 @@ export class MockMcp {
     this.#remote(projectDir, name, sessionId);
     this.#signingIn.delete(name);
     this.#signedIn.delete(name);
+    this.#secrets.delete(name);
     return { server: this.#remote(projectDir, name, sessionId) };
   }
 

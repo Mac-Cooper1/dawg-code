@@ -28,6 +28,7 @@ import {
 import * as elicitation from "./elicitation.ts";
 import { PendingRequestSchema, ReplayedEventsSchema } from "./events.ts";
 import * as mcp from "./mcp.ts";
+import * as memory from "./memory.ts";
 import * as subagents from "./subagents.ts";
 
 const IdSchema = z.string().min(1);
@@ -125,10 +126,26 @@ export const SessionCreateParamsSchema = z.object({
   mcpServers: mcp.McpSessionServersSchema.optional(),
   /** Added (Phase 4, round 3): only `mcpServers`, none of the project's or the person's. */
   strictMcpConfig: z.boolean().optional(),
+  /** Added (Phase 4, round 4): the session's own agents (`--agents`), over every agent file. */
+  agents: subagents.SessionAgentsSchema.optional(),
 });
 
 export const SessionResumeParamsSchema = z.object({
   sessionId: SessionIdSchema,
+  /**
+   * Added (Phase 4, round 4): MCP servers of this opening of the session, as `session.create`'s
+   * (`--mcp-config` with `--resume` or `--continue`). A session keeps none from an earlier
+   * opening. InvalidState when the session is open already.
+   */
+  mcpServers: mcp.McpSessionServersSchema.optional(),
+  /** Added (Phase 4, round 4): only `mcpServers`, none of the project's or the person's. */
+  strictMcpConfig: z.boolean().optional(),
+  /**
+   * Added (Phase 4, round 4): the session's own agents for this opening, as `session.create`'s
+   * (`--agents` with `--resume` or `--continue`). Like `mcpServers`, none are kept from an
+   * earlier opening.
+   */
+  agents: subagents.SessionAgentsSchema.optional(),
 });
 
 export const SessionForkParamsSchema = z.object({
@@ -491,6 +508,14 @@ export const methods = {
   "elicitation.respond": {
     params: elicitation.ElicitationRespondParamsSchema,
     result: EmptyResultSchema,
+  },
+  "memory.importPreview": {
+    params: memory.MemoryImportPreviewParamsSchema,
+    result: memory.MemoryImportPlanSchema,
+  },
+  "memory.import": {
+    params: memory.MemoryImportParamsSchema,
+    result: memory.MemoryImportResultSchema,
   },
 } as const satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 

@@ -1440,9 +1440,13 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         return { error: sentence(error) };
       }
     },
-    async signInMcpServer(projectDir, name) {
+    async signInMcpServer(projectDir, name, clientSecret) {
       try {
-        return await connection.request("mcp.signIn", { projectDir, name });
+        return await connection.request("mcp.signIn", {
+          projectDir,
+          name,
+          ...(clientSecret === undefined || clientSecret === "" ? {} : { clientSecret }),
+        });
       } catch (error) {
         return { error: sentence(error) };
       }
@@ -1517,6 +1521,13 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         if (parsed !== null && parsed.args.trim() === "" && parsed.name === "memory") {
           clearDraftIf(sessionId, text);
           await actions.openMemory(sessionId);
+          return;
+        }
+        // `/memory import` (round 4) shows the import on Settings → Project setup, where the
+        // person sees what it would copy and confirms; `/memory import <code>` goes to the engine.
+        if (parsed !== null && parsed.name === "memory" && /^import$/i.test(parsed.args.trim())) {
+          clearDraftIf(sessionId, text);
+          actions.showMemoryImport(session.summary.projectDir);
           return;
         }
         // `/agents` opens Settings → Subagents; the engine's command only lists, for other clients.
@@ -1792,6 +1803,24 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       } catch (error) {
         return { error: sentence(error) };
       }
+    },
+    async previewMemoryImport(projectDir) {
+      try {
+        return await connection.request("memory.importPreview", { projectDir });
+      } catch (error) {
+        return { error: sentence(error) };
+      }
+    },
+    async importMemory(projectDir, hash) {
+      try {
+        return await connection.request("memory.import", { projectDir, hash });
+      } catch (error) {
+        return { error: sentence(error) };
+      }
+    },
+    showMemoryImport(projectDir) {
+      setUi((ui) => ({ ...ui, memoryImport: projectDir }));
+      if (projectDir !== null) actions.setSettingsPage("setup");
     },
 
     async readBackgroundOutput(sessionId, taskId, offset) {

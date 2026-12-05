@@ -17,11 +17,25 @@ export function agentName(agentType: string): string {
   return `${agentType} agent`;
 }
 
-/** "Explore agent: Find the config loader", or the name alone without a description. */
-export function agentTitle(agent: Pick<SubagentLabel, "agentType" | "description">): string {
+/**
+ * "Explore agent: Find the config loader", or the name alone without a description. An agent the
+ * model named (the `Agent` tool's `name`, added in round 4) carries it after its type:
+ * "code-reviewer agent “reviewer”: Review the change".
+ */
+export function agentTitle(
+  agent: Pick<SubagentLabel, "agentType" | "description"> & { name?: string | null },
+): string {
   const description = agent.description.trim();
-  const name = agentName(agent.agentType);
+  const name = agentName(agent.agentType) + (agent.name ? ` “${agent.name}”` : "");
   return description === "" ? name : `${name}: ${description}`;
+}
+
+/** Added (round 4): the documented colours an agent's definition may give it. */
+export type AgentColor = NonNullable<SubagentInfo["color"]>;
+
+/** Added (round 4): the CSS colour of an agent's mark (tokens.css, `--agent-*`), in both themes. */
+export function agentColorValue(color: AgentColor): string {
+  return `var(--agent-${color})`;
 }
 
 /** "1st", "2nd", "3rd", "11th", "22nd". */
@@ -56,7 +70,10 @@ export function agentStatusText(agent: SubagentInfo): string {
     case "failed":
       return agent.error ? `Failed: ${agent.error.message.replace(/\.$/, "")}` : "Failed";
     case "stopped":
-      return ["Stopped", toolUses(agent.toolUses), ran].filter(Boolean).join(" · ");
+      // Round 4: the person's own stop is told apart, and kept across a resume.
+      return [agent.stoppedByPerson ? "Stopped by you" : "Stopped", toolUses(agent.toolUses), ran]
+        .filter(Boolean)
+        .join(" · ");
   }
 }
 

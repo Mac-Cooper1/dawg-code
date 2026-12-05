@@ -384,6 +384,16 @@ const REACH: Record<MethodName, Reach> = {
       },
     ],
   },
+  "memory.importPreview": {
+    wire: [{ action: "previewMemoryImport", call: (a) => a.previewMemoryImport(PROJECT) }],
+    // "Import…" on Claude Code's memory in Settings → Project setup (and `/memory import`, which
+    // opens it there) shows what would be copied first.
+    components: [{ file: "settings/ProjectSetupPageContainer.tsx", action: "previewMemoryImport" }],
+  },
+  "memory.import": {
+    wire: [{ action: "importMemory", call: (a) => a.importMemory(PROJECT, "mem-1a2b") }],
+    components: [{ file: "settings/ProjectSetupPageContainer.tsx", action: "importMemory" }],
+  },
   "mcp.session": {
     wire: [{ action: "mcpOffer", call: (a) => a.mcpOffer(ID) }],
     // The composer's @ menu offers the session's resources, its / menu the servers' prompts.

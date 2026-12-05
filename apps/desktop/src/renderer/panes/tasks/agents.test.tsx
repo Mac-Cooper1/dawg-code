@@ -79,6 +79,29 @@ describe.each(THEMES)("TasksPane, background agents (%s)", (theme) => {
     ).toBeNull();
   });
 
+  it("shows a named agent's name and colour, and the person's stop", () => {
+    const named = makeSubagent("agent-5", {
+      background: true,
+      agentType: "code-reviewer",
+      description: "Review the change",
+      name: "reviewer",
+      color: "cyan",
+      status: "stopped",
+      stoppedByPerson: true,
+      endedAt: T0 + 5_000,
+    });
+    setup(theme, [named]);
+    const row = screen.getByRole("listitem", {
+      name: "code-reviewer agent “reviewer”: Review the change",
+    });
+    expect(row).toHaveTextContent("code-reviewer agent “reviewer” · Review the change");
+    expect(within(row).getByText(/^Stopped by you/)).toBeInTheDocument();
+    const mark = row.querySelector('[data-color="cyan"]');
+    expect(mark).toHaveAttribute("aria-hidden", "true");
+    // Stopped: nothing to stop.
+    expect(within(row).queryByRole("button", { name: /^Stop / })).toBeNull();
+  });
+
   it("shows an agent alone, without an empty commands list hiding it", () => {
     setup(theme, [RUNNING]);
     expect(screen.queryByRole("heading", { name: "No tasks yet" })).toBeNull();

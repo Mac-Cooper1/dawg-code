@@ -8,12 +8,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadAgents } from "./loader.ts";
 import {
+  agentHooksNeedConsent,
   agentServersNeedConsent,
   isProjectAgentCode,
   readAgentFile,
+  runnableAgentHooks,
   toolGrants,
   toolNameOf,
 } from "./read.ts";
+import { readSessionAgents, SESSION_AGENTS_SOURCE } from "./session.ts";
 import { newAgentNameProblem, renderAgentFile } from "./write.ts";
 
 let root: string;
@@ -89,25 +92,22 @@ describe("one agent file", () => {
     expect(toolNameOf("Bash(npm test *)")).toBe("Bash");
   });
 
-  it("notes the fields dawg does not honour yet, and maps manual to default", async () => {
+  it("notes the fields dawg does not honour, and maps manual to default", async () => {
     const file = await put(
       join(project, ".claude", "agents", "x.md"),
-      "---\nname: x\ndescription: X\npermissionMode: manual\nhooks: {}\nmemory: project\ncolor: blue\neffort: high\nflavour: mint\n---\nBody\n",
+      "---\nname: x\ndescription: X\npermissionMode: manual\nmemory: project\nexperimental:\n  cacheTtl: 1h\nflavour: mint\n---\nBody\n",
     );
     const def = await readAgentFile(file, projectSource(file));
     expect(def.status).toBe("partly-supported");
     expect(def.permissionMode).toBe("default");
     expect(def.memory).toBe("project");
     const notes = def.notes.join("\n");
-    for (const part of [
-      "hooks in an agent file are not run yet",
-      "color is not shown",
-      "effort is ignored",
-      "Unknown field “flavour”",
-    ]) {
+    for (const part of ["experimental settings are ignored", "Unknown field “flavour”"]) {
       expect(notes).toContain(part);
     }
     expect(isProjectAgentCode(def)).toBe(false);
+    // Nothing written about background leaves Claude Code's default.
+    expect(def.background).toBeNull();
   });
 
   it("is invalid without a name or a description, with bad YAML, or with a refused name", async () => {
@@ -125,6 +125,200 @@ describe("one agent file", () => {
       expect(def.status, text).toBe("invalid");
       expect(def.notes.join("\n"), text).toContain(note);
     }
+  });
+});
+
+describe("the round-4 fields", () => {
+  const HOOKS = [
+    "hooks:",
+    "  PreToolUse:",
+    '    - matcher: "Bash"',
+    "      hooks:",
+    "        - type: command",
+    '          command: "./scripts/validate-command.sh"',
+    "  Stop:",
+    "    - hooks:",
+    "        - type: command",
+    '          command: "./scripts/notify.sh"',
+  ];
+
+  it("reads hooks, effort, omitClaudeMd, autoCompactWindow and color as documented", async () => {
+    const file = await put(
+      join(project, ".claude", "agents", "reviewer.md"),
+      [
+        "---",
+        "name: code-reviewer",
+        "description: Reviews code",
+        ...HOOKS,
+        "effort: High",
+        "omitClaudeMd: true",
+        "autoCompactWindow: 200000",
+        "color: Blue",
+        "background: false",
+        "---",
+        "Review.",
+      ].join("\n"),
+    );
+    const def = await readAgentFile(file, projectSource(file));
+    expect(def.status).toBe("loaded");
+    expect(def).toMatchObject({
+      effort: "high",
+      omitClaudeMd: true,
+      autoCompactWindow: 200_000,
+      color: "blue",
+      initialPrompt: null,
+      background: false,
+    });
+    expect(def.hooks.map((h) => [h.event, h.matcher, h.handler.command])).toEqual([
+      ["PreToolUse", "Bash", "./scripts/validate-command.sh"],
+      ["Stop", null, "./scripts/notify.sh"],
+    ]);
+    // Every hook's source is the agent file.
+    expect(def.hooks.every((h) => h.source.path === file)).toBe(true);
+    // Stop runs as SubagentStop, as documented.
+    expect(runnableAgentHooks(def).map((h) => h.event)).toEqual(["PreToolUse", "SubagentStop"]);
+    expect(def.notes.join("\n")).toContain("Its Stop hooks run as SubagentStop");
+    // Hooks run commands: in a project file they are project code, waiting for approval.
+    expect(isProjectAgentCode(def)).toBe(true);
+    expect(def.notes.join("\n")).toContain("its hooks take effect only once you approve");
+  });
+
+  it("notes values it cannot use, and hooks that do not run in a subagent", async () => {
+    const file = await put(
+      join(project, ".claude", "agents", "odd.md"),
+      [
+        "---",
+        "name: odd",
+        "description: Odd",
+        "hooks:",
+        "  UserPromptSubmit:",
+        "    - hooks: [{ type: command, command: ./a.sh }]",
+        "  PreToolUse:",
+        "    - hooks: [{ type: agent, prompt: Check it }]",
+        "    - hooks: [{ type: command }]",
+        "effort: extreme",
+        "omitClaudeMd: maybe",
+        "autoCompactWindow: 200k",
+        "color: magenta",
+        "initialPrompt: Start with the tests",
+        "background: sometimes",
+        "---",
+      ].join("\n"),
+    );
+    const def = await readAgentFile(file, projectSource(file));
+    expect(def.status).toBe("partly-supported");
+    expect(def).toMatchObject({
+      effort: null,
+      omitClaudeMd: false,
+      autoCompactWindow: null,
+      color: null,
+      initialPrompt: "Start with the tests",
+      background: null,
+    });
+    const notes = def.notes.join("\n");
+    for (const part of [
+      "UserPromptSubmit hooks in an agent file do not run",
+      "an agent hook cannot run inside a subagent",
+      "A command hook needs a command",
+      "effort “extreme” is not low, medium, high, xhigh or max",
+      "omitClaudeMd is not true or false",
+      'autoCompactWindow "200k" is not a whole number of tokens of at least 100000',
+      "color “magenta” is not one of red, blue",
+      "initialPrompt applies only when an agent runs as the main session",
+      "background is not true or false",
+    ]) {
+      expect(notes).toContain(part);
+    }
+    expect(runnableAgentHooks(def)).toEqual([]);
+    // Below the documented minimum, a number is ignored too.
+    const small = await put(
+      join(project, ".claude", "agents", "small.md"),
+      "---\nname: small\ndescription: S\nautoCompactWindow: 99999\n---\n",
+    );
+    expect((await readAgentFile(small, projectSource(small))).autoCompactWindow).toBeNull();
+  });
+
+  it("asks consent for hooks as for servers: a project's, and Claude Code's in the home folder", async () => {
+    const text = ["---", "name: h", "description: H", ...HOOKS, "---"].join("\n");
+    const file = await put(join(home, ".claude", "agents", "h.md"), text);
+    const claude = await readAgentFile(file, { path: file, origin: "claude", scope: "user" });
+    expect(isProjectAgentCode(claude)).toBe(false);
+    expect(agentHooksNeedConsent(claude)).toBe(true);
+    expect(claude.notes.join("\n")).toContain("Its hooks run only once you approve them");
+    const mine = await readAgentFile(file, { path: file, origin: "dawg", scope: "user" });
+    expect(agentHooksNeedConsent(mine)).toBe(false);
+    const project_ = await readAgentFile(file, projectSource(file));
+    expect(agentHooksNeedConsent(project_)).toBe(true);
+    // No hooks, nothing to approve.
+    const plain = await put(
+      join(home, ".claude", "agents", "p.md"),
+      "---\nname: p\ndescription: P\n---\n",
+    );
+    expect(
+      agentHooksNeedConsent(
+        await readAgentFile(plain, { path: plain, origin: "claude", scope: "user" }),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("--agents", () => {
+  it("reads the documented JSON: names to a prompt and front matter fields", () => {
+    const read = readSessionAgents({
+      "code-reviewer": {
+        description: "Expert code reviewer. Use proactively after code changes.",
+        prompt: "You are a senior code reviewer.",
+        tools: ["Read", "Grep", "Glob", "Bash"],
+        model: "sonnet",
+        color: "red",
+        hooks: {
+          PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "./c.sh" }] }],
+        },
+      },
+      debugger: { description: "Debugging specialist.", prompt: "" },
+    });
+    expect(read.problems).toEqual([]);
+    expect(read.agents.map((a) => a.name)).toEqual(["code-reviewer", "debugger"]);
+    const [reviewer, debug] = read.agents;
+    expect(reviewer).toMatchObject({
+      description: "Expert code reviewer. Use proactively after code changes.",
+      prompt: "You are a senior code reviewer.",
+      tools: ["Read", "Grep", "Glob", "Bash"],
+      model: "sonnet",
+      // color is accepted and ignored for --agents, as documented.
+      color: null,
+      source: { path: SESSION_AGENTS_SOURCE, origin: "dawg", scope: "flags" },
+    });
+    expect(reviewer?.notes.join("\n")).toContain("color is accepted and ignored in --agents");
+    expect(reviewer?.hooks).toHaveLength(1);
+    // The person's own input: nothing waits for approval.
+    expect(agentHooksNeedConsent(reviewer as never)).toBe(false);
+    expect(isProjectAgentCode(reviewer as never)).toBe(false);
+    expect(debug?.prompt).toBe("");
+    expect(debug?.status).toBe("loaded");
+  });
+
+  it("names every problem, so the whole value can be refused", () => {
+    expect(readSessionAgents([]).problems[0]).toContain("JSON object");
+    const read = readSessionAgents({
+      "-x": { description: "d" },
+      bare: "text",
+      nodesc: { prompt: "p" },
+      badprompt: { description: "d", prompt: 3 },
+      "a:b": { description: "d" },
+      ok: { description: "fine" },
+    });
+    const problems = read.problems.join("\n");
+    for (const part of [
+      "starts with “-”",
+      "“bare” should be an object",
+      "“nodesc” needs a description",
+      "“badprompt”: prompt should be text",
+      "names plugin agents",
+    ]) {
+      expect(problems).toContain(part);
+    }
+    expect(read.agents.map((a) => a.name)).toEqual(["ok"]);
   });
 });
 
@@ -234,8 +428,10 @@ describe("a new agent file", () => {
       model: "sonnet",
       permissionMode: null,
       memory: "project",
-      background: false,
+      background: null,
       isolation: null,
+      effort: "high",
+      color: "cyan",
     });
     expect(text).toBe(
       [
@@ -245,6 +441,8 @@ describe("a new agent file", () => {
         "tools: Read, Grep, Bash(npm test *)",
         "model: sonnet",
         "memory: project",
+        "effort: high",
+        "color: cyan",
         "---",
         "",
         "You are a code reviewer.",
@@ -261,6 +459,8 @@ describe("a new agent file", () => {
       tools: ["Read", "Grep", "Bash(npm test *)"],
       model: "sonnet",
       memory: "project",
+      effort: "high",
+      color: "cyan",
       prompt: "You are a code reviewer.\n\nGive specific feedback.",
       status: "loaded",
     });

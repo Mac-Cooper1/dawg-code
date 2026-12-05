@@ -163,6 +163,41 @@
   color: var(--acc);
 }
 
+/* A client secret, asked for in the row before signing in (round 4). */
+.secretForm {
+  margin-top: 8px;
+}
+
+.secretRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.secretInput {
+  flex: 1;
+  min-width: 0;
+  max-width: 320px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.secretInput:focus-visible {
+  outline-offset: 0;
+  border-color: var(--focus);
+}
+
+.secretHint {
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
 .path,
 .toolName {
   font-family: var(--mono);

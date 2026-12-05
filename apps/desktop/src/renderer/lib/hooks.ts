@@ -127,6 +127,13 @@ export function hookLine(item: HookItem): string {
           return withMessage("PostToolBatch hook ended the turn", item.message);
         case "UserPromptExpansion":
           return withMessage("UserPromptExpansion hook blocked the command", item.message);
+        // Added (Phase 4, round 4).
+        case "PreSkillShellCommand":
+          return withMessage("PreSkillShellCommand hook blocked a skill's command", item.message);
+        case "ConfigChange":
+          return withMessage("ConfigChange hook kept the settings as they were", item.message);
+        case "PreModelSwitch":
+          return withMessage("PreModelSwitch hook blocked the model switch", item.message);
         default:
           return withMessage(`${event} hook blocked it`, item.message);
       }

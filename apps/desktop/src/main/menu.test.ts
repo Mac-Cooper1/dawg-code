@@ -107,6 +107,7 @@ function options(overrides: Partial<MenuOptions> = {}): MenuOptions {
     hasWindow: true,
     onAction: () => {},
     onRestartEngineHost: () => {},
+    onShowThirdPartyNotices: () => {},
     ...overrides,
   };
 }
@@ -163,10 +164,11 @@ describe("the menu bar", () => {
     ]);
   });
 
-  it("keeps the roles, with Settings… after About", () => {
+  it("keeps the roles, with the notices and Settings… after About", () => {
     const template = menuTemplate(options());
     expect(roles(menuNamed(template, "dawg-code"))).toEqual([
       "about",
+      "app.thirdPartyNotices",
       "separator",
       "settings.open",
       "separator",
@@ -228,6 +230,18 @@ describe("the menu bar", () => {
     expect(restart).toHaveBeenCalledOnce();
   });
 
+  it("opens the third-party notices from the app menu, with or without a window", () => {
+    for (const hasWindow of [true, false]) {
+      const show = vi.fn();
+      const template = menuTemplate(options({ hasWindow, onShowThirdPartyNotices: show }));
+      const notices = byId(template, "app.thirdPartyNotices");
+      expect(notices).toMatchObject({ label: "Third-party notices", enabled: true });
+      expect(notices.accelerator).toBeUndefined();
+      click(notices);
+      expect(show).toHaveBeenCalledOnce();
+    }
+  });
+
   it("shows the registry's keys without registering them", () => {
     const template = menuTemplate(options());
     for (const [id, keys] of [
@@ -272,6 +286,7 @@ describe("the menu bar", () => {
       .filter((item) => item.id !== undefined && item.enabled)
       .map((item) => item.id);
     expect(enabled.sort()).toEqual([
+      "app.thirdPartyNotices",
       "help.github",
       "help.shortcuts",
       "session.new",
@@ -286,8 +301,11 @@ describe("the menu bar", () => {
     const template = menuTemplate(options({ model: null }));
     expect(template.some((item) => item.label === "Session")).toBe(false);
     expect(roles(menuNamed(template, "File"))).toEqual(["close"]);
-    expect(roles(menuNamed(template, "dawg-code"))[0]).toBe("about");
-    expect(roles(menuNamed(template, "dawg-code"))[1]).toBe("separator");
+    expect(roles(menuNamed(template, "dawg-code")).slice(0, 3)).toEqual([
+      "about",
+      "app.thirdPartyNotices",
+      "separator",
+    ]);
     expect(menuNamed(template, "help")).toEqual([]);
   });
 });
@@ -344,7 +362,13 @@ function harness(): Harness {
     deps: undefined as never,
   };
   h.deps = {
-    template: { appName: "dawg-code", isDev: false, platform: "darwin", onRestartEngineHost() {} },
+    template: {
+      appName: "dawg-code",
+      isDev: false,
+      platform: "darwin",
+      onRestartEngineHost() {},
+      onShowThirdPartyNotices() {},
+    },
     show: (bar, dock) => {
       h.bars.push(bar);
       h.docks.push(dock);

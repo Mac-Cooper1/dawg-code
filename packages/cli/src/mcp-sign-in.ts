@@ -6,6 +6,11 @@
  *
  * The browser: `$BROWSER` when it is set (`none` only prints the address, as the tests set it),
  * else `open` on macOS and `xdg-open` on Linux.
+ *
+ * A server whose definition names a client registered in advance (`oauth.clientId`) may need a
+ * client secret (round 4): it is asked for first, without showing what is typed, and goes only to
+ * the engine, which keeps it with the sign-in in its credential store. Enter alone keeps the one
+ * dawg has, else uses `MCP_CLIENT_SECRET`.
  */
 import { spawn } from "node:child_process";
 import type { Client, SessionSummary } from "@dawg/protocol";
@@ -60,10 +65,34 @@ export async function signInFromTerminal(
     line(text: string): void;
     env: Readonly<Record<string, string | undefined>>;
     platform?: NodeJS.Platform;
+    /**
+     * Asks for a line without echoing it, for a client secret; null at the end of input. Without
+     * it, no secret is asked for.
+     */
+    askSecret?: (question: string) => Promise<string | null>;
   },
 ): Promise<void> {
   const where = { projectDir: session.projectDir, name, sessionId: session.id };
-  const { url } = await client.request("mcp.signIn", where);
+  let clientSecret: string | undefined;
+  if (io.askSecret !== undefined) {
+    const listed = await client.request("mcp.list", where).catch(() => null);
+    const signIn = listed?.servers.find((s) => s.name === name)?.signIn ?? null;
+    if (signIn?.clientId != null) {
+      const typed = await io.askSecret(
+        `Client secret for ${name} (client ${signIn.clientId}; it is not shown as you type). ${
+          signIn.clientSecretSaved === true
+            ? "Enter alone keeps the one dawg has"
+            : "Enter alone uses MCP_CLIENT_SECRET, or none"
+        }: `,
+      );
+      if (typed === null) return;
+      if (typed.trim() !== "") clientSecret = typed.trim();
+    }
+  }
+  const { url } = await client.request("mcp.signIn", {
+    ...where,
+    ...(clientSecret === undefined ? {} : { clientSecret }),
+  });
   const opened = await openInBrowser(url, io.env, io.platform);
   io.line(
     opened

@@ -58,6 +58,21 @@ function definitionLines(agent: SubagentDefinition, projectDir: string, homeDir:
   }
   if (agent.background) facts.push("background");
   if (agent.isolation !== null) facts.push(`isolation: ${agent.isolation}`);
+  // Added (round 4).
+  if (agent.effort !== null) facts.push(`effort: ${agent.effort}`);
+  if (agent.color !== null) facts.push(`color: ${agent.color}`);
+  if (agent.omitClaudeMd) facts.push("no CLAUDE.md");
+  if (agent.autoCompactWindow !== null)
+    facts.push(`compacts at a ${agent.autoCompactWindow}-token window`);
+  if (agent.hooks.length > 0) {
+    const consent =
+      agent.consent === "needs-approval"
+        ? ", waiting for approval"
+        : agent.consent === "approved"
+          ? ", approved"
+          : "";
+    facts.push(`${agent.hooks.length} hook${agent.hooks.length === 1 ? "" : "s"}${consent}`);
+  }
   if (facts.length > 0) lines.push(`    ${facts.join("; ")}`);
   if (agent.status !== "loaded") {
     for (const note of agent.notes.slice(0, 2)) lines.push(`    ${note}`);
@@ -96,12 +111,23 @@ export const agentsCommand: SlashCommand = {
       lines.push("", title);
       for (const agent of agents) lines.push(...definitionLines(agent, projectDir, ctx.homeDir));
     }
+    // Added (round 4): the session's own agents (`--agents`), which come before the files.
+    const flags = (session.agents?.registry.specs ?? []).filter(
+      (spec) => spec.source?.scope === "flags",
+    );
+    if (flags.length > 0) {
+      lines.push("", "This session's own (--agents), used over files of the same name");
+      for (const spec of flags)
+        lines.push(`  ${spec.name}`, `    ${oneLine(spec.description, 160)}`);
+    }
     const own = session.agents?.list() ?? [];
     if (own.length > 0) {
       lines.push("", "This session's agents:");
       for (const info of own) {
+        const named = info.name == null ? "" : ` "${info.name}"`;
+        const byYou = info.stoppedByPerson === true ? " by you" : "";
         lines.push(
-          `  ${info.agentId} ${info.agentType}: ${oneLine(info.description, 80)} (${RUNNING[info.status]}${info.background ? ", background" : ""})`,
+          `  ${info.agentId}${named} ${info.agentType}: ${oneLine(info.description, 80)} (${RUNNING[info.status]}${byYou}${info.background ? ", background" : ""})`,
         );
       }
     }

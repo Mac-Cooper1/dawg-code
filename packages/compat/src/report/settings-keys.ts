@@ -110,26 +110,24 @@ export const MODEL_KEYS: ReadonlySet<string> = new Set([
   "modelSettings",
 ]);
 
-/** Keys for features that arrive later in Phase 4 (spec, Scope). */
-export const LATER_PHASE_4_KEYS: ReadonlySet<string> = new Set([
-  "fileCheckpointingEnabled",
-  "autoMemoryEnabled",
-  "autoMemoryDirectory",
-  "agent",
-]);
+/**
+ * Keys dawg honours though the settings reader does not take them, and no item of the report
+ * describes: auto memory's switch, which sessions read for themselves (engine/src/memory).
+ */
+export const HONOURED_KEYS: ReadonlySet<string> = new Set(["autoMemoryEnabled"]);
 
 /** Environment variables that configure Claude Code itself or Anthropic's API. */
 export const HOSTED_ENV_PREFIXES = ["env.ANTHROPIC_", "env.CLAUDE_CODE_"];
 
-export type KeyGroup = "own-item" | "cloud" | "model" | "later" | "hosted-env" | "unused";
+export type KeyGroup = "own-item" | "honoured" | "cloud" | "model" | "hosted-env" | "unused";
 
 /** Which group an ignored key (as `parseSettingsText` names it: "theme", "permissions.x") is in. */
 export function keyGroup(key: string): KeyGroup {
   if (HOSTED_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) return "hosted-env";
   const top = key.split(".")[0] ?? key;
   if (KEYS_WITH_OWN_ITEMS.has(top)) return "own-item";
+  if (HONOURED_KEYS.has(top)) return "honoured";
   if (CLOUD_KEYS.has(top)) return "cloud";
   if (MODEL_KEYS.has(top)) return "model";
-  if (LATER_PHASE_4_KEYS.has(top)) return "later";
   return "unused";
 }

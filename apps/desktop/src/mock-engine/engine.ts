@@ -59,6 +59,7 @@ import {
 } from "./generate.ts";
 import { idsIn, newSessionId } from "./ids.ts";
 import { MockMcp } from "./mcp.ts";
+import { MockMemory } from "./memory.ts";
 import { expandHome } from "./paths.ts";
 import { Player, type Step, scaledDelay } from "./player.ts";
 import {
@@ -122,6 +123,8 @@ class Engine implements MockEngine {
   readonly #mcp: MockMcp;
   /** Subagent definitions and the files the "New subagent" form writes (subagent-files.ts). */
   readonly #agentFiles: MockSubagentFiles;
+  /** Claude Code's auto memory, to import (memory.ts, round 4). */
+  readonly #memory: MockMemory;
   /** Sessions made from scenarios, in the order given. */
   readonly #scenarioSessions: MockSession[];
   #playbackStarted = false;
@@ -135,6 +138,7 @@ class Engine implements MockEngine {
     this.#trust = new MockTrust(options.homeDir);
     this.#mcp = new MockMcp(options.homeDir);
     this.#agentFiles = new MockSubagentFiles(options.homeDir);
+    this.#memory = new MockMemory(options.homeDir, () => this.#clock.now());
     this.#agents = new MockAgents({
       clock: this.#clock,
       speed: this.#speed,
@@ -490,7 +494,11 @@ class Engine implements MockEngine {
       "project.inspect": (params) => {
         // Hooks and consent from trust.ts, and the rest of the setup from compat.ts.
         const found = this.#trust.inspect(params.projectDir);
-        const items = mockSetupItems(params.projectDir, this.#homeDir);
+        const memory = this.#memory.item(params.projectDir);
+        const items = [
+          ...mockSetupItems(params.projectDir, this.#homeDir),
+          ...(memory === null ? [] : [memory]),
+        ];
         return { ...found, items: sortReportItems([...items, ...found.items]) };
       },
       "project.trust": (params) =>
@@ -508,7 +516,8 @@ class Engine implements MockEngine {
       "subagent.create": (params) => this.#agentFiles.create(params),
       // MCP servers, as the real engine answers for them (mcp.ts).
       "mcp.list": (params) => this.#mcp.list(params.projectDir, params.sessionId),
-      "mcp.signIn": (params) => this.#mcp.signIn(params.projectDir, params.name, params.sessionId),
+      "mcp.signIn": (params) =>
+        this.#mcp.signIn(params.projectDir, params.name, params.sessionId, params.clientSecret),
       "mcp.signOut": (params) =>
         this.#mcp.signOut(params.projectDir, params.name, params.sessionId),
       "mcp.cancelSignIn": (params) =>
@@ -520,6 +529,9 @@ class Engine implements MockEngine {
       "mcp.import": (params) => this.#mcp.import(params.hash),
       "mcp.session": (params) =>
         this.#mcp.session(this.#openHere(connection, params.sessionId).summary().cwd),
+      // Importing Claude Code's auto memory (memory.ts).
+      "memory.importPreview": (params) => this.#memory.preview(params.projectDir),
+      "memory.import": (params) => this.#memory.import(params.projectDir, params.hash),
       "permission.respond": (params) =>
         this.#respond(connection, params, { kind: "permission", response: params.response }),
       "question.respond": (params) =>

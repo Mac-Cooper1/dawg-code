@@ -7,10 +7,11 @@
  * The runtime is the turn loop's host and implements the `SessionServices` the interactive tools
  * use. See README.md in this folder for the public API.
  */
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   addPermissionRules,
+  type InstructionFile,
   type InstructionSet,
   loadInstructions,
   localSettingsPath,
@@ -69,8 +70,20 @@ import type {
 import type { UtilityModel } from "../contracts/web.ts";
 import type { HookAgents } from "../hooks/agent.ts";
 import { ifRuleMatches } from "../hooks/if-rule.ts";
+import { instructionLoads } from "../hooks/instructions.ts";
 import type { HookMcp } from "../hooks/mcp-tool.ts";
-import { type HookEffects, type HookElicitation, SessionHooks } from "../hooks/session-hooks.ts";
+import {
+  type RuleEdit,
+  RuleOverlay,
+  ruleEditOf,
+  saveLocalEdit,
+} from "../hooks/permission-updates.ts";
+import {
+  type HookEffects,
+  type HookElicitation,
+  type HookModelSwitch,
+  SessionHooks,
+} from "../hooks/session-hooks.ts";
 import { toolResponse } from "../hooks/tool-response.ts";
 import { errorInfo, errorInfoFrom } from "../loop/errors.ts";
 import type {
@@ -110,6 +123,7 @@ import {
 import {
   type BackgroundTaskInfo,
   getBackgroundTasks,
+  getShellState,
   readOutputPage,
 } from "../tools/bash/index.ts";
 import { fileTracker } from "../tools/files/index.ts";
@@ -119,7 +133,7 @@ import type { EngineContext } from "./context.ts";
 import { RuntimeError } from "./errors.ts";
 import { closeUnfinished, type EventLog, type LoggedEvent, type ReplayPage } from "./event-log.ts";
 import { knownDate, knownMode, localDate } from "./known.ts";
-import { SettingsReloader } from "./settings-reload.ts";
+import { type ChangedSettingsFile, SettingsReloader } from "./settings-reload.ts";
 import { readSidecar, type Sidecar, writeSidecar } from "./sidecar.ts";
 import { generateTitle } from "./title.ts";
 import {
@@ -156,6 +170,10 @@ const MIN_HISTORY_SHARE = 0.1;
 
 /** How long the first prompt waits for SessionStart hooks before it goes ahead without them. */
 const SESSION_START_WAIT_MS = 10_000;
+/** How long a prompt waits for PostModelSwitch hooks (reference: "within five seconds"). */
+const MODEL_SWITCH_WAIT_MS = 5_000;
+/** How long a model's cache counts as warm after its last request, for PreModelSwitch hooks. */
+const CACHE_WARM_MS = 5 * 60_000;
 
 /** Resolves when `promise` settles or `ms` pass, whichever is first. Never rejects. */
 function settledWithin(promise: Promise<unknown>, ms: number): Promise<void> {
@@ -312,6 +330,10 @@ export class SessionRuntime {
   #rules: PermissionState["rules"];
   /** "Always allow" rules that could not be saved: they hold for this session whatever the files say. */
   #unsavedAllow: PermissionRule[] = [];
+  /** Added (Phase 4, round 4): PermissionRequest hooks' rule changes, laid over each reload. */
+  readonly #ruleOverlay = new RuleOverlay();
+  /** The shell's directory after the last tool batch, for CwdChanged hooks; null before one. */
+  #shellCwd: string | null = null;
   #instructions: InstructionSet;
   /** The instruction files as rendered into the prefix, for the context breakdown. */
   #instructionsText: string;
@@ -352,6 +374,11 @@ export class SessionRuntime {
   #checkpointErrorShown = false;
   /** SessionStart hooks, started when the session opened; the first prompt waits for them. */
   #sessionStart: Promise<void> = Promise.resolve();
+  /** PostModelSwitch hooks of the last switch; the next prompt waits a little for them. */
+  #modelSwitchHooks: Promise<void> = Promise.resolve();
+  /** What they added, for the next request; only the last switch's count. */
+  #modelSwitchNotes: string[] = [];
+  #modelSwitches = 0;
   /** Fires the idle Notification hooks a while after a turn ends, unless another starts. */
   #idleTimer: ReturnType<typeof setTimeout> | null = null;
   /** A hook said `continue: false` this turn: it ends at the next safe point. */
@@ -483,6 +510,8 @@ export class SessionRuntime {
               agentId: this.#role.label.agentId,
               agentType: this.#role.label.agentType,
             },
+            // Added (round 4): its agent file's own hooks run while it works (../agents).
+            ...(this.#role.hooks === undefined ? {} : { agentHooks: this.#role.hooks }),
           }),
     });
     this.#rules = {
@@ -666,6 +695,7 @@ export class SessionRuntime {
     runtime.#bag.get(MCP_STATE_KEY, () => runtime.#mcp);
     await runtime.#prepare(init.records);
     await runtime.#hooks.reload();
+    runtime.#instructionsLoaded(runtime.#instructions.files, "session_start", null);
     // SessionStart hooks run on while the session is handed back; the first prompt waits.
     runtime.#sessionStart = runtime.#runSessionStart(init.startSource ?? "resume");
     return runtime;
@@ -1076,10 +1106,13 @@ export class SessionRuntime {
     let turnId: string;
     try {
       // Settings edited since the last turn apply from this one.
-      await this.#reloadSettings();
+      await this.#reloadSettings(controller.signal);
       // SessionStart hooks' context goes in before the first prompt; a slow hook does not hold
       // the prompt for long, and what it adds later waits for the next safe point.
       await settledWithin(this.#sessionStart, SESSION_START_WAIT_MS);
+      // So does what PostModelSwitch hooks add after a switch (../hooks).
+      await settledWithin(this.#modelSwitchHooks, MODEL_SWITCH_WAIT_MS);
+      this.#flushModelSwitchNotes();
       // Servers approved since the last turn start now; the first turn decides the MCP tools.
       await this.#mcp.refresh();
       await this.#settleMcp();
@@ -1243,9 +1276,22 @@ export class SessionRuntime {
   /** Switches the model. Not while a turn runs. Resets the effort if the new model lacks it. */
   async setModel(
     model: string,
+    /** Added (Phase 4, round 4): who asked, for model-switch hooks; the app's picker by default. */
+    options: { source?: "command" | "picker" } = {},
   ): Promise<{ model: string; modelInfo: ModelInfo; effort: Effort | null }> {
     this.#assertOpen();
     if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is running.");
+    // PreModelSwitch hooks may refuse the switch (../hooks).
+    const change = this.#modelSwitch(model, options.source ?? "picker");
+    if (change !== null) {
+      const { blocked } = await this.#hooks.preModelSwitch(change);
+      if (blocked !== null) {
+        throw new RuntimeError(
+          "InvalidState",
+          `A PreModelSwitch hook blocked the switch to ${model}${blocked.reason === null ? "." : `: ${blocked.reason}`}`,
+        );
+      }
+    }
     const connection = await this.#ctx.models.connect(model);
     this.#useConnection(connection);
     this.#connection = connection;
@@ -1266,7 +1312,49 @@ export class SessionRuntime {
     // The window, and with it the compaction limit, may differ.
     this.#emitUsage();
     void this.#saveSidecar();
+    if (change !== null) this.#postModelSwitch(change);
     return { model, modelInfo: this.modelInfo(), effort: this.#effort };
+  }
+
+  /** Added (Phase 4, round 4): a switch to `model` as model-switch hooks see it; null if none. */
+  #modelSwitch(model: string, source: "command" | "picker"): HookModelSwitch | null {
+    const from = this.#model ?? this.#connection.client.endpoint.model;
+    if (from === model) return null;
+    const contextTokens = this.#usage.snapshot()?.contextUsed ?? 0;
+    const last = Date.parse(this.#writer.snapshot.lastTime);
+    return {
+      fromModel: from,
+      toModel: model,
+      requestedModel: model,
+      source,
+      contextTokens,
+      promptCacheWarm:
+        contextTokens > 0 && Number.isFinite(last) && this.#ctx.clock() - last < CACHE_WARM_MS,
+    };
+  }
+
+  /**
+   * Added (Phase 4, round 4): PostModelSwitch hooks, in the background. What they add goes with
+   * the next request; a later switch replaces it ("only the output for the last switch").
+   */
+  #postModelSwitch(change: HookModelSwitch): void {
+    const generation = ++this.#modelSwitches;
+    this.#modelSwitchNotes = [];
+    if (!this.#hooks.has("PostModelSwitch")) return;
+    this.#modelSwitchHooks = this.#hooks
+      .postModelSwitch(change)
+      .then((notes) => {
+        if (generation !== this.#modelSwitches || this.#closed) return;
+        this.#modelSwitchNotes = notes;
+        // Too late for the request it was meant for: the following one.
+        if (this.#busy !== null) this.#flushModelSwitchNotes();
+      })
+      .catch(() => {});
+  }
+
+  #flushModelSwitchNotes(): void {
+    for (const text of this.#modelSwitchNotes) this.#queuedNotes.push({ type: "text", text });
+    this.#modelSwitchNotes = [];
   }
 
   /** Sets the reasoning effort; null returns to the model's default. */
@@ -1289,8 +1377,14 @@ export class SessionRuntime {
     return effort;
   }
 
-  /** Adds a working directory. The model is told with a note. */
-  async addDirectory(directory: string): Promise<string[]> {
+  /**
+   * Adds a working directory. The model is told with a note. Added (Phase 4, round 4): with
+   * `source: "slash_command"` (`/add-dir`), DirectoryAdded hooks run in the background after it.
+   */
+  async addDirectory(
+    directory: string,
+    options: { source?: "slash_command" } = {},
+  ): Promise<string[]> {
     this.#assertOpen();
     const absolute = path.resolve(this.cwd, directory);
     const info = await stat(absolute).catch(() => null);
@@ -1298,6 +1392,13 @@ export class SessionRuntime {
       throw new RuntimeError("InvalidState", `${absolute} is not a directory.`);
     }
     if (absolute === this.cwd || this.#dirs.includes(absolute)) return [...this.#dirs];
+    // "Doesn't fire ... when you add a directory that is already a working directory or inside one."
+    const inside = [this.cwd, ...this.#dirs].some((dir) => {
+      const relative = path.relative(dir, absolute);
+      return (
+        relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+      );
+    });
     this.#dirs = [...this.#dirs, absolute];
     await this.#writer.setState({ additionalDirectories: [...this.#dirs] });
     this.#emitUpdated(["additionalDirectories"]);
@@ -1305,6 +1406,11 @@ export class SessionRuntime {
     // Between turns any moment is safe; during one, wait for the next safe point.
     if (this.#busy === null) await this.#appendNote(note);
     else this.#queuedNotes.push(note);
+    if (options.source !== undefined && !inside && this.#hooks.has("DirectoryAdded")) {
+      void this.#hooks
+        .directoryAdded({ directory: absolute, source: options.source, turnId: this.activeTurnId })
+        .catch(() => {});
+    }
     return [...this.#dirs];
   }
 
@@ -1874,6 +1980,7 @@ export class SessionRuntime {
         error: null,
       });
       this.#emitUsage();
+      this.#instructionsLoaded(this.#instructions.files, "compact", input.turnId);
       await this.#hooks
         .postCompact({ trigger: input.trigger, summary: result.summary, turnId: input.turnId })
         .catch(() => {});
@@ -1993,7 +2100,11 @@ export class SessionRuntime {
    * needs: compacting just before a turn's last step costs a summary and a re-read of the prompt
    * and gains nothing.
    */
-  #compactionLimit(window: number, check: "turn_start" | "mid_turn"): number {
+  #compactionLimit(full: number, check: "turn_start" | "mid_turn"): number {
+    // Added (round 4): a subagent's `autoCompactWindow` is the window its compaction counts
+    // against, when smaller than the model's.
+    const cap = this.#role?.autoCompactWindow ?? null;
+    const window = cap !== null && cap < full ? cap : full;
     const threshold = Math.floor(window * this.#profile.compactionThreshold);
     if (check === "turn_start") return threshold;
     const reserve = Math.min(
@@ -2144,6 +2255,14 @@ export class SessionRuntime {
       contextWindow: () => this.#contextWindow(),
       // Project code in skills runs only with the person's approval (principle 3).
       allows: (source) => ctx.trust.allows(source, this.projectDir),
+      // Added (Phase 4, round 4): PreSkillShellCommand hooks, `if` rules matched as for Bash.
+      shellHooks: (load, signal) =>
+        this.#hooks.preSkillShellCommand({
+          ...load,
+          turnId: this.activeTurnId,
+          signal,
+          ifMatches: (command, rule) => this.#ifMatches("Bash", { command })(rule),
+        }),
     });
   }
 
@@ -2238,9 +2357,12 @@ export class SessionRuntime {
   }
 
   /** Picks up changed settings files; see settings-reload.ts for what applies live. */
-  async #reloadSettings(): Promise<void> {
-    const check = await this.#settingsReloader.check(this.#settings);
-    if (check.kind === "unchanged") return;
+  async #reloadSettings(signal?: AbortSignal): Promise<void> {
+    // ConfigChange hooks (../hooks) are asked first, and may keep the settings in force.
+    const check = await this.#settingsReloader.check(this.#settings, (files) =>
+      this.#configChangeHooks(files, signal),
+    );
+    if (check.kind === "unchanged" || check.kind === "blocked") return;
     if (check.kind === "unreadable") {
       this.#emit("error", {
         turnId: null,
@@ -2258,11 +2380,11 @@ export class SessionRuntime {
     // Hooks come from the same files, so they change with them (from this turn on).
     await this.#hooks.reload();
     const listed = new Set(fresh.permissions.allow.map((r) => r.rule));
-    this.#rules = {
+    this.#rules = this.#ruleOverlay.rebuild({
       allow: [...this.#unsavedAllow.filter((r) => !listed.has(r.rule)), ...fresh.permissions.allow],
       ask: [...fresh.permissions.ask],
       deny: [...fresh.permissions.deny],
-    };
+    });
     if (!this.#modeAllowed(this.#mode)) {
       this.#applyMode("default");
       this.#emit("error", {
@@ -2646,6 +2768,26 @@ export class SessionRuntime {
     }
   }
 
+  /**
+   * Added (Phase 4, round 4): InstructionsLoaded hooks for instruction files that went into the
+   * model's context, one after another in the background (observability only).
+   */
+  #instructionsLoaded(
+    files: readonly InstructionFile[],
+    reason: "session_start" | "compact" | "lazy",
+    turnId: string | null,
+    trigger?: string,
+  ): void {
+    if (files.length === 0 || !this.#hooks.has("InstructionsLoaded")) return;
+    const loads = instructionLoads(files, reason, {
+      turnId,
+      ...(trigger === undefined ? {} : { trigger }),
+    });
+    void (async () => {
+      for (const load of loads) await this.#hooks.instructionsLoaded(load);
+    })().catch(() => {});
+  }
+
   /** Instruction files made relevant by the files a batch read or changed, as notes. */
   async #afterToolBatch(executed: readonly ExecutedCall[]): Promise<void> {
     for (const e of executed) {
@@ -2658,6 +2800,22 @@ export class SessionRuntime {
             content: found.content,
           });
         }
+        this.#instructionsLoaded(batch.files, "lazy", this.activeTurnId, file);
+      }
+    }
+    // CwdChanged hooks (../hooks): a command left the shell in another directory.
+    const shellCwd = getShellState(this.#bag, this.cwd).cwd;
+    const oldCwd = this.#shellCwd ?? this.cwd;
+    this.#shellCwd = shellCwd;
+    if (shellCwd !== oldCwd && this.#hooks.has("CwdChanged")) {
+      // The shell may name the same folder by another path (/var and /private/var on macOS).
+      const [was, now] = await Promise.all(
+        [oldCwd, shellCwd].map((dir) => realpath(dir).catch(() => dir)),
+      );
+      if (was !== now) {
+        void this.#hooks
+          .cwdChanged({ oldCwd, newCwd: shellCwd, turnId: this.activeTurnId })
+          .catch(() => {});
       }
     }
     // Skills of folders inside the project load once the agent works there (../skills).
@@ -2869,44 +3027,16 @@ export class SessionRuntime {
 
   /**
    * A PermissionRequest hook's `updatedPermissions` (reference, "Permission update entries"):
-   * rules added for the session, or saved to the project's personal dawg settings for
-   * `localSettings`; a mode the settings allow; working directories. dawg never writes Claude
-   * Code's files, so `projectSettings` and `userSettings` rules hold for this session only.
-   * `replaceRules` and `removeRules` are not applied. Never throws.
+   * `addRules`, `replaceRules` and `removeRules` change one level of the rules
+   * (../hooks/permission-updates.ts says how each destination is kept); a mode the settings
+   * allow; working directories. Never throws.
    */
   async #applyPermissionUpdates(entries: readonly Record<string, unknown>[]): Promise<void> {
-    const lists = ["allow", "ask", "deny"] as const;
     for (const entry of entries) {
       try {
-        if (entry.type === "addRules") {
-          const list = lists.find((l) => l === entry.behavior);
-          const rules = (Array.isArray(entry.rules) ? entry.rules : []).flatMap((r) => {
-            if (r === null || typeof r !== "object") return [];
-            const { toolName, ruleContent } = r as Record<string, unknown>;
-            if (typeof toolName !== "string" || toolName.trim() === "") return [];
-            return [
-              typeof ruleContent === "string" && ruleContent !== ""
-                ? `${toolName}(${ruleContent})`
-                : toolName,
-            ];
-          });
-          if (list === undefined || rules.length === 0) continue;
-          if (this.#role !== null) {
-            // A subagent is judged by its parent's rules: only "always allow" reaches them.
-            if (list === "allow") await this.#role.allowAlways(rules);
-            continue;
-          }
-          if (list === "allow" && entry.destination === "localSettings") {
-            await this.#allowAlways(rules);
-            continue;
-          }
-          const from = { source: "session" as const, origin: null, path: null };
-          const known = new Set(this.#rules[list].map((r) => r.rule));
-          const added = rules.filter((r) => !known.has(r)).map((rule) => ({ rule, from }));
-          this.#rules = { ...this.#rules, [list]: [...added, ...this.#rules[list]] };
-          if (entry.destination === "localSettings") {
-            await addPermissionRules({ projectDir: this.projectDir, list, rules }).catch(() => {});
-          }
+        const edit = ruleEditOf(entry);
+        if (edit !== null) {
+          await this.#applyRuleEdit(edit);
         } else if (entry.type === "setMode" && this.#role === null) {
           const mode = entry.mode === "manual" ? "default" : entry.mode;
           const known: readonly PermissionMode[] = [
@@ -2932,6 +3062,70 @@ export class SessionRuntime {
         // One entry that cannot be applied does not keep the others, or the call, back.
       }
     }
+  }
+
+  /**
+   * Added (Phase 4, round 4): one rule change from a PermissionRequest hook, in force at once.
+   * Saved to the project's personal dawg file for `localSettings`; kept in memory to lay over
+   * later reloads for the rest. A subagent is judged by its parent's rules, so only an "always
+   * allow" reaches them from there, as before.
+   */
+  async #applyRuleEdit(edit: RuleEdit): Promise<void> {
+    if (this.#role !== null) {
+      if (edit.op === "add" && edit.list === "allow") await this.#role.allowAlways(edit.rules);
+      return;
+    }
+    if (edit.op === "add" && edit.list === "allow" && edit.level === "local") {
+      // As "always allow" saves it, so a rule that cannot be saved still holds (round 3).
+      await this.#allowAlways(edit.rules);
+      return;
+    }
+    this.#rules = this.#ruleOverlay.apply(this.#rules, edit);
+    let saved = false;
+    if (edit.level === "local") {
+      try {
+        const file = await saveLocalEdit(this.projectDir, edit);
+        await this.#settingsReloader.noteOwnWrite(file);
+        saved = true;
+      } catch (error) {
+        this.#emit("error", {
+          turnId: this.activeTurnId,
+          error: errorInfo(
+            "storage",
+            "A hook's change to the permission rules could not be saved to the project's settings; it applies to this session only.",
+            error instanceof Error ? error.message : String(error),
+            false,
+          ),
+        });
+      }
+    }
+    this.#ruleOverlay.record(saved ? { ...edit, claudeOnly: true } : edit);
+  }
+
+  /**
+   * Added (Phase 4, round 4): ConfigChange hooks for settings files changed during the session,
+   * before the reload that would apply them; false when one blocked it. The hooks in force are
+   * the ones from before the change. dawg has no managed settings, and skills are read once per
+   * session, so the `policy_settings` and `skills` sources never fire.
+   */
+  async #configChangeHooks(
+    files: readonly ChangedSettingsFile[],
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (!this.#hooks.has("ConfigChange")) return true;
+    const sources = { user: "user_settings", project: "project_settings", local: "local_settings" };
+    let allowed = true;
+    for (const file of files) {
+      if (file.own) continue;
+      const verdict = await this.#hooks.configChange({
+        source: sources[file.source] as "user_settings" | "project_settings" | "local_settings",
+        filePath: file.path,
+        turnId: null,
+        ...(signal === undefined ? {} : { signal }),
+      });
+      if (verdict.blocked) allowed = false;
+    }
+    return allowed;
   }
 
   /** PostToolUseFailure hooks, after a call that ran and failed; what they say is kept. */
@@ -3182,20 +3376,38 @@ export class SessionRuntime {
         return byHook;
       }
       if (!this.#capabilities.elicitation) throw new NoOneToAskError();
-      const answer = await this.#raise<ElicitationResponse>(
+      const requestId = this.#ctx.newId("request");
+      const raised = this.#raise<ElicitationResponse>(
         {
           kind: "elicitation",
           turnId,
-          requestId: this.#ctx.newId("request"),
+          requestId,
           toolCallId: request.toolCallId,
           server: request.server,
           message: request.message,
           mode: request.mode,
           fields: request.fields,
           url: request.url,
+          ...(request.completion === true ? { completion: true } : {}),
           ...(agent === null ? {} : { agent }),
         },
         waiting,
+      );
+      // Round 4: the server says the person finished on the page, so the card closes as if
+      // they had said so (../mcp/elicitation.ts).
+      const completed = request.completed;
+      const onCompleted = () => {
+        if (!this.#pending.has(requestId)) return;
+        try {
+          this.#answer("elicitation", requestId, { action: "accept", content: null });
+        } catch {
+          // Closed meanwhile: the request went with the session.
+        }
+      };
+      if (completed?.aborted === true) onCompleted();
+      else completed?.addEventListener("abort", onCompleted, { once: true });
+      const answer = await raised.finally(() =>
+        completed?.removeEventListener("abort", onCompleted),
       );
       const final = await this.#hooks.elicitationResult(hooked, answer);
       this.#notify("elicitation_response", `dawg answered ${request.server}'s request`, turnId);
@@ -3250,7 +3462,13 @@ export class SessionRuntime {
     try {
       // The project's personal file, also from a worktree, so the rule outlives the worktree
       // and applies to the project's other sessions from their next turn.
-      await addPermissionRules({ projectDir: this.projectDir, list: "allow", rules: [...rules] });
+      const { path: file } = await addPermissionRules({
+        projectDir: this.projectDir,
+        list: "allow",
+        rules: [...rules],
+      });
+      // Added (round 4): this session's own write is no ConfigChange.
+      await this.#settingsReloader.noteOwnWrite(file);
     } catch (error) {
       this.#unsavedAllow = [...added, ...this.#unsavedAllow];
       this.#emit("error", {
@@ -3453,6 +3671,7 @@ export class SessionRuntime {
       subscribe: (listener) => this.#log.subscribe(listener),
       storedEvents: () => this.#log.all(),
       allows: (source) => ctx.trust.allows(source, this.projectDir),
+      effortLevels: () => this.#effortLevels(),
       scheduler: () =>
         this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
       forkBasis: () => ({

@@ -734,6 +734,7 @@ export function elicitationRequested(
       mode: p.mode,
       fields: p.fields,
       url: p.url,
+      ...(p.completion === true ? { completion: true } : {}),
       ...(p.agent === undefined ? {} : { agent: p.agent }),
       state: "pending",
       response: null,

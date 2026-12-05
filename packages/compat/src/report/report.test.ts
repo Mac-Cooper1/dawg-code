@@ -267,7 +267,35 @@ describe("settings", () => {
     expect(keyGroup("sandbox")).toBe("own-item");
     expect(keyGroup("hooks")).toBe("own-item");
     expect(keyGroup("statusLine")).toBe("own-item");
+    expect(keyGroup("autoMemoryEnabled")).toBe("honoured");
+    expect(keyGroup("fileCheckpointingEnabled")).toBe("unused");
+    expect(keyGroup("autoMemoryDirectory")).toBe("unused");
+    expect(keyGroup("agent")).toBe("unused");
     expect(keyGroup("env.ANTHROPIC_BASE_URL")).toBe("hosted-env");
+  });
+
+  it("says nothing of auto memory's switch, which sessions honour", async () => {
+    await put(
+      join(project, ".claude", "settings.json"),
+      JSON.stringify({ autoMemoryEnabled: false }),
+    );
+    await put(
+      join(home, ".claude", "settings.json"),
+      JSON.stringify({
+        autoMemoryEnabled: true,
+        agent: "reviewer",
+        fileCheckpointingEnabled: false,
+      }),
+    );
+    const items = await settingsProvider(context);
+    expect(items.map((item) => [item.name, item.status, item.notes])).toEqual([
+      [".claude/settings.json", "loaded", []],
+      [
+        "~/.claude/settings.json",
+        "partly-supported",
+        ["Not used by dawg yet: agent, fileCheckpointingEnabled."],
+      ],
+    ]);
   });
 
   it("loads an empty file and dawg's own Anthropic variables", async () => {

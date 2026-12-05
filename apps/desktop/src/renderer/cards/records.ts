@@ -51,6 +51,10 @@ export function elicitationRecord(item: ElicitationItem): string {
   if (action === undefined) return "Answered";
   if (action === "decline") return `You declined ${item.server}’s request`;
   if (action === "cancel") return "Cancelled";
+  // Round 4: a page the server waits on is done once the person or the server says so.
+  if (item.mode === "url" && item.completion === true) {
+    return `Done on the page ${item.server} asked for`;
+  }
   return item.mode === "url"
     ? `You opened the page ${item.server} asked for`
     : `You sent ${item.server} the form`;

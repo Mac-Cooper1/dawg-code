@@ -210,6 +210,10 @@ const PAIRS: Pair[] = [
     onEach(mark, ["side", "active over side", "panel"], UI, `the ${mark} status mark`),
   ),
   { fg: "green", bg: "side", min: UI, where: "the model-ready dot" },
+  // An agent's colour mark: on its card, its row in the Tasks pane and Settings → Subagents.
+  ...["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"].flatMap((colour) =>
+    onEach(`agent-${colour}`, ["bg", "side", "panel", "panel-2"], UI, `the ${colour} agent mark`),
+  ),
 ];
 
 /** Under Increase contrast, lines and borders are strong enough to find a control by its edge. */

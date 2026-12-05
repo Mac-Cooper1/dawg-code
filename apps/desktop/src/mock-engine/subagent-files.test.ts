@@ -28,6 +28,17 @@ describe("project.subagents", () => {
       ["test-runner", "project", "loaded"],
     ]);
     expect(folders).toEqual({ user: `${HOME}/.dawg/agents`, project: `${TALLY}/.dawg/agents` });
+    // Round 4: colour, effort and hooks with their consent state.
+    expect(agents.find((a) => a.name === "code-reviewer")).toMatchObject({
+      color: "orange",
+      effort: "high",
+      consent: "needs-approval",
+      hooks: [{ event: "PreToolUse", matcher: "Bash", runs: true }],
+    });
+    expect(agents.find((a) => a.name === "release-notes")).toMatchObject({
+      color: "green",
+      consent: "not-needed",
+    });
     const alone = await peer.request("project.subagents", { projectDir: null });
     expect(alone.agents.some((a) => a.source?.scope === "project")).toBe(false);
     expect(alone.folders.project).toBeNull();
@@ -43,11 +54,16 @@ describe("subagent.create", () => {
       name: "checker",
       description: "Checks things",
       memory: "user",
+      effort: "low",
+      color: "cyan",
     });
     expect(made.path).toBe(`${HOME}/.dawg/agents/checker.md`);
     expect(made.agent).toMatchObject({
       memory: "user",
       memoryDirectory: `${HOME}/.dawg/agent-memory/checker`,
+      effort: "low",
+      color: "cyan",
+      background: true,
     });
     const { agents } = await peer.request("project.subagents", { projectDir: null });
     expect(agents.find((a) => a.name === "checker")?.source?.path).toBe(made.path);

@@ -167,6 +167,62 @@
   overflow-wrap: anywhere;
 }
 
+/* Round 4: an agent's colour, as a mark beside its name in words. */
+.swatch {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+
+.swatch[data-color="none"] {
+  border: 1px dashed var(--line-2);
+}
+
+/* Round 4: an agent's hooks, which run only while it works, and whether they wait. */
+.hooks {
+  margin-top: 8px;
+  font-size: var(--text-sm);
+}
+
+.hooksHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+}
+
+.hooksTitle {
+  color: var(--ink-3);
+}
+
+.hookList {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--ink-2);
+}
+
+.hook {
+  overflow-wrap: anywhere;
+}
+
+.hookEvent {
+  margin-right: 8px;
+}
+
+.hookName {
+  font-family: var(--mono);
+  font-size: var(--text-code);
+}
+
+.hookOff {
+  margin-left: 8px;
+  color: var(--ink-3);
+}
+
 .notes {
   margin: 6px 0 0;
   padding-left: 16px;
@@ -204,6 +260,18 @@
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 12px;
+}
+
+/* Round 4: effort and colour, side by side. */
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.colorField {
+  display: flex;
+  align-items: center;
 }
 
 .label {

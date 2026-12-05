@@ -39,8 +39,39 @@ export const RUNNING_TIER_3_EVENTS = [
   "StopFailure",
   "Elicitation",
   "ElicitationResult",
+  // Added (Phase 4, round 4).
+  "InstructionsLoaded",
+  "CwdChanged",
+  "DirectoryAdded",
+  "ConfigChange",
+  "PreSkillShellCommand",
+  "WorktreeCreate",
+  "PreModelSwitch",
+  "PostModelSwitch",
 ] as const;
 export type RunningTier3Event = (typeof RUNNING_TIER_3_EVENTS)[number];
+
+/**
+ * Documented events dawg does not run, each with why: the feature it reports on is missing, or
+ * dawg cannot honour what the reference promises. Shown in the compatibility report.
+ */
+export const UNSUPPORTED_EVENT_REASONS: Readonly<Record<string, string>> = {
+  Setup:
+    "it fires only with Claude Code's --init, --init-only and --maintenance flags, which dawg does not have.",
+  PermissionDenied:
+    "it fires when auto mode's classifier refuses a call, and dawg has no auto mode.",
+  TeammateIdle: "it fires for agent team teammates, and dawg has no agent teams.",
+  FileChanged:
+    "it needs a file watcher in the session, which dawg does not have, so watched files and watchPaths are not followed.",
+  MessageDisplay:
+    "dawg shows the model's text as it streams and keeps no separate display text, so a replacement could not be shown.",
+  WorktreeRemove:
+    "dawg's worktree sessions are made and removed by the app without hooks, and for a subagent's worktree Claude Code does not run it either.",
+  TaskCreated:
+    "it fires for the TaskCreate tool, and dawg has TodoWrite instead; in a session with TodoWrite and no Task tools Claude Code does not fire it either.",
+  TaskCompleted:
+    "it fires for the TaskUpdate tool and agent team teammates, and dawg has TodoWrite and no agent teams; in a session with TodoWrite Claude Code does not fire it either.",
+};
 
 /** Every event dawg runs. */
 export type RunningEvent = Tier1Event | Tier2Event | RunningTier3Event;

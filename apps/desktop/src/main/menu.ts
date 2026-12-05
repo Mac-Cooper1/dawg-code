@@ -1,5 +1,6 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { MenuEntry, MenuItemModel, MenuModel } from "../shared/bridge.ts";
+import { THIRD_PARTY_NOTICES_ACTION } from "./notices.ts";
 
 /**
  * The application menu and the Dock menu, built without Electron so they are unit-tested.
@@ -36,6 +37,8 @@ export const WITHOUT_A_WINDOW: ReadonlySet<string> = new Set([
   "settings.open",
   "help.shortcuts",
   PROJECT_PAGE_ACTION,
+  // Opens a file with the system's viewer (notices.ts), so it needs no window either.
+  THIRD_PARTY_NOTICES_ACTION,
 ]);
 
 export interface MenuOptions {
@@ -49,6 +52,8 @@ export interface MenuOptions {
   hasWindow: boolean;
   onAction(actionId: string): void;
   onRestartEngineHost(): void;
+  /** dawg-code → "Third-party notices" (notices.ts). */
+  onShowThirdPartyNotices(): void;
 }
 
 const COMMAND_KEY = /(?:^|\+)(?:Command|Cmd|CommandOrControl|CmdOrCtrl)\+/;
@@ -141,6 +146,12 @@ export function menuTemplate(options: MenuOptions): MenuItemConstructorOptions[]
       label: options.appName,
       submenu: [
         { role: "about" },
+        {
+          id: THIRD_PARTY_NOTICES_ACTION,
+          label: "Third-party notices",
+          enabled: true,
+          click: () => options.onShowThirdPartyNotices(),
+        },
         ...afterSeparator(section("app")),
         { type: "separator" },
         { role: "services" },

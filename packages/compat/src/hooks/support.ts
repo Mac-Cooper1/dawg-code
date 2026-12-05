@@ -13,6 +13,7 @@ import {
   HANDLER_TYPES,
   handlerRunsOn,
   isRunningEvent,
+  UNSUPPORTED_EVENT_REASONS,
 } from "./events.ts";
 import { headerVariables, httpHookAllowed } from "./http.ts";
 import type { HookDefinition, HttpHookPolicy } from "./read.ts";
@@ -64,12 +65,29 @@ export function hookSupport(hook: HookDefinition, policy?: HttpHookPolicy): Hook
     };
   }
   if (!isRunningEvent(event)) {
-    return { status: "not-supported", notes: [`dawg does not run ${event} hooks yet.`] };
+    const why = UNSUPPORTED_EVENT_REASONS[event];
+    return {
+      status: "not-supported",
+      notes: [
+        why === undefined
+          ? `dawg does not run ${event} hooks yet.`
+          : `dawg does not run ${event} hooks: ${why}`,
+      ],
+    };
   }
   if (!(HANDLER_TYPES as readonly string[]).includes(handler.type)) {
     return {
       status: "not-supported",
       notes: [`“${handler.type}” is not a hook type Claude Code documents.`],
+    };
+  }
+  if (event === "PreSkillShellCommand" && (handler.type === "prompt" || handler.type === "agent")) {
+    // Documented: "Claude Code can't run it and blocks each command the hook matches."
+    return {
+      status: "loaded",
+      notes: [
+        `A ${handler.type} hook cannot run on PreSkillShellCommand, so every skill command it matches is blocked (as in Claude Code).`,
+      ],
     };
   }
   if (!handlerRunsOn(handler.type, event)) {
@@ -104,6 +122,11 @@ export function hookSupport(hook: HookDefinition, policy?: HttpHookPolicy): Hook
   }
   if (handler.unknownKeys.length > 0) {
     notes.push(`Not used by dawg: ${handler.unknownKeys.join(", ")}.`);
+  }
+  if (event === "WorktreeCreate") {
+    notes.push(
+      "It makes the worktree for subagents with isolation: worktree; the app's worktree sessions are still made with git without it.",
+    );
   }
   const partly = notes.length > 0;
   // Documented behaviour, worth saying because it surprises: these are not dawg's gaps.

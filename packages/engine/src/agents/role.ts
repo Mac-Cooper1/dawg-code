@@ -4,6 +4,7 @@
  * and turn loop); the role changes only what differs: its prompt and tools, whose permissions
  * it is judged by, where its questions for the person go, and what happens when it stops.
  */
+import type { HookDefinition } from "@dawg/compat";
 import type {
   ElicitationResponse,
   PermissionMode,
@@ -89,4 +90,14 @@ export interface SubagentRole {
     before(paths: readonly string[]): Promise<void>;
     after(paths: readonly string[]): Promise<void>;
   };
+  /**
+   * Added (round 4): its definition's own hooks on its tool events, which run in its session with
+   * the settings' hooks; only those the person's consent lets run. Its SubagentStop hooks run
+   * from `onStop`, in the parent.
+   */
+  hooks?: readonly HookDefinition[];
+  /** Added (round 4): `autoCompactWindow`: the context size its compaction counts against. */
+  autoCompactWindow?: number | null;
+  /** Added (round 4): `omitClaudeMd`: it starts without the CLAUDE.md files and rules. */
+  omitClaudeMd?: boolean;
 }

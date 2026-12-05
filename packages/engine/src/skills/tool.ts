@@ -73,7 +73,7 @@ export const skillTool: ToolDefinition<SkillInput> = {
         `The skill "${skill.name}" runs only when the user asks for it. Do not load it yourself: suggest that they run /${skill.name}.`,
       );
     }
-    const rendered = await skills.render(skill, input.args ?? "", ctx.signal);
+    const rendered = await skills.render(skill, input.args ?? "", ctx.signal, "claude");
     if (!rendered.ok) return failure(rendered.message);
     skills.grant(skill, rendered.grants);
     // `context: fork`: the skill runs as a subagent, and its final message is the result

@@ -7,9 +7,17 @@
  * name but no description; here such a file is `invalid`, with why.
  */
 import type { CompatSource, PermissionMode } from "@dawg/protocol";
+import { type HookDefinition, parseHooksValue } from "../hooks/read.ts";
+import { hookItemName, hookSupport } from "../hooks/support.ts";
 import { readFrontMatter } from "../report/files.ts";
 import { booleanField, listField, textField } from "../skills/frontmatter.ts";
-import type { AgentDefinition, AgentMcpServer, AgentMemoryScope } from "./types.ts";
+import type {
+  AgentColor,
+  AgentDefinition,
+  AgentEffort,
+  AgentMcpServer,
+  AgentMemoryScope,
+} from "./types.ts";
 
 /** Every field the documentation lists. */
 export const AGENT_KEYS = [
@@ -35,6 +43,57 @@ export const AGENT_KEYS = [
 ] as const;
 
 const KNOWN_KEYS: ReadonlySet<string> = new Set(AGENT_KEYS);
+
+/** Added (round 4): the documented effort levels, lowest first. */
+export const AGENT_EFFORTS: readonly AgentEffort[] = ["low", "medium", "high", "xhigh", "max"];
+
+/** Added (round 4): the documented display colours. */
+export const AGENT_COLORS: readonly AgentColor[] = [
+  "red",
+  "blue",
+  "green",
+  "yellow",
+  "purple",
+  "orange",
+  "pink",
+  "cyan",
+];
+
+/** Added (round 4): the smallest `autoCompactWindow` the docs accept, in tokens. */
+export const MIN_AUTO_COMPACT_WINDOW = 100_000;
+
+/**
+ * Added (round 4): the events an agent file's hooks run on in dawg. The docs list PreToolUse,
+ * PostToolUse and Stop (run as SubagentStop when the agent finishes) as the usual ones; the other
+ * tool events of the agent's own calls fire too, as settings hooks do inside a subagent. Other
+ * events never happen inside a subagent here, so hooks on them are noted and not run.
+ */
+export const AGENT_HOOK_EVENTS: ReadonlySet<string> = new Set([
+  "PreToolUse",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "PermissionRequest",
+  "Stop",
+]);
+
+/** The event an agent file's hook runs as: `Stop` becomes SubagentStop, as documented. */
+export function agentHookEvent(event: string): string {
+  return event === "Stop" ? "SubagentStop" : event;
+}
+
+/**
+ * The hooks of an agent file that run, each as the event it runs on (Stop as SubagentStop): those
+ * on the events above whose handler dawg can run there.
+ */
+export function runnableAgentHooks(def: Pick<AgentDefinition, "hooks">): HookDefinition[] {
+  return (def.hooks ?? []).flatMap((hook) => {
+    if (!AGENT_HOOK_EVENTS.has(hook.event)) return [];
+    const runs = { ...hook, event: agentHookEvent(hook.event) };
+    // An agent hook on a tool event would need the subagent to start an agent of its own.
+    if (hook.handler.type === "agent" && runs.event !== "SubagentStop") return [];
+    return hookSupport(runs).status === "not-supported" ? [] : [runs];
+  });
+}
 
 /** The names of dawg's built-in agents; a file with one of these names takes its place. */
 export const BUILT_IN_AGENT_NAMES: readonly string[] = ["Explore", "Plan", "general-purpose"];
@@ -87,21 +146,34 @@ export function inlineMcpServers(
 /**
  * Whether a definition is power the project supplies (spec, principle 3): a project file that
  * grants its agent tools (`tools` entries with a specifier), sets a mode looser than asking
- * first, or defines MCP servers of its own (each runs a program or connects to an address). Its
- * grants, its mode and its servers apply only once the person has approved the project's code;
- * until then the agent runs with the parent's mode and rules and without those servers, which is
- * still safe. The prompt itself is text, not code, and loads either way.
+ * first, defines MCP servers of its own (each runs a program or connects to an address), or
+ * (added in round 4) has hooks, which run commands. Its grants, its mode, its servers and its
+ * hooks apply only once the person has approved the project's code; until then the agent runs
+ * with the parent's mode and rules, without those servers and without its hooks, which is still
+ * safe (as documented, the agent runs and its hooks are skipped). The prompt itself is text, not
+ * code, and loads either way.
  */
 export function isProjectAgentCode(
   def: Pick<AgentDefinition, "source" | "tools" | "permissionMode"> &
-    Partial<Pick<AgentDefinition, "mcpServers">>,
+    Partial<Pick<AgentDefinition, "mcpServers" | "hooks">>,
 ): boolean {
   if (!PROJECT_SCOPES.has(def.source.scope)) return false;
   const loose = def.permissionMode !== null && LOOSE_MODES.has(def.permissionMode);
   return (
     loose ||
     toolGrants(def).length > 0 ||
-    inlineMcpServers({ mcpServers: def.mcpServers ?? [] }).length > 0
+    inlineMcpServers({ mcpServers: def.mcpServers ?? [] }).length > 0 ||
+    (def.hooks ?? []).length > 0
+  );
+}
+
+/**
+ * Added (round 4): whether a definition is the person's own, whose code runs without asking: a
+ * file in `~/.dawg/agents`, or one given for the session (`--agents`, scope "flags").
+ */
+function isOwnDefinition(def: Pick<AgentDefinition, "source">): boolean {
+  return (
+    (def.source.scope === "user" && def.source.origin === "dawg") || def.source.scope === "flags"
   );
 }
 
@@ -115,8 +187,18 @@ export function isProjectAgentCode(
 export function agentServersNeedConsent(
   def: Pick<AgentDefinition, "source" | "mcpServers">,
 ): boolean {
-  const own = def.source.scope === "user" && def.source.origin === "dawg";
-  return !own && inlineMcpServers(def).length > 0;
+  return !isOwnDefinition(def) && inlineMcpServers(def).length > 0;
+}
+
+/**
+ * Added (round 4): whether an agent file's hooks wait for the person's approval before they run,
+ * on the same terms as its servers: a project's file's are project code; those in Claude Code's
+ * agent files in the home folder need the approval given once, as Claude Code's user hooks do.
+ * The person's own `~/.dawg/agents` and the session's `--agents` need none (the docs exempt
+ * user-level and `--agents` definitions from the trust dialog).
+ */
+export function agentHooksNeedConsent(def: Pick<AgentDefinition, "source" | "hooks">): boolean {
+  return !isOwnDefinition(def) && (def.hooks ?? []).length > 0;
 }
 
 const MEMORY_SCOPES: ReadonlySet<string> = new Set<AgentMemoryScope>(["user", "project", "local"]);
@@ -188,6 +270,49 @@ class Notes {
   }
 }
 
+/**
+ * Added (round 4): `hooks` in the settings files' shape (docs: "Hooks in subagent frontmatter"),
+ * read by the hooks reader with the agent file as their source. Each hook dawg will not run is
+ * named, once per reason: a bad entry, an event that never happens inside a subagent, or a
+ * handler that cannot run on its event.
+ */
+function readAgentHooks(value: unknown, source: CompatSource, notes: Notes): HookDefinition[] {
+  if (value === null || value === undefined) return [];
+  const parsed = parseHooksValue(value, source);
+  for (const problem of parsed.problems) {
+    notes.add(`${problem.key ?? "hooks"}: ${problem.message} That hook does not run.`, true);
+  }
+  const said = new Set<string>();
+  const once = (text: string) => {
+    if (said.has(text)) return;
+    said.add(text);
+    notes.add(text, true);
+  };
+  for (const hook of parsed.hooks) {
+    if (!AGENT_HOOK_EVENTS.has(hook.event)) {
+      once(
+        `${hook.event} hooks in an agent file do not run: inside a subagent dawg fires only PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest and Stop.`,
+      );
+      continue;
+    }
+    const runs = { ...hook, event: agentHookEvent(hook.event) };
+    if (hook.handler.type === "agent" && runs.event !== "SubagentStop") {
+      once(
+        `${hookItemName(hook)}: an agent hook cannot run inside a subagent, which starts no agents of its own.`,
+      );
+      continue;
+    }
+    const support = hookSupport(runs);
+    if (support.status !== "loaded") {
+      for (const note of support.notes) once(`${hookItemName(hook)}: ${note}`);
+    }
+  }
+  if (parsed.hooks.some((hook) => hook.event === "Stop")) {
+    notes.add("Its Stop hooks run as SubagentStop, when the agent finishes, as documented.", false);
+  }
+  return parsed.hooks;
+}
+
 const MODES: Readonly<Record<string, PermissionMode>> = {
   default: "default",
   manual: "default",
@@ -220,10 +345,16 @@ export function emptyAgent(path: string, source: CompatSource): AgentDefinition 
     permissionMode: null,
     maxTurns: null,
     skills: [],
-    background: false,
+    background: null,
     isolation: null,
     memory: null,
     mcpServers: [],
+    hooks: [],
+    effort: null,
+    omitClaudeMd: false,
+    initialPrompt: null,
+    autoCompactWindow: null,
+    color: null,
     prompt: "",
     path,
     source,
@@ -303,7 +434,7 @@ export function defineAgent(
 
   const background = booleanField(fields, "background");
   if (background === undefined) {
-    notes.add("background is not true or false, so it is left at false.", true);
+    notes.add("background is not true or false, so the default applies.", true);
   }
 
   let isolation: "worktree" | null = null;
@@ -324,16 +455,66 @@ export function defineAgent(
 
   const mcpServers = "mcpServers" in fields ? readMcpServers(fields.mcpServers, notes) : [];
 
-  const ignored: [key: string, why: string][] = [
-    ["hooks", "hooks in an agent file are not run yet; hooks from settings still apply."],
-    ["omitClaudeMd", "omitClaudeMd is ignored: the instruction files are always loaded."],
-    ["effort", "effort is ignored: the session's effort applies."],
-    ["autoCompactWindow", "autoCompactWindow is ignored: the session's compaction limit applies."],
-    ["initialPrompt", "initialPrompt is ignored: it applies to an agent run as the main session."],
-    ["experimental", "experimental settings are ignored."],
-  ];
-  for (const [key, why] of ignored) if (key in fields) notes.add(why, true);
-  if ("color" in fields) notes.add("color is not shown.", false);
+  const hooks = "hooks" in fields ? readAgentHooks(fields.hooks, base.source, notes) : [];
+
+  let effort: AgentEffort | null = null;
+  const rawEffort = textField(fields, "effort");
+  if (rawEffort !== null) {
+    const level = rawEffort.toLowerCase() as AgentEffort;
+    if (AGENT_EFFORTS.includes(level)) effort = level;
+    else {
+      notes.add(
+        `effort “${rawEffort}” is not low, medium, high, xhigh or max, so the session's effort applies.`,
+        true,
+      );
+    }
+  }
+
+  const omitClaudeMd = booleanField(fields, "omitClaudeMd");
+  if (omitClaudeMd === undefined) {
+    notes.add("omitClaudeMd is not true or false, so the instruction files load.", true);
+  }
+
+  const initialPrompt = textField(fields, "initialPrompt");
+  if (initialPrompt !== null) {
+    notes.add(
+      "initialPrompt applies only when an agent runs as the main session (--agent), which dawg does not offer yet; as a subagent it is not used, as documented.",
+      true,
+    );
+  }
+
+  let autoCompactWindow: number | null = null;
+  if ("autoCompactWindow" in fields && fields.autoCompactWindow !== null) {
+    const raw = fields.autoCompactWindow;
+    const value =
+      typeof raw === "number"
+        ? raw
+        : typeof raw === "string" && /^\d+$/.test(raw.trim())
+          ? Number(raw.trim())
+          : Number.NaN;
+    if (Number.isSafeInteger(value) && value >= MIN_AUTO_COMPACT_WINDOW) autoCompactWindow = value;
+    else {
+      notes.add(
+        `autoCompactWindow ${JSON.stringify(raw)} is not a whole number of tokens of at least 100000 (write 200000, not 200k), so it is ignored, as documented.`,
+        true,
+      );
+    }
+  }
+
+  let color: AgentColor | null = null;
+  const rawColor = textField(fields, "color");
+  if (rawColor !== null) {
+    const name = rawColor.toLowerCase() as AgentColor;
+    if (AGENT_COLORS.includes(name)) color = name;
+    else {
+      notes.add(
+        `color “${rawColor}” is not one of ${AGENT_COLORS.join(", ")}, so it is not shown.`,
+        true,
+      );
+    }
+  }
+
+  if ("experimental" in fields) notes.add("experimental settings are ignored.", true);
 
   const def: AgentDefinition = {
     ...base,
@@ -345,10 +526,16 @@ export function defineAgent(
     permissionMode,
     maxTurns,
     skills: listField(fields, "skills"),
-    background: background ?? false,
+    background: background ?? null,
     isolation,
     memory,
     mcpServers,
+    hooks,
+    effort,
+    omitClaudeMd: omitClaudeMd === true,
+    initialPrompt,
+    autoCompactWindow,
+    color,
     prompt: body.trim(),
   };
   if (isProjectAgentCode(def)) {
@@ -361,6 +548,7 @@ export function defineAgent(
       servers.length === 0
         ? ""
         : `MCP server${servers.length === 1 ? "" : "s"} ${servers.join(", ")}`,
+      def.hooks.length === 0 ? "" : "hooks",
     ]
       .filter((part) => part !== "")
       .join(" and ");
@@ -368,10 +556,17 @@ export function defineAgent(
       `Project code: its ${what} take effect only once you approve the project's code.`,
       false,
     );
-  } else if (agentServersNeedConsent(def)) {
+  } else if (agentServersNeedConsent(def) || agentHooksNeedConsent(def)) {
     const servers = inlineMcpServers(def).map((entry) => entry.name);
+    const named = `MCP server${servers.length === 1 ? "" : "s"} ${servers.join(", ")}`;
+    const what =
+      def.hooks.length === 0
+        ? `${named} start${servers.length === 1 ? "s" : ""} only once you approve ${servers.length === 1 ? "it" : "them"}`
+        : servers.length === 0
+          ? "hooks run only once you approve them"
+          : `${named} and its hooks run only once you approve them`;
     notes.add(
-      `Its MCP server${servers.length === 1 ? "" : "s"} ${servers.join(", ")} start${servers.length === 1 ? "s" : ""} only once you approve ${servers.length === 1 ? "it" : "them"}: Claude Code's agent files in your home folder run code dawg did not write.`,
+      `Its ${what}: Claude Code's agent files in your home folder run code dawg did not write.`,
       false,
     );
   }

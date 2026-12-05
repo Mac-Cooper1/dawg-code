@@ -13,11 +13,14 @@ export {
 export {
   DEFAULT_HOOK_TIMEOUTS,
   type HookEffects,
+  type HookInstructionFile,
+  type HookModelSwitch,
   type HookTimeouts,
   type PreToolUseVerdict,
   type PromptVerdict,
   SessionHooks,
   type SessionHooksOptions,
+  type SkillShellVerdict,
   STOP_HOOK_CAP,
 } from "./session-hooks.ts";
 export { toolResponse } from "./tool-response.ts";

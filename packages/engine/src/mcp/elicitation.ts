@@ -22,6 +22,14 @@
  * Time spent waiting for the person does not count against the call's timeout: the clock of each
  * call the request is shown for stops while it waits and goes on with the time that was left
  * when the answer comes.
+ *
+ * URL mode's completion (round 4, the specification's `URLElicitationRequiredError` and
+ * `notifications/elicitation/complete`). A server may refuse a tool call (-32042) until the person
+ * finishes on one or more web pages. The call's own session shows each page as a URL card that
+ * stays after it is opened, until the person says they are done or the server says so; then the
+ * call is made again, once. A completion for an id dawg is not waiting on is ignored. Such a
+ * refusal belongs to one call, so it reaches that call's session (a subagent's goes to its
+ * parent, labelled, as every request for input does) whatever else is in flight.
  */
 import {
   type ElicitationContent,
@@ -64,6 +72,14 @@ export function ambiguousNote(server: string): string {
 
 export function unusableNote(server: string, why: string): string {
   return `Note: the MCP server ${server} asked the person for input during this call, and dawg declined: ${why}`;
+}
+
+export function unfinishedNote(server: string): string {
+  return `Note: the MCP server ${server} needs the person to finish on a web page before this call can work, and they did not, so dawg did not call it again.`;
+}
+
+export function stillRequiredNote(server: string): string {
+  return `Note: the MCP server ${server} still asked for a web page to be finished after dawg called it again; dawg tries again only once.`;
 }
 
 /** A clock for one call that can stop while the person is asked. */
@@ -272,6 +288,8 @@ export function urlProblem(url: string): string | null {
 export class McpElicitations {
   readonly #server: string;
   readonly #calls = new Set<InFlight>();
+  /** URL mode pages dawg waits on, by `elicitationId`: aborted when the server says done. */
+  readonly #completions = new Map<string, AbortController>();
 
   constructor(server: string) {
     this.#server = server;
@@ -280,6 +298,112 @@ export class McpElicitations {
   /** How many calls are in flight, for tests. */
   get inFlight(): number {
     return this.#calls.size;
+  }
+
+  /**
+   * The server says the person finished on a URL mode page (`notifications/elicitation/complete`):
+   * its card closes and a call waiting on it goes on. An id dawg is not waiting on (unknown, or
+   * finished already) is ignored, as the specification asks.
+   */
+  complete(elicitationId: string): void {
+    const waiting = this.#completions.get(elicitationId);
+    if (waiting === undefined) return;
+    this.#completions.delete(elicitationId);
+    waiting.abort();
+  }
+
+  #expect(elicitationId: string): AbortController {
+    const controller = new AbortController();
+    this.#completions.set(elicitationId, controller);
+    return controller;
+  }
+
+  #forget(elicitationId: string, controller: AbortController): void {
+    if (this.#completions.get(elicitationId) === controller) {
+      this.#completions.delete(elicitationId);
+    }
+  }
+
+  /**
+   * A call the server refused until the person finishes on web pages (-32042, `elicitations` as
+   * the error carried them). Each page is shown in turn as a URL card that stays until the person
+   * says they are done or the server says so. Resolves when every page is done, so the caller
+   * calls again; otherwise leaves a note for the model and throws `error`. `signal` is the call's.
+   */
+  async required(
+    caller: McpCaller | null,
+    elicitations: readonly unknown[],
+    error: unknown,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const server = this.#server;
+    if (caller === null || elicitations.length === 0) throw error;
+    const pages: { url: string; message: string; id: string | null }[] = [];
+    for (const raw of elicitations) {
+      const e = (raw !== null && typeof raw === "object" ? raw : {}) as Json;
+      const url = typeof e.url === "string" ? e.url : "";
+      const problem =
+        e.mode !== undefined && e.mode !== "url"
+          ? "it asked for something other than a web page where only a page may be."
+          : urlProblem(url);
+      if (problem !== null) {
+        caller.note(unusableNote(server, problem));
+        throw error;
+      }
+      const message = typeof e.message === "string" ? e.message : "";
+      pages.push({
+        url,
+        message,
+        id: typeof e.elicitationId === "string" ? e.elicitationId : null,
+      });
+    }
+    const ask = caller.ask;
+    if (ask === null) {
+      caller.note(nobodyNote(server));
+      throw error;
+    }
+    // Waited on from the start: a page the server says is done before its card shows needs none.
+    const waits = pages.map((page) => ({
+      ...page,
+      done: page.id === null ? null : this.#expect(page.id),
+    }));
+    const own = [...this.#calls].filter((c) => c.caller === caller);
+    for (const c of own) c.clock?.pause();
+    try {
+      for (const page of waits) {
+        if (page.done?.signal.aborted === true) continue;
+        let answer: ElicitationResponse;
+        try {
+          answer = await ask(
+            {
+              server,
+              message: page.message,
+              mode: "url",
+              fields: [],
+              url: page.url,
+              toolCallId: caller.toolCallId,
+              requestedSchema: null,
+              elicitationId: page.id,
+              completion: true,
+              ...(page.done === null ? {} : { completed: page.done.signal }),
+            },
+            signal,
+          );
+        } catch (failure) {
+          if (failure instanceof NoOneToAskError) caller.note(nobodyNote(server));
+          throw signal.aborted ? failure : error;
+        }
+        if (answer.action !== "accept") {
+          caller.note(unfinishedNote(server));
+          throw error;
+        }
+      }
+    } finally {
+      for (const c of own) c.clock?.resume();
+      for (const page of waits) {
+        if (page.id !== null && page.done !== null) this.#forget(page.id, page.done);
+      }
+    }
   }
 
   /**
@@ -360,10 +484,13 @@ export class McpElicitations {
     }
     const withCall = calls.filter((c) => c.caller.toolCallId !== null);
     const toolCallId = withCall.length === 1 && calls.length === 1 ? first.caller.toolCallId : null;
+    // The schema and id as sent, for Elicitation hooks (../hooks).
+    const sent = params as { requestedSchema?: unknown; elicitationId?: unknown };
+    const elicitationId = typeof sent.elicitationId === "string" ? sent.elicitationId : null;
+    // Round 4: a page the server says is done before the person answers closes its card.
+    const done = mode === "url" && elicitationId !== null ? this.#expect(elicitationId) : null;
     for (const c of calls) c.clock?.pause();
     try {
-      // The schema and id as sent, for Elicitation hooks (../hooks).
-      const sent = params as { requestedSchema?: unknown; elicitationId?: unknown };
       const answer = await ask(
         {
           server,
@@ -373,7 +500,8 @@ export class McpElicitations {
           url,
           toolCallId,
           requestedSchema: mode === "form" ? (sent.requestedSchema ?? null) : null,
-          elicitationId: typeof sent.elicitationId === "string" ? sent.elicitationId : null,
+          elicitationId,
+          ...(done === null ? {} : { completed: done.signal }),
         },
         signal,
       );
@@ -392,6 +520,7 @@ export class McpElicitations {
       return { action: "cancel" };
     } finally {
       for (const c of calls) c.clock?.resume();
+      if (done !== null && elicitationId !== null) this.#forget(elicitationId, done);
     }
   }
 }

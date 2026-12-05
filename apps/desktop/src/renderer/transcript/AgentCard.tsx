@@ -6,7 +6,13 @@
  * "Open transcript" shows everything the agent did, read-only, in place of this session's.
  */
 import { memo, useId } from "react";
-import { agentName, agentPlacement, agentStatusText, agentTitle } from "../lib/agents.ts";
+import {
+  agentColorValue,
+  agentName,
+  agentPlacement,
+  agentStatusText,
+  agentTitle,
+} from "../lib/agents.ts";
 import { formatDuration } from "../lib/format.ts";
 import { Markdown } from "../markdown/index.ts";
 import type { ToolCallItem } from "../state/types.ts";
@@ -19,6 +25,15 @@ import { useNow } from "./hooks.ts";
 function stringInput(input: Record<string, unknown>, key: string): string | null {
   const value = input[key];
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+/**
+ * Added (round 4): the name the model gave the agent (the `Agent` tool's `name`), from the engine
+ * or, before it has said anything, from the call.
+ */
+function givenName(item: ToolCallItem): string | null {
+  if (item.agent) return item.agent.name ?? null;
+  return item.toolName === "Agent" ? stringInput(item.input, "name") : null;
 }
 
 /** The header's first column before the engine has said anything about the agent. */
@@ -74,6 +89,8 @@ export const AgentCard = memo(function AgentCard({ item, open, env }: AgentCardP
   const active = agent ? agent.status === "running" || agent.status === "queued" : false;
   const now = useNow(active);
   const name = agent ? agentName(agent.agentType) : nameFromInput(item);
+  const given = givenName(item);
+  const color = agent?.color ?? null;
   const task =
     agent?.description.trim() ||
     stringInput(item.input, "description") ||
@@ -85,7 +102,9 @@ export const AgentCard = memo(function AgentCard({ item, open, env }: AgentCardP
   const message = agentMessage(item);
   const failed = agent?.status === "failed";
   const callProblem = agentCallProblem(item);
-  const title = agent ? agentTitle(agent) : [name, task].filter(Boolean).join(": ");
+  const title = agent
+    ? agentTitle(agent)
+    : [given === null ? name : `${name} “${given}”`, task].filter(Boolean).join(": ");
   const tone =
     agent?.status === "failed" ? "bad" : agent?.status === "completed" ? "ok" : "neutral";
 
@@ -104,7 +123,17 @@ export const AgentCard = memo(function AgentCard({ item, open, env }: AgentCardP
         onClick={() => env.setItemOpen(item.id, !open)}
       >
         <Mark item={item} />
+        {/* Its colour sits beside its name and type, which say the same in words. */}
+        {color !== null && (
+          <span
+            className={styles.colorMark}
+            data-color={color}
+            style={{ background: agentColorValue(color) }}
+            aria-hidden="true"
+          />
+        )}
         <span className={styles.name}>{name}</span>
+        {given !== null && <span className={styles.givenName}>“{given}”</span>}
         <span className={styles.task} title={task}>
           {task}
         </span>

@@ -18,6 +18,20 @@
   font-size: var(--text-sm);
 }
 
+/* What the memory import did (round 4). */
+.done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: 16px 0 0;
+  padding: 3px 6px 3px 12px;
+  border-radius: var(--radius);
+  background: var(--ok-bg);
+  color: var(--green);
+  font-size: var(--text-sm);
+}
+
 .noticeText {
   flex: 1;
   min-width: 0;
@@ -169,5 +183,67 @@
 }
 
 .note {
+  overflow-wrap: anywhere;
+}
+
+/* "Import…" on Claude Code's memory, at the end of its line (round 4). */
+.itemAction {
+  margin-left: auto;
+}
+
+/* The memory import's preview, in its dialog. */
+.importList {
+  max-height: 240px;
+  margin: 12px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.importItem {
+  padding: 6px 0;
+}
+
+.importItem + .importItem {
+  border-top: 1px solid var(--line);
+}
+
+.importName {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.muted {
+  color: var(--ink-3);
+}
+
+.importWhat {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.importFigure {
+  margin: 0;
+}
+
+.importLead {
+  margin: 12px 0 4px;
+}
+
+.indexLines {
+  max-height: 160px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-2);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

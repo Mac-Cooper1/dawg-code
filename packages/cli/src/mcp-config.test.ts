@@ -7,6 +7,7 @@
  */
 import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { text } from "@dawg/mock-model";
@@ -23,13 +24,17 @@ const TEST_SERVER = path.join(FIXTURES, "test-server.ts");
 interface AuthState {
   registrations: unknown[];
   authorizeRequests: unknown[];
-  tokenRequests: { grant: string }[];
+  tokenRequests: { grant: string; clientId: string | null; secret: string | null }[];
   issued: string[];
 }
 
 /** The engine's test authorization server and the MCP server it protects, in a process. */
-async function startOAuthServer(): Promise<{ mcpUrl: string; state(): Promise<AuthState> }> {
-  const child = spawn(process.execPath, [path.join(FIXTURES, "oauth-server.ts")], {
+async function startOAuthServer(
+  /** Clients registered in advance (round 4), as the fixture's `--clients` takes them. */
+  clients?: Record<string, { secret?: string; redirectUris: string[] }>,
+): Promise<{ mcpUrl: string; state(): Promise<AuthState> }> {
+  const args = clients === undefined ? [] : ["--clients", JSON.stringify(clients)];
+  const child = spawn(process.execPath, [path.join(FIXTURES, "oauth-server.ts"), ...args], {
     stdio: ["ignore", "pipe", "inherit"],
   });
   cleanups.push(async () => {
@@ -172,6 +177,63 @@ describe("--mcp-config and --strict-mcp-config", () => {
   });
 });
 
+describe("--mcp-config with --resume and --continue (round 4)", () => {
+  it("give the resumed session its own servers for this run only; strict leaves the rest out", async () => {
+    h = await startHarness({ script: [text("Done.")] });
+    await mkdir(path.join(h.home, ".dawg"), { recursive: true });
+    await writeFile(
+      path.join(h.home, ".dawg", "mcp.json"),
+      JSON.stringify({ mcpServers: { mine: stdio("mine") } }),
+    );
+    const first = await h.run([
+      "-p",
+      "--endpoint",
+      h.mock.baseUrl,
+      "--output-format",
+      "json",
+      "hi",
+    ]);
+    expect(first.code).toBe(EXIT.ok);
+    const { sessionId } = JSON.parse(first.stdout) as { sessionId: string };
+    const inline = JSON.stringify({ mcpServers: { own: stdio("own") } });
+
+    const resumed = await h.run([
+      "-p",
+      "--endpoint",
+      h.mock.baseUrl,
+      "--resume",
+      sessionId,
+      "--mcp-config",
+      inline,
+      "/mcp",
+    ]);
+    expect(resumed.code).toBe(EXIT.ok);
+    expect(resumed.stdout).toMatch(/\*\*own\*\* \(this session's, stdio\): (starting|connected)/);
+    expect(resumed.stdout).toMatch(/\*\*mine\*\* \(yours, stdio\)/);
+    expect(resumed.stderr).not.toContain("apply to new sessions");
+
+    const strict = await h.run([
+      "-p",
+      "--endpoint",
+      h.mock.baseUrl,
+      "--continue",
+      "--mcp-config",
+      inline,
+      "--strict-mcp-config",
+      "/mcp",
+    ]);
+    expect(strict.code).toBe(EXIT.ok);
+    expect(strict.stdout).toContain("**own** (this session's, stdio)");
+    expect(strict.stdout).not.toContain("**mine**");
+
+    // Nothing is kept from an earlier run: without the flags, the session has its usual servers.
+    const plain = await h.run(["-p", "--endpoint", h.mock.baseUrl, "--continue", "/mcp"]);
+    expect(plain.code).toBe(EXIT.ok);
+    expect(plain.stdout).not.toContain("**own**");
+    expect(plain.stdout).toMatch(/\*\*mine\*\* \(yours, stdio\)/);
+  });
+});
+
 describe("signing in from the terminal", () => {
   it("opens the address with $BROWSER, or open on macOS, or prints it only", () => {
     expect(browserCommand({ BROWSER: "none" }, "darwin")).toBeNull();
@@ -232,6 +294,73 @@ describe("signing in from the terminal", () => {
     }
     const after = JSON.parse(await readFile(path.join(h.dawgHome, "mcp-credentials.json"), "utf8"));
     expect(after.servers).toEqual({});
+  });
+
+  it("asks for a client secret without showing it, and keeps it only in the credential store (round 4)", async () => {
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer();
+      probe.listen(0, "127.0.0.1", () => {
+        const free = (probe.address() as { port: number }).port;
+        probe.close(() => resolve(free));
+      });
+    });
+    const SECRET = "typed-at-the-terminal-91c2";
+    const auth = await startOAuthServer({
+      "my-app": { secret: SECRET, redirectUris: [`http://localhost:${port}/callback`] },
+    });
+    h = await startHarness();
+    const servers = JSON.stringify({
+      mcpServers: {
+        secure: {
+          type: "http",
+          url: auth.mcpUrl,
+          oauth: { clientId: "my-app", callbackPort: port },
+        },
+      },
+    });
+    const child = h.spawn(["--endpoint", h.mock.baseUrl, "--mcp-config", servers]);
+    const stdin = child.process.stdin;
+    if (stdin === null) throw new Error("no stdin");
+    stdin.write("/mcp login secure\n");
+    await child.waitForStdout(
+      "Client secret for secure (client my-app; it is not shown as you type). Enter alone uses MCP_CLIENT_SECRET, or none: ",
+    );
+    stdin.write(`${SECRET}\n`);
+    await child.waitForStdout(
+      /To sign in to secure, open this address in your browser:\n(http\S+)\n/,
+    );
+    const url = /open this address in your browser:\n(http\S+)\n/.exec(child.stdout())?.[1] ?? "";
+    const authorize = await fetch(url, { redirect: "manual" });
+    await fetch(authorize.headers.get("location") ?? "");
+    await child.waitForStdout("Signed in to secure.\n");
+    expect((await auth.state()).tokenRequests.at(-1)).toEqual({
+      grant: "authorization_code",
+      clientId: "my-app",
+      secret: SECRET,
+    });
+    // Signing in again: Enter alone keeps the secret dawg has.
+    stdin.write("/mcp login secure\n");
+    await child.waitForStdout("Enter alone keeps the one dawg has: ");
+    stdin.write("\n");
+    await expect
+      .poll(async () => child.stdout().split("open this address in your browser:").length, {
+        timeout: 10_000,
+      })
+      .toBe(3);
+    stdin.write("/mcp logout secure\n");
+    await child.waitForStdout("Signed out of secure");
+    stdin.end();
+    const result = await child.exited;
+    expect(result.code).toBe(EXIT.ok);
+    expect(result.stdout).not.toContain(SECRET);
+    expect(result.stderr).not.toContain(SECRET);
+    // Nowhere on disk but the credential store, which forgot it on signing out.
+    for (const file of await h.allFiles()) {
+      expect({ file: file.path, has: file.content.includes(SECRET) }).toEqual({
+        file: file.path,
+        has: false,
+      });
+    }
   });
 
   it("never starts a sign-in in a -p run, and says which servers it went without", async () => {
