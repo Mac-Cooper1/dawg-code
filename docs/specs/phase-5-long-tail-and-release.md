@@ -47,7 +47,8 @@ As built (2026-12-04, round 4), unsigned local packaging:
 - Signing settings are written and off: `identity: null` (nothing looks for a certificate), hardened runtime, `packaging/entitlements.mac.plist` (JIT only), no notarization. The comment in the config says what the signing step turns on.
 - `apps/desktop/e2e/packaged.spec.ts` drives a built app (`DAWG_PACKAGED_APP`), skipped otherwise. CI's `package` job packages arm64 on `macos-latest` and x64 on `macos-15-intel` on every pull request, runs that test, and keeps the `.dmg` and `.zip` for 7 days.
 - Third-party notices: `scripts/generate-notices.ts` writes one file for every shipped package (the production closure of apps/desktop through the workspace packages) and bundled program, with Electron's and Chromium's own licence files, and fails on a licence outside PLAN.md's list (an `OR` with an allowed option passes and is named). dawg-code → Third-party notices opens a read-only copy with the system's viewer.
-- Left for later: the x64 app on an Apple silicon Mac (under Rosetta) sees an Apple silicon machine, so it can offer a catalog model and then look for the arm64 runtime it does not carry. On an Intel Mac no catalog model fits, and the welcome screen explains that by memory ("The smallest needs … of memory") rather than saying an Intel Mac attaches to a model on another computer; that is a renderer change, not made here.
+- Left for later: the x64 app on an Apple silicon Mac (under Rosetta) sees an Apple silicon machine, so it can offer a catalog model and then look for the arm64 runtime it does not carry.
+- On an Intel Mac no catalog model fits. The welcome screen says catalog models need a Mac with Apple silicon and offers Connect to a server first (`onboarding/Welcome.tsx`), rather than blaming memory.
 
 ### Signing and notarization
 
