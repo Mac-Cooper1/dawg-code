@@ -38,7 +38,8 @@ import { REDACTED } from "./redact.ts";
 
 const run = promisify(execFile);
 
-const KEY = "sk-proj-AbCdEfGhIjKlMnOpQrStUv0123456789";
+/** Made up, and joined when the test runs, so secret scanners don't take it for a leaked key. */
+const KEY = ["sk-proj-", "AbCdEfGhIjKlMnOpQrStUv0123456789"].join("");
 const HELD = "held-server-key-1234";
 
 let root: string;

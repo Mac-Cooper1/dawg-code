@@ -1,6 +1,8 @@
 /**
  * What a log line loses before it is written or exported: secrets and prompt or file text. The
- * values here are made up, in the shapes the real ones have.
+ * values here are made up, in the shapes the real ones have. Each key-shaped one is joined from
+ * pieces when the test runs, so the source never holds a whole one: secret scanners (GitHub's
+ * among them) read the source and can't tell a made-up key from a leaked one.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -14,9 +16,19 @@ import {
   redactText,
 } from "./redact.ts";
 
-const OPENAI_STYLE = "sk-proj-AbCdEfGhIjKlMnOpQrStUv0123456789";
-const GITHUB = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-const JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36P";
+const OPENAI_STYLE = ["sk-proj-", "AbCdEfGhIjKlMnOpQrStUv0123456789"].join("");
+const GITHUB = ["ghp_", "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"].join("");
+const JWT = [
+  "eyJhbGciOiJIUzI1NiJ9",
+  ".eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36P",
+].join("");
+const HUGGING_FACE = ["hf_", "abcdefghijklmnopqrstuvwxyz"].join("");
+const AWS = ["AKIA", "ABCDEFGHIJKLMNOP"].join("");
+const AWS_TEMPORARY = ["ASIA", "ABCDEFGHIJKLMNOP"].join("");
+const STRIPE = ["sk_live_", "abcdef1234567890"].join("");
+const STRIPE_RESTRICTED = ["rk_live_", "abcdef1234567890"].join("");
+/** The middle of a private key block's first and last lines. */
+const PRIVATE_KEY = ["PRIVATE", " KEY"].join("");
 
 describe("redactSecrets", () => {
   it("takes out Authorization headers, in a header line and in JSON", () => {
@@ -66,13 +78,13 @@ describe("redactSecrets", () => {
   });
 
   it("takes out keys of the shapes services hand out", () => {
-    const line = `tried ${OPENAI_STYLE}, then ${GITHUB}, then ${JWT}, then hf_abcdefghijklmnopqrstuvwxyz`;
+    const line = `tried ${OPENAI_STYLE}, then ${GITHUB}, then ${JWT}, then ${HUGGING_FACE}`;
     const out = redactSecrets(line);
-    for (const secret of [OPENAI_STYLE, GITHUB, JWT, "hf_abcdefghijklmnopqrstuvwxyz"]) {
+    for (const secret of [OPENAI_STYLE, GITHUB, JWT, HUGGING_FACE]) {
       expect(out).not.toContain(secret);
     }
     expect(out).toBe(`tried ${REDACTED}, then ${REDACTED}, then ${REDACTED}, then ${REDACTED}`);
-    expect(redactSecrets("AKIAABCDEFGHIJKLMNOP is AWS")).toBe(`${REDACTED} is AWS`);
+    expect(redactSecrets(`${AWS} is AWS`)).toBe(`${REDACTED} is AWS`);
   });
 
   it("searches inside a value whose name is not a secret's", () => {
@@ -146,14 +158,12 @@ describe("redactSecrets", () => {
   });
 
   it("takes out Stripe keys, temporary AWS keys and private key blocks", () => {
-    expect(redactSecrets("sk_live_abcdef1234567890 rk_live_abcdef1234567890")).toBe(
-      `${REDACTED} ${REDACTED}`,
-    );
-    expect(redactSecrets("id ASIAABCDEFGHIJKLMNOP")).toBe(`id ${REDACTED}`);
+    expect(redactSecrets(`${STRIPE} ${STRIPE_RESTRICTED}`)).toBe(`${REDACTED} ${REDACTED}`);
+    expect(redactSecrets(`id ${AWS_TEMPORARY}`)).toBe(`id ${REDACTED}`);
     // On one line with escaped line breaks, as in a JSON string.
     expect(
       redactSecrets(
-        '{"output":"-----BEGIN RSA PRIVATE KEY-----\\nMIIEowFAKE\\n-----END RSA PRIVATE KEY-----\\nnext"}',
+        `{"output":"-----BEGIN RSA ${PRIVATE_KEY}-----\\nMIIEowFAKE\\n-----END RSA ${PRIVATE_KEY}-----\\nnext"}`,
       ),
     ).toBe(`{"output":"${REDACTED}\\nnext"}`);
   });
@@ -230,12 +240,13 @@ describe("redactLine and redactText", () => {
   });
 
   it("searches only the first part of a huge line, and never leaves half a key", () => {
-    const content = `{"content":"${"y".repeat(MAX_SCAN_CHARS + 1000)}","apiKey":"sk-abcdefghijklmnopqrstu"}`;
+    const apiKey = ["sk-", "abcdefghijklmnopqrstu"].join("");
+    const content = `{"content":"${"y".repeat(MAX_SCAN_CHARS + 1000)}","apiKey":"${apiKey}"}`;
     const out = redactLine(content);
     expect(out).toMatch(/^\{"content":"\[\d+ characters\] … \[\d+ more characters\]$/);
     expect(out).not.toContain("yyyy");
     // A key the cut lands in goes whole, not in a piece too short to look like a key.
-    const key = "sk-abcdefghijklmnopqrstuvwxyz0123";
+    const key = ["sk-", "abcdefghijklmnopqrstuvwxyz0123"].join("");
     const padded = `${"x ".repeat((MAX_SCAN_CHARS - 10) / 2)}${key}`;
     expect(redactLine(padded, [])).not.toContain("sk-abc");
     expect(redactLine(padded)).toContain(`more characters]`);
@@ -258,8 +269,8 @@ describe("redactLine and redactText", () => {
   });
 
   it("takes out a private key block that spans lines, or that has no end line", () => {
-    const pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\nAAAA==";
-    expect(redactText(`before\n${pem}\n-----END OPENSSH PRIVATE KEY-----\nafter`)).toBe(
+    const pem = `-----BEGIN OPENSSH ${PRIVATE_KEY}-----\nb3BlbnNzaC1rZXk\nAAAA==`;
+    expect(redactText(`before\n${pem}\n-----END OPENSSH ${PRIVATE_KEY}-----\nafter`)).toBe(
       `before\n${REDACTED}\nafter`,
     );
     expect(redactText(`before\n${pem}\n2026-12-05T10:00:00.000Z next`)).toBe(

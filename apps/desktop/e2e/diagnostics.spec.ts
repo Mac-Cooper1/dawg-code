@@ -31,8 +31,11 @@ type Recorder = typeof globalThis & { saveAsks?: string[]; shown?: string[] };
 /** A stand-in for a minidump, in the crash folder before the app starts. */
 const FAKE_DUMP = "e2e-fake.dmp";
 
-/** Made up, in the shape of a real key. */
-const FAKE_KEY = "sk-proj-E2eFakeKeyAbCdEfGhIjKlMnOp0123";
+/**
+ * Made up, in the shape of a real key, and joined when the test runs, so secret scanners don't take
+ * it for a leaked one.
+ */
+const FAKE_KEY = ["sk-proj-", "E2eFakeKeyAbCdEfGhIjKlMnOp0123"].join("");
 
 let app: ElectronApplication;
 let page: Page;
