@@ -6,6 +6,7 @@ import { EXIT } from "./exit-codes.ts";
 import { runHeadless } from "./headless.ts";
 import { runInteractive } from "./interactive.ts";
 import type { Io } from "./io.ts";
+import { runPlugin } from "./plugin.ts";
 import { runServe } from "./serve.ts";
 
 export function processIo(): Io {
@@ -44,6 +45,8 @@ export function processIo(): Io {
 }
 
 export async function main(argv: readonly string[], io: Io): Promise<number> {
+  // Round 5: `dawg plugin …` has its own commands and options (plugin.ts).
+  if (argv[0] === "plugin" || argv[0] === "plugins") return runPlugin(argv.slice(1), io);
   const parsed = parseArgs(argv);
   switch (parsed.kind) {
     case "help":

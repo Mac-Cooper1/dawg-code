@@ -39,6 +39,8 @@ export function createElectronBridge(preload: PreloadApi, target: PortWindow): D
     notifications: preload.notifications,
     permissions: preload.permissions,
     web: preload.web,
+    diagnostics: preload.diagnostics,
+    keybindings: preload.keybindings,
     dialogs: preload.dialogs,
     shell: preload.shell,
     menu: preload.menu,

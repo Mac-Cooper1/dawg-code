@@ -13,8 +13,11 @@ import {
   type EventName,
   type EventPayloadInput,
   type Handlers,
+  type MarketplaceInfo,
   type MessagePortLike,
+  type OutputStyleInfo,
   type PendingRequest,
+  type PluginInfo,
   RpcError,
   type Server,
   type SessionSnapshot,
@@ -69,6 +72,47 @@ export interface FakeEngineOptions {
   /** Versions `initialize` accepts. Default: the protocol's. */
   supportedVersions?: number[];
 }
+
+/** Settings → Plugins' fixtures (round 5). */
+const FAKE_PLUGIN: PluginInfo = {
+  id: "formatter@acme",
+  name: "formatter",
+  marketplace: "acme",
+  version: "1.0.0",
+  description: "Formats code after each edit",
+  installedBy: "dawg",
+  scope: "user",
+  installPath: "/Users/me/.dawg/plugins/cache/acme/formatter/1.0.0",
+  source: "acme (github: acme/plugins)",
+  enabled: true,
+  enabledIn: "/Users/me/.dawg/settings.json",
+  consent: "approved",
+  codeHash: "sha256:abc",
+  status: "loaded",
+  notes: [],
+  components: [
+    {
+      kind: "command",
+      name: "/formatter:fmt",
+      detail: "Format files",
+      status: "loaded",
+      notes: [],
+      code: false,
+    },
+  ],
+  installedAt: null,
+  lastUpdated: null,
+};
+
+const FAKE_MARKETPLACE: MarketplaceInfo = {
+  name: "acme",
+  source: "github: acme/plugins",
+  addedBy: "dawg",
+  installLocation: "/Users/me/.dawg/plugins/marketplaces/acme",
+  lastUpdated: null,
+  pluginCount: 1,
+  problems: [],
+};
 
 export class FakeEngine {
   readonly sessions = new Map<string, EngineSession>();
@@ -332,6 +376,8 @@ export class FakeEngine {
           projectDir: params.projectDir ?? params.cwd,
           createdAt: this.time,
           lastActivityAt: this.time,
+          // Round 5: the agent it runs as.
+          ...(params.agent === undefined ? {} : { agent: params.agent }),
         });
         open.add(id);
         // An event before the response: clients must not rely on the order.
@@ -579,6 +625,89 @@ export class FakeEngine {
         indexLines: 0,
         path: "/Users/me/.dawg/projects/-Users-me-tally/memory",
       }),
+      // Round 5: the five built-in output styles and one of the person's own.
+      "outputStyles.list": (params) => ({
+        projectDir: params.projectDir,
+        styles: ["default", "Proactive", "Concise", "Explanatory", "Learning"]
+          .map((name): OutputStyleInfo => ({
+            name,
+            description: null,
+            builtIn: true,
+            source: null,
+            label: null,
+            keepCodingInstructions: true,
+            status: "loaded",
+            overriddenBy: null,
+            notes: [],
+          }))
+          .concat({
+            name: "Teacher",
+            description: "Explains each step",
+            builtIn: false,
+            source: {
+              path: "/Users/me/.claude/output-styles/teacher.md",
+              origin: "claude",
+              scope: "user",
+            },
+            label: null,
+            keepCodingInstructions: false,
+            status: "loaded",
+            overriddenBy: null,
+            notes: [],
+          }),
+        selected: { value: null, name: "default", source: null, unknown: false },
+        active: params.sessionId === undefined ? null : "default",
+        files: {
+          local: params.projectDir === null ? null : `${params.projectDir}/.dawg/settings.local.json`,
+          user: "/Users/me/.dawg/settings.json",
+        },
+      }),
+      "outputStyles.select": (params) => ({
+        name: params.name,
+        path:
+          params.projectDir === null || params.scope === "user"
+            ? "/Users/me/.dawg/settings.json"
+            : `${params.projectDir}/.dawg/settings.local.json`,
+        selected: { value: params.name, name: params.name, source: null, unknown: false },
+      }),
+      // Round 5: one plugin installed and one marketplace; each call answers as it would.
+      "plugins.list": (params) => ({
+        projectDir: params.projectDir,
+        plugins: [FAKE_PLUGIN],
+        marketplaces: [FAKE_MARKETPLACE],
+        offers: [],
+        storeDir: "/Users/me/.dawg/plugins",
+      }),
+      "plugins.preview": (params) => ({
+        previewId: "preview-1",
+        id: `${params.source}@direct`,
+        name: params.source,
+        marketplace: "direct",
+        version: "1.0.0",
+        description: null,
+        source: params.source,
+        status: "loaded",
+        notes: [],
+        components: FAKE_PLUGIN.components,
+        codeHash: "sha256:abc",
+        installedIn: [],
+        defaultEnabled: true,
+      }),
+      "plugins.install": (params) => ({
+        plugin: { ...FAKE_PLUGIN, scope: params.scope ?? "user" },
+        settingsPath: "/Users/me/.dawg/settings.json",
+      }),
+      "plugins.update": () => ({ plugin: FAKE_PLUGIN, from: "1.0.0", to: "1.0.0", changed: false }),
+      "plugins.remove": (params) => ({ scope: params.scope ?? "user" }),
+      "plugins.setEnabled": (params) => ({
+        path: "/Users/me/.dawg/settings.json",
+        plugin: { ...FAKE_PLUGIN, enabled: params.enabled },
+      }),
+      "plugins.approve": () => ({ plugin: FAKE_PLUGIN }),
+      "plugins.marketplaceAdd": () => ({ marketplace: FAKE_MARKETPLACE }),
+      "plugins.marketplaceUpdate": () => ({ updated: [FAKE_MARKETPLACE] }),
+      "plugins.marketplaceRemove": () => ({ removedPlugins: [] }),
+      "plugins.marketplaceBrowse": () => ({ marketplace: FAKE_MARKETPLACE, entries: [] }),
       // A subagent's latest state is its latest `subagent.updated` in the parent's log.
       "subagent.stop": (params) => {
         const updates = known(params.sessionId).log.flatMap((event) =>
@@ -594,6 +723,33 @@ export class FakeEngine {
         });
         return { stopped: true };
       },
+      // Round 5: the person's message to an agent whose turn is over: it runs again.
+      "subagent.send": (params) => {
+        const updates = known(params.sessionId).log.flatMap((event) =>
+          event.event === "subagent.updated" && event.payload.agent.agentId === params.agentId
+            ? [event.payload.agent]
+            : [],
+        );
+        const latest = updates.at(-1);
+        if (!latest) throw new RpcError(ErrorCodes.InvalidParams, `No agent ${params.agentId}`);
+        if (latest.status === "queued" || latest.status === "running") {
+          throw new RpcError(ErrorCodes.InvalidState, `${params.agentId} is still working.`);
+        }
+        const agent = {
+          ...latest,
+          status: "running" as const,
+          background: true,
+          endedAt: null,
+          result: null,
+          error: null,
+          stoppedByPerson: false,
+        };
+        this.emit(params.sessionId, "subagent.updated", { agent });
+        return { agent };
+      },
+      // Round 5: no WorktreeCreate or WorktreeRemove hooks: git makes and removes worktrees.
+      "worktreeHooks.create": () => ({ path: null, waitingForApproval: false }),
+      "worktreeHooks.remove": () => ({ handled: false, removed: false, reason: null }),
     };
     const wrapped: Partial<Handlers> = {};
     for (const [method, handler] of Object.entries(defaults)) {

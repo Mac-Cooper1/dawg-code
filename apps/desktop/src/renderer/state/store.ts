@@ -82,6 +82,7 @@ export function initialAppState(
     rewind: null,
     liveBatches: {},
     subagentTranscripts: {},
+    keybindings: null,
   };
 }
 

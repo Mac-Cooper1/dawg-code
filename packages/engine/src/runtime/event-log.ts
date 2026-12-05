@@ -57,6 +57,8 @@ const STREAMING: ReadonlySet<string> = new Set([
   "reasoning.delta",
   "tool.progress",
   "prompt.progress",
+  // Round 5: the status line's output; a snapshot carries the latest.
+  "statusLine.updated",
 ]);
 
 const RESERVE_BLOCK = 256;

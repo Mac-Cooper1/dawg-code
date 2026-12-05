@@ -101,7 +101,8 @@ function shown(file: string, homeDir: string): string {
  * Never throws: a file that cannot be used is in `all` as `invalid`, with why.
  */
 export async function loadAgents(options: LoadAgentsOptions): Promise<AgentSet> {
-  const all: AgentDefinition[] = [];
+  // Added (round 5): plugins' agents rank below every file, so they come first.
+  const all: AgentDefinition[] = [...(options.plugins ?? [])];
   for (const root of await roots(options)) {
     const dir = path.join(root.dir, "agents");
     if (!(await isDirectory(dir))) continue;

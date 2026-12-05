@@ -24,6 +24,11 @@ export interface AgentDefinition {
   disallowedTools: string[];
   /** `model`, as written; mapped to the session's model (principle 4). Null when absent or `inherit`. */
   model: string | null;
+  /**
+   * Added (round 5): the file says `model: inherit`, which (unlike no `model` at all) comes before
+   * `CLAUDE_CODE_SUBAGENT_MODEL`, as documented. Absent otherwise.
+   */
+  modelInherit?: boolean;
   /** `permissionMode`, when it names a mode dawg has ("manual" reads as "default"). */
   permissionMode: PermissionMode | null;
   /** `maxTurns`: model requests per task before it stops. */
@@ -62,7 +67,7 @@ export interface AgentDefinition {
   omitClaudeMd: boolean;
   /**
    * Added (round 4): `initialPrompt`, as written. Documented only for an agent run as the main
-   * session (`--agent`), which dawg does not offer yet, so it is kept but not used.
+   * session (`--agent`, the `agent` setting): round 5 submits it as that session's first turn.
    */
   initialPrompt: string | null;
   /** Added (round 4): `autoCompactWindow`, in tokens (at least 100,000); null when absent or below that. */
@@ -117,6 +122,11 @@ export interface LoadAgentsOptions {
    * of its own, the project's are read instead. Defaults to `cwd`.
    */
   projectDir?: string;
+  /**
+   * Added (round 5): the agents of the plugins in force (../plugins), named "plugin:agent". They
+   * rank below every file, as documented.
+   */
+  plugins?: readonly AgentDefinition[];
 }
 
 export interface AgentSet {

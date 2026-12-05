@@ -4,6 +4,7 @@
  * does not run yet).
  */
 import { hooksReportProvider } from "../hooks/report.ts";
+import { pluginsReportProvider } from "../plugins/report.ts";
 import { sandboxReportProvider } from "../sandbox/report.ts";
 import { skillsReportProvider } from "../skills/report.ts";
 import { agentsProvider } from "./agents.ts";
@@ -21,5 +22,6 @@ export const REPORT_PROVIDERS: ReportProvider[] = [
   hooksReportProvider,
   mcpProvider,
   sandboxReportProvider,
+  pluginsReportProvider,
   otherProvider,
 ];

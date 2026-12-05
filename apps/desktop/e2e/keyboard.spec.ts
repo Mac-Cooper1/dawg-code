@@ -315,13 +315,14 @@ test("Settings opens on its page list, and each page is reached with the keyboar
       - button "Skills and commands"
       - button "Subagents"
       - button "MCP servers"
+      - button "Plugins"
       - button "Web"
       - button "Shortcuts"
   `);
   const choose = async (name: string, key: string) => {
     const button = nav.getByRole("button", { name, exact: true });
     // Shift+Tab from the last page back to the first passes every page.
-    await pressUntilFocused(button, key, 10);
+    await pressUntilFocused(button, key, 16);
     await press("Enter");
     await expect(button).toHaveAttribute("aria-current", "page");
     await expect(button).toBeFocused();
@@ -336,6 +337,7 @@ test("Settings opens on its page list, and each page is reached with the keyboar
   await choose("Skills and commands", "Tab");
   await choose("Subagents", "Tab");
   await choose("MCP servers", "Tab");
+  await choose("Plugins", "Tab");
   await choose("Web", "Tab");
   await choose("Shortcuts", "Tab");
   await choose("General", "Shift+Tab");

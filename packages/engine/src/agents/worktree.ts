@@ -22,7 +22,7 @@
 import { execFile } from "node:child_process";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { hookWorktreePath, type WorktreeHooks } from "../hooks/worktree.ts";
+import { hookWorktreePath, type WorktreeGuard, type WorktreeHooks } from "../hooks/worktree.ts";
 
 export interface AgentWorktree {
   /** The worktree's root (absolute). */
@@ -85,9 +85,16 @@ export async function createAgentWorktree(
   cwd: string,
   name: string,
   hooks?: WorktreeHooks | null,
+  /** Added (round 5, review): the folders a hook's worktree may not be. */
+  guard?: WorktreeGuard,
 ): Promise<AgentWorktree> {
   if (hooks != null) {
-    const made = await hookWorktreePath(hooks, { cwd, name, turnId: null });
+    const made = await hookWorktreePath(hooks, {
+      cwd,
+      name,
+      turnId: null,
+      ...(guard === undefined ? {} : { guard }),
+    });
     if (made !== null) {
       // Its branch, when the hook made a git checkout; nothing else is known about it.
       const branch = (await git(["rev-parse", "--abbrev-ref", "HEAD"], made).catch(() => ""))

@@ -486,7 +486,15 @@ function AgentRow(props: {
         <span id={nameId} className={styles.name}>
           {agent.name}
         </span>
-        <Tag>{agent.builtIn ? "Built in" : source?.scope === "user" ? "Personal" : "Project"}</Tag>
+        <Tag>
+          {agent.builtIn
+            ? "Built in"
+            : source?.plugin !== undefined
+              ? "Plugin"
+              : source?.scope === "user"
+                ? "Personal"
+                : "Project"}
+        </Tag>
         {status !== undefined && <Tag tone={status.tone}>{status.label}</Tag>}
         {source !== null && (
           <>

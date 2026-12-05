@@ -40,6 +40,8 @@ export function skillCommand(skill: SkillDefinition): SlashCommand | null {
     argumentHint: skill.argumentHint,
     source: skill.source.scope === "user" ? "user" : "project",
     kind: skill.kind,
+    // Round 5: a plugin's, shown with its plugin's name (the namespace before the colon).
+    ...(skill.source.plugin === undefined ? {} : { plugin: skill.name.split(":")[0] as string }),
     async run(ctx) {
       const session = ctx.session;
       if (session.busy) {

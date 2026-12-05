@@ -80,6 +80,12 @@ function sampleModel(overrides: Partial<MenuModel> = {}): MenuModel {
         accelerator: "CmdOrCtrl+/",
         enabled: true,
       },
+      {
+        type: "item",
+        id: "help.export-diagnostics",
+        label: "Export diagnostics…",
+        enabled: true,
+      },
       { type: "item", id: "help.github", label: "dawg-code on GitHub", enabled: true },
     ],
     dock: [
@@ -287,6 +293,7 @@ describe("the menu bar", () => {
       .map((item) => item.id);
     expect(enabled.sort()).toEqual([
       "app.thirdPartyNotices",
+      "help.export-diagnostics",
       "help.github",
       "help.shortcuts",
       "session.new",

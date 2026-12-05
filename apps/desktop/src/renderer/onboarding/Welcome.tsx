@@ -1,16 +1,26 @@
 import { useId, useState } from "react";
-import type {
-  AddedModelFile,
-  CatalogModel,
-  ConnectServerInput,
-  ModelOption,
-  ModelsState,
-  ServerInfo,
+import {
+  type AddedModelFile,
+  type CatalogModel,
+  type ConnectServerInput,
+  type ModelOption,
+  type ModelsState,
+  RELEASES_URL,
+  type ServerInfo,
 } from "../../shared/bridge.ts";
 import { formatBytes, formatMemory } from "../lib/format.ts";
 import modelStyles from "../models/Models.module.css";
 import { ServerForm } from "../models/ServerForm.tsx";
-import { abilitySentence, archName, catalogFacts, contextLine, originTag } from "../models/text.ts";
+import {
+  abilitySentence,
+  archName,
+  catalogFacts,
+  contextLine,
+  originTag,
+  ROSETTA_LINK,
+  ROSETTA_TEXT,
+  ROSETTA_TITLE,
+} from "../models/text.ts";
 import { foundInName, helperToSetUp, leadModel, serverOf } from "../state/models.ts";
 import type { SetUpModelOptions } from "../state/types.ts";
 import { Button, Icon, Tag } from "../ui/index.ts";
@@ -186,11 +196,15 @@ function NothingFitsCard(props: {
   onToggleMore(): void;
   onAddModelFile(): void;
   onShowServer(): void;
+  onOpenLink(url: string): void;
 }) {
   const { state } = props;
+  // The Intel app on an Apple silicon Mac (through Rosetta) has no runtime that runs here, not
+  // even for a model file: a server, and the Apple silicon download.
+  const rosetta = state.machine.translated === true;
   // Catalog models are for Apple silicon only (the catalog's fit rule), so on an Intel Mac memory
   // is not the reason, and a model on another computer is the way in.
-  const intel = state.machine.arch !== "arm64";
+  const intel = state.machine.arch !== "arm64" || rosetta;
   const smallest = state.catalog.reduce<number | null>(
     (least, entry) => (least === null ? entry.memoryBytes : Math.min(least, entry.memoryBytes)),
     null,
@@ -215,6 +229,24 @@ function NothingFitsCard(props: {
       Connect to a server…
     </Button>
   );
+  if (rosetta) {
+    return (
+      <section className={styles.feature} aria-labelledby="welcome-lead">
+        <div>
+          <h2 id="welcome-lead" className={styles.featureName}>
+            {ROSETTA_TITLE}
+          </h2>
+          <p className={styles.featureText}>{ROSETTA_TEXT}</p>
+        </div>
+        <div className={styles.buttons}>
+          {server}
+          <Button size="lg" icon="external" onClick={() => props.onOpenLink(RELEASES_URL)}>
+            {ROSETTA_LINK}
+          </Button>
+        </div>
+      </section>
+    );
+  }
   return (
     <section className={styles.feature} aria-labelledby="welcome-lead">
       <div>
@@ -403,6 +435,7 @@ export function Welcome(props: WelcomeProps) {
           onToggleMore={() => setMore(!more)}
           onAddModelFile={() => void addModelFile()}
           onShowServer={() => setServerOpen(true)}
+          onOpenLink={props.onOpenLink}
         />
       )}
       {added && <AddedFileCard added={added} onStart={() => props.onSetUp(added.option.id)} />}

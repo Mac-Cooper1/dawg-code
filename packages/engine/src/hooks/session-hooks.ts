@@ -20,9 +20,13 @@
  *   model-switch events), 30 s for prompt, 60 s for agent; on SessionEnd 1.5 s for a handler
  *   without its own (with one, up to 60 s); a handler's `timeout` (seconds) wins.
  */
+import { existsSync } from "node:fs";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
 import {
   EVENTS_WITH_IF,
   type HookDefinition,
+  type HookFile,
   headerVariablesAllowed,
   hookSupport,
   interpolateHeaders,
@@ -44,6 +48,7 @@ import { canonicalJson, definitionsIn, hookId, needsConsent } from "../trust/def
 import type { CodeTrust } from "../trust/index.ts";
 import { type HookAgents, runAgentHook } from "./agent.ts";
 import { runCommand } from "./command.ts";
+import { type FileChangeEvent, FileWatcher, matcherFiles, type WatchFolder } from "./file-watch.ts";
 import { runHttpHook } from "./http.ts";
 import { matcherMatches } from "./match.ts";
 import { type HookMcp, runMcpToolHook } from "./mcp-tool.ts";
@@ -131,6 +136,28 @@ export interface SessionHooksOptions {
    * to that file lets run, so they are not checked against the trust store again.
    */
   agentHooks?: readonly HookDefinition[];
+  /**
+   * Added (round 5): the agent a main session runs as (`--agent`, the `agent` setting): its name
+   * is the hooks' `agent_type`, as documented. Its file's hooks come in `agentHooks`.
+   */
+  agentType?: string;
+  /**
+   * Added (round 5): a folder of the session's own for `CLAUDE_ENV_FILE`, which SessionStart,
+   * CwdChanged and FileChanged hooks write; absent, they get none. Bash sources the files
+   * (`envFiles`) before each command.
+   */
+  envDir?: string;
+  /**
+   * Added (round 5): watch the files FileChanged hooks name, and those `watchPaths` returns, while
+   * the session is open (a main session). `watch` and `debounceMs` are for tests.
+   */
+  watchFiles?: boolean | { watch?: WatchFolder; debounceMs?: number };
+  /**
+   * Added (round 5, plugins): the hook files of the plugins in force (../plugins), read with the
+   * settings files' hooks. Only approved plugins' are passed, so they are not checked against the
+   * trust store again.
+   */
+  pluginHooks?: readonly HookFile[];
   timeouts?: Partial<HookTimeouts>;
   /** What http, prompt, agent and mcp_tool handlers run on. */
   services?: HookServices;
@@ -202,6 +229,8 @@ interface RunContext {
   check?: (result: HandlerResult) => HandlerResult;
   /** Added (round 4, subagents): an agent file's own hooks for this run, already consented to. */
   agentHooks?: readonly HookDefinition[];
+  /** Added (round 5): the `CLAUDE_ENV_FILE` its hooks write (SessionStart, CwdChanged, FileChanged). */
+  envFile?: string;
 }
 
 /** An MCP server's request for input, as Elicitation and ElicitationResult hooks see it. */
@@ -408,10 +437,15 @@ export class SessionHooks {
   #stopActive = false;
   /** Stop-hook continuations since the model last called a tool. */
   #stopsInARow = 0;
+  /** Added (round 5): the files FileChanged hooks watch; made when something names one. */
+  #watcher: FileWatcher | null = null;
+  /** Added (round 5): where FileChanged matchers' names are, the shell's folder (CwdChanged). */
+  #watchCwd: string;
 
   constructor(options: SessionHooksOptions) {
     this.#o = options;
     this.#timeouts = { ...DEFAULT_HOOK_TIMEOUTS, ...options.timeouts };
+    this.#watchCwd = options.cwd;
   }
 
   /** Reads the hooks from the settings files. Called at start and when they change. */
@@ -420,7 +454,9 @@ export class SessionHooks {
       projectDir: this.#o.cwd,
       localDir: this.#o.projectDir,
       homeDir: this.#o.homeDir,
+      ...(this.#o.pluginHooks === undefined ? {} : { plugins: this.#o.pluginHooks }),
     });
+    this.#watchMatcherFiles();
   }
 
   /** The hooks in force, for tests and tools. */
@@ -430,7 +466,14 @@ export class SessionHooks {
 
   /** True when some supported handler for `event` exists (before matchers, trust and switches). */
   has(event: RunningEvent): boolean {
-    if (this.#o.subagent !== undefined && !SUBAGENT_EVENTS.has(event)) return false;
+    if (this.#o.subagent !== undefined && !SUBAGENT_EVENTS.has(event)) {
+      // Round 5: an agent file's own hooks run on more of its events than the settings' do.
+      const loaded = this.#loaded;
+      if (loaded === null || loaded.disabledBy !== null) return false;
+      return (this.#o.agentHooks ?? []).some(
+        (h) => h.event === event && hookSupport(h, loaded.http).status !== "not-supported",
+      );
+    }
     return this.#hasAny(event, this.#o.agentHooks ?? []);
   }
 
@@ -454,9 +497,122 @@ export class SessionHooks {
     this.#stopsInARow = 0;
   }
 
-  /** Stops background hooks. */
+  /** Stops background hooks, and the file watcher. */
   close(): void {
     this.#background.abort();
+    this.#watcher?.close();
+    this.#watcher = null;
+  }
+
+  // Round 5: FileChanged, watchPaths and CLAUDE_ENV_FILE --------------------------------------
+
+  /** The files watched now (absolute), for tests and the report. */
+  get watchedFiles(): string[] {
+    return this.#watcher?.files ?? [];
+  }
+
+  /** The `CLAUDE_ENV_FILE` of one group of events, or null when the session keeps none. */
+  #envFile(kind: "session" | "cwd"): string | null {
+    const dir = this.#o.envDir;
+    return dir === undefined ? null : path.join(dir, `${kind}.sh`);
+  }
+
+  /**
+   * The env files Bash sources before each command, in order: SessionStart's, then CwdChanged's
+   * and FileChanged's. Only those that exist.
+   */
+  envFiles(): string[] {
+    return [this.#envFile("session"), this.#envFile("cwd")].filter(
+      (file): file is string => file !== null && existsSync(file),
+    );
+  }
+
+  /**
+   * A new opening of the session (startup, resume, `/clear`, a fork): the env files start empty,
+   * as SessionStart hooks write theirs again. A compaction keeps them.
+   */
+  async resetEnvFiles(source: "startup" | "resume" | "clear" | "compact" | "fork"): Promise<void> {
+    if (source === "compact") return;
+    for (const file of [this.#envFile("session"), this.#envFile("cwd")]) {
+      if (file !== null) await rm(file, { force: true }).catch(() => {});
+    }
+  }
+
+  /** Makes an env file's folder, and the file, so a hook's `>>` can append to it. */
+  async #prepareEnvFile(kind: "session" | "cwd", empty = false): Promise<string | undefined> {
+    const file = this.#envFile(kind);
+    if (file === null) return undefined;
+    try {
+      await mkdir(path.dirname(file), { recursive: true });
+      if (empty) await writeFile(file, "");
+      else await writeFile(file, "", { flag: "a" });
+      return file;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The watcher, made when first needed (only a main session watches). */
+  #ensureWatcher(): FileWatcher | null {
+    const option = this.#o.watchFiles;
+    if (option === undefined || option === false || this.#background.signal.aborted) return null;
+    if (this.#watcher === null) {
+      const custom = option === true ? {} : option;
+      this.#watcher = new FileWatcher({
+        onChange: (file, event) => void this.fileChanged({ filePath: file, event }),
+        ...(custom.watch === undefined ? {} : { watch: custom.watch }),
+        ...(custom.debounceMs === undefined ? {} : { debounceMs: custom.debounceMs }),
+      });
+    }
+    return this.#watcher;
+  }
+
+  /** The files FileChanged matchers name, in the shell's folder: always watched. */
+  #watchMatcherFiles(): void {
+    if (this.#o.watchFiles === undefined || this.#o.watchFiles === false) return;
+    const loaded = this.#loaded;
+    const hooks =
+      loaded === null || loaded.disabledBy !== null
+        ? []
+        : [...loaded.hooks, ...(this.#o.agentHooks ?? [])].filter(
+            (h) =>
+              h.event === "FileChanged" && hookSupport(h, loaded.http).status !== "not-supported",
+          );
+    const files = [...new Set(hooks.flatMap((h) => matcherFiles(h.matcher, this.#watchCwd)))];
+    if (files.length === 0 && this.#watcher === null) return;
+    this.#ensureWatcher()?.setFixed(files);
+  }
+
+  /** What the hooks that ran returned as `watchPaths`: it replaces the dynamic list. */
+  #applyWatchPaths(ran: readonly Ran[]): void {
+    const lists = ran.flatMap((r) => (r.result.watchPaths === null ? [] : [r.result.watchPaths]));
+    if (lists.length === 0) return;
+    const paths = [...new Set(lists.flat())];
+    if (paths.length === 0 && this.#watcher === null) return;
+    this.#ensureWatcher()?.setDynamic(paths);
+  }
+
+  /**
+   * A watched file changed on disk (reference, "FileChanged"): the hooks whose matcher matches
+   * its name run in the background with `file_path` and `event`. They cannot block anything;
+   * their `watchPaths` replaces the watched list, and their system message shows in `hook.ran`.
+   */
+  async fileChanged(change: {
+    filePath: string;
+    event: FileChangeEvent;
+    turnId?: string | null;
+  }): Promise<void> {
+    if (this.#background.signal.aborted || !this.has("FileChanged")) return;
+    const envFile = await this.#prepareEnvFile("cwd");
+    const ran = await this.#run("FileChanged", {
+      matchValue: path.basename(change.filePath),
+      fields: { file_path: change.filePath, event: change.event },
+      turnId: change.turnId ?? null,
+      toolCallId: null,
+      signal: this.#background.signal,
+      ...(envFile === undefined ? {} : { envFile }),
+    });
+    this.#applyWatchPaths(ran);
   }
 
   // -------------------------------------------------------------------------------------------
@@ -620,6 +776,8 @@ export class SessionHooks {
     model: string | null;
     signal?: AbortSignal;
   }): Promise<HookEffects> {
+    // Round 5: what they write to CLAUDE_ENV_FILE reaches the session's later Bash commands.
+    const envFile = await this.#prepareEnvFile("session");
     const ran = await this.#run("SessionStart", {
       matchValue: start.source,
       fields: { source: start.source, ...(start.model === null ? {} : { model: start.model }) },
@@ -630,7 +788,9 @@ export class SessionHooks {
       // At launch the session's MCP servers are not there for hooks yet; after /clear or a
       // compaction they are.
       mcpReady: start.source === "clear" || start.source === "compact",
+      ...(envFile === undefined ? {} : { envFile }),
     });
+    this.#applyWatchPaths(ran);
     return this.#effects("SessionStart", ran, (text) => `added this context:\n\n${text}`);
   }
 
@@ -1113,14 +1273,21 @@ export class SessionHooks {
     newCwd: string;
     turnId: string | null;
   }): Promise<void> {
+    // Round 5: FileChanged matchers name files in the new folder from now on.
+    this.#watchCwd = change.newCwd;
+    this.#watchMatcherFiles();
     if (!this.has("CwdChanged")) return;
-    await this.#run("CwdChanged", {
+    // Round 5: what CwdChanged and FileChanged hooks wrote lasts until the next CwdChanged.
+    const envFile = await this.#prepareEnvFile("cwd", true);
+    const ran = await this.#run("CwdChanged", {
       matchValue: null,
       fields: { cwd: change.newCwd, old_cwd: change.oldCwd, new_cwd: change.newCwd },
       turnId: change.turnId,
       toolCallId: null,
       signal: this.#background.signal,
+      ...(envFile === undefined ? {} : { envFile }),
     });
+    this.#applyWatchPaths(ran);
   }
 
   /**
@@ -1310,6 +1477,42 @@ export class SessionHooks {
     return { path: ran[0]?.result.worktreePath as string };
   }
 
+  /**
+   * Added (round 5): dawg is about to remove a worktree a WorktreeCreate hook made (reference,
+   * "WorktreeRemove"): the hooks replace git. Resolves with null when no hook runs (git removes
+   * it, as before). Otherwise `removed` says whether the folder is gone: a hook that fails with
+   * the folder still there fails the removal, and one that exits 0 and leaves it keeps it, with
+   * no fallback to git (as documented). What they print is not used.
+   */
+  async worktreeRemove(request: {
+    worktreePath: string;
+    turnId: string | null;
+    signal?: AbortSignal;
+  }): Promise<{ removed: boolean; reason: string | null } | null> {
+    if (!this.has("WorktreeRemove")) return null;
+    const ran = await this.#run("WorktreeRemove", {
+      matchValue: null,
+      fields: { worktree_path: request.worktreePath },
+      turnId: request.turnId,
+      toolCallId: null,
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+    });
+    if (ran.length === 0) return null;
+    const gone = await stat(request.worktreePath).then(
+      () => false,
+      () => true,
+    );
+    if (gone) return { removed: true, reason: null };
+    const failed = ran.find((r) => r.result.outcome !== "success");
+    return {
+      removed: false,
+      reason:
+        failed === undefined
+          ? `The WorktreeRemove hook (${label(ran[0]?.hook as HookDefinition)}) left the folder in place.`
+          : `The WorktreeRemove hook (${label(failed.hook)}) failed${failed.result.message === null ? "." : `: ${failed.result.message}`}`,
+    };
+  }
+
   // -------------------------------------------------------------------------------------------
   // Running
   // -------------------------------------------------------------------------------------------
@@ -1340,7 +1543,11 @@ export class SessionHooks {
     const seen = new Set<string>();
     // An agent file's own hooks come after the settings' (round 4, subagents).
     const own = [...(this.#o.agentHooks ?? []), ...(ctx.agentHooks ?? [])];
-    for (const hook of [...loaded.hooks, ...own]) {
+    // Round 5: in a subagent, the settings' hooks fire on its tool events only; its own file's
+    // hooks fire on the other events it has too.
+    const settings =
+      this.#o.subagent !== undefined && !SUBAGENT_EVENTS.has(event) ? [] : loaded.hooks;
+    for (const hook of [...settings, ...own]) {
       if (hook.event !== event) continue;
       if (hookSupport(hook, loaded.http).status === "not-supported") continue;
       if (hook.handler.type === "mcp_tool" && ctx.mcpReady === false) continue;
@@ -1350,8 +1557,12 @@ export class SessionHooks {
         if (!EVENTS_WITH_IF.has(event) || ctx.ifMatches === undefined) continue;
         if (!ctx.ifMatches(hook.handler.if)) continue;
       }
-      // Identical handlers run once; the first (highest precedence) is the one reported.
-      const key = canonicalJson(hook.handler.raw);
+      // Identical handlers run once; the first (highest precedence) is the one reported. Two
+      // plugins' handlers written alike are not identical: each runs in its own plugin's folder
+      // (round 5 review: `${CLAUDE_PLUGIN_ROOT}` comes from the environment they get).
+      const key = canonicalJson(
+        hook.handler.env === undefined ? hook.handler.raw : [hook.handler.raw, hook.handler.env],
+      );
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(hook);
@@ -1430,6 +1641,10 @@ export class SessionHooks {
       ...(this.#o.subagent === undefined
         ? {}
         : { agent_id: this.#o.subagent.agentId, agent_type: this.#o.subagent.agentType }),
+      // Round 5: "present when the session uses --agent".
+      ...(this.#o.subagent === undefined && this.#o.agentType !== undefined
+        ? { agent_type: this.#o.agentType }
+        : {}),
       ...fields,
     };
   }
@@ -1527,7 +1742,8 @@ export class SessionHooks {
             command: handler.command ?? "",
             args: handler.args,
             cwd: this.#o.cwd,
-            env: input.env,
+            // Round 5: a plugin's hooks also get its variables (CLAUDE_PLUGIN_ROOT and DATA).
+            env: handler.env === undefined ? input.env : { ...input.env, ...handler.env },
             stdin: input.json,
           });
           return interpretRun(event, handler, run);
@@ -1558,7 +1774,10 @@ export class SessionHooks {
     ];
     if (hooks.length === 0) return [];
     const object = this.#input(event, ctx.fields);
-    const input = { object, json: JSON.stringify(object), env: this.#env() };
+    const env = this.#env();
+    // Round 5: SessionStart, CwdChanged and FileChanged hooks get CLAUDE_ENV_FILE.
+    if (ctx.envFile !== undefined) env.CLAUDE_ENV_FILE = ctx.envFile;
+    const input = { object, json: JSON.stringify(object), env };
     const start = (hook: HookDefinition, signal: AbortSignal | undefined): Promise<Ran> =>
       this.#runOne(event, hook, ctx, input, signal).then((ran) => {
         const result = ctx.check === undefined ? ran : ctx.check(ran);

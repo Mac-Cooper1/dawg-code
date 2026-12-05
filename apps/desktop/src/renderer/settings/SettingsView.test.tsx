@@ -121,6 +121,7 @@ describe.each(THEMES)("SettingsView (%s)", (theme) => {
       "Skills and commands",
       "Subagents",
       "MCP servers",
+      "Plugins",
       "Web",
       "Shortcuts",
     ]);

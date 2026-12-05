@@ -68,6 +68,8 @@ export interface SlashCommand {
   source?: "builtin" | "user" | "project";
   /** A slash command, or a skill the person can also run by name. Default "command". */
   kind?: "command" | "skill";
+  /** Added (round 5): the plugin it comes from, by name (../plugins). */
+  plugin?: string;
   run(context: CommandContext): CommandResult | Promise<CommandResult>;
 }
 

@@ -86,6 +86,8 @@ export function SessionArea(props: { sessionId: SessionId }) {
           actions.setItemOpen(subagent.agent.sessionId, itemId, open)
         }
         onOpenLink={openExternal}
+        // Round 5: the person's message to an agent whose turn is over.
+        onSend={(message) => actions.sendToSubagent(sessionId, agentId, message)}
       />
     );
   }

@@ -1,19 +1,21 @@
 import { Switch } from "radix-ui";
 import { useId, useState } from "react";
-import type {
-  AddedModelFile,
-  CatalogModel,
-  DownloadState,
-  HelperInfo,
-  ModelOption,
-  ModelsState,
-  ServerInfo,
+import {
+  type AddedModelFile,
+  type CatalogModel,
+  type DownloadState,
+  type HelperInfo,
+  type ModelOption,
+  type ModelsState,
+  RELEASES_URL,
+  type ServerInfo,
 } from "../../shared/bridge.ts";
 import { run } from "../app/run.ts";
 import { formatBytes, formatMemory } from "../lib/format.ts";
 import { CancelDownloadDialog } from "../models/CancelDownloadDialog.tsx";
 import modelStyles from "../models/Models.module.css";
 import { ProgressBar } from "../models/ProgressBar.tsx";
+import { RosettaNotice } from "../models/RosettaNotice.tsx";
 import { ServerForm } from "../models/ServerForm.tsx";
 import {
   catalogFacts,
@@ -696,6 +698,7 @@ export function ModelsPage(props: ModelsPageProps) {
   }
 
   const bundled = state.installed.filter((option) => option.source === "bundled");
+  const rosetta = state.machine.translated === true;
   // The helper's download shows in its own section.
   const downloads = state.downloads.filter(
     (download) => download.phase !== "cancelled" && !isHelperId(state, download.modelId),
@@ -721,6 +724,7 @@ export function ModelsPage(props: ModelsPageProps) {
       <p className={styles.lead}>
         What runs your sessions. Everything here stays on this Mac unless you connect a server.
       </p>
+      {rosetta && <RosettaNotice onOpenReleases={() => run(actions.openExternal(RELEASES_URL))} />}
 
       <h2 className={styles.h2}>Running now</h2>
       <RunningCard state={state} actions={actions} />
@@ -758,14 +762,17 @@ export function ModelsPage(props: ModelsPageProps) {
             <IconButton icon="close" size="sm" label="Dismiss" onClick={() => setAdded(null)} />
           </div>
         )}
-        <div className={modelStyles.row}>
-          <Button variant="ghost" icon="file" onClick={() => void addModelFile()}>
-            Add a model file (.gguf)…
-          </Button>
-          <span className={`${modelStyles.grow} ${modelStyles.meta}`}>
-            Any GGUF works. The memory check is skipped after a warning.
-          </span>
-        </div>
+        {/* A model file runs on the bundled runtime, which the Intel app cannot run here. */}
+        {!rosetta && (
+          <div className={modelStyles.row}>
+            <Button variant="ghost" icon="file" onClick={() => void addModelFile()}>
+              Add a model file (.gguf)…
+            </Button>
+            <span className={`${modelStyles.grow} ${modelStyles.meta}`}>
+              Any GGUF works. The memory check is skipped after a warning.
+            </span>
+          </div>
+        )}
       </div>
 
       {helper && (

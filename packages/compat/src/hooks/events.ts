@@ -48,6 +48,9 @@ export const RUNNING_TIER_3_EVENTS = [
   "WorktreeCreate",
   "PreModelSwitch",
   "PostModelSwitch",
+  // Added (Phase 4, round 5).
+  "FileChanged",
+  "WorktreeRemove",
 ] as const;
 export type RunningTier3Event = (typeof RUNNING_TIER_3_EVENTS)[number];
 
@@ -57,16 +60,12 @@ export type RunningTier3Event = (typeof RUNNING_TIER_3_EVENTS)[number];
  */
 export const UNSUPPORTED_EVENT_REASONS: Readonly<Record<string, string>> = {
   Setup:
-    "it fires only with Claude Code's --init, --init-only and --maintenance flags, which dawg does not have.",
+    "it fires only when Claude Code starts with --init-only, or with --init or --maintenance and -p, to set up or maintain a repository without a conversation; dawg has no such start-up modes.",
   PermissionDenied:
     "it fires when auto mode's classifier refuses a call, and dawg has no auto mode.",
   TeammateIdle: "it fires for agent team teammates, and dawg has no agent teams.",
-  FileChanged:
-    "it needs a file watcher in the session, which dawg does not have, so watched files and watchPaths are not followed.",
   MessageDisplay:
-    "dawg shows the model's text as it streams and keeps no separate display text, so a replacement could not be shown.",
-  WorktreeRemove:
-    "dawg's worktree sessions are made and removed by the app without hooks, and for a subagent's worktree Claude Code does not run it either.",
+    "it replaces the text people see while the model's message streams, keeping the original for the transcript; dawg's app and command line show the streamed text itself and keep no second, display-only copy, so a replacement could not be shown.",
   TaskCreated:
     "it fires for the TaskCreate tool, and dawg has TodoWrite instead; in a session with TodoWrite and no Task tools Claude Code does not fire it either.",
   TaskCompleted:

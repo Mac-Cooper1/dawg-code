@@ -36,6 +36,18 @@ const BYPASS_DISABLE_VALUE = "disable";
  */
 const HOSTED_ENV_PREFIXES = ["ANTHROPIC_", "CLAUDE_CODE_"];
 
+/**
+ * Added (round 5): the variables among those that dawg honours, so they are taken from `.claude`
+ * files too: the subagent model and the effort levels (engine/src/agents/env.ts). They hold no
+ * secrets, and a model name in them is mapped, not obeyed.
+ */
+const HONOURED_HOSTED_ENV: ReadonlySet<string> = new Set([
+  "CLAUDE_CODE_SUBAGENT_MODEL",
+  "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
+  "CLAUDE_CODE_EFFORT_LEVEL",
+  "CLAUDE_CODE_SUBAGENT_EFFORT",
+]);
+
 /** Keys that describe the file rather than configure anything. Not reported as ignored. */
 const METADATA_KEYS = new Set(["$schema"]);
 
@@ -172,7 +184,11 @@ function parseEnv(value: unknown, path: string, origin: SettingsOrigin, into: Pa
   const entries: [string, string][] = [];
   for (const [name, entry] of Object.entries(value)) {
     const dotted = `env.${name}`;
-    if (origin === "claude" && HOSTED_ENV_PREFIXES.some((p) => name.startsWith(p))) {
+    if (
+      origin === "claude" &&
+      !HONOURED_HOSTED_ENV.has(name) &&
+      HOSTED_ENV_PREFIXES.some((p) => name.startsWith(p))
+    ) {
       into.ignoredKeys.push(dotted);
       continue;
     }

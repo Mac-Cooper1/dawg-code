@@ -644,7 +644,10 @@ describe("Settings → Subagents' listing", () => {
         { event: "UserPromptSubmit", name: "UserPromptSubmit: ./never.sh", runs: false },
       ],
     });
-    expect(reviewer?.notes[0]).toContain("its hooks wait for you to approve the project's code");
+    // Round 5 (review): its initialPrompt waits for the approval too.
+    expect(reviewer?.notes[0]).toContain(
+      "its hooks and its initialPrompt wait for you to approve the project's code",
+    );
     const mine = listing.agents.find((a) => a.name === "mine");
     expect(mine).toMatchObject({ consent: "not-needed", color: "green", background: true });
     expect(listing.agents.find((a) => a.name === "Explore")).toMatchObject({

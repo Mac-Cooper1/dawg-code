@@ -302,6 +302,33 @@ describe.each(THEMES)("First run (%s)", (theme) => {
     ).toEqual(["Connect to a server…", "Add a model file…", "Show the catalog"]);
   });
 
+  it("on the Intel app under Rosetta, points to the Apple silicon download and leads with a server", async () => {
+    // What main sends when Electron says the app runs translated (app.runningUnderARM64Translation).
+    const { user, openExternal } = await setup(theme, "small", (state) => ({
+      ...state,
+      machine: { ...state.machine, chip: "Apple M2 Pro", arch: "arm64", translated: true },
+      catalog: state.catalog.map((entry) => ({
+        ...entry,
+        recommended: false,
+        fits: false,
+        fitNote: "Needs the Apple silicon download of dawg-code.",
+      })),
+    }));
+    expect(screen.getByText("Apple silicon, this app through Rosetta")).toBeInTheDocument();
+    const card = screen.getByRole("region", { name: "This is the Intel version of dawg-code" });
+    expect(card).toHaveTextContent(
+      "This Mac has Apple silicon, but this copy of dawg-code is built for Intel Macs and runs through Rosetta, so it cannot run models here. The Apple silicon download runs models on this Mac.",
+    );
+    // No model file: it would run on the runtime this app does not carry for this Mac.
+    expect(
+      within(card)
+        .getAllByRole("button")
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(["Connect to a server…", "Get the Apple silicon download"]);
+    await user.click(within(card).getByRole("button", { name: "Get the Apple silicon download" }));
+    expect(openExternal).toHaveBeenCalledWith("https://github.com/Mac-Cooper1/dawg-code/releases");
+  });
+
   it("on a Mac nothing fits, says so and leads with a model file and a server", async () => {
     const { user } = await setup(theme, "small");
     expect(

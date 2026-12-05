@@ -50,6 +50,7 @@ import type {
   SessionStatus,
   SessionSummary,
   SkillInfo,
+  StatusLine,
   StopReason,
   SubagentDefinition,
   SubagentInfo,
@@ -75,7 +76,10 @@ import type {
   WindowState,
   WorkspaceInfo,
 } from "../../shared/bridge.ts";
+import type { KeybindingsState } from "../../shared/keybindings.ts";
 import type { SessionInternals } from "./internals.ts";
+import type { OutputStyleActions } from "./output-styles.ts";
+import type { PluginActions } from "./plugins.ts";
 
 export type {
   AddedModelFile,
@@ -412,6 +416,11 @@ export interface SessionView {
    */
   subagents: SubagentInfo[];
   usage: Usage | null;
+  /**
+   * The `statusLine` command's latest output (round 5), from the snapshot and `statusLine.updated`;
+   * null when no status line is set up or the engine sends none.
+   */
+  statusLine: StatusLine | null;
   commands: CommandInfo[];
   activeTurnId: string | null;
   promptProgress: PromptProgressView | null;
@@ -481,6 +490,7 @@ export type SettingsPage =
   | "skills"
   | "subagents"
   | "mcp"
+  | "plugins"
   | "web"
   | "shortcuts";
 
@@ -521,6 +531,16 @@ export interface NewSessionOffer {
   busy: boolean;
   /** Why the last try failed, as a sentence; null otherwise. */
   error: string | null;
+  /**
+   * Added (round 5): the agents a session here can run as (`project.subagents`, custom ones that
+   * can be used), read when the dialog opens; empty until then.
+   */
+  agents?: readonly { name: string; description: string }[];
+  /**
+   * Added (round 5, review): the agent the `agent` setting names, when it is one of `agents`,
+   * with the settings file that names it, shortened for display; null for none.
+   */
+  defaultAgent?: { name: string; file: string } | null;
 }
 
 /**
@@ -764,6 +784,11 @@ export interface AppState {
   liveBatches: Record<SessionId, number>;
   /** Subagent transcripts read so far, by the child session's id. */
   subagentTranscripts: Record<SessionId, SubagentTranscript>;
+  /**
+   * The keybindings files (round 5): `~/.dawg/keybindings.json` over Claude Code's, as main read
+   * them, kept current as they change. Null until loaded, and with a main that has none.
+   */
+  keybindings: KeybindingsState | null;
 }
 
 /** One read of a background command's output (`background.output`). */
@@ -844,6 +869,8 @@ export interface TitleBarView {
   worktreeLabel: string | null;
   /** The label's tooltip: "Runs in a worktree on dawg/split-cents, made from main". */
   worktreeTitle?: string | null;
+  /** Added (round 5): the agent the session runs as ("code-reviewer"); null for dawg itself. */
+  agentName?: string | null;
   /** Totals of the diffs this session's edits made. Null when there are none. */
   changes: { files: number; additions: number; deletions: number } | null;
   /** Null when the session has no task list. */
@@ -933,6 +960,8 @@ export interface ComposerView {
   /** Images attached to the draft that were not kept when dawg-code quit; 0 when none. */
   draftImagesNotKept: number;
   canAttachImages: boolean;
+  /** The status line under the composer (round 5); null when there is none to show. */
+  statusLine: StatusLine | null;
 }
 
 /** The Tasks pane: the agent's task list and its background commands. */
@@ -991,7 +1020,7 @@ export interface AppChromeView {
 // Actions
 // =============================================================================================
 
-export interface AppActions {
+export interface AppActions extends PluginActions, OutputStyleActions {
   // --- Lifecycle -----------------------------------------------------------------------------
   /**
    * Loads settings, window state and models through the bridge, connects to the engine
@@ -1056,7 +1085,16 @@ export interface AppActions {
    * Answers the new-session dialog: `{ worktree }` starts the session there (null: the project
    * folder), null cancels. When the worktree cannot be made, the dialog stays open with `error`.
    */
-  answerNewSessionOffer(answer: { worktree: WorktreeChoice | null } | null): Promise<void>;
+  answerNewSessionOffer(
+    answer: {
+      worktree: WorktreeChoice | null;
+      /**
+       * Round 5: the agent the session runs as (`session.create`'s `agent`). Absent: the one the
+       * `agent` setting names, if any. Round 5 (review): null for none, whatever the setting says.
+       */
+      agent?: string | null;
+    } | null,
+  ): Promise<void>;
   /**
    * Registers the session's directories with main (`workspace.track`) and keeps the answer in
    * `workspaces`. Repeated calls with unchanged directories share one request. Null when main
@@ -1134,6 +1172,11 @@ export interface AppActions {
   ): Promise<{ path: string; agent: SubagentDefinition } | { error: string }>;
   /** Opens an agent, skill or command file in the person's own editor; a notice says if it failed. */
   openConfigFile(path: string): Promise<void>;
+  /**
+   * `/keybindings` and Settings → Shortcuts (round 5): opens `~/.dawg/keybindings.json`, made
+   * from a template when it is missing; a notice says if it failed.
+   */
+  openKeybindings(): Promise<void>;
   /**
    * Settings → MCP servers: the servers a project's sessions get, or (null) only the person's
    * own, with their state (`mcp.list`). Never throws: a failure comes back as `{ error }`.
@@ -1287,6 +1330,12 @@ export interface AppActions {
   closeSubagent(): void;
   /** Stops a queued or running subagent (`subagent.stop`). False when it failed. */
   stopSubagent(sessionId: SessionId, agentId: string): Promise<boolean>;
+  /**
+   * Added (round 5): the person's message to a subagent whose turn is over, the one they stopped
+   * included, typed in its transcript (`subagent.send`). It goes on in the background. False
+   * when it failed (a notice says why).
+   */
+  sendToSubagent(sessionId: SessionId, agentId: string, message: string): Promise<boolean>;
 
   // --- Rewind and memory (Phase 4) --------------------------------------------------------------
   /**

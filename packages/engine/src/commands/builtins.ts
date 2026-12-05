@@ -15,9 +15,13 @@ import {
   type Usage,
 } from "@dawg/protocol";
 import { agentsCommand } from "../agents/command.ts";
+import { keybindingsCommand } from "../keybindings/command.ts";
 import { mcpCommand } from "../mcp/command.ts";
+import { outputStyleCommand } from "../output-styles/command.ts";
+import { pluginCommand } from "../plugins/command.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
+import { statusLineCommand } from "../status-line/command.ts";
 import { chooseInstructionFile, initPrompt } from "./init.ts";
 import { memoryCommand } from "./memory.ts";
 import { splitArguments } from "./registry.ts";
@@ -681,4 +685,10 @@ export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
   memoryCommand,
   mcpCommand,
   agentsCommand,
+  // Round 5: output styles, the status line and keybindings.
+  outputStyleCommand,
+  statusLineCommand,
+  keybindingsCommand,
+  // Round 5: plugins and marketplaces (../plugins).
+  pluginCommand,
 ].map((c) => ({ ...c, source: "builtin" }));

@@ -14,6 +14,13 @@
  * deliberately.
  */
 import { z } from "zod";
+import type {
+  DiagnosticsPreview,
+  DiagnosticsRequest,
+  DiagnosticsSaveInput,
+  DiagnosticsSaveResult,
+} from "./diagnostics.ts";
+import type { KeybindingsOpenResult, KeybindingsState } from "./keybindings.ts";
 
 export const BRIDGE_VERSION = 1;
 
@@ -201,6 +208,11 @@ export const MachineInfoSchema = z.object({
   /** Free space where models are stored. */
   freeDiskBytes: z.number().int().nonnegative(),
   macosVersion: z.string(),
+  /**
+   * True when this copy of the app runs through Rosetta: the Intel app on an Apple silicon Mac
+   * (`arch` is still the Mac's, arm64). It cannot run models here; the Apple silicon download can.
+   */
+  translated: z.boolean().optional(),
 });
 export type MachineInfo = z.infer<typeof MachineInfoSchema>;
 
@@ -907,6 +919,9 @@ export interface WebCheckResult {
 /** Help → "dawg-code on GitHub". */
 export const PROJECT_URL = "https://github.com/Mac-Cooper1/dawg-code";
 
+/** Where the downloads are: the Apple silicon and Intel apps. Opened in the browser, never fetched. */
+export const RELEASES_URL = `${PROJECT_URL}/releases`;
+
 /**
  * A registry action ("session.fork", "model:qwen3-8b"), or one of the Dock menu's sessions
  * (`MENU_OPEN_SESSION` and the session's id).
@@ -1224,6 +1239,30 @@ export interface DawgBridge {
     check(input: WebCheckInput): Promise<WebCheckResult>;
   };
 
+  /**
+   * Export diagnostics (shared/diagnostics.ts): what a zip would hold, then the zip, saved where
+   * the person chooses in the save panel main shows. Nothing is uploaded.
+   */
+  readonly diagnostics: {
+    preview(request: DiagnosticsRequest): Promise<DiagnosticsPreview>;
+    /** Asks where to save, then writes the zip; `{ saved: false }` when the person cancels. */
+    save(input: DiagnosticsSaveInput): Promise<DiagnosticsSaveResult>;
+    /** Shows a zip saved just now in Finder. Any other path rejects. */
+    reveal(path: string): Promise<void>;
+  };
+
+  /**
+   * Keybindings (shared/keybindings.ts): `~/.dawg/keybindings.json` over Claude Code's
+   * `~/.claude/keybindings.json`, key by key. Main watches both files.
+   */
+  readonly keybindings: {
+    get(): Promise<KeybindingsState>;
+    /** Makes `~/.dawg/keybindings.json` from a template when it is missing, then opens it. */
+    open(): Promise<KeybindingsOpenResult>;
+    /** Called after either file changes on disk, with the new state. */
+    onChanged(listener: (state: KeybindingsState) => void): Unsubscribe;
+  };
+
   readonly dialogs: {
     /** The native folder picker. Resolves to an absolute path, or null when cancelled. */
     chooseFolder(options?: ChooseFolderOptions): Promise<string | null>;
@@ -1319,6 +1358,12 @@ export const IPC = {
   webWrite: "dawg:web:write",
   webRemoveKey: "dawg:web:remove-key",
   webCheck: "dawg:web:check",
+  diagnosticsPreview: "dawg:diagnostics:preview",
+  diagnosticsSave: "dawg:diagnostics:save",
+  diagnosticsReveal: "dawg:diagnostics:reveal",
+  keybindingsGet: "dawg:keybindings:get",
+  keybindingsOpen: "dawg:keybindings:open",
+  keybindingsChanged: "dawg:keybindings:changed",
   chooseFolder: "dawg:dialogs:choose-folder",
   openExternal: "dawg:shell:open-external",
   openConfigFile: "dawg:shell:open-config-file",

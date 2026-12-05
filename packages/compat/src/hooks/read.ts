@@ -59,6 +59,11 @@ export interface HookHandler {
   unknownKeys: string[];
   /** The handler exactly as written, so consent can cover every byte of it. */
   raw: Record<string, unknown>;
+  /**
+   * Added (round 5, plugins): variables set in the environment of a command hook, on top of the
+   * session's. A plugin's hooks get `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA` (../plugins).
+   */
+  env?: Readonly<Record<string, string>>;
 }
 
 /** One handler of one matcher group of one event, in one settings file. */
@@ -114,6 +119,11 @@ export interface LoadHooksOptions {
   /** Where the personal files are read from (a worktree's main project); default the project. */
   localDir?: string | null;
   homeDir: string;
+  /**
+   * Added (round 5): the hook files of the plugins in force (../plugins), after the settings
+   * files. Their consent is the plugin's, settled before they are passed in.
+   */
+  plugins?: readonly HookFile[];
 }
 
 /** Handler keys the hooks reference documents, by handler type ("*" for every type). */
@@ -499,6 +509,7 @@ export function hookSources(options: LoadHooksOptions): CompatSource[] {
 /** Reads the hooks of every settings file that applies. Never throws for a bad file. */
 export async function loadHooks(options: LoadHooksOptions): Promise<LoadedHooks> {
   const files = await Promise.all(hookSources(options).map((source) => readHookFile(source)));
+  files.push(...(options.plugins ?? []));
   const setting = files.find((file) => file.disableAllHooks !== null);
   return {
     files,

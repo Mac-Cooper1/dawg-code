@@ -231,6 +231,14 @@ export const ProjectSubagentsResultSchema = z.object({
   agents: z.array(SubagentDefinitionSchema),
   /** Where `subagent.create` writes: `~/.dawg/agents` and the project's `.dawg/agents` (null without a project). */
   folders: z.object({ user: z.string(), project: z.string().nullable() }),
+  /**
+   * Added (round 5, review): the agent the `agent` setting names for the project's new sessions,
+   * with the settings file that names it; null when none does. Absent from older engines.
+   */
+  defaultAgent: z
+    .object({ name: z.string().min(1), source: CompatSourceSchema })
+    .nullable()
+    .optional(),
 });
 
 /**
@@ -281,3 +289,39 @@ export const SubagentCreateResultSchema = z.object({
  */
 export const SessionAgentsSchema = z.record(z.string().min(1), z.record(z.string(), z.unknown()));
 export type SessionAgents = z.infer<typeof SessionAgentsSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// Added (Phase 4, round 5): an agent as the main session, and the person resuming an agent
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The agent a whole session runs as (`session.create`'s `agent`, the command line's `--agent`,
+ * the `agent` setting): its prompt, tools, mode, effort, MCP servers, hooks and memory apply to
+ * the main conversation. A built-in's name works too.
+ */
+export const MainAgentNameSchema = z.string().trim().min(1).max(256);
+
+/**
+ * The person's own message to a subagent of an open session that has finished, failed or been
+ * stopped (typed into its transcript in the app). It goes to the agent as `SendMessage` would,
+ * and the agent works on it in the background; the parent session is told when it ends, as for
+ * any background agent. An agent the person stopped takes it too, and the model may send it
+ * more work again afterwards. InvalidState while the agent is still working, or when its type
+ * is no longer defined; InvalidParams for an agent the session does not have.
+ */
+export const SubagentSendParamsSchema = z.object({
+  /** The parent session, open on this connection. */
+  sessionId: SessionIdSchema,
+  agentId: z.string().min(1),
+  message: z.string().trim().min(1),
+});
+
+export const SubagentSendResultSchema = z.object({
+  /** The agent as it is now: queued or running with the person's message. */
+  agent: SubagentInfoSchema,
+});
+
+export const SubagentSendMethod = {
+  params: SubagentSendParamsSchema,
+  result: SubagentSendResultSchema,
+};

@@ -38,6 +38,8 @@ export async function projectSkills(input: {
   projectDir: string | null;
   /** dawg's own commands, which keep their names. */
   builtins: CommandRegistry;
+  /** Round 5: the skills and commands of the plugins that are on (../plugins). */
+  plugins?: readonly SkillDefinition[];
 }): Promise<{ projectDir: string | null; skills: SkillInfo[]; commands: SkillInfo[] }> {
   const reserved = registryNames(input.builtins);
   const set = await loadSkills({
@@ -45,6 +47,7 @@ export async function projectSkills(input: {
     cwd: input.projectDir,
     nested: true,
     reservedNames: reserved,
+    ...(input.plugins === undefined ? {} : { plugins: input.plugins }),
   });
   const reservedSet = new Set(reserved);
   // By name, then in precedence order (the one in use first).

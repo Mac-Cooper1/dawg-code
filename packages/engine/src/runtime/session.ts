@@ -15,7 +15,9 @@ import {
   type InstructionSet,
   loadInstructions,
   localSettingsPath,
+  type OutputStyleFolder,
   type PermissionRule,
+  type PluginComponents,
   renderInstructions,
   type Settings,
   type SettingsFileRef,
@@ -46,13 +48,17 @@ import {
   type TaskItem,
   type ToolDisplay,
 } from "@dawg/protocol";
+import { readAgentEnvironment } from "../agents/env.ts";
 import {
   AGENTS_STATE_KEY,
   type AgentHost,
   openChildRuntime,
   SubagentManager,
   type SubagentRole,
+  stillAgentMemory,
 } from "../agents/index.ts";
+import type { MainAgent } from "../agents/main-agent.ts";
+import { mapEffort } from "../agents/manager.ts";
 import { CheckpointStore, type Present, type RestoreOutcome } from "../checkpoints/index.ts";
 import { partialSummaryNote } from "../context/summary.ts";
 import type { Message } from "../contracts/messages.ts";
@@ -109,6 +115,12 @@ import {
   renderMemoryPrompt,
 } from "../memory/index.ts";
 import { scheduledClient } from "../model/slots.ts";
+import {
+  DEFAULT_SESSION_STYLE,
+  loadSessionStyle,
+  type SessionOutputStyle,
+  stylePrefixInput,
+} from "../output-styles/session-style.ts";
 import { readDeniedBy } from "../permissions/index.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
 import { SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
@@ -120,8 +132,10 @@ import {
   skillTool,
   withSkillsReattached,
 } from "../skills/index.ts";
+import { type StatusLineRunner, startStatusLine } from "../status-line/session.ts";
 import {
   type BackgroundTaskInfo,
+  ENV_FILES_STATE_KEY,
   getBackgroundTasks,
   getShellState,
   readOutputPage,
@@ -233,6 +247,17 @@ export interface RuntimeInit {
   subagent?: SubagentRole;
   /** A main session's subagents; loaded from its folders when left out. */
   agents?: SubagentManager;
+  /** Added (round 5): the output style (../output-styles); read from its folders when left out. */
+  outputStyle?: SessionOutputStyle;
+  /**
+   * Added (round 5): the agent a main session runs as (`--agent`, the `agent` setting,
+   * ../agents/main-agent.ts). Ignored for a subagent.
+   */
+  mainAgent?: MainAgent;
+  /** Added (round 5): notices for the person once the session opens (an agent no longer defined). */
+  startNotices?: readonly string[];
+  /** Added (round 5): what the plugins in force supply (../plugins); read when left out. */
+  pluginParts?: PluginComponents;
 }
 
 interface PendingEntry {
@@ -359,6 +384,10 @@ export class SessionRuntime {
   readonly #role: SubagentRole | null;
   /** A main session's subagents (../agents); null in a subagent. */
   #agents: SubagentManager | null = null;
+  /** Added (round 5): the agent a main session runs as; null for dawg itself and in a subagent. */
+  readonly #mainAgent: MainAgent | null;
+  /** Added (round 5): its `initialPrompt`, until the first turn of a new session takes it. */
+  #initialPrompt: string | null = null;
   /** The tools a subagent's subset is taken from: those offered before the agent tools. */
   #baseTools: readonly AnyTool[] = [];
   /** Skills and custom commands (../skills), read when the session opened. */
@@ -392,6 +421,10 @@ export class SessionRuntime {
   #capabilities: ClientCapabilities;
 
   #mode: PermissionMode;
+  /** Round 5 (review): the mode is still the one the agent gave the session. */
+  #modeFromAgent = false;
+  /** Round 5 (review): a project's settings file named the agent. */
+  #agentFromProject = false;
   #modeBeforePlan: PermissionMode;
   #model: string | null;
   #effort: Effort | null;
@@ -429,6 +462,18 @@ export class SessionRuntime {
   #lastTurnFailed: boolean;
   #closed = false;
   #closing: Promise<void> | null = null;
+  /**
+   * Added (round 5): the output style in the prefix, settled when the session opens and at each
+   * compaction (../output-styles).
+   */
+  #style: SessionOutputStyle;
+  /**
+   * Round 5: the output style folders of the session's plugins, so a compaction, `/output-style`
+   * and the style listing see the styles it opened with.
+   */
+  readonly #styleFolders: readonly OutputStyleFolder[];
+  /** Added (round 5): a main session's status line (../status-line); null in a subagent. */
+  #statusLine: StatusLineRunner | null = null;
 
   /** What the model was last told, read back from the view (see known.ts). */
   #knownMode: PermissionMode;
@@ -474,6 +519,8 @@ export class SessionRuntime {
     this.projectDir = init.sidecar?.projectDir ?? this.cwd;
     this.#settings = init.settings;
     this.#role = init.subagent ?? null;
+    this.#mainAgent = init.subagent === undefined ? (init.mainAgent ?? null) : null;
+    const mainAgent = this.#mainAgent;
     this.#settingsReloader = new SettingsReloader(
       {
         projectDir: this.cwd,
@@ -513,7 +560,17 @@ export class SessionRuntime {
             // Added (round 4): its agent file's own hooks run while it works (../agents).
             ...(this.#role.hooks === undefined ? {} : { agentHooks: this.#role.hooks }),
           }),
+      // Added (round 5): a main session watches files for FileChanged hooks and keeps
+      // CLAUDE_ENV_FILE files beside its transcript; an agent it runs as adds its hooks.
+      ...(this.#role === null
+        ? { envDir: path.join(init.sessionDir, "hook-env"), watchFiles: true }
+        : {}),
+      ...(mainAgent === null ? {} : { agentType: mainAgent.name, agentHooks: mainAgent.hooks }),
+      // Added (round 5): the hooks of the plugins in force, already approved (../plugins).
+      ...(init.pluginParts === undefined ? {} : { pluginHooks: init.pluginParts.hooks }),
     });
+    // Round 5: Bash sources what SessionStart, CwdChanged and FileChanged hooks wrote.
+    this.#bag.get(ENV_FILES_STATE_KEY, () => () => this.#hooks.envFiles());
     this.#rules = {
       allow: [...init.settings.permissions.allow],
       ask: [...init.settings.permissions.ask],
@@ -562,20 +619,39 @@ export class SessionRuntime {
         this.#tools = role.tools(this.#tools);
         this.#toolMap = new Map(this.#tools.map((t) => [t.name, t] as const));
       }
-    } else if (init.agents !== undefined) {
-      const agents = init.agents;
-      this.#agents = agents;
-      this.#bag.get(AGENTS_STATE_KEY, () => agents);
-      this.#tools = [...this.#tools, ...agents.tools];
-      this.#toolMap = new Map([...this.#toolMap, ...agents.tools.map((t) => [t.name, t] as const)]);
+    } else {
+      // Round 5: an agent the session runs as narrows its tools, and may leave out the agent
+      // tools (../agents/main-agent.ts).
+      if (mainAgent !== null) {
+        this.#tools = mainAgent.tools(this.#tools);
+        this.#toolMap = new Map(this.#tools.map((t) => [t.name, t] as const));
+      }
+      if (init.agents !== undefined && (mainAgent === null || mainAgent.spawns)) {
+        const agents = init.agents;
+        this.#agents = agents;
+        this.#bag.get(AGENTS_STATE_KEY, () => agents);
+        this.#tools = [...this.#tools, ...agents.tools];
+        this.#toolMap = new Map([
+          ...this.#toolMap,
+          ...agents.tools.map((t) => [t.name, t] as const),
+        ]);
+      }
     }
     this.#memory = init.memory ?? null;
     // A subagent's own memory has its own instructions (../agents/memory.ts).
     this.#memoryPrompt =
       this.#memory === null ? "" : (role?.memory?.prompt ?? renderMemoryPrompt(this.#memory));
+    // Round 5: an agent the session runs as brings its own memory folder too.
+    const agentMemory = mainAgent?.memory?.prompt ?? "";
+    if (agentMemory !== "") {
+      this.#memoryPrompt =
+        this.#memoryPrompt === "" ? agentMemory : `${this.#memoryPrompt}\n\n${agentMemory}`;
+    }
     // Always given by `start`, which opens it from the session's folder.
     this.#checkpoints = init.checkpoints as CheckpointStore;
     this.#mcp = SessionMcp.none({ sessionId: this.id, cwd: this.cwd, projectDir: this.projectDir });
+    this.#style = init.outputStyle ?? DEFAULT_SESSION_STYLE;
+    this.#styleFolders = init.pluginParts?.outputStyleFolders ?? [];
     this.#prefix =
       role?.fork?.prefix ??
       ctx.assembler.prefix({
@@ -585,6 +661,7 @@ export class SessionRuntime {
         mcp: this.#mcpSegment,
         memory: this.#memoryPrompt,
         ...this.#agentPrefix(),
+        ...this.#stylePrefix(),
       });
     this.#connection = init.connection;
     this.#useConnection(init.connection);
@@ -593,6 +670,8 @@ export class SessionRuntime {
 
     const state = snapshot.state;
     this.#mode = state.mode ?? "default";
+    this.#modeFromAgent = state.modeFromAgent === true;
+    this.#agentFromProject = state.agentFromProject === true;
     this.#modeBeforePlan = modeBeforePlan(records);
     this.#model = state.model;
     this.#effort = state.effort;
@@ -634,6 +713,11 @@ export class SessionRuntime {
   /** Opens a runtime on a writer the engine has prepared. Repairs what a crash left behind. */
   static async start(init: RuntimeInit): Promise<SessionRuntime> {
     const cwd = init.writer.snapshot.meta.cwd;
+    // Round 5: the plugins in force, read once for the session (../plugins). Their MCP servers
+    // join through the MCP manager; their other parts feed the loaders below.
+    const plugins =
+      init.pluginParts ??
+      (await init.ctx.plugins.components(cwd, init.sidecar?.projectDir ?? cwd).catch(() => null));
     const skills =
       init.skills ??
       (await SessionSkills.load({
@@ -641,6 +725,7 @@ export class SessionRuntime {
         cwd,
         projectDir: init.sidecar?.projectDir ?? cwd,
         contextWindow: init.connection.client.endpoint.contextWindow,
+        ...(plugins === null ? {} : { plugins: plugins.skills }),
       }));
     const sessionId = init.writer.sessionId;
     let opened: SessionRuntime | null = null;
@@ -667,29 +752,56 @@ export class SessionRuntime {
             homeDir: init.ctx.homeDir,
             cwd,
             projectDir: init.sidecar?.projectDir ?? cwd,
+            ...(plugins === null ? {} : { plugins: plugins.agents }),
           })));
+    // Round 5: the output style, for a main session or a fork (a typed subagent has its own
+    // instructions in place of dawg's).
+    const outputStyle =
+      init.outputStyle ??
+      (init.subagent !== undefined && init.subagent.fork === null
+        ? undefined
+        : (
+            await loadSessionStyle({
+              homeDir: init.ctx.homeDir,
+              cwd,
+              projectDir: init.sidecar?.projectDir ?? cwd,
+              ...(plugins === null ? {} : { extraFolders: plugins.outputStyleFolders }),
+            })
+          ).style);
     const runtime = new SessionRuntime({
       ...init,
+      ...(plugins === null ? {} : { pluginParts: plugins }),
       skills,
       checkpoints,
       memory,
       ...(agents === undefined ? {} : { agents }),
+      ...(outputStyle === undefined ? {} : { outputStyle }),
     });
     runtime.#bindAgents();
     opened = runtime;
     // MCP servers start with the session; its first request waits a little for them. A typed
     // subagent sees only what its role allows, and one with no MCP access opens none (../agents).
     const role = init.subagent;
-    const noMcp = role !== undefined && role.fork === null && (role.mcp ?? null) === null;
+    // Round 5: an agent the session runs as may have servers of its own, or a tools list that
+    // names no MCP tools at all.
+    const main = runtime.#mainAgent;
+    const noMcp =
+      (role !== undefined && role.fork === null && (role.mcp ?? null) === null) ||
+      main?.noMcp === true;
+    const sessionServers =
+      main?.mcp == null || Object.keys(main.mcp.servers).length === 0
+        ? init.mcpServers
+        : { ...main.mcp.servers, ...(init.mcpServers ?? {}) };
     if (!noMcp) {
       runtime.#mcp = await SessionMcp.open(init.ctx.mcp, {
         sessionId,
         cwd,
         projectDir: runtime.projectDir,
         settingsEnv: () => runtime.#settings.env,
-        ...(init.mcpServers === undefined ? {} : { sessionServers: init.mcpServers }),
+        ...(sessionServers === undefined ? {} : { sessionServers }),
         ...(init.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
         ...(role?.mcp == null || role.fork !== null ? {} : { filter: role.mcp }),
+        ...(main?.mcp == null ? {} : { filter: main.mcp }),
       }).catch(() => runtime.#mcp);
     }
     runtime.#bag.get(MCP_STATE_KEY, () => runtime.#mcp);
@@ -698,7 +810,58 @@ export class SessionRuntime {
     runtime.#instructionsLoaded(runtime.#instructions.files, "session_start", null);
     // SessionStart hooks run on while the session is handed back; the first prompt waits.
     runtime.#sessionStart = runtime.#runSessionStart(init.startSource ?? "resume");
+    // Round 5: a main session's status line runs once it opens (../status-line), unless the
+    // engine has none (`dawg -p`, where nobody sees it).
+    if (init.subagent === undefined && init.ctx.statusLine) {
+      runtime.#statusLine = runtime.#openStatusLine(init.sessionDir);
+    }
+    // Round 5: an agent's initialPrompt is the first turn of a new session (../agents/main-agent.ts).
+    if ((init.startSource ?? "resume") === "startup" && main !== null) {
+      runtime.#initialPrompt = main.initialPrompt;
+    }
+    for (const text of [...(init.startNotices ?? []), ...(main?.notes ?? [])]) {
+      runtime.#emit("error", { turnId: null, error: errorInfo("other", text, null, false) });
+    }
     return runtime;
+  }
+
+  /** Added (round 5): the agent the session runs as, by name; null for dawg itself. */
+  get agentName(): string | null {
+    return this.#mainAgent?.name ?? null;
+  }
+
+  /** Added (round 5, review): the mode is the agent's, so `/clear` works it out again. */
+  get modeFromAgent(): boolean {
+    return this.#modeFromAgent;
+  }
+
+  /** Added (round 5, review): a project's settings file named the agent; `/clear` keeps that. */
+  get agentFromProject(): boolean {
+    return this.#agentFromProject;
+  }
+
+  /**
+   * Added (round 5, review): tells the person something about the session that needs no answer,
+   * as its start notices do.
+   */
+  notice(text: string): void {
+    this.#emit("error", { turnId: null, error: errorInfo("other", text, null, false) });
+  }
+
+  /** Added (round 5): an agent's initialPrompt waits for the session's first turn. */
+  get initialPromptPending(): boolean {
+    return this.#initialPrompt !== null && this.#firstPrompt === null;
+  }
+
+  /**
+   * Added (round 5): takes the agent's initialPrompt for the first turn, once. Null when there
+   * is none, or the session has had a prompt already.
+   */
+  takeInitialPrompt(): string | null {
+    if (!this.initialPromptPending) return null;
+    const text = this.#initialPrompt;
+    this.#initialPrompt = null;
+    return text;
   }
 
   async #prepare(records: readonly SessionRecord[]): Promise<void> {
@@ -1002,6 +1165,8 @@ export class SessionRuntime {
       model: this.#model ?? this.#connection.client.endpoint.model,
       effort: this.#effort,
       archived: this.#archived,
+      // Round 5: the agent it runs as, when it runs as one.
+      ...(this.#mainAgent === null ? {} : { agent: this.#mainAgent.name }),
       forkedFrom:
         snap.meta.forkedFrom === null
           ? null
@@ -1061,6 +1226,8 @@ export class SessionRuntime {
       activeTurnId: this.activeTurnId,
       commands: [],
       background: this.background(),
+      // Round 5: a main session's status line as last shown.
+      ...(this.#statusLine === null ? {} : { statusLine: this.#statusLine.current() }),
     };
   }
 
@@ -2173,6 +2340,17 @@ export class SessionRuntime {
       externalImports: ctx.externalImports,
     });
     this.#instructionsText = renderInstructions(this.#instructions.files);
+    // Round 5: a compaction rebuilds the prefix anyway, so a newly chosen output style applies.
+    if (this.#styleApplies()) {
+      this.#style = (
+        await loadSessionStyle({
+          homeDir: ctx.homeDir,
+          cwd: this.cwd,
+          projectDir: this.projectDir,
+          extraFolders: this.#styleFolders,
+        })
+      ).style;
+    }
     this.#prefix = ctx.assembler.prefix({
       tools: this.#tools,
       instructions: this.#instructionsText,
@@ -2181,6 +2359,7 @@ export class SessionRuntime {
       // Memory stays as the session opened, so a compaction keeps the cached prefix.
       memory: this.#memoryPrompt,
       ...this.#agentPrefix(),
+      ...this.#stylePrefix(),
     });
   }
 
@@ -2208,7 +2387,7 @@ export class SessionRuntime {
     }
     // A subagent's servers were filtered already; the tools that come with them stay unless
     // its file takes them away (../agents/mcp.ts).
-    const access = this.#role?.mcp ?? null;
+    const access = this.#role?.mcp ?? this.#mainAgent?.mcp ?? null;
     const added = decision.tools.filter(
       (t) =>
         !this.#toolMap.has(t.name) &&
@@ -2225,6 +2404,7 @@ export class SessionRuntime {
       mcp: this.#mcpSegment,
       memory: this.#memoryPrompt,
       ...this.#agentPrefix(),
+      ...this.#stylePrefix(),
     });
   }
 
@@ -2308,6 +2488,7 @@ export class SessionRuntime {
       this.#clearIdleTimer();
       if (this.#hooks.has("SessionEnd")) await this.#hooks.sessionEnd(reason).catch(() => {});
       this.#hooks.close();
+      this.#statusLine?.close();
       await this.#mcp.close();
       this.#closed = true;
       if (this.#titleJob !== null) {
@@ -2379,6 +2560,8 @@ export class SessionRuntime {
     this.#settings = fresh;
     // Hooks come from the same files, so they change with them (from this turn on).
     await this.#hooks.reload();
+    // Round 5: so does the status line; a new command runs at once.
+    void this.#statusLine?.refresh();
     const listed = new Set(fresh.permissions.allow.map((r) => r.rule));
     this.#rules = this.#ruleOverlay.rebuild({
       allow: [...this.#unsavedAllow.filter((r) => !listed.has(r.rule)), ...fresh.permissions.allow],
@@ -2416,7 +2599,10 @@ export class SessionRuntime {
     if (next === this.#mode) return;
     if (next === "plan") this.#modeBeforePlan = this.#mode;
     this.#mode = next;
-    void this.#writer.setState({ mode: next }).catch(() => {});
+    // Round 5 (review): a mode chosen later is the session's own, kept as it is at each opening.
+    const ownNow = this.#modeFromAgent ? { modeFromAgent: false } : {};
+    this.#modeFromAgent = false;
+    void this.#writer.setState({ mode: next, ...ownNow }).catch(() => {});
     this.#emitUpdated(["mode"]);
     void this.#saveSidecar();
   }
@@ -2585,6 +2771,7 @@ export class SessionRuntime {
       lastTurnFailed: this.#lastTurnFailed,
       forkPoint: this.#forkPoint,
       waitingOn: this.#suspendedOn ?? waitingKind(this.#firstPending()?.ask.kind),
+      ...(this.#mainAgent === null ? {} : { agent: this.#mainAgent.name }),
     });
   }
 
@@ -2896,6 +3083,8 @@ export class SessionRuntime {
     source: "startup" | "resume" | "clear" | "fork" | "compact",
   ): Promise<void> {
     try {
+      // Round 5: a new opening starts with empty CLAUDE_ENV_FILE files (../hooks).
+      if (this.#role === null) await this.#hooks.resetEnvFiles(source);
       if (!this.#hooks.has("SessionStart")) return;
       const effects = await this.#hooks.sessionStart({ source, model: this.#model });
       // A stop asked for at session start has no turn to end.
@@ -3250,13 +3439,32 @@ export class SessionRuntime {
       // A subagent is judged by its parent's mode and rules, live (../agents).
       mode: this.#role?.mode() ?? this.#mode,
       // A skill's allowed and disallowed tools hold until the person's next message.
-      rules: this.#skills.withGrants(this.#role?.rules() ?? this.#rules),
+      rules: this.#skills.withGrants(this.#role?.rules() ?? this.#withAgentGrants(this.#rules)),
       cwd: this.cwd,
       workingDirectories: [this.cwd, ...this.#dirs],
       homeDir: this.#ctx.homeDir,
-      // The file tools keep the project's memory folder without asking (../memory).
-      memoryDirectories: this.#memory === null ? [] : [this.#memory.directory],
+      // The file tools keep the project's memory folder without asking (../memory); round 5:
+      // and the folder of an agent the session runs as.
+      memoryDirectories: [
+        // Round 5 (review): an agent's folder counts only while it leads to itself alone.
+        ...(this.#memory === null ||
+        (this.#role?.memory != null && !stillAgentMemory(this.#memory.directory))
+          ? []
+          : [this.#memory.directory]),
+        ...(this.#mainAgent?.memory == null ||
+        !stillAgentMemory(this.#mainAgent.memory.index.directory)
+          ? []
+          : [this.#mainAgent.memory.index.directory]),
+      ],
     };
+  }
+
+  /** Round 5: the allow rules an agent the session runs as grants, while it runs. */
+  #withAgentGrants(rules: PermissionState["rules"]): PermissionState["rules"] {
+    const grants = this.#mainAgent?.grants ?? [];
+    if (grants.length === 0) return rules;
+    const from = { source: "session" as const, origin: null, path: null };
+    return { ...rules, allow: [...grants.map((rule) => ({ rule, from })), ...rules.allow] };
   }
 
   #probeContext(): ToolProbeContext {
@@ -3493,7 +3701,14 @@ export class SessionRuntime {
       maxOutputTokens: this.#outputLimit(profile.maxOutputTokens),
       sampling: profile.sampling,
     };
-    const effort = this.#effort ?? profile.defaultEffort;
+    // Round 5: CLAUDE_CODE_EFFORT_LEVEL wins over every other effort; `auto` sends none.
+    const fromEnv = readAgentEnvironment({ ...process.env, ...this.#settings.env }).effortLevel;
+    const effort =
+      fromEnv === "none"
+        ? null
+        : fromEnv !== null
+          ? mapEffort(fromEnv, this.#effortLevels())
+          : (this.#effort ?? profile.defaultEffort);
     if (effort !== null && this.#effortLevels().includes(effort)) options.reasoningEffort = effort;
     if (profile.parallelToolCalls && endpoint.template?.parallelToolCalls === true) {
       options.parallelToolCalls = true;
@@ -3619,8 +3834,52 @@ export class SessionRuntime {
 
   /** A subagent's system message replaces the core instructions with its own (../agents). */
   #agentPrefix(): { agent?: string } {
-    const text = this.#role?.systemText ?? null;
+    // Round 5: so does that of an agent a main session runs as, unless its prompt is empty.
+    const text = this.#role?.systemText ?? this.#mainAgent?.systemText ?? null;
     return text === null ? {} : { agent: text };
+  }
+
+  // Internals: output style and status line (round 5: ../output-styles, ../status-line)
+  // -------------------------------------------------------------------------------------------
+
+  /** The output style this session's prefix has now. */
+  get outputStyle(): SessionOutputStyle {
+    return this.#style;
+  }
+
+  /** The plugins' output style folders the session opened with (round 5). */
+  get outputStyleFolders(): readonly OutputStyleFolder[] {
+    return this.#styleFolders;
+  }
+
+  /** A main session and a fork use the output style; a typed subagent has its own prompt. */
+  #styleApplies(): boolean {
+    return this.#role === null || this.#role.fork !== null;
+  }
+
+  #stylePrefix(): ReturnType<typeof stylePrefixInput> {
+    return this.#styleApplies() ? stylePrefixInput(this.#style) : {};
+  }
+
+  #openStatusLine(sessionDir: string): StatusLineRunner {
+    const openedAt = this.#ctx.clock();
+    return startStatusLine({
+      homeDir: this.#ctx.homeDir,
+      projectDir: this.projectDir,
+      cwd: this.cwd,
+      trust: this.#ctx.trust,
+      env: () => ({ ...process.env, ...this.#settings.env }),
+      state: () => ({
+        snapshot: this.snapshot(),
+        transcriptPath: `${sessionDir}.jsonl`,
+        outputStyle: this.#style.name,
+        openedAt,
+        now: this.#ctx.clock(),
+      }),
+      subscribe: (listener) => this.#log.subscribe(listener),
+      emit: (statusLine) => this.#emit("statusLine.updated", { statusLine }),
+      now: () => this.#ctx.clock(),
+    });
   }
 
   /** SubagentStop hooks (fired by the parent) when a subagent ends a reply: true keeps it going. */
@@ -3646,6 +3905,8 @@ export class SessionRuntime {
       projectDir: this.projectDir,
       sessionDir: this.#sessionDir,
       storeRoot: ctx.storeRoot,
+      // Round 5 (review): a hook's worktree may not be the home folder (../hooks/worktree.ts).
+      homeDir: ctx.homeDir,
       // An agent's own memory follows the session's auto memory switch (../agents/memory.ts).
       memoryOn: async () => ctx.autoMemory && (await autoMemoryEnabled(this.#settings.files)),
       hooks: this.#hooks,
@@ -3672,6 +3933,8 @@ export class SessionRuntime {
       storedEvents: () => this.#log.all(),
       allows: (source) => ctx.trust.allows(source, this.projectDir),
       effortLevels: () => this.#effortLevels(),
+      // Round 5: the subagent model and effort variables, with the settings' env laid over.
+      agentEnvironment: () => readAgentEnvironment({ ...process.env, ...this.#settings.env }),
       scheduler: () =>
         this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
       forkBasis: () => ({

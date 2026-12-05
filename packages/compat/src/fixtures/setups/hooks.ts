@@ -192,7 +192,7 @@ export const FIXTURES: Record<string, CompatFixture> = {
       "project/.claude/settings.json": json({
         allowedHttpHookUrls: ["https://hooks.example.com/*"],
         hooks: {
-          FileChanged: [{ matcher: ".envrc", hooks: [command("direnv reload")] }],
+          Setup: [{ matcher: "init", hooks: [command("./bootstrap.sh")] }],
           PreCompact: [{ hooks: [{ type: "prompt", prompt: "Keep the plan." }] }],
           PermissionRequest: [{ hooks: [{ type: "agent", prompt: "Is this safe?" }] }],
           PostToolUse: [{ hooks: [{ type: "http", url: "http://localhost:8080/log" }] }],
@@ -204,11 +204,11 @@ export const FIXTURES: Record<string, CompatFixture> = {
       items: [
         {
           kind: "hook",
-          name: "FileChanged on .envrc: direnv reload",
+          name: "Setup on init: ./bootstrap.sh",
           scope: "project",
           origin: "claude",
           status: "not-supported",
-          notes: ["dawg does not run FileChanged hooks: it needs a file watcher"],
+          notes: ["dawg does not run Setup hooks: it fires only when Claude Code starts with --init-only"],
         },
         {
           kind: "hook",
@@ -484,10 +484,66 @@ export const FIXTURES: Record<string, CompatFixture> = {
           scope: "user",
           origin: "dawg",
           status: "not-supported",
-          notes: ["dawg does not run MessageDisplay hooks: dawg shows the model's text as it streams"],
+          notes: ["dawg does not run MessageDisplay hooks: it replaces the text people see"],
         },
       ],
       approval: null,
+    },
+    ignoreKinds: ["settings"],
+  },
+
+  "hooks/tier-3-round-5": {
+    description:
+      "FileChanged with the files its matcher names, and WorktreeRemove, load; a project's wait for approval (hooks reference, FileChanged and WorktreeRemove).",
+    files: {
+      "home/.dawg/settings.json": json({
+        hooks: {
+          FileChanged: [{ matcher: ".envrc|.env", hooks: [command("direnv export bash")] }],
+          SessionStart: [{ hooks: [command("./watch-list.sh")] }],
+        },
+      }),
+      "project/.claude/settings.json": json({
+        hooks: {
+          WorktreeCreate: [{ hooks: [command("./make-worktree.sh")] }],
+          WorktreeRemove: [{ hooks: [command("./remove-worktree.sh")] }],
+        },
+      }),
+    },
+    expected: {
+      items: [
+        {
+          kind: "hook",
+          name: "FileChanged on .envrc|.env: direnv export bash",
+          scope: "user",
+          origin: "dawg",
+          status: "loaded",
+          notes: ["Watches .envrc, .env in the session's working folder."],
+        },
+        {
+          kind: "hook",
+          name: "SessionStart: ./watch-list.sh",
+          scope: "user",
+          origin: "dawg",
+          status: "loaded",
+        },
+        {
+          kind: "hook",
+          name: "WorktreeCreate: ./make-worktree.sh",
+          scope: "project",
+          origin: "claude",
+          status: "loaded",
+          notes: ["the app's worktree sessions"],
+        },
+        {
+          kind: "hook",
+          name: "WorktreeRemove: ./remove-worktree.sh",
+          scope: "project",
+          origin: "claude",
+          status: "loaded",
+          notes: ["a subagent's worktree is kept"],
+        },
+      ],
+      approval: { items: 2 },
     },
     ignoreKinds: ["settings"],
   },

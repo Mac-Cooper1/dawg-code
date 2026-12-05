@@ -155,3 +155,46 @@ describe("subagents", () => {
     expect(statuses(peer, id).at(-1)).toBe("stopped");
   });
 });
+
+describe("the person's message to an agent (round 5)", () => {
+  it("runs a stopped agent again with the message, and refuses one still working", async () => {
+    h = harness();
+    const peer = await h.connect();
+    const id = await newSession(peer);
+    await peer.request("session.prompt", {
+      sessionId: id,
+      prompt: { content: [{ type: "text", text: "Start a background agent for the config" }] },
+    });
+    await h.advance(2_500);
+    const busy = await peer.failure("subagent.send", {
+      sessionId: id,
+      agentId: "agent-1",
+      message: "Look at the tests too",
+    });
+    expect(busy.code).toBe(ErrorCodes.InvalidState);
+    await peer.request("subagent.stop", { sessionId: id, agentId: "agent-1" });
+    await h.runAll();
+    const sent = await peer.request("subagent.send", {
+      sessionId: id,
+      agentId: "agent-1",
+      message: "Look at the tests too",
+    });
+    expect(sent.agent).toMatchObject({ status: "running", stoppedByPerson: false });
+    await h.runAll();
+    const last = all(peer.of(id), "subagent.updated").at(-1)?.payload.agent;
+    expect(last?.status).toBe("completed");
+    expect(last?.result).toContain("I looked again with your message in mind.");
+    const replay = await peer.request("session.replay", {
+      sessionId: last?.sessionId ?? "",
+      afterSeq: 0,
+    });
+    expect(checkConformance(replay.events, { requireClosed: true })).toEqual([]);
+    expect(JSON.stringify(replay.events)).toContain("Look at the tests too");
+    const missing = await peer.failure("subagent.send", {
+      sessionId: id,
+      agentId: "agent-9",
+      message: "x",
+    });
+    expect(missing.code).toBe(ErrorCodes.InvalidParams);
+  });
+});

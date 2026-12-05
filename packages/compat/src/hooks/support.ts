@@ -123,11 +123,6 @@ export function hookSupport(hook: HookDefinition, policy?: HttpHookPolicy): Hook
   if (handler.unknownKeys.length > 0) {
     notes.push(`Not used by dawg: ${handler.unknownKeys.join(", ")}.`);
   }
-  if (event === "WorktreeCreate") {
-    notes.push(
-      "It makes the worktree for subagents with isolation: worktree; the app's worktree sessions are still made with git without it.",
-    );
-  }
   const partly = notes.length > 0;
   // Documented behaviour, worth saying because it surprises: these are not dawg's gaps.
   if (handler.if !== null && !EVENTS_WITH_IF.has(event)) {
@@ -169,6 +164,26 @@ export function hookSupport(hook: HookDefinition, policy?: HttpHookPolicy): Hook
   }
   if (handler.type === "agent") {
     notes.push("It runs as a subagent that can only read files (Read, Grep, Glob).");
+  }
+  // Added (round 5): where dawg fires these, as the reference describes them.
+  if (event === "WorktreeCreate") {
+    notes.push(
+      "It makes the worktree for subagents with isolation: worktree and for the app's worktree sessions, in place of git.",
+    );
+  }
+  if (event === "WorktreeRemove") {
+    notes.push(
+      "It removes app worktree sessions' worktrees that a WorktreeCreate hook made, in place of git; a subagent's worktree is kept and it does not run (as in Claude Code).",
+    );
+  }
+  if (event === "FileChanged" && !matchesEverything(hook.matcher)) {
+    notes.push(
+      `Watches ${(hook.matcher ?? "")
+        .split("|")
+        .map((name) => name.trim())
+        .filter((name) => name !== "")
+        .join(", ")} in the session's working folder.`,
+    );
   }
   return { status: partly ? "partly-supported" : "loaded", notes };
 }

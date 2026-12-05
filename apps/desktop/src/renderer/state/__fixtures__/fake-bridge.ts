@@ -56,6 +56,11 @@ import {
   type FakePermissions,
   type FakeSettingsFile,
 } from "../../bridge/fake-permissions.ts";
+import {
+  createFakeDiagnostics,
+  type FakeDiagnostics,
+} from "../../bridge/fake-diagnostics.ts";
+import { createFakeKeybindings, type FakeKeybindings } from "../../bridge/fake-keybindings.ts";
 import { createFakeWeb, type FakeWeb, type FakeWebOptions } from "../../bridge/fake-web.ts";
 import { HOME } from "./streams.ts";
 
@@ -162,6 +167,10 @@ export interface FakeBridge extends DawgBridge {
   readonly fakePermissions: FakePermissions;
   /** The search settings behind `web`. */
   readonly fakeWeb: FakeWeb;
+  /** Export diagnostics: what was saved and shown in Finder. */
+  readonly fakeDiagnostics: FakeDiagnostics;
+  /** Keybindings: `setState` plays a keybindings file changing. */
+  readonly fakeKeybindings: FakeKeybindings;
   /** Every menu model the window sent, in order, validated as main does. */
   readonly menuModels: MenuModel[];
   /** The person chooses a menu item: `menu.onAction` hears its action id. */
@@ -188,6 +197,8 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
   const settingsUpdates: DesktopSettingsPatch[] = [];
   const initialModels = options.modelsState ?? mockModelsState();
   const fakeWeb = createFakeWeb(options.web);
+  const fakeDiagnostics = createFakeDiagnostics({ homeDir: HOME });
+  const fakeKeybindings = createFakeKeybindings({ homeDir: HOME });
   const fakePermissions = createFakePermissions({
     homeDir: HOME,
     files: options.permissionFiles ?? {},
@@ -500,6 +511,8 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
     },
     permissions: fakePermissions.api,
     web: fakeWeb.api,
+    diagnostics: fakeDiagnostics.api,
+    keybindings: fakeKeybindings.api,
     dialogs: {
       chooseFolder: async () => (options.folder === undefined ? null : options.folder),
     },
@@ -534,6 +547,8 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
     modelManager,
     fakePermissions,
     fakeWeb,
+    fakeDiagnostics,
+    fakeKeybindings,
     tracked,
     untracked,
     reverts,

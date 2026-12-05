@@ -89,6 +89,47 @@ describe("checkedWorktreePath", () => {
       "is not a directory dawg can enter",
     );
   });
+
+  // Round 5 (review): a hook's path names the folder later handed to WorktreeRemove, so a folder
+  // that holds the person's files, the project or dawg's data is never accepted as a worktree.
+  it("refuses the top of the file system, the home folder, the project, the data root and .git", async () => {
+    const root = await tempRoot();
+    const home = path.join(root, "home");
+    const store = path.join(home, ".dawg");
+    const project = path.join(home, "code", "project");
+    for (const dir of [
+      store,
+      path.join(project, ".git", "objects"),
+      path.join(project, ".worktrees", "x"),
+    ]) {
+      await mkdir(dir, { recursive: true });
+    }
+    const guard = { homeDir: home, projectDir: project, storeRoot: store };
+    const refused = async (p: string, what: string) =>
+      expect(checkedWorktreePath(p, project, guard)).rejects.toThrow(`is ${what}`);
+    await refused("/", "the top of the file system");
+    await refused(home, "the home folder or one of its parents");
+    await refused(root, "the home folder or one of its parents");
+    await refused(project, "the project folder or one of its parents");
+    await refused(path.join(home, "code"), "the project folder or one of its parents");
+    await refused(path.join(project, ".git"), "inside a .git folder");
+    await refused(path.join(project, ".git", "objects"), "inside a .git folder");
+    await refused(store, "dawg's data folder or one of its parents");
+    // A folder of its own inside the project is what a worktree hook usually makes.
+    expect(await checkedWorktreePath(".worktrees/x", project, guard)).toBe(
+      path.join(project, ".worktrees", "x"),
+    );
+  });
+
+  it("refuses a link that leads to the project, by where it leads", async () => {
+    const root = await tempRoot();
+    const project = path.join(root, "project");
+    await mkdir(project, { recursive: true });
+    await symlink(project, path.join(root, "alias"));
+    await expect(
+      checkedWorktreePath(path.join(root, "alias"), project, { homeDir: path.join(root, "home") }),
+    ).rejects.toThrow("is the project folder or one of its parents");
+  });
 });
 
 /** The hooks of a session in `project`, from the person's own settings (no consent needed). */

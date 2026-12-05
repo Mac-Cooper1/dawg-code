@@ -110,3 +110,23 @@ export function createKeyStore(
     },
   };
 }
+
+/**
+ * The same store, calling `onKey` with each key in the clear as it is read or stored, so main's
+ * log can take it out (diagnostics/log.ts). Keys stay unread until a request needs one, so a key
+ * is reported exactly when it can first reach a log line.
+ */
+export function reportingKeys(store: KeyStore, onKey: (key: string) => void): KeyStore {
+  return {
+    ...store,
+    async get(serverId) {
+      const key = await store.get(serverId);
+      if (key !== undefined) onKey(key);
+      return key;
+    },
+    async set(serverId, key) {
+      onKey(key);
+      await store.set(serverId, key);
+    },
+  };
+}

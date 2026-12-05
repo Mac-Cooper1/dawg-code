@@ -72,3 +72,10 @@
   background: var(--acc-ink);
   transform: translateX(16px);
 }
+
+/* Diagnostics → Export diagnostics…, under its note. */
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}

@@ -133,6 +133,10 @@ export function HooksPage(props: HooksPageProps) {
         A switch turns one hook off for you alone. dawg keeps the switches in its own data folder,
         so Claude Code’s files and the project’s are never changed.
       </p>
+      <p className={settingsStyles.note}>
+        Hooks that come with a plugin are listed on the Plugins page, and an agent file’s hooks on
+        the Subagents page.
+      </p>
 
       {problem !== null && (
         <p className={styles.notice} role="alert">

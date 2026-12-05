@@ -9,23 +9,30 @@ import path from "node:path";
 import {
   type AgentDefinition,
   loadInstructions,
+  readAgentSetting,
   readSessionAgents,
   type Settings,
 } from "@dawg/compat";
 import type {
   ClientCapabilities,
   ForkPoint,
+  PermissionMode,
   SessionSummary as ProtocolSummary,
   SessionStatus,
 } from "@dawg/protocol";
-import { SubagentManager } from "../agents/manager.ts";
+import { type MainAgent, resolveMainAgent } from "../agents/main-agent.ts";
+import { mapEffort, SubagentManager } from "../agents/manager.ts";
+import { AgentRegistry } from "../agents/registry.ts";
 import { childPaths, parentOfChild } from "../agents/store.ts";
 import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/index.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
+import { AppWorktreeHooks } from "../hooks/app-worktrees.ts";
 import { DEFAULT_LOOP_LIMITS, type IdKind } from "../loop/types.ts";
 import { McpManager } from "../mcp/manager.ts";
+import { autoMemoryEnabled } from "../memory/index.ts";
 import { type SlotPool, SlotScheduler } from "../model/slots.ts";
 import { createPermissionEngine } from "../permissions/index.ts";
+import { PluginManager } from "../plugins/manager.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
 import {
   type SessionRecord,
@@ -77,6 +84,12 @@ export class Engine {
     const toolMap = new Map(tools.map((t) => [t.name, t]));
     if (toolMap.size !== tools.length) throw new Error("Two tools share a name.");
     const profile = options.profile;
+    // Round 5: plugins (../plugins). Their MCP servers join each plan of the MCP manager.
+    const plugins = new PluginManager({
+      homeDir: options.homeDir,
+      storeRoot: options.storeRoot,
+      ...(options.plugins?.git === undefined ? {} : { git: options.plugins.git }),
+    });
     this.store = new SessionStore({
       root: options.storeRoot,
       now: () => new Date(clock()),
@@ -111,13 +124,18 @@ export class Engine {
       subagents: options.subagents ?? true,
       checkpointRetention: options.checkpointRetention ?? DEFAULT_CHECKPOINT_RETENTION,
       autoMemory: options.autoMemory ?? false,
+      statusLine: options.statusLine ?? true,
       sandbox: new SandboxHost(),
       mcp: new McpManager({
         homeDir: options.homeDir,
         storeRoot: options.storeRoot,
         trust: options.trust ?? NO_CODE_TRUST,
+        plugins: async (input) =>
+          (await plugins.components(input.cwd, input.projectDir).catch(() => null))?.mcpServers ??
+          [],
         ...options.mcp,
       }),
+      plugins,
       clock,
       newId: options.newId ?? defaultNewId,
       environment: options.environment ?? gatherEnvironment,
@@ -168,6 +186,25 @@ export class Engine {
     return this.#ctx.mcp;
   }
 
+  /** Installed plugins and marketplaces (../plugins). */
+  get plugins(): PluginManager {
+    return this.#ctx.plugins;
+  }
+
+  #worktreeHooks: AppWorktreeHooks | null = null;
+
+  /** Added (round 5): WorktreeCreate and WorktreeRemove for the app's worktree sessions. */
+  get worktreeHooks(): AppWorktreeHooks {
+    this.#worktreeHooks ??= new AppWorktreeHooks({
+      homeDir: this.#ctx.homeDir,
+      storeRoot: this.#ctx.storeRoot,
+      trust: this.#ctx.trust,
+      now: this.#ctx.clock,
+      ...(this.#ctx.settingsFlags === undefined ? {} : { settingsFlags: this.#ctx.settingsFlags }),
+    });
+    return this.#worktreeHooks;
+  }
+
   /** An open session, or undefined. */
   get(sessionId: string): SessionRuntime | undefined {
     return this.#open.get(sessionId);
@@ -182,6 +219,8 @@ export class Engine {
     options: NewSessionOptions,
     /** For SessionStart hooks: "clear" when `/clear` made it. */
     startSource: "startup" | "clear" = "startup",
+    /** Round 5 (review): what `/clear` carries over: a project's settings file named the agent. */
+    carried: { agentFromProject?: boolean } = {},
   ): Promise<SessionRuntime> {
     const ctx = this.#ctx;
     const cwd = path.resolve(options.cwd);
@@ -197,7 +236,38 @@ export class Engine {
       homeDir: ctx.homeDir,
       ...(ctx.settingsFlags === undefined ? {} : { flags: ctx.settingsFlags }),
     });
-    const mode = options.mode ?? settings.permissions.defaultMode ?? "default";
+    // Added (round 5): the agent it runs as: `--agent` (session.create's `agent`), else the
+    // `agent` setting. One asked for by name must exist; the setting's is skipped with a notice.
+    // Round 5 (review): an `agent` of null is none, the setting not read.
+    const fromSetting =
+      options.agent === undefined
+        ? (await readAgentSetting({ projectDir: cwd, localDir: projectDir, homeDir: ctx.homeDir }))
+            .setting
+        : null;
+    const main = await this.#mainAgent({
+      name: options.agent ?? fromSetting?.name ?? null,
+      strict: options.agent !== undefined && startSource !== "clear",
+      cwd,
+      projectDir,
+      settings,
+      ...(sessionAgents === undefined ? {} : { sessionAgents }),
+    });
+    // Round 5 (review): an agent a project's settings file names never gets bypassPermissions;
+    // `--agent`, the dialog's choice and the person's own settings keep the usual rules.
+    const agentFromProject =
+      main.agent !== null &&
+      (carried.agentFromProject === true ||
+        (fromSetting !== null && fromSetting.source.scope !== "user"));
+    const own =
+      main.agent === null || options.mode !== undefined
+        ? { mode: null, notice: null }
+        : this.#agentModeOf(main, settings, agentFromProject);
+    if (own.notice !== null) {
+      main.parts.startNotices = [...(main.parts.startNotices ?? []), own.notice];
+    }
+    // Round 5 (review): kept with the session, so each opening works the agent's mode out again.
+    const modeFromAgent = own.mode !== null;
+    const mode = options.mode ?? own.mode ?? settings.permissions.defaultMode ?? "default";
     if (mode === "bypassPermissions" && settings.permissions.bypassDisabled) {
       throw new RuntimeError(
         "InvalidState",
@@ -212,8 +282,12 @@ export class Engine {
     );
     const connection = await ctx.models.connect(options.model ?? null);
     const levels = connection.client.endpoint.template?.reasoningEffortLevels ?? [];
+    // Round 5: an agent's own effort, mapped onto the model's levels, unless one was chosen.
+    const agentEffort = main.agent?.effort == null ? null : mapEffort(main.agent.effort, levels);
     const effort =
-      options.effort !== undefined && levels.includes(options.effort) ? options.effort : null;
+      options.effort !== undefined && levels.includes(options.effort)
+        ? options.effort
+        : agentEffort;
     const instructions = await loadInstructions({
       cwd,
       homeDir: ctx.homeDir,
@@ -234,6 +308,10 @@ export class Engine {
         model: options.model ?? null,
         effort,
         additionalDirectories: directories,
+        // Round 5: kept with the session, so a resume runs as the same agent.
+        ...(main.agent === null ? {} : { agent: main.agent.name }),
+        ...(modeFromAgent ? { modeFromAgent: true } : {}),
+        ...(agentFromProject ? { agentFromProject: true } : {}),
       },
       // Written as a note, never as a prompt: it must not start a turn.
       initialMessages: [{ ...contextMessage, kind: "note" }],
@@ -242,6 +320,7 @@ export class Engine {
       ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
       ...(options.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
       ...(sessionAgents === undefined ? {} : { sessionAgents }),
+      ...main.parts,
       settings,
       settingsStamp,
       instructions,
@@ -257,8 +336,100 @@ export class Engine {
         effort,
         lastTurnFailed: false,
         forkPoint: null,
+        ...(main.agent === null ? {} : { agent: main.agent.name }),
       },
     });
+  }
+
+  /**
+   * Added (round 5): the agent a session runs as, settled (../agents/main-agent.ts), with the
+   * subagents it may start. With no name, nothing changes. An unknown name is InvalidParams when
+   * `strict`, else the session runs without it and says so.
+   */
+  async #mainAgent(input: {
+    name: string | null;
+    strict: boolean;
+    cwd: string;
+    projectDir: string;
+    settings: Settings;
+    sessionAgents?: readonly AgentDefinition[];
+  }): Promise<{
+    agent: MainAgent | null;
+    parts: { mainAgent?: MainAgent; agents?: SubagentManager; startNotices?: string[] };
+  }> {
+    const ctx = this.#ctx;
+    if (input.name === null) return { agent: null, parts: {} };
+    // Round 5 (review): the agents of the plugins in force too, as a subagent sees them. Only an
+    // approved plugin's parts arrive (../plugins), so that is their consent.
+    const plugins = await ctx.plugins.components(input.cwd, input.projectDir).catch(() => null);
+    const registry = await AgentRegistry.load({
+      homeDir: ctx.homeDir,
+      cwd: input.cwd,
+      projectDir: input.projectDir,
+      ...(input.sessionAgents === undefined ? {} : { sessionAgents: input.sessionAgents }),
+      ...(plugins === null ? {} : { plugins: plugins.agents }),
+    });
+    const agent = await resolveMainAgent({
+      name: input.name,
+      registry,
+      allows: async (spec) =>
+        spec.source === null ? true : ctx.trust.allows(spec.source, input.projectDir),
+      memoryOn: ctx.autoMemory && (await autoMemoryEnabled(input.settings.files)),
+      storeRoot: ctx.storeRoot,
+      projectDir: input.projectDir,
+    });
+    if (agent === null) {
+      const known = registry.names.join(", ");
+      if (input.strict) {
+        throw new RuntimeError(
+          "InvalidParams",
+          `There is no agent named ${input.name}. The agents here are: ${known}.`,
+        );
+      }
+      return {
+        agent: null,
+        parts: {
+          startNotices: [
+            `There is no agent named ${input.name} any more, so this session runs as dawg itself.`,
+          ],
+        },
+      };
+    }
+    // Its subagents: those `Agent(a, b)` names, or every one; none when it may start none.
+    const manager =
+      !ctx.subagents || !agent.spawns
+        ? undefined
+        : new SubagentManager(
+            agent.agentTypes === null ? registry : registry.restrictedTo(agent.agentTypes),
+          );
+    return {
+      agent,
+      parts: { mainAgent: agent, ...(manager === undefined ? {} : { agents: manager }) },
+    };
+  }
+
+  /**
+   * Round 5: an agent's own mode, where the settings allow it, with a notice when it is refused.
+   * Round 5 (review): never bypassPermissions for an agent a project's settings file named, since
+   * a file anyone can commit would otherwise turn every check off for whoever opens the project.
+   */
+  #agentModeOf(
+    main: { agent: MainAgent | null },
+    settings: Settings,
+    fromProject: boolean,
+  ): { mode: PermissionMode | null; notice: string | null } {
+    const own = main.agent?.permissionMode ?? null;
+    if (own === null) return { mode: null, notice: null };
+    if (own === "bypassPermissions" && settings.permissions.bypassDisabled) {
+      return { mode: null, notice: null };
+    }
+    if (own === "bypassPermissions" && fromProject) {
+      return {
+        mode: null,
+        notice: `The ${main.agent?.name} agent asks for bypassPermissions mode, which an agent named by a project's settings file never gets, so the session starts in its usual mode.`,
+      };
+    }
+    return { mode: own, notice: null };
   }
 
   /**
@@ -466,14 +637,17 @@ export class Engine {
     const options: NewSessionOptions = {
       cwd: old.cwd,
       projectDir: old.projectDir,
-      mode: old.mode,
+      // Round 5 (review): a mode the agent gave is worked out again from the agent as it is now.
+      ...(old.modeFromAgent ? {} : { mode: old.mode }),
       additionalDirectories: old.additionalDirectories,
       capabilities: old.capabilities,
       ...(model === null ? {} : { model }),
       ...(effort === null ? {} : { effort }),
+      // Round 5: the new session runs as the same agent, or as none when it ran as none.
+      agent: old.agentName,
     };
     await old.close("clear");
-    return this.createSession(options, "clear");
+    return this.createSession(options, "clear", { agentFromProject: old.agentFromProject });
   }
 
   /** Closes every open session. */
@@ -517,15 +691,36 @@ export class Engine {
       });
       const connection = await ctx.models.connect(writer.snapshot.state.model);
       const state = writer.snapshot.state;
+      // Round 5: it runs as the agent it was created with, while that agent is still defined.
+      const main = await this.#mainAgent({
+        name: state.agent ?? null,
+        strict: false,
+        cwd,
+        projectDir,
+        settings,
+        ...(sessionAgents === undefined ? {} : { sessionAgents }),
+      });
+      // Round 5 (review): a mode the agent gave is the agent's as it is now, approval and the
+      // project rule included; one the person chose stays as it was.
+      if (state.modeFromAgent === true) {
+        const own = this.#agentModeOf(main, settings, state.agentFromProject === true);
+        let next = own.mode ?? settings.permissions.defaultMode ?? "default";
+        if (next === "bypassPermissions" && settings.permissions.bypassDisabled) next = "default";
+        if (own.notice !== null) {
+          main.parts.startNotices = [...(main.parts.startNotices ?? []), own.notice];
+        }
+        if (next !== state.mode) await writer.setState({ mode: next });
+      }
       const sidecar: Sidecar = {
         v: 1,
         lastSeq: stored?.lastSeq ?? 0,
         projectDir,
-        mode: state.mode,
+        mode: writer.snapshot.state.mode,
         model: state.model,
         effort: state.effort,
         lastTurnFailed: stored?.lastTurnFailed ?? false,
         forkPoint: forkPoint ?? stored?.forkPoint ?? null,
+        ...(main.agent === null ? {} : { agent: main.agent.name }),
       };
       return await this.#start(writer, cwd, {
         // Round 4: the servers given for this opening (`--mcp-config` with `--resume`), never
@@ -534,6 +729,7 @@ export class Engine {
         ...(options.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
         // Round 4: likewise the agents given for this opening (`--agents` with `--resume`).
         ...(sessionAgents === undefined ? {} : { sessionAgents }),
+        ...main.parts,
         settings,
         settingsStamp,
         instructions,
@@ -566,6 +762,10 @@ export class Engine {
       strictMcpConfig?: boolean;
       /** Added (round 4): the session's own agents (`--agents`), over every agent file. */
       sessionAgents?: readonly AgentDefinition[];
+      /** Added (round 5): the agent it runs as, with the subagents that agent may start. */
+      mainAgent?: MainAgent;
+      agents?: SubagentManager;
+      startNotices?: string[];
     },
   ): Promise<SessionRuntime> {
     const ctx = this.#ctx;
@@ -583,14 +783,15 @@ export class Engine {
       // Added (round 4): with agents of its own, the session's subagents are loaded here with
       // them; otherwise the runtime loads them from the folders.
       const agents =
-        init.sessionAgents === undefined || !ctx.subagents
+        init.agents ??
+        (init.sessionAgents === undefined || !ctx.subagents
           ? undefined
           : await SubagentManager.load({
               homeDir: ctx.homeDir,
               cwd,
               projectDir: init.sidecar.projectDir,
               sessionAgents: init.sessionAgents,
-            });
+            }));
       const runtime = await SessionRuntime.start({
         ctx,
         writer,
@@ -607,6 +808,8 @@ export class Engine {
         ...(init.mcpServers === undefined ? {} : { mcpServers: init.mcpServers }),
         ...(init.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
         ...(agents === undefined ? {} : { agents }),
+        ...(init.mainAgent === undefined ? {} : { mainAgent: init.mainAgent }),
+        ...(init.startNotices === undefined ? {} : { startNotices: init.startNotices }),
       });
       this.#open.set(sessionId, runtime);
       return runtime;
@@ -707,6 +910,8 @@ export class Engine {
           ? null
           : { sessionId: s.forkedFrom.sessionId, point: sidecar?.forkPoint ?? { position: "end" } },
       lastSeq: sidecar?.lastSeq ?? 0,
+      // Round 5: the agent it runs as.
+      ...(sidecar?.agent == null ? {} : { agent: sidecar.agent }),
     };
   }
 
@@ -735,6 +940,8 @@ export class Engine {
               point: sidecar?.forkPoint ?? { position: "end" },
             },
       lastSeq: sidecar?.lastSeq ?? 0,
+      // Round 5: the agent it runs as.
+      ...(snapshot.state.agent == null ? {} : { agent: snapshot.state.agent }),
     };
   }
 

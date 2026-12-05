@@ -51,6 +51,11 @@ export interface CliOptions {
    * file holding it); read by agents-flag.ts. Null when not given.
    */
   agents: string | null;
+  /**
+   * Added (Phase 4, round 5): `--agent`, the agent a new session runs as (its prompt, tools,
+   * model and settings), over the `agent` setting. Null when not given.
+   */
+  agent: string | null;
   /** `dawg compat`: the folder to report on (default: the current one). */
   path: string | null;
   /** `dawg compat --json`: the report as JSON. */
@@ -104,6 +109,7 @@ const FLAGS: Record<string, Spec> = {
   "--mcp-config": { type: "list", key: "mcpConfigs", metavar: "file or JSON" },
   "--strict-mcp-config": { type: "boolean", key: "strictMcpConfig" },
   "--agents": { type: "value", key: "agents", metavar: "JSON" },
+  "--agent": { type: "value", key: "agent", metavar: "name" },
   "--json": { type: "boolean", key: "json" },
   "-h": { type: "boolean", key: "help" },
   "--help": { type: "boolean", key: "help" },
@@ -287,6 +293,7 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
     mcpConfigs: lists.mcpConfigs,
     strictMcpConfig: flags.has("strictMcpConfig"),
     agents: values.agents ?? null,
+    agent: values.agent === undefined ? null : agentName(values.agent),
     path: null,
     json: false,
   };
@@ -301,6 +308,12 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
     throw new UsageError("Give --continue or --resume, not both.");
   }
   if (flags.has("json")) throw new UsageError("--json only applies to dawg compat.");
+  if (options.agent !== null && (options.continue || options.resume !== null)) {
+    // A resumed session keeps the agent it started as; --agent names one for a new session.
+    throw new UsageError(
+      `--agent starts a new session as that agent; a session you ${options.continue ? "continue" : "resume"} runs as the agent it started with.`,
+    );
+  }
   if (!options.print && values.outputFormat !== undefined && command === "run") {
     throw new UsageError("--output-format only applies with -p.");
   }
@@ -315,6 +328,7 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
       options.mcpConfigs.length > 0 && "--mcp-config",
       options.strictMcpConfig && "--strict-mcp-config",
       options.agents !== null && "--agents",
+      options.agent !== null && "--agent",
     ].filter((x): x is string => typeof x === "string");
     if (refused.length > 0) {
       throw new UsageError(`dawg serve does not take ${refused.join(", ")}: clients send those.`);
@@ -358,9 +372,21 @@ function compatOptions(
     mcpConfigs: [],
     strictMcpConfig: false,
     agents: null,
+    agent: null,
     path: positionals[0] ?? null,
     json: flags.has("json"),
   };
+}
+
+/** An agent's name, as `--agent` gives it: whether one has it is the engine's to say. */
+function agentName(value: string): string {
+  const name = value.trim();
+  if (name === "" || name.startsWith("-")) {
+    throw new UsageError(
+      `--agent takes the name of an agent, such as code-reviewer, not "${value}".`,
+    );
+  }
+  return name;
 }
 
 /** Effort levels come from the model's chat template, so only their shape is checked here. */
@@ -380,6 +406,8 @@ Usage:
   dawg serve [options]             Serve the engine protocol on standard input and output
   dawg compat [path] [--json]      Show what dawg makes of the Claude Code setup in a folder
                                    (default: the current one) and your home folder
+  dawg plugin <command>            Install and manage plugins and marketplaces
+                                   (dawg plugin --help for the commands)
 
 The prompt for -p comes from the arguments, or from standard input when none is given.
 
@@ -429,6 +457,9 @@ Subagents:
                                    "prompt": ..., and any agent file field}}'. They come before
                                    agent files of the same name and need no approval. With -p,
                                    a file holding the JSON works too
+  --agent <name>                   Run a new session as this agent: its prompt, tools, model
+                                   and settings, from an agent file or --agents. Over the
+                                   "agent" setting. Its initialPrompt is the first turn
 
 Web search (WebSearch is offered only when a service is set; WebFetch needs nothing):
   DAWG_SEARCH_PROVIDER             brave (the default with a key), tavily or searxng

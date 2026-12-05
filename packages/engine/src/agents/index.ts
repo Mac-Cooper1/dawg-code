@@ -15,9 +15,12 @@ export {
 export { type AgentMcpAccess, agentMcpAccess, FIXED_MCP_TOOLS, isMcpEntry } from "./mcp.ts";
 export {
   type AgentMemory,
+  type AgentMemoryLoad,
+  checkedAgentMemoryDirectory,
   loadAgentMemory,
   MEMORY_TOOLS,
   renderAgentMemoryPrompt,
+  stillAgentMemory,
 } from "./memory.ts";
 export { openChildRuntime } from "./open.ts";
 export {

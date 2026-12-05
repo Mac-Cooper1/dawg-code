@@ -15,6 +15,9 @@
  *    licence outside PLAN.md's list;
  * 4. runs electron-builder with electron-builder.config.ts: the .app, checked after packing,
  *    then a .dmg and a .zip in dist/ (`--dir` stops at the .app, in dist/mac or dist/mac-arm64).
+ *
+ * `--sign` (the release workflow only) signs and notarizes instead, with the credentials in
+ * electron-builder's environment variables, and stops first when any is missing (signing.ts).
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -28,10 +31,16 @@ import { verifyInstalledRuntime } from "../../../packages/models/src/runtime/ins
 import { generateNotices } from "../../../scripts/generate-notices.ts";
 import config, { PRODUCT_NAME, STAGE_DIR } from "../electron-builder.config.ts";
 import { isPackageArch, NOTICES_FILE_NAME, type PackageArch } from "./bundle.ts";
+import {
+  missingSigningVariables,
+  notaryCredentials,
+  signedConfig,
+  unusedNotaryVariables,
+} from "./signing.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const repoRoot = path.resolve(appDir, "..", "..");
-const usage = "usage: node packaging/package.ts [--arch arm64|x64] [--dir]";
+const usage = "usage: node packaging/package.ts [--arch arm64|x64] [--dir] [--sign]";
 
 function log(message: string): void {
   console.log(`[package] ${message}`);
@@ -100,6 +109,7 @@ async function main(): Promise<void> {
     options: {
       arch: { type: "string" },
       dir: { type: "boolean", default: false },
+      sign: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
     strict: true,
@@ -111,6 +121,12 @@ async function main(): Promise<void> {
   if (process.platform !== "darwin") throw new PackageError("dawg-code is packaged on macOS only.");
   const arch = values.arch ?? hostArch();
   if (!isPackageArch(arch)) throw new PackageError(`unknown --arch ${arch}\n${usage}`);
+  if (values.sign) {
+    const missing = missingSigningVariables(process.env);
+    if (missing.length > 0) {
+      throw new PackageError(`--sign needs these environment variables: ${missing.join("; ")}`);
+    }
+  }
 
   await checkBundledPrograms(arch);
 
@@ -131,15 +147,23 @@ async function main(): Promise<void> {
       "Chromium components, every licence on PLAN.md's list.",
   );
 
-  // Unsigned until the signing step: never look for a certificate in the Keychain.
-  process.env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
+  if (values.sign) {
+    const notary =
+      notaryCredentials(process.env) === "api-key" ? "an App Store Connect API key" : "an Apple ID";
+    log(`Signing with CSC_LINK's certificate and notarizing with ${notary}.`);
+    // electron-builder would choose for itself between two sets: it sees only the one used.
+    for (const name of unusedNotaryVariables(process.env)) delete process.env[name];
+  } else {
+    // Unsigned unless --sign: never look for a certificate in the Keychain.
+    process.env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
+  }
   const artifacts = await build({
     projectDir: appDir,
     targets: Platform.MAC.createTarget(
       values.dir ? ["dir"] : ["dmg", "zip"],
       arch === "arm64" ? Arch.arm64 : Arch.x64,
     ),
-    config,
+    config: values.sign ? signedConfig(config) : config,
   });
   const appFolder = arch === "arm64" ? "mac-arm64" : "mac";
   log(`Built ${path.join(appDir, "dist", appFolder, `${PRODUCT_NAME}.app`)}`);

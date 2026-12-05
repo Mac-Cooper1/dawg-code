@@ -100,16 +100,20 @@ describe("registry", () => {
       "export",
       "help",
       "init",
+      "keybindings",
       "mcp",
       "memory",
       "mode",
       "model",
+      "output-style",
       "permissions",
       "plan",
+      "plugin",
       "rename",
       "resume",
       "rewind",
       "status",
+      "statusline",
     ]);
   });
 });

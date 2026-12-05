@@ -105,6 +105,13 @@ export interface AgentSpec {
   autoCompactWindow?: number | null;
   /** Added (round 4): the colour shown for it. */
   color?: AgentColor | null;
+  /** Added (round 5): its definition says `model: inherit` (CLAUDE_CODE_SUBAGENT_MODEL's order). */
+  modelInherit?: boolean;
+  /**
+   * Added (round 5): the definition as read, for running it as the main session (./main-agent.ts),
+   * which reads what a subagent does not: `Agent(...)` in its tools, its every hook, initialPrompt.
+   */
+  definition?: AgentDefinition;
 }
 
 function builtIn(name: string, description: string, prompt: string, readOnly: boolean): AgentSpec {
@@ -176,6 +183,8 @@ function fromFile(def: AgentDefinition): AgentSpec {
     omitClaudeMd: def.omitClaudeMd,
     autoCompactWindow: def.autoCompactWindow,
     color: def.color,
+    ...(def.modelInherit === true ? { modelInherit: true } : {}),
+    definition: def,
   };
 }
 
@@ -187,7 +196,16 @@ export class AgentRegistry {
    * `session` (added in round 4) is the session's own agents (`--agents`), which come before
    * every file of the same name, as documented.
    */
-  constructor(files: readonly AgentDefinition[], session: readonly AgentDefinition[] = []) {
+  constructor(
+    files: readonly AgentDefinition[],
+    session: readonly AgentDefinition[] = [],
+    /** Added (round 5): the specs as they are, for `restrictedTo`. */
+    specs?: readonly AgentSpec[],
+  ) {
+    if (specs !== undefined) {
+      this.specs = specs;
+      return;
+    }
     const byName = new Map<string, AgentSpec>();
     for (const spec of BUILT_IN_AGENTS) byName.set(spec.name, spec);
     for (const def of [...files, ...session]) {
@@ -206,17 +224,33 @@ export class AgentRegistry {
     projectDir: string;
     /** Added (round 4): the session's own agents (`--agents`), read by compat's readSessionAgents. */
     sessionAgents?: readonly AgentDefinition[];
+    /** Added (round 5): the agents of the plugins in force (../plugins), below every file. */
+    plugins?: readonly AgentDefinition[];
   }): Promise<AgentRegistry> {
     const set = await loadAgents({
       homeDir: input.homeDir,
       cwd: input.cwd,
       projectDir: input.projectDir,
+      ...(input.plugins === undefined ? {} : { plugins: input.plugins }),
     }).catch(() => ({ all: [], active: [] }));
     return new AgentRegistry(set.active, input.sessionAgents ?? []);
   }
 
   find(name: string): AgentSpec | undefined {
     return this.specs.find((spec) => spec.name === name);
+  }
+
+  /**
+   * Added (round 5): a registry of only the named agents, for a main-session agent whose tools
+   * say `Agent(a, b)`: it may start those and no others.
+   */
+  restrictedTo(names: readonly string[]): AgentRegistry {
+    const keep = new Set(names);
+    return new AgentRegistry(
+      [],
+      [],
+      this.specs.filter((spec) => keep.has(spec.name)),
+    );
   }
 
   get names(): string[] {

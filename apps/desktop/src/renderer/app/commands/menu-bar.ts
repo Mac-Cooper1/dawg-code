@@ -25,6 +25,7 @@ import { type AppStoreApi, useAppStoreApi } from "../../state/store.ts";
 import { paletteFor } from "../palette/controller.ts";
 import { type PlatformOs, usePlatformOs } from "../platform.tsx";
 import { commandContext } from "./dispatch.ts";
+import { commandKeys } from "./keymap-state.ts";
 import { matchesShortcut } from "./keys.ts";
 import { buildMenuModel } from "./menu.ts";
 import { availability, commandById, dynamicCommands } from "./registry.ts";
@@ -116,9 +117,10 @@ export function createMenuBar(deps: MenuBarDeps): MenuBar {
   function passedOn(actionId: string): boolean {
     const press = lastPress;
     if (!press || press.event.defaultPrevented || now() - press.at > PASSED_ON_MS) return false;
-    const shortcut = commandById(actionId)?.shortcut;
-    if (shortcut?.scope !== "window") return false;
-    if (!shortcut.keys.some((keys) => matchesShortcut(press.event, keys, os))) return false;
+    const command = commandById(actionId);
+    if (command?.shortcut?.scope !== "window") return false;
+    const keys = commandKeys(command, store.getState(), os);
+    if (!keys.some((shortcut) => matchesShortcut(press.event, shortcut, os))) return false;
     lastPress = null;
     return true;
   }

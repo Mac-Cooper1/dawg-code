@@ -176,6 +176,18 @@ function runningAgent(engine: FakeEngine): void {
   engine.emit(ID, "subagent.updated", { agent: makeSubagent("agent-1", { background: true }) });
 }
 
+/** Round 5: a background agent that has finished. */
+function finishedAgent(engine: FakeEngine): void {
+  engine.emit(ID, "subagent.updated", {
+    agent: makeSubagent("agent-1", { background: true, status: "completed" }),
+  });
+}
+
+/** Round 5: a session that runs in a worktree of the project. */
+function worktreeSession(engine: FakeEngine): void {
+  engine.addSession("wt", { cwd: `${PROJECT}/.dawg/worktrees/split-cents`, projectDir: PROJECT });
+}
+
 /** The project has a hook from its Claude Code settings waiting for the person's consent. */
 function codeWaiting(engine: FakeEngine): void {
   const item: CompatItem = {
@@ -394,6 +406,161 @@ const REACH: Record<MethodName, Reach> = {
     wire: [{ action: "importMemory", call: (a) => a.importMemory(PROJECT, "mem-1a2b") }],
     components: [{ file: "settings/ProjectSetupPageContainer.tsx", action: "importMemory" }],
   },
+  "outputStyles.list": {
+    wire: [{ action: "listOutputStyles", call: (a) => a.listOutputStyles(PROJECT) }],
+    // Settings → General → Output style lists them for the project the person picks (round 5).
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "listOutputStyles",
+        uses: "listOutputStyles=\\{actions\\.listOutputStyles\\}",
+      },
+    ],
+  },
+  "outputStyles.select": {
+    wire: [
+      { action: "selectOutputStyle", call: (a) => a.selectOutputStyle(PROJECT, "Explanatory") },
+    ],
+    // The picker saves the choice as soon as the person makes it (round 5).
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "selectOutputStyle",
+        uses: "selectOutputStyle=\\{actions\\.selectOutputStyle\\}",
+      },
+    ],
+  },
+  "plugins.list": {
+    wire: [{ action: "listPlugins", call: (a) => a.listPlugins(PROJECT) }],
+    // Settings → Plugins lists them for the project the person picks (round 5).
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "listPlugins",
+        uses: "listPlugins=\\{actions\\.listPlugins\\}",
+      },
+    ],
+  },
+  "plugins.preview": {
+    wire: [{ action: "previewPlugin", call: (a) => a.previewPlugin(PROJECT, "./formatter") }],
+    // Preview on Settings → Plugins, an offer's Preview… and a marketplace entry's Install…
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "previewPlugin",
+        uses: "previewPlugin=\\{actions\\.previewPlugin\\}",
+      },
+    ],
+  },
+  "plugins.install": {
+    wire: [{ action: "installPlugin", call: (a) => a.installPlugin(PROJECT, "preview-1", "user") }],
+    // Install in the preview, once the person has seen what it holds.
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "installPlugin",
+        uses: "installPlugin=\\{actions\\.installPlugin\\}",
+      },
+    ],
+  },
+  "plugins.update": {
+    wire: [{ action: "updatePlugin", call: (a) => a.updatePlugin(PROJECT, "formatter@acme") }],
+    // Update on an installed plugin.
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "updatePlugin",
+        uses: "updatePlugin=\\{actions\\.updatePlugin\\}",
+      },
+    ],
+  },
+  "plugins.remove": {
+    wire: [{ action: "removePlugin", call: (a) => a.removePlugin(PROJECT, "formatter@acme") }],
+    // Remove… on an installed plugin, after a confirmation.
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "removePlugin",
+        uses: "removePlugin=\\{actions\\.removePlugin\\}",
+      },
+    ],
+  },
+  "plugins.setEnabled": {
+    wire: [
+      {
+        action: "setPluginEnabled",
+        call: (a) => a.setPluginEnabled(PROJECT, "formatter@acme", false),
+      },
+    ],
+    // The switch on an installed plugin.
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "setPluginEnabled",
+        uses: "setPluginEnabled=\\{actions\\.setPluginEnabled\\}",
+      },
+    ],
+  },
+  "plugins.approve": {
+    wire: [
+      {
+        action: "approvePlugin",
+        call: (a) => a.approvePlugin(PROJECT, "formatter@acme", "sha256:abc"),
+      },
+    ],
+    // Review and approve… on a plugin whose code waits.
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "approvePlugin",
+        uses: "approvePlugin=\\{actions\\.approvePlugin\\}",
+      },
+    ],
+  },
+  "plugins.marketplaceAdd": {
+    wire: [{ action: "addMarketplace", call: (a) => a.addMarketplace(PROJECT, "acme/plugins") }],
+    // Add under Marketplaces, and Add… on a marketplace a project's settings ask for.
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "addMarketplace",
+        uses: "addMarketplace=\\{actions\\.addMarketplace\\}",
+      },
+    ],
+  },
+  "plugins.marketplaceUpdate": {
+    wire: [{ action: "updateMarketplace", call: (a) => a.updateMarketplace(null) }],
+    // Update on a marketplace, and Update all.
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "updateMarketplace",
+        uses: "updateMarketplace=\\{actions\\.updateMarketplace\\}",
+      },
+    ],
+  },
+  "plugins.marketplaceRemove": {
+    wire: [{ action: "removeMarketplace", call: (a) => a.removeMarketplace("acme") }],
+    // Remove… on a marketplace, after a confirmation.
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "removeMarketplace",
+        uses: "removeMarketplace=\\{actions\\.removeMarketplace\\}",
+      },
+    ],
+  },
+  "plugins.marketplaceBrowse": {
+    wire: [{ action: "browseMarketplace", call: (a) => a.browseMarketplace(PROJECT, "acme") }],
+    // Browse a marketplace's plugins.
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "browseMarketplace",
+        uses: "browseMarketplace=\\{actions\\.browseMarketplace\\}",
+      },
+    ],
+  },
   "mcp.session": {
     wire: [{ action: "mcpOffer", call: (a) => a.mcpOffer(ID) }],
     // The composer's @ menu offers the session's resources, its / menu the servers' prompts.
@@ -582,6 +749,43 @@ const REACH: Record<MethodName, Reach> = {
     // A background agent's row in the Tasks pane has Stop.
     components: [{ file: "panes/tasks/index.tsx", action: "stopSubagent" }],
   },
+  // Round 5: the person's message to an agent whose turn is over, from its transcript.
+  "subagent.send": {
+    wire: [
+      {
+        action: "sendToSubagent",
+        setup: finishedAgent,
+        call: (a) => a.sendToSubagent(ID, "agent-1", "Check the tests too"),
+      },
+    ],
+    // The message field under a finished or stopped agent's transcript (SubagentPanel).
+    components: [{ file: "app/SessionArea.tsx", action: "sendToSubagent" }],
+  },
+  // Round 5: a project's WorktreeCreate hooks make a new session's worktree in place of git.
+  "worktreeHooks.create": {
+    wire: [
+      {
+        action: "newSession",
+        call: (a) =>
+          a.newSession({ projectDir: PROJECT, worktree: { name: "split-cents", base: "main" } }),
+      },
+      { action: "answerNewSessionOffer", call: (a) => worktreeFromDialog(a) },
+    ],
+    registry: [{ id: "session.new-worktree", calls: "newSession" }],
+    components: [{ file: "app/NewSessionDialog.tsx", action: "answerNewSessionOffer" }],
+  },
+  // Round 5: and their WorktreeRemove hooks remove one they made, when its session goes.
+  "worktreeHooks.remove": {
+    wire: [
+      {
+        action: "archiveSession",
+        setup: worktreeSession,
+        call: (a) => a.archiveSession("wt"),
+      },
+    ],
+    registry: [{ id: "session.archive", calls: "archiveSession" }],
+    components: [{ file: "sidebar/SidebarContainer.tsx", action: "archiveSession" }],
+  },
   "permission.respond": {
     wire: [
       {
@@ -691,6 +895,14 @@ async function newSessionFromDialog(actions: AppActions): Promise<unknown> {
   const made = actions.newSession({ projectDir: PROJECT, ask: true });
   await vi.waitFor(() => expect(currentStore?.getState().newSessionOffer).not.toBeNull());
   await actions.answerNewSessionOffer({ worktree: null });
+  return made;
+}
+
+/** Round 5: the new-session dialog, answered with a new worktree. */
+async function worktreeFromDialog(actions: AppActions): Promise<unknown> {
+  const made = actions.newSession({ projectDir: PROJECT, ask: true });
+  await vi.waitFor(() => expect(currentStore?.getState().newSessionOffer).not.toBeNull());
+  await actions.answerNewSessionOffer({ worktree: { name: "split-cents", base: "main" } });
   return made;
 }
 

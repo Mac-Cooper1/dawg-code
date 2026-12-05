@@ -11,6 +11,11 @@ export interface ReportContext {
   projectDir: string | null;
   /** The person's home (absolute): `~/.claude`, `~/.dawg`, `~/.claude.json`. */
   homeDir: string;
+  /**
+   * Added (round 5): dawg's data root, where its plugins are installed. Default `~/.dawg` (the
+   * engine's may differ, with DAWG_HOME).
+   */
+  storeRoot?: string;
 }
 
 /** One feature's part of the report: the items it found, each with what dawg does with it. */

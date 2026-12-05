@@ -6,7 +6,8 @@
  * An item is greyed out exactly when the registry's `when` says its action cannot run now, and
  * ticked when its `checked` says so. Only the keys the registry runs itself ("window" shortcuts)
  * are shown beside items; keys one part of the window handles (⇧Tab in the message field) work
- * only there, so a menu would misstate them.
+ * only there, so a menu would misstate them. The keybindings files change them (keymap.ts): an
+ * item shows the keys its action has after them.
  *
  * The window sends this model to main whenever it changes (menu-bar.ts). Main adds macOS's own
  * items around it (About, Services, Hide, Quit, the Edit and Window menus, zoom, full screen)
@@ -23,6 +24,7 @@ import { MODE_INFO, MODE_ORDER } from "../../lib/modes.ts";
 import { UNTITLED } from "../../state/attention.ts";
 import type { AppStore, SessionView } from "../../state/types.ts";
 import { PANES } from "../panes.ts";
+import { commandKeys } from "./keymap-state.ts";
 import type { Shortcut } from "./keys.ts";
 import { availability, commandById, currentSessionId, dynamicCommands } from "./registry.ts";
 import type { Command } from "./types.ts";
@@ -98,7 +100,10 @@ export function menuItem(
   state: AppStore,
   options: ItemOptions = {},
 ): MenuItemModel {
-  const shortcut = command.shortcut?.scope === "window" ? command.shortcut.keys[0] : undefined;
+  // The menu bar is the Mac's: its keys are read as a Mac's. An action with no keys of its own
+  // shows the keys a keybindings file gave it.
+  const windowKeys = command.shortcut === undefined || command.shortcut.scope === "window";
+  const shortcut = windowKeys ? commandKeys(command, state, "darwin")[0] : undefined;
   const accelerator = shortcut ? menuAccelerator(shortcut) : undefined;
   const checked = options.checked ?? command.checked?.(state);
   return {
@@ -234,6 +239,7 @@ export function buildMenuModel(state: AppStore): MenuModel {
     help: compact([
       action("help.shortcuts"),
       SEPARATOR,
+      action("help.export-diagnostics"),
       action("help.github", { label: "dawg-code on GitHub" }),
     ]),
     dock: compact([...dockSessions(state), SEPARATOR, action("session.new"), settings()]),

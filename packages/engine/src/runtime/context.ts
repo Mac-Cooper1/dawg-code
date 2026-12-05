@@ -16,6 +16,7 @@ import type { EngineServices } from "../contracts/web.ts";
 import type { IdKind } from "../loop/types.ts";
 import type { McpManager } from "../mcp/manager.ts";
 import type { SlotPool, SlotScheduler } from "../model/slots.ts";
+import type { PluginManager } from "../plugins/manager.ts";
 import type { SandboxHost } from "../sandbox/runtime.ts";
 import type { SessionStore } from "../session/index.ts";
 import type { CodeTrust } from "../trust/index.ts";
@@ -60,10 +61,14 @@ export interface EngineContext {
   checkpointRetention: number;
   /** Whether sessions get auto memory (unless their settings turn it off). */
   autoMemory: boolean;
+  /** Whether main sessions run the settings' status line command (../status-line). */
+  statusLine: boolean;
   /** The MCP servers every session shares (../mcp). */
   mcp: McpManager;
   /** Whether main sessions get the agent tools and subagents (../agents). */
   subagents: boolean;
   /** Added (Phase 4, sandbox): this engine's hold on the sandbox runtime (../sandbox). */
   sandbox: SandboxHost;
+  /** Added (round 5): installed plugins and marketplaces, and what sessions get from them (../plugins). */
+  plugins: PluginManager;
 }

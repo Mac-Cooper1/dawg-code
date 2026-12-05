@@ -11,6 +11,7 @@ export * from "./mcp/index.ts";
 export * from "./memory/index.ts";
 export * from "./model/index.ts";
 export * from "./permissions/index.ts";
+export * from "./plugins/index.ts";
 export * from "./profiles/index.ts";
 export * from "./prompt/index.ts";
 export * from "./runtime/index.ts";

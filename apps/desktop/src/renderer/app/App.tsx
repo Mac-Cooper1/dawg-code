@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import type { ResolvedTheme } from "../../shared/bridge.ts";
+import { ExportDiagnosticsDialogContainer } from "../diagnostics/ExportDiagnosticsDialog.tsx";
 import { FirstRunContainer } from "../onboarding/FirstRunContainer.tsx";
 import { SettingsContainer } from "../settings/SettingsContainer.tsx";
 import { useActions, useAppStore } from "../state/store.ts";
@@ -43,6 +44,8 @@ export function App() {
       <CommandPalette />
       {/* Code a project supplies, waiting for consent: from every view (Settings → Hooks too). */}
       <TrustDialogContainer />
+      {/* Help → Export diagnostics…, the palette, Settings → General: from every view. */}
+      <ExportDiagnosticsDialogContainer />
     </>
   );
 }

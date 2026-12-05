@@ -38,6 +38,8 @@ import {
   WindowStateSchema,
 } from "../../shared/bridge.ts";
 import { mockModelsState } from "../../shared/mock-models.ts";
+import { createFakeDiagnostics, type FakeDiagnostics } from "./fake-diagnostics.ts";
+import { createFakeKeybindings, type FakeKeybindings } from "./fake-keybindings.ts";
 import {
   createFakeModelManager,
   type FakeModelManager,
@@ -113,6 +115,10 @@ export interface MemoryBridge extends DawgBridge {
   readonly fakePermissions: FakePermissions;
   /** The search settings behind `web`. */
   readonly fakeWeb: FakeWeb;
+  /** Export diagnostics without main: what was saved and shown in Finder. */
+  readonly fakeDiagnostics: FakeDiagnostics;
+  /** The keybindings files without main: `setState` plays a file changing. */
+  readonly fakeKeybindings: FakeKeybindings;
   /** Every notification shown (by main's rules: notifications on, the page not focused). */
   readonly notificationsShown: NotifyInput[];
   /** Every count given to the Dock badge, in order. */
@@ -171,6 +177,8 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
     files: options.permissionFiles ?? browserPermissionFiles(platform.homeDir),
   });
   const fakeWeb = createFakeWeb(options.web);
+  const fakeDiagnostics = createFakeDiagnostics({ homeDir: platform.homeDir });
+  const fakeKeybindings = createFakeKeybindings({ homeDir: platform.homeDir });
   const notificationsShown: NotifyInput[] = [];
   const badgeCounts: number[] = [];
   const openSessionListeners = new Set<(sessionId: string) => void>();
@@ -260,6 +268,8 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
     },
     permissions: fakePermissions.api,
     web: fakeWeb.api,
+    diagnostics: fakeDiagnostics.api,
+    keybindings: fakeKeybindings.api,
     dialogs: {
       chooseFolder: async (folderOptions) => {
         validate(ChooseFolderOptionsSchema, folderOptions, "folder options");
@@ -294,6 +304,8 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
     fakeTerminal,
     fakePermissions,
     fakeWeb,
+    fakeDiagnostics,
+    fakeKeybindings,
     notificationsShown,
     badgeCounts,
     openSessionFromNotification(sessionId) {

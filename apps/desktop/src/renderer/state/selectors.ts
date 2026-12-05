@@ -195,6 +195,7 @@ const EMPTY_TITLE: TitleBarView = {
   projectName: null,
   worktreeLabel: null,
   worktreeTitle: null,
+  agentName: null,
   changes: null,
   tasks: null,
 };
@@ -255,6 +256,8 @@ export function selectTitleBar(state: AppStore): TitleBarView {
         projectName: state.projects[summary.projectDir]?.name ?? basename(summary.projectDir),
         worktreeLabel: chip.label,
         worktreeTitle: chip.title,
+        // Round 5: the agent it runs as (`--agent`, the dialog's choice, the `agent` setting).
+        agentName: summary.agent ?? null,
         changes:
           previous?.changes && shallowEqual(previous.changes, changes) ? previous.changes : changes,
         tasks: previous?.tasks && shallowEqual(previous.tasks, tasks) ? previous.tasks : tasks,
@@ -512,6 +515,7 @@ export function selectComposer(state: AppStore, sessionId: SessionId): ComposerV
       draft,
       draftImagesNotKept: imagesNotKept,
       canAttachImages: session.modelInfo?.vision ?? false,
+      statusLine: session.statusLine ?? null,
     };
     return stable(previous, next);
   });

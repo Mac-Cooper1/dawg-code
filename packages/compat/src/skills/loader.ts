@@ -38,18 +38,22 @@ export const DAWG_COMMAND_NAMES: readonly string[] = [
   "export",
   "help",
   "init",
+  "keybindings",
   "mcp",
   "memory",
   "mode",
   "model",
   "new",
+  "output-style",
   "permissions",
   "plan",
+  "plugin",
   "rename",
   "reset",
   "resume",
   "rewind",
   "status",
+  "statusline",
 ];
 
 /** What a command name typed after `/` may look like here (the engine's registry agrees). */
@@ -337,6 +341,16 @@ export async function loadSkills(options: LoadSkillsOptions): Promise<SkillSet> 
         all.push(finish(placed, reserved));
       }
     }
+  }
+  // Added (round 5): the plugins' skills and commands, already namespaced with each plugin's
+  // name, so they take a name only when nothing above has it (../plugins).
+  for (const def of options.plugins ?? []) {
+    if (def.shadowedBy !== null) {
+      all.push(def);
+      continue;
+    }
+    const level: Level = { base: def.dir, scope: def.source.scope, rel: "", commands: true };
+    all.push(finish(names.place(def, level), reserved));
   }
   return { all, active: activeOf(all) };
 }

@@ -3,6 +3,7 @@
  * new-session dialog for git projects, worktree creation, tracking new and shown sessions,
  * cleaning up an archived worktree, and reading and stopping background commands.
  */
+import type { SubagentDefinition } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createFakeBridge,
@@ -283,6 +284,188 @@ describe("archiving and deleting", () => {
     expect(harness.bridge.worktreesCleaned).toEqual([WORKTREE]);
     expect(harness.bridge.untracked).toContain(id);
     expect(state(harness).workspaces[id]).toBeUndefined();
+  });
+});
+
+describe("worktree hooks and agents (round 5)", () => {
+  const MADE = "/Users/you/worktrees/tally-split-cents";
+
+  /** A project agent as `project.subagents` lists it. */
+  function definition(name: string, extra: Partial<SubagentDefinition> = {}): SubagentDefinition {
+    return {
+      name,
+      description: `The ${name} agent`,
+      builtIn: false,
+      source: null,
+      tools: null,
+      disallowedTools: [],
+      model: null,
+      mappedModel: null,
+      permissionMode: null,
+      readOnly: false,
+      maxTurns: null,
+      skills: [],
+      memory: null,
+      memoryDirectory: null,
+      mcpServers: [],
+      background: false,
+      isolation: null,
+      status: "loaded",
+      overriddenBy: null,
+      notes: [],
+      hooks: [],
+      consent: "not-needed",
+      effort: null,
+      omitClaudeMd: false,
+      initialPrompt: null,
+      autoCompactWindow: null,
+      color: null,
+      ...extra,
+    };
+  }
+
+  it("lets the project's WorktreeCreate hooks make the worktree in place of git", async () => {
+    const engine = new FakeEngine();
+    engine.overrides["worktreeHooks.create"] = () => ({ path: MADE, waitingForApproval: false });
+    const harness = await setup({ repos: REPO }, engine);
+    const id = await actions(harness).newSession({
+      projectDir: PROJECT,
+      worktree: { name: "split-cents", base: "main" },
+    });
+    expect(id).not.toBeNull();
+    expect(engine.callsOf("worktreeHooks.create")).toEqual([
+      { projectDir: PROJECT, name: "split-cents" },
+    ]);
+    expect(harness.bridge.worktreesCreated).toEqual([]);
+    expect(engine.callsOf("session.create")[0]).toMatchObject({ cwd: MADE, projectDir: PROJECT });
+  });
+
+  it("says why git made the worktree when the hooks wait for approval", async () => {
+    const engine = new FakeEngine();
+    engine.overrides["worktreeHooks.create"] = () => ({ path: null, waitingForApproval: true });
+    const harness = await setup({ repos: REPO }, engine);
+    await actions(harness).newSession({
+      projectDir: PROJECT,
+      worktree: { name: "split-cents", base: "main" },
+    });
+    expect(harness.bridge.worktreesCreated).toEqual([
+      { projectDir: PROJECT, name: "split-cents", base: "main" },
+    ]);
+    expect(state(harness).notices.map((notice) => notice.text)).toContain(
+      "The project's WorktreeCreate hooks wait for your approval of its code, so git made the worktree.",
+    );
+  });
+
+  it("hands a hook-made worktree back to the hooks when the session cannot start", async () => {
+    const engine = new FakeEngine();
+    engine.overrides["worktreeHooks.create"] = () => ({ path: MADE, waitingForApproval: false });
+    engine.overrides["session.create"] = () => {
+      throw new Error("No model is loaded");
+    };
+    const harness = await setup({ repos: REPO }, engine);
+    const id = await actions(harness).newSession({
+      projectDir: PROJECT,
+      worktree: { name: "split-cents", base: "main" },
+    });
+    expect(id).toBeNull();
+    await vi.waitFor(() =>
+      expect(engine.callsOf("worktreeHooks.remove")).toEqual([
+        { projectDir: PROJECT, worktreePath: MADE, confirmed: true },
+      ]),
+    );
+    expect(harness.bridge.worktreesCleaned).toEqual([]);
+  });
+
+  // Round 5 (review): archive and delete never confirm the removal, so the engine keeps a folder a
+  // hook made and says where; git is never asked either way.
+  it("never asks git to remove a worktree the engine handled, saying what it did", async () => {
+    const engine = new FakeEngine();
+    let calls = 0;
+    engine.overrides["worktreeHooks.remove"] = () =>
+      calls++ === 0
+        ? { handled: true, removed: true, reason: null }
+        : {
+            handled: true,
+            removed: false,
+            reason:
+              "a project hook made it, so it stays at /x for you to remove when you are done with it.",
+          };
+    const harness = await setup({ repos: REPO }, engine);
+    for (const name of ["split-cents", "round-up"]) {
+      const id = await actions(harness).newSession({
+        projectDir: PROJECT,
+        worktree: { name, base: "main" },
+      });
+      if (id === null) throw new Error("No session");
+      await vi.waitFor(() => expect(state(harness).workspaces[id]?.git?.worktree).not.toBeNull());
+      await actions(harness).archiveSession(id);
+      expect(engine.callsOf("worktreeHooks.remove").at(-1)).toEqual({
+        projectDir: PROJECT,
+        worktreePath: `${PROJECT}/.dawg/worktrees/${name}`,
+        sessionId: id,
+      });
+    }
+    expect(harness.bridge.worktreesCleaned).toEqual([]);
+    expect(state(harness).notices.map((notice) => notice.text)).toEqual(
+      expect.arrayContaining([
+        "Removed the worktree.",
+        "Kept the worktree: a project hook made it, so it stays at /x for you to remove when you are done with it.",
+      ]),
+    );
+  });
+
+  it("offers the project's own agents and starts the session as the one chosen", async () => {
+    const engine = new FakeEngine();
+    engine.overrides["project.subagents"] = (params) => ({
+      projectDir: params.projectDir,
+      agents: [
+        definition("reviewer"),
+        definition("Explore", { builtIn: true }),
+        definition("broken", { status: "invalid" }),
+        definition("older", { status: "overridden" }),
+      ],
+      folders: { user: "/Users/me/.dawg/agents", project: `${params.projectDir}/.dawg/agents` },
+    });
+    const harness = await setup({ repos: REPO }, engine);
+    const pending = actions(harness).newSession({ projectDir: PROJECT });
+    await vi.waitFor(() =>
+      expect(state(harness).newSessionOffer?.agents).toEqual([
+        { name: "reviewer", description: "The reviewer agent" },
+      ]),
+    );
+    await actions(harness).answerNewSessionOffer({ worktree: null, agent: "reviewer" });
+    expect(await pending).not.toBeNull();
+    expect(engine.callsOf("session.create")[0]).toMatchObject({ cwd: PROJECT, agent: "reviewer" });
+    await vi.waitFor(() => expect(selectTitleBar(state(harness)).agentName).toBe("reviewer"));
+  });
+
+  // Round 5 (review): the default the settings name, with its file, and "None" sent as null.
+  it("offers the default the settings name, and starts the session as no agent on None", async () => {
+    const engine = new FakeEngine();
+    engine.overrides["project.subagents"] = (params) => ({
+      projectDir: params.projectDir,
+      agents: [definition("reviewer")],
+      folders: { user: "/Users/me/.dawg/agents", project: `${params.projectDir}/.dawg/agents` },
+      defaultAgent: {
+        name: "reviewer",
+        source: {
+          path: `${params.projectDir}/.dawg/settings.json`,
+          origin: "dawg",
+          scope: "project",
+        },
+      },
+    });
+    const harness = await setup({ repos: REPO }, engine);
+    const pending = actions(harness).newSession({ projectDir: PROJECT });
+    await vi.waitFor(() =>
+      expect(state(harness).newSessionOffer?.defaultAgent).toEqual({
+        name: "reviewer",
+        file: ".dawg/settings.json",
+      }),
+    );
+    await actions(harness).answerNewSessionOffer({ worktree: null, agent: null });
+    expect(await pending).not.toBeNull();
+    expect(engine.callsOf("session.create")[0]).toMatchObject({ cwd: PROJECT, agent: null });
   });
 });
 

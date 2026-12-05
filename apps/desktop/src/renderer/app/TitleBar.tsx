@@ -42,6 +42,11 @@ export function TitleBar(props: TitleBarProps) {
             {view.worktreeLabel}
           </Chip>
         )}
+        {view.agentName && (
+          <Chip icon="model" title={`Runs as the ${view.agentName} agent`}>
+            {`agent · ${view.agentName}`}
+          </Chip>
+        )}
       </span>
       <span className={styles.grow} />
       {view.sessionId !== null && (
