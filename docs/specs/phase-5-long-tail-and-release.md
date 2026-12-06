@@ -73,6 +73,28 @@ The sandbox for shell commands (Phase 4) and the bundled runtime are re-tested i
 - Two channels: stable and beta.
 - The update server is only ever told the current version and channel.
 
+As built (2026-12-06, round 6), `src/main/updates/`, `src/shared/updates.ts`, `src/renderer/updates/`:
+
+- **Electron's own `autoUpdater` (Squirrel.Mac), not electron-updater.** Some of electron-updater's dependencies carry licences outside PLAN.md's list (sax and graceful-fs are BlueOak-1.0.0, argparse is Python-2.0). Feeds and update files are assets on GitHub Releases.
+- **dawg chooses the version; Squirrel only downloads it.** Squirrel's static-JSON mode (`serverType: "json"`) compares versions as numeric strings, so `1.3.0-beta.2` would sort above `1.3.0`: a beta would never move to its release, and a Mac could be moved backwards. So:
+  1. Main fetches its channel's feed for this Mac's architecture, `https://github.com/Mac-Cooper1/dawg-code/releases/download/update-feeds/<stable|beta>-<arm64|x64>.json`.
+  2. It checks it with zod: `{schema: 1, channel, arch, version, tag, publishedAt}`, a strict object, with the channel, architecture and tag `v<version>` matching, and never a prerelease on stable.
+  3. It compares the version with the running one by semantic version order (`version.ts`). Nothing equal or older is offered.
+  4. Only then does main call `setFeedURL({url, serverType: "default"})` and `checkForUpdates()` once. `url` is that release's `update-<arch>.json`, built from the checked version and the architecture, never taken from the feed. Squirrel downloads the zip it names and checks its code signature against the running app's; nothing here changes that check.
+- **The requests.** The feed is fetched with `Session.fetch` from an in-memory session of its own (`dawg-updates`, no cache), since the page's session blocks the network (security.ts). The request omits credentials, skips the cache, adds no headers of dawg's own and follows GitHub's redirect. Chromium's network stack was chosen over Node's `fetch` because it honours the Mac's proxy and certificate settings, as Squirrel's own NSURLSession request does. Its User-Agent is Chromium's default, which names dawg-code and its version, as Squirrel's request does through macOS. There are no identifiers. The body is capped at 16 KiB and the request at 30 s.
+- **Who checks.** Only a copy where all of these hold: macOS, `app.isPackaged`, no remote-debugging or inspect switch, no `DAWG_TEST_SERVER_URL` or `DAWG_ENGINE` at launch, a Developer ID signature (`/usr/bin/codesign --verify --strict` passes, then `--display` names a team and a `Developer ID Application` authority; run with argv lists and a 30 s limit), and `app.isInApplicationsFolder()`. Any other copy never calls `setFeedURL` and makes no request. Settings says why (development, unsigned, test, not in Applications), starting with "Updates need a signed build" for the first two. A failed codesign run counts as unsigned.
+- **When.** Two minutes after launch, then daily by the wall clock (a timer wakes hourly, so a Mac that slept checks when it wakes). Also 5 s after the channel changes, and on demand. A check never runs twice at once, and Squirrel is never asked twice. Once an update is downloaded, checking stops; it installs when the app quits. Only the person's "Restart to update" calls `quitAndInstall()`, and it asks first while any session is working.
+- **UI.**
+  - Settings → General → Updates: the Stable or Beta channel (the desktop setting `updateChannel`, default stable), the version and the state in one `role="status"` line, and "Check now". A copy that never checks shows a note instead of the button.
+  - The title bar shows a quiet "Restart to update" button only when an update is ready.
+  - Help → "Check for updates…" (it works with no window open) opens the section, gives its heading focus and checks.
+- **Left.**
+  - Not yet run against a real release. This needs a signed build and two published versions; the spec's "update test from the previous version" is still to do.
+  - An update downloaded on beta stays ready after switching to stable, and installs on quit; Squirrel cannot cancel it.
+  - An Intel copy on Apple silicon follows the x64 feed.
+  - The feeds cannot tell whether a release was signed. A signed app offered an unsigned build gets Squirrel's signature error, shown as a failed check.
+  - Release notes are not shown.
+
 ### Release pipeline
 
 A tag starts a workflow that builds, signs, notarizes, runs the end-to-end suite against the signed app, and drafts a release with the artefacts and generated notes. A person publishes the draft. Signing credentials live in CI secrets and are available only to that workflow on protected tags.
@@ -96,6 +118,12 @@ As built (2026-12-05, round 5), `.github/workflows/release.yml`, not yet run:
   - The packaged-app spec runs against the build, not the whole end-to-end suite.
   - The environment's tag rule, the secrets themselves and a ruleset protecting `v*` tags are settings of the repository, which a maintainer makes once (CONTRIBUTING.md, "Releasing"). Until then the `release` environment is created bare on the first run, without a rule.
   - There is no Homebrew cask (Distribution).
+- **Round 6: update feeds** (`.github/workflows/update-feeds.yml`, `packaging/update-feed.ts`).
+  - `release.yml` drafts a version with a prerelease part (`v1.3.0-beta.1`) as a GitHub prerelease, so it never becomes the latest release.
+  - `update-feeds.yml` runs when a release is published, unpublished, deleted or edited, and on demand. It is serialised and ignores the `update-feeds` release's own events. It has two jobs:
+    1. `build`, read-only, runs `pnpm install --ignore-scripts` and reads every release (`gh api --paginate --slurp`). For a `published` event, the tag, taken from the event through `env` and checked against a version pattern, must appear published. It waits up to a minute. Then `update-feed.ts` writes the four channel feeds and each named release's `update-<arch>.json`.
+    2. `publish`, the only job with `contents: write`, has no checkout and no dependencies. It checks every file name and its JSON with `jq`, and creates the `update-feeds` release if it is missing (`--prerelease --latest=false`). It uploads the release files first, then the feeds, and deletes any feed nothing now fills.
+  - Feed rules: drafts and releases without a publication date never count. Stable is the newest release with no prerelease part and no GitHub prerelease mark. Beta is the newest of everything, by semver. A release counts for an architecture only when its uploaded assets include `dawg-code-<version>-<arch>.zip`, the name electron-builder's `artifactName` gives it (`artifactFileName`; a test checks the config still matches).
 - **What is checked.** The YAML parses and every `run` block passes `bash -n`. Only a real tag will show that the actions' versions resolve, that the artifacts download under the expected names, that `gh` drafts and uploads with the job's token, and that the packaged spec passes on a hardened, notarized build. With secrets, it will also show that electron-builder signs every nested binary and Apple accepts the submission.
 
 ### Distribution
@@ -103,6 +131,8 @@ As built (2026-12-05, round 5), `.github/workflows/release.yml`, not yet run:
 - GitHub Releases as the source of truth.
 - A Homebrew cask in our own tap, updated by the release workflow.
 - A README with install steps and the not-affiliated statement.
+
+As built (2026-12-06, round 6): the update feeds are assets of the fixed-tag GitHub release `update-feeds`, a prerelease that is never the latest. Installed copies read only from there and from the versioned releases (Auto-update, Release pipeline). The workflow's build job checks out the default branch, so the feed builder's rules are always main's, never those of the old release whose edit or deletion started the run. The workflow file itself is read from the release's tag. GitHub's "immutable releases" must stay off, since the feeds replace assets after publishing (CONTRIBUTING.md, "Releasing"). The cask is still left.
 
 ### Diagnostics
 
@@ -246,7 +276,7 @@ As built (2026-12-05, round 5):
   - Each run waits for the last 300 ms debounce and stops after 5 s. Output is capped at 8 KiB and 16 lines.
   - Several lines and ANSI colour are supported. `padding` is honoured. `hideVimModeIndicator` is read but changes nothing, since dawg has no vim mode.
   - A command from a project's settings, or from Claude Code's user settings, waits for consent as hooks do.
-  - The stdin JSON follows the documented fields. Some are left out: `rate_limits`, `prompt_cache`, `vim`, `pr`, `prompt_id`, `workspace.git_worktree` and `workspace.repo`. Others are zero: the cost, API duration and line counts (local models cost nothing). `COLUMNS` defaults to 100 and `LINES` to 24.
+  - The stdin JSON follows the documented fields. Some are left out: `rate_limits`, `prompt_cache`, `vim`, `prompt_id` and `workspace.git_worktree`. (`pr` and `workspace.repo` came in round 6; see PR status.) Others are zero: the cost, API duration and line counts (local models cost nothing). `COLUMNS` defaults to 100 and `LINES` to 24.
   - The app shows it under the composer. The CLI draws it above the prompt.
   - `/statusline [what]` has the agent write `~/.dawg/statusline.sh` and set it in `~/.dawg/settings.json`.
 - **Keybindings** (compat `keybindings/`, app main `keybindings.ts`, renderer `commands/keymap.ts`):
@@ -256,13 +286,60 @@ As built (2026-12-05, round 5):
   - The CLI applies its line-editor actions (submit, cancel, clear, redraw, exit, history) and `command:<name>`.
   - Every binding that is not applied is reported with the reason. `/keybindings` makes `~/.dawg/keybindings.json` when it is missing, and opens it.
 - Left:
-  - Status line: a run as soon as a settings file changes (today the next trigger picks it up), `rate_limits`, the `pr` and `repo` data, and real API duration and line counts.
+  - Status line: a run as soon as a settings file changes (today the next trigger picks it up), `rate_limits`, and real API duration and line counts.
   - Keybindings: chords as menu accelerators, the remaining documented contexts (none of them exist in the app), and an editor for bindings in Settings.
 
 ### Notebook editing and LSP diagnostics
 
 - **NotebookEdit:** replace, insert or delete a cell by id in `.ipynb` files; `Read` renders notebooks cell by cell.
 - **LSP:** start language servers per project on demand, and after each edit attach new diagnostics for the changed file to the tool result. Go-to-definition and find-references are exposed as a tool. Servers are found on the user's machine or supplied by plugins; none are bundled at first.
+
+As built (2026-12-06, round 6):
+
+- **NotebookEdit** (engine `tools/notebook/`):
+  - Replaces, inserts or deletes one cell by `cell_id`. With no id, an insert goes first. A missing id is an error that lists the ids there are.
+  - A cell without an id is named `cell-<n>` by its position, as Read shows it. An id that more than one cell answers to is refused, naming each cell, and nothing changes: two cells with the same id, or a cell whose own id is another cell's `cell-<n>` (security review, round 6).
+  - Only the changed cell is written anew. The rest of the file keeps its bytes: indent, key order, line endings and the trailing newline.
+  - New cells get an 8-character id from nbformat 4.5 on, and none before. A replaced code cell loses its outputs and execution count, as Jupyter does when a cell is edited.
+  - Permission, read-before-write and checkpoints work as for Edit. The app shows the call as an edit, with the cell named above that cell's diff (`DiffDisplay.notebook`).
+- **Read of `.ipynb`:** each cell with its id, type and source, then its outputs. Each output is capped at 8,000 characters. It is cut to that, plus 4,000 characters for colour codes, before anything else is done to it, and trailing line breaks are trimmed with a loop rather than a regular expression, so a crafted output cannot stall Read (security review, round 6). A notebook shows at most 8 images, each at most 5 MB, and only when the model takes images. A notebook that is not valid JSON says so and how to look at it.
+- **Language servers** (engine `lsp/`, compat `lsp/`):
+  - A small table of well-known servers: typescript-language-server, pyright-langserver, gopls, rust-analyzer, clangd, sourcekit-lsp, ruby-lsp, intelephense and lua-language-server.
+  - A server is picked by marker files or matching files at the project's root or in `src/`. Its program is looked up on PATH, then in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.cargo/bin`, `~/go/bin` and `~/.npm-global/bin`, because an app opened from the Finder gets a short PATH. None is bundled.
+  - Consent: each server is a trust definition of the project, hashed over its program and arguments, so it joins the project's approval. That approval is given in the trust dialog, Settings → Project setup, the CLI's question or `--approve-project-code`. A plugin's servers (`.lsp.json`, the manifest's `lspServers`) come with the plugin's approval.
+  - Security review (round 6), consent:
+    - The note says a language server may run the project's own code and fetch its dependencies over the network, and what that server does: rust-analyzer runs cargo, build scripts and procedural macros; ruby-lsp runs bundle install; gopls runs the go command, which downloads modules; typescript-language-server uses the project's own TypeScript.
+    - A program whose real path is inside the project (links resolved) is the project's own code. The note says so, and the hash of the file's content is part of its consent id. The content is checked again each time a file is routed to the server, so a changed program asks again; a process already running keeps running.
+    - The terminal and the app can find different programs for the same server, since their PATHs differ. Approving keeps the approval of a server program outside the project that the approving environment cannot see (`keepUnseen` in `trust.json`), so the two no longer take turns asking. Programs inside the project, and every other kind of definition, are still dropped when they are no longer defined.
+    - The trust dialog marks the items that are new since the last approval when some of the list was approved before. The CLI already lists only those.
+    - A plugin's server whose command or arguments name `${CLAUDE_PROJECT_DIR}` says that it runs the project's files, which approving the plugin does not cover. Every plugin server's notes say what a language server may do.
+  - One server per project and language, started when a file of its language is read or edited. Its environment is a short allowlist (HOME, locale, toolchain folders such as GOPATH and CARGO_HOME) plus a plugin's own `env`. Settings env and secrets are never passed.
+  - The protocol is LSP over stdio: Content-Length framing with capped headers, messages and pending requests. Diagnostics come by push or pull, full-text sync, `workspace/configuration` is answered, and `workspace/applyEdit` is refused.
+  - Defaults: 30 s to start, 15 s per request, 3 s to wait for diagnostics after an edit. A crash restarts it with backoff from 1 s up to 30 s, at most 3 times; after that it stays failed until the project's sessions reopen. A server stops after 15 minutes idle, or when the project's last session closes (shutdown, exit, then the process group is signalled).
+  - At most 64 files are kept open per server, 4 MB of text each.
+  - A failed, refused or slow server never fails a tool: the edit's result simply has no diagnostics.
+- **Diagnostics after edits:** after a successful Edit, Write or NotebookEdit, the file's errors and warnings are compared with the server's report from before the change, ignoring positions. Only new ones are added, at most 20, errors first. Each keeps only its range, severity, code, source and message: related information, which names places in other files, is neither asked for nor read. A message's own text can still quote a type defined in another file. When no earlier report is known, every error and warning is listed and the text says so (`compared: false`). The app lists them under the diff (`DiffDisplay.diagnostics`) and counts them in the card's header.
+- **The LSP tool:** the operations are goToDefinition, findReferences, hover, documentSymbol, workspaceSymbol, goToImplementation, prepareCallHierarchy, incomingCalls and outgoingCalls, with 1-based `line` and `character`. Answers are capped at 100 places, 300 symbols and 30,000 characters. Permission rules treat it as a read of `file_path`.
+  - Security review (round 6): every other file an answer names is judged as a Read of it would be now, by the permission engine, links resolved. A file Read would deny is left out, and the answer says how many entries were. A file Read would ask about keeps its `path:line:column` without its line of code. Only a file Read would allow has its line quoted.
+  - Hover asks the server where the symbol is defined. The description is held back when the definition is in a file Read would deny or ask about (it names the asked-about file), or when the server could not say. It is shown when the server gives no definition, as for keywords. A symbol from a library or the standard library outside the working folders is therefore held back by default.
+  - incomingCalls names a symbol defined in a denied file only by the place asked about; outgoingCalls of such a symbol is refused, since what it calls is that file's content.
+  - Not covered: type text a server infers from another file can still appear in a hover on a local name, in diagnostic messages and in documentSymbol details. A server whose definition stops at a local import binding gives the hover. Hover takes a second request, so it is slower, and a server that never answers definitions costs a request timeout. It is offered only when a matching server was installed and allowed as the session opened.
+- **Report and Settings:** `CompatItem.languageServer` gives the state: running, ready, starting, needs-approval, not-installed or failed. Settings → Project setup shows it as a tag, and a server waiting for consent has its own Review…. `dawg compat` prints the state and how to approve. A plugin's servers are listed with the plugin's parts.
+- Decided where the docs are silent:
+  - the tool's input names (snake_case, like dawg's other tools);
+  - detection by markers, at the root and `src/` only;
+  - the extra lookup folders;
+  - the timeouts above;
+  - offering the tool only when a server could run;
+  - servers joining the project's approval, so a project with an installed server now asks once;
+  - `transport: "socket"` run over stdio.
+- Left:
+  - Notebook cells sent to servers as notebook documents (`.ipynb` gets diagnostics only from a plugin's server that maps the extension).
+  - More than one server per extension.
+  - Detection deeper than `src/`.
+  - A server approved mid-session gives the tool only from the next session; consent taken back takes effect when the project's sessions close.
+  - `${user_config.*}` in plugin servers.
+  - Restarting a failed server from Settings.
 
 ### Scheduled tasks, loops and monitors
 
@@ -273,6 +350,29 @@ _Local only._
 - **Monitor:** a background script whose output lines arrive in the session as events, with a deadline.
 - All of them only run while the app is open. The UI says so and shows what is scheduled in the Tasks pane.
 
+As built (2026-12-06, round 6), engine `schedule/`, `tools/schedule/`, `tools/monitor/`, protocol `schedules.ts`:
+
+- **Tools:** CronCreate, CronList, CronDelete and ScheduleWakeup, with the documented inputs. They need no permission and are not offered to subagents. `durable` is accepted and reported as not supported.
+- **Cron:** five numeric fields with lists, ranges and steps; 0 or 7 for Sunday; vixie's either-day rule when both day fields are restricted. Names, `L`, `W`, `?` and `#` are refused with the reason. Times are local. A wall time skipped by a clock change fires once at the jump; a repeated one fires the first time only.
+- **Limits:** 50 tasks per session, a self-paced loop holding one place even between its wakeups; 8-character ids. Nothing runs after a recurring task's 30-day limit: its last run before the limit is its final one, a run that waited past the limit is dropped with a notice, and a task whose first run would fall after it is refused. A tick each second fires only between turns, after the session has been idle 1.5 s, so a queued message goes first. Missed runs make one run, never a backlog.
+- **Jitter, per task:** a recurring task runs late by a fixed share of min(half its gap, 30 min); `*/5 * * * *` runs 4 min 45 s after its previous run; a one-shot at :00 or :30 runs up to 90 s early.
+- **A fire** is an ordinary turn under the session's mode, with `turn.started.origin` (`schedule` or `monitor`) and a note to the model that nobody typed it. A prompt naming a model-invocable skill gets a note to load it with the Skill tool. The CLI labels such turns; the app draws them as scheduled, never as the person's message. The prompt's record keeps its `origin`, so resume, forks and the Markdown export keep the label; compaction keeps dawg's note together with the prompt it frames, and the fallback summary lists such turns apart from what the person asked.
+- **Answering for such turns in `dawg`:** at a terminal, a reply counts only if it was typed after the question was shown (earlier lines are dropped, with a line saying so), and no scheduled or monitor turn starts while the prompt line holds text. Through a pipe, an engine-started turn's permission requests, questions, plans and elicitations are refused, with a line saying why, as under `-p`; piped lines answer only the person's own turns.
+- **`/loop`:** the /loop turn itself is the first run. With an interval (`5m`, `every 2 hours`; s, m, h, d; seconds round up) it is a recurring task on the nearest clean step, and the person is told of any rounding. Without one it is self-paced: ScheduleWakeup picks 60 s to 1 h with a reason, or `stop: true`; an iteration that schedules nothing ends the loop, with a notice. One self-paced loop per session. Without a prompt it reads `loop.md` (`.dawg/`, then `.claude/`, in the project, then the home folder; first 25,000 bytes; regular files only, opened without blocking) each run, else dawg's maintenance prompt, which is also used when the read takes over 5 s. Only a task made by a bare `/loop` reads it: the task carries `defaultPrompt`, and CronCreate refuses the label "(the default loop prompt)" as a prompt.
+- **Stopping:** Cancel in the Tasks pane, `/tasks cancel <id>`, CronDelete, or asking. A self-paced loop's pending run is also cancelled by Ctrl+C or Esc at an empty prompt in `dawg`.
+- **Resume:** CronCreate tasks and fixed loops come back from the session's log (`schedules.updated`). A passed one-shot, an expired task and a self-paced wakeup do not; the person is told which. Monitors are not restarted.
+- **Off:** `dawg -p` never schedules (CronCreate and `/loop` say why; Monitor's deadline is at most 10 min). `CLAUDE_CODE_DISABLE_CRON` stops firing and refuses CronCreate and `/loop`; CronList and CronDelete still work. `CLAUDE_CODE_LOOP_KEEPALIVE` gives a stopped self-paced loop one more run about 20 min later. `CLAUDE_CODE_DISABLE_CRON` turned on in the environment or in any settings file wins: no other file can turn it back off. `CLAUDE_CODE_LOOP_KEEPALIVE` is read only from the environment, command-line flags and the person's own settings, never a project's. The compatibility report lists the files that set them (a project's keepalive as not used), each `loop.md`, and `.claude/scheduled_tasks.json` as not supported.
+- **Monitor:** `description`, `command`, `timeout_ms` (5 min by default, 30 at most). It is judged as Bash judges the same command before it starts: rules, protected paths, sandbox; it cannot ask to run outside the sandbox. It runs as a background task, so TaskStop, the Tasks pane and closing the session stop it. Lines are cut at 1,000 characters. A delivery holds the first and last 20 lines since the previous one, with a count of the rest and the output file's path. While a turn runs, lines arrive at its next safe point. While idle, they start a turn, at most one per monitor every 5 s. Either way the model gets dawg's note that what follows is command output nobody wrote to it, then the lines as a separate message inside a code fence longer than any run of backticks in them, with note markers quoted; output is never put in a note. At the deadline it stops and the model is told once; a stop on request says nothing. Hooks matching `Bash` also run for Monitor (PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest), with `tool_name` "Monitor" and the same `tool_input.command`; a hook whose matcher matches both runs once.
+- **Protocol (additive):** `schedules.updated`, `schedules.cancel`, `SessionSnapshot.schedules`, `turn.started.origin`, `BackgroundTask.monitor`. The tool display kinds are unchanged.
+- **App:** the Tasks pane lists scheduled prompts and loops with their schedule, next run, runs so far and end, and Cancel after a confirmation, under a line that says they run only while dawg is open. A monitor's row says when it stops. The mock engine plays `/loop`, its run, cancelling and a monitor.
+- Decided where the docs are silent: the /loop turn as the first run; dawg scheduling `/loop` itself rather than through the model; the clock-change rule; interval rounding (ties go to the longer step; hour and day steps keep the current minute or time); one self-paced loop per session; the 1.5 s idle grace; the monitor caps above; Cron tools and Monitor kept from subagents; Bash-matcher hooks running for Monitor; nothing running after the 30-day limit; who may set the two switches; refusing an engine-started turn's requests through a pipe.
+- Left:
+  - Durable tasks (`durable: true`, `.claude/scheduled_tasks.json`).
+  - Monitor's `ws` watches, plugin-supplied monitors, and monitors in subagents.
+  - Scheduled tasks in the Stop hook's input.
+  - Esc in the app's composer to cancel a self-paced loop's pending run (Cancel in the Tasks pane does it).
+  - A loop's runs in the sidebar's status line, and notifications when one runs while the window is hidden.
+
 ### Workflows
 
 Deterministic multi-agent scripts: plain JavaScript calling `agent()`, `parallel()`, `pipeline()` and `phase()`, run in an isolated interpreter with no filesystem or network access of its own. The script only orchestrates; agents do the work under normal permissions. Concurrency is bounded by the available cache slots, so on one machine a wide fan-out mostly queues. Progress shows per phase in the Tasks pane, and a run can be resumed from its recorded results.
@@ -282,6 +382,97 @@ Deterministic multi-agent scripts: plain JavaScript calling `agent()`, `parallel
 - **Preview pane:** an isolated web view for the project's dev server, with detection of the port a command started listening on, reload, and console output the user can send to the agent.
 - **Split view:** two sessions side by side in one window.
 - **PR and CI:** when a session's branch has a pull request, show its checks and review state through the `gh` command-line tool, and offer to hand a failing check's log to the agent. Nothing is pushed or merged without an explicit action.
+
+As built (2026-12-06, round 6), browser preview: app main `preview/`, `src/shared/preview.ts`, renderer `panes/preview/`, compat `launch/`, engine `preview/`. No protocol change:
+
+- **The page** (main `preview/views.ts`, `policy.ts`):
+  - A `WebContentsView` that main lays over the pane's page area. It has its own in-memory session per project, sandbox, context isolation, no Node, no preload and no `<webview>`. There are at most 4 pages per window; the least recently used one closes.
+  - The view hides while another pane shows, and while a dialog, menu or popover covers the area. The pane measures this and sends the rectangle.
+  - Every permission is denied, device choosers included. Downloads are cancelled with a notice.
+  - Dialogs are off (`disableDialogs`): `alert`, `confirm` and `prompt` return at once (`confirm` false, `prompt` null), and the console says the page tried one. The line comes from Electron's internal `-run-dialog` event; if a later Electron drops it, only the line goes.
+  - No page is handed a client certificate. An app-wide `select-client-certificate` handler presents none (main `client-certificate.ts`); nothing of the app's own needs one.
+  - Only pages on this Mac open: http(s) on localhost, 127.0.0.1, [::1] and `*.localhost`, with no user name or password. This is checked for typed addresses, links, redirects, frames and `window.open`. A page on this Mac from `window.open` opens in the same view.
+  - Anything else is refused. The pane shows "Not opened: …" with "Open in browser", which calls `shell.openExternal` only when clicked.
+  - The global navigation guard (`security.ts`) leaves preview pages to these rules.
+  - The pane has back, forward, reload, an address bar ("5173", ":3000" and "localhost:8080" work) and "Show developer tools", detached. A page that fails to load or crashes gets a notice with Reload.
+- **Console:** level, text, source and line, plus a marker at each page load. It keeps 500 lines of up to 4,000 characters each.
+  - The drawer's lines can be selected with the mouse or keys (Shift for a range, ⌘A).
+  - "Send to agent" adds them to the message field as a fenced block under the page's address. The person sends it.
+- **Offers** (main `preview/offers.ts`, `ports.ts`; renderer `watch.ts`):
+  - The window reads the output of running background commands: the first 64 KB, within 2 minutes. Main reads terminal output. Both look for loopback addresses with a port.
+  - Each address is confirmed with `lsof -nP -iTCP -sTCP:LISTEN` and `ps`, run as argument lists with a timeout and an output cap. The listener must descend from the app (for background commands) or from the terminal's shell. Main retries for up to 10 s.
+  - Without lsof (missing, timed out, too much output), a background command's offer is made and marked as not confirmed. A terminal's address is never offered without lsof's confirmation, since anything printed there could name a port.
+  - Offers are rechecked every 5 s and go when the port closes, the command ends or the person dismisses them. At most 50 are kept.
+  - The pane never opens an offer by itself.
+- **Launch files** (compat `launch/`, main `preview/servers.ts`):
+  - `.claude/launch.json` and `.dawg/launch.json` are read only, never written. `.dawg` wins name by name.
+  - The fields are `runtimeExecutable`/`runtimeArgs`, `program`/`args`, `port`, `url`, `cwd` with `${workspaceFolder}`, `env` and `autoPort`.
+  - Each entry is a trust definition ("Preview server: name", hashed over the entry), so it joins the project's approval. Until then the pane shows "Review the project's code…".
+  - The trust dialog, the pane's row and the compatibility report show the command, its folder and every variable of the entry's `env`, whole. An entry with more than 32 variables, or one longer than 1,000 characters, cannot be used. Characters that could hide text (control characters, bidirectional marks) are shown escaped.
+  - A server runs through the person's login shell as an argument list, with a fixed script. After the shell's startup files, the script exports the entry's variables and `PORT`, given as words, then `exec`s the command. So `ZDOTDIR`, `BASH_ENV` or `HOME` in an entry cannot point the shell's startup at the project's files.
+  - The entry's folder is resolved through links when it starts. One that leads outside the project's real folder, or is missing, is refused.
+  - Starts are recorded before their first wait: a second start of the same entry (another window, the pane again) shares the first, and Stop cancels one that has not spawned yet.
+  - `autoPort: true` picks a free port and rewrites `--port`/`-p`. `false` refuses a busy port. When it is unset, the pane asks: "Start on another port" or "Open what's there".
+  - A server is ready when its port answers on 127.0.0.1 or ::1, within 120 s. The pane keeps the last 40 lines of its output.
+  - Each server leads a process group of its own, and is signalled as a group, also after its leader has ended. Stop sends SIGTERM, then SIGKILL after 3 s to whatever is left. A leader that ends before its server listens takes its group with it. A server whose leader ended while something it started still runs shows as running, and Stop reaches it. The pane says Stopped once nothing of the group is left.
+  - Quitting waits for the same SIGTERM, then SIGKILL, alongside the models (`before-quit`), then sends SIGKILL to anything left (`will-quit`). Nothing starts once quitting began.
+  - `autoVerify` is read and reported, and does nothing.
+- **App:** a sixth pane, Preview (⌥⌘6). The `preview` bridge namespace is validated in the preload and again in main. The memory bridge has a fake. The e2e spec `preview.spec.ts` covers a Node server on an ephemeral loopback port, started as a background command and in the terminal.
+- **Agent preview tools:** Claude Code's docs describe what its agent can do with the preview (screenshots, reading the page, clicks, forms) but name no tools. dawg built none.
+- Decided where the docs are silent:
+  - Only page and frame navigations are limited to this Mac. A local page's scripts, images and fetches may still reach other hosts, as they would in a browser.
+  - Unset `autoPort` asks every time.
+  - Terminal offers need lsof's confirmation.
+
+As built (2026-12-06, round 6), split view: renderer `state/split.ts`, `app/SplitView.tsx`, `app/session-drag.ts`:
+
+- To open a session beside: "Open beside" in a session's menu, ⌥-click, or drag it onto either half of the window. ⌘\ opens the next session beside.
+- ⌥⌘\ moves focus to the other side, and ⇧⌘\ closes the side with focus. Swapping the sides is in the palette and the menu.
+- Each side has its own header, transcript, composer and cards. The divider moves by mouse or keyboard, between 25% and 75%.
+- The side with focus is the window's selected session. The side panes, the title bar's pane buttons, the palette, the menus and the Preview pane follow it.
+- The split, the side with focus and the divider come back after a relaunch.
+- The e2e spec `split-view.spec.ts` covers it.
+- Decided: ⇧⌘\ closes a side, not ⌃⌘W, which goes to the shell in the terminal.
+
+- Left:
+  - Preview:
+    - Launch servers for a worktree session: they run in the project's main folder, from its launch files.
+    - A login shell only, so a version manager set up in `.zshrc` alone is not loaded.
+    - Agent preview tools; `autoVerify` does nothing.
+    - Keeping cookies between launches, and clearing a page's data.
+    - A snapshot of the page while something covers it: the page hides instead.
+    - Ports forwarded from containers, which lsof does not tie to the app.
+    - A process that leaves its server's process group (a daemon that calls setsid, a container) is not stopped with it.
+  - Split view:
+    - Reopening or swapping a side reloads its transcript at the bottom.
+    - The sidebar highlights only the side with focus.
+    - An archived session leaves the split.
+
+As built (2026-12-06, round 6), PR and CI status: engine `pull-request/`, protocol `pull-requests.ts`, renderer `pull-request/` and `state/pull-requests.ts`:
+
+- **Lookup** (engine `pull-request/`):
+  - One tracker per main session. It runs `git symbolic-ref` and `git remote get-url origin`, then `gh pr view --json …` with no branch argument, in the session's folder.
+  - Every call is an argument list with a timeout (git 5 s, gh 20 s) and an output cap. gh runs without prompts or colour, and without `GH_REPO`. No branch name or other repository text is ever put in the arguments.
+  - The timeout is a hard bound (round 6 review). Each program starts in a process group of its own. At the limit the whole group gets SIGTERM, then SIGKILL a second later. If anything still holds the output pipes after that, they are closed and the call ends with what was read. A program that exits while a child it started holds its output is treated the same way, a second after it exits.
+  - gh and git are found on the PATH, then in the usual install folders. A PATH entry is skipped when it is relative, missing, or inside one of the session's folders (its working folder, its project or a folder added to it). Folders are compared as real paths and without case, so a link to the project or its name in another case counts as the project. gh and git get that same list as their PATH, so what they start in turn (gh runs git) is never the project's either. They run in the app's own environment, never one a settings file sets.
+  - It looks up only while some window shows the session with its window focused (`pullRequest.watch`), or while the CLI shows a status line. It starts at 30 s, doubles while nothing changes, up to 5 min while checks run and 15 min otherwise. A problem the person must fix (gh missing, signed out, no GitHub remote) stops it until a refresh. A failed lookup (a timeout, no network) is tried again on the same backoff, so the CLI's status line, which has no Refresh, recovers by itself. It looks again 5 s after the agent runs `git push` or `gh pr create`. When the status line finds another branch checked out (or another `origin`), the previous branch's pull request goes at once and a lookup follows. Lookups running at once share one.
+  - Answers: the pull request, or a problem (gh missing, signed out, no GitHub remote, failed) with the fix where there is one. Outside a repository, or on a detached HEAD, nothing is shown.
+  - gh's text is cleaned to plain text, and only https addresses are kept.
+- **Failing check's log** (`pullRequest.failedLog`):
+  - It is offered only for a failing check run whose page is a GitHub Actions job of the pull request's own repository. That repository is read from the pull request's address as gh gave it; host, owner and name are compared without case. A commit status is never offered, and neither is a check whose address names another host or repository: anyone who can post a status or a check run on the commit sets its address.
+  - It runs `gh run view <run> --job <job> --log-failed --repo=<host/owner/name>`. Only the run and job ids come from the check's address; `--repo` is the pull request's repository.
+  - Check ids are unique and stay the same from one lookup to the next: a digest of the check's kind (check run or status), workflow and name. A status of the same name never stands in for a check run.
+  - It reads the last 2 MiB and keeps the last 1,500 lines or 48,000 characters, with a heading per step.
+  - The keys and tokens it recognises are taken out with the diagnostics redaction, now in `@dawg/models`. The round 6 review added npm, PyPI, Docker Hub, SendGrid, Shopify, Linear and Google OAuth tokens, Azure's `AccountKey`, a password glued to `-p` after `mysql` and its kin, and Slack webhook addresses. GitHub's `***` masks stay as they are.
+  - Other shapes get through, so the composer's chip opens the log for the person to read before sending: "Keys and tokens dawg recognises were taken out; look before you send."
+- **App:** `PullRequestStatus` takes a session id. The title bar mounts it for the selected session; in a split view, where the title bar hides its chips, each side's header mounts its own. The header shows the number, the worst news of the checks and the review, or one quiet line for a problem or no pull request. Its popover lists the checks, with "Send log to agent" on a failing job, "Open on GitHub" and "Refresh". The log goes into the composer as an attachment with a starter message; nothing is sent until the person sends it. The prompt marks the log's parts (`Prompt.checkLogParts`, added), and the transcript shows a marked part as a chip only in a turn the person sent (no `turn.started.origin`). Log-shaped text anywhere else stays text: a scheduled prompt, a monitor's lines, a subagent's task.
+- **Status line:** `workspace.repo` (`host`, `owner`, `name`) and `pr` (`number`, `url`, `review_state`) as Claude Code documents them, in the app and interactive `dawg`. `pr` is there only for an open pull request. `kind` is never sent: dawg has no GitLab support.
+- The mock engine answers as outside a repository. The e2e spec `pull-request.spec.ts` runs the real engine with a fake `gh`.
+- Nothing is pushed, merged, re-run or commented on.
+- Left:
+  - GitLab merge requests (`pr.kind: "mr"`) and other hosts' tools.
+  - Logs of checks that are not GitHub Actions jobs, and of jobs still running.
+  - The status line's `workspace.git_worktree`.
 
 ### Auto mode
 

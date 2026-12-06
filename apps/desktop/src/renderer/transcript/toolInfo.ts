@@ -3,7 +3,15 @@
  * right of its header, whether it counts as failed, and whether it starts open. Pure functions,
  * so the rules are tested without rendering.
  */
-import type { ContentPart, DiffHunk, FileDisplay, SearchDisplay } from "@dawg/protocol";
+import type {
+  ContentPart,
+  DiffHunk,
+  EditDiagnostics,
+  FileDiagnostic,
+  FileDisplay,
+  NotebookCellEdit,
+  SearchDisplay,
+} from "@dawg/protocol";
 import { LIST_MCP_RESOURCES, MCP_DISPATCHER, READ_MCP_RESOURCE } from "../lib/tools.ts";
 import type { ToolCallDisplay, ToolCallItem } from "../state/types.ts";
 import type { IconName } from "../ui/index.ts";
@@ -31,6 +39,7 @@ export function toolIcon(toolName: string): IconName {
       return "edit";
     case "Grep":
     case "Glob":
+    case "LSP":
       return "search";
     case "WebFetch":
     case "WebSearch":
@@ -108,6 +117,8 @@ export function searchSummary(
   text: string,
 ): string {
   const n = display.resultCount;
+  // The LSP tool counts places and symbols, not files.
+  if (toolName === "LSP") return n === 0 ? "nothing found" : plural(n, "result");
   if (n === 0) return toolName === "Glob" ? "no files" : "no matches";
   if (toolName === "Glob") return plural(n, "file");
   const mode = input.output_mode;
@@ -160,7 +171,12 @@ export function toolMeta(item: ToolCallItem): MetaPart[] {
   if (state === "interrupted") return [{ kind: "text", text: "interrupted", tone: "neutral" }];
   if (state === "error") return [{ kind: "text", text: "failed", tone: "bad" }];
   if (display?.kind === "diff") {
-    return [{ kind: "diff", additions: display.additions, deletions: display.deletions }];
+    const diff: MetaPart = {
+      kind: "diff",
+      additions: display.additions,
+      deletions: display.deletions,
+    };
+    return display.diagnostics ? [diff, diagnosticsMeta(display.diagnostics)] : [diff];
   }
   if (display?.kind === "file") {
     return [{ kind: "text", text: readSummary(display, item.content), tone: "neutral" }];
@@ -344,4 +360,36 @@ export function diffRows(hunks: readonly DiffHunk[]): DiffRow[] {
     }
   }
   return rows;
+}
+
+// --- Notebook cells and problems after an edit (round 6) -------------------------------------
+
+/** "Replaced code cell a1b2c3d4 (cell 3)": which cell a NotebookEdit call changed. */
+export function notebookCellText(cell: NotebookCellEdit): string {
+  const verb =
+    cell.editMode === "insert" ? "Inserted" : cell.editMode === "delete" ? "Deleted" : "Replaced";
+  const id = cell.cellId === null ? "" : ` ${cell.cellId}`;
+  return `${verb} ${cell.cellType} cell${id} (cell ${cell.index + 1})`;
+}
+
+/** "2 new problems" (or "3 problems" when the server's earlier report was not known). */
+export function diagnosticsCount(diagnostics: EditDiagnostics): string {
+  return plural(diagnostics.total, diagnostics.compared ? "new problem" : "problem");
+}
+
+/** The header's meta for an edit that left problems: red when any is an error. */
+function diagnosticsMeta(diagnostics: EditDiagnostics): MetaPart {
+  const errors = diagnostics.items.some((item) => item.severity === "error");
+  return { kind: "text", text: diagnosticsCount(diagnostics), tone: errors ? "bad" : "neutral" };
+}
+
+/** "Line 12, column 5": a problem's place, as VoiceOver reads it. */
+export function diagnosticPlace(item: FileDiagnostic): string {
+  return `Line ${item.line}, column ${item.column}`;
+}
+
+/** "[pyright reportUndefinedVariable]": who reported a problem, when the server said. */
+export function diagnosticOrigin(item: FileDiagnostic): string {
+  const parts = [item.source, item.code].filter((part): part is string => !!part);
+  return parts.length === 0 ? "" : `[${parts.join(" ")}]`;
 }

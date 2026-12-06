@@ -31,6 +31,8 @@ import {
 } from "./common.ts";
 import * as elicitation from "./elicitation.ts";
 import * as presentation from "./presentation.ts";
+import * as pullRequests from "./pull-requests.ts";
+import * as schedules from "./schedules.ts";
 import * as subagents from "./subagents.ts";
 
 const IdSchema = z.string().min(1);
@@ -131,6 +133,11 @@ export const TurnStartedEventSchema = EventBaseSchema.extend({
   prompt: PromptSchema,
   /** Set when a slash command started the turn; `prompt` then holds the command as typed. */
   command: z.object({ name: z.string(), args: z.string() }).nullable(),
+  /**
+   * Added (Phase 5, round 6): set when the engine started the turn by itself, for a scheduled
+   * prompt, a loop or a monitor's output, so it is never shown as typed (schedules.ts).
+   */
+  origin: schedules.TurnOriginSchema.optional(),
 });
 
 /** Added: a turn ended. The last event of the turn. */
@@ -385,6 +392,7 @@ export const events = {
   "elicitation.requested": elicitation.ElicitationRequestedEventSchema,
   "tasks.updated": TasksUpdatedEventSchema,
   "background.updated": BackgroundUpdatedEventSchema,
+  "schedules.updated": schedules.SchedulesUpdatedEventSchema,
   "subagent.updated": subagents.SubagentUpdatedEventSchema,
   "hook.ran": HookRanEventSchema,
   "hook.skipped": HookSkippedEventSchema,
@@ -393,6 +401,7 @@ export const events = {
   "compaction.started": CompactionStartedEventSchema,
   "compaction.finished": CompactionFinishedEventSchema,
   "statusLine.updated": presentation.StatusLineUpdatedEventSchema,
+  "pullRequest.updated": pullRequests.PullRequestUpdatedEventSchema,
   error: ErrorEventSchema,
 } as const satisfies Record<string, z.ZodType>;
 

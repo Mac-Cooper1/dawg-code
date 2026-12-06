@@ -1,6 +1,7 @@
 import { ContextMenu, DropdownMenu } from "radix-ui";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
 import menu from "../app/menu.module.css";
+import { endSessionDrag, startSessionDrag } from "../app/session-drag.ts";
 import type { SidebarRow } from "../state/types.ts";
 import { focusMessageField, useFocusFallback } from "../ui/focus.ts";
 import { ConfirmDialog, Icon, IconButton, type IconName } from "../ui/index.ts";
@@ -8,9 +9,11 @@ import { RenameField } from "./RenameField.tsx";
 import styles from "./Sidebar.module.css";
 import { StatusMark } from "./StatusMark.tsx";
 
-type RowAction = "rename" | "fork" | "unread" | "archive" | "delete";
+type RowAction = "beside" | "rename" | "fork" | "unread" | "archive" | "delete";
 
 const ROW_ACTIONS: readonly { id: RowAction; label: string; icon: IconName }[] = [
+  // Round 6: split view. Offered when the list can open one (`onOpenBeside`).
+  { id: "beside", label: "Open beside", icon: "split" },
   { id: "rename", label: "Rename", icon: "edit" },
   { id: "fork", label: "Fork", icon: "fork" },
   { id: "unread", label: "Mark as unread", icon: "unread" },
@@ -40,6 +43,11 @@ export interface SessionRowProps {
   onArchive(): void;
   /** Called once the person has confirmed. */
   onDelete(): void;
+  /**
+   * Round 6: opens the session beside the one that shows (split view): the menus' "Open beside",
+   * ⌥-click, ⌥⏎, and dragging the row onto the main column.
+   */
+  onOpenBeside?(): void;
   /**
    * The sidebar's list keeps one row in the tab order (roving focus); arrows move between rows.
    * False takes this row and its "…" button out of the tab order. Default true.
@@ -101,7 +109,8 @@ export function SessionRow(props: SessionRowProps) {
   }, [editing]);
 
   const perform = (action: RowAction) => {
-    if (action === "rename" || action === "delete") afterMenu.current = action;
+    if (action === "beside") props.onOpenBeside?.();
+    else if (action === "rename" || action === "delete") afterMenu.current = action;
     else if (action === "fork") props.onFork();
     else if (action === "unread") props.onMarkUnread();
     else props.onArchive();
@@ -115,6 +124,24 @@ export function SessionRow(props: SessionRowProps) {
     event.preventDefault();
     if (next === "rename") setEditing(true);
     else setConfirmingDelete(true);
+  };
+
+  const openBeside = props.onOpenBeside;
+  const actions = ROW_ACTIONS.filter((action) => action.id !== "beside" || openBeside);
+  // The session already showing (the focused side's, in a split view) has nothing to open beside.
+  const disabled = (action: RowAction) => action === "beside" && row.selected;
+  const onClick = (event: MouseEvent<HTMLButtonElement>) => {
+    if (event.altKey && openBeside && !row.selected) openBeside();
+    else props.onSelect();
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const plainAlt = event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey;
+    if (event.key === "Enter" && plainAlt && openBeside) {
+      event.preventDefault();
+      if (!row.selected) openBeside();
+      return;
+    }
+    props.onRowKeyDown?.(event);
   };
 
   const finishRename = (title: string | null, restoreFocus: boolean) => {
@@ -141,9 +168,12 @@ export function SessionRow(props: SessionRowProps) {
               aria-current={row.selected ? "true" : undefined}
               data-session-row={row.sessionId}
               tabIndex={tabbable ? 0 : -1}
-              onClick={props.onSelect}
-              onKeyDown={props.onRowKeyDown}
+              onClick={onClick}
+              onKeyDown={onKeyDown}
               onFocus={props.onRowFocus}
+              draggable={openBeside !== undefined}
+              onDragStart={(event) => startSessionDrag(event, row.sessionId)}
+              onDragEnd={endSessionDrag}
             >
               <StatusMark mark={row.mark} label={row.markLabel} />
               <span className={styles.rowText}>
@@ -174,10 +204,11 @@ export function SessionRow(props: SessionRowProps) {
                   sideOffset={4}
                   onCloseAutoFocus={onCloseAutoFocus}
                 >
-                  {ROW_ACTIONS.map((action) => (
+                  {actions.map((action) => (
                     <DropdownMenu.Item
                       key={action.id}
                       className={itemClass(action.id)}
+                      disabled={disabled(action.id)}
                       onSelect={() => perform(action.id)}
                     >
                       <Icon name={action.icon} size={14} className={menu.icon} />
@@ -195,10 +226,11 @@ export function SessionRow(props: SessionRowProps) {
           className={`${menu.content} ${menu.narrow}`}
           onCloseAutoFocus={onCloseAutoFocus}
         >
-          {ROW_ACTIONS.map((action) => (
+          {actions.map((action) => (
             <ContextMenu.Item
               key={action.id}
               className={itemClass(action.id)}
+              disabled={disabled(action.id)}
               onSelect={() => perform(action.id)}
             >
               <Icon name={action.icon} size={14} className={menu.icon} />

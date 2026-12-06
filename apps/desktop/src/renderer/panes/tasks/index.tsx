@@ -3,6 +3,9 @@
  * background command's output can be read (and followed while it runs), and a running one
  * stopped after a confirmation. An agent's transcript opens in place of the session's, and a
  * queued or running agent can be stopped the same way.
+ *
+ * Round 6: the session's scheduled prompts and loops, each with its next run and Cancel; a
+ * monitor (a background command whose lines reach the model) says when it stops.
  */
 import type { TaskItem } from "@dawg/protocol";
 import { useCallback, useEffect, useId, useState } from "react";
@@ -14,6 +17,7 @@ import { PaneEmpty } from "../PaneEmpty.tsx";
 import type { PaneProps } from "../types.ts";
 import { AgentRow } from "./AgentRow.tsx";
 import { BackgroundRow } from "./BackgroundRow.tsx";
+import { SchedulesSection } from "./ScheduleRow.tsx";
 import styles from "./Tasks.module.css";
 
 const STATUS_LABEL: Record<TaskItem["status"], string> = {
@@ -75,7 +79,11 @@ export function TasksPane({ sessionId }: PaneProps) {
   const agentsHeadingId = useId();
   const background = view?.background ?? [];
   const agents = view?.agents ?? [];
-  const now = useClock(background.some((task) => task.status === "running"));
+  const schedules = view?.schedules ?? null;
+  const scheduled = schedules?.tasks ?? [];
+  const now = useClock(
+    scheduled.length > 0 || background.some((task) => task.status === "running"),
+  );
   const onStop = useCallback(
     (taskId: string) => run(actions.stopBackground(sessionId, taskId)),
     [actions, sessionId],
@@ -88,8 +96,18 @@ export function TasksPane({ sessionId }: PaneProps) {
     (agentId: string) => run(actions.stopSubagent(sessionId, agentId)),
     [actions, sessionId],
   );
+  const onCancelSchedule = useCallback(
+    (id: string) => run(actions.cancelSchedule(sessionId, id)),
+    [actions, sessionId],
+  );
 
-  if (!view || (view.tasks.length === 0 && background.length === 0 && agents.length === 0)) {
+  if (
+    !view ||
+    (view.tasks.length === 0 &&
+      background.length === 0 &&
+      agents.length === 0 &&
+      scheduled.length === 0)
+  ) {
     return (
       <PaneEmpty pane="tasks" title="No tasks yet">
         When dawg works through a list of steps, or leaves a command or an agent running in the
@@ -101,6 +119,7 @@ export function TasksPane({ sessionId }: PaneProps) {
   return (
     <div className={styles.pane}>
       {view.tasks.length > 0 && <TaskList tasks={view.tasks} />}
+      <SchedulesSection schedules={schedules} now={now} onCancel={onCancelSchedule} />
       <section className={styles.section} aria-labelledby={headingId}>
         <h3 id={headingId} className={styles.heading}>
           Background commands

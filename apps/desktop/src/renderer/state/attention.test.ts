@@ -309,6 +309,26 @@ describe("notifications", () => {
     );
   });
 
+  it("leaves out both sessions of a split view in a focused window (round 6)", async () => {
+    const engine = new FakeEngine();
+    for (const id of ["s1", "s2", "s3"]) {
+      engine.addSession(id, { title: id });
+      startTurn(engine, id);
+    }
+    const harness = await setup(engine, { focused: true });
+    state(harness).actions.selectSession("s1");
+    state(harness).actions.openBeside("s2");
+    await loaded(harness, "s1", "s2", "s3");
+
+    askPermission(engine, "s1");
+    askPermission(engine, "s2");
+    askPermission(engine, "s3");
+    // Each side shows its own prompt; only the session off screen gets a notification.
+    await vi.waitFor(() =>
+      expect(harness.bridge.notificationsShown.map((shown) => shown.sessionId)).toEqual(["s3"]),
+    );
+  });
+
   it("gives a session without a title the sidebar's name for it", async () => {
     const engine = new FakeEngine();
     engine.addSession("s1", { title: null });

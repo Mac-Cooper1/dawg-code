@@ -61,6 +61,8 @@ import {
   type FakeDiagnostics,
 } from "../../bridge/fake-diagnostics.ts";
 import { createFakeKeybindings, type FakeKeybindings } from "../../bridge/fake-keybindings.ts";
+import { createFakePreview, type FakePreview } from "../../bridge/fake-preview.ts";
+import { createFakeUpdates, type FakeUpdates } from "../../bridge/fake-updates.ts";
 import { createFakeWeb, type FakeWeb, type FakeWebOptions } from "../../bridge/fake-web.ts";
 import { HOME } from "./streams.ts";
 
@@ -171,6 +173,12 @@ export interface FakeBridge extends DawgBridge {
   readonly fakeDiagnostics: FakeDiagnostics;
   /** Keybindings: `setState` plays a keybindings file changing. */
   readonly fakeKeybindings: FakeKeybindings;
+  /** The updater: a development copy unless a test sets another state. */
+  readonly fakeUpdates: FakeUpdates;
+  /** Round 6: the Preview pane (pages are only addresses). */
+  readonly fakePreview: FakePreview;
+  /** Round 6: every address `shell.openExternal` was given, in order. */
+  readonly openedExternal: string[];
   /** Every menu model the window sent, in order, validated as main does. */
   readonly menuModels: MenuModel[];
   /** The person chooses a menu item: `menu.onAction` hears its action id. */
@@ -199,6 +207,9 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
   const fakeWeb = createFakeWeb(options.web);
   const fakeDiagnostics = createFakeDiagnostics({ homeDir: HOME });
   const fakeKeybindings = createFakeKeybindings({ homeDir: HOME });
+  const fakeUpdates = createFakeUpdates();
+  const fakePreview = createFakePreview();
+  const openedExternal: string[] = [];
   const fakePermissions = createFakePermissions({
     homeDir: HOME,
     files: options.permissionFiles ?? {},
@@ -513,11 +524,15 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
     web: fakeWeb.api,
     diagnostics: fakeDiagnostics.api,
     keybindings: fakeKeybindings.api,
+    updates: fakeUpdates.api,
+    preview: fakePreview.api,
     dialogs: {
       chooseFolder: async () => (options.folder === undefined ? null : options.folder),
     },
     shell: {
-      openExternal: async () => {},
+      openExternal: async (url) => {
+        openedExternal.push(url);
+      },
       openConfigFile: async () => {},
     },
     menu: {
@@ -549,6 +564,9 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
     fakeWeb,
     fakeDiagnostics,
     fakeKeybindings,
+    fakeUpdates,
+    fakePreview,
+    openedExternal,
     tracked,
     untracked,
     reverts,

@@ -6,7 +6,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { StatusLineConfig } from "@dawg/compat";
-import type { SessionSnapshot, StatusLine } from "@dawg/protocol";
+import type { PullRequest, PullRequestStatus, SessionSnapshot, StatusLine } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CommandRun, CommandSpec } from "../hooks/command.ts";
 import { type Harness, startHarness } from "../runtime/__fixtures__/harness.ts";
@@ -351,6 +351,61 @@ describe("the JSON it reads", () => {
     for (const absent of ["session_name", "rate_limits", "prompt_cache", "vim", "pr", "agent"]) {
       expect(input, absent).not.toHaveProperty(absent);
     }
+  });
+
+  it("fills workspace.repo and pr from the pull request lookup (round 6)", () => {
+    const base = snapshot();
+    const pullRequest: PullRequest = {
+      number: 12,
+      title: "Fix it",
+      url: "https://github.com/me/tally/pull/12",
+      state: "open",
+      reviewDecision: "changes-requested",
+      headBranch: "fix",
+      baseBranch: "main",
+      checks: [],
+    };
+    const status: PullRequestStatus = {
+      branch: "fix",
+      repo: { host: "github.com", owner: "me", name: "tally" },
+      pullRequest,
+      problem: null,
+      checkedAt: 1,
+      checking: false,
+    };
+    const read = (over: Partial<PullRequestStatus>) =>
+      statusLineInput({
+        snapshot: { ...base, pullRequest: { ...status, ...over } },
+        transcriptPath: "/t.jsonl",
+        version: "1",
+        outputStyle: "default",
+        openedAt: 0,
+        now: 0,
+      });
+    const input = read({});
+    expect(input.workspace).toEqual({
+      current_dir: "/p/wt",
+      project_dir: "/p",
+      added_dirs: ["/extra"],
+      repo: { host: "github.com", owner: "me", name: "tally" },
+    });
+    // GitHub's pull requests have no `kind`: the docs give it for GitLab merge requests only.
+    expect(input.pr).toEqual({
+      number: 12,
+      url: "https://github.com/me/tally/pull/12",
+      review_state: "changes_requested",
+    });
+    const pr = (over: Partial<PullRequest>) =>
+      read({ pullRequest: { ...pullRequest, ...over } }).pr as Record<string, unknown> | undefined;
+    expect(pr({ reviewDecision: "approved" })?.review_state).toBe("approved");
+    expect(pr({ reviewDecision: "review-required" })?.review_state).toBe("pending");
+    expect(pr({ state: "draft" })?.review_state).toBe("draft");
+    expect(pr({ reviewDecision: null })).not.toHaveProperty("review_state");
+    // Gone once merged or closed, and absent until found.
+    expect(pr({ state: "merged" })).toBeUndefined();
+    expect(pr({ state: "closed" })).toBeUndefined();
+    expect(read({ pullRequest: null })).not.toHaveProperty("pr");
+    expect(read({ repo: null, pullRequest: null }).workspace).not.toHaveProperty("repo");
   });
 
   it("counts the context from the last reply", () => {

@@ -282,7 +282,7 @@ describe("Read", () => {
     );
   });
 
-  it("says PDFs and notebooks are not supported yet", async () => {
+  it("says PDFs are not supported yet, and a notebook that is not one is said to be damaged", async () => {
     const { dir, ctx } = await setup();
     await writeFile(path.join(dir, "doc.pdf"), "%PDF-1.4");
     await writeFile(path.join(dir, "nb.ipynb"), "{}");
@@ -293,9 +293,8 @@ describe("Read", () => {
     expect(text(pdf, dir)).toMatchInlineSnapshot(
       `"Reading PDF files is not supported yet. If poppler is installed, \`pdftotext <dir>/doc.pdf -\` prints the text."`,
     );
-    expect(text(nb, dir)).toMatchInlineSnapshot(
-      `"Reading Jupyter notebooks (.ipynb) is not supported yet. A notebook is JSON, so a shell command such as \`jq '.cells' <dir>/nb.ipynb\` can show its cells."`,
-    );
+    // Round 6: notebooks are read (../notebook); this one has no cells.
+    expect(text(nb, dir)).toContain("could not be read as a Jupyter notebook");
   });
 
   it("suggests similarly named files for a missing file", async () => {

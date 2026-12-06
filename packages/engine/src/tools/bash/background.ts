@@ -42,6 +42,8 @@ export interface BackgroundTaskInfo {
   startedAt: number;
   endedAt: number | null;
   outputBytes: number;
+  /** Added (Phase 5, round 6): set when the Monitor tool started it (../monitor). */
+  monitor?: { deadlineAt: number };
 }
 
 export interface StartTaskOptions {
@@ -65,6 +67,13 @@ export interface StartTaskOptions {
   script?: string;
   /** Added (Phase 4, sandbox): called once when the task has ended, however it ended. */
   onEnded?: () => void;
+  /**
+   * Added (Phase 5, round 6): called with output as it arrives, cleaned of terminal escapes, for
+   * a monitor whose lines go to the model (../monitor).
+   */
+  onOutput?: (text: string) => void;
+  /** Added (Phase 5, round 6): marks a monitor, with the deadline it is stopped at. */
+  monitor?: { deadlineAt: number };
 }
 
 export interface TaskOutputRead {
@@ -135,6 +144,7 @@ export class BackgroundTasks {
       startedAt: Date.now(),
       endedAt: null,
       outputBytes: 0,
+      ...(options.monitor === undefined ? {} : { monitor: { ...options.monitor } }),
     };
 
     let handle: ProcessHandle | null = null;
@@ -162,6 +172,13 @@ export class BackgroundTasks {
         if (clean) {
           collector.push(clean);
           info.outputBytes = collector.bytes;
+          if (options.onOutput !== undefined) {
+            try {
+              options.onOutput(clean);
+            } catch {
+              // Whoever follows the output must not affect the task.
+            }
+          }
         }
       },
     });

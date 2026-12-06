@@ -67,7 +67,6 @@ export const UNSUPPORTED_FIELDS: Readonly<Record<string, string>> = {
     "network is not enforced: the plugin's hooks and servers reach the network as they like.",
   workflows: "workflows are not supported yet.",
   experimental: "experimental components (themes, monitors) are not supported.",
-  lspServers: "LSP servers are not supported yet.",
 };
 
 /**

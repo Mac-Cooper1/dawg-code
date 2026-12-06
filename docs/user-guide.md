@@ -51,6 +51,12 @@ After the download, nothing needs an account, and nothing leaves your Mac unless
 
 Dark and light themes are both complete. Settings → General → Appearance offers Match macOS (the default), Dark and Light. The moon or sun button in the title bar switches between Dark and Light.
 
+### Updates
+
+A copy installed from a signed release, in Applications, keeps itself up to date. It checks two minutes after launch and then daily, downloads in the background, and installs when you quit. **Restart to update** in the title bar installs a downloaded update now, and asks first while a session is working. Settings → General → Updates chooses the Stable or Beta channel and has **Check now**, as does Help → Check for updates…. A copy that is not signed, such as a build from source, never checks, and Settings says why.
+
+A check fetches one small file from GitHub. It carries no identifiers; like any browser's request, it names the app and its version.
+
 ### Getting around
 
 - ⌘K opens the command palette, which lists every action and session.
@@ -144,6 +150,16 @@ From the sidebar or the command palette:
 - **Archive** it. For a worktree session, archiving removes the worktree and its branch only when nothing would be lost: no uncommitted changes, and the branch merged into its base. Otherwise the worktree is kept and dawg says why.
 - **Mark as unread**, or **Delete**.
 
+### Split view
+
+Two sessions can sit side by side in one window. Choose **Open beside** in a session's menu, ⌥-click it in the sidebar, or drag it onto either half of the window; ⌘\ opens the next session beside the current one. Each side has its own header, transcript, composer and cards. ⌥⌘\ moves to the other side, ⇧⌘\ closes the side you're in, and the divider between them moves with the mouse or the keyboard. The side panes, the command palette and the menus follow the side you're in. A side whose session needs you while you work in the other shows "Needs you".
+
+### Pull requests and CI
+
+When a session's branch has a pull request on GitHub, its number, checks and review show in the session's header. Click it to see each check, open the pull request on GitHub, or refresh. On a failing GitHub Actions check of the pull request's own repository, **Send log to agent** puts the failed steps' log in your message, with the keys and tokens dawg recognises taken out. Click the log in the composer to read it before you send; nothing is sent until you send it.
+
+dawg reads this with the GitHub command-line tool, `gh`, while the session is in front, less often while nothing changes. If gh is missing or signed out, the header says so, with the fix. dawg never pushes, merges, re-runs or comments.
+
 ### Rewind
 
 Press Esc twice in an empty composer while nothing is running, type `/rewind`, or choose "Rewind to an earlier point…" in the command palette. dawg lists the points you can go back to, newest first, with each message, its time and the files its turn changed. Then choose:
@@ -159,7 +175,7 @@ Changes made by shell commands are not tracked by rewind. The Changes pane, whic
 
 ### Side panes
 
-The pane dock sits to the right of the transcript. ⌥⌘B shows or hides it, and ⌥⌘1 to ⌥⌘5 open each pane.
+The pane dock sits to the right of the transcript. ⌥⌘B shows or hides it, and ⌥⌘1 to ⌥⌘6 open each pane.
 
 | Pane     | What it does                                                                                                                                                                                                 |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -167,7 +183,19 @@ The pane dock sits to the right of the transcript. ⌥⌘B shows or hides it, an
 | Files    | The project tree and an editor. Files the agent touched are marked. The agent notices edits you save here.                                                                                                   |
 | Terminal | Your own shell tabs in the session's folder. The agent never types here. Selected output can be sent to the composer.                                                                                        |
 | Plan     | The current or last approved plan.                                                                                                                                                                           |
-| Tasks    | The agent's task list, background commands and background subagents, with their output and Stop.                                                                                                             |
+| Tasks    | The agent's task list, background commands, monitors and background subagents, with their output and Stop. The session's scheduled prompts and loops, with Cancel.                                           |
+| Preview  | Your dev server's pages, inside the app (see [The preview pane](#the-preview-pane)).                                                                                                                         |
+
+### The preview pane
+
+Preview (⌥⌘6) shows your project's dev server inside dawg-code. Only pages on this Mac open there: localhost, 127.0.0.1, [::1] and names ending in `.localhost`. A link or redirect anywhere else stops at "Not opened", and **Open in browser** opens it in your browser when you click it. The page has no access to dawg or your files, and every permission it asks for, such as the camera or notifications, is refused, as is any request for a client certificate. Pages can't show alert, confirm or prompt dialogs; the console notes each one.
+
+- When a command you or the agent started begins serving on a local port, the pane offers its address. It never opens one by itself.
+- Type an address, or just a port such as `5173`, in the address bar. Back, forward, reload and the page's developer tools are there too.
+- A project's `.claude/launch.json` or `.dawg/launch.json` can name dev servers that the pane starts and stops for you. They are project code, so they wait for your approval of the project's setup, like its hooks. The approval shows each server's command and every variable it sets.
+- The console drawer keeps the page's last 500 messages. Select lines and choose **Send to agent** to put them in your message; nothing is sent until you send it.
+
+A local page's scripts, images and requests can still reach other sites, as in a browser; only the page itself stays on this Mac.
 
 ### Plans, memory and subagents
 
@@ -176,6 +204,19 @@ The pane dock sits to the right of the transcript. ⌥⌘B shows or hides it, an
 - **Memory.** Each project has a memory folder the agent keeps notes in, with a `MEMORY.md` index whose first lines are read at the start of each session. `/memory` opens it in the Files pane.
 - **Subagents.** The agent can hand work to subagents: the built-in Explore, Plan and general-purpose agents, or ones you define. Each shows as a card in the transcript; "Open transcript" shows its own conversation. Background agents are listed in the Tasks pane. Settings → Subagents lists every agent a project's sessions can use, and "New subagent" writes a new one under `.dawg/agents`.
 - **Web tools.** WebFetch reads a page and asks before each new domain. It refuses addresses on your Mac and your local network. WebSearch has no built-in service: choose Brave Search, Tavily or a SearXNG instance in Settings → Web, or leave it off.
+
+### Notebooks and language servers
+
+- **Notebooks.** The agent edits Jupyter notebooks cell by cell, and Read shows a notebook's cells with their outputs.
+- **Language servers.** When a language server for your project is installed (for TypeScript, Python, Go, Rust, C and C++, Swift, Ruby, PHP or Lua), dawg asks once, with the rest of the project's setup, before starting it. A language server reads your project and may run its code, and some download its dependencies, so approve one only in projects you trust. A server program inside the project is approved as it is, and dawg asks again if it changes. After that, new errors from the agent's edits show under the diff, and the agent can use the LSP tool to find definitions and references. Its answers leave out files your permission rules keep the agent from reading, and say how many. Plugins can bring their own servers.
+
+### Loops, scheduled prompts and monitors
+
+- `/loop 5m check the deploy` runs a prompt every five minutes. `/loop check the deploy` lets the agent choose when to run it next. With no prompt, it runs `loop.md` from the project's `.dawg/` or `.claude/` folder, or your home folder's, and otherwise a built-in maintenance prompt.
+- The agent can schedule prompts itself ("at 3pm, check whether the release is out"), and watch a command's output with a monitor, such as a build log. A monitor stops after 5 minutes unless the agent asks for up to 30. Its lines reach the agent marked as the command's output, never as your words or dawg's.
+- They run only while dawg is open and the session is between turns. Runs missed in the meantime make one run, never a backlog. Recurring prompts end after 30 days. `dawg -p` never schedules.
+- The Tasks pane lists them with their next run, and Cancel. In `dawg`, `/tasks` lists them and `/tasks cancel <id>` cancels one; Ctrl+C or Esc at an empty prompt cancels a self-paced loop's next run.
+- In `dawg` at a terminal, nothing starts by itself while you have text on the prompt line, and a reply typed before a question appears is not taken as its answer. With input from a pipe, a turn dawg started takes no answers from it: its permission requests are refused and its questions dismissed, each with a line saying why.
 
 ## Permissions
 
@@ -248,7 +289,7 @@ How dawg treats them:
 
 - **Claude Code's files are only read.** dawg writes its own files under `.dawg/` and `~/.dawg/`, never under `.claude/`.
 - **`.dawg` wins on conflict.** Settings, skills and agents in `.dawg/` folders sit beside the `.claude/` ones and take their place when both define the same thing.
-- **Project code waits for your consent.** Hooks, MCP servers, skills and commands that run shell commands or allow tools, and sandbox hosts that come from a project's files, run only after you approve them. The trust dialog opens the first time you open such a project, and again whenever those definitions change. It lists each item and what it does. Hooks in Claude Code's own `~/.claude/settings.json` wait for your approval too, since dawg did not write them; hooks in your own `~/.dawg/settings.json` do not.
+- **Project code waits for your consent.** Hooks, MCP servers, skills and commands that run shell commands or allow tools, sandbox hosts and the preview's dev servers that come from a project's files, run only after you approve them. So do language servers for the project's languages. The trust dialog opens the first time you open such a project, and again whenever those definitions change. It lists each item and what it does, and when it opens again it marks what was added or changed since you last approved. Hooks in Claude Code's own `~/.claude/settings.json` wait for your approval too, since dawg did not write them; hooks in your own `~/.dawg/settings.json` do not.
 - **Model names are mapped.** Agent and skill files may name Anthropic models. dawg runs them on the session's model instead.
 - **Unsupported fields are reported, not dropped silently.**
 

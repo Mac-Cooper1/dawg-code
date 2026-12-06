@@ -84,7 +84,10 @@ describe("which web tools a session is offered", () => {
     h = await startHarness({ engine: { webSearch: () => search } });
     const session = await h.engine.createSession({ cwd: h.project });
     const names = session.prefix.tools.map((t) => t.name);
-    expect(names.slice(-2)).toEqual(["WebFetch", "WebSearch"]);
+    // Round 6: later tools follow them; they keep their place after the interactive tools.
+    const at = names.indexOf("WebFetch");
+    expect(names.slice(at, at + 2)).toEqual(["WebFetch", "WebSearch"]);
+    expect(names[at - 1]).toBe("ExitPlanMode");
   });
 });
 

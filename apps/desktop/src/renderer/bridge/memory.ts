@@ -51,7 +51,9 @@ import {
   type FakePermissions,
   type FakeSettingsFile,
 } from "./fake-permissions.ts";
+import { createFakePreview, type FakePreview } from "./fake-preview.ts";
 import { createFakeTerminal, type FakeTerminal } from "./fake-terminal.ts";
+import { createFakeUpdates, type FakeUpdates } from "./fake-updates.ts";
 import { createFakeWeb, type FakeWeb, type FakeWebOptions } from "./fake-web.ts";
 import {
   createFakeWorkspace,
@@ -119,6 +121,10 @@ export interface MemoryBridge extends DawgBridge {
   readonly fakeDiagnostics: FakeDiagnostics;
   /** The keybindings files without main: `setState` plays a file changing. */
   readonly fakeKeybindings: FakeKeybindings;
+  /** The updater without main: a development copy that never checks, unless a test says so. */
+  readonly fakeUpdates: FakeUpdates;
+  /** Round 6: the Preview pane without main (pages are only addresses). */
+  readonly fakePreview: FakePreview;
   /** Every notification shown (by main's rules: notifications on, the page not focused). */
   readonly notificationsShown: NotifyInput[];
   /** Every count given to the Dock badge, in order. */
@@ -179,6 +185,11 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
   const fakeWeb = createFakeWeb(options.web);
   const fakeDiagnostics = createFakeDiagnostics({ homeDir: platform.homeDir });
   const fakeKeybindings = createFakeKeybindings({ homeDir: platform.homeDir });
+  const fakeUpdates = createFakeUpdates({
+    currentVersion: platform.appVersion,
+    state: { channel: settings.updateChannel },
+  });
+  const fakePreview = createFakePreview();
   const notificationsShown: NotifyInput[] = [];
   const badgeCounts: number[] = [];
   const openSessionListeners = new Set<(sessionId: string) => void>();
@@ -232,6 +243,7 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
         }
         settings = next;
         persist(storage, STORAGE_KEYS.settings, settings);
+        fakeUpdates.setChannel(settings.updateChannel);
         for (const listener of [...settingsListeners]) listener({ ...settings });
         return { ...settings };
       },
@@ -270,6 +282,8 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
     web: fakeWeb.api,
     diagnostics: fakeDiagnostics.api,
     keybindings: fakeKeybindings.api,
+    updates: fakeUpdates.api,
+    preview: fakePreview.api,
     dialogs: {
       chooseFolder: async (folderOptions) => {
         validate(ChooseFolderOptionsSchema, folderOptions, "folder options");
@@ -306,6 +320,8 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
     fakeWeb,
     fakeDiagnostics,
     fakeKeybindings,
+    fakeUpdates,
+    fakePreview,
     notificationsShown,
     badgeCounts,
     openSessionFromNotification(sessionId) {

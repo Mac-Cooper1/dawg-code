@@ -23,6 +23,8 @@ export function toBackgroundTask(info: BackgroundTaskInfo): BackgroundTask {
     startedAt: info.startedAt,
     endedAt: info.endedAt,
     outputBytes: info.outputBytes,
+    // Added (Phase 5, round 6): a monitor's deadline.
+    ...(info.monitor === undefined ? {} : { monitor: { deadlineAt: info.monitor.deadlineAt } }),
   };
 }
 

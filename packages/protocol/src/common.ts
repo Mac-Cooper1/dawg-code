@@ -5,6 +5,11 @@
  * against these types. Add to it freely; rename or remove only deliberately, and say so.
  */
 import { z } from "zod";
+import {
+  EditDiagnosticsSchema,
+  LanguageServerStatusSchema,
+  NotebookCellEditSchema,
+} from "./lsp.ts";
 import { CommandSandboxSchema } from "./sandbox.ts";
 
 /**
@@ -103,6 +108,16 @@ export const DiffDisplaySchema = z.object({
   hunks: z.array(DiffHunkSchema),
   additions: z.number().int().nonnegative(),
   deletions: z.number().int().nonnegative(),
+  /**
+   * Added (Phase 5, round 6): for a NotebookEdit call, the cell it changed. The hunks are then
+   * that cell's source, numbered from the cell's first line (lsp.ts).
+   */
+  notebook: NotebookCellEditSchema.optional(),
+  /**
+   * Added (Phase 5, round 6): the errors and warnings a language server reported for the file
+   * after the edit, as the model was told them. Absent when no server reported (lsp.ts).
+   */
+  diagnostics: EditDiagnosticsSchema.optional(),
 });
 export type DiffDisplay = z.infer<typeof DiffDisplaySchema>;
 
@@ -406,6 +421,11 @@ export const BackgroundTaskSchema = z.object({
   endedAt: TimestampSchema.nullable(),
   /** Output written so far, in bytes. */
   outputBytes: z.number().int().nonnegative(),
+  /**
+   * Added (Phase 5, round 6): set when the Monitor tool started it. Its output lines reach the
+   * model as events, and it is stopped at `deadlineAt` if it has not ended (schedules.ts).
+   */
+  monitor: z.object({ deadlineAt: TimestampSchema }).optional(),
 });
 export type BackgroundTask = z.infer<typeof BackgroundTaskSchema>;
 
@@ -441,6 +461,12 @@ export type FileMention = z.infer<typeof FileMentionSchema>;
 export const PromptSchema = z.object({
   content: z.array(ContentPartSchema).min(1),
   mentions: z.array(FileMentionSchema).default([]),
+  /**
+   * Added (Phase 5, round 6): which parts of `content` (by index) are failing checks' logs the
+   * person attached, so a client shows them as attachments rather than as typed words. Only a
+   * client sets it; a turn the engine starts (a scheduled prompt, a subagent's task) never has it.
+   */
+  checkLogParts: z.array(z.number().int().nonnegative()).max(64).optional(),
 });
 export type Prompt = z.infer<typeof PromptSchema>;
 export type PromptInput = z.input<typeof PromptSchema>;
@@ -691,6 +717,11 @@ export const CompatItemSchema = z.object({
   status: CompatItemStatusSchema,
   /** Sentences: each unsupported field or event, why it needs approval, or what is wrong. */
   notes: z.array(z.string()).default([]),
+  /**
+   * Added (Phase 5, round 6): set on a language server's item (kind "other"): its state for the
+   * project, which `status` can only say roughly (lsp.ts).
+   */
+  languageServer: LanguageServerStatusSchema.optional(),
 });
 export type CompatItem = z.infer<typeof CompatItemSchema>;
 

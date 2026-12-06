@@ -38,6 +38,8 @@ export const WITHOUT_A_WINDOW: ReadonlySet<string> = new Set([
   "help.shortcuts",
   // The dialog lives in the window; with none open, one opens first.
   "help.export-diagnostics",
+  // Round 6: opens Settings → General's Updates in the window and checks.
+  "help.check-for-updates",
   PROJECT_PAGE_ACTION,
   // Opens a file with the system's viewer (notices.ts), so it needs no window either.
   THIRD_PARTY_NOTICES_ACTION,

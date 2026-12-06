@@ -92,6 +92,18 @@ const BUILTIN_COMMANDS: readonly Omit<CommandInfo, "source" | "kind">[] = [
     description: "Install, update and remove plugins and marketplaces",
     argumentHint: null,
   },
+  // Round 6 (schedules.ts).
+  {
+    name: "loop",
+    description:
+      "Run a prompt again and again while dawg is open: every interval (/loop 5m check the deploy), or at a pace the model picks",
+    argumentHint: "[interval] [prompt]",
+  },
+  {
+    name: "tasks",
+    description: "List scheduled prompts, loops, background commands and monitors; cancel one",
+    argumentHint: "[cancel <id>]",
+  },
 ];
 
 export const COMMANDS: readonly CommandInfo[] = BUILTIN_COMMANDS.map((command) => ({
@@ -415,6 +427,8 @@ export class MockSession {
       background: [...this.state.background.values()].map((task) =>
         withOutput(task, this.backgroundOutput.get(task.taskId)),
       ),
+      // Round 6: only once the session has scheduled something, as an engine that has them.
+      ...(this.state.schedules === null ? {} : { schedules: this.state.schedules }),
     };
   }
 }

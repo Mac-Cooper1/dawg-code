@@ -113,7 +113,17 @@ async function fullPlugin(dir: string, name = "acme"): Promise<void> {
     }),
   );
   await put(join(dir, "output-styles", "terse.md"), "---\nname: Terse\n---\n\nBe brief.\n");
-  await put(join(dir, ".lsp.json"), json({ go: { command: "gopls", extensionToLanguage: {} } }));
+  await put(
+    join(dir, ".lsp.json"),
+    json({
+      go: {
+        command: "gopls",
+        args: ["serve"],
+        extensionToLanguage: { ".go": "go" },
+        env: { GOFLAGS: "-mod=${CLAUDE_PLUGIN_ROOT}" },
+      },
+    }),
+  );
   await put(join(dir, "bin", "acme"), "#!/bin/sh\necho acme\n");
 }
 
@@ -153,8 +163,17 @@ describe("reading a plugin", () => {
     expect(parts).toContainEqual(["hook", "loaded"]);
     expect(parts).toContainEqual(["mcp-server", "loaded"]);
     const names = read.components.map((c) => c.name);
-    expect(names.some((n) => n.startsWith("LSP"))).toBe(true);
-    expect(read.components.find((c) => c.name.startsWith("LSP"))?.status).toBe("not-supported");
+    // Round 6: a plugin's language servers run (under the plugin's consent).
+    const lsp = read.components.find((c) => c.name === "Language server: go");
+    expect(lsp?.status).toBe("loaded");
+    expect(lsp?.code).toBe(true);
+    expect(lsp?.detail).toBe("gopls serve");
+    expect(names.some((n) => n.startsWith("LSP"))).toBe(false);
+    expect(read.lspServers.map((s) => [s.name, s.plugin, s.config.command])).toEqual([
+      ["go", "acme", "gopls"],
+    ]);
+    expect(read.lspServers[0]?.config.env.GOFLAGS).toBe(`-mod=${dir}`);
+    expect(read.lspServers[0]?.config.env.CLAUDE_PLUGIN_ROOT).toBe(dir);
     expect(read.components.find((c) => c.name === "Executables in bin/")?.status).toBe(
       "not-supported",
     );
@@ -466,6 +485,7 @@ describe("Claude Code's installed plugins", () => {
     // Until approved: no hooks, no servers; the plain parts are there.
     expect(found.hooks).toEqual([]);
     expect(found.mcpServers).toEqual([]);
+    expect(found.lspServers).toEqual([]);
     expect(found.skills.map((s) => s.name).sort()).toEqual(["acme:hello", "acme:lint"]);
     const info = pluginInfo(plugin as NonNullable<typeof plugin>);
     expect(info.status).toBe("needs-approval");
@@ -482,6 +502,7 @@ describe("Claude Code's installed plugins", () => {
     expect(approved.plugins[0]?.consent).toBe("approved");
     expect(approved.hooks).toHaveLength(1);
     expect(approved.mcpServers.map((s) => s.name)).toEqual(["plugin:acme:db"]);
+    expect(approved.lspServers.map((s) => s.name)).toEqual(["go"]);
     expect(approved.dataDirs).toEqual([pluginDataDir(store, "acme@acme-tools")]);
     expect(approved.outputStyleFolders.map((f) => f.pluginId)).toEqual(["acme@acme-tools"]);
   });
@@ -897,5 +918,91 @@ describe("review fixes", () => {
       kind: "git",
       ref: "v1.2/rc+1",
     });
+  });
+});
+
+describe("a plugin's language servers", () => {
+  test("an invalid entry skips its file with a note; the manifest's servers replace by name", async () => {
+    const dir = join(root, "plugins", "langs");
+    await put(
+      join(dir, ".claude-plugin", "plugin.json"),
+      json({
+        name: "langs",
+        lspServers: [
+          "./more.lsp.json",
+          {
+            py: {
+              command: "pyright-langserver",
+              args: ["--stdio"],
+              extensionToLanguage: { ".PY": "python" },
+            },
+          },
+        ],
+      }),
+    );
+    await put(
+      join(dir, ".lsp.json"),
+      json({
+        py: { command: "pylsp", extensionToLanguage: { ".py": "python" } },
+        lua: { command: "lua-language-server", extensionToLanguage: { ".lua": "lua" } },
+      }),
+    );
+    await put(
+      join(dir, "more.lsp.json"),
+      json({ bad: { command: "x y", extensionToLanguage: { ".x": "x" } } }),
+    );
+    const read = await readAt(dir, "langs@tools");
+    expect(read.problems).toEqual([]);
+    expect(read.lspServers.map((s) => [s.name, s.config.command])).toEqual([
+      ["py", "pyright-langserver"],
+      ["lua", "lua-language-server"],
+    ]);
+    // Extensions are matched without regard to case.
+    expect(read.lspServers[0]?.config.extensionToLanguage).toEqual({ ".py": "python" });
+    const all = read.notes.join("\n");
+    expect(all).toContain("more.lsp.json is skipped");
+    expect(all).toContain("put arguments in args");
+    expect(read.codeHash).toMatch(/^sha256:/);
+  });
+
+  test("a server whose command runs the project's files says so (review, round 6)", async () => {
+    const dir = join(root, "plugins", "local");
+    await put(join(dir, ".claude-plugin", "plugin.json"), json({ name: "local" }));
+    await put(
+      join(dir, ".lsp.json"),
+      json({
+        own: {
+          command: "node",
+          args: ["${CLAUDE_PROJECT_DIR}/tools/lsp.js", "--stdio"],
+          extensionToLanguage: { ".own": "own" },
+        },
+        go: { command: "gopls", args: ["serve"], extensionToLanguage: { ".go": "go" } },
+      }),
+    );
+    const read = await readAt(dir, "local@tools");
+    const notes = (name: string) =>
+      read.components.find((c) => c.name === `Language server: ${name}`)?.notes.join("\n") ?? "";
+    expect(notes("own")).toContain("runs files from the project's folder (${CLAUDE_PROJECT_DIR})");
+    expect(notes("own")).toContain("Approving the plugin does not cover them");
+    expect(notes("go")).not.toContain("project's folder");
+    // Every server: what any language server may do.
+    expect(notes("go")).toContain("may run the project's own code and fetch its dependencies");
+  });
+
+  test("a plugin without language servers hashes as it did before round 6", async () => {
+    const dir = join(root, "plugins", "plain");
+    await put(join(dir, ".claude-plugin", "plugin.json"), json({ name: "plain" }));
+    await put(
+      join(dir, "hooks", "hooks.json"),
+      json({ hooks: { Stop: [{ hooks: [{ type: "command", command: "echo hi" }] }] } }),
+    );
+    const before = await readAt(dir, "plain@tools");
+    await put(
+      join(dir, ".lsp.json"),
+      json({ go: { command: "gopls", extensionToLanguage: { ".go": "go" } } }),
+    );
+    const after = await readAt(dir, "plain@tools");
+    expect(after.codeHash).not.toBe(before.codeHash);
+    expect(before.lspServers).toEqual([]);
   });
 });

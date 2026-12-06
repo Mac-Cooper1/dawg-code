@@ -37,6 +37,7 @@ export type ShortcutScope =
   | "card"
   | "question"
   | "sidebar-search"
+  | "session-row"
   | "rename"
   | "resize"
   | "pane-tabs"
@@ -57,6 +58,7 @@ export const SCOPE_LABELS: Readonly<Record<ShortcutScope, string | null>> = {
   card: "With focus on a decision card",
   question: "With focus on a question card",
   "sidebar-search": "In the session search field",
+  "session-row": "On a session in the sidebar",
   rename: "While renaming a session",
   resize: "On a resize handle",
   "pane-tabs": "On the pane tabs",

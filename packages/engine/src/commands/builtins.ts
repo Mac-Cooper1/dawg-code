@@ -21,6 +21,7 @@ import { outputStyleCommand } from "../output-styles/command.ts";
 import { pluginCommand } from "../plugins/command.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
+import { loopCommand, tasksCommand } from "../schedule/commands.ts";
 import { statusLineCommand } from "../status-line/command.ts";
 import { chooseInstructionFile, initPrompt } from "./init.ts";
 import { memoryCommand } from "./memory.ts";
@@ -691,4 +692,7 @@ export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
   keybindingsCommand,
   // Round 5: plugins and marketplaces (../plugins).
   pluginCommand,
+  // Round 6: loops, and what runs besides the turns (../schedule).
+  loopCommand,
+  tasksCommand,
 ].map((c) => ({ ...c, source: "builtin" }));

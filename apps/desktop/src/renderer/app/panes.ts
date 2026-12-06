@@ -42,6 +42,13 @@ export const PANES: readonly PaneInfo[] = [
     icon: "tasks",
     description: "dawg’s task list and background commands, with live status.",
   },
+  // Round 6: the project's dev server (panes/preview).
+  {
+    id: "preview",
+    label: "Preview",
+    icon: "globe",
+    description: "Your project’s dev server, from this Mac only, with its console.",
+  },
 ];
 
 /** The small count after a pane's name, where there is one: "3" files changed, "1/3" tasks. */

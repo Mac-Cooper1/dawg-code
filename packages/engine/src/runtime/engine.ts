@@ -28,6 +28,7 @@ import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/in
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
 import { AppWorktreeHooks } from "../hooks/app-worktrees.ts";
 import { DEFAULT_LOOP_LIMITS, type IdKind } from "../loop/types.ts";
+import { DEFAULT_LSP_OPTIONS, LspManager } from "../lsp/manager.ts";
 import { McpManager } from "../mcp/manager.ts";
 import { autoMemoryEnabled } from "../memory/index.ts";
 import { type SlotPool, SlotScheduler } from "../model/slots.ts";
@@ -41,7 +42,7 @@ import {
   type SessionWriter,
   type SessionSummary as StoredSummary,
 } from "../session/index.ts";
-import { CORE_TOOLS, WEB_TOOLS } from "../tools/index.ts";
+import { CODE_TOOLS, CORE_TOOLS, SCHEDULING_TOOLS, WEB_TOOLS } from "../tools/index.ts";
 import { INTERACTIVE_TOOLS } from "../tools/interactive/index.ts";
 import { type CodeTrust, NO_CODE_TRUST } from "../trust/index.ts";
 import type { EngineContext } from "./context.ts";
@@ -79,7 +80,15 @@ export class Engine {
 
   constructor(options: EngineOptions) {
     const clock = options.clock ?? Date.now;
-    const tools = options.tools ?? [...CORE_TOOLS, ...INTERACTIVE_TOOLS, ...WEB_TOOLS];
+    const tools = options.tools ?? [
+      ...CORE_TOOLS,
+      ...INTERACTIVE_TOOLS,
+      ...WEB_TOOLS,
+      // Round 6: CronCreate, CronList, CronDelete, ScheduleWakeup and Monitor (../schedule).
+      ...SCHEDULING_TOOLS,
+      // Round 6: NotebookEdit and LSP (../lsp).
+      ...CODE_TOOLS,
+    ];
     const webSearch = options.webSearch ?? (() => null);
     const toolMap = new Map(tools.map((t) => [t.name, t]));
     if (toolMap.size !== tools.length) throw new Error("Two tools share a name.");
@@ -125,6 +134,7 @@ export class Engine {
       checkpointRetention: options.checkpointRetention ?? DEFAULT_CHECKPOINT_RETENTION,
       autoMemory: options.autoMemory ?? false,
       statusLine: options.statusLine ?? true,
+      scheduling: options.scheduling ?? true,
       sandbox: new SandboxHost(),
       mcp: new McpManager({
         homeDir: options.homeDir,
@@ -136,6 +146,19 @@ export class Engine {
         ...options.mcp,
       }),
       plugins,
+      // Round 6: the language servers sessions share (../lsp); none when the options say so.
+      ...(options.lsp === false
+        ? {}
+        : {
+            lsp: new LspManager({
+              homeDir: options.homeDir,
+              trust: options.trust ?? NO_CODE_TRUST,
+              ...DEFAULT_LSP_OPTIONS,
+              ...options.lsp,
+            }),
+          }),
+      // Round 6: main sessions' pull requests (../pull-request), unless the options say none.
+      ...(options.pullRequests === false ? {} : { pullRequests: options.pullRequests ?? {} }),
       clock,
       newId: options.newId ?? defaultNewId,
       environment: options.environment ?? gatherEnvironment,
@@ -189,6 +212,11 @@ export class Engine {
   /** Installed plugins and marketplaces (../plugins). */
   get plugins(): PluginManager {
     return this.#ctx.plugins;
+  }
+
+  /** Added (round 6): the language servers sessions share (../lsp); null when there are none. */
+  get lsp(): LspManager | null {
+    return this.#ctx.lsp ?? null;
   }
 
   #worktreeHooks: AppWorktreeHooks | null = null;
@@ -654,6 +682,7 @@ export class Engine {
   async close(): Promise<void> {
     await Promise.all([...this.#open.values()].map((s) => s.close()));
     await this.#ctx.mcp.close();
+    await this.#ctx.lsp?.close();
     // The sandbox's proxy stops once no engine in the process uses it.
     await this.#ctx.sandbox.close();
   }

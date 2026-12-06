@@ -105,6 +105,27 @@ describe.each(THEMES)("TrustDialog (%s)", (theme) => {
     expect(screen.getByText("MCP server")).toBeInTheDocument();
   });
 
+  it("marks what is new since the last approval, only when some was approved before", () => {
+    // Round 6 review: one language server approved before, another found since.
+    const approved: CompatItem = { ...SERVER, status: "loaded" };
+    const test = setup(
+      theme,
+      review({ approval: { hash: "sha256:b2", approved: false, items: [approved, HOOK] } }),
+    );
+    const dialog = screen.getByRole("dialog");
+    const rows = within(within(dialog).getByRole("list", { name: /^The / }))
+      .getAllByRole("listitem")
+      .filter((li) => li.className.includes("item"));
+    const row = (name: string) => rows.find((li) => li.textContent?.includes(name));
+    expect(row("check-command.sh")).toHaveTextContent("New");
+    expect(row("github")).not.toHaveTextContent("New");
+    expect(dialog).toHaveTextContent("those marked New were added or changed since");
+    // Nothing approved before: nothing is marked.
+    act(() => test.store.setState({ trustReview: review() }));
+    expect(screen.queryByText("New")).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("marked New");
+  });
+
   it("waits while approving, then while reading", () => {
     const test = setup(theme, review({ phase: "saving" }));
     expect(screen.getByRole("button", { name: /Approving/ })).toBeDisabled();

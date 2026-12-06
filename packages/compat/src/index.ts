@@ -4,6 +4,8 @@ export * from "./fixtures/index.ts";
 export * from "./hooks/index.ts";
 export * from "./instructions/index.ts";
 export * from "./keybindings/index.ts";
+export * from "./launch/index.ts";
+export * from "./lsp/index.ts";
 export * from "./mcp/index.ts";
 export * from "./output-styles/index.ts";
 export * from "./plugins/index.ts";

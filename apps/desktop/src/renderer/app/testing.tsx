@@ -18,6 +18,14 @@ import { type Mock, vi } from "vitest";
 import { createStore, type StoreApi } from "zustand";
 import type { ModelOption, ResolvedTheme } from "../../shared/bridge.ts";
 import { MOCK_MODELS } from "../../shared/mock-models.ts";
+import {
+  closeSide,
+  focusSide,
+  openBeside,
+  selectInLayout,
+  setRatio,
+  swapSides,
+} from "../state/split.ts";
 import { AppStoreProvider, initialAppState } from "../state/store.ts";
 import type {
   AppActions,
@@ -60,7 +68,7 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
   const actions: FakeActions = {
     start: vi.fn(done),
     stop: vi.fn(),
-    selectSession: vi.fn((id: SessionId) => layout({ selectedSessionId: id })),
+    selectSession: vi.fn((id: SessionId) => set({ layout: selectInLayout(get().layout, id) })),
     setView: vi.fn((view) => layout({ view })),
     setSettingsPage: vi.fn((settingsPage) => layout({ settingsPage })),
     setSidebarOpen: vi.fn((sidebarOpen) => layout({ sidebarOpen })),
@@ -69,6 +77,11 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     closeDock: vi.fn(() => layout({ dockOpen: false })),
     setDockWidth: vi.fn((dockWidth) => layout({ dockWidth })),
     setSearch: vi.fn((search) => layout({ search })),
+    openBeside: vi.fn((id, side) => set({ layout: openBeside(get().layout, id, side) })),
+    closeSplitSide: vi.fn((side) => set({ layout: closeSide(get().layout, side) })),
+    swapSplitSides: vi.fn(() => set({ layout: swapSides(get().layout) })),
+    focusSplitSide: vi.fn((side) => set({ layout: focusSide(get().layout, side) })),
+    setSplitRatio: vi.fn((ratio) => set({ layout: setRatio(get().layout, ratio) })),
     dismissNotice: vi.fn((id) => set({ notices: get().notices.filter((n) => n.id !== id) })),
     setAppearance: vi.fn(async (appearance) => settings({ appearance })),
     setToolCallDisplay: vi.fn(async (toolCalls) => settings({ toolCalls })),
@@ -193,6 +206,12 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
       done: true,
     })),
     stopBackground: vi.fn(async () => true),
+    cancelSchedule: vi.fn(async () => true),
+    // Round 6: the header's pull request (state/pull-requests.ts).
+    watchPullRequest: vi.fn(),
+    refreshPullRequest: vi.fn(done),
+    attachCheckLog: vi.fn(async () => true as const),
+    removeCheckLog: vi.fn(),
     openSubagent: vi.fn((sessionId: SessionId, agentId: string) =>
       set({ ui: { ...get().ui, openSubagent: { sessionId, agentId } } }),
     ),
@@ -392,6 +411,8 @@ export interface TestViews {
   sidebar: SidebarGroup[];
   footer: ModelFooterView;
   titleBar: TitleBarView;
+  /** Round 6: a split view's side headers, per session; else `titleBar`. */
+  titleBars: Record<SessionId, TitleBarView>;
   /** Per session; the draft comes from `state.ui.drafts`, as the real selector does. */
   composer: Record<SessionId, ComposerView>;
   transcript: Record<SessionId, TranscriptView>;
@@ -401,6 +422,7 @@ export const testViews: TestViews = {
   sidebar: [],
   footer: SAMPLE_FOOTER,
   titleBar: sampleTitleBar(),
+  titleBars: {},
   composer: {},
   transcript: {},
 };
@@ -410,6 +432,7 @@ export function resetTestViews(views: Partial<TestViews> = {}): void {
     sidebar: [],
     footer: SAMPLE_FOOTER,
     titleBar: sampleTitleBar(),
+    titleBars: {},
     composer: {},
     transcript: {},
     ...views,
@@ -423,6 +446,8 @@ export const mockedSelectors = {
   selectSidebar: (_state: AppStore, _now: number) => testViews.sidebar,
   selectModelFooter: (_state: AppStore) => testViews.footer,
   selectTitleBar: (_state: AppStore) => testViews.titleBar,
+  selectSessionTitleBar: (_state: AppStore, id: SessionId | null) =>
+    (id !== null ? testViews.titleBars[id] : undefined) ?? testViews.titleBar,
   selectTranscript: (_state: AppStore, id: SessionId) => testViews.transcript[id] ?? null,
   selectComposer: (state: AppStore, id: SessionId): ComposerView | null => {
     const base = testViews.composer[id];

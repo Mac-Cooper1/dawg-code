@@ -7,7 +7,8 @@ import { ProjectSetupPage } from "./ProjectSetupPage.tsx";
  * Settings → Project setup, connected to the store: the sidebar's projects, starting with the
  * selected session's (else the first), and the report through the engine (`inspectProject`).
  * Round 4: importing Claude Code's memory (`previewMemoryImport`, `importMemory`), shown on
- * arrival when `/memory import` asked for it.
+ * arrival when `/memory import` asked for it. Round 6: the report is read again when the trust
+ * dialog closes.
  */
 export function ProjectSetupPageContainer() {
   const sessions = useAppStore((store) => store.sessions);
@@ -19,6 +20,7 @@ export function ProjectSetupPageContainer() {
       : (store.sessions[store.layout.selectedSessionId]?.summary.projectDir ?? null),
   );
   const memoryImport = useAppStore((store) => store.ui.memoryImport);
+  const reviewing = useAppStore((store) => store.trustReview !== null);
   const actions = useActions();
   const memoryImportShown = useCallback(() => actions.showMemoryImport(null), [actions]);
   const projects = useMemo(() => permissionProjects(sessions, names), [sessions, names]);
@@ -33,6 +35,7 @@ export function ProjectSetupPageContainer() {
       importMemory={(projectDir, hash) => actions.importMemory(projectDir, hash)}
       memoryImport={memoryImport}
       onMemoryImportShown={memoryImportShown}
+      reviewing={reviewing}
     />
   );
 }

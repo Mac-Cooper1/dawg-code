@@ -101,6 +101,7 @@ describe("registry", () => {
       "help",
       "init",
       "keybindings",
+      "loop",
       "mcp",
       "memory",
       "mode",
@@ -114,6 +115,7 @@ describe("registry", () => {
       "rewind",
       "status",
       "statusline",
+      "tasks",
     ]);
   });
 });

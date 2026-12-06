@@ -23,9 +23,11 @@ import type {
 import type { AnyTool, ToolLimits } from "../contracts/tools.ts";
 import type { SearchProvider } from "../contracts/web.ts";
 import type { IdKind, LoopLimits } from "../loop/types.ts";
+import type { LspManagerOptions } from "../lsp/manager.ts";
 import type { McpManagerOptions } from "../mcp/manager.ts";
 import type { SlotPool } from "../model/slots.ts";
 import type { GitOptions } from "../plugins/git.ts";
+import type { PullRequestOptions } from "../pull-request/tracker.ts";
 import type { Durability } from "../session/index.ts";
 import type { CodeTrust } from "../trust/index.ts";
 import type { EnvironmentInput } from "./environment.ts";
@@ -71,6 +73,13 @@ export interface RuntimeLimits extends LoopLimits {
   permissionNotificationMs: number;
   /** How long after a turn, with no new prompt, Notification hooks fire ("idle_prompt"; 60 s). */
   idleNotificationMs: number;
+  /** Added (round 6): how often due scheduled prompts are looked for (documented: every second). */
+  scheduleTickMs: number;
+  /**
+   * Added (round 6): how long a session stays idle before a scheduled prompt or a monitor's lines
+   * may start a turn, so a message the person queued goes first.
+   */
+  scheduleIdleGraceMs: number;
 }
 
 export const DEFAULT_RUNTIME_LIMITS: Omit<RuntimeLimits, keyof LoopLimits> = {
@@ -79,6 +88,8 @@ export const DEFAULT_RUNTIME_LIMITS: Omit<RuntimeLimits, keyof LoopLimits> = {
   mentionMaxChars: 100_000,
   permissionNotificationMs: 6_000,
   idleNotificationMs: 60_000,
+  scheduleTickMs: 1000,
+  scheduleIdleGraceMs: 1500,
 };
 
 export interface EngineOptions {
@@ -156,10 +167,26 @@ export interface EngineOptions {
    * for nothing.
    */
   statusLine?: boolean;
+  /**
+   * Added (Phase 5, round 6): whether scheduled prompts, loops and monitors' idle wake-ups start
+   * turns (../schedule). Default true. `dawg -p` turns it off: its run ends with its turn, so
+   * nothing scheduled may fire after it; CronCreate and `/loop` then say so.
+   */
+  scheduling?: boolean;
   /** MCP servers: timeouts, the pauses between restarts, how long an unused one runs on. */
   mcp?: Partial<Omit<McpManagerOptions, "homeDir" | "storeRoot" | "trust">>;
+  /**
+   * Added (round 6): language servers (../lsp): how long an edit waits for problems, timeouts,
+   * restarts, the idle time; `false` for none at all.
+   */
+  lsp?: Partial<Omit<LspManagerOptions, "homeDir" | "trust">> | false;
   /** Added (round 5): how plugins are fetched: git's timeout and environment (../plugins). */
   plugins?: { git?: GitOptions };
+  /**
+   * Added (round 6): how a main session's pull request is looked up with gh (../pull-request):
+   * tests give a fake runner, finder or environment; `false` for no lookups at all.
+   */
+  pullRequests?: PullRequestOptions | false;
 }
 
 export interface OpenSessionOptions {

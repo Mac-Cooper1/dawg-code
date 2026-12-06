@@ -47,6 +47,7 @@ import {
   type SubagentLabel,
   type TaskItem,
   type ToolDisplay,
+  type TurnOrigin,
 } from "@dawg/protocol";
 import { readAgentEnvironment } from "../agents/env.ts";
 import {
@@ -106,6 +107,7 @@ import {
   type TurnHost,
 } from "../loop/turn.ts";
 import type { Emit, LoopResult } from "../loop/types.ts";
+import { SessionLanguageServers } from "../lsp/session-servers.ts";
 import { MCP_STATE_KEY, type McpDecision, mcpToolName, SessionMcp } from "../mcp/index.ts";
 import {
   autoMemoryEnabled,
@@ -123,7 +125,15 @@ import {
 } from "../output-styles/session-style.ts";
 import { readDeniedBy } from "../permissions/index.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
+import { PullRequestTracker } from "../pull-request/tracker.ts";
 import { SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
+import { readLoopPrompt } from "../schedule/loop-prompt.ts";
+import {
+  ScheduleRunner,
+  schedulesFromEvents,
+  setScheduleRunner,
+  switchOn,
+} from "../schedule/runner.ts";
 import type { SessionRecord, SessionWriter, StateChanges } from "../session/index.ts";
 import {
   SessionSkills,
@@ -142,6 +152,8 @@ import {
 } from "../tools/bash/index.ts";
 import { fileTracker } from "../tools/files/index.ts";
 import { NoOneToAskError, RequestDismissedError } from "../tools/interactive/index.ts";
+import { LSP_TOOL_NAME } from "../tools/lsp/index.ts";
+import { getMonitorHub, monitorCaution, monitorOutputText } from "../tools/monitor/hub.ts";
 import { backgroundFromEvents, toBackgroundTask } from "./background.ts";
 import type { EngineContext } from "./context.ts";
 import { RuntimeError } from "./errors.ts";
@@ -258,6 +270,11 @@ export interface RuntimeInit {
   startNotices?: readonly string[];
   /** Added (round 5): what the plugins in force supply (../plugins); read when left out. */
   pluginParts?: PluginComponents;
+  /**
+   * Added (round 6): the project's language servers as this session sees them (../lsp); opened
+   * from the engine's when left out, none when it has none.
+   */
+  languageServers?: SessionLanguageServers | null;
 }
 
 interface PendingEntry {
@@ -474,6 +491,15 @@ export class SessionRuntime {
   readonly #styleFolders: readonly OutputStyleFolder[];
   /** Added (round 5): a main session's status line (../status-line); null in a subagent. */
   #statusLine: StatusLineRunner | null = null;
+  /**
+   * Added (round 6): a main session's scheduled prompts, loops and monitors' idle turns
+   * (../schedule); null in a subagent.
+   */
+  #schedules: ScheduleRunner | null = null;
+  /** Added (round 6): the session's language servers (../lsp), for the file tools and LSP. */
+  #lsp: SessionLanguageServers | null = null;
+  /** Added (round 6): a main session's pull request and checks (../pull-request); else null. */
+  #pullRequest: PullRequestTracker | null = null;
 
   /** What the model was last told, read back from the view (see known.ts). */
   #knownMode: PermissionMode;
@@ -580,6 +606,11 @@ export class SessionRuntime {
     this.#instructionsText = renderInstructions(init.instructions.files);
     const services = ctx.services();
     this.#tools = ctx.tools.filter((t) => t.offered === undefined || t.offered(services));
+    // Round 6: the language servers (../lsp); LSP is offered only when one of them could run.
+    this.#lsp = init.languageServers ?? null;
+    if (this.#lsp?.offersTool !== true) {
+      this.#tools = this.#tools.filter((t) => t.name !== LSP_TOOL_NAME);
+    }
     // Skills (../skills): the Skill tool when the agent may load one, and their listing.
     this.#skills = init.skills ?? new SessionSkills([], null);
     this.#bindSkills();
@@ -768,9 +799,19 @@ export class SessionRuntime {
               ...(plugins === null ? {} : { extraFolders: plugins.outputStyleFolders }),
             })
           ).style);
+    // Round 6: the project's language servers this session may use (../lsp).
+    const languageServers =
+      init.languageServers !== undefined || init.ctx.lsp === undefined
+        ? (init.languageServers ?? null)
+        : await SessionLanguageServers.open(init.ctx.lsp, {
+            sessionId,
+            projectDir: init.sidecar?.projectDir ?? cwd,
+            plugins: plugins?.lspServers ?? [],
+          }).catch(() => null);
     const runtime = new SessionRuntime({
       ...init,
       ...(plugins === null ? {} : { pluginParts: plugins }),
+      languageServers,
       skills,
       checkpoints,
       memory,
@@ -812,9 +853,15 @@ export class SessionRuntime {
     runtime.#sessionStart = runtime.#runSessionStart(init.startSource ?? "resume");
     // Round 5: a main session's status line runs once it opens (../status-line), unless the
     // engine has none (`dawg -p`, where nobody sees it).
+    // Round 6: its pull request, looked up only while a client watches (../pull-request).
+    if (init.subagent === undefined && init.ctx.pullRequests !== undefined) {
+      runtime.#pullRequest = runtime.#openPullRequest();
+    }
     if (init.subagent === undefined && init.ctx.statusLine) {
       runtime.#statusLine = runtime.#openStatusLine(init.sessionDir);
     }
+    // Round 6: a main session's scheduled prompts come back from its stored events (../schedule).
+    if (init.subagent === undefined) runtime.#openSchedules();
     // Round 5: an agent's initialPrompt is the first turn of a new session (../agents/main-agent.ts).
     if ((init.startSource ?? "resume") === "startup" && main !== null) {
       runtime.#initialPrompt = main.initialPrompt;
@@ -1228,6 +1275,10 @@ export class SessionRuntime {
       background: this.background(),
       // Round 5: a main session's status line as last shown.
       ...(this.#statusLine === null ? {} : { statusLine: this.#statusLine.current() }),
+      // Round 6: its scheduled prompts and loops.
+      ...(this.#schedules === null ? {} : { schedules: this.#schedules.state() }),
+      // Round 6: its pull request as last looked up.
+      ...(this.#pullRequest === null ? {} : { pullRequest: this.#pullRequest.status() }),
     };
   }
 
@@ -1258,7 +1309,13 @@ export class SessionRuntime {
    * runs on; follow it through events or `waitForIdle`. Rejects with SessionBusy while a turn or
    * a compaction runs. `options` is for a skill or custom command the person ran (../skills).
    */
-  async prompt(input: PromptInput, options: SkillPromptOptions = {}): Promise<{ turnId: string }> {
+  async prompt(
+    input: PromptInput,
+    // Round 6: `origin` for a turn the engine starts by itself (../schedule), and the note in
+    // dawg's words that goes just before its prompt (review: written with it, so they stay
+    // together through compaction).
+    options: SkillPromptOptions & { origin?: TurnOrigin; originNote?: string } = {},
+  ): Promise<{ turnId: string }> {
     this.#assertOpen();
     if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is already running.");
     const prompt = PromptSchema.parse(input);
@@ -1288,8 +1345,16 @@ export class SessionRuntime {
       // The start of a turn is a safe point for notes: they go before the prompt.
       await this.#flushNotes();
       const content = await this.#promptContent(prompt);
+      const origin = options.origin;
+      if (origin !== undefined && options.originNote !== undefined) {
+        await this.#appendNote({ type: "text", text: options.originNote }, origin);
+      }
       // The assembler makes text that imitates a note harmless (pasted text, mentioned files).
-      const message = { ...this.#ctx.assembler.prompt(content), kind: "prompt" as const };
+      const message = {
+        ...this.#ctx.assembler.prompt(content),
+        kind: "prompt" as const,
+        ...(origin === undefined ? {} : { origin }),
+      };
       const record = await this.#writer.appendMessage(message);
       turnId = turnIdFor(record.seq);
       busy.promptSeq = record.seq;
@@ -1323,7 +1388,13 @@ export class SessionRuntime {
             ],
             mentions: [],
           };
-    this.#emit("turn.started", { turnId, prompt: shown, command });
+    this.#emit("turn.started", {
+      turnId,
+      prompt: shown,
+      command,
+      ...(options.origin === undefined ? {} : { origin: options.origin }),
+    });
+    this.#schedules?.turnStarted(options.origin ?? null, command?.name ?? null);
     void this.#runTurn(turnId, controller, startedAt).finally(release);
     return { turnId };
   }
@@ -1401,6 +1472,8 @@ export class SessionRuntime {
     this.#lastTurnFailed = result.stopReason === "error";
     this.#busy = null;
     this.#refreshStatus();
+    // Round 6: a self-paced loop that scheduled nothing ends; what is due may fire (../schedule).
+    this.#schedules?.turnEnded();
     if (!this.#writer.closed && !this.#frozen) {
       void this.#writer.setStatus(this.#lastTurnFailed ? "error" : "idle").catch(() => {});
     }
@@ -2461,6 +2534,8 @@ export class SessionRuntime {
    */
   close(reason: "clear" | "other" = "other"): Promise<void> {
     if (this.#closing !== null) return this.#closing;
+    // Round 6: nothing scheduled fires once the session is closing (../schedule).
+    this.#schedules?.close();
     this.#closing = (async () => {
       // Its subagents stop first; their requests waiting on the person go with them.
       await this.#agents?.close().catch(() => {});
@@ -2489,7 +2564,10 @@ export class SessionRuntime {
       if (this.#hooks.has("SessionEnd")) await this.#hooks.sessionEnd(reason).catch(() => {});
       this.#hooks.close();
       this.#statusLine?.close();
+      this.#pullRequest?.close();
       await this.#mcp.close();
+      // Round 6: the project's language servers stop once none of its sessions is open.
+      await this.#lsp?.release();
       this.#closed = true;
       if (this.#titleJob !== null) {
         this.#titleJob.controller.abort();
@@ -2919,9 +2997,10 @@ export class SessionRuntime {
   // Internals: notes
   // -------------------------------------------------------------------------------------------
 
-  async #appendNote(note: SystemNote): Promise<void> {
+  async #appendNote(note: SystemNote, origin?: TurnOrigin): Promise<void> {
     if (this.#frozen) return;
-    await this.#writer.appendMessage(this.#ctx.assembler.note(note));
+    const message = this.#ctx.assembler.note(note);
+    await this.#writer.appendMessage(origin === undefined ? message : { ...message, origin });
     if (note.type === "mode_changed" || note.type === "plan_approved") this.#knownMode = note.mode;
     if (note.type === "date_changed") this.#knownDate = note.date;
   }
@@ -2944,7 +3023,27 @@ export class SessionRuntime {
     while (this.#queuedNotes.length > 0) {
       await this.#appendNote(this.#queuedNotes.shift() as SystemNote);
     }
+    // Round 6: a monitor's lines and its end, as they arrived (../tools/monitor): dawg's note
+    // first, then the lines quoted in a message of their own, never as a note's body (review).
+    for (const delivery of getMonitorHub(this.#bag).takeAll()) {
+      if (this.#frozen) break;
+      const origin: TurnOrigin = {
+        kind: "monitor",
+        taskId: delivery.taskId,
+        description: delivery.description,
+        lines: delivery.lines,
+      };
+      await this.#appendNote({ type: "text", text: monitorCaution(delivery) }, origin);
+      await this.#writer.appendMessage({
+        role: "user",
+        kind: "note",
+        origin,
+        content: [{ type: "text", text: monitorOutputText(delivery) }],
+      });
+    }
     for (const task of getBackgroundTasks(this.#bag).takeFinished()) {
+      // A monitor's end was told above, with its last lines.
+      if (task.monitor !== undefined) continue;
       await this.#appendNote({
         type: "background_task_finished",
         taskId: task.id,
@@ -3650,6 +3749,13 @@ export class SessionRuntime {
       saveOutput: (name, content) => this.#writer.saveOutput(name, content),
       services: this.#ctx.services(),
       utility: this.#utilityModel(),
+      ...(this.#lsp === null ? {} : { lsp: this.#lsp }),
+      // Round 6: the LSP tool shows another file's code only where Read would not ask.
+      readDecision: (file: string) =>
+        this.#ctx.permissions.decide(
+          { toolName: "Read", subject: { kind: "read", paths: [file] } },
+          state,
+        ).behavior,
     };
     if (state.rules.deny.length === 0) return ctx;
     return { ...ctx, readDenied: (file: string) => readDeniedBy(file, state) !== null };
@@ -3879,7 +3985,83 @@ export class SessionRuntime {
       subscribe: (listener) => this.#log.subscribe(listener),
       emit: (statusLine) => this.#emit("statusLine.updated", { statusLine }),
       now: () => this.#ctx.clock(),
+      // Round 6: `workspace.repo` without a client watching the pull request.
+      prepare: () => this.#pullRequest?.ensureRepo() ?? Promise.resolve(),
     });
+  }
+
+  /** Added (round 6): the session's pull request (../pull-request); null in a subagent. */
+  get pullRequest(): PullRequestTracker | null {
+    return this.#pullRequest;
+  }
+
+  #openPullRequest(): PullRequestTracker {
+    return new PullRequestTracker({
+      ...this.#ctx.pullRequests,
+      cwd: this.cwd,
+      projectDir: this.projectDir,
+      additionalDirectories: () => this.#dirs,
+      emit: (status) => this.#emit("pullRequest.updated", { status }),
+      subscribe: (listener) => this.#log.subscribe(listener),
+      now: () => this.#ctx.clock(),
+    });
+  }
+
+  /** Added (round 6): the session's scheduled prompts and loops (../schedule); null in a subagent. */
+  get schedules(): ScheduleRunner | null {
+    return this.#schedules;
+  }
+
+  /**
+   * Added in review (round 6): holds back the turns the engine starts by itself while the person
+   * has something half-typed (the terminal's prompt line), so none starts under their fingers.
+   */
+  holdScheduledTurns(held: boolean): void {
+    this.#schedules?.setHeld(held);
+  }
+
+  /** Added (round 6): cancels a scheduled prompt or loop for the person. False for an unknown id. */
+  cancelSchedule(id: string): boolean {
+    return this.#schedules?.delete(id) ?? false;
+  }
+
+  #openSchedules(): void {
+    const runner = new ScheduleRunner({
+      interactive: this.#ctx.scheduling,
+      monitors: getMonitorHub(this.#bag),
+      tickMs: this.#ctx.limits.scheduleTickMs,
+      idleGraceMs: this.#ctx.limits.scheduleIdleGraceMs,
+      host: {
+        now: () => this.#ctx.clock(),
+        idle: () => this.#busy === null && !this.#closed && this.#closing === null && !this.#frozen,
+        start: async ({ text, origin, note }) => {
+          if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is running.");
+          // The note goes just before the prompt, written with it (never if it never starts).
+          await this.prompt(
+            { content: [{ type: "text", text }] },
+            { origin, ...(note === null ? {} : { originNote: note }) },
+          );
+        },
+        queueNote: (text) => this.#queuedNotes.push({ type: "text", text }),
+        publish: (state) => this.#emit("schedules.updated", state),
+        notice: (text) => this.notice(text),
+        // On at any level, and no level turns it back off (review, round 6).
+        cronDisabled: () =>
+          switchOn(process.env.CLAUDE_CODE_DISABLE_CRON) ||
+          this.#settings.scheduling?.cronDisabled === true ||
+          switchOn(this.#settings.env.CLAUDE_CODE_DISABLE_CRON),
+        // The person's own: the flags and their settings, else the environment; never a project.
+        loopKeepalive: () =>
+          switchOn(
+            this.#settings.scheduling?.loopKeepalive ?? process.env.CLAUDE_CODE_LOOP_KEEPALIVE,
+          ),
+        loopPrompt: async () => (await readLoopPrompt(this.cwd, this.#ctx.homeDir)).text,
+        modelSkill: (name) => this.#skills.find(name)?.modelInvocable === true,
+      },
+    });
+    this.#schedules = runner;
+    setScheduleRunner(this.#bag, runner);
+    runner.restore(schedulesFromEvents(this.#log.all()));
   }
 
   /** SubagentStop hooks (fired by the parent) when a subagent ends a reply: true keeps it going. */

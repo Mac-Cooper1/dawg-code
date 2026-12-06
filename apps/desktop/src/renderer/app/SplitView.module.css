@@ -1,0 +1,107 @@
+/* Round 6: two sessions side by side in the main column. */
+
+.split {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* The left side takes its share of the column (set inline); the right side takes the rest. */
+.side {
+  flex: 1 1 0;
+  min-width: 200px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.side + * + .side {
+  border-left: 1px solid var(--line);
+}
+
+.sized {
+  flex-grow: 0;
+}
+
+/* The focused side's header carries the accent; the other's is quieter, its cards are not. */
+.header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--line);
+  border-top: 2px solid transparent;
+  background: var(--side);
+  color: var(--ink-3);
+  min-width: 0;
+}
+
+.header[data-focused="true"] {
+  border-top-color: var(--acc-edge);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.grow {
+  flex: 1;
+  min-width: 4px;
+}
+
+/* Drop zones while a session is dragged from the sidebar over the main column. */
+.zones {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  pointer-events: none;
+}
+
+.zone {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--line-2);
+  border-radius: var(--radius-lg);
+  background: var(--scrim);
+  color: var(--ink-2);
+}
+
+.zone[data-over="true"] {
+  border-color: var(--acc-edge);
+  background: var(--sel);
+  color: var(--acc-text);
+}
+
+.zoneLabel {
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: inherit;
+  font-weight: 600;
+}

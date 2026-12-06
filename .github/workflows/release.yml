@@ -260,6 +260,13 @@ jobs:
             cat "$RUNNER_TEMP/view.err" >&2
             exit 1
           fi
+          # A version with a prerelease part (1.3.0-beta.1) is a beta: GitHub marks it a
+          # prerelease, so it never becomes the latest release, and the update feeds offer it
+          # only to the beta channel (update-feeds.yml).
+          case "$VERSION" in
+            *-*) prerelease=--prerelease ;;
+            *) prerelease=--prerelease=false ;;
+          esac
           case "$existing" in
             published)
               echo "::error::The release for $TAG is already published. Tag a new version instead."
@@ -269,12 +276,13 @@ jobs:
               echo "$TAG already has a draft: replacing its files and notes."
               gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" --jq .body > "$RUNNER_TEMP/generated.md"
               { cat "$RUNNER_TEMP/notes.md"; echo; cat "$RUNNER_TEMP/generated.md"; } > "$RUNNER_TEMP/all-notes.md"
-              gh release edit "$TAG" --title "dawg-code $VERSION" --notes-file "$RUNNER_TEMP/all-notes.md"
+              gh release edit "$TAG" --title "dawg-code $VERSION" --notes-file "$RUNNER_TEMP/all-notes.md" "$prerelease"
               gh release upload "$TAG" --clobber release/dawg-code-* release/SHA256SUMS.txt
               ;;
             *)
               gh release create "$TAG" \
                 --draft \
+                "$prerelease" \
                 --verify-tag \
                 --title "dawg-code $VERSION" \
                 --notes-file "$RUNNER_TEMP/notes.md" \

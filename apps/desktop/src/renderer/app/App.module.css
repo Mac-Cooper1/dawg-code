@@ -20,6 +20,8 @@
   display: flex;
   flex-direction: column;
   background: var(--bg);
+  /* Round 6: the split view's drop zones are drawn over it. */
+  position: relative;
 }
 
 /* The transcript fills the space above the composer and owns its scrolling. */

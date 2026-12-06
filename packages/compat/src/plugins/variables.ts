@@ -59,6 +59,15 @@ export function mentionsPluginData(value: unknown): boolean {
   return /\$\{?CLAUDE_PLUGIN_DATA\b/.test(JSON.stringify(value ?? null));
 }
 
+/**
+ * Round 6 review: whether any string inside `value` names `${CLAUDE_PROJECT_DIR}` (or reads
+ * `$CLAUDE_PROJECT_DIR`): a command that does runs the project's files, which approving the
+ * plugin does not cover.
+ */
+export function mentionsProjectDir(value: unknown): boolean {
+  return /\$\{?CLAUDE_PROJECT_DIR\b/.test(JSON.stringify(value ?? null));
+}
+
 /** Whether any string inside `value` names a `${user_config.*}` value. */
 export function mentionsUserConfig(value: unknown): boolean {
   return USER_CONFIG_PATTERN.test(JSON.stringify(value ?? null));

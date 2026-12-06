@@ -34,6 +34,19 @@ export function describeInput(
       return file === null ? "" : shortPath(file, cwd);
     case "Bash":
       return oneLine(str("command") ?? "");
+    // Round 6: scheduling and monitors.
+    case "Monitor":
+      return `${oneLine(str("description") ?? "", 40)}: ${oneLine(str("command") ?? "", 60)}`;
+    case "CronCreate":
+      return `${str("cron") ?? "?"}${input.recurring === false ? " (once)" : ""}: ${oneLine(str("prompt") ?? "", 60)}`;
+    case "CronDelete":
+      return str("id") ?? "";
+    case "ScheduleWakeup":
+      return input.stop === true
+        ? "stop the loop"
+        : typeof input.delaySeconds === "number"
+          ? `in ${input.delaySeconds}s${str("reason") === null ? "" : `: ${oneLine(str("reason") ?? "", 60)}`}`
+          : "";
     case "Glob":
     case "Grep": {
       const pattern = str("pattern") ?? "";

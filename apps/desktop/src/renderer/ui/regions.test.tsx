@@ -5,8 +5,28 @@ import { renderInTheme, THEMES } from "../test/render.tsx";
 import { useRegionKeys } from "./regions.ts";
 
 /** The window's parts, as the main window lays them out. */
-function Window(props: { dock?: boolean; dialog?: boolean }) {
+function Window(props: { dock?: boolean; dialog?: boolean; split?: boolean }) {
   useRegionKeys();
+  if (props.split) {
+    // Round 6: a split view's sides are parts of their own inside the main column.
+    return (
+      <>
+        <header>
+          <button type="button">Hide the sidebar</button>
+        </header>
+        <main>
+          <section data-region="" aria-label="Left side: Fix the split">
+            <button type="button">Swap the sides</button>
+            <textarea aria-label="Message to dawg" />
+          </section>
+          <section data-region="" aria-label="Right side: Flaky CSV import test">
+            <button type="button">Close the right side</button>
+            <textarea aria-label="Message to dawg" />
+          </section>
+        </main>
+      </>
+    );
+  }
   return (
     <>
       <header>
@@ -70,6 +90,20 @@ describe.each(THEMES)("F6 between the window's parts (%s)", (theme) => {
     expect(screen.getByRole("tab", { name: "Terminal" })).toHaveFocus();
     await user.keyboard("{Shift>}{F6}{/Shift}");
     expect(screen.getByRole("textbox", { name: "Message to dawg" })).toHaveFocus();
+  });
+
+  it("goes to each side of a split view, at its message field (round 6)", async () => {
+    const user = userEvent.setup();
+    renderInTheme(<Window split />, theme);
+    const [left, right] = screen.getAllByRole("textbox", { name: "Message to dawg" });
+    await user.keyboard("{F6}");
+    expect(screen.getByRole("button", { name: "Hide the sidebar" })).toHaveFocus();
+    await user.keyboard("{F6}");
+    expect(left).toHaveFocus();
+    await user.keyboard("{F6}");
+    expect(right).toHaveFocus();
+    await user.keyboard("{Shift>}{F6}{/Shift}");
+    expect(left).toHaveFocus();
   });
 
   it("leaves a part that keeps Tab for itself", async () => {

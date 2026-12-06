@@ -23,8 +23,15 @@ function openExternal(url: string): void {
  * The selected session: its transcript above, the composer below; or, while one is open, a
  * subagent's transcript in their place.
  */
-export function SessionArea(props: { sessionId: SessionId }) {
-  const { sessionId } = props;
+export function SessionArea(props: {
+  sessionId: SessionId;
+  /**
+   * Round 6: false for the side of a split view without focus. A card that appears there waits
+   * to be seen (its side's header says so) rather than taking focus from the other side.
+   */
+  focused?: boolean;
+}) {
+  const { sessionId, focused = true } = props;
   const view = useAppStore((state) => selectTranscript(state, sessionId));
   const homeDir = useAppStore((state) => state.homeDir);
   // With text in the composer, a new card must not take focus from it.
@@ -100,7 +107,7 @@ export function SessionArea(props: { sessionId: SessionId }) {
             sessionId={sessionId}
             view={view}
             homeDir={homeDir}
-            autoFocusPendingCard={draftEmpty}
+            autoFocusPendingCard={draftEmpty && focused}
             onSetItemOpen={(itemId, open) => actions.setItemOpen(sessionId, itemId, open)}
             onShowCardAgain={(requestId, shown) =>
               actions.setShownAgain(sessionId, requestId, shown)

@@ -9,6 +9,9 @@
  * import. It shows what the import would copy first (each file with its size and what happens to
  * it, and the lines for dawg's MEMORY.md), and copies exactly that once the person confirms.
  * `/memory import` in a session opens the page on it.
+ *
+ * Round 6: a language server's item says its state (running, needs approval, not installed,
+ * failed); one waiting for consent has its own "Review…", which opens the same trust dialog.
  */
 import type {
   CodeApproval,
@@ -19,6 +22,7 @@ import type {
 } from "@dawg/protocol";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { basename, shortenPath } from "../lib/format.ts";
+import { isLanguageServer, LANGUAGE_SERVER_STATE } from "../lib/languageServers.ts";
 import { isSandboxHost } from "../lib/sandbox.ts";
 import { Button, ConfirmDialog, Icon, IconButton, Tag, type TagTone } from "../ui/index.ts";
 import type { PermissionsProject } from "./PermissionsPage.tsx";
@@ -106,11 +110,13 @@ function approvalCount(approval: CodeApproval): string {
   const hooks = approval.items.filter((item) => item.kind === "hook").length;
   const servers = approval.items.filter((item) => item.kind === "mcp-server").length;
   const hosts = approval.items.filter(isSandboxHost).length;
-  const rest = approval.items.length - hooks - servers - hosts;
+  const languages = approval.items.filter(isLanguageServer).length;
+  const rest = approval.items.length - hooks - servers - hosts - languages;
   const parts = [
     hooks > 0 && `${hooks} ${hooks === 1 ? "hook" : "hooks"}`,
     servers > 0 && `${servers} ${servers === 1 ? "MCP server" : "MCP servers"}`,
     hosts > 0 && `${hosts} ${hosts === 1 ? "network host" : "network hosts"}`,
+    languages > 0 && `${languages} ${languages === 1 ? "language server" : "language servers"}`,
     rest > 0 && `${rest} other ${rest === 1 ? "definition" : "definitions"}`,
   ].filter((part): part is string => typeof part === "string");
   if (parts.length === 0) return "No code";
@@ -137,6 +143,11 @@ export interface ProjectSetupPageProps {
   memoryImport: string | null;
   /** Called once the page has taken `memoryImport`. */
   onMemoryImportShown(): void;
+  /**
+   * Round 6: whether the trust dialog is open. The report is read again once it closes, so
+   * consent given there (a language server's, say) shows at once.
+   */
+  reviewing?: boolean;
 }
 
 export function ProjectSetupPage(props: ProjectSetupPageProps) {
@@ -211,6 +222,14 @@ export function ProjectSetupPage(props: ProjectSetupPageProps) {
     setMessage(memoryImportDone(result));
     void load(shown.current);
   };
+
+  // Consent given or taken back in the trust dialog shows once it closes.
+  const reviewing = props.reviewing ?? false;
+  const wasReviewing = useRef(reviewing);
+  useEffect(() => {
+    if (wasReviewing.current && !reviewing) void load(shown.current);
+    wasReviewing.current = reviewing;
+  }, [load, reviewing]);
 
   // Files edited elsewhere, and consent given in the dialog, show when the window comes back.
   useEffect(() => {
@@ -409,6 +428,7 @@ function Report(props: {
               items={section.items}
               homeDir={homeDir}
               onImportMemory={props.onImportMemory}
+              onReview={props.onReview}
             />
           ))
       )}
@@ -453,6 +473,7 @@ function Section(props: {
   items: readonly CompatItem[];
   homeDir: string;
   onImportMemory: (() => void) | null;
+  onReview: (() => void) | null;
 }) {
   const headingId = useId();
   return (
@@ -468,6 +489,7 @@ function Section(props: {
             item={item}
             homeDir={props.homeDir}
             onImportMemory={props.onImportMemory}
+            onReview={props.onReview}
           />
         ))}
       </ul>
@@ -475,8 +497,17 @@ function Section(props: {
   );
 }
 
-function Item(props: { item: CompatItem; homeDir: string; onImportMemory: (() => void) | null }) {
+function Item(props: {
+  item: CompatItem;
+  homeDir: string;
+  onImportMemory: (() => void) | null;
+  onReview: (() => void) | null;
+}) {
   const { item } = props;
+  const server = item.languageServer;
+  const serverState = server === undefined ? null : LANGUAGE_SERVER_STATE[server.state];
+  // A language server waiting for consent is approved in the trust dialog, with the project's code.
+  const reviewable = props.onReview !== null && server?.state === "needs-approval";
   const origin = item.source.origin === "claude" ? "Claude Code" : "dawg";
   // Claude Code's memory, while some of it is not in dawg's yet (the engine says "not-supported").
   const importable =
@@ -487,12 +518,29 @@ function Item(props: { item: CompatItem; homeDir: string; onImportMemory: (() =>
   return (
     <li className={styles.item}>
       <div className={styles.itemLine}>
-        <Tag>{isSandboxHost(item) ? "Network" : KIND_LABEL[item.kind]}</Tag>
+        <Tag>
+          {isSandboxHost(item)
+            ? "Network"
+            : isLanguageServer(item)
+              ? "Language server"
+              : KIND_LABEL[item.kind]}
+        </Tag>
         <span className={styles.name}>{item.name}</span>
+        {serverState !== null && <Tag tone={serverState.tone}>{serverState.label}</Tag>}
         <span className={styles.where}>
           {SCOPE_LABEL[item.source.scope]} · {origin}
           {item.source.plugin !== undefined && ` · plugin ${item.source.plugin}`}
         </span>
+        {reviewable && (
+          <Button
+            size="sm"
+            className={styles.itemAction}
+            aria-label={`Review ${item.name}…`}
+            onClick={() => props.onReview?.()}
+          >
+            Review…
+          </Button>
+        )}
         {importable && (
           <Button size="sm" className={styles.itemAction} onClick={() => props.onImportMemory?.()}>
             Import…

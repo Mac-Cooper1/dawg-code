@@ -31,6 +31,8 @@ import * as mcp from "./mcp.ts";
 import * as memory from "./memory.ts";
 import * as plugins from "./plugins.ts";
 import * as presentation from "./presentation.ts";
+import * as pullRequests from "./pull-requests.ts";
+import * as schedules from "./schedules.ts";
 import * as subagents from "./subagents.ts";
 import * as worktrees from "./worktrees.ts";
 
@@ -112,6 +114,10 @@ export const SessionSnapshotSchema = z.object({
   background: z.array(BackgroundTaskSchema).default([]),
   /** Added (round 5): the session's status line as last run, or null when it has none. */
   statusLine: presentation.StatusLineSchema.nullable().optional(),
+  /** Added (Phase 5, round 6): the session's pull request and CI status (pull-requests.ts). */
+  pullRequest: pullRequests.PullRequestStatusSchema.nullable().optional(),
+  /** Added (Phase 5, round 6): the session's scheduled prompts and loops (schedules.ts). */
+  schedules: schedules.SchedulesStateSchema.optional(),
 });
 export type SessionSnapshot = z.infer<typeof SessionSnapshotSchema>;
 
@@ -481,6 +487,7 @@ export const methods = {
     result: BackgroundOutputResultSchema,
   },
   "background.stop": { params: BackgroundStopParamsSchema, result: BackgroundStopResultSchema },
+  "schedules.cancel": schedules.SchedulesCancelMethod,
   "subagent.stop": {
     params: subagents.SubagentStopParamsSchema,
     result: subagents.SubagentStopResultSchema,
@@ -545,6 +552,9 @@ export const methods = {
     params: presentation.OutputStylesSelectParamsSchema,
     result: presentation.OutputStylesSelectResultSchema,
   },
+  "pullRequest.status": pullRequests.PullRequestStatusMethod,
+  "pullRequest.watch": pullRequests.PullRequestWatchMethod,
+  "pullRequest.failedLog": pullRequests.PullRequestFailedLogMethod,
   "plugins.list": plugins.PluginsListMethod,
   "plugins.preview": plugins.PluginsPreviewMethod,
   "plugins.install": plugins.PluginsInstallMethod,

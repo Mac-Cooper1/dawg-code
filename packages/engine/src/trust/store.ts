@@ -6,8 +6,13 @@
  *   {
  *     "version": 1,
  *     "user":     { "approved": ["sha256:…"], "off": ["sha256:…"] },
- *     "projects": { "/abs/project": { "approved": [...], "off": [...] } }
+ *     "projects": { "/abs/project": { "approved": [...], "off": [...], "keepUnseen": [...] } }
  *   }
+ *
+ * `keepUnseen` (round 6 review) lists the approved language servers whose program is outside the
+ * project. Approving replaces a project's list with what it defines now, except these: another
+ * environment (the terminal's PATH, the Finder's) finds another program for the same server and
+ * cannot see this one, so its approval keeps this one rather than making the two take turns.
  *
  * Consent is per definition (definitions.ts): Claude Code's user hooks are approved once for
  * every project, a project's hooks and MCP servers for that project. A setup counts as approved
@@ -30,6 +35,8 @@ export const TRUST_FILE = "trust.json";
 interface Scope {
   approved: string[];
   off: string[];
+  /** Of `approved`, those kept when an approval does not see them (see above). */
+  keepUnseen?: string[];
 }
 
 interface TrustFile {
@@ -60,7 +67,12 @@ function strings(value: unknown): string[] {
 function readScope(value: unknown): Scope {
   if (value === null || typeof value !== "object") return emptyScope();
   const v = value as Record<string, unknown>;
-  return { approved: strings(v.approved), off: strings(v.off) };
+  const keepUnseen = strings(v.keepUnseen);
+  return {
+    approved: strings(v.approved),
+    off: strings(v.off),
+    ...(keepUnseen.length === 0 ? {} : { keepUnseen }),
+  };
 }
 
 /** A store that keeps its file in `storeRoot`. Writes are atomic and made one at a time. */
@@ -129,19 +141,31 @@ export class TrustStore implements CodeTrust {
         [project, definitions.filter((d) => d.scope === "project")],
       ] as const) {
         const set = new Set(scope.approved);
+        const keep = new Set(scope.keepUnseen ?? []);
         for (const d of defs) {
           if (approved) set.add(d.hash);
-          else set.delete(d.hash);
+          else {
+            set.delete(d.hash);
+            keep.delete(d.hash);
+          }
         }
         scope.approved = [...set].sort();
+        setKeepUnseen(scope, keep);
       }
       // The project's list holds only what it defines now: an old definition is not approved
-      // again by reverting to it unseen.
-      if (approved)
-        project.approved = definitions
-          .filter((d) => d.scope === "project")
-          .map((d) => d.hash)
-          .sort();
+      // again by reverting to it unseen. Except (round 6 review) a language server's program
+      // outside the project that this environment cannot see: another PATH found another one.
+      if (approved) {
+        const now = definitions.filter((d) => d.scope === "project");
+        const current = new Set(now.map((d) => d.hash));
+        const keepable = new Set(project.keepUnseen ?? []);
+        const kept = project.approved.filter((h) => keepable.has(h) && !current.has(h));
+        project.approved = [...current, ...kept].sort();
+        setKeepUnseen(
+          project,
+          new Set([...kept, ...now.filter((d) => d.keepUnseen === true).map((d) => d.hash)]),
+        );
+      }
     });
     return approved;
   }
@@ -211,6 +235,11 @@ export class TrustStore implements CodeTrust {
 function scopeFor(data: TrustFile, source: CompatSource, projectDir: string | null): Scope | null {
   if (source.scope === "user") return data.user;
   return projectDir === null ? null : (data.projects[path.resolve(projectDir)] ?? null);
+}
+
+function setKeepUnseen(scope: Scope, keep: ReadonlySet<string>): void {
+  if (keep.size === 0) delete scope.keepUnseen;
+  else scope.keepUnseen = [...keep].sort();
 }
 
 function projectScope(data: TrustFile, projectDir: string): Scope {

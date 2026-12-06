@@ -1,0 +1,698 @@
+/**
+ * One language server process for one project (Phase 5 spec, "Notebook editing and LSP
+ * diagnostics"), spoken to as the Language Server Protocol specifies: `initialize`, the files
+ * dawg's tools touch opened and kept in step, their problems as the server publishes (or, where
+ * it offers, answers) them, and the requests the LSP tool makes.
+ *
+ * It starts when first needed and runs as a program with arguments, never through a shell, in
+ * the project's folder, in a process group of its own so that stopping it stops everything it
+ * started. When it exits on its own it is started again on the next need, after a wait that
+ * doubles each time, a few times at most; then it stays failed. What it may hold in dawg is
+ * bounded: open files, the problems kept per file and in all, and its last words on stderr.
+ *
+ * The server never changes files: a request to apply edits is refused.
+ */
+import { type ChildProcess, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { groupAlive, signalGroup, trackGroup, untrackGroup } from "../tools/exec/process.ts";
+import {
+  FrameError,
+  FrameReader,
+  RPC_CLOSED,
+  RPC_METHOD_NOT_FOUND,
+  RpcConnection,
+  RpcError,
+} from "./jsonrpc.ts";
+
+/** Files open in one server at once; the one used longest ago is closed for another. */
+const MAX_OPEN_FILES = 64;
+/** Files whose problems are kept, and problems kept per file. */
+const MAX_DIAGNOSTIC_FILES = 1000;
+const MAX_DIAGNOSTICS_PER_FILE = 500;
+/** A file larger than this is not sent to the server (its text would be held there and here). */
+export const MAX_SYNCED_CHARS = 4 * 1024 * 1024;
+/** What is kept of the server's stderr, for saying why it failed. */
+const STDERR_CHARS = 4000;
+/** After the first report of a file's problems, how long to wait for a second one. */
+const QUIET_MS = 250;
+/** The longest wait before starting again after a crash. */
+const MAX_BACKOFF_MS = 30_000;
+
+export interface ServerSpec {
+  /** Its name, for people: "gopls", or a plugin's name for its server. */
+  name: string;
+  /** The program, absolute. */
+  command: string;
+  args: readonly string[];
+  /** Its whole environment (./env.ts). */
+  env: Readonly<Record<string, string>>;
+  /** The project's folder: its working directory and the workspace it is told about. */
+  root: string;
+  /** File extension (lower case, with its dot) to LSP language id. */
+  languages: Readonly<Record<string, string>>;
+  initializationOptions?: unknown;
+  /** Sent after `initialized`, and the answer to `workspace/configuration`. */
+  settings?: unknown;
+  startupTimeoutMs: number;
+  requestTimeoutMs: number;
+  shutdownTimeoutMs: number;
+  restartOnCrash: boolean;
+  /** Starts after crashes, at most; then it stays failed. */
+  maxRestarts: number;
+  /** The first wait before starting again after a crash; it doubles each time. */
+  restartBackoffMs: number;
+}
+
+/**
+ * idle: not started yet, or stopped after idling (starts on the next need); starting; running;
+ * crashed: exited on its own, starts again on a need after its wait; failed: will not start
+ * again; stopped: for good (the engine or its last session closed).
+ */
+export type ServerState = "idle" | "starting" | "running" | "crashed" | "failed" | "stopped";
+
+export interface LspPosition {
+  line: number;
+  character: number;
+}
+
+export interface LspRange {
+  start: LspPosition;
+  end: LspPosition;
+}
+
+/** One problem as a server reports it, checked enough to use. */
+export interface LspDiagnostic {
+  range: LspRange;
+  /** 1 error, 2 warning, 3 information, 4 hint; absent means the client decides. */
+  severity: number | null;
+  code: string | null;
+  source: string | null;
+  message: string;
+}
+
+interface OpenFile {
+  uri: string;
+  version: number;
+  hash: string;
+  /** The problems the server reported for this text, once it has. */
+  diagnostics: LspDiagnostic[] | null;
+}
+
+interface Published {
+  seq: number;
+  version: number | null;
+  items: LspDiagnostic[];
+}
+
+export function fileUri(filePath: string): string {
+  return pathToFileURL(filePath).href;
+}
+
+export function textHash(text: string): string {
+  return createHash("sha1").update(text).digest("hex");
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function position(value: unknown): LspPosition | null {
+  if (!isObject(value)) return null;
+  const { line, character } = value;
+  if (typeof line !== "number" || typeof character !== "number") return null;
+  if (!Number.isInteger(line) || !Number.isInteger(character) || line < 0 || character < 0) {
+    return null;
+  }
+  return { line, character };
+}
+
+export function range(value: unknown): LspRange | null {
+  if (!isObject(value)) return null;
+  const start = position(value.start);
+  const end = position(value.end);
+  return start === null || end === null ? null : { start, end };
+}
+
+/** The diagnostics a server sent, those that make sense; at most a file's worth. */
+export function readDiagnostics(value: unknown): LspDiagnostic[] {
+  if (!Array.isArray(value)) return [];
+  const out: LspDiagnostic[] = [];
+  for (const item of value) {
+    if (out.length >= MAX_DIAGNOSTICS_PER_FILE) break;
+    if (!isObject(item) || typeof item.message !== "string") continue;
+    const where = range(item.range);
+    if (where === null) continue;
+    const severity =
+      typeof item.severity === "number" && [1, 2, 3, 4].includes(item.severity)
+        ? item.severity
+        : null;
+    const code =
+      typeof item.code === "string" || typeof item.code === "number" ? String(item.code) : null;
+    out.push({
+      range: where,
+      severity,
+      code: code === null ? null : code.slice(0, 100),
+      source: typeof item.source === "string" ? item.source.slice(0, 100) : null,
+      // Kept whole enough to compare; cut again where shown.
+      message: item.message.slice(0, 2000),
+    });
+  }
+  return out;
+}
+
+/** The value at a dotted section of the settings (`workspace/configuration`). */
+function section(settings: unknown, name: unknown): unknown {
+  if (typeof name !== "string" || name === "") return settings ?? null;
+  let value: unknown = settings;
+  for (const part of name.split(".")) {
+    if (!isObject(value) || !Object.hasOwn(value, part)) return null;
+    value = value[part];
+  }
+  return value ?? null;
+}
+
+function describeExit(code: number | null, signal: NodeJS.Signals | null): string {
+  if (signal !== null) return `it was ended by ${signal}`;
+  return `it exited with code ${code ?? "unknown"}`;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+const CLIENT_CAPABILITIES = {
+  general: { positionEncodings: ["utf-16"] },
+  workspace: {
+    configuration: true,
+    workspaceFolders: true,
+    didChangeConfiguration: { dynamicRegistration: false },
+    symbol: { dynamicRegistration: false },
+    applyEdit: false,
+  },
+  window: { workDoneProgress: false, showMessage: {} },
+  textDocument: {
+    synchronization: {
+      dynamicRegistration: false,
+      didSave: true,
+      willSave: false,
+      willSaveWaitUntil: false,
+    },
+    publishDiagnostics: { relatedInformation: false, versionSupport: true },
+    diagnostic: { dynamicRegistration: false, relatedDocumentSupport: false },
+    hover: { dynamicRegistration: false, contentFormat: ["markdown", "plaintext"] },
+    definition: { dynamicRegistration: false, linkSupport: true },
+    implementation: { dynamicRegistration: false, linkSupport: true },
+    references: { dynamicRegistration: false },
+    documentSymbol: { dynamicRegistration: false, hierarchicalDocumentSymbolSupport: true },
+    callHierarchy: { dynamicRegistration: false },
+  },
+};
+
+export class LanguageServer {
+  readonly spec: ServerSpec;
+  #state: ServerState = "idle";
+  /** Times it exited on its own or would not start. */
+  #failures = 0;
+  #retryAt = 0;
+  #failure: string | null = null;
+  /** Bumped whenever a process is started or let go, so a late event of an old one is ignored. */
+  #generation = 0;
+  #child: ChildProcess | null = null;
+  #exited: Promise<void> = Promise.resolve();
+  #rpc: RpcConnection | null = null;
+  #starting: Promise<boolean> | null = null;
+  #capabilities: Record<string, unknown> = {};
+  #stderr = "";
+  readonly #files = new Map<string, OpenFile>();
+  readonly #published = new Map<string, Published>();
+  #seq = 0;
+  readonly #listeners = new Set<(uri: string) => void>();
+  #lastUsed = Date.now();
+  readonly #now: () => number;
+
+  constructor(spec: ServerSpec, options: { now?: () => number } = {}) {
+    this.spec = spec;
+    this.#now = options.now ?? Date.now;
+  }
+
+  get state(): ServerState {
+    return this.#state;
+  }
+
+  /** Why it failed or last crashed, for people. */
+  get failure(): string | null {
+    return this.#failure;
+  }
+
+  get lastUsed(): number {
+    return this.#lastUsed;
+  }
+
+  get capabilities(): Readonly<Record<string, unknown>> {
+    return this.#capabilities;
+  }
+
+  /** The language id of a file it handles, or null. */
+  languageOf(filePath: string): string | null {
+    return this.spec.languages[path.extname(filePath).toLowerCase()] ?? null;
+  }
+
+  /**
+   * Running, or started now, waiting at most until `deadline` (a time). A server still starting
+   * when the wait ends keeps starting. False when it cannot run now.
+   */
+  async ready(deadline: number, signal?: AbortSignal): Promise<boolean> {
+    this.#lastUsed = this.#now();
+    if (this.#state === "running") return true;
+    if (this.#state === "failed" || this.#state === "stopped") return false;
+    if (this.#state === "crashed" && this.#now() < this.#retryAt) return false;
+    // Join a start in progress; otherwise start (a finished start's promise is not reused).
+    if (this.#state !== "starting" || this.#starting === null) this.#starting = this.#launch();
+    const starting = this.#starting;
+    const wait = Math.max(0, deadline - this.#now());
+    let timer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
+    const outcome = await Promise.race([
+      starting,
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), wait);
+        timer.unref?.();
+        onAbort = () => resolve(false);
+        signal?.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+    clearTimeout(timer);
+    if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
+    // Read again: the state may have changed while waiting.
+    return outcome && this.state === "running";
+  }
+
+  /**
+   * Opens a file in the server with this text, or brings the open one up to it. Returns where the
+   * server's reports stood just before, to wait for the next one. Null when it cannot be sent.
+   */
+  sync(
+    filePath: string,
+    text: string,
+  ): { uri: string; version: number; seq: number; changed: boolean } | null {
+    const rpc = this.#rpc;
+    const languageId = this.languageOf(filePath);
+    if (rpc === null || this.#state !== "running" || languageId === null) return null;
+    if (text.length > MAX_SYNCED_CHARS) return null;
+    this.#lastUsed = this.#now();
+    const uri = fileUri(filePath);
+    const hash = textHash(text);
+    const seq = this.#seq;
+    const open = this.#files.get(uri);
+    if (open === undefined) {
+      if (this.#files.size >= MAX_OPEN_FILES) this.#closeOldest();
+      this.#files.set(uri, { uri, version: 1, hash, diagnostics: null });
+      rpc.notify("textDocument/didOpen", { textDocument: { uri, languageId, version: 1, text } });
+      return { uri, version: 1, seq, changed: true };
+    }
+    // Most recently used last, so the oldest is first to close.
+    this.#files.delete(uri);
+    this.#files.set(uri, open);
+    if (open.hash === hash) return { uri, version: open.version, seq, changed: false };
+    open.version += 1;
+    open.hash = hash;
+    open.diagnostics = null;
+    rpc.notify("textDocument/didChange", {
+      textDocument: { uri, version: open.version },
+      contentChanges: [{ text }],
+    });
+    return { uri, version: open.version, seq, changed: true };
+  }
+
+  /** Tells the server the file was written, when it asked to be told. */
+  saved(filePath: string, text: string): void {
+    const rpc = this.#rpc;
+    if (rpc === null || this.#state !== "running") return;
+    const sync = this.#capabilities.textDocumentSync;
+    const save = isObject(sync) ? sync.save : undefined;
+    if (save === undefined || save === false) return;
+    const includeText = isObject(save) && save.includeText === true;
+    rpc.notify("textDocument/didSave", {
+      textDocument: { uri: fileUri(filePath) },
+      ...(includeText ? { text } : {}),
+    });
+  }
+
+  /** The problems already reported for exactly this text of the file, or null. */
+  known(filePath: string, text: string): LspDiagnostic[] | null {
+    const open = this.#files.get(fileUri(filePath));
+    if (open === undefined || open.hash !== textHash(text)) return null;
+    return open.diagnostics;
+  }
+
+  /**
+   * The file's problems with this text: synced, then asked for (when the server answers such
+   * requests) or waited for until `deadline`. Null when none came in time. `saved: false` for a
+   * text that is not the file's on disk.
+   */
+  async diagnostics(
+    filePath: string,
+    text: string,
+    deadline: number,
+    signal?: AbortSignal,
+    options: { saved?: boolean } = {},
+  ): Promise<LspDiagnostic[] | null> {
+    const synced = this.sync(filePath, text);
+    if (synced === null) return null;
+    // Only the text on disk is "saved"; an earlier text asked about is not.
+    if (synced.changed && options.saved !== false) this.saved(filePath, text);
+    else {
+      const known = this.known(filePath, text);
+      if (known !== null) return known;
+    }
+    if (this.#capabilities.diagnosticProvider !== undefined) {
+      try {
+        const result = await this.request(
+          "textDocument/diagnostic",
+          { textDocument: { uri: synced.uri } },
+          { signal, timeoutMs: Math.max(1, deadline - this.#now()) },
+        );
+        if (isObject(result) && result.kind === "full") {
+          const items = readDiagnostics(result.items);
+          const open = this.#files.get(synced.uri);
+          if (open !== undefined && open.version === synced.version) open.diagnostics = items;
+          return items;
+        }
+        if (isObject(result) && result.kind === "unchanged") return this.known(filePath, text);
+      } catch {
+        // Fall back to what the server publishes.
+      }
+    }
+    const published = await this.#waitPublished(
+      synced.uri,
+      synced.seq,
+      synced.version,
+      deadline,
+      signal,
+    );
+    return published?.items ?? null;
+  }
+
+  /** A request to the running server. Rejects with `RpcError` when it is not running. */
+  request(
+    method: string,
+    params: unknown,
+    options: { signal?: AbortSignal | undefined; timeoutMs?: number } = {},
+  ): Promise<unknown> {
+    const rpc = this.#rpc;
+    if (rpc === null || this.#state !== "running") {
+      return Promise.reject(new RpcError(RPC_CLOSED, "The language server is not running."));
+    }
+    this.#lastUsed = this.#now();
+    return rpc.request(method, params, {
+      timeoutMs: options.timeoutMs ?? this.spec.requestTimeoutMs,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+  }
+
+  /**
+   * Stops the process: LSP's `shutdown` and `exit`, then signals to its group for whatever is
+   * left. `idle`: it may start again on the next need; otherwise it is stopped for good.
+   */
+  async stop(options: { idle?: boolean } = {}): Promise<void> {
+    const wasRunning = this.#state === "running";
+    // The generation stays: the process still answers `shutdown`. Its exit is expected now, which
+    // the state says (`#failed` leaves a stopped or idle server alone).
+    const child = this.#child;
+    const rpc = this.#rpc;
+    const exited = this.#exited;
+    this.#child = null;
+    this.#rpc = null;
+    this.#starting = null;
+    this.#files.clear();
+    this.#published.clear();
+    if (options.idle === true && this.#state !== "failed" && this.#state !== "stopped") {
+      this.#state = "idle";
+    } else if (this.#state !== "failed") {
+      this.#state = "stopped";
+    }
+    if (child === null) return;
+    if (rpc !== null && wasRunning) {
+      await rpc
+        .request("shutdown", null, { timeoutMs: this.spec.shutdownTimeoutMs })
+        .catch(() => {});
+      rpc.notify("exit", null);
+    }
+    rpc?.close("The language server was stopped.");
+    child.stdin?.end();
+    await this.#endGroup(child, exited, 1000);
+  }
+
+  async #endGroup(child: ChildProcess, exited: Promise<void>, graceMs: number): Promise<void> {
+    const pid = child.pid;
+    const wait = (ms: number) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        timer.unref?.();
+      });
+    await Promise.race([exited, wait(graceMs)]);
+    if (pid === undefined) return;
+    if (groupAlive(pid)) {
+      signalGroup(pid, "SIGTERM");
+      await Promise.race([exited, wait(graceMs)]);
+      if (groupAlive(pid)) signalGroup(pid, "SIGKILL");
+    }
+    untrackGroup(pid);
+  }
+
+  async #launch(): Promise<boolean> {
+    const generation = ++this.#generation;
+    this.#state = "starting";
+    this.#capabilities = {};
+    this.#stderr = "";
+    const { spec } = this;
+    let child: ChildProcess;
+    try {
+      child = spawn(spec.command, [...spec.args], {
+        cwd: spec.root,
+        env: { ...spec.env },
+        detached: true,
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (error) {
+      this.#failed(generation, `It could not be started: ${errorText(error)}.`, true);
+      return false;
+    }
+    this.#child = child;
+    if (child.pid !== undefined) trackGroup(child.pid);
+    const reader = new FrameReader();
+    const rpc = new RpcConnection(
+      (bytes) => {
+        if (child.stdin === null || !child.stdin.writable) throw new Error("Its input is closed.");
+        child.stdin.write(bytes);
+      },
+      {
+        notification: (method, params) => this.#notification(method, params),
+        request: (method, params) => this.#serverRequest(method, params),
+      },
+    );
+    this.#rpc = rpc;
+    this.#exited = new Promise<void>((resolve) => {
+      child.once("error", (error) => {
+        const missing = (error as NodeJS.ErrnoException).code;
+        this.#failed(
+          generation,
+          `It could not be started: ${error.message}.`,
+          missing === "ENOENT" || missing === "EACCES",
+        );
+        resolve();
+      });
+      child.once("exit", (code, signal) => {
+        this.#failed(generation, `It stopped: ${describeExit(code, signal)}.`, false);
+        resolve();
+      });
+    });
+    child.stdin?.on("error", () => {
+      // EPIPE once it is gone; its exit says what happened.
+    });
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (generation !== this.#generation) return;
+      let messages: unknown[];
+      try {
+        messages = reader.push(chunk);
+      } catch (error) {
+        const why = error instanceof FrameError ? error.message : errorText(error);
+        this.#failed(generation, `It sent something that is not LSP (${why}).`, false);
+        if (child.pid !== undefined) signalGroup(child.pid, "SIGKILL");
+        return;
+      }
+      for (const message of messages) rpc.receive(message);
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      this.#stderr = (this.#stderr + chunk.toString("utf8")).slice(-STDERR_CHARS);
+    });
+    try {
+      const result = await rpc.request(
+        "initialize",
+        {
+          processId: process.pid,
+          clientInfo: { name: "dawg" },
+          rootUri: fileUri(spec.root),
+          rootPath: spec.root,
+          workspaceFolders: [{ uri: fileUri(spec.root), name: path.basename(spec.root) }],
+          capabilities: CLIENT_CAPABILITIES,
+          ...(spec.initializationOptions === undefined
+            ? {}
+            : { initializationOptions: spec.initializationOptions }),
+        },
+        { timeoutMs: spec.startupTimeoutMs },
+      );
+      // Stopped, or started again, while it was starting.
+      if (generation !== this.#generation || this.#state !== "starting") return false;
+      this.#capabilities =
+        isObject(result) && isObject(result.capabilities) ? result.capabilities : {};
+      rpc.notify("initialized", {});
+      if (spec.settings !== undefined) {
+        rpc.notify("workspace/didChangeConfiguration", { settings: spec.settings });
+      }
+      this.#state = "running";
+      this.#starting = null;
+      return true;
+    } catch (error) {
+      if (generation !== this.#generation) return false;
+      this.#failed(generation, `It did not start: ${errorText(error)}`, false);
+      if (child.pid !== undefined) signalGroup(child.pid, "SIGKILL");
+      return false;
+    }
+  }
+
+  /** The process ended or would not start: crashed (to start again later) or failed for good. */
+  #failed(generation: number, why: string, final: boolean): void {
+    if (generation !== this.#generation) return;
+    if (this.#state === "stopped" || this.#state === "idle") return;
+    this.#generation += 1;
+    const child = this.#child;
+    this.#child = null;
+    this.#rpc?.close(why);
+    this.#rpc = null;
+    this.#starting = null;
+    this.#files.clear();
+    this.#published.clear();
+    this.#failures += 1;
+    const tail = this.#stderr.trim().split("\n").slice(-3).join("\n").trim();
+    this.#failure = tail === "" ? why : `${why} It said: ${tail.slice(-600)}`;
+    const spec = this.spec;
+    if (final || !spec.restartOnCrash || this.#failures > spec.maxRestarts) {
+      this.#state = "failed";
+    } else {
+      this.#state = "crashed";
+      const wait = Math.min(spec.restartBackoffMs * 2 ** (this.#failures - 1), MAX_BACKOFF_MS);
+      this.#retryAt = this.#now() + wait;
+    }
+    // Whatever it started may still run.
+    if (child?.pid !== undefined) {
+      const pid = child.pid;
+      if (groupAlive(pid)) signalGroup(pid, "SIGKILL");
+      untrackGroup(pid);
+    }
+    for (const listener of this.#listeners) listener("");
+  }
+
+  #closeOldest(): void {
+    const oldest = this.#files.keys().next();
+    if (oldest.done === true) return;
+    const uri = oldest.value;
+    this.#files.delete(uri);
+    this.#published.delete(uri);
+    this.#rpc?.notify("textDocument/didClose", { textDocument: { uri } });
+  }
+
+  #notification(method: string, params: unknown): void {
+    if (method !== "textDocument/publishDiagnostics" || !isObject(params)) return;
+    const { uri } = params;
+    if (typeof uri !== "string") return;
+    const version = typeof params.version === "number" ? params.version : null;
+    const items = readDiagnostics(params.diagnostics);
+    this.#seq += 1;
+    this.#published.delete(uri);
+    this.#published.set(uri, { seq: this.#seq, version, items });
+    if (this.#published.size > MAX_DIAGNOSTIC_FILES) {
+      const first = this.#published.keys().next();
+      if (first.done !== true) this.#published.delete(first.value);
+    }
+    const open = this.#files.get(uri);
+    if (open !== undefined && (version === null || version === open.version)) {
+      open.diagnostics = items;
+    }
+    for (const listener of this.#listeners) listener(uri);
+  }
+
+  #serverRequest(method: string, params: unknown): unknown {
+    switch (method) {
+      case "workspace/configuration": {
+        const items = isObject(params) && Array.isArray(params.items) ? params.items : [];
+        return items.map((item) =>
+          section(this.spec.settings, isObject(item) ? item.section : undefined),
+        );
+      }
+      case "workspace/workspaceFolders":
+        return [{ uri: fileUri(this.spec.root), name: path.basename(this.spec.root) }];
+      case "workspace/applyEdit":
+        // dawg's tools change files, with the person's permission; a server never does.
+        return { applied: false, failureReason: "dawg does not let language servers edit files." };
+      case "client/registerCapability":
+      case "client/unregisterCapability":
+      case "window/workDoneProgress/create":
+      case "window/showMessageRequest":
+      case "workspace/diagnostic/refresh":
+      case "workspace/semanticTokens/refresh":
+      case "workspace/inlayHint/refresh":
+      case "workspace/inlineValue/refresh":
+      case "workspace/codeLens/refresh":
+        return null;
+      default:
+        throw new RpcError(RPC_METHOD_NOT_FOUND, `dawg does not handle ${method}.`);
+    }
+  }
+
+  /** Waits for a report of `uri`'s problems newer than `seq`, then a moment for a second. */
+  #waitPublished(
+    uri: string,
+    seq: number,
+    version: number,
+    deadline: number,
+    signal?: AbortSignal,
+  ): Promise<Published | null> {
+    return new Promise((resolve) => {
+      let found: Published | null = null;
+      let quiet: NodeJS.Timeout | null = null;
+      const finish = () => {
+        clearTimeout(overall);
+        if (quiet !== null) clearTimeout(quiet);
+        this.#listeners.delete(listener);
+        signal?.removeEventListener("abort", finish);
+        resolve(found);
+      };
+      const check = () => {
+        const entry = this.#published.get(uri);
+        if (entry === undefined || entry.seq <= seq) return;
+        if (entry.version !== null && entry.version !== version) {
+          // A report for a later text: this text's will not come, or no longer matters.
+          if (entry.version > version) finish();
+          return;
+        }
+        found = entry;
+        if (quiet !== null) clearTimeout(quiet);
+        quiet = setTimeout(finish, Math.max(0, Math.min(QUIET_MS, deadline - this.#now())));
+      };
+      const listener = (changed: string) => {
+        // "" when the server went away: nothing more will come.
+        if (changed === "") finish();
+        else if (changed === uri) check();
+      };
+      const overall = setTimeout(finish, Math.max(0, deadline - this.#now()));
+      overall.unref?.();
+      this.#listeners.add(listener);
+      signal?.addEventListener("abort", finish, { once: true });
+      check();
+    });
+  }
+}

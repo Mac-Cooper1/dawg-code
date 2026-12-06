@@ -13,6 +13,7 @@ import type {
   ToolDisplay,
   ToolProgress,
 } from "@dawg/protocol";
+import type { ToolLanguageServers } from "../lsp/types.ts";
 import type { JsonSchema } from "./model.ts";
 import type { PermissionSubject } from "./permissions.ts";
 import type { EngineServices, UtilityModel } from "./web.ts";
@@ -155,6 +156,12 @@ export interface ToolContext extends ToolProbeContext {
    * such files out of their results. Absent when no rules are in force.
    */
   readonly readDenied?: (absolutePath: string) => boolean;
+  /**
+   * Added (Phase 5, round 6): what the permission engine would decide for a Read of this file
+   * (absolute path), links resolved, rules and mode as they are now. The LSP tool quotes another
+   * file's code only when this says "allow". Absent where no session decides (some tests).
+   */
+  readonly readDecision?: (absolutePath: string) => "allow" | "ask" | "deny";
   /** The engine's services as they are now (the search service). Absent where none are set up. */
   readonly services?: EngineServices;
   /**
@@ -162,6 +169,11 @@ export interface ToolContext extends ToolProbeContext {
    * (WebFetch's question about a page). Absent when the session has none.
    */
   readonly utility?: UtilityModel;
+  /**
+   * Added (Phase 5, round 6): the session's language servers (../lsp), for diagnostics after an
+   * edit and the LSP tool. Absent where there are none (tests, a client without them).
+   */
+  readonly lsp?: ToolLanguageServers;
   /** Reports live progress. Cheap; may be called often. */
   progress(update: ToolProgress): void;
   /**

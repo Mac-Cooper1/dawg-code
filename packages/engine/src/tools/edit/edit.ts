@@ -1,6 +1,7 @@
 import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { ToolContext, ToolDefinition, ToolOutput } from "../../contracts/index.ts";
+import { withDiagnostics } from "../../lsp/after-edit.ts";
 import {
   atomicWriteFile,
   buildDiffDisplay,
@@ -208,11 +209,13 @@ async function editPath(filePath: string, input: EditInput, ctx: ToolContext): P
     knewWholeFile,
   );
 
-  return {
+  const output: ToolOutput = {
     content: textParts(successMessage(filePath, plan, ctx.limits.readMaxLineChars)),
     display: buildDiffDisplay(filePath, oldText, plan.newText),
     touched: { written: [filePath] },
   };
+  // Round 6: the problems the edit brought, from the file's language server (../../lsp).
+  return withDiagnostics(ctx, { filePath, before: oldText, after: plan.newText }, output);
 }
 
 async function createFile(
@@ -242,11 +245,12 @@ async function createFile(
     "write",
     true,
   );
-  return {
+  const output: ToolOutput = {
     content: textParts(`Created ${filePath} (${plural(totalLines, "line")}).`),
     display: buildDiffDisplay(filePath, null, content),
     touched: { written: [filePath] },
   };
+  return withDiagnostics(ctx, { filePath, before: null, after: content }, output);
 }
 
 // ---------------------------------------------------------------------------------------------

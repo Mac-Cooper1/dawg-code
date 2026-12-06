@@ -236,13 +236,17 @@ function worktreeChip(
 
 /** For the selected session. */
 export function selectTitleBar(state: AppStore): TitleBarView {
-  const id = state.layout.selectedSessionId;
+  return selectSessionTitleBar(state, state.layout.selectedSessionId);
+}
+
+/** Round 6: for one session, as each side of a split view heads itself with it. */
+export function selectSessionTitleBar(state: AppStore, id: SessionId | null): TitleBarView {
   const session = id ? state.sessions[id] : undefined;
   if (!id || !session) return EMPTY_TITLE;
   const items = state.transcripts[id] ?? EMPTY_ITEMS;
   const workspace = state.workspaces[id];
   return titleMemo.get(
-    "title",
+    id,
     [id, session.summary, session.tasks, items, state.projects, workspace],
     (previous) => {
       const { summary } = session;
@@ -277,7 +281,7 @@ export function selectTasksPane(state: AppStore, sessionId: SessionId): TasksPan
   const subagents = session.subagents ?? EMPTY_AGENTS;
   return tasksPaneMemo.get(
     sessionId,
-    [session.open, session.tasks, session.background, subagents],
+    [session.open, session.tasks, session.background, subagents, session.schedules],
     (previous) =>
       stable(previous, {
         sessionId,
@@ -288,6 +292,7 @@ export function selectTasksPane(state: AppStore, sessionId: SessionId): TasksPan
           previous?.agents,
           subagents.filter((agent) => agent.background),
         ),
+        schedules: session.schedules,
       }),
   );
 }

@@ -8,7 +8,10 @@
 import { join, resolve } from "node:path";
 import type { CompatItem, CompatSource } from "@dawg/protocol";
 import { keybindingsReportItems } from "../keybindings/report.ts";
+import { launchReportItems } from "../launch/report.ts";
+import { languageServerReportItems } from "../lsp/report.ts";
 import { outputStyleReportItems } from "../output-styles/report.ts";
+import { scheduleReportItems } from "../schedule/report.ts";
 import { statusLineReportItems } from "../status-line/report.ts";
 import { configRoots, displayPath, isDirectory, listFiles, readText, stem } from "./files.ts";
 import type { ReportContext, ReportProvider } from "./types.ts";
@@ -98,6 +101,12 @@ export const otherProvider: ReportProvider = async (context) => {
     workflows(context),
     homeFiles(context),
     worktreeInclude(context),
+    // Round 6: the language servers the project's languages call for (../lsp).
+    languageServerReportItems(context),
+    // Round 6: the preview servers in .claude/launch.json and .dawg/launch.json (../launch).
+    launchReportItems(context),
+    // Round 6: what changes scheduled prompts and /loop: settings env, loop.md (../schedule).
+    scheduleReportItems(context),
   ]);
   return parts.flat();
 };

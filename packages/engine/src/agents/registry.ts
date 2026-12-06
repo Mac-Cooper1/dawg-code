@@ -46,6 +46,13 @@ export const NOT_FOR_SUBAGENTS: ReadonlySet<string> = new Set([
   "AskUserQuestion",
   "EnterPlanMode",
   "ExitPlanMode",
+  // Round 6: a subagent's turns end with its task, so nothing it scheduled could fire, and no
+  // idle turn could take a monitor's lines (../schedule).
+  "CronCreate",
+  "CronList",
+  "CronDelete",
+  "ScheduleWakeup",
+  "Monitor",
 ]);
 
 /** Tools a read-only agent never gets. Its shell is held to commands that change nothing. */

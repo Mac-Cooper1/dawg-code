@@ -3,6 +3,7 @@ import { memo, useId, useLayoutEffect, useRef, useState } from "react";
 import type { AppActions } from "../../state/types.ts";
 import { Button, ConfirmDialog, Icon } from "../../ui/index.ts";
 import { oneLine, ranText, statusText } from "./background.ts";
+import { clockText } from "./schedules.ts";
 import styles from "./Tasks.module.css";
 import { useBackgroundOutput } from "./useBackgroundOutput.ts";
 
@@ -98,6 +99,11 @@ export const BackgroundRow = memo(function BackgroundRow(props: BackgroundRowPro
             {task.command}
           </span>
           <span className={styles.meta} data-status={task.status}>
+            {/* Round 6: a monitor's lines reach dawg as they come, until its deadline. */}
+            {task.monitor !== undefined &&
+              (task.status === "running"
+                ? `Monitor · stops at ${clockText(task.monitor.deadlineAt, props.now)} · `
+                : "Monitor · ")}
             {description !== null && `${description} · `}
             <span className={styles.status}>{statusText(task, props.now)}</span>
             {ran !== null && ` · ${ran}`}

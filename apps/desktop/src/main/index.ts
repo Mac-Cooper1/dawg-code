@@ -3,10 +3,12 @@
  * engine host. See README.md ("Processes") for how the pieces talk.
  */
 import path from "node:path";
+import type { CodeTrust } from "@dawg/engine";
 import { resolveRuntimeBinary } from "@dawg/models";
 import { PROTOCOL_VERSION } from "@dawg/protocol";
 import {
   app,
+  autoUpdater,
   BrowserWindow,
   crashReporter,
   dialog,
@@ -20,8 +22,10 @@ import {
   nativeImage,
   nativeTheme,
   type OpenDialogOptions,
+  type Session,
   safeStorage,
   screen,
+  session,
   shell,
   type WebContents,
 } from "electron";
@@ -55,10 +59,19 @@ import { noticesFile, showThirdPartyNotices } from "./notices.ts";
 import { createNotificationService } from "./notifications.ts";
 import { homeDirFrom, resolveDataRoot, settingsFile, stateFile, workspaceFile } from "./paths.ts";
 import { createPermissionSettingsService } from "./permissions.ts";
+import { createPreviewInvokeHandlers, createPreviewSendHandlers } from "./preview/ipc.ts";
+import { createOfferService } from "./preview/offers.ts";
+import { createPortProbe } from "./preview/ports.ts";
+import { createServerService } from "./preview/servers.ts";
+import { createPreviewViews } from "./preview/views.ts";
 import { installSecurity } from "./security.ts";
 import { createSettingsStore, createWindowStateStore } from "./stores.ts";
 import { createNodePtySpawner } from "./terminal/node-pty.ts";
 import { createTerminalService } from "./terminal/service.ts";
+import { fetchChannelFeed } from "./updates/feed.ts";
+import { createUpdatesInvokeHandlers } from "./updates/ipc.ts";
+import { createUpdateService } from "./updates/service.ts";
+import { bundleOf, updateSupport } from "./updates/support.ts";
 import { createWebInvokeHandlers } from "./web/ipc.ts";
 import { createWebSettingsService } from "./web/service.ts";
 import {
@@ -105,6 +118,9 @@ startLocalCrashReports(
 );
 const settings = createSettingsStore(settingsFile(dataRoot), log);
 const windowState = createWindowStateStore(stateFile(dataRoot), log);
+// The environment as launched, before DAWG_ENGINE goes below: a copy a test started (they set it)
+// never checks for updates (updates/support.ts).
+const launchEnv = { ...process.env };
 // A packaged app always runs the real engine: the mock engine and its recorded sessions are for
 // tests and demos in a checkout, so DAWG_ENGINE=mock is ignored there.
 if (app.isPackaged) delete process.env.DAWG_ENGINE;
@@ -173,6 +189,31 @@ const keybindings = createKeybindingsService({
   },
   log: (message) => log(`[keybindings] ${message}`),
 });
+// Auto-update (updates/): only a Developer ID-signed copy in Applications, not started by a test,
+// ever checks. The feed is read through a session of its own, kept in memory, so the page's
+// session stays closed to the network (security.ts) and the request carries no cookies.
+let updatesSession: Session | null = null;
+const updates = createUpdateService({
+  currentVersion: app.getVersion(),
+  arch: process.arch === "arm64" || process.arch === "x64" ? process.arch : null,
+  support: () =>
+    updateSupport({
+      platform: process.platform,
+      isPackaged: app.isPackaged,
+      env: launchEnv,
+      hasSwitch: (name) => app.commandLine.hasSwitch(name),
+      inApplicationsFolder: () => app.isInApplicationsFolder(),
+      bundlePath: bundleOf(app.getPath("exe")),
+    }),
+  channel: async () => (await settings.get()).updateChannel,
+  readFeed: (url, channel, arch) => {
+    updatesSession ??= session.fromPartition("dawg-updates", { cache: false });
+    const feedSession = updatesSession;
+    return fetchChannelFeed((input, init) => feedSession.fetch(input, init), url, channel, arch);
+  },
+  autoUpdater,
+  log: (message) => log(`[updates] ${message}`),
+});
 // The panes' files, git and shells (Changes, Files, Terminal), each limited to a session's folders.
 const workspaceStore = createWorkspaceStore(workspaceFile(dataRoot), (message) =>
   log(`[workspace] ${message}`),
@@ -194,6 +235,33 @@ const terminals = createTerminalService({
   spawn: createNodePtySpawner((message) => log(`[terminal] ${message}`)),
   resolveDirectory: (sessionId, dir) => workspace.resolveDirectory(sessionId, dir),
   log: (message) => log(`[terminal] ${message}`),
+});
+// Round 6: the Preview pane (preview/). Each window's pages, in views main lays over the pane;
+// servers that commands started, confirmed with lsof; and the project's launch entries, started
+// only once the person approved them in the project's trust dialog.
+const previewViews = createPreviewViews({
+  windowOf: (owner) => BrowserWindow.fromWebContents(owner),
+  sendState: (owner, state) => owner.send(IPC.previewStateChanged, state),
+  sendConsole: (owner, event) => owner.send(IPC.previewConsoleChanged, event),
+  log: (message) => log(`[preview] ${message}`),
+});
+const previewOffers = createOfferService({
+  probe: createPortProbe(),
+  appPid: process.pid,
+  terminalOwner: (terminalId) => terminals.ownerOf?.(terminalId) ?? null,
+  log: (message) => log(`[preview] ${message}`),
+});
+let previewTrust: CodeTrust | null = null;
+const previewServers = createServerService({
+  readSetup: async (projectDir) => (await import("@dawg/compat")).readLaunchSetup(projectDir),
+  // The same consent file the engine host keeps, read again at every start.
+  allowed: async (config, projectDir) => {
+    const engine = await import("@dawg/engine");
+    previewTrust ??= engine.createTrustStore({ storeRoot: dataRoot, homeDir });
+    return engine.launchConfigAllowed(previewTrust, config, projectDir);
+  },
+  env: { ...process.env, HOME: homeDir },
+  log: (message) => log(`[preview] ${message}`),
 });
 // macOS notifications and the Dock badge. Windows decide when to ask; see notifications.ts.
 const notifications = createNotificationService<WebContents>({
@@ -303,7 +371,7 @@ function ownWindows(): BrowserWindow[] {
 }
 
 async function start(): Promise<void> {
-  installSecurity(location, log);
+  installSecurity(location, log, (contents) => previewViews.isPreview(contents));
   applyAppearance(await settings.get());
   nativeTheme.on("updated", () => updateWindowBackgrounds());
   if (!app.isPackaged) showDockIcon();
@@ -313,8 +381,15 @@ async function start(): Promise<void> {
   workspace.onChanged((event) => broadcast(IPC.workspaceChanged, event));
   keybindings.onChanged((state) => broadcast(IPC.keybindingsChanged, state));
   keybindings.start();
+  updates.onState((state) => broadcast(IPC.updatesStateChanged, state));
+  void updates.start();
   terminals.onData((event) => broadcast(IPC.terminalData, event));
   terminals.onExit((event) => broadcast(IPC.terminalExit, event));
+  // Round 6: servers a terminal starts are offered in the Preview pane (preview/offers.ts).
+  terminals.onData((event) => previewOffers.terminalData(event.terminalId, event.data));
+  terminals.onExit((event) => previewOffers.terminalExited(event.terminalId));
+  previewOffers.onChange((offers) => broadcast(IPC.previewOffersChanged, offers));
+  previewServers.onChange((projectDir) => broadcast(IPC.previewServersChanged, projectDir));
   models.onModelsChanged(() => {
     const message: MainToHost = { type: "models-changed" };
     supervisor?.post(message);
@@ -570,6 +645,7 @@ function registerIpc(): void {
     settingsChanged: (value) => {
       applyAppearance(value);
       notifications.settingsChanged(value);
+      updates.settingsChanged(value);
       for (const window of BrowserWindow.getAllWindows()) {
         window.webContents.send(IPC.settingsChanged, value);
       }
@@ -610,6 +686,12 @@ function registerIpc(): void {
     ...handlers,
     ...createWebInvokeHandlers<WebContents>(web),
     ...createKeybindingsInvokeHandlers<WebContents>(keybindings),
+    ...createUpdatesInvokeHandlers<WebContents>(updates),
+    ...createPreviewInvokeHandlers({
+      views: previewViews,
+      offers: previewOffers,
+      servers: previewServers,
+    }),
     ...createDiagnosticsInvokeHandlers<WebContents>({
       service: diagnostics,
       chooseDestination: async (sender, suggestedName) => {
@@ -637,6 +719,10 @@ function registerIpc(): void {
 
   const sendHandlers = {
     ...createSendHandlers<WebContents>({ terminals }, (message) => log(`[ipc] ${message}`)),
+    ...createPreviewSendHandlers(
+      { views: previewViews, offers: previewOffers, servers: previewServers },
+      (message) => log(`[ipc] ${message}`),
+    ),
     ...createMenuSendHandlers<WebContents>(
       { update: (sender, model) => menuBar.update(sender.id, model) },
       (message) => log(`[ipc] ${message}`),
@@ -703,7 +789,10 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   modelsStopped = true;
   const timeout = new Promise<void>((resolve) => setTimeout(resolve, QUIT_GRACE_MS).unref());
-  void Promise.race([models.dispose(), timeout])
+  // Round 6 (security review): each preview server's process group gets SIGTERM, then SIGKILL
+  // after 3 s, meanwhile (preview/servers.ts). Never rejects.
+  const previewServersStopped = previewServers.stopAll();
+  void Promise.race([Promise.all([models.dispose(), previewServersStopped]), timeout])
     .catch((error: unknown) => {
       log(`Stopping the models failed: ${error instanceof Error ? error.message : String(error)}`);
     })
@@ -714,8 +803,13 @@ app.on("will-quit", () => {
   supervisor?.stop();
   // No shell outlives the app.
   terminals.disposeAll();
+  // Round 6: no preview server outlives the app either: SIGKILL to what is left of any group.
+  previewServers.disposeAll();
+  previewOffers.dispose();
+  previewViews.dispose();
   workspace.dispose();
   keybindings.close();
+  updates.close();
   // A notification clicked after quitting would reach nothing.
   notifications.closeAll();
 });

@@ -2,6 +2,8 @@ import type { CommandInfo, SessionId } from "@dawg/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { run } from "../app/run.ts";
 import { getBridge } from "../bridge/index.ts";
+import { CheckLogAttachments } from "../pull-request/CheckLogAttachments.tsx";
+import type { CheckLogAttachment } from "../state/pull-requests.ts";
 import { selectComposer } from "../state/selectors.ts";
 import { useActions, useAppStore } from "../state/store.ts";
 import type { ImageAttachment, McpOffer } from "../state/types.ts";
@@ -10,6 +12,7 @@ import { resourceMatches } from "./mcpResources.ts";
 
 const NO_IMAGES: readonly ImageAttachment[] = Object.freeze([]);
 const NO_PATHS: readonly string[] = Object.freeze([]);
+const NO_LOGS: readonly CheckLogAttachment[] = Object.freeze([]);
 
 const NO_PROMPTS: readonly CommandInfo[] = Object.freeze([]);
 /** How long an answer of `mcp.session` is used before it is asked again. */
@@ -27,6 +30,8 @@ export function ComposerContainer(props: { sessionId: SessionId }) {
   const phase = useAppStore((state) => state.connection.phase);
   const attachments = useAppStore((state) => state.ui.attachments[sessionId] ?? NO_IMAGES);
   const mentionPaths = useAppStore((state) => state.ui.mentionPaths[sessionId] ?? NO_PATHS);
+  // Round 6: failing checks' logs from the header's pull request (pull-request/).
+  const logs = useAppStore((state) => state.ui.checkLogs[sessionId] ?? NO_LOGS);
   const actions = useActions();
   // What the session's MCP servers offer: resources for `@`, prompts for `/` (servers connect
   // after the session opened, so this is asked again now and then rather than kept).
@@ -103,6 +108,11 @@ export function ComposerContainer(props: { sessionId: SessionId }) {
         actions.setView("settings");
       }}
       onRewind={() => run(actions.openRewind(sessionId))}
+      logs={
+        logs.length === 0 ? undefined : (
+          <CheckLogAttachments sessionId={sessionId} logs={logs} disabled={phase === "failed"} />
+        )
+      }
     />
   );
 }

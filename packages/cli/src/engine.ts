@@ -63,6 +63,11 @@ export function buildEngine(input: {
   generateTitles: boolean;
   /** Round 5: run the settings' status line command. Default true; `-p` runs leave it off. */
   statusLine?: boolean;
+  /**
+   * Round 6: scheduled prompts, loops and monitors' idle turns. Default true; `-p` runs turn them
+   * off, since nothing may fire after the run ends.
+   */
+  scheduling?: boolean;
   /** The search service WebSearch uses (`searchFromEnvironment`), or none. */
   search?: SearchProvider | null;
   /** The environment: `DAWG_CREDENTIAL_STORE` picks where MCP sign-ins are kept. */
@@ -78,6 +83,7 @@ export function buildEngine(input: {
     settingsFlags: settingsFlagsFrom(options),
     generateTitles: input.generateTitles,
     statusLine: input.statusLine ?? true,
+    scheduling: input.scheduling ?? true,
     webSearch: () => search,
     // Consent for project-supplied code, shared with the app through the data root.
     trust: createTrustStore({ storeRoot: paths.dawgHome, homeDir: paths.homeDir }),

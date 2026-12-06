@@ -1,0 +1,20 @@
+/* Settings → General → Updates, and the title bar's Restart to update. */
+
+/* The version and what the updater is doing, in one quiet line. */
+.status {
+  margin: 6px 0 0;
+  max-width: 640px;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.titlebarButton {
+  flex: none;
+  white-space: nowrap;
+}

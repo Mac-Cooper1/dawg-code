@@ -16,6 +16,7 @@ import {
   SIDEBAR_WIDTH,
   type WindowState,
 } from "../../shared/bridge.ts";
+import { restoreSplit, savedSplitOf, selectInLayout } from "./split.ts";
 import type { AppState, Layout, QueuedMessage, UiState } from "./types.ts";
 
 export const SAVE_DELAY_MS = 500;
@@ -37,6 +38,7 @@ export function windowStateOf(state: Pick<AppState, "layout" | "ui">): WindowSta
     selectedSessionId: layout.selectedSessionId,
     seenSeq: ui.seenSeq,
     composers: composersOf(ui),
+    split: savedSplitOf(layout.split),
   };
 }
 
@@ -137,16 +139,28 @@ export function applyWindowState(
   state: Pick<AppState, "layout" | "ui">,
   saved: WindowState,
 ): { layout: Layout; ui: UiState } {
+  const layout: Layout = {
+    ...state.layout,
+    sidebarOpen: saved.sidebarOpen,
+    sidebarWidth: saved.sidebarWidth,
+    dockOpen: saved.dockOpen,
+    dockPane: saved.dockPane,
+    dockWidth: saved.dockWidth,
+    selectedSessionId: saved.selectedSessionId,
+    split: null,
+  };
+  // Round 6: a split comes back with its focused side's session selected. A selection saved by
+  // itself since (main does, for a notification clicked with no window open) is shown in it.
+  const split = restoreSplit(saved.split);
+  const selected = saved.selectedSessionId;
   return {
-    layout: {
-      ...state.layout,
-      sidebarOpen: saved.sidebarOpen,
-      sidebarWidth: saved.sidebarWidth,
-      dockOpen: saved.dockOpen,
-      dockPane: saved.dockPane,
-      dockWidth: saved.dockWidth,
-      selectedSessionId: saved.selectedSessionId,
-    },
+    layout:
+      split === null
+        ? layout
+        : selectInLayout(
+            { ...layout, split, selectedSessionId: split[split.focused] },
+            selected ?? split[split.focused],
+          ),
     ui: restoreComposers(
       { ...state.ui, seenSeq: { ...saved.seenSeq, ...state.ui.seenSeq } },
       saved.composers,
@@ -177,7 +191,8 @@ function sameWindowState(a: WindowState, b: WindowState): boolean {
     a.dockWidth === b.dockWidth &&
     a.selectedSessionId === b.selectedSessionId &&
     a.seenSeq === b.seenSeq &&
-    JSON.stringify(a.composers) === JSON.stringify(b.composers)
+    JSON.stringify(a.composers) === JSON.stringify(b.composers) &&
+    JSON.stringify(a.split) === JSON.stringify(b.split)
   );
 }
 

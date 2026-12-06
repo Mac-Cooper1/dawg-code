@@ -32,6 +32,7 @@ export function SidebarContainer() {
       onMarkUnread={(id) => actions.markUnread(id)}
       onArchive={(id) => run(actions.archiveSession(id))}
       onDelete={(id) => run(actions.deleteSession(id))}
+      onOpenBeside={(id) => actions.openBeside(id)}
       onOpenModelSettings={() => {
         actions.setSettingsPage("models");
         actions.setView("settings");

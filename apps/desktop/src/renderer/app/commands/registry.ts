@@ -18,7 +18,10 @@ import { EFFORT_INFO, MODE_INFO, MODE_ORDER } from "../../lib/modes.ts";
 import { SIDEBAR_SEARCH_ID } from "../../sidebar/Sidebar.tsx";
 import { selectComposer } from "../../state/selectors.ts";
 import { sidebarOrder } from "../../state/sidebar-order.ts";
+import { otherSide } from "../../state/split.ts";
 import type { AppStore, SettingsPage } from "../../state/types.ts";
+import { findMessageField, focusSplitSide } from "../../ui/focus.ts";
+import { requestUpdatesCheck } from "../../updates/reveal.ts";
 import { PANES } from "../panes.ts";
 import { run } from "../run.ts";
 import type { Shortcut } from "./keys.ts";
@@ -50,9 +53,6 @@ const key = (name: string, modifiers: Omit<Shortcut, "key"> = {}): Shortcut => (
   key: name,
   ...modifiers,
 });
-
-/** The composer's text field, focused by "Go to the message field". */
-const COMPOSER_SELECTOR = 'textarea[aria-label="Message to dawg"]';
 
 function isFirstRun(state: AppStore): boolean {
   return state.onboarding !== null;
@@ -135,8 +135,9 @@ function focusSidebarSearch(): boolean {
   return true;
 }
 
+/** "Go to the message field": round 6, the focused side's in a split view. */
 function focusComposer(): boolean {
-  const field = document.querySelector<HTMLTextAreaElement>(COMPOSER_SELECTOR);
+  const field = findMessageField();
   if (!field) return false;
   field.focus();
   return true;
@@ -252,6 +253,14 @@ const SESSIONS: Command[] = [
       if (!context.state.layout.sidebarOpen) context.actions.setSidebarOpen(true);
       context.palette.whenClosed(() => focusSoon(focusSidebarSearch));
     },
+  },
+  {
+    // Round 6: also ⌥-click, the row's menus, or dragging the row onto one half of the window.
+    id: "sidebar.open-beside",
+    title: "Open the session beside the one that shows",
+    group: "Sessions",
+    keywords: ["split view", "side by side"],
+    shortcut: handledIn("session-row", key("Enter", { alt: true })),
   },
   {
     id: "sidebar.clear-search",
@@ -499,6 +508,7 @@ const PANE_SHORTCUTS: Readonly<Record<Pane, Shortcut>> = {
   terminal: SHORTCUTS.terminalPane,
   plan: SHORTCUTS.planPane,
   tasks: SHORTCUTS.tasksPane,
+  preview: SHORTCUTS.previewPane,
 };
 
 const PANE_COMMANDS: Command[] = [
@@ -681,6 +691,65 @@ const VIEW: Command[] = [
     title: "Make them as narrow or as wide as they go",
     group: "View",
     shortcut: handledIn("resize", key("Home"), key("End")),
+  },
+];
+
+/** Round 6: for the actions on a split view, offered while the window shows one. */
+function inSplit(state: AppStore): Availability {
+  if (isFirstRun(state) || state.layout.view !== "sessions") return false;
+  return state.layout.split !== null || "The window shows one session";
+}
+
+/** Round 6: two sessions side by side (state/split.ts). */
+const SPLIT_VIEW: Command[] = [
+  {
+    id: "split.open-next",
+    title: "Open the next session beside this one",
+    group: "View",
+    keywords: ["split view", "side by side", "two sessions", "beside"],
+    shortcut: inWindow(SHORTCUTS.splitOpen),
+    when: (state) =>
+      forSession(state, () => {
+        if (state.layout.split !== null) return "The window is already split";
+        return neighbourSession(state, 1) !== null || "There is no other session";
+      }),
+    run: (context) => {
+      const next = neighbourSession(context.state, 1);
+      if (next !== null) context.actions.openBeside(next);
+    },
+  },
+  {
+    id: "split.focus-other",
+    title: "Move to the other side",
+    group: "View",
+    keywords: ["split view", "focus", "switch", "left", "right"],
+    shortcut: inWindow(SHORTCUTS.splitFocusOther),
+    when: inSplit,
+    run: (context) => {
+      const split = context.state.layout.split;
+      if (split === null) return;
+      const side = otherSide(split.focused);
+      context.actions.focusSplitSide(side);
+      // After the palette has handed focus back, or it would put it in the side it came from.
+      context.palette.whenClosed(() => focusSoon(() => focusSplitSide(side)));
+    },
+  },
+  {
+    id: "split.swap",
+    title: "Swap the sides",
+    group: "View",
+    keywords: ["split view", "left", "right", "exchange"],
+    when: inSplit,
+    run: ({ actions }) => actions.swapSplitSides(),
+  },
+  {
+    id: "split.close-side",
+    title: "Close this side of the split view",
+    group: "View",
+    keywords: ["split view", "one session", "unsplit"],
+    shortcut: inWindow(SHORTCUTS.splitClose),
+    when: inSplit,
+    run: ({ actions }) => actions.closeSplitSide(),
   },
 ];
 
@@ -900,6 +969,18 @@ const HELP: Command[] = [
     run: ({ actions }) => run(actions.openExternal(PROJECT_URL)),
   },
   {
+    id: "help.check-for-updates",
+    title: "Check for updates…",
+    group: "Help",
+    keywords: ["update", "upgrade", "new version", "release", "beta", "restart"],
+    // Settings → General's Updates section shows the result; it checks and takes focus once the
+    // palette has closed and handed focus back.
+    run: (context) => {
+      openSettings("general")(context);
+      context.palette.whenClosed(() => requestUpdatesCheck());
+    },
+  },
+  {
     id: "help.export-diagnostics",
     title: "Export diagnostics…",
     group: "Help",
@@ -917,6 +998,7 @@ export const COMMANDS: readonly Command[] = [
   ...DECISION_CARDS,
   ...PANE_COMMANDS,
   ...VIEW,
+  ...SPLIT_VIEW,
   ...PALETTE,
   ...SETTINGS,
   ...MODELS,

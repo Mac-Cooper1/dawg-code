@@ -3,8 +3,9 @@
  * shows only the app's own page: no new windows, no navigation elsewhere, no webviews, no
  * permissions, no requests to the network.
  */
-import { app, type Session, session } from "electron";
+import { app, type Session, session, type WebContents } from "electron";
 import { type AppLocation, isAppUrl } from "./app-url.ts";
+import { refuseClientCertificates } from "./client-certificate.ts";
 
 /**
  * `navigator.clipboard.writeText` (copy buttons on code blocks) needs this one. It only writes
@@ -12,14 +13,20 @@ import { type AppLocation, isAppUrl } from "./app-url.ts";
  */
 const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write"]);
 
-export function installSecurity(location: AppLocation, log: (message: string) => void): void {
+export function installSecurity(
+  location: AppLocation,
+  log: (message: string) => void,
+  // Round 6: the Preview pane's pages, which main/preview/views.ts holds to rules of their own
+  // (pages on this Mac only). Asked at each navigation, since a page is marked once it exists.
+  isPreview: (contents: WebContents) => boolean = () => false,
+): void {
   app.on("web-contents-created", (_event, contents) => {
     contents.setWindowOpenHandler(({ url }) => {
       log(`Blocked a new window for ${url}`);
       return { action: "deny" };
     });
     const blockForeignNavigation = (event: { preventDefault(): void }, url: string) => {
-      if (isAppUrl(url, location)) return;
+      if (isAppUrl(url, location) || isPreview(contents)) return;
       event.preventDefault();
       log(`Blocked navigation to ${url}`);
     };
@@ -27,6 +34,8 @@ export function installSecurity(location: AppLocation, log: (message: string) =>
     contents.on("will-redirect", blockForeignNavigation);
     contents.on("will-attach-webview", (event) => event.preventDefault());
   });
+  // Round 6 (security review): no page is handed a client certificate (client-certificate.ts).
+  app.on("select-client-certificate", refuseClientCertificates(log));
   restrictSession(session.defaultSession, location, log);
 }
 

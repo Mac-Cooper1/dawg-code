@@ -51,6 +51,17 @@ const SCOPE_LABEL: Record<CompatItem["source"]["scope"], string> = {
   flags: "command line",
 };
 
+/** Round 6: what a language server's state means, for the terminal. */
+const LANGUAGE_SERVER_STATE: Record<NonNullable<CompatItem["languageServer"]>["state"], string> = {
+  running: "Running.",
+  ready: "Ready: it starts when a file of its language is read or edited.",
+  starting: "Starting.",
+  "needs-approval":
+    "Waits for your approval: answer y when dawg asks in this project, or approve it in the app (Settings → Project setup).",
+  "not-installed": "Not installed.",
+  failed: "Failed; it is not started again until the project's sessions are reopened.",
+};
+
 /** A path with the home folder written as `~`. */
 export function shortenHome(target: string, homeDir: string): string {
   const home = path.resolve(homeDir);
@@ -91,6 +102,10 @@ export function renderCompatReport(report: CompatReport, homeDir: string): strin
       const indent = " ".repeat(width + 4);
       lines.push(`${indent}${shortenHome(item.source.path, homeDir)}`);
       for (const note of item.notes) lines.push(`${indent}- ${note}`);
+      // Round 6: a language server's state (the engine's lsp/).
+      if (item.languageServer !== undefined) {
+        lines.push(`${indent}- ${LANGUAGE_SERVER_STATE[item.languageServer.state]}`);
+      }
     }
   }
   lines.push("", approvalLine(report));

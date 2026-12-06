@@ -13,6 +13,12 @@ import { MESSAGE_FIELD_SELECTOR } from "./focus.ts";
 
 const REGION_SELECTOR = "header, nav, main, aside";
 
+/**
+ * Round 6: parts of a landmark that count as parts of the window on their own: the two sides of
+ * a split view, inside the main column. The landmark holding them gives way to them.
+ */
+const SUB_REGION_SELECTOR = "section[data-region]";
+
 const TABBABLE = [
   "a[href]",
   "button:not(:disabled)",
@@ -37,12 +43,15 @@ function visible(element: HTMLElement): boolean {
 
 /** The window's parts in page order: landmarks not inside another one. */
 export function windowRegions(root: ParentNode = document): HTMLElement[] {
-  const all = [...root.querySelectorAll<HTMLElement>(REGION_SELECTOR)];
-  return all.filter(
-    (element) =>
-      !all.some((other) => other !== element && other.contains(element)) &&
-      element.closest("[role='dialog'], [role='alertdialog']") === null,
-  );
+  const all = [...root.querySelectorAll<HTMLElement>(`${REGION_SELECTOR}, ${SUB_REGION_SELECTOR}`)];
+  const parts = all.filter((element) => element.matches(SUB_REGION_SELECTOR));
+  return all.filter((element) => {
+    if (element.closest("[role='dialog'], [role='alertdialog']") !== null) return false;
+    if (element.matches(SUB_REGION_SELECTOR)) return true;
+    // A landmark holding such parts gives way to them; one inside a part belongs to it.
+    if (parts.some((part) => element.contains(part) || part.contains(element))) return false;
+    return !all.some((other) => other !== element && other.contains(element));
+  });
 }
 
 /** The control focus should land on in `region`, if any. */

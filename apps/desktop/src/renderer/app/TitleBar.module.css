@@ -46,6 +46,11 @@
   overflow: hidden;
 }
 
+/* Round 6: a split view's sides show their own chips. */
+.chips[hidden] {
+  display: none;
+}
+
 .grow {
   flex: 1;
   min-width: 8px;

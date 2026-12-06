@@ -44,13 +44,15 @@ Until builds are signed and notarized, Gatekeeper refuses a downloaded copy, say
 
 Do this only for a copy you downloaded from this repository. Each release lists its files' SHA-256 sums in `SHA256SUMS.txt`; compare yours first (`shasum -a 256 <file>`).
 
+An unsigned copy does not update itself. A signed one in Applications does, on the Stable or Beta channel you pick in Settings → General → Updates.
+
 ### The Intel build on an Apple silicon Mac
 
 The Intel build also opens on an Apple silicon Mac, through Rosetta, but it cannot run models there. The app says so and points you to the Apple silicon download.
 
 ## Compatibility
 
-dawg-code reads Claude Code configuration files (`CLAUDE.md`, `.claude/skills`, `.claude/agents`, `.claude/commands`, hooks and `.mcp.json`) so an existing setup carries over. It only reads them: dawg writes its own files under `.dawg/` and `~/.dawg/`, never under `.claude/`. [docs/compatibility.md](docs/compatibility.md) lists every feature and where it stands.
+dawg-code reads Claude Code configuration files (`CLAUDE.md`, `.claude/skills`, `.claude/agents`, `.claude/commands`, hooks, `.mcp.json` and `.claude/launch.json`) so an existing setup carries over. It only reads them: dawg writes its own files under `.dawg/` and `~/.dawg/`, never under `.claude/`. [docs/compatibility.md](docs/compatibility.md) lists every feature and where it stands.
 
 Where a project's own files could widen what dawg may do, dawg is stricter than Claude Code on purpose. The sandbox for shell commands (`sandbox` in settings) is one such place:
 

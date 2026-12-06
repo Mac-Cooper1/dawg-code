@@ -43,6 +43,8 @@ import {
   toolGrants,
 } from "@dawg/compat";
 import type { CompatItem, CompatSource } from "@dawg/protocol";
+import { languageServerDefinitions } from "../lsp/trust.ts";
+import { launchDefinitions, launchIdsIn } from "../preview/trust.ts";
 import { statusLineDefinitions, statusLineIdsIn } from "../status-line/trust.ts";
 import { fileExists, readConsentJson, readConsentText } from "./files.ts";
 
@@ -54,6 +56,12 @@ export interface TrustDefinition {
   scope: "user" | "project";
   /** As listed for the person, status left to the caller. */
   item: CompatItem;
+  /**
+   * Added (round 6 review): a language server's program found outside the project. Another
+   * environment (another PATH) finds another program; approving there keeps this one's approval
+   * rather than replacing the project's list (store.ts), so the two do not take turns asking.
+   */
+  keepUnseen?: boolean;
 }
 
 /** JSON with every object's keys sorted, so equal values always give equal text. */
@@ -548,9 +556,13 @@ export async function collectDefinitions(options: CollectOptions): Promise<Trust
   const hosts = options.projectDir === null ? [] : await sandboxHostDefinitions(options);
   // Round 5: the status line's command (../status-line/trust.ts).
   const statusLines = await statusLineDefinitions(options);
+  // Round 6: the installed language servers the project's languages call for (../lsp/trust.ts).
+  const servers = await languageServerDefinitions(options);
+  // Round 6: the preview servers in the project's launch files (../preview/trust.ts).
+  const launch = await launchDefinitions(options);
   // One handler written identically in two files is one definition for each file: both files
   // must be approved, since either could change on its own.
-  return [...hooks, ...skills, ...mcp, ...agents, ...hosts, ...statusLines];
+  return [...hooks, ...skills, ...mcp, ...agents, ...hosts, ...statusLines, ...servers, ...launch];
 }
 
 /** The hashes of the definitions in one file now, for checking a hook still is what was approved. */
@@ -606,6 +618,11 @@ export async function readDefinitionsIn(source: CompatSource): Promise<FileDefin
     if (read.kind === "unreadable") return UNREADABLE;
     if (read.kind === "missing") return readable([]);
     return readable(mcpServerDefinitions(source.path, read.value).map((d) => d.hash));
+  }
+  // Round 6: a project's launch file, read as the Preview pane reads it (../preview/trust.ts).
+  if (path.basename(source.path) === "launch.json") {
+    const ids = await launchIdsIn(source, path.dirname(path.dirname(source.path)));
+    return ids === null ? UNREADABLE : readable(ids);
   }
   // A settings file: its hooks, sandbox hosts and status line.
   const read = await readConsentJson(source.path);

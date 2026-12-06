@@ -8,7 +8,7 @@ import { readStatusLineSetting } from "@dawg/compat";
 import type { StatusLine } from "@dawg/protocol";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { CodeTrust } from "../trust/index.ts";
-import { type StatusLineState, statusLineInput } from "./input.ts";
+import { prField, repoField, type StatusLineState, statusLineInput } from "./input.ts";
 import { StatusLineRunner as Runner, type StatusLineRunner } from "./runner.ts";
 import { statusLineAllowed } from "./trust.ts";
 
@@ -24,6 +24,11 @@ export interface StatusLineSession {
   subscribe(listener: (event: LoggedEvent) => void): () => void;
   emit(statusLine: StatusLine | null): void;
   now(): number;
+  /**
+   * Added (round 6): runs before a command that may run, so `workspace.repo` is known without a
+   * client watching the pull request (../pull-request/tracker.ts, `ensureRepo`).
+   */
+  prepare?(): Promise<void>;
 }
 
 /** dawg's version for `version`, when the host passes it (DAWG_VERSION); "0.0.0" otherwise. */
@@ -59,6 +64,7 @@ export function startStatusLine(session: StatusLineSession): StatusLineRunner {
         config.command,
         session.projectDir,
       );
+      if (allowed) await session.prepare?.().catch(() => {});
       return { config, allowed };
     },
     input: () => statusLineInput({ ...session.state(), version: dawgVersion() }),
@@ -67,7 +73,19 @@ export function startStatusLine(session: StatusLineSession): StatusLineRunner {
     emit: session.emit,
     now: session.now,
   });
+  /** Round 6: what the line was last told of the repository and pull request. */
+  let pullRequestKey = "";
   stop = session.subscribe((event) => {
+    if (event.event === "pullRequest.updated") {
+      // Only a change to `pr` or `workspace.repo` runs the command again, not a check's progress.
+      const status = (event.payload as { status?: Parameters<typeof prField>[0] }).status;
+      const key = JSON.stringify([repoField(status), prField(status)]);
+      if (key !== pullRequestKey) {
+        pullRequestKey = key;
+        runner.trigger();
+      }
+      return;
+    }
     if (TRIGGERS.has(event.event)) runner.trigger();
   });
   const close = runner.close.bind(runner);

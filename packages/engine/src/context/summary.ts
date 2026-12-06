@@ -165,12 +165,28 @@ function filePathOf(argumentsJson: string): string | null {
 /**
  * A summary built from the history itself, for when the model gives none twice: the user's own
  * words and the files touched. Thin, but it keeps the session going with nothing invented.
+ * Turns the engine started by itself are listed apart, and a monitor's output is not copied
+ * into the summary, which reaches the model as dawg's own note (review, round 6).
  */
 export function fallbackSummary(history: readonly Message[]): string {
   const prompts: string[] = [];
+  const started: string[] = [];
   const files = new Map<string, Set<string>>();
   for (const message of history) {
-    if (message.role === "user" && message.kind === "prompt") {
+    if (message.role === "user" && message.kind === "prompt" && message.origin !== undefined) {
+      const origin = message.origin;
+      if (origin.kind === "monitor") {
+        started.push(
+          `Monitor ${origin.taskId} delivered ${origin.lines === 1 ? "1 line" : `${origin.lines} lines`} of output (not repeated here).`,
+        );
+      } else {
+        const text = textOf(message).trim().replace(/\s+/g, " ");
+        const what = origin.loop === null ? "Scheduled prompt" : "Loop";
+        started.push(
+          `${what} ${origin.scheduleId} (${origin.humanSchedule}) ran: ${text.length > 200 ? `${text.slice(0, 199)}…` : text}`,
+        );
+      }
+    } else if (message.role === "user" && message.kind === "prompt") {
       const text = textOf(message).trim();
       prompts.push(text.length > 1_000 ? `${text.slice(0, 999)}…` : text);
     }
@@ -192,6 +208,12 @@ export function fallbackSummary(history: readonly Message[]): string {
     const skipped = prompts.length - recent.length;
     parts.push(
       `## What the user asked${skipped > 0 ? ` (the last ${recent.length} of ${prompts.length} messages)` : ""}\n${recent.map((p) => `- ${p.replace(/\n/g, "\n  ")}`).join("\n")}`,
+    );
+  }
+  if (started.length > 0) {
+    const recent = started.slice(-10);
+    parts.push(
+      `## Turns dawg started by itself (not the user's words)\n${recent.map((p) => `- ${p}`).join("\n")}`,
     );
   }
   if (files.size > 0) {

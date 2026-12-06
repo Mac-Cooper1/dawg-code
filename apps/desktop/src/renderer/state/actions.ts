@@ -48,9 +48,21 @@ import { outputStyleActions } from "./output-styles.ts";
 import { requestPaneFile } from "./pane-requests.ts";
 import { pluginActions } from "./plugins.ts";
 import { watchProjectSetup } from "./project-setup.ts";
+import { checkLogPart, detachCheckLogs, pullRequestActions } from "./pull-requests.ts";
 import * as queue from "./queue.ts";
 import { emptyEngineSlice, reduceAll } from "./reducer.ts";
 import { neighbourOf, sidebarOrder } from "./sidebar-order.ts";
+import {
+  closeSide,
+  focusSide,
+  openBeside,
+  pruneSplit,
+  type SplitSide,
+  selectInLayout,
+  setRatio,
+  swapSides,
+  visibleSessionIds,
+} from "./split.ts";
 import type {
   AppActions,
   AppStore,
@@ -260,8 +272,16 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     const liveBatches = countLiveBatches(prev.liveBatches, inputs, before, slice, removed);
     store.setState({ ...slice, ui, liveBatches });
     for (const id of removed) void forgetWorkspace(id);
+    // Round 6: a deleted session's side of a split closes; the other side keeps the window.
+    if (removed.length > 0 && get().layout.split !== null) {
+      setLayout(pruneSplit(get().layout, (id) => !removed.includes(id)));
+    }
     const selected = prev.layout.selectedSessionId;
-    if (selected !== null && removed.includes(selected)) {
+    if (
+      selected !== null &&
+      removed.includes(selected) &&
+      get().layout.selectedSessionId === selected
+    ) {
       // Its neighbour in the sidebar as it was, among the sessions that are still there.
       const gone = new Set(removed.filter((id) => id !== selected));
       const groups = sidebarOrder(prev.sessions, prev.layout.search).map((group) =>
@@ -508,6 +528,11 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     ...(deps.scheduleFrame ? { scheduleFrame: deps.scheduleFrame } : {}),
   });
 
+  /** A session a side of a split can keep showing: known, and not archived. */
+  function isShowable(session: SessionView | undefined): boolean {
+    return session !== undefined && !session.summary.archived;
+  }
+
   /** After each (re)connect: fix the selection, then open what needs to be live. */
   async function onSynced(info: SyncInfo): Promise<void> {
     if (!composersChecked) {
@@ -515,6 +540,10 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       composersChecked = true;
       const known = new Set(Object.keys(get().sessions));
       setUi((ui) => forgetComposersExcept(ui, known));
+    }
+    // Round 6: a side whose session has gone or was archived since closes.
+    if (get().layout.split !== null) {
+      setLayout(pruneSplit(get().layout, (id) => isShowable(get().sessions[id])));
     }
     const state = get();
     const selected = state.layout.selectedSessionId;
@@ -536,8 +565,8 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         toOpen.add(session.id);
       }
     }
-    const selection = get().layout.selectedSessionId;
-    if (selection && get().sessions[selection]) toOpen.add(selection);
+    // The session the window shows, and the other side of a split.
+    for (const id of visibleSessionIds(get().layout)) toOpen.add(id);
     await Promise.all([...toOpen].filter((id) => get().sessions[id]).map((id) => open(id)));
   }
 
@@ -891,7 +920,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
    */
   async function send(
     sessionId: SessionId,
-    message: Pick<QueuedMessage, "text" | "images" | "mentions">,
+    message: Pick<QueuedMessage, "text" | "images" | "mentions" | "logs">,
   ): Promise<string | null> {
     const { text } = message;
     const session = get().sessions[sessionId];
@@ -916,10 +945,21 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       mediaType: image.mediaType,
       data: image.data,
     }));
+    // Round 6: failing checks' logs the person attached, before their words (./pull-requests.ts),
+    // marked as such so the transcript shows them as attachments.
+    const checkLogParts: number[] = [];
+    for (const log of message.logs ?? []) {
+      checkLogParts.push(content.length);
+      content.push({ type: "text", text: checkLogPart(log) });
+    }
     if (text !== "") content.push({ type: "text", text });
     const result = await connection.request("session.prompt", {
       sessionId,
-      prompt: { content, mentions: message.mentions ?? [] },
+      prompt: {
+        content,
+        mentions: message.mentions ?? [],
+        ...(checkLogParts.length > 0 ? { checkLogParts } : {}),
+      },
     });
     return result.turnId;
   }
@@ -1273,19 +1313,31 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       }),
     );
 
-    // The session the window shows is tracked, and tracked again when its directories change.
-    let shownKey = "";
+    // The sessions the window shows (both sides of a split) are tracked, and tracked again when
+    // their directories change.
+    let shownKeys = new Map<SessionId, string>();
     unsubscribe.push(
       store.subscribe((state) => {
-        const id = state.layout.selectedSessionId;
-        const session = id === null ? undefined : state.sessions[id];
-        const key =
-          session && !session.summary.archived
-            ? `${session.id}\n${trackKeyOf(trackInputOf(session, state.ui.memoryShown[session.id] === true))}`
-            : "";
-        if (key === shownKey) return;
-        shownKey = key;
-        if (session && key !== "") void track(session.id);
+        // Round 6: a side whose session was archived (here or elsewhere) closes.
+        if (state.layout.split !== null) {
+          const pruned = pruneSplit(
+            state.layout,
+            (id) => state.sessions[id]?.summary.archived !== true,
+          );
+          if (pruned !== state.layout) {
+            setLayout(pruned);
+            return;
+          }
+        }
+        const next = new Map<SessionId, string>();
+        for (const id of visibleSessionIds(state.layout)) {
+          const session = state.sessions[id];
+          if (!session || session.summary.archived) continue;
+          next.set(id, trackKeyOf(trackInputOf(session, state.ui.memoryShown[id] === true)));
+        }
+        const before = shownKeys;
+        shownKeys = next;
+        for (const [id, key] of next) if (before.get(id) !== key) void track(id);
       }),
     );
 
@@ -1296,14 +1348,20 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
    * Selects a session (or nothing): marks it seen, and resumes and replays it if needed. With
    * `toSessions`, Settings gives way to the session view.
    */
-  function show(id: SessionId | null, toSessions: boolean): void {
-    const layout = get().layout;
-    // An agent's transcript belongs to its session: showing another one closes it.
-    if (get().ui.openSubagent !== null && get().ui.openSubagent?.sessionId !== id) {
+  function show(
+    id: SessionId | null,
+    toSessions: boolean,
+    // Round 6: in a split window the session replaces the focused side's (state/split.ts).
+    place: (layout: Layout) => Layout = (layout) => selectInLayout(layout, id),
+  ): void {
+    const layout = place(get().layout);
+    // An agent's transcript belongs to its session: once that session is off screen, it closes.
+    const agent = get().ui.openSubagent;
+    if (agent !== null && !visibleSessionIds(layout).includes(agent.sessionId)) {
       setUi((ui) => ({ ...ui, openSubagent: null }));
     }
     store.setState({
-      layout: { ...layout, selectedSessionId: id, view: toSessions ? "sessions" : layout.view },
+      layout: { ...layout, view: toSessions ? "sessions" : get().layout.view },
     });
     if (id === null) return;
     setUi((ui) => markSeen(ui, id));
@@ -1320,6 +1378,14 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     ...pluginActions((method, params) => connection.request(method, params), sentence),
     // Settings → General's output style (round 5): each answers `{ error }` instead of a notice.
     ...outputStyleActions((method, params) => connection.request(method, params), sentence),
+    // Round 6: the header's pull request and checks, and a failing check's log in the composer.
+    ...pullRequestActions({
+      request: (method, params) => connection.request(method, params),
+      sentence,
+      setUi,
+      notice: (text) => notice(text),
+      nextId,
+    }),
     start() {
       started ??= startUp().catch((error: unknown) => {
         notice(`dawg-code could not start: ${errorText(error)}.`);
@@ -1336,6 +1402,26 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
 
     selectSession(id) {
       show(id, true);
+    },
+    openBeside(id, side) {
+      show(id, true, (layout) => openBeside(layout, id, side));
+    },
+    closeSplitSide(side?: SplitSide) {
+      setLayout(closeSide(get().layout, side));
+    },
+    swapSplitSides() {
+      setLayout(swapSides(get().layout));
+    },
+    focusSplitSide(side) {
+      const layout = focusSide(get().layout, side);
+      if (layout === get().layout) return;
+      setLayout(layout);
+      const id = layout.selectedSessionId;
+      if (id !== null) setUi((ui) => markSeen(ui, id));
+    },
+    setSplitRatio(ratio) {
+      const layout = setRatio(get().layout, ratio);
+      if (layout !== get().layout) setLayout(layout);
     },
     setView: (view) => setLayout({ view }),
     setSettingsPage: (settingsPage) => setLayout({ settingsPage, view: "settings" }),
@@ -1643,7 +1729,9 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     async submit(sessionId, text, mentions = []) {
       const trimmed = text.trim();
       const session = get().sessions[sessionId];
-      const hasImages = (get().ui.attachments[sessionId]?.length ?? 0) > 0;
+      const hasImages =
+        (get().ui.attachments[sessionId]?.length ?? 0) > 0 ||
+        (get().ui.checkLogs[sessionId]?.length ?? 0) > 0;
       if ((trimmed === "" && !hasImages) || !session) return;
       try {
         // A stored session must be open before the engine takes a prompt (and its commands known).
@@ -1697,12 +1785,15 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         }
         const isCommand = parsed !== null;
         const images = isCommand ? [] : (get().ui.attachments[sessionId] ?? []);
+        const logs = isCommand ? [] : (get().ui.checkLogs[sessionId] ?? []);
         const message = {
           text: trimmed,
           ...(images.length > 0 ? { images } : {}),
+          ...(logs.length > 0 ? { logs } : {}),
           ...(!isCommand && mentions.length > 0 ? { mentions } : {}),
         };
-        if (message.text === "" && images.length === 0) return;
+        if (message.text === "" && images.length === 0 && logs.length === 0) return;
+        const sentLogs = logs.map((log) => log.id);
         if (isRunning(sessionId)) {
           setUi((ui) => ({
             ...ui,
@@ -1714,11 +1805,13 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
           }));
           clearDraftIf(sessionId, text);
           detachSent(sessionId, images);
+          setUi((ui) => detachCheckLogs(ui, sessionId, sentLogs));
           return;
         }
         await send(sessionId, message);
         clearDraftIf(sessionId, text);
         detachSent(sessionId, images);
+        setUi((ui) => detachCheckLogs(ui, sessionId, sentLogs));
       } catch (error) {
         notice(`Could not send your message: ${errorText(error)}.`);
       }
@@ -1992,6 +2085,13 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     async stopBackground(sessionId, taskId) {
       const result = await request("Could not stop the command", () =>
         connection.request("background.stop", { sessionId, taskId }),
+      );
+      return result !== null;
+    },
+
+    async cancelSchedule(sessionId, id) {
+      const result = await request("Could not cancel the scheduled prompt", () =>
+        connection.request("schedules.cancel", { sessionId, id }),
       );
       return result !== null;
     },
