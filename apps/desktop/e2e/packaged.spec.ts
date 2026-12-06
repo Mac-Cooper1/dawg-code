@@ -14,7 +14,8 @@
  * sandbox runtime work from inside app.asar); that a terminal spawns through node-pty's bundled
  * build; that llama-server runs from the bundle with its libraries, started as main starts it
  * (through the watchdog, Electron running as Node from app.asar); that the app menu opens the
- * third-party notices; and that nothing is written to the person's real home.
+ * third-party notices; and that nothing is left in the person's real home. The one thing a run
+ * writes there, the app's macOS preferences, is checked and taken away again (preferencesFile).
  */
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -30,7 +31,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import {
@@ -74,19 +75,66 @@ test.skip(
   "Set DAWG_PACKAGED_APP to a built dawg-code.app (pnpm --filter @dawg/desktop package).",
 );
 
+/**
+ * The account's own home, from the system's user records rather than HOME: where macOS puts an
+ * app's things whatever HOME says.
+ */
+const realHome = userInfo().homedir;
+
+/**
+ * The app's macOS preferences. macOS's preferences daemon writes them, not the app, so they go
+ * to the account's own home whatever HOME says. Electron sets a few there on every launch, before
+ * any of the app's code runs (NSTreatUnknownArgumentsAsOpen and the text direction), so the first
+ * launch on an account makes this file. dawg keeps nothing of its own in it.
+ */
+function preferencesFile(): string {
+  return path.join(realHome, "Library", "Preferences", `${appId}.plist`);
+}
+
+/**
+ * The names in the app's preferences, read through the daemon, which can know them before the
+ * file does.
+ */
+function preferenceNames(): string[] {
+  const plist = execFileSync("/usr/bin/defaults", ["export", appId, "-"]);
+  const json = execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", "-"], {
+    input: plist,
+    encoding: "utf8",
+  });
+  return Object.keys(JSON.parse(json) as Record<string, unknown>).sort();
+}
+
+/**
+ * Takes the app's preferences away again if this run made them. First through the daemon, so it
+ * forgets the values too; that leaves an empty file, which goes next (again if the daemon writes
+ * it late). Leaves alone a file that was there before the run.
+ */
+async function forgetPreferencesThisRunMade(): Promise<void> {
+  if (!appId || realHomeBefore?.get(preferencesFile()) !== "absent") return;
+  if (preferenceNames().length > 0) {
+    spawnSync("/usr/bin/defaults", ["delete", appId], { stdio: "ignore" });
+  }
+  const file = preferencesFile();
+  for (let attempt = 0; attempt < 20; attempt++) {
+    await rm(file, { force: true });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (!existsSync(file)) return;
+  }
+  throw new Error(`${file} keeps coming back`);
+}
+
 /** Where an app called dawg-code with this bundle id keeps things in a home, if it does. */
 function realHomeCandidates(): string[] {
-  const home = homedir();
-  const library = path.join(home, "Library");
+  const library = path.join(realHome, "Library");
   return [
-    path.join(home, ".dawg"),
-    path.join(home, ".claude"),
-    path.join(home, ".claude.json"),
+    path.join(realHome, ".dawg"),
+    path.join(realHome, ".claude"),
+    path.join(realHome, ".claude.json"),
     ...["dawg-code", appId, "Electron"].map((name) =>
       path.join(library, "Application Support", name),
     ),
     ...["dawg-code", appId, `${appId}.ShipIt`].map((name) => path.join(library, "Caches", name)),
-    path.join(library, "Preferences", `${appId}.plist`),
+    preferencesFile(),
     path.join(library, "Saved Application State", `${appId}.savedState`),
     path.join(library, "HTTPStorages", appId),
     path.join(library, "WebKit", appId),
@@ -252,6 +300,8 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await app?.close();
+  // Also when a test failed before the real-home check: a run leaves the person's home as it was.
+  await forgetPreferencesThisRunMade();
   mock?.kill("SIGTERM");
   if (root) await rm(root, { recursive: true, force: true });
   if (pageErrors.length > 0) console.log(`Errors in the page:\n${pageErrors.join("\n")}`);
@@ -374,9 +424,15 @@ test("the app menu opens the third-party notices, as a read-only copy", async ()
   }
 });
 
-test("nothing is written to the person's real home", async () => {
+test("nothing is left in the person's real home", async () => {
   await app?.close();
   app = null;
+  if (realHomeBefore.get(preferencesFile()) === "absent") {
+    // This run made the app's preferences (see preferencesFile): they may hold macOS's and
+    // Electron's own settings, none of dawg's. Then they go again.
+    expect(preferenceNames().filter((name) => !/^_?(NS|Apple)/.test(name))).toEqual([]);
+    await forgetPreferencesThisRunMade();
+  }
   const after = await snapshotRealHome();
   const changed = [...after].filter(([file, state]) => realHomeBefore.get(file) !== state);
   expect(changed).toEqual([]);
