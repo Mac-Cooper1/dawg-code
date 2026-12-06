@@ -50,6 +50,17 @@ async function settle(times = 20): Promise<void> {
   for (let i = 0; i < times; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
+/**
+ * Lets file-system promises settle until `done` holds, or five seconds pass; the assertion after
+ * it then says what is missing. A busy machine can take longer than a fixed number of turns to
+ * answer the watcher's look at the disk. The timers are fake, so this turns the event loop.
+ */
+async function settleUntil(done: () => boolean, timeoutMs = 5_000): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (!done() && Date.now() < end) await new Promise((resolve) => setImmediate(resolve));
+  await settle();
+}
+
 async function until(check: () => boolean | Promise<boolean>, timeoutMs = 10_000): Promise<void> {
   const end = Date.now() + timeoutMs;
   while (!(await check())) {
@@ -123,18 +134,18 @@ describe("FileWatcher", () => {
     await settle();
     expect(seen).toEqual([]);
     vi.advanceTimersByTime(50);
-    await settle();
+    await settleUntil(() => seen.length >= 1);
     expect(seen).toEqual([[file, "add"]]);
 
-    // Changed, then removed.
+    // Changed, then removed. The change is seen before the file goes, or it would read as gone.
     await writeFile(file, "export A=2\n");
     w.touch(file);
     vi.advanceTimersByTime(200);
-    await settle();
+    await settleUntil(() => seen.length >= 2);
     await rm(file);
     w.touch(file);
     vi.advanceTimersByTime(200);
-    await settle();
+    await settleUntil(() => seen.length >= 3);
     expect(seen.slice(1)).toEqual([
       [file, "change"],
       [file, "unlink"],
@@ -208,14 +219,14 @@ describe("FileWatcher", () => {
     w.touch(path.join(root, "build", "out"));
     expect(w.folders).toEqual([path.join(root, "build", "out")]);
     vi.advanceTimersByTime(200);
-    await settle();
+    await settleUntil(() => seen.length >= 1);
     expect(seen).toEqual([[file, "add"]]);
 
     // The folder goes with the file: watched from above again.
     await rm(path.join(root, "build"), { recursive: true });
     w.touch(file);
     vi.advanceTimersByTime(200);
-    await settle();
+    await settleUntil(() => seen.length >= 2);
     expect(seen.at(-1)).toEqual([file, "unlink"]);
     expect(w.folders).toEqual([root]);
     watcher.close();
