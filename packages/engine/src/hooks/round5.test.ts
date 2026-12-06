@@ -360,8 +360,11 @@ describe("FileChanged and CLAUDE_ENV_FILE in a session's hooks", () => {
       session_id: "s1",
     });
     const cwdFile = path.join(s.envDir, "cwd.sh");
+    // The hook writes its log line before the env file: wait for the rest of its command.
+    await until(async () =>
+      (await readFile(cwdFile, "utf8").catch(() => "")).includes("export FROM_ENVRC=1"),
+    );
     expect(hooks.envFiles()).toEqual([sessionFile, cwdFile]);
-    expect(await readFile(cwdFile, "utf8")).toContain("export FROM_ENVRC=1");
 
     // A change of folder: the matcher's names are watched there, and the cwd env file is emptied.
     await hooks.cwdChanged({ oldCwd: s.project, newCwd: s.elsewhere, turnId: null });
