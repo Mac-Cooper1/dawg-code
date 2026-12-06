@@ -35,7 +35,7 @@ import {
   readMcpSettings,
   readMcpSources,
 } from "@dawg/compat";
-import type { McpServerInfo, McpServerState } from "@dawg/protocol";
+import type { CompatSource, McpServerInfo, McpServerState } from "@dawg/protocol";
 import type { CodeTrust } from "../trust/index.ts";
 import { McpConnection } from "./connection.ts";
 import { credentialId, type McpCredentialStore, MemoryCredentialStore } from "./credentials.ts";
@@ -73,6 +73,14 @@ export interface McpManagerOptions {
   credentials?: McpCredentialStore;
   /** How long a sign-in waits for the browser's return (oauth.ts: five minutes). */
   signInTimeoutMs?: number;
+  /**
+   * Added (round 5): the MCP servers of the plugins in force for a session in `cwd` (of
+   * `projectDir`), already approved (../plugins). Absent: none.
+   */
+  plugins?: (input: {
+    cwd: string | null;
+    projectDir: string | null;
+  }) => Promise<readonly { name: string; source: CompatSource; raw: unknown }[]>;
 }
 
 /** A server that applies to a session or a project, and whether it may start. */
@@ -183,6 +191,10 @@ export class McpManager {
       env,
       ...(input.sessionServers === undefined ? {} : { sessionServers: input.sessionServers }),
       ...(input.strict === true ? { strict: true } : {}),
+      plugins:
+        this.#options.plugins === undefined
+          ? []
+          : await this.#options.plugins({ cwd: input.cwd, projectDir: input.projectDir }),
     });
     const settings = await readMcpSettings({
       projectDir: input.cwd,

@@ -1,0 +1,44 @@
+/* Settings → General → Output style. Colours come only from tokens.css, so both themes follow. */
+
+.picker {
+  max-width: 640px;
+}
+
+.projectRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+}
+
+.fieldLabel {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.select {
+  height: 28px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+
+.problem {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--red-bg);
+  color: var(--red);
+  font-size: var(--text-sm);
+}
+
+.notOffered {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}

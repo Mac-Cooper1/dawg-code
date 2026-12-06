@@ -164,4 +164,70 @@ describe.each(THEMES)("SubagentPanel (%s)", (theme) => {
     fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
+  function panel(
+    agent: ReturnType<typeof makeSubagent>,
+    onSend: (message: string) => Promise<boolean>,
+  ) {
+    renderInTheme(
+      <SubagentPanel
+        view={{
+          sessionId: ID,
+          agent,
+          title: "Explore agent: Find the config loader",
+          transcript: null,
+          error: null,
+        }}
+        homeDir="/Users/you"
+        onClose={vi.fn()}
+        onRetry={vi.fn()}
+        onSetItemOpen={vi.fn()}
+        onOpenLink={vi.fn()}
+        onSend={onSend}
+      />,
+      theme,
+    );
+  }
+
+  it("takes a message for an agent the person stopped, sent with Enter (round 5)", async () => {
+    const onSend = vi.fn(async () => true);
+    panel(makeSubagent("agent-1", { status: "stopped", stoppedByPerson: true }), onSend);
+    const form = screen.getByRole("form", { name: "Message to the Explore agent" });
+    expect(form).toHaveTextContent("You stopped it. A message lets it go on, in the background.");
+    expect(screen.queryByText(/read-only/)).toBeNull();
+    const field = within(form).getByRole("textbox", { name: "Message to the agent" });
+    expect(field).toHaveAccessibleDescription(
+      "You stopped it. A message lets it go on, in the background.",
+    );
+    expect(within(form).getByRole("button", { name: /^Send/ })).toBeDisabled();
+
+    // Shift+Enter is a new line; Enter sends, and the field empties once it is sent.
+    fireEvent.change(field, { target: { value: "Check the tests too" } });
+    fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("Check the tests too");
+    await waitFor(() => expect(field).toHaveValue(""));
+  });
+
+  it("keeps the message when it could not be sent, and sends with the button", async () => {
+    const onSend = vi.fn(async () => false);
+    panel(makeSubagent("agent-1", { status: "completed" }), onSend);
+    const form = screen.getByRole("form", { name: "Message to the Explore agent" });
+    expect(form).toHaveTextContent("It goes on with your message in the background.");
+    const field = within(form).getByRole("textbox", { name: "Message to the agent" });
+    fireEvent.change(field, { target: { value: "One more file" } });
+    fireEvent.click(within(form).getByRole("button", { name: /^Send/ }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("One more file"));
+    await waitFor(() => expect(field).not.toBeDisabled());
+    expect(field).toHaveValue("One more file");
+  });
+
+  it("takes no message while the agent runs", () => {
+    panel(
+      makeSubagent("agent-1", { status: "running" }),
+      vi.fn(async () => true),
+    );
+    expect(screen.queryByRole("form")).toBeNull();
+    expect(screen.getByText(/read-only/)).toBeInTheDocument();
+  });
 });

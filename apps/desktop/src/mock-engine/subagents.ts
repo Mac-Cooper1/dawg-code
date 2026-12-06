@@ -11,7 +11,9 @@
  *   activity and tool uses), then completed with its final message;
  * - the agent's own session, never listed or opened, whose events `session.replay` returns:
  *   its prompt, a Read call and its answer;
- * - `subagent.stop`, which stops a queued or running agent.
+ * - `subagent.stop`, which stops a queued or running agent;
+ * - round 5: `subagent.send`, the person's message to an agent whose turn is over (stopped by
+ *   them too), which runs it again in the background with a short answer.
  */
 import type { SubagentInfo } from "@dawg/protocol";
 import { ErrorCodes, RpcError } from "@dawg/protocol";
@@ -198,6 +200,93 @@ export class MockAgents {
       for (const step of steps) step.run();
     }
     return { stopped: true };
+  }
+
+  /**
+   * Round 5: `subagent.send`. The agent goes on with the person's message in the background,
+   * answers, and the parent hears of it as of any background agent that ends.
+   */
+  send(session: MockSession, agentId: string, message: string): { agent: SubagentInfo } {
+    const run = this.#runs.get(session.id)?.get(agentId);
+    if (run === undefined) {
+      throw new RpcError(ErrorCodes.InvalidParams, `There is no agent ${agentId} in this session.`);
+    }
+    if (run.info.status === "queued" || run.info.status === "running") {
+      throw new RpcError(
+        ErrorCodes.InvalidState,
+        `${agentId} is still working. Send it more once it finishes, or stop it first.`,
+      );
+    }
+    run.waitingCall = null;
+    this.#update(session, run, {
+      status: "running",
+      background: true,
+      queuePosition: null,
+      endedAt: null,
+      result: null,
+      error: null,
+      activity: "Reading your message",
+      stoppedByPerson: false,
+    });
+    run.player = new Player(this.#clock, this.#replySteps(session, run, message), () => {
+      run.player = null;
+    });
+    run.player.start();
+    return { agent: run.info };
+  }
+
+  /** The agent's turn for the person's message: it reads it and answers. */
+  #replySteps(session: MockSession, run: AgentRun, message: string): Step[] {
+    const child = run.child;
+    const turnId = child.ids.fresh("turn");
+    const messageId = child.ids.fresh("message");
+    const startedAt = this.#clock.now();
+    const answer = `I looked again with your message in mind. ${ANSWER}`;
+    const active = () => run.info.status === "running";
+    return [
+      {
+        delay: this.#delay(300),
+        run: () => {
+          if (!active()) return;
+          child.emit("session.status", { ...WORKING, message: "Working" });
+          child.emit("turn.started", {
+            turnId,
+            prompt: { content: [{ type: "text", text: message }], mentions: [] },
+            command: null,
+          });
+        },
+      },
+      {
+        delay: this.#delay(800),
+        run: () => {
+          if (!active()) return;
+          child.emit("message.started", { turnId, messageId });
+          child.emit("message.delta", { turnId, messageId, text: answer });
+          child.emit("message.finished", {
+            turnId,
+            messageId,
+            text: answer,
+            reasoning: null,
+            toolCalls: [],
+          });
+          child.emit("turn.finished", {
+            turnId,
+            stopReason: "completed",
+            finalText: answer,
+            error: null,
+            durationMs: Math.max(0, this.#clock.now() - startedAt),
+          });
+          child.emit("session.status", IDLE);
+          this.#update(session, run, {
+            status: "completed",
+            activity: null,
+            endedAt: Math.max(run.info.startedAt, this.#clock.now()),
+            result: answer,
+          });
+          this.#onBackgroundEnded(session, backgroundPrompt(run.info));
+        },
+      },
+    ];
   }
 
   /** The parent's turn was interrupted: an agent it waited on stops with it. */

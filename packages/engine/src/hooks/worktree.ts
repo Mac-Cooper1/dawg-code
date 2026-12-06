@@ -9,14 +9,67 @@
  *   ("A symlink committed to the repository could redirect the worktree outside it");
  * - the result must be a directory.
  *
+ * Added (round 5, review): a hook's folder may later be removed by its WorktreeRemove hooks, so
+ * folders that hold other things are refused, for subagent and app worktrees alike: `/`, the home
+ * folder and its parents, the project folder and its parents (a folder inside the project, such
+ * as `<project>/.worktrees/x`, is fine), the data root and its parents, and anything inside a
+ * `.git` folder. They are compared where they really lead.
+ *
  * Each refusal names the rejected component.
  */
 import { execFile } from "node:child_process";
-import { lstat, stat } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { SessionHooks } from "./session-hooks.ts";
 
 export type WorktreeHooks = Pick<SessionHooks, "worktreeCreate">;
+
+/**
+ * Added (round 5, review): the folders a hook's worktree may not be. Each is optional; the home
+ * folder defaults to the process's.
+ */
+export interface WorktreeGuard {
+  homeDir?: string;
+  /** The project the worktree is for (the session's, or the app's project folder). */
+  projectDir?: string;
+  /** dawg's data root. */
+  storeRoot?: string;
+}
+
+/** `child` is `parent` or inside it. */
+function within(child: string, parent: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+async function realOr(p: string): Promise<string> {
+  return realpath(p).catch(() => path.resolve(p));
+}
+
+/** Why `real` (a real, existing folder) cannot be a hook's worktree; null when it can. */
+async function refusal(
+  real: string,
+  shown: string,
+  cwd: string,
+  top: string | null,
+  guard: WorktreeGuard,
+): Promise<string | null> {
+  const say = (what: string) =>
+    `The WorktreeCreate hook's path ${shown} is ${what}; a worktree must be a folder of its own.`;
+  if (path.dirname(real) === real) return say("the top of the file system");
+  if (real.split(path.sep).includes(".git")) return say("inside a .git folder");
+  const home = await realOr(guard.homeDir ?? homedir());
+  if (within(home, real)) return say("the home folder or one of its parents");
+  const projects = [cwd, top, guard.projectDir].filter((p): p is string => p != null);
+  for (const project of projects) {
+    if (within(await realOr(project), real)) return say("the project folder or one of its parents");
+  }
+  if (guard.storeRoot !== undefined && within(await realOr(guard.storeRoot), real)) {
+    return say("dawg's data folder or one of its parents");
+  }
+  return null;
+}
 
 /** The repository's top folder for `cwd`, or null when it is not in a git repository. */
 function repositoryTop(cwd: string): Promise<string | null> {
@@ -29,7 +82,11 @@ function repositoryTop(cwd: string): Promise<string | null> {
 }
 
 /** `raw` as the worktree's absolute path; throws with a sentence naming what was refused. */
-export async function checkedWorktreePath(raw: string, cwd: string): Promise<string> {
+export async function checkedWorktreePath(
+  raw: string,
+  cwd: string,
+  guard: WorktreeGuard = {},
+): Promise<string> {
   const trimmed = raw.trim();
   if (path.isAbsolute(trimmed)) {
     const bad = trimmed.split(/[\\/]+/).find((part) => part === "." || part === "..");
@@ -62,6 +119,8 @@ export async function checkedWorktreePath(raw: string, cwd: string): Promise<str
       `The WorktreeCreate hook's path ${resolved} is not a directory dawg can enter.`,
     );
   }
+  const refused = await refusal(await realOr(resolved), resolved, cwd, top, guard);
+  if (refused !== null) throw new Error(refused);
   return resolved;
 }
 
@@ -72,7 +131,14 @@ export async function checkedWorktreePath(raw: string, cwd: string): Promise<str
  */
 export async function hookWorktreePath(
   hooks: WorktreeHooks,
-  request: { cwd: string; name: string; turnId: string | null; signal?: AbortSignal },
+  request: {
+    cwd: string;
+    name: string;
+    turnId: string | null;
+    signal?: AbortSignal;
+    /** Added (round 5, review): the folders it may not be. */
+    guard?: WorktreeGuard;
+  },
 ): Promise<string | null> {
   const made = await hooks.worktreeCreate({
     name: request.name,
@@ -81,5 +147,5 @@ export async function hookWorktreePath(
   });
   if (made === null) return null;
   if ("error" in made) throw new Error(made.error);
-  return checkedWorktreePath(made.path, request.cwd);
+  return checkedWorktreePath(made.path, request.cwd, request.guard);
 }

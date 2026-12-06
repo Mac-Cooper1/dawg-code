@@ -191,6 +191,7 @@ test("Settings → Hooks lists the new event as one that runs, and MessageDispla
   await expect(shell.getByText("Runs", { exact: true })).toBeVisible();
   const display = list.getByRole("listitem").filter({ hasText: "MessageDisplay" });
   await expect(display.getByText("Not supported yet", { exact: true })).toBeVisible();
-  await expect(display.getByText(/dawg shows the model's text as it streams/)).toBeVisible();
+  // Round 5: the reason now says what MessageDisplay would replace, and why dawg cannot.
+  await expect(display.getByText(/show the streamed text itself/)).toBeVisible();
   expect(pageErrors).toEqual([]);
 });

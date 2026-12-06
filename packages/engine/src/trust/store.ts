@@ -19,8 +19,8 @@ import type { CodeApproval, CompatSource } from "@dawg/protocol";
 import {
   approvalHash,
   collectDefinitions,
-  definitionsIn,
   needsConsent,
+  readDefinitionsIn,
   type TrustDefinition,
 } from "./definitions.ts";
 import type { CodeTrust, HookSwitches } from "./index.ts";
@@ -148,13 +148,25 @@ export class TrustStore implements CodeTrust {
 
   async allows(source: CompatSource, projectDir: string | null): Promise<boolean> {
     if (!needsConsent(source)) return true;
-    const dir = projectDir === null ? null : path.resolve(projectDir);
-    const [inFile, data] = await Promise.all([definitionsIn(source), this.#read()]);
-    const scope = source.scope === "user" ? data.user : dir === null ? null : data.projects[dir];
-    if (scope === undefined || scope === null) return inFile.size === 0;
+    const [inFile, data] = await Promise.all([readDefinitionsIn(source), this.#read()]);
+    // A file that is there but cannot be read as its loader reads it is refused: consent never
+    // covers what it could not see (fails closed).
+    if (!inFile.readable) return false;
+    const scope = scopeFor(data, source, projectDir);
+    if (scope === null) return inFile.hashes.size === 0;
     const approved = new Set(scope.approved);
-    for (const hash of inFile) if (!approved.has(hash)) return false;
+    for (const hash of inFile.hashes) if (!approved.has(hash)) return false;
     return true;
+  }
+
+  async allowsDefinition(
+    source: CompatSource,
+    id: string,
+    projectDir: string | null,
+  ): Promise<boolean> {
+    if (!needsConsent(source)) return true;
+    const scope = scopeFor(await this.#read(), source, projectDir);
+    return scope?.approved.includes(id) === true;
   }
 
   async #read(): Promise<TrustFile> {
@@ -193,6 +205,12 @@ export class TrustStore implements CodeTrust {
     this.#queue = step.catch(() => {});
     return step;
   }
+}
+
+/** Where a file's consent is kept: the person's for their own files, else the project's. */
+function scopeFor(data: TrustFile, source: CompatSource, projectDir: string | null): Scope | null {
+  if (source.scope === "user") return data.user;
+  return projectDir === null ? null : (data.projects[path.resolve(projectDir)] ?? null);
 }
 
 function projectScope(data: TrustFile, projectDir: string): Scope {

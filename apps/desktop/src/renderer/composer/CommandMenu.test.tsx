@@ -73,6 +73,25 @@ describe("command helpers", () => {
     ]);
   });
 
+  it("names a plugin's command or skill by its plugin, whatever settings file turned it on", () => {
+    const hello: CommandInfo = {
+      name: "e2e-tools:hello",
+      description: "Says hello",
+      argumentHint: null,
+      source: "user",
+      kind: "command",
+      plugin: "e2e-tools",
+    };
+    expect(commandOrigin(hello)).toEqual({
+      tag: "plugin",
+      label: "the e2e-tools plugin's command",
+    });
+    expect(commandOrigin({ ...hello, kind: "skill" })).toEqual({
+      tag: "plugin",
+      label: "the e2e-tools plugin's skill",
+    });
+  });
+
   it("filters namespaced names and knows which take arguments", () => {
     expect(filterCommands(COMMANDS, "test").map((c) => c.name)).toEqual(["frontend:test"]);
     expect(filterCommands(COMMANDS, "front").map((c) => c.name)).toEqual(["frontend:test"]);

@@ -34,6 +34,8 @@ export interface SessionSettings {
   effort: string | null;
   archived: boolean;
   additionalDirectories: string[];
+  /** Round 5: the agent the session runs as (`session.create`'s `agent`); absent for none. */
+  agent?: string | null;
 }
 
 const SETTING_KEYS = [
@@ -83,6 +85,11 @@ const BUILTIN_COMMANDS: readonly Omit<CommandInfo, "source" | "kind">[] = [
   {
     name: "agents",
     description: "Show the subagents this project's sessions can start",
+    argumentHint: null,
+  },
+  {
+    name: "plugin",
+    description: "Install, update and remove plugins and marketplaces",
     argumentHint: null,
   },
 ];
@@ -391,6 +398,7 @@ export class MockSession {
       archived: s.archived,
       forkedFrom: this.forkedFrom,
       lastSeq: this.#seq,
+      ...(s.agent == null ? {} : { agent: s.agent }),
     };
   }
 

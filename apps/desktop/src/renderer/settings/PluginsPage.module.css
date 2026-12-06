@@ -1,0 +1,432 @@
+/* Settings → Plugins. Colours come only from tokens.css, so both themes follow. */
+
+.page {
+  max-width: 820px;
+}
+
+/* One-line notices, as on Settings → MCP servers. */
+.notice,
+.done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: 16px 0 0;
+  padding: 3px 6px 3px 12px;
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+}
+
+.notice {
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+.done {
+  background: var(--ok-bg);
+  color: var(--green);
+}
+
+.noticeText {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.projectRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 20px;
+}
+
+.fieldLabel {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.select,
+.whereSelect {
+  height: 28px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+
+.whereSelect {
+  max-width: 190px;
+  font-size: var(--text-sm);
+}
+
+/* The install form and the preview: panels in the page, as Settings → Subagents' form. */
+
+.form,
+.preview {
+  margin-top: 20px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  background: var(--panel);
+}
+
+/* The preview is what the person confirms: the accent's edge sets it apart from the form. */
+.preview {
+  border-color: var(--acc-edge);
+}
+
+.formTitle {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.formTitle:focus-visible {
+  outline-offset: 2px;
+}
+
+.version {
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.h3 {
+  margin: 14px 0 6px;
+  font-size: var(--text-sm);
+  font-weight: 650;
+  color: var(--ink-2);
+}
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.label {
+  display: block;
+  margin-bottom: 5px;
+  padding: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.inputRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.input:focus-visible {
+  outline-offset: 0;
+  border-color: var(--focus);
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: var(--text-code);
+}
+
+.hint {
+  margin: 6px 0 0;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--text-sm);
+}
+
+.choice input {
+  margin: 2px 0 0;
+  accent-color: var(--acc-text);
+  flex: none;
+}
+
+.choice:has(input:disabled) {
+  color: var(--ink-3);
+}
+
+.muted {
+  color: var(--ink-3);
+}
+
+.actions,
+.rowActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.preview .actions {
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.rowActions {
+  margin-top: 8px;
+}
+
+.rowActions:empty {
+  display: none;
+}
+
+/* What installing approves, when the plugin holds code: amber, as approval reads elsewhere. */
+.approves {
+  margin: 10px 0 0;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--amber-bg);
+  color: var(--amber);
+  font-size: var(--text-sm);
+}
+
+/* Lists: installed plugins, offers, marketplaces. */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 10px 12px;
+}
+
+.row + .row {
+  border-top: 1px solid var(--line);
+}
+
+.rowMain {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A plugin turned off reads as set aside, while its words stay legible. */
+.off .rowMain {
+  opacity: 0.65;
+}
+
+.rowHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.name {
+  font-weight: 600;
+}
+
+.rowDetail {
+  margin-top: 4px;
+}
+
+.description,
+.detail {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.meta {
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.path {
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  color: var(--ink-2);
+}
+
+.target {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.notes {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.toggle:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.toggle:disabled {
+  color: var(--ink-3);
+}
+
+/* A plugin's parts. */
+
+.components {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.component {
+  padding: 6px 0;
+}
+
+.component + .component {
+  border-top: 1px solid var(--line);
+}
+
+.componentName {
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The switch, with where it writes under it. */
+.switchBox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  flex: none;
+}
+
+/* As on Settings → MCP servers: off is a neutral track, on is the accent fill. */
+.switch {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  padding: 0;
+  border-radius: 9px;
+  background: var(--line-2);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  transition: background-color 120ms ease;
+}
+
+.switch[data-state="checked"] {
+  background: var(--acc);
+  box-shadow: inset 0 0 0 1px var(--acc-edge);
+}
+
+.switch:disabled {
+  opacity: 0.6;
+}
+
+.thumb {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  transform: translateX(2px);
+  transition:
+    transform 120ms ease,
+    background-color 120ms ease;
+}
+
+.thumb[data-state="checked"] {
+  background: var(--acc-ink);
+  transform: translateX(16px);
+}
+
+/* Marketplaces. */
+
+.marketForm {
+  margin: 8px 0 0;
+}
+
+.entries {
+  margin: 6px 0 0;
+  padding: 0 0 0 12px;
+  list-style: none;
+  border-left: 2px solid var(--line);
+}
+
+.entry {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.entry + .entry {
+  border-top: 1px solid var(--line);
+}
+
+.entryMain {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .thumb {
+    transition: none;
+  }
+}

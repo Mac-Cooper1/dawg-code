@@ -68,6 +68,14 @@ import {
   type WorktreeInfo,
   WriteFileInputSchema,
 } from "../shared/bridge.ts";
+import {
+  type DiagnosticsPreview,
+  DiagnosticsRequestSchema,
+  DiagnosticsRevealInputSchema,
+  DiagnosticsSaveInputSchema,
+  type DiagnosticsSaveResult,
+} from "../shared/diagnostics.ts";
+import type { KeybindingsOpenResult, KeybindingsState } from "../shared/keybindings.ts";
 
 /** An absolute path (the contract's schema for one, taken from a schema that has it). */
 const AbsolutePathSchema = FileRefSchema.shape.path;
@@ -322,6 +330,28 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
         WebCheckInputSchema,
         "web settings",
       ),
+    },
+    diagnostics: {
+      preview: invokeWith<typeof DiagnosticsRequestSchema, DiagnosticsPreview>(
+        IPC.diagnosticsPreview,
+        DiagnosticsRequestSchema,
+        "diagnostics request",
+      ),
+      save: invokeWith<typeof DiagnosticsSaveInputSchema, DiagnosticsSaveResult>(
+        IPC.diagnosticsSave,
+        DiagnosticsSaveInputSchema,
+        "diagnostics request",
+      ),
+      reveal: invokeWith<typeof DiagnosticsRevealInputSchema, void>(
+        IPC.diagnosticsReveal,
+        DiagnosticsRevealInputSchema,
+        "file",
+      ),
+    },
+    keybindings: {
+      get: async () => (await ipc.invoke(IPC.keybindingsGet)) as KeybindingsState,
+      open: async () => (await ipc.invoke(IPC.keybindingsOpen)) as KeybindingsOpenResult,
+      onChanged: (listener) => subscribe<KeybindingsState>(IPC.keybindingsChanged, listener),
     },
     dialogs: {
       chooseFolder: async (options) => {

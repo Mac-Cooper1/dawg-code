@@ -2,6 +2,10 @@
  * Starting a session in a git project: run it in the project folder, or in a new worktree of its
  * own (a separate checkout on a new branch `dawg/<name>`, made from a base branch). Shown while
  * the store's `newSessionOffer` is set; Enter starts the session.
+ *
+ * Round 5: when the project has agents, the session can run as one of them (`--agent` in the
+ * command line), chosen here. Round 5 (review): it starts on the agent the `agent` setting names,
+ * and the hint says which file names it; "None" runs the session as no agent at all.
  */
 import { Dialog } from "radix-ui";
 import { type FormEvent, useId, useState } from "react";
@@ -14,8 +18,11 @@ import { run } from "./run.ts";
 
 export interface NewSessionDialogProps {
   offer: NewSessionOffer;
-  /** `worktree` null: the project folder. */
-  onStart(worktree: WorktreeChoice | null): void;
+  /**
+   * `worktree` null: the project folder. `agent` undefined: the one the `agent` setting names,
+   * if any (so the engine applies its rules for a project's setting); null: none at all.
+   */
+  onStart(worktree: WorktreeChoice | null, agent: string | null | undefined): void;
   onCancel(): void;
 }
 
@@ -24,6 +31,14 @@ export function NewSessionDialog({ offer, onStart, onCancel }: NewSessionDialogP
   const [name, setName] = useState(offer.suggestedName);
   const [base, setBase] = useState(offer.current ?? offer.branches[0] ?? "");
   const [touched, setTouched] = useState(false);
+  // Untouched, the select follows the default, which arrives after the dialog opens.
+  const [agent, setAgent] = useState<string | null>(null);
+  const agents = offer.agents ?? [];
+  const fallback = offer.defaultAgent ?? null;
+  const selected = agent ?? fallback?.name ?? "";
+  const chosen = agents.find((a) => a.name === selected) ?? null;
+  const agentId = useId();
+  const agentHintId = useId();
   const checkId = useId();
   const nameId = useId();
   const nameHintId = useId();
@@ -37,7 +52,10 @@ export function NewSessionDialog({ offer, onStart, onCancel }: NewSessionDialogP
     event.preventDefault();
     setTouched(true);
     if (!canStart) return;
-    onStart(worktree ? { name: trimmed, base } : null);
+    const name = chosen === null ? "" : chosen.name;
+    // The default goes unnamed, so a project's setting keeps the engine's rules for it.
+    const pick = name === (fallback?.name ?? "") ? undefined : name === "" ? null : name;
+    onStart(worktree ? { name: trimmed, base } : null, pick);
   };
 
   return (
@@ -117,6 +135,31 @@ export function NewSessionDialog({ offer, onStart, onCancel }: NewSessionDialogP
                 </div>
               </div>
             )}
+            {agents.length > 0 && (
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor={agentId}>
+                  Agent
+                </label>
+                <select
+                  id={agentId}
+                  className={styles.select}
+                  value={chosen === null ? "" : chosen.name}
+                  disabled={offer.busy}
+                  aria-describedby={agentHintId}
+                  onChange={(event) => setAgent(event.target.value)}
+                >
+                  <option value="">None</option>
+                  {agents.map((a) => (
+                    <option key={a.name} value={a.name}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+                <p id={agentHintId} className={styles.hint}>
+                  {agentHint(chosen, fallback)}
+                </p>
+              </div>
+            )}
             {offer.error !== null && (
               <p className={styles.error} role="alert">
                 {offer.error}
@@ -144,6 +187,22 @@ export function NewSessionDialog({ offer, onStart, onCancel }: NewSessionDialogP
   );
 }
 
+/** What the chosen agent means, and which settings file names the default. */
+function agentHint(
+  chosen: { name: string; description: string } | null,
+  fallback: { name: string; file: string } | null,
+): string {
+  if (chosen === null) {
+    return fallback === null
+      ? "The session runs as dawg itself."
+      : `The session runs as dawg itself, not as ${fallback.name}, the agent ${fallback.file} names.`;
+  }
+  const about = chosen.description || `The session runs as the ${chosen.name} agent.`;
+  return fallback?.name === chosen.name
+    ? `${about} It is the default here: ${fallback.file} names it.`
+    : about;
+}
+
 /** The dialog, connected to the store: shown while a new session waits for its answer. */
 export function NewSessionDialogContainer() {
   const offer = useAppStore((state) => state.newSessionOffer);
@@ -154,7 +213,9 @@ export function NewSessionDialogContainer() {
       // A new offer (another project) starts from its own suggestions.
       key={`${offer.projectDir}\n${offer.suggestedName}`}
       offer={offer}
-      onStart={(worktree) => run(actions.answerNewSessionOffer({ worktree }))}
+      onStart={(worktree, agent) =>
+        run(actions.answerNewSessionOffer(agent === undefined ? { worktree } : { worktree, agent }))
+      }
       onCancel={() => run(actions.answerNewSessionOffer(null))}
     />
   );

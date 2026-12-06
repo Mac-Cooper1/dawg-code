@@ -270,7 +270,8 @@ describe("settings", () => {
     expect(keyGroup("autoMemoryEnabled")).toBe("honoured");
     expect(keyGroup("fileCheckpointingEnabled")).toBe("unused");
     expect(keyGroup("autoMemoryDirectory")).toBe("unused");
-    expect(keyGroup("agent")).toBe("unused");
+    // Round 5: the subagents report lists the agent setting as its own item.
+    expect(keyGroup("agent")).toBe("own-item");
     expect(keyGroup("env.ANTHROPIC_BASE_URL")).toBe("hosted-env");
   });
 
@@ -293,7 +294,7 @@ describe("settings", () => {
       [
         "~/.claude/settings.json",
         "partly-supported",
-        ["Not used by dawg yet: agent, fileCheckpointingEnabled."],
+        ["Not used by dawg yet: fileCheckpointingEnabled."],
       ],
     ]);
   });
@@ -401,9 +402,14 @@ describe("other", () => {
     await put(join(home, ".claude", "output-styles", "review.md"), "Mine.\n");
     await put(join(project, ".claude", "output-styles", "review.md"), "Theirs.\n");
     const items = await otherProvider(context);
-    expect(items.map((item) => item.notes.at(-1))).toEqual([
-      "Not used: .claude/output-styles/review.md defines “Output style: review” too and takes its place.",
-      "Output styles arrive in Phase 5.",
+    // Round 5: the project's comes first, as the one sessions use.
+    expect(items.map((item) => [item.source.scope, item.status, item.notes.at(-1)])).toEqual([
+      ["project", "loaded", undefined],
+      [
+        "user",
+        "loaded",
+        "Not used: .claude/output-styles/review.md defines “review” too and takes its place.",
+      ],
     ]);
   });
 });

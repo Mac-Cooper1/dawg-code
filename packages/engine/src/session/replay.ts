@@ -16,6 +16,12 @@ export interface SessionState {
   archived: boolean;
   tasks: TaskItem[];
   additionalDirectories: string[];
+  /** Added (Phase 4, round 5): the agent the session runs as; absent or null for none. */
+  agent?: string | null;
+  /** Added (round 5, review): the mode is the agent's, worked out again at each opening. */
+  modeFromAgent?: boolean;
+  /** Added (round 5, review): a project's settings file named the agent. */
+  agentFromProject?: boolean;
 }
 
 export interface SessionSnapshot {

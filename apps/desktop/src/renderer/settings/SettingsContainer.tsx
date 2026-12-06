@@ -7,9 +7,12 @@ import { useActions, useAppStore } from "../state/store.ts";
 import { HooksPage } from "./HooksPage.tsx";
 import { McpPage } from "./McpPage.tsx";
 import { ModelsPage } from "./ModelsPage.tsx";
+import { OutputStylePicker } from "./OutputStylePicker.tsx";
 import { PermissionsPage, permissionProjects } from "./PermissionsPage.tsx";
+import { PluginsPage } from "./PluginsPage.tsx";
 import { ProjectSetupPageContainer } from "./ProjectSetupPageContainer.tsx";
 import { SettingsView } from "./SettingsView.tsx";
+import { ShortcutsPage } from "./ShortcutsPage.tsx";
 import { SkillsPage } from "./SkillsPage.tsx";
 import { SubagentsPage } from "./SubagentsPage.tsx";
 import { WebPage } from "./WebPage.tsx";
@@ -161,6 +164,83 @@ function McpPageContainer() {
   );
 }
 
+/**
+ * Settings → Plugins (round 5): the sidebar's projects, starting with the selected session's
+ * (else the first), and the engine's plugins and marketplaces through the store.
+ */
+function PluginsPageContainer() {
+  const sessions = useAppStore((store) => store.sessions);
+  const names = useAppStore((store) => store.projects);
+  const homeDir = useAppStore((store) => store.homeDir);
+  const selected = useAppStore((store) =>
+    store.layout.selectedSessionId === null
+      ? null
+      : (store.sessions[store.layout.selectedSessionId]?.summary.projectDir ?? null),
+  );
+  const actions = useActions();
+  const projects = useMemo(() => permissionProjects(sessions, names), [sessions, names]);
+  return (
+    <PluginsPage
+      projects={projects}
+      initialProject={selected ?? projects[0]?.dir ?? null}
+      homeDir={homeDir}
+      listPlugins={actions.listPlugins}
+      previewPlugin={actions.previewPlugin}
+      installPlugin={actions.installPlugin}
+      updatePlugin={actions.updatePlugin}
+      removePlugin={actions.removePlugin}
+      setPluginEnabled={actions.setPluginEnabled}
+      approvePlugin={actions.approvePlugin}
+      addMarketplace={actions.addMarketplace}
+      updateMarketplace={actions.updateMarketplace}
+      removeMarketplace={actions.removeMarketplace}
+      browseMarketplace={actions.browseMarketplace}
+    />
+  );
+}
+
+/**
+ * Settings → General → Output style (round 5): the sidebar's projects, starting with the selected
+ * session's (else the first), and the engine's styles through the store.
+ */
+function OutputStylePickerContainer() {
+  const sessions = useAppStore((store) => store.sessions);
+  const names = useAppStore((store) => store.projects);
+  const homeDir = useAppStore((store) => store.homeDir);
+  const selected = useAppStore((store) =>
+    store.layout.selectedSessionId === null
+      ? null
+      : (store.sessions[store.layout.selectedSessionId]?.summary.projectDir ?? null),
+  );
+  const ready = useAppStore((store) => store.connection.phase === "ready");
+  const actions = useActions();
+  const projects = useMemo(() => permissionProjects(sessions, names), [sessions, names]);
+  return (
+    <OutputStylePicker
+      projects={projects}
+      initialProject={selected ?? projects[0]?.dir ?? null}
+      homeDir={homeDir}
+      ready={ready}
+      listOutputStyles={actions.listOutputStyles}
+      selectOutputStyle={actions.selectOutputStyle}
+    />
+  );
+}
+
+/** Settings → Shortcuts with the keybindings files (round 5), and a button to open dawg's. */
+function ShortcutsPageContainer() {
+  const keybindings = useAppStore((store) => store.keybindings);
+  const homeDir = useAppStore((store) => store.homeDir);
+  const actions = useActions();
+  return (
+    <ShortcutsPage
+      keybindings={keybindings}
+      homeDir={homeDir}
+      onOpenKeybindings={() => run(actions.openKeybindings())}
+    />
+  );
+}
+
 /** Settings → Web: the search service, through the bridge; links open in the browser. */
 function WebPageContainer() {
   const actions = useActions();
@@ -202,7 +282,10 @@ export function SettingsContainer() {
       skillsPage={<SkillsPageContainer />}
       subagentsPage={<SubagentsPageContainer />}
       mcpPage={<McpPageContainer />}
+      pluginsPage={<PluginsPageContainer />}
       webPage={<WebPageContainer />}
+      outputStyle={<OutputStylePickerContainer />}
+      shortcutsPage={<ShortcutsPageContainer />}
       notices={<SettingsNotices />}
       onSelectPage={(next) => actions.setSettingsPage(next)}
       onSetAppearance={(next) => run(actions.setAppearance(next))}

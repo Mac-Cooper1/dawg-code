@@ -127,6 +127,8 @@ Renderer (React, sandboxed) ──typed preload API──▶ Main ──▶ sett
 | `src/renderer/settings/McpPage.tsx` | Settings → MCP servers: each server's source, transport, state and tools, restart and a switch (`mcp.list`, `mcp.restart`, `mcp.setEnabled`), and the import of Claude Code's servers after showing what would be copied (`mcp.importPreview`, `mcp.import`). "Sign in" on a remote server that needs it opens the authorization page through `openExternal` (`mcp.signIn`), "Signing in…" offers Cancel (`mcp.cancelSignIn`), and a signed-in server offers "Sign out" (`mcp.signOut`); `e2e/mcp-sign-in.spec.ts` runs it against the engine's test authorization server, with `shell.openExternal` stubbed. MCP calls in the transcript are `transcript/McpToolBody.tsx`; the composer's `@` menu offers the session's resources and its `/` menu the servers' prompts (`mcp.session`, `composer/mcpResources.ts`). The mock engine's servers are `src/mock-engine/mcp.ts` |
 | `src/renderer/cards/ElicitationCard.tsx` | An MCP server's request for input (`elicitation.requested`, answered with `elicitation.respond`), drawn where decision cards are and labelled with the server: a form built from the request's fields (each checked with the protocol's `elicitationFieldIssue` when left and on Submit; Submit, Decline, Cancel), or a page to open, showing its site and whole address and opened in the browser only on "Open page". The server's words are plain text, never Markdown or links. It waits and notifies like a question; a message typed meanwhile declines it and is queued behind the turn. One a subagent's call caused is shown in the parent's transcript and names the agent, as its permission cards do. The mock engine scripts one for a prompt that mentions "MCP form" or "MCP page" (`src/mock-engine/elicitation.ts`), and `e2e/mcp-elicitation.spec.ts` fills one on the real engine against `packages/engine/src/mcp/__fixtures__/elicit-server.ts`; `ListMcpResourcesTool` and `ReadMcpResourceTool` calls draw with the MCP result body |
 | `src/renderer/settings/ProjectSetupPage.tsx` | Settings → Project setup: the compatibility report for a project and the home folder (`project.inspect`, through `actions.inspectProject`), grouped as Loaded, Needs approval, Partly supported, Not supported and Invalid, with the consent shown read-only and "Review…" opening the trust dialog. The first time a session's project with a Claude Code setup is shown, `state/project-setup.ts` says what was found in a notice that links there, once per project (`projectSetupNoticed` in the desktop settings). The mock engine's report is `src/mock-engine/compat.ts` |
+| Output styles, status line | Settings → General → Output style (`settings/OutputStylePicker.tsx`): the styles with where each comes from, saved at once in dawg's own file (`outputStyles.list`, `outputStyles.select`; the mock engine's are `src/mock-engine/output-styles.ts`). The status line is drawn under the composer (`composer/StatusLine.tsx`) from `statusLine.updated` and the snapshot, colours mapped to the theme. `e2e/presentation.spec.ts` runs both on the real engine |
+| Keybindings | Main reads `~/.dawg/keybindings.json` over `~/.claude/keybindings.json`, watches both and sends the result to every window (`src/main/keybindings.ts`, `keybindings` in the bridge). The window turns it into a keymap (`app/commands/keymap.ts`): bound keys run palette actions or send `/name`, chords wait 3 s, and an action's keys in the menu bar, the palette and Settings → Shortcuts follow the file. `/keybindings` typed in the composer, or the palette's "Open the keybindings file", makes the file if needed and opens it |
 | `src/renderer/ui`, `styles`, `lib` | Shared primitives, design tokens, formatting helpers |
 | `e2e` | Playwright tests that drive the built app |
 
@@ -190,9 +192,16 @@ the watchdog as main starts it, that the menu opens the notices, and that nothin
 the real home. CI's `package` job packages both architectures on every pull request, runs this
 test on each, and keeps the `.dmg` and `.zip` for 7 days.
 
-Not yet: signing, notarization, auto-update and the release workflow (Phase 5, Part A). The
-settings signing will need are in `electron-builder.config.ts`, switched off (`identity: null`,
-so no build looks for a certificate). A build made on the Mac itself opens directly. One
+Signing and notarization run only in the release workflow (`.github/workflows/release.yml`), and
+only when its secrets are set (the `release` environment's: CONTRIBUTING.md, "Releasing"):
+`node packaging/package.ts --arch <arch> --sign` turns them on
+(`packaging/signing.ts`) and stops first if `CSC_LINK`, `CSC_KEY_PASSWORD` or a notarization set
+(`APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, or `APPLE_ID`,
+`APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`) is missing. The app is signed, notarized and
+stapled; the `.dmg` around it is left unsigned, since electron-builder notarizes only the app. Every
+other build is unsigned, as
+`electron-builder.config.ts` says (`identity: null`, so no build looks for a certificate). Not
+yet: auto-update. A build made on the Mac itself opens directly. One
 downloaded from the internet (CI's artifacts included) carries the quarantine flag, and
 Gatekeeper refuses it ("cannot be opened" or "is damaged"). To open it on your own Mac, after
 copying it to Applications, clear the flag:
@@ -202,6 +211,23 @@ xattr -dr com.apple.quarantine /Applications/dawg-code.app
 ```
 
 or try to open it once, then choose Open Anyway in System Settings → Privacy & Security.
+
+The x64 app on an Apple silicon Mac runs through Rosetta. Main reads
+`app.runningUnderARM64Translation` and the model manager then treats the Mac as an Intel one for
+local models (`translated` in `src/main/models/manager.ts`): the welcome screen and Settings →
+Models say so and link to the releases page for the Apple silicon download.
+
+## Diagnostics
+
+| Where | What |
+| --- | --- |
+| `src/main/diagnostics/log.ts` | `<data root>/logs/main.log`: main's console (and so the engine host's output) copied line by line, redacted and stamped, rotated at 5 MB with three older files. The console prints as before |
+| `src/main/diagnostics/redact.ts` | What a log line loses: keys and tokens by name and by shape (inside other values too), Authorization values, OAuth values, a URL's password, private key blocks, and prompt, tool and file text (replaced by its length). Lines are cut to 8,000 characters before they are searched |
+| `src/main/diagnostics/crash.ts` | Electron's crash reporter, uploads off, dumps in `<data root>/crashes`, set before it starts |
+| `src/main/diagnostics/export.ts`, `ipc.ts` | Export diagnostics: what a zip holds (listed to the person first), the zip (`ditto`), saved where main's save panel says; Show in Finder only for a zip saved in this run |
+| `src/renderer/diagnostics/` | The dialog, opened from Help → Export diagnostics…, the palette and Settings → General; the transcript and crash reports go in only when their boxes, which start off, are ticked |
+
+`e2e/diagnostics.spec.ts` runs the export on the mock engine with the save panel stubbed and a fake crash dump in the data root.
 
 ## Conventions
 

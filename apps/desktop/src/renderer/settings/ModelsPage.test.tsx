@@ -172,6 +172,31 @@ describe.each(THEMES)("Settings → Models (%s)", (theme) => {
     );
   });
 
+  it("on the Intel app under Rosetta, says the Apple silicon download runs models here", async () => {
+    const state = mockModelsState();
+    const { actions, user } = setup(theme, {
+      ...state,
+      machine: { ...state.machine, translated: true },
+    });
+    const notice = screen.getByRole("region", { name: "This is the Intel version of dawg-code" });
+    expect(notice).toHaveTextContent(/runs through Rosetta, so it cannot run models here/);
+    await user.click(
+      within(notice).getByRole("button", { name: "Get the Apple silicon download" }),
+    );
+    expect(actions.openExternal).toHaveBeenCalledWith(
+      "https://github.com/Mac-Cooper1/dawg-code/releases",
+    );
+    // A model file would need the runtime this app does not carry for this Mac.
+    expect(screen.queryByRole("button", { name: "Add a model file (.gguf)…" })).toBeNull();
+    // Servers still work.
+    expect(screen.getByRole("heading", { level: 2, name: /^Servers/ })).toBeInTheDocument();
+  });
+
+  it("has no Rosetta notice on an Apple silicon Mac running its own app", () => {
+    setup(theme);
+    expect(screen.queryByText("This is the Intel version of dawg-code")).toBeNull();
+  });
+
   it("shows downloads with their controls", async () => {
     const state = mockModelsState();
     const { actions, user } = setup(theme, {

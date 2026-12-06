@@ -220,11 +220,13 @@ function SkillRow(props: {
           )}
         </span>
         <Tag>
-          {item.source.scope === "user"
-            ? "Personal"
-            : item.source.scope === "nested"
-              ? "Folder"
-              : "Project"}
+          {item.source.plugin !== undefined
+            ? "Plugin"
+            : item.source.scope === "user"
+              ? "Personal"
+              : item.source.scope === "nested"
+                ? "Folder"
+                : "Project"}
         </Tag>
         {notUsed && <Tag>Not used</Tag>}
         {status !== undefined && <Tag tone={status.tone}>{status.label}</Tag>}

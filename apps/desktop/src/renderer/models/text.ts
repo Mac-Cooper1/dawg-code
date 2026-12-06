@@ -124,10 +124,20 @@ export function downloadAnnouncement(download: DownloadState): string {
   }
 }
 
-/** "Apple silicon" or "Intel". */
+/** "Apple silicon" or "Intel"; "Apple silicon, this app through Rosetta" for the Intel app there. */
 export function archName(machine: MachineInfo): string {
+  if (machine.translated) return "Apple silicon, this app through Rosetta";
   return machine.arch === "arm64" ? "Apple silicon" : "Intel";
 }
+
+/**
+ * The Intel app on an Apple silicon Mac (machine.translated): why no model runs here, and what
+ * to do. The welcome screen and Settings → Models say the same.
+ */
+export const ROSETTA_TITLE = "This is the Intel version of dawg-code";
+export const ROSETTA_TEXT =
+  "This Mac has Apple silicon, but this copy of dawg-code is built for Intel Macs and runs through Rosetta, so it cannot run models here. The Apple silicon download runs models on this Mac. Until then, use a model on another computer.";
+export const ROSETTA_LINK = "Get the Apple silicon download";
 
 const ORIGIN_TAGS: Record<ModelOption["origin"], string> = {
   catalog: "Downloaded by dawg",

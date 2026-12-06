@@ -582,6 +582,11 @@ export const SessionSummarySchema = z.object({
     .nullable(),
   /** Sequence number of the session's latest event; 0 when it has none. */
   lastSeq: z.number().int().nonnegative(),
+  /**
+   * Added (Phase 4, round 5): the agent the session runs as (`--agent`, the `agent` setting or
+   * `session.create`'s `agent`), by name. Null or absent when it runs as dawg itself.
+   */
+  agent: z.string().min(1).nullable().optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 
@@ -611,6 +616,11 @@ export const CommandInfoSchema = z.object({
   source: z.enum(["builtin", "user", "project"]).optional(),
   /** A slash command, or a skill the person can also run by name. Missing means a command. */
   kind: z.enum(["command", "skill"]).optional(),
+  /**
+   * The plugin it comes from, by its manifest name (the part before the colon in a namespaced
+   * name). Missing when it is not a plugin's. `source` then says where the plugin is turned on.
+   */
+  plugin: z.string().optional(),
 });
 export type CommandInfo = z.infer<typeof CommandInfoSchema>;
 
@@ -650,6 +660,12 @@ export const CompatSourceSchema = z.object({
    * files; nested: a folder inside the project; flags: the command line.
    */
   scope: z.enum(["user", "project", "local", "nested", "flags"]),
+  /**
+   * The plugin that supplies it, as `name@marketplace`. Missing when it is not a plugin's. A
+   * plugin's `scope` is the scope it is installed or turned on in, and `origin` says whether dawg
+   * or Claude Code installed it.
+   */
+  plugin: z.string().optional(),
 });
 export type CompatSource = z.infer<typeof CompatSourceSchema>;
 

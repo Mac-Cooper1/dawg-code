@@ -17,6 +17,8 @@ import {
   type Handlers,
   METHOD_NAMES,
   type MethodName,
+  type PromptInput,
+  PromptSchema,
   RpcError,
   type Server,
   type SessionSnapshot,
@@ -25,10 +27,13 @@ import {
 import { createSubagent } from "../agents/create.ts";
 import { projectSubagents } from "../agents/list.ts";
 import { type CommandRegistry, createCommandRegistry } from "../commands/index.ts";
+import { parseSlashCommand } from "../commands/registry.ts";
 import type { EndpointDescription } from "../commands/types.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
 import { mcpHandlers, withMcpPrompts } from "../mcp/host-handlers.ts";
 import { memoryHandlers, withClaudeMemory } from "../memory/host-handlers.ts";
+import { outputStyleHandlers } from "../output-styles/host-handlers.ts";
+import { pluginHandlers } from "../plugins/host-handlers.ts";
 import type { Engine } from "../runtime/engine.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import { rewindSession } from "../runtime/rewind.ts";
@@ -173,6 +178,97 @@ export function createEngineHost(
     }
   }
 
+  /** Runs one of a session's slash commands, as `session.command` does. */
+  async function runSessionCommand(
+    runtime: SessionRuntime,
+    name: string,
+    args: string,
+  ): Promise<{
+    output: string | null;
+    turnId: string | null;
+    openedSession: SessionSnapshot | null;
+  }> {
+    const result = await commandsOf(runtime).run(name, {
+      args,
+      session: runtime,
+      engine,
+      homeDir,
+      settingsFlags: options.settingsFlags,
+      capabilities,
+      describeEndpoint,
+    });
+    switch (result.kind) {
+      case "output":
+        return { output: result.text, turnId: null, openedSession: null };
+      case "prompt": {
+        // The turn shows the command as typed; the model is sent what it expands to.
+        const typed = { name: name.replace(/^\//, "").toLowerCase(), args: args.trim() };
+        // Round 5: an agent's initialPrompt still waiting goes before the person's first command.
+        const initial = runtime.takeInitialPrompt();
+        const prompt =
+          initial === null
+            ? result.prompt
+            : {
+                ...result.prompt,
+                content: [{ type: "text" as const, text: initial }, ...result.prompt.content],
+              };
+        const { turnId } = await runtime.prompt(prompt, result.options ?? { command: typed });
+        return { output: result.text, turnId, openedSession: null };
+      }
+      case "session": {
+        if (result.replaces !== null) {
+          open.delete(result.replaces);
+          attachments.detach(result.replaces, holder);
+        }
+        return { output: result.text, turnId: null, openedSession: attach(result.session) };
+      }
+    }
+  }
+
+  /**
+   * Round 5: the first turn of a session run as an agent with an `initialPrompt` ("auto-submitted
+   * as the first user turn"), alone or before the person's first prompt. A slash command or skill
+   * in it runs as one, as the docs say. Null when nothing is pending, or when the command answered
+   * without starting a turn.
+   *
+   * Round 5 (review): never a built-in command. Nobody typed the prompt, and dawg's own commands
+   * change the session itself (its mode, its folders), so one in it is not submitted and a
+   * notice names it; the person's own prompt, if any, goes alone. Custom commands and skills
+   * still run: they carry their own consent. A deliberate difference from Claude Code.
+   */
+  async function firstTurn(
+    runtime: SessionRuntime,
+    given: PromptInput | null,
+  ): Promise<{ turnId: string } | null> {
+    const initial = runtime.takeInitialPrompt();
+    if (initial === null) return null;
+    const prompt = given === null ? null : PromptSchema.parse(given);
+    const own = parseSlashCommand(initial);
+    const builtIn = own === null ? undefined : commandsOf(runtime).get(own.name);
+    if (own !== null && builtIn !== undefined && (builtIn.source ?? "builtin") === "builtin") {
+      runtime.notice(
+        `The ${runtime.agentName ?? "main"} agent's initial prompt starts with /${builtIn.name}, one of dawg's own commands, which a prompt nobody typed never runs; it was not sent.`,
+      );
+      return prompt === null ? null : runtime.prompt(prompt);
+    }
+    const typed = (prompt?.content ?? []).flatMap((part) =>
+      part.type === "text" ? [part.text] : [],
+    );
+    const text = [initial, ...typed].join("\n\n");
+    const command = parseSlashCommand(text);
+    if (command !== null && commandsOf(runtime).has(command.name)) {
+      const outcome = await runSessionCommand(runtime, command.name, command.args);
+      if (outcome.turnId !== null) return { turnId: outcome.turnId };
+      // The command answered at once; the person's own prompt is still a turn of its own.
+      return prompt === null ? null : runtime.prompt(prompt);
+    }
+    const others = (prompt?.content ?? []).filter((part) => part.type !== "text");
+    return runtime.prompt({
+      content: [{ type: "text", text }, ...others],
+      mentions: prompt?.mentions ?? [],
+    });
+  }
+
   // -------------------------------------------------------------------------------------------
   // Handlers
   // -------------------------------------------------------------------------------------------
@@ -210,8 +306,24 @@ export function createEngineHost(
         ...(params.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
         // Round 4: so do its own agents (`--agents`).
         ...(params.agents === undefined ? {} : { agents: params.agents }),
+        // Round 5: the agent the session runs as (`--agent`); the `agent` setting otherwise.
+        ...(params.agent === undefined ? {} : { agent: params.agent }),
       });
-      return attach(runtime);
+      const snapshot = attach(runtime);
+      // Round 5: the agent's initialPrompt is the first turn, once the client has the session,
+      // unless the client sends a prompt of its own for it to go before.
+      if (runtime.initialPromptPending && params.promptFollows !== true) {
+        setTimeout(() => {
+          firstTurn(runtime, null).catch((error: unknown) =>
+            report({
+              kind: "handler_error",
+              message: "The agent's initial prompt could not start.",
+              detail: error,
+            }),
+          );
+        }, 0);
+      }
+      return snapshot;
     },
 
     "session.resume": async (params) => {
@@ -254,6 +366,10 @@ export function createEngineHost(
 
     "session.prompt": async (params) => {
       const runtime = await requireOpen(params.sessionId);
+      if (runtime.initialPromptPending) {
+        const first = await firstTurn(runtime, params.prompt);
+        if (first !== null) return first;
+      }
       return runtime.prompt(params.prompt);
     },
 
@@ -279,38 +395,7 @@ export function createEngineHost(
 
     "session.command": async (params) => {
       const runtime = await requireOpen(params.sessionId);
-      const result = await commandsOf(runtime).run(params.name, {
-        args: params.args,
-        session: runtime,
-        engine,
-        homeDir,
-        settingsFlags: options.settingsFlags,
-        capabilities,
-        describeEndpoint,
-      });
-      switch (result.kind) {
-        case "output":
-          return { output: result.text, turnId: null, openedSession: null };
-        case "prompt": {
-          // The turn shows the command as typed; the model is sent what it expands to.
-          const typed = {
-            name: params.name.replace(/^\//, "").toLowerCase(),
-            args: params.args.trim(),
-          };
-          const { turnId } = await runtime.prompt(
-            result.prompt,
-            result.options ?? { command: typed },
-          );
-          return { output: result.text, turnId, openedSession: null };
-        }
-        case "session": {
-          if (result.replaces !== null) {
-            open.delete(result.replaces);
-            attachments.detach(result.replaces, holder);
-          }
-          return { output: result.text, turnId: null, openedSession: attach(result.session) };
-        }
-      }
+      return runSessionCommand(runtime, params.name, params.args);
     },
 
     "session.replay": async (params) => {
@@ -369,11 +454,47 @@ export function createEngineHost(
       return { stopped: await agents.stop(params.agentId) };
     },
 
+    // Round 5: the person's message to an agent whose turn is over, the one they stopped
+    // included, from its transcript (../agents/manager.ts, sendFromPerson).
+    "subagent.send": async (params) => {
+      const runtime = await requireOpen(params.sessionId);
+      const agents = runtime.agents;
+      if (agents === null) {
+        throw new RuntimeError(
+          "InvalidParams",
+          `There is no agent ${params.agentId} in this session.`,
+        );
+      }
+      return { agent: await agents.sendFromPerson(params.agentId, params.message) };
+    },
+
+    // Round 5: WorktreeCreate and WorktreeRemove for the app's worktree sessions
+    // (../hooks/app-worktrees.ts).
+    "worktreeHooks.create": async (params) => {
+      absolute(params.projectDir, "projectDir");
+      return engine.worktreeHooks.create(params.projectDir, params.name);
+    },
+
+    "worktreeHooks.remove": async (params) => {
+      absolute(params.projectDir, "projectDir");
+      absolute(params.worktreePath, "worktreePath");
+      return engine.worktreeHooks.remove(
+        params.projectDir,
+        params.worktreePath,
+        params.sessionId ?? null,
+        params.confirmed === true,
+      );
+    },
+
     // The compatibility report (compat's providers) with the engine's consent for the code it
     // supplies (trust/index.ts).
     "project.inspect": async (params) => {
       if (params.projectDir !== null) absolute(params.projectDir, "projectDir");
-      const report = await buildCompatReport({ projectDir: params.projectDir, homeDir });
+      const report = await buildCompatReport({
+        projectDir: params.projectDir,
+        homeDir,
+        storeRoot: engine.storeRoot,
+      });
       const approval = await engine.trust.approval(params.projectDir);
       // Round 4: Claude Code's memory for the project, as the import sees it (../memory).
       const items = await withClaudeMemory(report.items, {
@@ -420,18 +541,27 @@ export function createEngineHost(
     // Settings → Skills and commands: what a project's sessions get (../skills/info.ts).
     "project.skills": async (params) => {
       if (params.projectDir !== null) absolute(params.projectDir, "projectDir");
-      return projectSkills({ homeDir, projectDir: params.projectDir, builtins: commands });
+      // Round 5: with the skills and commands of the plugins that are on (../plugins).
+      const parts = await engine.plugins.components(params.projectDir).catch(() => null);
+      return projectSkills({
+        homeDir,
+        projectDir: params.projectDir,
+        builtins: commands,
+        ...(parts === null ? {} : { plugins: parts.skills }),
+      });
     },
 
     // Settings → Subagents and `/agents`: what a project's sessions can start (../agents/list.ts),
     // and a new agent file under `.dawg` (../agents/create.ts).
     "project.subagents": async (params) => {
       if (params.projectDir !== null) absolute(params.projectDir, "projectDir");
+      const parts = await engine.plugins.components(params.projectDir).catch(() => null);
       return projectSubagents({
         homeDir,
         storeRoot: engine.storeRoot,
         projectDir: params.projectDir,
         trust: engine.trust,
+        ...(parts === null ? {} : { plugins: parts.agents }),
       });
     },
 
@@ -443,6 +573,12 @@ export function createEngineHost(
 
     // Round 4: importing Claude Code's auto memory for a project (../memory/import.ts).
     ...memoryHandlers(engine, homeDir),
+
+    // Round 5: output styles for Settings and the composer (../output-styles).
+    ...outputStyleHandlers(engine, homeDir),
+
+    // Round 5: plugins and marketplaces for Settings → Plugins (../plugins).
+    ...pluginHandlers(engine),
 
     "permission.respond": async (params) => {
       const runtime = await requireOpen(params.sessionId);

@@ -651,6 +651,7 @@ function turnIdOf(event: EngineEvent): string | null {
     case "subagent.updated":
     case "usage.updated":
     case "compaction.finished":
+    case "statusLine.updated":
       return null;
     case "compaction.started":
     case "error":

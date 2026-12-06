@@ -101,3 +101,70 @@ describe.each(THEMES)("NewSessionDialog (%s)", (theme) => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
+
+describe.each(THEMES)("NewSessionDialog's agent (%s)", (theme) => {
+  const agents = [
+    { name: "code-reviewer", description: "Reviews the diff with care" },
+    { name: "writer", description: "" },
+  ];
+
+  it("offers no agent choice when the project has none", () => {
+    setup(theme);
+    expect(screen.queryByLabelText("Agent")).not.toBeInTheDocument();
+  });
+
+  it("starts the session as the chosen agent, and says what each choice means", async () => {
+    const user = userEvent.setup();
+    const test = setup(theme, { agents });
+    const select = screen.getByLabelText("Agent");
+    expect(select).toHaveValue("");
+    expect(select).toHaveAccessibleDescription("The session runs as dawg itself.");
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["None", "code-reviewer", "writer"]);
+    await user.selectOptions(select, "writer");
+    expect(select).toHaveAccessibleDescription("The session runs as the writer agent.");
+    await user.selectOptions(select, "code-reviewer");
+    expect(select).toHaveAccessibleDescription("Reviews the diff with care");
+    await user.click(screen.getByRole("button", { name: /Start session/ }));
+    expect(test.actions.answerNewSessionOffer).toHaveBeenCalledWith({
+      worktree: null,
+      agent: "code-reviewer",
+    });
+  });
+
+  // Round 5 (review): "None" means no agent at all, and the default is named with its file.
+  it("starts on the agent the settings name, saying which file, and None turns it off", async () => {
+    const user = userEvent.setup();
+    const test = setup(theme, {
+      agents,
+      defaultAgent: { name: "writer", file: ".dawg/settings.json" },
+    });
+    const select = screen.getByLabelText("Agent");
+    expect(select).toHaveValue("writer");
+    expect(select).toHaveAccessibleDescription(
+      "The session runs as the writer agent. It is the default here: .dawg/settings.json names it.",
+    );
+    await user.selectOptions(select, "");
+    expect(select).toHaveAccessibleDescription(
+      "The session runs as dawg itself, not as writer, the agent .dawg/settings.json names.",
+    );
+    await user.click(screen.getByRole("button", { name: /Start session/ }));
+    expect(test.actions.answerNewSessionOffer).toHaveBeenCalledWith({
+      worktree: null,
+      agent: null,
+    });
+  });
+
+  it("leaves the default unnamed, so the engine applies its rules for the setting", async () => {
+    const user = userEvent.setup();
+    const test = setup(theme, {
+      agents,
+      defaultAgent: { name: "writer", file: ".dawg/settings.json" },
+    });
+    await user.click(screen.getByRole("button", { name: /Start session/ }));
+    expect(test.actions.answerNewSessionOffer).toHaveBeenCalledWith({ worktree: null });
+  });
+});

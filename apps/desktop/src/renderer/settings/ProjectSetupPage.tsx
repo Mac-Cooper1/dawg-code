@@ -491,6 +491,7 @@ function Item(props: { item: CompatItem; homeDir: string; onImportMemory: (() =>
         <span className={styles.name}>{item.name}</span>
         <span className={styles.where}>
           {SCOPE_LABEL[item.source.scope]} · {origin}
+          {item.source.plugin !== undefined && ` · plugin ${item.source.plugin}`}
         </span>
         {importable && (
           <Button size="sm" className={styles.itemAction} onClick={() => props.onImportMemory?.()}>

@@ -155,11 +155,14 @@ export class SessionSkills {
     cwd: string;
     projectDir: string;
     contextWindow: number | null;
+    /** Added (round 5): the skills and commands of the plugins in force (../plugins). */
+    plugins?: readonly SkillDefinition[];
   }): Promise<SessionSkills> {
     const set = await loadSkills({
       homeDir: input.homeDir,
       cwd: input.cwd,
       projectDir: input.projectDir,
+      ...(input.plugins === undefined ? {} : { plugins: input.plugins }),
     });
     return new SessionSkills(set.active, input.contextWindow);
   }

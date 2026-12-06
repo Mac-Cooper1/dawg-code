@@ -110,6 +110,12 @@ export async function openSession(
     if (mcpServers !== null) params.mcpServers = mcpServers;
     if (options.strictMcpConfig) params.strictMcpConfig = true;
     if (agents !== null) params.agents = agents;
+    // Round 5: the agent the session runs as. Its initialPrompt goes before a prompt given now
+    // (always one with -p); without one, the engine sends it as the first turn on its own.
+    if (options.agent !== null) params.agent = options.agent;
+    if (options.print || (options.prompt !== null && options.prompt.trim() !== "")) {
+      params.promptFollows = true;
+    }
     return client.request("session.create", params);
   };
   // Round 4: `--mcp-config` and `--strict-mcp-config` apply to a resumed session too, for this

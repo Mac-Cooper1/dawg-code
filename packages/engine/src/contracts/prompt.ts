@@ -93,6 +93,12 @@ export interface PromptAssembler {
      * absent for the main agent.
      */
     agent?: string;
+    /**
+     * Added (round 5): the session's output style (../output-styles), last. A style that does not
+     * keep the coding instructions leaves out the core instructions' section on working on code.
+     * Absent for the default style.
+     */
+    style?: { name: string; prompt: string; keepCodingInstructions: boolean };
   }): PromptPrefix;
   /** The session-context message: written once at session start and never rewritten. */
   sessionContext(environment: SessionEnvironment): UserMessage;

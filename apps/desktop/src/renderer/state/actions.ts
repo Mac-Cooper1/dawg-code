@@ -29,7 +29,7 @@ import type {
   WorkspaceInfo,
   WorktreeInfo,
 } from "../../shared/bridge.ts";
-import { basename } from "../lib/format.ts";
+import { basename, displayPath } from "../lib/format.ts";
 import { nextMode } from "../lib/modes.ts";
 import type { FrameScheduler } from "./batcher.ts";
 import { createEngineConnection, type EngineConnection, type SyncInfo } from "./connection.ts";
@@ -44,7 +44,9 @@ import {
   needsSetup,
   sameOptions,
 } from "./models.ts";
+import { outputStyleActions } from "./output-styles.ts";
 import { requestPaneFile } from "./pane-requests.ts";
+import { pluginActions } from "./plugins.ts";
 import { watchProjectSetup } from "./project-setup.ts";
 import * as queue from "./queue.ts";
 import { emptyEngineSlice, reduceAll } from "./reducer.ts";
@@ -75,6 +77,12 @@ import {
   windowStateOf,
 } from "./window-state.ts";
 import { orderBranches, suggestWorktreeName } from "./worktree-names.ts";
+
+/**
+ * A worktree made for a new session: by git (main's `worktrees.create`), or, round 5, by the
+ * project's WorktreeCreate hooks (`byHook`), which also remove it.
+ */
+type NewWorktree = Pick<WorktreeInfo, "path"> & { byHook?: boolean };
 
 export interface RuntimeDeps {
   bridge: DawgBridge;
@@ -618,9 +626,34 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     return summary && summary.cwd !== summary.projectDir ? summary.cwd : null;
   }
 
-  /** Removes a finished session's worktree if it is clean and merged, saying what happened. */
-  async function cleanUpWorktree(worktreePath: string): Promise<void> {
+  /**
+   * Removes a finished session's worktree if it is clean and merged, saying what happened. Round
+   * 5: one a project's WorktreeCreate hook made is never git's to remove (`worktreeHooks.remove`);
+   * the engine keeps it and the notice says where it is.
+   */
+  async function cleanUpWorktree(
+    worktreePath: string,
+    owner: { projectDir: string; sessionId: SessionId } | null = null,
+  ): Promise<void> {
     try {
+      if (owner !== null) {
+        const hooked = await connection
+          .request("worktreeHooks.remove", {
+            projectDir: owner.projectDir,
+            worktreePath,
+            sessionId: owner.sessionId,
+          })
+          .catch(() => null);
+        if (hooked?.handled) {
+          notice(
+            hooked.removed
+              ? "Removed the worktree."
+              : `Kept the worktree: ${hooked.reason ?? "it could not be removed."}`,
+            "neutral",
+          );
+          return;
+        }
+      }
       const outcome = await bridge.worktrees.cleanup(worktreePath);
       notice(
         outcome.removed
@@ -640,6 +673,75 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       // Without an answer the session starts in the folder, as for any other folder.
       return null;
     }
+  }
+
+  /**
+   * Round 5: a new session's worktree. The project's approved WorktreeCreate hooks make it in
+   * place of git (`worktreeHooks.create`); without any, git makes it as before. Hooks that wait
+   * for the person's approval do not run, and a notice says so.
+   */
+  async function makeWorktree(input: {
+    projectDir: string;
+    name: string;
+    base: string;
+  }): Promise<NewWorktree> {
+    const hooked = await connection.request("worktreeHooks.create", {
+      projectDir: input.projectDir,
+      name: input.name,
+    });
+    if (hooked.path !== null) return { path: hooked.path, byHook: true };
+    if (hooked.waitingForApproval) {
+      notice(
+        "The project's WorktreeCreate hooks wait for your approval of its code, so git made the worktree.",
+        "neutral",
+      );
+    }
+    return bridge.worktrees.create(input);
+  }
+
+  /**
+   * Round 5: the agents a new session in the project can run as, for the dialog. The first dialog
+   * after launch can open before the engine is connected; the list is read once it is.
+   */
+  function loadOfferAgents(projectDir: string): void {
+    const read = () => {
+      connection
+        .request("project.subagents", { projectDir })
+        .then((result) => {
+          if (get().newSessionOffer?.projectDir !== projectDir) return;
+          const usable = result.agents.filter(
+            (agent) =>
+              !agent.builtIn && agent.status !== "invalid" && agent.status !== "overridden",
+          );
+          // Round 5 (review): the default the dialog starts on, and the file that names it.
+          const named = result.defaultAgent ?? null;
+          const defaultAgent =
+            named !== null && usable.some((agent) => agent.name === named.name)
+              ? {
+                  name: named.name,
+                  file: displayPath(named.source.path, projectDir, get().homeDir),
+                }
+              : null;
+          patchOffer({
+            agents: usable.map((agent) => ({ name: agent.name, description: agent.description })),
+            defaultAgent,
+          });
+        })
+        .catch(() => {
+          // Without the list, the dialog offers no agents.
+        });
+    };
+    if (get().connection.phase === "ready") {
+      read();
+      return;
+    }
+    const stop = store.subscribe((state) => {
+      if (state.newSessionOffer?.projectDir !== projectDir) stop();
+      else if (state.connection.phase === "ready") {
+        stop();
+        read();
+      }
+    });
   }
 
   function patchOffer(patch: Partial<NewSessionOffer>): void {
@@ -670,6 +772,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       error: start.error ?? null,
     };
     store.setState({ newSessionOffer: offer });
+    loadOfferAgents(projectDir);
     return new Promise((resolve) => {
       offerResolve = resolve;
     });
@@ -716,9 +819,9 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         error: "The project has no current branch. Choose one to start from.",
       });
     }
-    let made: WorktreeInfo;
+    let made: NewWorktree;
     try {
-      made = await bridge.worktrees.create({ projectDir, name: suggestedName, base: list.current });
+      made = await makeWorktree({ projectDir, name: suggestedName, base: list.current });
     } catch (error) {
       // The dialog says why, so another name or base can be tried.
       return offerNewSession(projectDir, list, {
@@ -736,7 +839,12 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
    */
   async function createSession(
     projectDir: string,
-    worktree: WorktreeInfo | null,
+    worktree: NewWorktree | null,
+    /**
+     * Round 5: the agent it runs as. Undefined: the one the `agent` setting names, if any.
+     * Round 5 (review): null for none.
+     */
+    agent?: string | null,
   ): Promise<SessionId | null> {
     const cwd = worktree?.path ?? projectDir;
     // Sessions store the model they use, so it is always one the picker knows.
@@ -746,11 +854,21 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         cwd,
         ...(worktree ? { projectDir } : {}),
         ...(model === null ? {} : { model }),
+        ...(agent === undefined ? {} : { agent }),
       }),
     );
     if (!snapshot) {
-      // The worktree was made for this session only.
-      if (worktree) void bridge.worktrees.cleanup(worktree.path).catch(() => {});
+      // The worktree was made for this session only; a hook's goes back through the hooks.
+      if (worktree?.byHook) {
+        // Round 5 (review): the only removal the app confirms on its own; nothing ran in it yet.
+        void connection
+          .request("worktreeHooks.remove", {
+            projectDir,
+            worktreePath: worktree.path,
+            confirmed: true,
+          })
+          .catch(() => {});
+      } else if (worktree) void bridge.worktrees.cleanup(worktree.path).catch(() => {});
       return null;
     }
     void track(
@@ -1082,6 +1200,17 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     unsubscribe.push(bridge.settings.onChange((settings) => store.setState({ settings })));
     unsubscribe.push(bridge.models.onState((state) => applyModelsState(state)));
     unsubscribe.push(bridge.models.onStatus((status) => applyModelStatus(status)));
+    // Keybindings (round 5); a preload left over from an older build has none.
+    const keybindings = bridge.keybindings as DawgBridge["keybindings"] | undefined;
+    if (keybindings) {
+      unsubscribe.push(keybindings.onChanged((state) => store.setState({ keybindings: state })));
+      void keybindings
+        .get()
+        .then((state) => {
+          if (!stopped && get().keybindings === null) store.setState({ keybindings: state });
+        })
+        .catch(() => {});
+    }
     const [settings, windowState] = await Promise.allSettled([
       bridge.settings.get(),
       bridge.windowState.load(),
@@ -1187,6 +1316,10 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
   // --- Actions ---------------------------------------------------------------------------------
 
   const actions: AppActions = {
+    // Settings → Plugins (round 5): each answers `{ error }` instead of a notice.
+    ...pluginActions((method, params) => connection.request(method, params), sentence),
+    // Settings → General's output style (round 5): each answers `{ error }` instead of a notice.
+    ...outputStyleActions((method, params) => connection.request(method, params), sentence),
     start() {
       started ??= startUp().catch((error: unknown) => {
         notice(`dawg-code could not start: ${errorText(error)}.`);
@@ -1241,7 +1374,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       if (choice === undefined) return startAsPreferred(projectDir, options?.ask ?? false);
       if (choice === false) return createSession(projectDir, null);
       const made = await request("Could not make the worktree", () =>
-        bridge.worktrees.create({ projectDir, name: choice.name, base: choice.base }),
+        makeWorktree({ projectDir, name: choice.name, base: choice.base }),
       );
       return made ? createSession(projectDir, made) : null;
     },
@@ -1253,11 +1386,11 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         return;
       }
       lastChoseWorktree = answer.worktree !== null;
-      let made: WorktreeInfo | null = null;
+      let made: NewWorktree | null = null;
       if (answer.worktree !== null) {
         patchOffer({ busy: true, error: null });
         try {
-          made = await bridge.worktrees.create({
+          made = await makeWorktree({
             projectDir: offer.projectDir,
             name: answer.worktree.name,
             base: answer.worktree.base,
@@ -1271,7 +1404,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       const resolve = offerResolve;
       offerResolve = null;
       store.setState({ newSessionOffer: null });
-      const id = await createSession(offer.projectDir, made);
+      const id = await createSession(offer.projectDir, made, answer.agent);
       resolve?.(id);
     },
     trackSession: (id) => track(id),
@@ -1293,6 +1426,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     },
     async archiveSession(id, archived = true) {
       const worktree = worktreePathOf(id);
+      const projectDir = get().sessions[id]?.summary.projectDir ?? null;
       const result = await request(
         archived ? "Could not archive the session" : "Could not unarchive the session",
         () => connection.request("session.archive", { sessionId: id, archived }),
@@ -1302,10 +1436,13 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       if (!archived) return;
       await closeTerminals(id);
       await forgetWorkspace(id);
-      if (worktree !== null) await cleanUpWorktree(worktree);
+      if (worktree !== null) {
+        await cleanUpWorktree(worktree, projectDir === null ? null : { projectDir, sessionId: id });
+      }
     },
     async deleteSession(id) {
       const worktree = worktreePathOf(id);
+      const projectDir = get().sessions[id]?.summary.projectDir ?? null;
       try {
         await connection.request("session.delete", { sessionId: id });
       } catch (error) {
@@ -1319,7 +1456,9 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       applyResult([{ type: "deleted", sessionId: id }]);
       await closeTerminals(id);
       await forgetWorkspace(id);
-      if (worktree !== null) await cleanUpWorktree(worktree);
+      if (worktree !== null) {
+        await cleanUpWorktree(worktree, projectDir === null ? null : { projectDir, sessionId: id });
+      }
     },
     markUnread(id) {
       setUi((ui) =>
@@ -1405,6 +1544,11 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     },
     async openConfigFile(path) {
       await attempt("Could not open the file", () => bridge.shell.openConfigFile(path));
+    },
+    async openKeybindings() {
+      const keybindings = bridge.keybindings as DawgBridge["keybindings"] | undefined;
+      if (!keybindings) return;
+      await attempt("Could not open the keybindings file", () => keybindings.open());
     },
     async listMcpServers(projectDir) {
       try {
@@ -1534,6 +1678,21 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         if (parsed !== null && parsed.args.trim() === "" && parsed.name === "agents") {
           clearDraftIf(sessionId, text);
           actions.setSettingsPage("subagents");
+          return;
+        }
+        // `/plugin` opens Settings → Plugins (round 5), where installing shows what a plugin holds
+        // before it confirms; with arguments it goes to the engine's command, for other clients'
+        // ways. Caught even from an engine that does not list it.
+        if ((parsed?.name === "plugin" && parsed.args.trim() === "") || trimmed === "/plugin") {
+          clearDraftIf(sessionId, text);
+          actions.setSettingsPage("plugins");
+          return;
+        }
+        // `/keybindings` (round 5) opens ~/.dawg/keybindings.json in the person's editor, made from
+        // a template when missing; the engine's command makes it and names it, for other clients.
+        if (trimmed === "/keybindings") {
+          clearDraftIf(sessionId, text);
+          await actions.openKeybindings();
           return;
         }
         const isCommand = parsed !== null;
@@ -1854,6 +2013,14 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     async stopSubagent(sessionId, agentId) {
       const result = await request("Could not stop the agent", () =>
         connection.request("subagent.stop", { sessionId, agentId }),
+      );
+      return result !== null;
+    },
+    async sendToSubagent(sessionId, agentId, message) {
+      const text = message.trim();
+      if (text === "") return false;
+      const result = await request("Could not send the message to the agent", () =>
+        connection.request("subagent.send", { sessionId, agentId, message: text }),
       );
       return result !== null;
     },

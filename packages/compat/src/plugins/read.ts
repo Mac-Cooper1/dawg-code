@@ -1,0 +1,1055 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: plugins write ${CLAUDE_PLUGIN_ROOT} and the other variables literally
+/**
+ * One plugin folder into the parts dawg runs (code.claude.com/docs/en/plugins-reference): skills,
+ * commands, agents, hooks and MCP servers, each namespaced with the plugin's name, with the
+ * plugin variables written in. Parts dawg does not run (LSP servers, themes, monitors, `bin/`)
+ * are listed with why, never dropped silently.
+ *
+ * Default places, and how the manifest's fields change them:
+ *   skills/<name>/SKILL.md   `skills` adds folders ("." is the plugin's root)
+ *   commands/**.md           `commands` replaces the folder (paths, or a map of named commands)
+ *   agents/**.md             `agents` replaces the folder (files)
+ *   hooks/hooks.json         `hooks` adds (files with a "hooks" key, or the events inline)
+ *   .mcp.json                `mcpServers` adds; a later server of the same name replaces one before
+ *   .lsp.json                `lspServers` (not supported yet)
+ *   output-styles/           `outputStyles` replaces the folder
+ */
+import { createHash } from "node:crypto";
+import { readdir, stat } from "node:fs/promises";
+import path from "node:path";
+import type { CompatItemStatus, CompatSource, PluginComponent } from "@dawg/protocol";
+import { defineAgent, emptyAgent, toolGrants } from "../agents/read.ts";
+import type { AgentDefinition } from "../agents/types.ts";
+import { type HookDefinition, type HookFile, parseHooksValue } from "../hooks/read.ts";
+import { hookSupport } from "../hooks/support.ts";
+import { compareCodeUnits } from "../internal/paths.ts";
+import { isPlainObject, listFiles, readFrontMatter, readJson, readText } from "../report/files.ts";
+import { defineSkill } from "../skills/read.ts";
+import { parseInjections } from "../skills/substitute.ts";
+import type { SkillDefinition } from "../skills/types.ts";
+import { pluginFiles } from "./files.ts";
+import {
+  componentPath,
+  defaultEnabled,
+  insideFolder,
+  isSafeName,
+  type ManifestRead,
+  manifestText,
+  pathList,
+  pluginNameProblem,
+  readManifest,
+  shownName,
+} from "./manifest.ts";
+import { splitPluginId } from "./sources.ts";
+import {
+  mentionsPluginData,
+  mentionsUserConfig,
+  type PluginVariables,
+  pluginDataDir,
+  pluginEnv,
+  substituteDeep,
+  substitutePluginPaths,
+  substitutePluginVariables,
+} from "./variables.ts";
+
+/** One MCP server a plugin defines. */
+export interface PluginMcpServer {
+  /** "plugin:<plugin>:<server>", as documented. */
+  name: string;
+  source: CompatSource;
+  /** With the plugin variables written in, and them set in a local server's `env`. */
+  raw: unknown;
+  /** As written, for consent. */
+  written: unknown;
+}
+
+export interface ReadPluginInput {
+  /** The plugin's folder (absolute): the installed version. */
+  root: string;
+  /** "name@marketplace": each part's `source.plugin`, and its data folder's name. */
+  id: string;
+  /** Who installed it, and the scope it is installed or turned on in, for each part's source. */
+  origin: CompatSource["origin"];
+  scope: CompatSource["scope"];
+  /** dawg's data root: `${CLAUDE_PLUGIN_DATA}` is `<storeRoot>/plugins/data/<id>`. */
+  storeRoot: string;
+  /** For `${CLAUDE_PROJECT_DIR}`; null leaves it as written. */
+  projectDir: string | null;
+  /**
+   * The marketplace entry the plugin was installed from, as written: with `strict` (the
+   * default) it adds to the manifest, or is the manifest when the plugin has none.
+   */
+  entry?: Readonly<Record<string, unknown>> | null;
+}
+
+export interface PluginRead {
+  id: string;
+  root: string;
+  /** The namespace of its parts: the manifest's name, else the folder's. */
+  name: string;
+  version: string | null;
+  description: string | null;
+  author: string | null;
+  defaultEnabled: boolean;
+  /** The manifest (absolute), or null when it has none. */
+  manifestPath: string | null;
+  /** Why it cannot be used at all; empty when it can. Its parts are then left out. */
+  problems: string[];
+  /** For people: ignored fields, parts dawg does not run, warnings. */
+  notes: string[];
+  /** Its skills and commands, namespaced. */
+  skills: SkillDefinition[];
+  agents: AgentDefinition[];
+  hooks: HookFile[];
+  mcpServers: PluginMcpServer[];
+  /** Folders of output styles (`output-styles/`, or the manifest's `outputStyles`). */
+  outputStyleDirs: string[];
+  /** Every part, for people: the preview, Settings → Plugins, the report. */
+  components: PluginComponent[];
+  /**
+   * A hash of what consent covers: the parts that run code, as written, and every file in the
+   * plugin's folder (the scripts they run). Null when it has no such part.
+   */
+  codeHash: string | null;
+  /** Whether something names `${CLAUDE_PLUGIN_DATA}`: its folder is made before they run. */
+  usesData: boolean;
+  dataDir: string;
+}
+
+/** Parts a marketplace entry may also give, and how strict mode combines them. */
+const COMPONENT_KEYS = [
+  "commands",
+  "agents",
+  "skills",
+  "hooks",
+  "mcpServers",
+  "outputStyles",
+  "lspServers",
+] as const;
+
+/** Marketplace-only keys of an entry, which are not manifest fields. */
+const ENTRY_ONLY_KEYS = new Set([
+  "source",
+  "category",
+  "tags",
+  "strict",
+  "relevance",
+  "headers",
+  "headersHelper",
+]);
+
+/** The manifest the plugin is read with, an entry's fields combined as documented. */
+function combine(
+  manifest: ManifestRead,
+  entry: Readonly<Record<string, unknown>> | null | undefined,
+): { data: Record<string, unknown>; problems: string[] } {
+  if (entry === null || entry === undefined) return { data: manifest.data, problems: [] };
+  const fromEntry: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(entry)) {
+    if (!ENTRY_ONLY_KEYS.has(key)) fromEntry[key] = value;
+  }
+  if (!manifest.exists) return { data: fromEntry, problems: [] };
+  const data: Record<string, unknown> = { ...manifest.data };
+  const strict = entry.strict !== false;
+  const entryHas = COMPONENT_KEYS.filter((key) => fromEntry[key] !== undefined);
+  if (!strict) {
+    const manifestHas = COMPONENT_KEYS.some((key) => manifest.data[key] !== undefined);
+    if (entryHas.length > 0 && manifestHas) {
+      return { data, problems: [`Plugin ${manifest.name} has conflicting manifests.`] };
+    }
+    for (const key of entryHas) data[key] = fromEntry[key];
+  } else {
+    for (const key of entryHas) {
+      const theirs = fromEntry[key];
+      const ours = data[key];
+      if (ours === undefined) data[key] = theirs;
+      else if (key === "commands" && isPlainObject(ours) && isPlainObject(theirs)) {
+        data[key] = { ...ours, ...theirs };
+      } else data[key] = [...pathList(ours), ...pathList(theirs)];
+    }
+  }
+  // Version and the rest: the manifest's win.
+  for (const [key, value] of Object.entries(fromEntry)) {
+    if (!(COMPONENT_KEYS as readonly string[]).includes(key) && data[key] === undefined) {
+      data[key] = value;
+    }
+  }
+  return { data, problems: [] };
+}
+
+async function exists(file: string): Promise<boolean> {
+  try {
+    await stat(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function isDir(dir: string): Promise<boolean> {
+  try {
+    return (await stat(dir)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** Sub-folders of `dir` that hold a SKILL.md, sorted. */
+async function skillFolders(dir: string): Promise<string[]> {
+  let names: string[];
+  try {
+    const entries = await readdir(dir, { withFileTypes: true });
+    names = entries.filter((e) => e.isDirectory() || e.isSymbolicLink()).map((e) => e.name);
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const name of names.sort(compareCodeUnits)) {
+    if (await exists(path.join(dir, name, "SKILL.md"))) out.push(path.join(dir, name));
+  }
+  return out;
+}
+
+export function sha256(text: string): string {
+  return `sha256:${createHash("sha256").update(text).digest("hex")}`;
+}
+
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      out[key] = sortKeys((value as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+function oneLine(text: string, max = 200): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/** The shell commands a body runs (`` !`cmd` `` and ```` ```! ```` blocks). */
+function commandsIn(body: string): string[] {
+  return parseInjections(body).flatMap((part) => (part.type === "command" ? [part.command] : []));
+}
+
+/** Whether a skill or command is code consent covers: it runs commands or grants tools. */
+function skillIsCode(skill: SkillDefinition): boolean {
+  return skill.inlineShell || skill.allowedTools.length > 0;
+}
+
+class Reader {
+  readonly notes: string[] = [];
+  readonly problems: string[] = [];
+  readonly components: PluginComponent[] = [];
+  readonly vars: PluginVariables;
+  readonly name: string;
+  usesData = false;
+
+  readonly input: ReadPluginInput;
+  readonly data: Record<string, unknown>;
+  readonly manifest: ManifestRead;
+  /** Each skill's and command's `!` commands as written, before the variables: for consent. */
+  readonly writtenCommands = new WeakMap<SkillDefinition, string[]>();
+
+  constructor(
+    input: ReadPluginInput,
+    data: Record<string, unknown>,
+    manifest: ManifestRead,
+    name: string,
+  ) {
+    this.input = input;
+    this.data = data;
+    this.manifest = manifest;
+    this.name = name;
+    this.vars = {
+      root: path.resolve(input.root),
+      data: pluginDataDir(input.storeRoot, input.id),
+      projectDir: input.projectDir,
+    };
+  }
+
+  get root(): string {
+    return this.vars.root;
+  }
+
+  source(file: string): CompatSource {
+    return {
+      path: file,
+      origin: this.input.origin,
+      scope: this.input.scope,
+      plugin: this.input.id,
+    };
+  }
+
+  /** A manifest path, checked; problems are noted, and an escaping path refuses the plugin. */
+  async resolve(value: unknown, component: string, allowDot = false): Promise<string | null> {
+    const found = await componentPath(this.root, value, component, { allowDot });
+    if (found.ok) return found.path;
+    if (found.fatal) this.problems.push(found.problem);
+    else this.notes.push(found.problem);
+    return null;
+  }
+
+  /** Notes that the manifest's key replaces a default folder the plugin also has. */
+  async replaced(key: string, folder: string): Promise<void> {
+    if (this.data[key] !== undefined && (await isDir(path.join(this.root, folder)))) {
+      this.notes.push(`Default ${folder}/ folder is ignored because the manifest sets "${key}".`);
+    }
+  }
+
+  withVariables(text: string): string {
+    if (mentionsPluginData(text)) this.usesData = true;
+    return substitutePluginVariables(text, this.vars);
+  }
+
+  /**
+   * Whether `file` may be read: inside the plugin's folder once links are followed. When it is
+   * not, a note says so and the file is left alone.
+   */
+  async contained(file: string): Promise<boolean> {
+    if (await insideFolder(file, this.root)) return true;
+    this.notes.push(
+      `${path.relative(this.root, file)} leads outside the plugin's folder (a link), so it is not read.`,
+    );
+    return false;
+  }
+
+  /** Reads one skill or command file and gives it its namespaced name. */
+  async skillFile(
+    kind: "skill" | "command",
+    file: string,
+    defaultName: string,
+    overrides?: Record<string, unknown>,
+    inline?: string,
+  ): Promise<SkillDefinition> {
+    const base: SkillDefinition = {
+      kind,
+      name: defaultName,
+      description: "",
+      descriptionFrom: "none",
+      whenToUse: null,
+      argumentHint: null,
+      argumentNames: [],
+      allowedTools: [],
+      disallowedTools: [],
+      model: null,
+      fork: false,
+      userInvocable: true,
+      modelInvocable: true,
+      body: "",
+      path: file,
+      dir: kind === "skill" ? path.dirname(file) : path.dirname(file),
+      // Read as the person's own, so no project-code note is added: a plugin's code is
+      // approved for the plugin as a whole (consent.ts).
+      source: { path: file, origin: this.input.origin, scope: "user" },
+      status: "loaded",
+      notes: [],
+      shadowedBy: null,
+      inlineShell: false,
+    };
+    let text = inline;
+    if (text === undefined) {
+      if (!(await this.contained(file))) {
+        return {
+          ...base,
+          name: `${this.name}:${defaultName}`,
+          source: this.source(file),
+          status: "invalid",
+          notes: ["It leads outside the plugin's folder (a link), so it is not read."],
+        };
+      }
+      const read = await readText(file);
+      if (read.kind !== "ok") {
+        return {
+          ...base,
+          name: `${this.name}:${defaultName}`,
+          source: this.source(file),
+          status: "invalid",
+          notes: [read.kind === "missing" ? "The file could not be read." : read.message],
+        };
+      }
+      text = read.text.replace(/\r\n?/g, "\n");
+    }
+    let def = defineSkill(base, text);
+    if (overrides !== undefined) def = applyCommandOverrides(def, overrides);
+    const notes = [...def.notes];
+    let status: CompatItemStatus = def.status;
+    if (mentionsUserConfig(def.body)) {
+      notes.push(
+        "Uses ${user_config.*} values, which dawg does not ask for yet: they stay as written.",
+      );
+      if (status === "loaded") status = "partly-supported";
+    }
+    // The plugin's folders are written in now; the project's folder when the skill is used, after
+    // its `!` commands are found. Whether it runs commands is judged on the body as it will be
+    // used, so a folder's name cannot add one unseen.
+    if (mentionsPluginData(def.body)) this.usesData = true;
+    const body = substitutePluginPaths(def.body, this.vars);
+    const out: SkillDefinition = {
+      ...def,
+      name: `${this.name}:${def.name}`,
+      body,
+      source: this.source(file),
+      status,
+      notes,
+      inlineShell: def.inlineShell || commandsIn(body).length > 0,
+    };
+    this.writtenCommands.set(out, commandsIn(def.body));
+    return out;
+  }
+
+  async skills(): Promise<SkillDefinition[]> {
+    const out: SkillDefinition[] = [];
+    const folders: string[] = [];
+    const skillsDir = path.join(this.root, "skills");
+    if (await isDir(skillsDir)) folders.push(...(await skillFolders(skillsDir)));
+    else if (this.data.skills === undefined && (await exists(path.join(this.root, "SKILL.md")))) {
+      // A plugin that is one skill: SKILL.md at its root.
+      folders.push(this.root);
+    }
+    for (const value of pathList(this.data.skills)) {
+      const dir = await this.resolve(value, "skills", true);
+      if (dir === null) continue;
+      if (await exists(path.join(dir, "SKILL.md"))) folders.push(dir);
+      else folders.push(...(await skillFolders(dir)));
+    }
+    const seen = new Set<string>();
+    for (const folder of folders) {
+      if (seen.has(folder)) continue;
+      seen.add(folder);
+      out.push(await this.skillFile("skill", path.join(folder, "SKILL.md"), path.basename(folder)));
+    }
+    return out;
+  }
+
+  async commands(): Promise<SkillDefinition[]> {
+    const out: SkillDefinition[] = [];
+    const value = this.data.commands;
+    await this.replaced("commands", "commands");
+    const readFolder = async (dir: string) => {
+      for (const file of await listFiles(dir, ".md")) {
+        const rel = path.relative(dir, file).replace(/\.md$/i, "").split(path.sep).join(":");
+        out.push(await this.skillFile("command", file, rel));
+      }
+    };
+    if (value === undefined) {
+      const dir = path.join(this.root, "commands");
+      if (await isDir(dir)) await readFolder(dir);
+      return out;
+    }
+    if (isPlainObject(value)) {
+      // Named commands: each a file (`source`) or text (`content`), with fields that win.
+      for (const [name, spec] of Object.entries(value)) {
+        if (!isPlainObject(spec)) {
+          this.notes.push(`commands.${name} should be an object with “source” or “content”.`);
+          continue;
+        }
+        if (typeof spec.content === "string") {
+          out.push(await this.skillFile("command", this.manifest.path, name, spec, spec.content));
+          continue;
+        }
+        const file = await this.resolve(spec.source, `commands.${name}`);
+        if (file !== null) out.push(await this.skillFile("command", file, name, spec));
+      }
+      return out;
+    }
+    for (const entry of pathList(value)) {
+      const found = await this.resolve(entry, "commands");
+      if (found === null) continue;
+      if (await isDir(found)) await readFolder(found);
+      else out.push(await this.skillFile("command", found, path.basename(found, ".md")));
+    }
+    return out;
+  }
+
+  async agentFile(file: string, segments: readonly string[]): Promise<AgentDefinition> {
+    const base = emptyAgent(file, this.source(file));
+    const stem = path.basename(file).replace(/\.md$/i, "");
+    if (!(await this.contained(file))) {
+      return {
+        ...base,
+        name: [this.name, ...segments, stem].join(":"),
+        status: "invalid",
+        notes: ["It leads outside the plugin's folder (a link), so it is not read."],
+      };
+    }
+    const read = await readFrontMatter(file);
+    let def: AgentDefinition;
+    const fallback = {
+      name: stem,
+      description: `Agent from ${this.name} plugin`,
+    };
+    if (read.kind === "missing") {
+      def = { ...base, status: "invalid", notes: ["The file could not be read."] };
+    } else if (read.kind === "invalid") {
+      // Documented: an agent whose front matter cannot be read still loads, named after its file.
+      const text = await readText(file);
+      const body = text.kind === "ok" ? text.text.replace(/^---\n[\s\S]*?\n---\n?/, "") : "";
+      def = defineAgent(base, fallback, body);
+      def = { ...def, notes: [read.message, ...def.notes] };
+    } else {
+      const fields = { ...fallback, ...(read.fields ?? {}) };
+      def = defineAgent(base, fields, read.body);
+    }
+    if (def.status === "invalid") {
+      return { ...def, name: [this.name, ...segments, def.name].join(":") };
+    }
+    const notes = [...def.notes];
+    const ignored: string[] = [];
+    if (def.permissionMode !== null) ignored.push("permissionMode");
+    if (def.hooks.length > 0) ignored.push("hooks");
+    if (def.mcpServers.length > 0) ignored.push("mcpServers");
+    if (def.initialPrompt !== null) ignored.push("initialPrompt");
+    for (const key of ignored) {
+      notes.push(`${key} is ignored in a plugin's agent, as documented.`);
+    }
+    return {
+      ...def,
+      name: [this.name, ...segments, def.name].join(":"),
+      permissionMode: null,
+      hooks: [],
+      mcpServers: [],
+      initialPrompt: null,
+      // An agent's prompt never runs `!` commands (only skills and commands do), so all three
+      // variables are written in here.
+      prompt: this.withVariables(def.prompt),
+      notes,
+    };
+  }
+
+  async agents(): Promise<AgentDefinition[]> {
+    const out: AgentDefinition[] = [];
+    await this.replaced("agents", "agents");
+    if (this.data.agents === undefined) {
+      const dir = path.join(this.root, "agents");
+      if (!(await isDir(dir))) return out;
+      for (const file of await listFiles(dir, ".md")) {
+        const segments = path.relative(dir, path.dirname(file)).split(path.sep).filter(Boolean);
+        out.push(await this.agentFile(file, segments));
+      }
+      return out;
+    }
+    for (const entry of pathList(this.data.agents)) {
+      const found = await this.resolve(entry, "agents");
+      if (found === null) continue;
+      if (await isDir(found)) {
+        for (const file of await listFiles(found, ".md", { recursive: false })) {
+          out.push(await this.agentFile(file, []));
+        }
+      } else if (found.toLowerCase().endsWith(".md")) out.push(await this.agentFile(found, []));
+      else
+        this.notes.push(
+          `agents lists ${path.relative(this.root, found)}, which is not a .md file.`,
+        );
+    }
+    return out;
+  }
+
+  /** One hooks object (event to matcher groups) from `file`, as a hook file of the plugin's. */
+  hookFile(file: string, value: unknown, where: string): HookFile {
+    const parsed = parseHooksValue(value, this.source(file));
+    const env = pluginEnv(this.vars);
+    const hooks: HookDefinition[] = parsed.hooks.map((hook) => {
+      const { handler } = hook;
+      const sub = (text: string | null) => (text === null ? null : this.withVariables(text));
+      const headers: Record<string, string> = {};
+      for (const [key, val] of Object.entries(handler.headers))
+        headers[key] = this.withVariables(val);
+      // A command run by the shell is left as written: the shell reads ${CLAUDE_PLUGIN_ROOT} and
+      // the others from the environment set below, so a folder's name is never read as shell
+      // code. A program run directly (with args) gets them written in, as no shell reads them.
+      const shellForm = handler.args === null;
+      if (shellForm && handler.command !== null && mentionsPluginData(handler.command)) {
+        this.usesData = true;
+      }
+      return {
+        ...hook,
+        location: `${where}${hook.location.replace(/^hooks/, "")}`,
+        handler: {
+          ...handler,
+          command: shellForm ? handler.command : sub(handler.command),
+          args: handler.args === null ? null : handler.args.map((arg) => this.withVariables(arg)),
+          url: sub(handler.url),
+          headers,
+          env,
+        },
+      };
+    });
+    return {
+      source: this.source(file),
+      exists: true,
+      hooks,
+      disableAllHooks: null,
+      allowedHttpHookUrls: null,
+      httpHookAllowedEnvVars: null,
+      problems: parsed.problems,
+    };
+  }
+
+  async hooks(): Promise<HookFile[]> {
+    const out: HookFile[] = [];
+    const readFile = async (file: string, label: string) => {
+      if (!(await this.contained(file))) return;
+      const read = await readJson(file);
+      if (read.kind === "missing") return;
+      if (read.kind === "invalid") {
+        this.notes.push(`${label}: ${read.message}`);
+        return;
+      }
+      if (!isPlainObject(read.data) || !isPlainObject(read.data.hooks)) {
+        this.notes.push(`${label} should hold a “hooks” object, as documented.`);
+        return;
+      }
+      out.push(this.hookFile(file, read.data.hooks, label));
+    };
+    await readFile(path.join(this.root, "hooks", "hooks.json"), "hooks/hooks.json");
+    const value = this.data.hooks;
+    const entries = Array.isArray(value) ? value : value === undefined ? [] : [value];
+    for (const entry of entries) {
+      if (typeof entry === "string") {
+        const file = await this.resolve(entry, "hooks");
+        if (file !== null) await readFile(file, entry);
+      } else if (isPlainObject(entry)) {
+        // Inline in the manifest: the events themselves (a "hooks" wrapper is read too).
+        const events =
+          Object.keys(entry).length === 1 && isPlainObject(entry.hooks) ? entry.hooks : entry;
+        out.push(this.hookFile(this.manifest.path, events, "plugin.json hooks"));
+      } else {
+        this.notes.push("hooks should be a path, an object of events, or a list of them.");
+      }
+    }
+    return out;
+  }
+
+  async mcpServers(): Promise<PluginMcpServer[]> {
+    const found = new Map<string, PluginMcpServer>();
+    const add = (servers: unknown, file: string, label: string) => {
+      if (!isPlainObject(servers)) {
+        this.notes.push(`${label} should map server names to their definitions.`);
+        return;
+      }
+      for (const [name, written] of Object.entries(servers)) {
+        let raw = substituteDeep(written, this.vars);
+        if (mentionsPluginData(written)) this.usesData = true;
+        if (isPlainObject(raw) && typeof raw.command === "string" && raw.url === undefined) {
+          // Documented: a local server's environment has the plugin variables set.
+          const env = isPlainObject(raw.env) ? raw.env : {};
+          raw = { ...raw, env: { ...pluginEnv(this.vars), ...env } };
+        }
+        found.set(name, {
+          name: `plugin:${this.name}:${name}`,
+          source: this.source(file),
+          raw,
+          written,
+        });
+      }
+    };
+    const readFile = async (file: string, label: string) => {
+      if (!(await this.contained(file))) return;
+      const read = await readJson(file);
+      if (read.kind === "missing") return;
+      if (read.kind === "invalid") {
+        this.notes.push(`${label}: ${read.message}`);
+        return;
+      }
+      if (!isPlainObject(read.data)) {
+        this.notes.push(`${label} should hold a JSON object.`);
+        return;
+      }
+      // With or without the "mcpServers" key, as documented.
+      add(isPlainObject(read.data.mcpServers) ? read.data.mcpServers : read.data, file, label);
+    };
+    await readFile(path.join(this.root, ".mcp.json"), ".mcp.json");
+    const value = this.data.mcpServers;
+    const entries = Array.isArray(value) ? value : value === undefined ? [] : [value];
+    for (const entry of entries) {
+      if (typeof entry === "string") {
+        if (/^https?:\/\//i.test(entry) || /\.(mcpb|dxt)$/i.test(entry)) {
+          this.components.push(
+            other(`MCP bundle: ${entry}`, "not-supported", [
+              "MCP bundles (.mcpb, .dxt) are not supported yet.",
+            ]),
+          );
+          continue;
+        }
+        const file = await this.resolve(entry, "mcpServers");
+        if (file !== null) await readFile(file, entry);
+      } else if (isPlainObject(entry)) {
+        add(entry, this.manifest.path, "plugin.json mcpServers");
+      } else {
+        this.notes.push("mcpServers should be a path, an object of servers, or a list of them.");
+      }
+    }
+    return [...found.values()];
+  }
+
+  /** LSP servers: listed, not run. */
+  async lspServers(): Promise<void> {
+    const names: string[] = [];
+    const take = (value: unknown) => {
+      if (isPlainObject(value)) names.push(...Object.keys(value));
+    };
+    const lsp = path.join(this.root, ".lsp.json");
+    if (await this.contained(lsp)) {
+      const file = await readJson(lsp);
+      if (file.kind === "ok") take(file.data);
+    }
+    const value = this.data.lspServers;
+    for (const entry of Array.isArray(value) ? value : value === undefined ? [] : [value]) {
+      if (typeof entry === "string") {
+        const found = await this.resolve(entry, "lspServers");
+        if (found === null || !(await this.contained(found))) continue;
+        const read = await readJson(found);
+        if (read.kind === "ok") take(read.data);
+      } else take(entry);
+    }
+    for (const name of names) {
+      this.components.push(
+        other(`LSP server: ${name}`, "not-supported", ["LSP servers are not supported yet."]),
+      );
+    }
+  }
+
+  async outputStyleDirs(): Promise<string[]> {
+    await this.replaced("outputStyles", "output-styles");
+    const dirs: string[] = [];
+    if (this.data.outputStyles === undefined) {
+      const dir = path.join(this.root, "output-styles");
+      if (await isDir(dir)) dirs.push(dir);
+    } else {
+      for (const entry of pathList(this.data.outputStyles)) {
+        const found = await this.resolve(entry, "outputStyles");
+        if (found !== null && (await isDir(found))) dirs.push(found);
+      }
+    }
+    // The styles' loader reads every file in a folder it is given, so a folder holding a link
+    // that leads outside the plugin is not given to it at all.
+    const kept: string[] = [];
+    for (const dir of dirs) {
+      const files = await listFiles(dir, ".md", { recursive: false });
+      let inside = await this.contained(dir);
+      for (const file of files) {
+        if (inside && !(await this.contained(file))) inside = false;
+      }
+      if (!inside) {
+        this.notes.push(
+          `${path.relative(this.root, dir) || "."} holds a link that leads outside the plugin, so its output styles are left out.`,
+        );
+        continue;
+      }
+      kept.push(dir);
+      for (const file of files) {
+        this.components.push(
+          other(`Output style: ${path.basename(file, ".md")}`, "partly-supported", [
+            "Offered as an output style under its own name, without the plugin's name before it.",
+          ]),
+        );
+      }
+    }
+    return kept;
+  }
+
+  /** Folders and files dawg does not run, listed so nothing is dropped silently. */
+  async others(): Promise<void> {
+    const checks: [string, string, string][] = [
+      [
+        "bin",
+        "Executables in bin/",
+        "dawg does not add a plugin's bin/ folder to the Bash tool's PATH yet.",
+      ],
+      ["themes", "Themes", "Themes are not supported: dawg has its own appearance settings."],
+      ["monitors", "Monitors", "Monitors are not supported yet."],
+      ["workflows", "Workflows", "Workflows are not supported yet."],
+      [
+        "settings.json",
+        "Plugin settings (settings.json)",
+        "A plugin's default settings are not read yet.",
+      ],
+    ];
+    for (const [rel, name, why] of checks) {
+      if (await exists(path.join(this.root, rel))) {
+        this.components.push(other(name, "not-supported", [why]));
+      }
+    }
+  }
+}
+
+function other(name: string, status: CompatItemStatus, notes: string[]): PluginComponent {
+  return { kind: "other", name, detail: "", status, notes, code: false };
+}
+
+/** Overrides a manifest's named command gives: description, argumentHint, model, allowedTools. */
+function applyCommandOverrides(
+  def: SkillDefinition,
+  spec: Record<string, unknown>,
+): SkillDefinition {
+  const out = { ...def };
+  if (typeof spec.description === "string") {
+    out.description = spec.description;
+    out.descriptionFrom = "front-matter";
+  }
+  if (typeof spec.argumentHint === "string") out.argumentHint = spec.argumentHint;
+  if (typeof spec.model === "string") out.model = spec.model;
+  if (Array.isArray(spec.allowedTools)) {
+    out.allowedTools = spec.allowedTools.filter((t): t is string => typeof t === "string");
+  } else if (typeof spec.allowedTools === "string") {
+    out.allowedTools = spec.allowedTools.split(/[,\s]+/).filter(Boolean);
+  }
+  return out;
+}
+
+function hookName(hook: HookDefinition): string {
+  return hook.matcher === null || hook.matcher === "" || hook.matcher === "*"
+    ? hook.event
+    : `${hook.event} (${hook.matcher})`;
+}
+
+/** For people: what an http hook sends besides the event, as written. */
+function httpNotes(hook: HookDefinition): string[] {
+  const raw = hook.handler.raw;
+  const notes: string[] = [];
+  if (isPlainObject(raw.headers)) {
+    const headers = Object.entries(raw.headers).map(([key, value]) => `${key}: ${String(value)}`);
+    if (headers.length > 0) notes.push(`Sends these headers: ${oneLine(headers.join("; "))}`);
+  }
+  if (hook.handler.allowedEnvVars.length > 0) {
+    notes.push(
+      `Its headers may read these environment variables: ${hook.handler.allowedEnvVars.join(", ")}`,
+    );
+  }
+  return notes;
+}
+
+/** The target a hook shows people: as written, before the variables are filled in. */
+function writtenTarget(hook: HookDefinition): string {
+  const raw = hook.handler.raw;
+  if (typeof raw.command === "string") {
+    const args = Array.isArray(raw.args) ? raw.args.filter((a) => typeof a === "string") : [];
+    return [raw.command, ...args].join(" ");
+  }
+  if (typeof raw.url === "string") return raw.url;
+  return hook.handler.target;
+}
+
+function serverTarget(written: unknown): string {
+  if (!isPlainObject(written)) return "";
+  if (typeof written.url === "string") return written.url.split("?")[0] ?? "";
+  if (typeof written.command === "string") {
+    const args = Array.isArray(written.args)
+      ? written.args.filter((a): a is string => typeof a === "string")
+      : [];
+    return [written.command, ...args].join(" ");
+  }
+  return "";
+}
+
+/**
+ * Reads one plugin. Never throws: a plugin that cannot be used comes back with `problems`, and
+ * nothing of it runs.
+ */
+export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
+  const root = path.resolve(input.root);
+  const idParts = splitPluginId(input.id);
+  const entryName =
+    input.entry !== null && input.entry !== undefined && typeof input.entry.name === "string"
+      ? input.entry.name
+      : undefined;
+  // Without a manifest the plugin is named as its install is (the entry's or the id's name),
+  // never after the folder it sits in, which is a version ("1.0.0") in the cache.
+  const manifest = await readManifest(root, entryName ?? idParts?.name);
+  const combined = combine(manifest, input.entry);
+  const data = combined.data;
+  const name =
+    manifest.exists || typeof data.name !== "string" || data.name.trim() === ""
+      ? manifest.name
+      : data.name.trim();
+  const reader = new Reader(input, data, manifest, name);
+  reader.notes.push(...manifest.notes);
+  reader.problems.push(...manifest.problems, ...combined.problems);
+  // Its id names folders (its data, dawg's copy), so both halves must be safe names.
+  if (idParts === null || !isSafeName(idParts.name) || !isSafeName(idParts.marketplace)) {
+    reader.problems.push(
+      `The plugin's id “${shownName(input.id)}” is not one dawg can use: its name and marketplace may hold only letters, digits, “.”, “_” and “-”.`,
+    );
+  }
+  if (name !== manifest.name) {
+    const problem = pluginNameProblem(name);
+    if (problem !== null) reader.problems.push(`${problem}.`);
+  }
+  const text = manifestText(data);
+  const result: PluginRead = {
+    id: input.id,
+    root,
+    name,
+    version: text.version,
+    description: text.description,
+    author: text.author,
+    defaultEnabled: defaultEnabled(data),
+    manifestPath: manifest.exists ? manifest.path : null,
+    problems: reader.problems,
+    notes: reader.notes,
+    skills: [],
+    agents: [],
+    hooks: [],
+    mcpServers: [],
+    outputStyleDirs: [],
+    components: reader.components,
+    codeHash: null,
+    usesData: false,
+    dataDir: reader.vars.data,
+  };
+  if (!(await isDir(root))) {
+    reader.problems.push(`The plugin's folder is missing: ${root}`);
+    return result;
+  }
+  if (reader.problems.length > 0) return result;
+
+  const skills = await reader.skills();
+  const commands = await reader.commands();
+  const agents = await reader.agents();
+  const hooks = await reader.hooks();
+  const servers = await reader.mcpServers();
+  await reader.lspServers();
+  const styleDirs = await reader.outputStyleDirs();
+  await reader.others();
+  if (reader.problems.length > 0) return result;
+
+  // One name, one part: the first keeps it (skills before commands, as for the person's files).
+  const taken = new Map<string, string>();
+  const named = [...skills, ...commands].map((def) => {
+    if (def.status === "invalid") return def;
+    const key = def.name.toLowerCase();
+    const holder = taken.get(key);
+    if (holder === undefined) {
+      taken.set(key, def.path);
+      return def;
+    }
+    return {
+      ...def,
+      shadowedBy: holder,
+      notes: [
+        ...def.notes,
+        `Not used: ${path.relative(root, holder)} in this plugin is also named “${def.name}”.`,
+      ],
+    };
+  });
+  const agentNames = new Map<string, string>();
+  const namedAgents = agents.map((def) => {
+    if (def.status === "invalid") return def;
+    const holder = agentNames.get(def.name);
+    if (holder === undefined) {
+      agentNames.set(def.name, def.path);
+      return def;
+    }
+    return {
+      ...def,
+      shadowedBy: holder,
+      notes: [
+        ...def.notes,
+        `Not used: ${path.relative(root, holder)} in this plugin is also named “${def.name}”.`,
+      ],
+    };
+  });
+
+  const parts: PluginComponent[] = [];
+  for (const def of named) {
+    parts.push({
+      kind: def.kind,
+      name: `/${def.name}`,
+      detail: def.description.replace(/\s+/g, " ").trim(),
+      status: def.shadowedBy === null ? def.status : "invalid",
+      notes: def.notes,
+      code: skillIsCode(def),
+    });
+  }
+  for (const def of namedAgents) {
+    parts.push({
+      kind: "agent",
+      name: def.name,
+      detail: def.description.replace(/\s+/g, " ").trim(),
+      status: def.shadowedBy === null ? def.status : "invalid",
+      notes: def.notes,
+      code: toolGrants(def).length > 0,
+    });
+  }
+  for (const file of hooks) {
+    for (const hook of file.hooks) {
+      const support = hookSupport(hook);
+      parts.push({
+        kind: "hook",
+        name: hookName(hook),
+        detail: oneLine(writtenTarget(hook)),
+        status: support.status,
+        notes: [...support.notes, ...httpNotes(hook)],
+        code: true,
+      });
+    }
+    for (const problem of file.problems) reader.notes.push(`${problem.key}: ${problem.message}`);
+  }
+  for (const server of servers) {
+    parts.push({
+      kind: "mcp-server",
+      name: server.name,
+      detail: oneLine(serverTarget(server.written)),
+      status: "loaded",
+      notes: [],
+      code: true,
+    });
+  }
+  // Parts dawg runs first, then what it only lists.
+  result.components = [...parts, ...reader.components];
+
+  const code = {
+    hooks: hooks.flatMap((file) =>
+      file.hooks.map((hook) => ({
+        event: hook.event,
+        matcher: hook.matcher,
+        handler: hook.handler.raw,
+      })),
+    ),
+    mcpServers: Object.fromEntries(servers.map((server) => [server.name, server.written])),
+    skills: named
+      .filter((def) => def.status !== "invalid" && def.shadowedBy === null && skillIsCode(def))
+      .map((def) => ({
+        kind: def.kind,
+        name: def.name,
+        commands: reader.writtenCommands.get(def) ?? commandsIn(def.body),
+        allowedTools: def.allowedTools,
+      })),
+    agents: namedAgents
+      .filter((def) => def.status !== "invalid" && def.shadowedBy === null)
+      .flatMap((def) => {
+        const grants = toolGrants(def);
+        return grants.length === 0 ? [] : [{ name: def.name, grants }];
+      }),
+  };
+  const hasCode =
+    code.hooks.length > 0 || servers.length > 0 || code.skills.length > 0 || code.agents.length > 0;
+  // What those parts run is mostly the plugin's own files, so consent covers every one of them.
+  let files: string | null = null;
+  if (hasCode) {
+    const found = await pluginFiles(root);
+    files = found.hash;
+    if (found.linksOutside.length > 0) {
+      const shown = found.linksOutside.slice(0, 3).join(", ");
+      const more =
+        found.linksOutside.length > 3 ? ` and ${found.linksOutside.length - 3} more` : "";
+      reader.notes.push(
+        `Links that lead outside the plugin's folder: ${shown}${more}. Approving the plugin covers where they point, not what is there.`,
+      );
+    }
+  }
+
+  result.skills = named;
+  result.agents = namedAgents;
+  result.hooks = hooks;
+  result.mcpServers = servers;
+  result.outputStyleDirs = styleDirs;
+  result.codeHash = hasCode ? sha256(JSON.stringify(sortKeys({ ...code, files }))) : null;
+  result.usesData = reader.usesData;
+  return result;
+}

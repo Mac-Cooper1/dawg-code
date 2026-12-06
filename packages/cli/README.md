@@ -9,6 +9,7 @@ dawg [options] [prompt]          interactive session, optionally starting with a
 dawg -p [options] [prompt]       one unattended turn; prints the result and exits
 dawg serve [options]             the engine protocol on standard input and output
 dawg compat [path] [--json]      what dawg makes of a Claude Code setup
+dawg plugin <command>            install and manage plugins and marketplaces
 ```
 
 Run it from a checkout with `pnpm dawg ...` (or `node packages/cli/src/main.ts ...`).
@@ -189,6 +190,21 @@ then the consent the setup's code has. `--json` prints the report as the protoco
 `CompatReport` instead, with absolute paths. No model is needed: the report comes through the
 engine's `project.inspect`, as the app gets it. Exit code 0 when the report was made, 2 when the
 path is not a folder, 1 when the engine failed. `.claude` files are only read; nothing is written.
+
+## `dawg plugin`
+
+Plugins and marketplaces (Phase 5 spec, "Plugins and marketplaces"), with the commands of Claude
+Code's `claude plugin`: `install` (also `i`), `uninstall` (also `remove`, `rm`, with
+`--keep-data`), `enable`, `disable` (`-a` for all), `update`, `list` (`--json`), `validate <path>`
+and `marketplace add | list | update | remove`. dawg adds `approve <plugin>`, for the code of a
+plugin Claude Code installed or one whose update changed it, and `marketplace browse <name>`.
+`-s`/`--scope` takes user (the default), project or local. A plugin is a marketplace name
+(`name` or `name@marketplace`), a folder, a git URL or a GitHub `owner/repo`. `install` prints
+what the plugin holds and asks first; when standard input or output is not a terminal it needs
+`--yes`, which is the approval. Installs go under `$DAWG_HOME/plugins`, and on and off are
+written to `.dawg` settings files; Claude Code's own installs are read in place and never
+changed. Git runs only for install, update and adding or updating a marketplace. Exit code 0 on
+success, 2 for bad usage or an unknown plugin, 1 when the work failed.
 
 ## Examples
 

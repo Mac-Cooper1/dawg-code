@@ -53,6 +53,12 @@ const PAGES: readonly { id: SettingsPage; label: string; comingLine: string }[] 
     comingLine: "The MCP servers sessions use, their state and tools, and Claude Code's to import.",
   },
   {
+    id: "plugins",
+    label: "Plugins",
+    comingLine:
+      "Plugins and marketplaces: install, update and remove them, and approve their code.",
+  },
+  {
     id: "web",
     label: "Web",
     comingLine: "Fetching pages, and the search service web search uses.",
@@ -90,8 +96,14 @@ export interface SettingsViewProps {
   subagentsPage?: ReactNode;
   /** Settings → MCP servers, connected to the store by the container. */
   mcpPage?: ReactNode;
+  /** Settings → Plugins, connected to the store by the container. */
+  pluginsPage?: ReactNode;
   /** Settings → Web, connected to the bridge by the container. */
   webPage?: ReactNode;
+  /** Settings → General → Output style, connected to the store by the container. */
+  outputStyle?: ReactNode;
+  /** Settings → Shortcuts with the keybindings files, connected by the container. */
+  shortcutsPage?: ReactNode;
   /** One-line notices (a failed request), above the pages. */
   notices?: ReactNode;
   onSelectPage(page: SettingsPage): void;
@@ -172,6 +184,7 @@ export function SettingsView(props: SettingsViewProps) {
               onSetNotifications={props.onSetNotifications}
               onSetDockBadge={props.onSetDockBadge}
               onSetNewSessionWorktree={props.onSetNewSessionWorktree}
+              outputStyle={props.outputStyle}
             />
           ) : props.page === "models" && props.modelsPage ? (
             props.modelsPage
@@ -187,10 +200,12 @@ export function SettingsView(props: SettingsViewProps) {
             props.subagentsPage
           ) : props.page === "mcp" && props.mcpPage ? (
             props.mcpPage
+          ) : props.page === "plugins" && props.pluginsPage ? (
+            props.pluginsPage
           ) : props.page === "web" && props.webPage ? (
             props.webPage
           ) : props.page === "shortcuts" ? (
-            <ShortcutsPage />
+            (props.shortcutsPage ?? <ShortcutsPage />)
           ) : (
             <>
               <h1 className={styles.h1}>{current?.label}</h1>

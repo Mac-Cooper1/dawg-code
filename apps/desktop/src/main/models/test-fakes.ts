@@ -327,6 +327,8 @@ export interface HarnessOptions {
   createRuntimeError?: Error;
   /** Only the helper's runtime cannot be created. */
   helperRuntimeError?: Error;
+  /** The app runs through Rosetta (the Intel app on Apple silicon). */
+  translated?: boolean;
 }
 
 export async function harness(options: HarnessOptions = {}) {
@@ -418,6 +420,7 @@ export async function harness(options: HarnessOptions = {}) {
     },
     ...(options.testServerUrl === undefined ? {} : { testServerUrl: options.testServerUrl }),
     ...(options.testServerSlots === undefined ? {} : { testServerSlots: options.testServerSlots }),
+    ...(options.translated === undefined ? {} : { translated: options.translated }),
   };
   const manager = new ModelManager(managerOptions);
   let modelsChanged = 0;

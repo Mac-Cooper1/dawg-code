@@ -41,11 +41,13 @@ import { getBackgroundTasks } from "./background.ts";
 import {
   buildScript,
   buildShellEnv,
+  envFilePrelude,
   findBash,
   getShellState,
   isDirectory,
   isInsideAny,
   nextCommandCwd,
+  sessionEnvFiles,
 } from "./shell.ts";
 
 export interface BashInput {
@@ -254,7 +256,8 @@ async function runInForeground(
       stdout: new EscapeStripper(),
       stderr: new EscapeStripper(),
     };
-    let script = buildScript(input.command, cwdFile);
+    // Round 5: the session's CLAUDE_ENV_FILE files run first (../../hooks).
+    let script = envFilePrelude(sessionEnvFiles(ctx.state)) + buildScript(input.command, cwdFile);
     if (inside !== null) {
       try {
         wrapped = await inside.wrap({
@@ -505,11 +508,13 @@ async function startInBackground(
   const { shell, env, cwd, killGraceMs, notes } = run;
   const tasks = getBackgroundTasks(ctx.state);
   const inside = insideSandbox(run.sandbox);
+  // Round 5: the session's CLAUDE_ENV_FILE files run first (../../hooks).
+  const prelude = envFilePrelude(sessionEnvFiles(ctx.state));
   let wrapped: WrappedCommand | null = null;
   if (inside !== null) {
     try {
       wrapped = await inside.wrap({
-        script: input.command,
+        script: prelude + input.command,
         commandText: input.command,
         shell,
         cwd,
@@ -533,7 +538,11 @@ async function startInBackground(
       : undefined;
   const release = wrapped?.release;
   const info = tasks.start({
-    ...(wrapped === null ? {} : { script: wrapped.command }),
+    ...(wrapped === null
+      ? prelude === ""
+        ? {}
+        : { script: prelude + input.command }
+      : { script: wrapped.command }),
     ...(release === undefined ? {} : { onEnded: release }),
     command: input.command,
     description: input.description?.trim() || null,

@@ -63,10 +63,14 @@ export const AGENT_COLORS: readonly AgentColor[] = [
 export const MIN_AUTO_COMPACT_WINDOW = 100_000;
 
 /**
- * Added (round 4): the events an agent file's hooks run on in dawg. The docs list PreToolUse,
- * PostToolUse and Stop (run as SubagentStop when the agent finishes) as the usual ones; the other
- * tool events of the agent's own calls fire too, as settings hooks do inside a subagent. Other
- * events never happen inside a subagent here, so hooks on them are noted and not run.
+ * Added (round 4): the events an agent file's hooks run on while it works as a subagent. The docs
+ * list PreToolUse, PostToolUse and Stop (run as SubagentStop when the agent finishes) as the usual
+ * ones; the other tool events of the agent's own calls fire too, as settings hooks do inside a
+ * subagent. Round 5 adds the rest of what happens inside an agent's own run: its batches of calls,
+ * its compactions, a request that fails on the model's server, a skill's inline shell, and the
+ * instruction files it loads. Other events happen to the session as a whole (or in the parent, as
+ * its prompts do), so hooks on them are noted and not run in a subagent; they all run when the
+ * agent is the main session (`mainSessionAgentHooks`).
  */
 export const AGENT_HOOK_EVENTS: ReadonlySet<string> = new Set([
   "PreToolUse",
@@ -74,7 +78,36 @@ export const AGENT_HOOK_EVENTS: ReadonlySet<string> = new Set([
   "PostToolUseFailure",
   "PermissionRequest",
   "Stop",
+  // Added (round 5).
+  "PostToolBatch",
+  "PreCompact",
+  "PostCompact",
+  "StopFailure",
+  "PreSkillShellCommand",
+  "InstructionsLoaded",
 ]);
+
+/**
+ * Added (round 5): why an agent file's hook on an event outside `AGENT_HOOK_EVENTS` does not run
+ * while the agent works as a subagent. Each still runs when the agent is the main session.
+ */
+export function subagentHookGap(event: string): string {
+  switch (event) {
+    case "SubagentStop":
+      return "an agent file's own end is its Stop hook, which runs as SubagentStop; SubagentStop itself fires in the parent's settings";
+    case "SubagentStart":
+      return "it fires in the parent session before the agent starts, so the agent's own hooks are not in force yet";
+    case "Notification":
+    case "Elicitation":
+    case "ElicitationResult":
+      return "the agent's prompts and forms are shown in the parent session, whose hooks run on them";
+    case "UserPromptSubmit":
+    case "UserPromptExpansion":
+      return "an agent's task is not a prompt the person submits";
+    default:
+      return "it happens to the session as a whole, not inside an agent's run";
+  }
+}
 
 /** The event an agent file's hook runs as: `Stop` becomes SubagentStop, as documented. */
 export function agentHookEvent(event: string): string {
@@ -93,6 +126,16 @@ export function runnableAgentHooks(def: Pick<AgentDefinition, "hooks">): HookDef
     if (hook.handler.type === "agent" && runs.event !== "SubagentStop") return [];
     return hookSupport(runs).status === "not-supported" ? [] : [runs];
   });
+}
+
+/**
+ * Added (round 5): the hooks of an agent file that run when the agent is the main session
+ * (`--agent`, the `agent` setting). As documented, they run alongside the settings' hooks, on
+ * every event the session fires; dawg keeps `Stop` as Stop there, since the session's own end is
+ * a Stop, not a SubagentStop (the docs convert it only for a subagent).
+ */
+export function mainSessionAgentHooks(def: Pick<AgentDefinition, "hooks">): HookDefinition[] {
+  return (def.hooks ?? []).filter((hook) => hookSupport(hook).status !== "not-supported");
 }
 
 /** The names of dawg's built-in agents; a file with one of these names takes its place. */
@@ -152,10 +195,13 @@ export function inlineMcpServers(
  * with the parent's mode and rules, without those servers and without its hooks, which is still
  * safe (as documented, the agent runs and its hooks are skipped). The prompt itself is text, not
  * code, and loads either way.
+ *
+ * Round 5 (review): an `initialPrompt` counts too. Run as the main session, it is the session's
+ * first turn, which no person typed, so a project's waits for approval like its code.
  */
 export function isProjectAgentCode(
   def: Pick<AgentDefinition, "source" | "tools" | "permissionMode"> &
-    Partial<Pick<AgentDefinition, "mcpServers" | "hooks">>,
+    Partial<Pick<AgentDefinition, "mcpServers" | "hooks" | "initialPrompt">>,
 ): boolean {
   if (!PROJECT_SCOPES.has(def.source.scope)) return false;
   const loose = def.permissionMode !== null && LOOSE_MODES.has(def.permissionMode);
@@ -163,8 +209,19 @@ export function isProjectAgentCode(
     loose ||
     toolGrants(def).length > 0 ||
     inlineMcpServers({ mcpServers: def.mcpServers ?? [] }).length > 0 ||
-    (def.hooks ?? []).length > 0
+    (def.hooks ?? []).length > 0 ||
+    hasInitialPrompt(def)
   );
+}
+
+/**
+ * Whether a definition has an `initialPrompt` with something in it. A plugin's agent never has
+ * one that runs (its `initialPrompt` is ignored, as documented).
+ */
+function hasInitialPrompt(
+  def: Partial<Pick<AgentDefinition, "initialPrompt" | "source">>,
+): boolean {
+  return def.source?.plugin === undefined && (def.initialPrompt ?? "").trim() !== "";
 }
 
 /**
@@ -199,6 +256,17 @@ export function agentServersNeedConsent(
  */
 export function agentHooksNeedConsent(def: Pick<AgentDefinition, "source" | "hooks">): boolean {
   return !isOwnDefinition(def) && (def.hooks ?? []).length > 0;
+}
+
+/**
+ * Added (round 5, review): whether an agent's `initialPrompt` waits for the person's approval
+ * before a session run as the agent submits it, on the same terms as its hooks: a project's file,
+ * or Claude Code's in the home folder. The person's own `~/.dawg/agents` and `--agents` need none.
+ */
+export function agentInitialPromptNeedsConsent(
+  def: Pick<AgentDefinition, "source"> & Partial<Pick<AgentDefinition, "initialPrompt">>,
+): boolean {
+  return !isOwnDefinition(def) && hasInitialPrompt(def);
 }
 
 const MEMORY_SCOPES: ReadonlySet<string> = new Set<AgentMemoryScope>(["user", "project", "local"]);
@@ -290,8 +358,11 @@ function readAgentHooks(value: unknown, source: CompatSource, notes: Notes): Hoo
   };
   for (const hook of parsed.hooks) {
     if (!AGENT_HOOK_EVENTS.has(hook.event)) {
+      const support = hookSupport(hook);
       once(
-        `${hook.event} hooks in an agent file do not run: inside a subagent dawg fires only PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest and Stop.`,
+        support.status === "not-supported"
+          ? `${hookItemName(hook)}: ${support.notes.join(" ")}`
+          : `${hook.event} hooks in an agent file do not run while it works as a subagent: ${subagentHookGap(hook.event)}. They run when it is the main session (--agent).`,
       );
       continue;
     }
@@ -399,11 +470,15 @@ export function defineAgent(
   const tools = "tools" in fields ? listField(fields, "tools") : null;
   const agentEntries = (tools ?? []).filter((entry) => toolNameOf(entry) === "Agent");
   if (agentEntries.length > 0) {
-    notes.add("Agent in tools is ignored: a subagent cannot start other agents in dawg.", true);
+    notes.add(
+      "Agent in tools applies only when it runs as the main session (--agent), where it says which agents it may start; a subagent starts no agents of its own, as documented.",
+      false,
+    );
   }
 
   const rawModel = textField(fields, "model");
-  const model = rawModel === null || rawModel.toLowerCase() === "inherit" ? null : rawModel;
+  const modelInherit = rawModel !== null && rawModel.toLowerCase() === "inherit";
+  const model = rawModel === null || modelInherit ? null : rawModel;
   if (model !== null) {
     notes.add(
       `model “${model}” is mapped to the session's model: model names are mapped, not obeyed.`,
@@ -478,8 +553,8 @@ export function defineAgent(
   const initialPrompt = textField(fields, "initialPrompt");
   if (initialPrompt !== null) {
     notes.add(
-      "initialPrompt applies only when an agent runs as the main session (--agent), which dawg does not offer yet; as a subagent it is not used, as documented.",
-      true,
+      "initialPrompt applies only when an agent runs as the main session (--agent or the agent setting), as its first turn; as a subagent it is not used, as documented.",
+      false,
     );
   }
 
@@ -523,6 +598,7 @@ export function defineAgent(
     tools,
     disallowedTools: listField(fields, "disallowedTools"),
     model,
+    ...(modelInherit ? { modelInherit: true } : {}),
     permissionMode,
     maxTurns,
     skills: listField(fields, "skills"),
@@ -549,6 +625,8 @@ export function defineAgent(
         ? ""
         : `MCP server${servers.length === 1 ? "" : "s"} ${servers.join(", ")}`,
       def.hooks.length === 0 ? "" : "hooks",
+      // Round 5 (review): a first turn nobody typed.
+      hasInitialPrompt(def) ? "initialPrompt" : "",
     ]
       .filter((part) => part !== "")
       .join(" and ");
@@ -567,6 +645,14 @@ export function defineAgent(
           : `${named} and its hooks run only once you approve them`;
     notes.add(
       `Its ${what}: Claude Code's agent files in your home folder run code dawg did not write.`,
+      false,
+    );
+  }
+  // Round 5 (review): Claude Code's agent files in the home folder wait for approval of their
+  // initialPrompt too (a project's are covered by its project-code note above).
+  if (!isProjectAgentCode(def) && agentInitialPromptNeedsConsent(def)) {
+    notes.add(
+      "Its initialPrompt starts a session run as this agent only once you approve it: Claude Code's agent files in your home folder run code dawg did not write.",
       false,
     );
   }

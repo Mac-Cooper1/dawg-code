@@ -12,6 +12,7 @@ import {
   PROJECT_URL,
   type ToolCallDisplay,
 } from "../../../shared/bridge.ts";
+import { openExportDiagnostics } from "../../diagnostics/open.ts";
 import { shortenPath } from "../../lib/format.ts";
 import { EFFORT_INFO, MODE_INFO, MODE_ORDER } from "../../lib/modes.ts";
 import { SIDEBAR_SEARCH_ID } from "../../sidebar/Sidebar.tsx";
@@ -790,6 +791,13 @@ const SETTINGS: Command[] = [
     run: openSettings("mcp"),
   },
   {
+    id: "settings.plugins",
+    title: "Settings: Plugins",
+    group: "Settings",
+    keywords: ["plugins", "marketplace", "install", "extensions", "claude code", "preferences"],
+    run: openSettings("plugins"),
+  },
+  {
     id: "settings.web",
     title: "Settings: Web",
     group: "Settings",
@@ -802,6 +810,14 @@ const SETTINGS: Command[] = [
     group: "Settings",
     keywords: ["keyboard", "keys", "keymap", "preferences"],
     run: openSettings("shortcuts"),
+  },
+  {
+    // Round 5: dawg's own file, made from a template when missing (as /keybindings does).
+    id: "keybindings.open",
+    title: "Open the keybindings file",
+    group: "Settings",
+    keywords: ["keyboard", "shortcuts", "rebind", "keybindings.json", "/keybindings"],
+    run: (context) => context.palette.whenClosed(() => run(context.actions.openKeybindings())),
   },
   {
     id: "settings.back",
@@ -882,6 +898,14 @@ const HELP: Command[] = [
     group: "Help",
     keywords: ["website", "source", "repository", "issues", "report a problem"],
     run: ({ actions }) => run(actions.openExternal(PROJECT_URL)),
+  },
+  {
+    id: "help.export-diagnostics",
+    title: "Export diagnostics…",
+    group: "Help",
+    keywords: ["logs", "crash", "report a problem", "bug", "support", "zip"],
+    // A dialog of its own: it opens once the palette has closed and handed back focus.
+    run: (context) => context.palette.whenClosed(() => openExportDiagnostics()),
   },
 ];
 

@@ -90,6 +90,11 @@ export interface LoadSkillsOptions {
    * agent, but `/name` runs dawg's command, so it is reported as a conflict.
    */
   reservedNames?: readonly string[];
+  /**
+   * Added (round 5): the skills and commands of the plugins in force (../plugins), namespaced
+   * ("formatter:fmt"). They come last: a name the person's or the project's files have wins.
+   */
+  plugins?: readonly SkillDefinition[];
 }
 
 export interface SkillSet {

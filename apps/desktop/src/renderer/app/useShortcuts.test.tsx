@@ -1,5 +1,6 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import type { AppKeybinding, KeybindingsState } from "../../shared/keybindings.ts";
 import { sessionsStore } from "./commands/testing.ts";
 import { paletteFor } from "./palette/controller.ts";
 import type { PlatformOs } from "./platform.tsx";
@@ -10,7 +11,7 @@ function Harness() {
   useGlobalShortcuts();
   return (
     <>
-      <textarea aria-label="Message to dawg" />
+      <textarea aria-label="Message to dawg" data-composer-input="" />
       <p>Some transcript text</p>
       <div className="xterm">
         <textarea aria-label="Terminal input" />
@@ -141,6 +142,73 @@ describe("window shortcuts", () => {
     expect(fireEvent.keyDown(document.body, { key: "b", metaKey: true })).toBe(true);
     expect(actions.setSidebarOpen).not.toHaveBeenCalled();
     fireEvent.keyDown(document.body, { key: ",", metaKey: true });
+    expect(actions.setView).toHaveBeenLastCalledWith("settings");
+  });
+});
+
+/** A binding as main sends it: single-character keys with ⌃ or ⌘ ("ctrl+g", "cmd+j"). */
+function binding(context: string, keys: string, target: AppKeybinding["target"]): AppKeybinding {
+  return {
+    context,
+    keys,
+    chord: keys.split(" ").map((text) => {
+      const parts = text.split("+");
+      return {
+        key: parts.pop() ?? "",
+        ctrl: parts.includes("ctrl"),
+        alt: false,
+        shift: false,
+        cmd: parts.includes("cmd"),
+      };
+    }),
+    action: null,
+    origin: "dawg",
+    path: "/Users/you/.dawg/keybindings.json",
+    target,
+    reason: null,
+  };
+}
+
+function keybindings(...bindings: AppKeybinding[]): KeybindingsState {
+  return { files: [], bindings, overridden: [], problems: [] };
+}
+
+describe("the keybindings files (round 5)", () => {
+  it("runs a key bound to an app action, and an unbound key does nothing", () => {
+    const { palette, store } = setup();
+    act(() =>
+      store.setState({
+        keybindings: keybindings(
+          binding("Global", "cmd+j", { kind: "action", id: "palette.toggle" }),
+          binding("Global", "cmd+k", { kind: "unbind" }),
+        ),
+      }),
+    );
+    fireEvent.keyDown(document.body, { key: "k", metaKey: true });
+    expect(palette.isOpen).toBe(false);
+    fireEvent.keyDown(document.body, { key: "j", metaKey: true });
+    expect(palette.isOpen).toBe(true);
+  });
+
+  it("sends a slash command from the message field, and waits for the rest of a chord", () => {
+    const { actions, store } = setup();
+    act(() =>
+      store.setState({
+        keybindings: keybindings(
+          binding("Chat", "ctrl+g", { kind: "command", name: "compact" }),
+          binding("Global", "ctrl+x ctrl+s", { kind: "action", id: "settings.open" }),
+        ),
+      }),
+    );
+    const field = screen.getByRole("textbox", { name: "Message to dawg" });
+    fireEvent.keyDown(field, { key: "g", ctrlKey: true });
+    expect(actions.submit).toHaveBeenCalledWith("fix", "/compact");
+    // Outside the message field the Chat binding does nothing.
+    fireEvent.keyDown(document.body, { key: "g", ctrlKey: true });
+    expect(actions.submit).toHaveBeenCalledTimes(1);
+    expect(fireEvent.keyDown(document.body, { key: "x", ctrlKey: true })).toBe(false);
+    expect(actions.setView).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
     expect(actions.setView).toHaveBeenLastCalledWith("settings");
   });
 });
