@@ -84,12 +84,20 @@ const realHome = userInfo().homedir;
 /**
  * The app's macOS preferences. macOS's preferences daemon writes them, not the app, so they go
  * to the account's own home whatever HOME says. Electron sets a few there on every launch, before
- * any of the app's code runs (NSTreatUnknownArgumentsAsOpen and the text direction), so the first
- * launch on an account makes this file. dawg keeps nothing of its own in it.
+ * any of the app's code runs (NSTreatUnknownArgumentsAsOpen and the text direction), and other
+ * parts of macOS add their own (StoreKit's SKPurchaseIntentUpdatesLastChecked on newer versions),
+ * so the first launch on an account makes this file. dawg keeps nothing of its own in it.
  */
 function preferencesFile(): string {
   return path.join(realHome, "Library", "Preferences", `${appId}.plist`);
 }
+
+/**
+ * A preference of macOS's or Chromium's own. They name theirs in UpperCamelCase, most with a
+ * framework's prefix (NS…, SK…, Apple…), or com.apple.…; a key of dawg's would be lowerCamelCase
+ * like its settings. dawg sets no preferences at all, so this only has to tell the two apart.
+ */
+const SYSTEM_PREFERENCE = /^_?([A-Z]|com\.apple\.)/;
 
 /**
  * The names in the app's preferences, read through the daemon, which can know them before the
@@ -429,8 +437,9 @@ test("nothing is left in the person's real home", async () => {
   app = null;
   if (realHomeBefore.get(preferencesFile()) === "absent") {
     // This run made the app's preferences (see preferencesFile): they may hold macOS's and
-    // Electron's own settings, none of dawg's. Then they go again.
-    expect(preferenceNames().filter((name) => !/^_?(NS|Apple)/.test(name))).toEqual([]);
+    // Electron's own settings, none of dawg's. Then they go again. Soft, so that a failing run
+    // also shows anything else it left.
+    expect.soft(preferenceNames().filter((name) => !SYSTEM_PREFERENCE.test(name))).toEqual([]);
     await forgetPreferencesThisRunMade();
   }
   const after = await snapshotRealHome();

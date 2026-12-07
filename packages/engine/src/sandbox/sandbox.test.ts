@@ -38,6 +38,16 @@ function text(out: ToolOutput): string {
   return part?.type === "text" ? part.text : "";
 }
 
+/**
+ * How the result names a path the sandbox refused, as one of `files`: from the system's log
+ * ("Writing /x", "Reading /x"), or, when the busy log missed the refusal, from the command's own
+ * "Operation not permitted" ("Not permitted: /x"), which session.ts falls back on.
+ */
+function refusal(verb: "Reading" | "Writing", ...files: string[]) {
+  const names = files.map((file) => file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  return expect.stringMatching(new RegExp(`^(?:${verb}|Not permitted:) (?:${names})$`));
+}
+
 /** A session with the sandbox on: calls share one state bag, as the turn loop makes them. */
 function session(
   s: SandboxSettings,
@@ -101,7 +111,7 @@ describe.skipIf(!onMac)("sandboxed commands on this Mac", () => {
     expect(existsSync(target)).toBe(false);
     expect(out.isError).toBe(true);
     expect(display.sandbox).toMatchObject({ placement: "inside", reason: null });
-    expect(display.sandbox?.blocked).toContain(`Writing ${target}`);
+    expect(display.sandbox?.blocked).toEqual(expect.arrayContaining([refusal("Writing", target)]));
     expect(said).toContain("The sandbox blocked this command");
     expect(said).toContain("dangerouslyDisableSandbox");
   });
@@ -162,8 +172,11 @@ describe.skipIf(!onMac)("sandboxed commands on this Mac", () => {
     expect(said).not.toContain("SECRET=1");
     expect(said).not.toContain("KEY");
     expect(said).toContain("Operation not permitted");
+    // The log may catch one of the two refusals and miss the other.
     expect(display.sandbox?.blocked).toEqual(
-      expect.arrayContaining([`Reading ${path.join(outside, "key.pem")}`]),
+      expect.arrayContaining([
+        refusal("Reading", path.join(project, ".env"), path.join(outside, "key.pem")),
+      ]),
     );
     // Without them, the same command reads both.
     const open = await session(settings()).call({ command: `cat .env '${outside}/key.pem'` });
