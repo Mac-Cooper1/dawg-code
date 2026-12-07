@@ -42,9 +42,11 @@ import type {
   PermissionRequest,
   PermissionResponse,
   PlanResponse,
+  PullRequestStatus,
   Question,
   QuestionResponse,
   RewindAction,
+  SchedulesState,
   SessionId,
   SessionSnapshot,
   SessionStatus,
@@ -58,6 +60,7 @@ import type {
   TaskItem,
   ToolDisplay,
   ToolOutcome,
+  TurnOrigin,
   Usage,
 } from "@dawg/protocol";
 import type {
@@ -80,6 +83,8 @@ import type { KeybindingsState } from "../../shared/keybindings.ts";
 import type { SessionInternals } from "./internals.ts";
 import type { OutputStyleActions } from "./output-styles.ts";
 import type { PluginActions } from "./plugins.ts";
+import type { CheckLogAttachment, PullRequestActions } from "./pull-requests.ts";
+import type { SplitLayout, SplitSide } from "./split.ts";
 
 export type {
   AddedModelFile,
@@ -126,6 +131,16 @@ export interface UserMessageItem extends ItemBase {
    * as a quiet line rather than a message.
    */
   fromAgent?: true;
+  /**
+   * Round 6: set on a turn the engine started by itself: a scheduled prompt or loop came due, or
+   * a monitor's lines arrived while the session was idle. Drawn as such, never as typed.
+   */
+  origin?: TurnOrigin;
+  /**
+   * Round 6: failing checks' logs the person sent with it (state/pull-requests.ts), shown as
+   * chips; their text is left out of `text`.
+   */
+  logs?: { title: string; lines: number }[];
 }
 
 /** An assistant reply's text. Created at `message.started` or the first delta; `message.finished` replaces the text. */
@@ -421,6 +436,16 @@ export interface SessionView {
    * null when no status line is set up or the engine sends none.
    */
   statusLine: StatusLine | null;
+  /**
+   * Round 6: the session's scheduled prompts and loops, from the snapshot and `schedules.updated`;
+   * null until the engine sends them.
+   */
+  schedules: SchedulesState | null;
+  /**
+   * Round 6: the session's pull request and checks, from the snapshot and `pullRequest.updated`
+   * (state/pull-requests.ts); null until the engine sends them.
+   */
+  pullRequest: PullRequestStatus | null;
   commands: CommandInfo[];
   activeTurnId: string | null;
   promptProgress: PromptProgressView | null;
@@ -457,6 +482,8 @@ export interface QueuedMessage {
   state: "queued" | "held";
   /** Images attached when it was queued. */
   images?: ImageAttachment[];
+  /** Round 6: failing checks' logs attached when it was queued (state/pull-requests.ts). */
+  logs?: CheckLogAttachment[];
   /** Files its text mentions (`@path`). */
   mentions?: FileMention[];
   /**
@@ -651,6 +678,11 @@ export interface Layout {
   selectedSessionId: SessionId | null;
   /** Sidebar search text. */
   search: string;
+  /**
+   * Round 6: two sessions side by side (state/split.ts), or null. While set, `selectedSessionId`
+   * is the focused side's session.
+   */
+  split: SplitLayout | null;
 }
 
 export interface UiState {
@@ -658,6 +690,8 @@ export interface UiState {
   drafts: Record<SessionId, string>;
   /** Images attached in the composer per session, until sent. */
   attachments: Record<SessionId, ImageAttachment[]>;
+  /** Round 6: failing checks' logs attached in the composer per session, until sent. */
+  checkLogs: Record<SessionId, CheckLogAttachment[]>;
   /**
    * Paths the composer's `@` menu inserted per session ("src/a.ts", a folder ending with "/"),
    * until the draft is sent: an `@path` in the text that names one becomes a mention.
@@ -974,6 +1008,8 @@ export interface TasksPaneView {
   background: readonly BackgroundTask[];
   /** The session's background agents, oldest first. */
   agents: readonly SubagentInfo[];
+  /** Round 6: its scheduled prompts and loops, and whether they fire; null when not known. */
+  schedules: SchedulesState | null;
 }
 
 /** A subagent's transcript, shown read-only in place of its parent session's. */
@@ -1020,7 +1056,7 @@ export interface AppChromeView {
 // Actions
 // =============================================================================================
 
-export interface AppActions extends PluginActions, OutputStyleActions {
+export interface AppActions extends PluginActions, OutputStyleActions, PullRequestActions {
   // --- Lifecycle -----------------------------------------------------------------------------
   /**
    * Loads settings, window state and models through the bridge, connects to the engine
@@ -1044,6 +1080,15 @@ export interface AppActions extends PluginActions, OutputStyleActions {
   closeDock(): void;
   setDockWidth(px: number): void;
   setSearch(query: string): void;
+  // Round 6: split view (state/split.ts).
+  /** Shows `id` beside the session the window shows (on `side`), with focus. */
+  openBeside(id: SessionId, side?: SplitSide): void;
+  /** Closes one side of the split (default the focused one); focus goes to the other. */
+  closeSplitSide(side?: SplitSide): void;
+  swapSplitSides(): void;
+  focusSplitSide(side: SplitSide): void;
+  /** The divider: the left side's share of the main column. */
+  setSplitRatio(ratio: number): void;
   dismissNotice(id: string): void;
 
   // --- Settings (saved through the bridge) -----------------------------------------------------
@@ -1318,6 +1363,8 @@ export interface AppActions extends PluginActions, OutputStyleActions {
   ): Promise<BackgroundOutput | { error: string }>;
   /** Stops a running background command (`background.stop`). False when it failed. */
   stopBackground(sessionId: SessionId, taskId: string): Promise<boolean>;
+  /** Round 6: cancels a scheduled prompt or loop (`schedules.cancel`). False when it failed. */
+  cancelSchedule(sessionId: SessionId, id: string): Promise<boolean>;
 
   // --- Subagents ---------------------------------------------------------------------------------
   /**

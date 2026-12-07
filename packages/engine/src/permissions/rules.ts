@@ -59,7 +59,7 @@ export function parseRuleText(text: string): RuleParseResult {
 // ---------------------------------------------------------------------------------------------
 
 /** Tools whose path rules are read rules. `Glob` and `Grep` path rules count only as deny/ask. */
-const READ_PATH_TOOLS = new Set(["Read", "Glob", "Grep", "LS"]);
+const READ_PATH_TOOLS = new Set(["Read", "Glob", "Grep", "LS", "LSP"]);
 /** Tools whose path rules are edit rules. Only `Edit` path rules may allow. */
 const EDIT_PATH_TOOLS = new Set(["Edit", "Write", "NotebookEdit", "MultiEdit"]);
 
@@ -71,6 +71,9 @@ const PARAMETERS: Record<string, readonly string[]> = {
   Write: ["file_path", "content"],
   Glob: ["pattern", "path"],
   Grep: ["pattern", "path", "glob", "type", "output_mode", "head_limit"],
+  // Round 6.
+  NotebookEdit: ["notebook_path", "cell_id", "new_source", "cell_type", "edit_mode"],
+  LSP: ["operation", "file_path", "line", "character", "query"],
 };
 
 export type RuleKind =

@@ -176,6 +176,62 @@ function runningAgent(engine: FakeEngine): void {
   engine.emit(ID, "subagent.updated", { agent: makeSubagent("agent-1", { background: true }) });
 }
 
+/** Round 6: a loop the session runs every 5 minutes. */
+function scheduledLoop(engine: FakeEngine): void {
+  engine.emit(ID, "schedules.updated", {
+    tasks: [
+      {
+        id: "a1b2c3d4",
+        cron: "*/5 * * * *",
+        humanSchedule: "every 5 minutes",
+        prompt: "check the deploy",
+        recurring: true,
+        loop: "fixed",
+        createdAt: 0,
+        nextFireAt: 300_000,
+        lastFiredAt: null,
+        fireCount: 0,
+        expiresAt: 30 * 86_400_000,
+        reason: null,
+      },
+    ],
+    active: true,
+    inactiveReason: null,
+  });
+}
+
+/** Round 6: the session's pull request, with a failing GitHub Actions job. */
+function failingCheck(engine: FakeEngine): void {
+  engine.emit(ID, "pullRequest.updated", {
+    status: {
+      branch: "fix-split",
+      repo: { host: "github.com", owner: "me", name: "tally" },
+      pullRequest: {
+        number: 12,
+        title: "Fix the split",
+        url: "https://github.com/me/tally/pull/12",
+        state: "open",
+        reviewDecision: null,
+        headBranch: "fix-split",
+        baseBranch: "main",
+        checks: [
+          {
+            id: "job:456",
+            name: "test",
+            workflow: "CI",
+            status: "failing",
+            url: "https://github.com/me/tally/actions/runs/123/job/456",
+            logAvailable: true,
+          },
+        ],
+      },
+      problem: null,
+      checkedAt: 1,
+      checking: false,
+    },
+  });
+}
+
 /** Round 5: a background agent that has finished. */
 function finishedAgent(engine: FakeEngine): void {
   engine.emit(ID, "subagent.updated", {
@@ -737,6 +793,36 @@ const REACH: Record<MethodName, Reach> = {
       },
     ],
     components: [{ file: "panes/tasks/index.tsx", action: "stopBackground" }],
+  },
+  // Round 6: Cancel on a scheduled prompt's or loop's row in the Tasks pane.
+  // Round 6: the header's pull request and checks (pull-request/PullRequestStatus.tsx).
+  "pullRequest.watch": {
+    wire: [{ action: "watchPullRequest", call: async (a) => a.watchPullRequest(ID, true) }],
+    components: [{ file: "pull-request/PullRequestStatus.tsx", action: "watchPullRequest" }],
+  },
+  "pullRequest.status": {
+    wire: [{ action: "refreshPullRequest", call: (a) => a.refreshPullRequest(ID) }],
+    components: [{ file: "pull-request/PullRequestStatus.tsx", action: "refreshPullRequest" }],
+  },
+  "pullRequest.failedLog": {
+    wire: [
+      {
+        action: "attachCheckLog",
+        setup: failingCheck,
+        call: (a) => a.attachCheckLog(ID, "job:456"),
+      },
+    ],
+    components: [{ file: "pull-request/PullRequestStatus.tsx", action: "attachCheckLog" }],
+  },
+  "schedules.cancel": {
+    wire: [
+      {
+        action: "cancelSchedule",
+        setup: scheduledLoop,
+        call: (a) => a.cancelSchedule(ID, "a1b2c3d4"),
+      },
+    ],
+    components: [{ file: "panes/tasks/index.tsx", action: "cancelSchedule" }],
   },
   "subagent.stop": {
     wire: [

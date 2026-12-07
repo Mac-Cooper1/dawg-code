@@ -39,6 +39,7 @@ export const DAWG_COMMAND_NAMES: readonly string[] = [
   "help",
   "init",
   "keybindings",
+  "loop",
   "mcp",
   "memory",
   "mode",
@@ -54,6 +55,7 @@ export const DAWG_COMMAND_NAMES: readonly string[] = [
   "rewind",
   "status",
   "statusline",
+  "tasks",
 ];
 
 /** What a command name typed after `/` may look like here (the engine's registry agrees). */

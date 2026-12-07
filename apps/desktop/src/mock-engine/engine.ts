@@ -60,10 +60,13 @@ import {
 import { idsIn, newSessionId } from "./ids.ts";
 import { MockMcp } from "./mcp.ts";
 import { MockMemory } from "./memory.ts";
+import { asksForNotebook, notebookTurn } from "./notebook.ts";
 import { MockOutputStyles } from "./output-styles.ts";
 import { expandHome } from "./paths.ts";
 import { Player, type Step, scaledDelay } from "./player.ts";
 import { MockPlugins } from "./plugins.ts";
+import { MockPullRequests } from "./pull-requests.ts";
+import { asksForMonitor, MockSchedules } from "./schedules.ts";
 import {
   MockSession,
   type RecordedContext,
@@ -129,6 +132,10 @@ class Engine implements MockEngine {
   readonly #memory: MockMemory;
   readonly #plugins: MockPlugins;
   readonly #outputStyles: MockOutputStyles;
+  /** Round 6: scheduled prompts, loops and monitors (schedules.ts). */
+  readonly #schedules: MockSchedules;
+  /** Round 6: a session's pull request, always outside a repository here (pull-requests.ts). */
+  readonly #pullRequests: MockPullRequests;
   /** Sessions made from scenarios, in the order given. */
   readonly #scenarioSessions: MockSession[];
   #playbackStarted = false;
@@ -149,6 +156,13 @@ class Engine implements MockEngine {
       clock: this.#clock,
       speed: this.#speed,
       onBackgroundEnded: (parent, prompt) => this.#agentTurn(parent, prompt),
+    });
+    this.#pullRequests = new MockPullRequests(() => this.#clock.now());
+    this.#schedules = new MockSchedules({
+      clock: this.#clock,
+      speed: () => this.#speed,
+      play: (session, steps) => this.#play(session, steps),
+      alive: (session) => !this.#disposed && this.#sessions.get(session.id) === session,
     });
     this.#engineInfo = options.engineInfo ?? DEFAULT_ENGINE_INFO;
     this.#pace = { speed: this.#speed, random: seededRandom(0x5eed) };
@@ -206,6 +220,7 @@ class Engine implements MockEngine {
       session.player?.stop();
       session.player = null;
       session.queue = null;
+      this.#schedules.forget(session.id);
     }
     for (const connection of [...this.#connections]) connection.transport.close();
   }
@@ -330,6 +345,8 @@ class Engine implements MockEngine {
       session.updateSettings({ title }, ["title"]);
     }
     this.#startQueuedBehind(session.id);
+    // Round 6: a scheduled run or a monitor's lines may be due now that it is idle.
+    this.#schedules.turnEnded(session);
   }
 
   /** The model is free: sessions waiting behind this one start, the rest move up in line. */
@@ -478,6 +495,26 @@ class Engine implements MockEngine {
         const page = outputPage(output, params.offset, params.limit);
         return { ...page, done: task.status !== "running" && page.nextOffset >= page.totalBytes };
       },
+      // Round 6 (schedules.ts).
+      "schedules.cancel": (params) => {
+        const session = this.#openHere(connection, params.sessionId);
+        return { cancelled: this.#schedules.cancel(session, params.id) };
+      },
+      // Round 6 (pull-requests.ts).
+      "pullRequest.status": (params) => ({
+        status: this.#pullRequests.status(
+          this.#openHere(connection, params.sessionId),
+          params.refresh === true,
+        ),
+      }),
+      "pullRequest.watch": (params) => ({
+        status: this.#pullRequests.watch(
+          this.#openHere(connection, params.sessionId),
+          params.watching,
+        ),
+      }),
+      "pullRequest.failedLog": (params) =>
+        this.#pullRequests.failedLog(this.#openHere(connection, params.sessionId), params.checkId),
       "background.stop": (params) => {
         const session = this.#openHere(connection, params.sessionId);
         const task = backgroundTask(session, params.taskId);
@@ -723,6 +760,18 @@ class Engine implements MockEngine {
       this.#play(session, steps);
       return { turnId };
     }
+    if (asksForMonitor(text)) {
+      // Round 6: a scripted Monitor call; its lines start a turn of their own (schedules.ts).
+      const { turnId, steps } = this.#schedules.monitorTurn(session, text);
+      this.#play(session, steps);
+      return { turnId };
+    }
+    if (asksForNotebook(text)) {
+      // Round 6: a scripted NotebookEdit and an Edit with the language server's problems (notebook.ts).
+      const { turnId, steps } = notebookTurn(session, this.#pace.speed, text);
+      this.#play(session, steps);
+      return { turnId };
+    }
     const { turnId, steps } = genericTurn(session, this.#pace, prompt);
     this.#play(session, steps);
     return { turnId };
@@ -784,6 +833,8 @@ class Engine implements MockEngine {
    * is gone: later calls on it fail with SessionNotFound. Forks keep their own copy of the events.
    */
   #delete(session: MockSession): void {
+    this.#schedules.forget(session.id);
+    this.#pullRequests.forget(session.id);
     this.#interrupt(session);
     session.player?.stop();
     session.player = null;
@@ -842,6 +893,13 @@ class Engine implements MockEngine {
         return { ...none, output: this.#plugins.text(session.settings.projectDir) };
       case "context":
         return { ...none, output: contextText(session) };
+      // Round 6: loops and the list of what runs (schedules.ts).
+      case "loop": {
+        const { output, turnId } = this.#schedules.loop(session, params.args);
+        return { ...none, output, turnId };
+      }
+      case "tasks":
+        return { ...none, output: this.#schedules.tasks(session, params.args) };
       case "compact":
         this.#requireIdle(session, "Compacting");
         this.#compact(session, params.args.trim() === "" ? null : params.args.trim());

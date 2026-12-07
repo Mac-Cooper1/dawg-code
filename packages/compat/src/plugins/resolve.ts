@@ -23,7 +23,7 @@ import type { HookFile } from "../hooks/read.ts";
 import type { OutputStyleFolder } from "../output-styles/types.ts";
 import type { SkillDefinition } from "../skills/types.ts";
 import { readMarketplace } from "./marketplace.ts";
-import { type PluginMcpServer, type PluginRead, readPlugin } from "./read.ts";
+import { type PluginLspServer, type PluginMcpServer, type PluginRead, readPlugin } from "./read.ts";
 import { type PluginSettings, readPluginSettings } from "./settings.ts";
 import { describeMarketplaceSource, splitPluginId } from "./sources.ts";
 import {
@@ -70,6 +70,8 @@ export interface PluginComponents {
   agents: AgentDefinition[];
   hooks: HookFile[];
   mcpServers: PluginMcpServer[];
+  /** Round 6: language servers, in plugin order (the first to claim an extension has it). */
+  lspServers: PluginLspServer[];
   outputStyleFolders: OutputStyleFolder[];
   /** Data folders the parts in use name, to be made before they run. */
   dataDirs: string[];
@@ -205,6 +207,7 @@ export async function resolvePlugins(context: PluginContext): Promise<PluginComp
     agents: [],
     hooks: [],
     mcpServers: [],
+    lspServers: [],
     outputStyleFolders: [],
     dataDirs: [],
     offers: [],
@@ -221,6 +224,7 @@ export async function resolvePlugins(context: PluginContext): Promise<PluginComp
     if (code) {
       out.hooks.push(...read.hooks);
       out.mcpServers.push(...read.mcpServers);
+      out.lspServers.push(...read.lspServers);
       if (read.usesData) out.dataDirs.push(read.dataDir);
     }
     for (const dir of read.outputStyleDirs) {

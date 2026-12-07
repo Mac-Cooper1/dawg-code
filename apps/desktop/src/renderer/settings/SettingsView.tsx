@@ -102,6 +102,8 @@ export interface SettingsViewProps {
   webPage?: ReactNode;
   /** Settings → General → Output style, connected to the store by the container. */
   outputStyle?: ReactNode;
+  /** Settings → General → Updates, connected to main by the container. */
+  updates?: ReactNode;
   /** Settings → Shortcuts with the keybindings files, connected by the container. */
   shortcutsPage?: ReactNode;
   /** One-line notices (a failed request), above the pages. */
@@ -185,6 +187,7 @@ export function SettingsView(props: SettingsViewProps) {
               onSetDockBadge={props.onSetDockBadge}
               onSetNewSessionWorktree={props.onSetNewSessionWorktree}
               outputStyle={props.outputStyle}
+              updates={props.updates}
             />
           ) : props.page === "models" && props.modelsPage ? (
             props.modelsPage

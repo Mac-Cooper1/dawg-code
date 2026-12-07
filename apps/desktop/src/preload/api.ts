@@ -76,6 +76,22 @@ import {
   type DiagnosticsSaveResult,
 } from "../shared/diagnostics.ts";
 import type { KeybindingsOpenResult, KeybindingsState } from "../shared/keybindings.ts";
+import {
+  PreviewBoundsInputSchema,
+  PreviewCandidateSchema,
+  type PreviewConsoleEntry,
+  type PreviewConsoleEvent,
+  PreviewNavigateInputSchema,
+  type PreviewOffer,
+  PreviewOfferIdSchema,
+  PreviewProjectSchema,
+  PreviewServerInputSchema,
+  type PreviewServersState,
+  type PreviewStartResult,
+  type PreviewState,
+  PreviewTaskEndedSchema,
+} from "../shared/preview.ts";
+import type { UpdateState } from "../shared/updates.ts";
 
 /** An absolute path (the contract's schema for one, taken from a schema that has it). */
 const AbsolutePathSchema = FileRefSchema.shape.path;
@@ -346,6 +362,98 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
         IPC.diagnosticsReveal,
         DiagnosticsRevealInputSchema,
         "file",
+      ),
+    },
+    updates: {
+      state: async () => (await ipc.invoke(IPC.updatesState)) as UpdateState,
+      check: async () => (await ipc.invoke(IPC.updatesCheck)) as UpdateState,
+      restart: async () => (await ipc.invoke(IPC.updatesRestart)) as boolean,
+      onState: (listener) => subscribe<UpdateState>(IPC.updatesStateChanged, listener),
+    },
+    // Round 6: the Preview pane (shared/preview.ts).
+    preview: {
+      state: invokeWith<typeof PreviewProjectSchema, PreviewState>(
+        IPC.previewState,
+        PreviewProjectSchema,
+        "project",
+      ),
+      // One-way, as the pane moves: invalid input throws here and is never sent.
+      setBounds: (projectDir, rect) => {
+        ipc.send(
+          IPC.previewSetBounds,
+          validate(PreviewBoundsInputSchema, { projectDir, rect }, "bounds"),
+        );
+      },
+      navigate: invokeWith<typeof PreviewNavigateInputSchema, PreviewState>(
+        IPC.previewNavigate,
+        PreviewNavigateInputSchema,
+        "address",
+      ),
+      reload: invokeWith<typeof PreviewProjectSchema, void>(
+        IPC.previewReload,
+        PreviewProjectSchema,
+        "project",
+      ),
+      back: invokeWith<typeof PreviewProjectSchema, void>(
+        IPC.previewBack,
+        PreviewProjectSchema,
+        "project",
+      ),
+      forward: invokeWith<typeof PreviewProjectSchema, void>(
+        IPC.previewForward,
+        PreviewProjectSchema,
+        "project",
+      ),
+      showDevtools: invokeWith<typeof PreviewProjectSchema, void>(
+        IPC.previewShowDevtools,
+        PreviewProjectSchema,
+        "project",
+      ),
+      dismissNotice: invokeWith<typeof PreviewProjectSchema, void>(
+        IPC.previewDismissNotice,
+        PreviewProjectSchema,
+        "project",
+      ),
+      console: invokeWith<typeof PreviewProjectSchema, PreviewConsoleEntry[]>(
+        IPC.previewConsole,
+        PreviewProjectSchema,
+        "project",
+      ),
+      clearConsole: invokeWith<typeof PreviewProjectSchema, void>(
+        IPC.previewClearConsole,
+        PreviewProjectSchema,
+        "project",
+      ),
+      onState: (listener) => subscribe<PreviewState>(IPC.previewStateChanged, listener),
+      onConsole: (listener) => subscribe<PreviewConsoleEvent>(IPC.previewConsoleChanged, listener),
+      offers: async () => (await ipc.invoke(IPC.previewOffers)) as PreviewOffer[],
+      onOffers: (listener) => subscribe<PreviewOffer[]>(IPC.previewOffersChanged, listener),
+      report: (candidate) => {
+        ipc.send(IPC.previewReport, validate(PreviewCandidateSchema, candidate, "server"));
+      },
+      taskEnded: (input) => {
+        ipc.send(IPC.previewTaskEnded, validate(PreviewTaskEndedSchema, input, "command"));
+      },
+      dismissOffer: invokeWith<typeof PreviewOfferIdSchema, void>(
+        IPC.previewDismissOffer,
+        PreviewOfferIdSchema,
+        "offer",
+      ),
+      servers: invokeWith<typeof PreviewProjectSchema, PreviewServersState>(
+        IPC.previewServers,
+        PreviewProjectSchema,
+        "project",
+      ),
+      onServersChanged: (listener) => subscribe<string>(IPC.previewServersChanged, listener),
+      startServer: invokeWith<typeof PreviewServerInputSchema, PreviewStartResult>(
+        IPC.previewStartServer,
+        PreviewServerInputSchema,
+        "server",
+      ),
+      stopServer: invokeWith<typeof PreviewServerInputSchema, void>(
+        IPC.previewStopServer,
+        PreviewServerInputSchema,
+        "server",
       ),
     },
     keybindings: {

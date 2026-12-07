@@ -17,6 +17,7 @@ import {
   PROTOCOL_VERSION,
   TaskItemSchema,
   ToolDisplaySchema,
+  TurnOriginSchema,
 } from "@dawg/protocol";
 import { z } from "zod";
 import type {
@@ -43,6 +44,8 @@ export const UserMessageSchema = z.strictObject({
   role: z.literal("user"),
   content: z.array(ContentPartSchema),
   kind: z.enum(["prompt", "note"]),
+  /** Added in review (round 6): what started it, when the engine did (contracts/messages.ts). */
+  origin: TurnOriginSchema.optional(),
 });
 
 export const ToolCallSchema = z.strictObject({

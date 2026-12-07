@@ -28,6 +28,15 @@ export const SHORTCUTS = {
   terminalPane: { key: "3", mod: true, alt: true },
   planPane: { key: "4", mod: true, alt: true },
   tasksPane: { key: "5", mod: true, alt: true },
+  // Round 6: the Preview pane.
+  previewPane: { key: "6", mod: true, alt: true },
+  /**
+   * Round 6, split view. ⌘\ splits, as editors split; ⌥⌘\ moves to the other side; ⇧⌘\ closes
+   * the side with focus (every ⌃-key belongs to the shell, so not ⌃⌘W).
+   */
+  splitOpen: { key: "\\", mod: true },
+  splitFocusOther: { key: "\\", mod: true, alt: true },
+  splitClose: { key: "\\", mod: true, shift: true },
   settings: { key: ",", mod: true },
   keyboardShortcuts: { key: "/", mod: true },
   /** Esc interrupts, as in Claude Code. */

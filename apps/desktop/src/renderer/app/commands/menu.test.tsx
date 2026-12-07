@@ -82,6 +82,7 @@ describe("the menu model", () => {
       "Hide sidebar",
       "Show panes",
       "Panes",
+      "Split view",
       "—",
       "Command palette",
       "—",
@@ -94,6 +95,13 @@ describe("the menu model", () => {
       "Terminal",
       "Plan",
       "Tasks",
+      "Preview",
+    ]);
+    expect(labels(submenu(model.view, "Split view").items)).toEqual([
+      "Open the next session beside",
+      "Move to the other side",
+      "Swap the sides",
+      "Close this side",
     ]);
     expect(labels(submenu(model.view, "Appearance").items)).toEqual([
       "Dark",
@@ -138,6 +146,7 @@ describe("the menu model", () => {
     expect(labels(model.help)).toEqual([
       "Keyboard shortcuts",
       "—",
+      "Check for updates…",
       "Export diagnostics…",
       "dawg-code on GitHub",
     ]);
@@ -156,6 +165,10 @@ describe("the menu model", () => {
     expect(item(model, "session.previous").accelerator).toBe("Shift+CmdOrCtrl+[");
     expect(item(model, "sessions.search").accelerator).toBe("Alt+CmdOrCtrl+F");
     expect(item(model, "help.shortcuts").accelerator).toBe("CmdOrCtrl+/");
+    expect(item(model, "split.open-next").accelerator).toBe("CmdOrCtrl+\\");
+    expect(item(model, "split.focus-other").accelerator).toBe("Alt+CmdOrCtrl+\\");
+    expect(item(model, "split.close-side").accelerator).toBe("Shift+CmdOrCtrl+\\");
+    expect(item(model, "split.swap").accelerator).toBeUndefined();
     // Main leaves Esc off on macOS, where the menu would take it from the window.
     expect(item(model, "session.stop").accelerator).toBe("Escape");
     for (const entry of everyItem(model)) {
@@ -245,6 +258,21 @@ describe("the menu model", () => {
     }
   });
 
+  it("offers to split while one session shows, and the rest of Split view once it is split", () => {
+    const single = buildMenuModel(sessionsStore().store.getState());
+    expect(item(single, "split.open-next").enabled).toBe(true);
+    for (const id of ["split.focus-other", "split.swap", "split.close-side"]) {
+      expect(item(single, id).enabled, id).toBe(false);
+    }
+    const { store, actions } = sessionsStore({ open: { fix: {}, csv: {} } });
+    actions.openBeside("csv");
+    const split = buildMenuModel(store.getState());
+    expect(item(split, "split.open-next").enabled).toBe(false);
+    for (const id of ["split.focus-other", "split.swap", "split.close-side"]) {
+      expect(item(split, id).enabled, id).toBe(true);
+    }
+  });
+
   it("follows the session that shows: what runs, what is ticked", () => {
     const { store } = sessionsStore({
       open: { fix: { activeTurnId: "t1" } },
@@ -283,6 +311,7 @@ describe("the menu model", () => {
       false,
       false,
       false,
+      false,
     ]);
   });
 
@@ -295,6 +324,7 @@ describe("the menu model", () => {
       "tool-calls.smart",
       "palette.toggle",
       "help.shortcuts",
+      "help.check-for-updates",
       "help.export-diagnostics",
       "help.github",
     ]) {

@@ -13,10 +13,11 @@ import { Dialog } from "radix-ui";
 import { run } from "../app/run.ts";
 import { shortenPath } from "../lib/format.ts";
 import { sourceLabel } from "../lib/hooks.ts";
+import { isLanguageServer } from "../lib/languageServers.ts";
 import { isSandboxHost } from "../lib/sandbox.ts";
 import { useActions, useAppStore } from "../state/store.ts";
 import type { TrustReview } from "../state/types.ts";
-import { Button, Icon, Spinner } from "../ui/index.ts";
+import { Button, Icon, Spinner, Tag } from "../ui/index.ts";
 import styles from "./TrustDialog.module.css";
 
 /**
@@ -34,6 +35,8 @@ export function codeWords(items: readonly CompatItem[]): string {
   if (has("agent")) parts.push("subagents");
   // Added (Phase 4, sandbox): hosts the project opens to sandboxed commands.
   if (items.some(isSandboxHost)) parts.push("network hosts");
+  // Added (round 6): the language servers a project's languages call for.
+  if (items.some(isLanguageServer)) parts.push("language servers");
   if (parts.length === 0) return "code";
   if (parts.length === 1) return parts[0] as string;
   return `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
@@ -62,16 +65,29 @@ function kindLabel(item: CompatItem): string {
     case "agent":
       return "Subagent";
     default:
+      if (isLanguageServer(item)) return "Language server";
       return isSandboxHost(item) ? "Network" : "Code";
   }
 }
 
-function ItemRow({ item, homeDir }: { item: CompatItem; homeDir: string }) {
+/**
+ * Added (round 6 review): when some of the list was approved before, the items that were not
+ * (added or changed since) are marked, so the person sees what is new.
+ */
+export function newSinceApproval(items: readonly CompatItem[]): (item: CompatItem) => boolean {
+  const mixed =
+    items.some((item) => item.status === "needs-approval") &&
+    items.some((item) => item.status !== "needs-approval");
+  return (item) => mixed && item.status === "needs-approval";
+}
+
+function ItemRow({ item, homeDir, fresh }: { item: CompatItem; homeDir: string; fresh: boolean }) {
   return (
     <li className={styles.item}>
       <div className={styles.itemHead}>
         <span className={styles.kind}>{kindLabel(item)}</span>
         <code className={styles.name}>{item.name}</code>
+        {fresh && <Tag tone="accent">New</Tag>}
       </div>
       {item.notes.length > 0 && (
         <ul className={styles.notes}>
@@ -105,6 +121,8 @@ export function TrustDialog({ review, homeDir, onApprove, onDismiss }: TrustDial
     approval.items.length > 0 &&
     (!approval.approved || saving);
   const words = approval === null ? "code" : codeWords(approval.items);
+  const isNew = newSinceApproval(approval?.items ?? []);
+  const someNew = waiting && approval?.items.some(isNew) === true;
   return (
     <Dialog.Root
       open
@@ -145,6 +163,11 @@ export function TrustDialog({ review, homeDir, onApprove, onDismiss }: TrustDial
               )}
             </div>
           </Dialog.Description>
+          {someNew && (
+            <p className={styles.newNote}>
+              The rest was approved before; those marked New were added or changed since.
+            </p>
+          )}
           {review.message !== null && (
             <p className={styles.message} role="alert">
               {review.message}
@@ -157,6 +180,7 @@ export function TrustDialog({ review, homeDir, onApprove, onDismiss }: TrustDial
                   key={`${item.kind}\n${item.source.path}\n${item.name}`}
                   item={item}
                   homeDir={homeDir}
+                  fresh={isNew(item)}
                 />
               ))}
             </ul>

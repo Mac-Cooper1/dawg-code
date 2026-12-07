@@ -31,6 +31,8 @@ export interface GeneralPageProps {
   onExportDiagnostics?(): void;
   /** Output style (round 5): the picker, connected to the store by the container. */
   outputStyle?: ReactNode;
+  /** Round 6: Updates, with its own heading, connected to main by the container. */
+  updates?: ReactNode;
 }
 
 /**
@@ -91,6 +93,8 @@ export function GeneralPage(props: GeneralPageProps) {
       <p className={styles.note}>
         A folder that is not a git repository has no worktrees, so sessions run in the folder.
       </p>
+
+      {props.updates}
 
       <h2 className={styles.h2}>Diagnostics</h2>
       <p className={styles.note}>

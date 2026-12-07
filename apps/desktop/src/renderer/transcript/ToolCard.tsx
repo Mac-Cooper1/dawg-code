@@ -3,7 +3,7 @@
  * to the details: a command's coloured output, a file's lines, an edit's diff, search results, or
  * the input and result of any other tool.
  */
-import type { ContentPart } from "@dawg/protocol";
+import type { ContentPart, EditDiagnostics } from "@dawg/protocol";
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayPath, formatDuration } from "../lib/format.ts";
 import {
@@ -26,9 +26,14 @@ import styles from "./ToolCard.module.css";
 import {
   commandOutput,
   contentText,
+  diagnosticOrigin,
+  diagnosticPlace,
+  diagnosticsCount,
   EDIT_TOOLS,
   type MetaPart,
+  notebookCellText,
   parseReadResult,
+  plural,
   toolDurationMs,
   toolIcon,
   toolMeta,
@@ -209,6 +214,49 @@ function ReadBody({ item }: { item: ToolCallItem }) {
   );
 }
 
+/**
+ * The errors and warnings a language server reported for the file after an edit, as the model
+ * was told them. The messages are the server's own words, shown as plain text.
+ */
+function DiagnosticsList({ diagnostics }: { diagnostics: EditDiagnostics }) {
+  const titleId = useId();
+  const hidden = diagnostics.total - diagnostics.items.length;
+  return (
+    <section className={styles.problems} aria-labelledby={titleId}>
+      <div id={titleId} className={styles.problemsTitle}>
+        {diagnosticsCount(diagnostics)} from {diagnostics.server}
+      </div>
+      <ul className={styles.problemList}>
+        {diagnostics.items.map((problem, index) => {
+          const origin = diagnosticOrigin(problem);
+          const error = problem.severity === "error";
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a finished call's list never reorders
+            <li key={index} className={styles.problem}>
+              <span className={error ? styles.problemError : styles.problemWarning}>
+                {error ? "Error" : "Warning"}
+              </span>
+              <span className={styles.problemPlace}>
+                <span aria-hidden="true">
+                  {problem.line}:{problem.column}
+                </span>
+                <span className={styles.srOnly}>{diagnosticPlace(problem)}</span>
+              </span>
+              <span className={styles.problemMessage}>
+                {problem.message}
+                {origin !== "" && <span className={styles.muted}> {origin}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {hidden > 0 && (
+        <div className={styles.problemsMore}>{plural(hidden, "more problem")} not listed.</div>
+      )}
+    </section>
+  );
+}
+
 function EditBody({ item, env }: { item: ToolCallItem; env: TranscriptEnv }) {
   const display = item.display?.kind === "diff" ? item.display : null;
   if (item.state === "running") return <Running item={item} />;
@@ -216,11 +264,15 @@ function EditBody({ item, env }: { item: ToolCallItem; env: TranscriptEnv }) {
   const openInChanges = env.openInChanges;
   return (
     <>
+      {display.notebook && (
+        <div className={styles.cellInfo}>{notebookCellText(display.notebook)}</div>
+      )}
       {display.hunks.length === 0 ? (
         <div className={styles.placeholder}>No changes to the file.</div>
       ) : (
         <DiffView hunks={display.hunks} />
       )}
+      {display.diagnostics && <DiagnosticsList diagnostics={display.diagnostics} />}
       {openInChanges && (
         <div className={styles.footer}>
           <button
@@ -283,7 +335,9 @@ function ToolBody({ item, env }: { item: ToolCallItem; env: TranscriptEnv }) {
   if (item.toolName === "Bash") return <BashBody item={item} env={env} />;
   if (item.toolName === "Read") return <ReadBody item={item} />;
   if (EDIT_TOOLS.has(item.toolName)) return <EditBody item={item} env={env} />;
-  if (item.toolName === "Grep" || item.toolName === "Glob") return <TextResultBody item={item} />;
+  if (item.toolName === "Grep" || item.toolName === "Glob" || item.toolName === "LSP") {
+    return <TextResultBody item={item} />;
+  }
   // WebFetch and WebSearch: the page or the results, once the call finished with its display.
   const display = item.display;
   if (

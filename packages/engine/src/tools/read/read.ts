@@ -22,6 +22,7 @@ import {
   unsupportedKindFor,
 } from "../files/index.ts";
 import { directoryMessage, errorResult, missingFileMessage, textParts } from "../files/messages.ts";
+import { readNotebook } from "../notebook/read.ts";
 
 export interface ReadInput {
   file_path: string;
@@ -39,6 +40,7 @@ export const READ_DESCRIPTION = `Read a file and return its text with line numbe
 - Long files are returned one part at a time, and the result says which lines you got and the offset to continue from. To read a chosen part, give offset (the first line, counting from 1) and limit (how many lines).
 - Read a file before you change it with Edit or Write.
 - PNG, JPEG, GIF and WebP images are shown as images when the model can see images.
+- Jupyter notebooks (.ipynb) are shown cell by cell with their outputs, each cell with the id NotebookEdit takes.
 - Read works on files only. To list a directory, use Glob or run ls.`;
 
 export const readTool: ToolDefinition<ReadInput> = {
@@ -106,9 +108,9 @@ async function readPath(filePath: string, input: ReadInput, ctx: ToolContext): P
     );
   }
   if (unsupported === "notebook") {
-    return errorResult(
-      `Reading Jupyter notebooks (.ipynb) is not supported yet. A notebook is JSON, so a shell command such as \`jq '.cells' ${shellQuote(filePath)}\` can show its cells.`,
-    );
+    // Round 6: cell by cell with their outputs (../notebook/read.ts).
+    const ranged = input.offset !== undefined || input.limit !== undefined;
+    return readNotebook(filePath, probe.stats, ranged, ctx);
   }
   const binary = binaryKindFor(filePath);
   if (binary !== null) {
@@ -182,6 +184,8 @@ async function readText(
 
   const lastLine = startLine + scan.lines.length - 1;
   tracker.recordRead(filePath, version, { start: startLine, end: lastLine });
+  // Round 6: the file's language server starts (when it may) and learns the file (../../lsp).
+  ctx.lsp?.fileRead(filePath);
 
   const body = formatNumberedLines(scan.lines, startLine, Number.POSITIVE_INFINITY).text;
   const notes: string[] = [];

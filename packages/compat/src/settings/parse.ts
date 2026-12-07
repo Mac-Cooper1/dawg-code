@@ -46,6 +46,9 @@ const HONOURED_HOSTED_ENV: ReadonlySet<string> = new Set([
   "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
   "CLAUDE_CODE_EFFORT_LEVEL",
   "CLAUDE_CODE_SUBAGENT_EFFORT",
+  // Round 6: scheduled prompts and loops (engine/src/schedule/runner.ts).
+  "CLAUDE_CODE_DISABLE_CRON",
+  "CLAUDE_CODE_LOOP_KEEPALIVE",
 ]);
 
 /** Keys that describe the file rather than configure anything. Not reported as ignored. */

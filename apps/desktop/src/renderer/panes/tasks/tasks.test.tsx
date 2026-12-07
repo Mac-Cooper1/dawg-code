@@ -1,4 +1,4 @@
-import type { BackgroundTask, TaskItem } from "@dawg/protocol";
+import type { BackgroundTask, ScheduledTask, SchedulesState, TaskItem } from "@dawg/protocol";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestStore, renderWithStore } from "../../app/testing.tsx";
@@ -167,5 +167,109 @@ describe.each(THEMES)("TasksPane (%s)", (theme) => {
     const again = await screen.findByRole("alertdialog");
     fireEvent.click(within(again).getByRole("button", { name: "Stop the command" }));
     expect(test.actions.stopBackground).toHaveBeenCalledWith("s1", "bg1");
+  });
+});
+
+// --- Round 6: scheduled prompts, loops and monitors ------------------------------------------
+
+const LOOP: ScheduledTask = {
+  id: "a1b2c3d4",
+  cron: "*/5 * * * *",
+  humanSchedule: "every 5 minutes",
+  prompt: "check the deploy",
+  recurring: true,
+  loop: "fixed",
+  createdAt: T0,
+  nextFireAt: T0 + 5 * 60_000,
+  lastFiredAt: T0,
+  fireCount: 2,
+  expiresAt: T0 + 30 * 86_400_000,
+  reason: null,
+};
+const WAKEUP: ScheduledTask = {
+  ...LOOP,
+  id: "e5f6a7b8",
+  cron: null,
+  humanSchedule: "in 10 minutes (self-paced)",
+  prompt: "check whether CI passed",
+  recurring: false,
+  loop: "self-paced",
+  nextFireAt: T0 + 10 * 60_000,
+  fireCount: 1,
+  reason: "CI is still running",
+};
+
+function setupSchedules(
+  theme: "dark" | "light",
+  schedules: SchedulesState,
+  background: BackgroundTask[] = [],
+) {
+  const slice = openSession(makeSummary("s1"), { schedules, background });
+  const test = createTestStore(() => slice);
+  renderWithStore(<TasksPane sessionId="s1" />, { theme, store: test.store });
+  return test;
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+const clock = (t: number) => `${two(new Date(t).getHours())}:${two(new Date(t).getMinutes())}`;
+
+describe.each(THEMES)("TasksPane, scheduled prompts (%s)", (theme) => {
+  it("lists loops with their next run, and says they run only while dawg is open", () => {
+    vi.useFakeTimers({ now: T0 + 1_000, toFake: ["Date", "setInterval", "clearInterval"] });
+    setupSchedules(theme, { tasks: [LOOP, WAKEUP], active: true, inactiveReason: null });
+    expect(
+      screen.getByRole("heading", { name: "Scheduled prompts and loops" }),
+    ).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "Scheduled prompts and loops" });
+    expect(list).toHaveAccessibleDescription(/only while dawg is open/);
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
+      "Loop: check the deploy",
+      "Self-paced loop: check whether CI passed",
+    ]);
+    expect(rows[0]).toHaveTextContent(
+      `every 5 minutes · next run ${clock(T0 + 5 * 60_000)} · ran 2 times · ends`,
+    );
+    expect(rows[1]).toHaveTextContent(
+      `in 10 minutes (self-paced) · next run ${clock(T0 + 10 * 60_000)} · ran once · CI is still running`,
+    );
+  });
+
+  it("cancels one once confirmed", async () => {
+    const test = setupSchedules(theme, { tasks: [LOOP], active: true, inactiveReason: null });
+    const cancel = screen.getByRole("button", { name: "Cancel loop a1b2c3d4: check the deploy" });
+    fireEvent.click(cancel);
+    const dialog = await screen.findByRole("alertdialog", { name: "Cancel “check the deploy”?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep it" }));
+    expect(test.actions.cancelSchedule).not.toHaveBeenCalled();
+
+    fireEvent.click(cancel);
+    const again = await screen.findByRole("alertdialog");
+    fireEvent.click(within(again).getByRole("button", { name: "Cancel the loop" }));
+    expect(test.actions.cancelSchedule).toHaveBeenCalledWith("s1", "a1b2c3d4");
+  });
+
+  it("says why they do not fire when they are off", () => {
+    setupSchedules(theme, {
+      tasks: [LOOP],
+      active: false,
+      inactiveReason: "Scheduled prompts are turned off: CLAUDE_CODE_DISABLE_CRON is set.",
+    });
+    expect(screen.getByText(/CLAUDE_CODE_DISABLE_CRON is set/)).toBeInTheDocument();
+  });
+
+  it("marks a monitor and says when it stops", () => {
+    vi.useFakeTimers({ now: T0 + 1_000, toFake: ["Date", "setInterval", "clearInterval"] });
+    const monitor = makeBackgroundTask("bash-7", {
+      command: "tail -F build.log",
+      description: "build log",
+      startedAt: T0,
+      monitor: { deadlineAt: T0 + 5 * 60_000 },
+    });
+    setupSchedules(theme, { tasks: [], active: true, inactiveReason: null }, [monitor]);
+    const row = screen.getByRole("listitem", { name: "tail -F build.log" });
+    expect(row).toHaveTextContent(`Monitor · stops at ${clock(T0 + 5 * 60_000)} · build log`);
+    // No scheduled prompts: no section for them.
+    expect(screen.queryByRole("heading", { name: "Scheduled prompts and loops" })).toBeNull();
   });
 });

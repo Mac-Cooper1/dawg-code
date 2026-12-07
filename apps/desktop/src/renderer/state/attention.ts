@@ -27,6 +27,7 @@ import type { SessionId } from "@dawg/protocol";
 import type { StoreApi } from "zustand";
 import type { AttentionReason, DawgBridge, NotifyInput } from "../../shared/bridge.ts";
 import { sessionMark } from "./session-marks.ts";
+import { visibleSessionIds } from "./split.ts";
 import type { AppStore, PendingRef, SessionView, TranscriptItem } from "./types.ts";
 
 export const ATTENTION_BODY = {
@@ -112,9 +113,14 @@ export function createAttentionWatcher(deps: AttentionWatcherDeps): AttentionWat
     };
   }
 
-  /** Selected, in the sessions view (not Settings or first run), in a focused window. */
+  /**
+   * Selected (or round 6: on either side of a split), in the sessions view (not Settings or first
+   * run), in a focused window.
+   */
   function isLooking(state: AppStore, id: SessionId): boolean {
-    if (state.layout.selectedSessionId !== id || state.layout.view !== "sessions") return false;
+    if (!visibleSessionIds(state.layout).includes(id) || state.layout.view !== "sessions") {
+      return false;
+    }
     if (state.onboarding !== null && state.modelsState !== null) return false;
     return deps.isWindowFocused();
   }

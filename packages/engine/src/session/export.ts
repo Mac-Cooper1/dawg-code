@@ -2,7 +2,7 @@
  * A session as readable Markdown, for `/export`. Shows the whole transcript, including what
  * compaction later removed from the model's view.
  */
-import type { ContentPart } from "@dawg/protocol";
+import type { ContentPart, TurnOrigin } from "@dawg/protocol";
 import type { MetaRecord, SessionRecord, StateChanges } from "./records.ts";
 import { replay } from "./replay.ts";
 
@@ -108,6 +108,14 @@ function header(meta: MetaRecord, title: string | null): string {
   return lines.join("\n");
 }
 
+/** "Prompt", or what started a turn the engine started by itself. */
+function promptHeading(origin: TurnOrigin | undefined): string {
+  if (origin === undefined) return "Prompt";
+  if (origin.kind === "monitor") return `Monitor output (${origin.taskId}, ${origin.description})`;
+  const what = origin.loop === null ? "Scheduled prompt" : "Loop";
+  return `${what} (${origin.scheduleId}, ${origin.humanSchedule})`;
+}
+
 export function renderMarkdown(
   records: readonly SessionRecord[],
   options: ExportOptions = {},
@@ -122,14 +130,20 @@ export function renderMarkdown(
       case "meta":
         break;
       case "user":
-        blocks.push(`## Prompt\n\n${partsAsMarkdown(record.message.content)}`);
+        // Round 6 review: a turn the engine started is never shown as the person's prompt.
+        blocks.push(
+          `## ${promptHeading(record.message.origin)}\n\n${partsAsMarkdown(record.message.content)}`,
+        );
         break;
       case "note": {
-        const text =
-          record.message.role === "system"
-            ? record.message.content
-            : partsAsMarkdown(record.message.content);
-        blocks.push(quoted(`**Note**\n\n${text}`));
+        const message = record.message;
+        const text = message.role === "system" ? message.content : partsAsMarkdown(message.content);
+        // A monitor's lines delivered during a turn are quoted output, not a note.
+        const output =
+          message.role === "user" &&
+          message.origin?.kind === "monitor" &&
+          !text.startsWith("<dawg-note>");
+        blocks.push(quoted(`**${output ? "Monitor output" : "Note"}**\n\n${text}`));
         break;
       }
       case "assistant": {

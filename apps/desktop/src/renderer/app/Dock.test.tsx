@@ -48,6 +48,7 @@ describe.each(THEMES)("Dock (%s)", (theme) => {
       "Terminal",
       "Plan",
       "Tasks1/3, 1 of 3 done",
+      "Preview",
     ]);
     expect(screen.getByRole("tab", { name: /^Changes/ })).toHaveAttribute("aria-selected", "true");
   });

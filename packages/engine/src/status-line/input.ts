@@ -5,7 +5,7 @@
  * are null, and plain numbers dawg does not count are 0 (the spec note lists each).
  */
 import path from "node:path";
-import type { SessionSnapshot } from "@dawg/protocol";
+import type { PullRequestStatus, SessionSnapshot } from "@dawg/protocol";
 
 export interface StatusLineState {
   snapshot: SessionSnapshot;
@@ -23,6 +23,46 @@ export interface StatusLineState {
 /** The documented threshold of `exceeds_200k_tokens`, whatever the window. */
 const LARGE_CONTEXT = 200_000;
 
+/**
+ * Added (round 6): `workspace.repo`, the host, owner and name the `origin` remote names, from the
+ * session's pull request lookup (../pull-request). Absent outside a repository or without
+ * `origin`, as documented.
+ */
+export function repoField(
+  status: PullRequestStatus | null | undefined,
+): { host: string; owner: string; name: string } | undefined {
+  const repo = status?.repo ?? null;
+  return repo === null ? undefined : { host: repo.host, owner: repo.owner, name: repo.name };
+}
+
+/**
+ * Added (round 6): `pr`, the open pull request of the branch checked out, from the same lookup.
+ * Absent until one is found and once it is merged or closed. `review_state` is left out when
+ * GitHub has no review decision for it. `kind` is documented for GitLab merge requests only, and
+ * dawg looks up GitHub's, so it is never sent.
+ */
+export function prField(
+  status: PullRequestStatus | null | undefined,
+): { number: number; url: string; review_state?: string } | undefined {
+  const pr = status?.pullRequest ?? null;
+  if (pr === null || (pr.state !== "open" && pr.state !== "draft")) return undefined;
+  const review =
+    pr.state === "draft"
+      ? "draft"
+      : pr.reviewDecision === "approved"
+        ? "approved"
+        : pr.reviewDecision === "changes-requested"
+          ? "changes_requested"
+          : pr.reviewDecision === "review-required"
+            ? "pending"
+            : undefined;
+  return {
+    number: pr.number,
+    url: pr.url,
+    ...(review === undefined ? {} : { review_state: review }),
+  };
+}
+
 export function statusLineInput(state: StatusLineState): Record<string, unknown> {
   const { snapshot } = state;
   const summary = snapshot.session;
@@ -39,6 +79,8 @@ export function statusLineInput(state: StatusLineState): Record<string, unknown>
   const base = usage?.compactAt ?? windowSize;
   const used =
     answered && base > 0 ? Math.min(100, Math.round(((prompt ?? 0) / base) * 100)) : null;
+  const repo = repoField(snapshot.pullRequest);
+  const pr = prField(snapshot.pullRequest);
   const input: Record<string, unknown> = {
     cwd: summary.cwd,
     session_id: summary.id,
@@ -52,6 +94,7 @@ export function statusLineInput(state: StatusLineState): Record<string, unknown>
       current_dir: summary.cwd,
       project_dir: summary.projectDir,
       added_dirs: [...snapshot.additionalDirectories],
+      ...(repo === undefined ? {} : { repo }),
     },
     version: state.version,
     output_style: { name: state.outputStyle },
@@ -85,6 +128,7 @@ export function statusLineInput(state: StatusLineState): Record<string, unknown>
       : {}),
     thinking: { enabled: model?.reasoning ?? false },
     ...(typeof summary.agent === "string" ? { agent: { name: summary.agent } } : {}),
+    ...(pr === undefined ? {} : { pr }),
   };
   // A worktree session runs in the worktree; its project is where it came from.
   if (summary.cwd !== summary.projectDir) {

@@ -2,7 +2,7 @@ import { DOCK_WIDTH, SIDEBAR_WIDTH } from "../../shared/bridge.ts";
 import { RewindDialogContainer } from "../rewind/RewindDialog.tsx";
 import { SidebarContainer } from "../sidebar/SidebarContainer.tsx";
 import { selectChrome, selectSelectedSessionId, selectTitleBar } from "../state/selectors.ts";
-import { useActions, useAppStore } from "../state/store.ts";
+import { useActions, useAppStore, useAppStoreApi } from "../state/store.ts";
 import styles from "./App.module.css";
 import { Dock } from "./Dock.tsx";
 import { EmptyMain } from "./EmptyMain.tsx";
@@ -11,18 +11,27 @@ import { Notices } from "./Notices.tsx";
 import { ResizeHandle } from "./ResizeHandle.tsx";
 import { run } from "./run.ts";
 import { SessionArea } from "./SessionArea.tsx";
+import { SplitView, useSessionDrop } from "./SplitView.tsx";
 import { TitleBar } from "./TitleBar.tsx";
 
 /**
  * The sessions view: title bar across the top; below it the sidebar, the main column (notices,
- * transcript, composer) and the pane dock, with resize handles between them.
+ * transcript, composer; round 6, or two sessions side by side) and the pane dock, with resize
+ * handles between them.
  */
 export function MainWindow() {
   const chrome = useAppStore(selectChrome);
   const titleBar = useAppStore(selectTitleBar);
   const selectedId = useAppStore(selectSelectedSessionId);
+  // Round 6: two sessions side by side; the focused side's is `selectedId`.
+  const split = useAppStore((state) => state.layout.split);
   const actions = useActions();
+  const store = useAppStoreApi();
   const dockShown = chrome.dockOpen && selectedId !== null;
+  const drop = useSessionDrop((id, side) => {
+    const session = store.getState().sessions[id];
+    if (session !== undefined && !session.summary.archived) actions.openBeside(id, side);
+  });
 
   return (
     <div className={styles.window}>
@@ -38,6 +47,7 @@ export function MainWindow() {
           else actions.openPane(pane);
         }}
         onSetAppearance={(appearance) => run(actions.setAppearance(appearance))}
+        split={split !== null}
       />
       <div className={styles.body}>
         {chrome.sidebarOpen && (
@@ -54,17 +64,20 @@ export function MainWindow() {
             />
           </>
         )}
-        <main className={styles.main}>
+        <main className={styles.main} {...drop.handlers}>
           <Notices
             notices={chrome.notices}
             connection={chrome.connection}
             onDismiss={(id) => actions.dismissNotice(id)}
           />
-          {selectedId !== null ? (
+          {split !== null ? (
+            <SplitView split={split} />
+          ) : selectedId !== null ? (
             <SessionArea key={selectedId} sessionId={selectedId} />
           ) : (
             <EmptyMain onNewSession={() => run(actions.newSession())} />
           )}
+          {drop.zones}
         </main>
         {dockShown && (
           <>

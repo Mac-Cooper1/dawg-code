@@ -108,6 +108,8 @@ export function sessionView(
     subagents: [],
     usage: null,
     statusLine: null,
+    schedules: null,
+    pullRequest: null,
     commands: [],
     activeTurnId: null,
     promptProgress: null,

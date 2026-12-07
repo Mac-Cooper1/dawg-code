@@ -66,6 +66,8 @@ export function DecisionFrame({
       className={readOnly ? `${styles.card} ${styles.readOnly}` : styles.card}
       aria-label={label}
       data-read-only={readOnly ? "true" : undefined}
+      // Round 6: moving to a side of a split view looks for a card that waits.
+      data-pending-card={!readOnly && shortcuts !== null ? "true" : undefined}
     >
       <div className={styles.header}>
         <Icon name={icon} size={14} />

@@ -14,9 +14,11 @@ import type {
 import type { AnyTool, ToolLimits } from "../contracts/tools.ts";
 import type { EngineServices } from "../contracts/web.ts";
 import type { IdKind } from "../loop/types.ts";
+import type { LspManager } from "../lsp/manager.ts";
 import type { McpManager } from "../mcp/manager.ts";
 import type { SlotPool, SlotScheduler } from "../model/slots.ts";
 import type { PluginManager } from "../plugins/manager.ts";
+import type { PullRequestOptions } from "../pull-request/tracker.ts";
 import type { SandboxHost } from "../sandbox/runtime.ts";
 import type { SessionStore } from "../session/index.ts";
 import type { CodeTrust } from "../trust/index.ts";
@@ -63,6 +65,11 @@ export interface EngineContext {
   autoMemory: boolean;
   /** Whether main sessions run the settings' status line command (../status-line). */
   statusLine: boolean;
+  /**
+   * Added (Phase 5, round 6): whether scheduled prompts, loops and monitors' idle wake-ups can
+   * start turns (../schedule). False for `dawg -p`, which ends with its turn.
+   */
+  scheduling: boolean;
   /** The MCP servers every session shares (../mcp). */
   mcp: McpManager;
   /** Whether main sessions get the agent tools and subagents (../agents). */
@@ -71,4 +78,8 @@ export interface EngineContext {
   sandbox: SandboxHost;
   /** Added (round 5): installed plugins and marketplaces, and what sessions get from them (../plugins). */
   plugins: PluginManager;
+  /** Added (round 6): the language servers sessions share (../lsp). Absent: sessions have none. */
+  lsp?: LspManager;
+  /** Added (round 6): how main sessions look up their pull request (../pull-request). Absent: never. */
+  pullRequests?: PullRequestOptions;
 }

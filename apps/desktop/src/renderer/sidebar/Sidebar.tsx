@@ -28,6 +28,8 @@ export interface SidebarProps {
   onArchive(id: SessionId): void;
   /** After the person confirmed in the row's dialog. */
   onDelete(id: SessionId): void;
+  /** Round 6: opens the session beside the one that shows (split view). */
+  onOpenBeside?(id: SessionId): void;
   onOpenModelSettings(): void;
 }
 
@@ -175,6 +177,9 @@ function ProjectGroup(
               onMarkUnread={() => props.onMarkUnread(row.sessionId)}
               onArchive={() => props.onArchive(row.sessionId)}
               onDelete={() => props.onDelete(row.sessionId)}
+              onOpenBeside={
+                props.onOpenBeside ? () => props.onOpenBeside?.(row.sessionId) : undefined
+              }
               tabbable={row.sessionId === props.tabbableId}
               onRowKeyDown={props.onRowKeyDown}
               onRowFocus={() => props.onRowFocus(row.sessionId)}

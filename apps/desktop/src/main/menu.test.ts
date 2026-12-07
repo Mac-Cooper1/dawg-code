@@ -82,6 +82,12 @@ function sampleModel(overrides: Partial<MenuModel> = {}): MenuModel {
       },
       {
         type: "item",
+        id: "help.check-for-updates",
+        label: "Check for updates…",
+        enabled: true,
+      },
+      {
+        type: "item",
         id: "help.export-diagnostics",
         label: "Export diagnostics…",
         enabled: true,
@@ -293,6 +299,7 @@ describe("the menu bar", () => {
       .map((item) => item.id);
     expect(enabled.sort()).toEqual([
       "app.thirdPartyNotices",
+      "help.check-for-updates",
       "help.export-diagnostics",
       "help.github",
       "help.shortcuts",

@@ -1,0 +1,101 @@
+/* Failing checks' logs attached to the message, under its images (CheckLogAttachments.tsx). */
+
+.logs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px 0;
+  list-style: none;
+}
+
+.log {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 4px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  color: inherit;
+  cursor: pointer;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.open:hover .name,
+.open[aria-expanded="true"] .name {
+  text-decoration: underline;
+}
+
+.length {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: var(--radius-sm);
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.remove:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* The log as it would be sent, for the person to read first. */
+.preview {
+  margin: 8px 12px 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.note,
+.hint {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+}
+
+.hint {
+  padding: 4px 12px 0;
+}
+
+.text {
+  margin: 0;
+  max-height: 200px;
+  overflow: auto;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  white-space: pre;
+  color: var(--ink-2);
+}

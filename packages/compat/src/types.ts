@@ -72,4 +72,16 @@ export interface Settings {
   /** Every file that was looked at, highest precedence first, whether or not it exists. */
   files: LoadedSettingsFile[];
   problems: SettingsProblem[];
+  /**
+   * Added in review (round 6): the scheduled prompts' switches, read level by level rather than
+   * as `env` merges them (schedule/switches.ts). Absent where settings were built by hand.
+   */
+  scheduling?: SchedulingSwitches;
+}
+
+export interface SchedulingSwitches {
+  /** CLAUDE_CODE_DISABLE_CRON is on in the flags or any settings file. */
+  cronDisabled: boolean;
+  /** CLAUDE_CODE_LOOP_KEEPALIVE from the flags or the person's own files; null when neither sets it. */
+  loopKeepalive: string | null;
 }

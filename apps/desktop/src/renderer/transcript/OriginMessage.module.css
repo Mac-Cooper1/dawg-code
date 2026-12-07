@@ -1,0 +1,68 @@
+/* Round 6: turns the engine started by itself (OriginMessage.tsx). */
+
+/* A scheduled prompt: where the person's message would be, but plainly not typed. */
+.scheduled {
+  align-self: flex-end;
+  max-width: 82%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--panel-2);
+  border: 1px dashed var(--line-2);
+  border-radius: 14px 14px 4px 14px;
+  padding: 8px 14px 9px;
+  font-size: var(--text-chat);
+}
+
+.header {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.id {
+  margin-left: auto;
+  padding-left: 10px;
+  font-family: var(--mono);
+  font-weight: 400;
+}
+
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+}
+
+/* A monitor's lines: a quiet block across the transcript. */
+.monitor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-2);
+}
+
+.lines {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+}
+
+.lines:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}

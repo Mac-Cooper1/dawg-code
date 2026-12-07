@@ -24,6 +24,7 @@ import {
   type Stream,
   T0,
 } from "./__fixtures__/streams.ts";
+import { selectPullRequest } from "./pull-requests.ts";
 import { emptyEngineSlice, reduceAll } from "./reducer.ts";
 import {
   selectComposer,
@@ -49,6 +50,8 @@ const VIEWS = {
   tasksPane: (state: AppStore) => selectTasksPane(state, ID),
   planPane: (state: AppStore) => selectPlanPane(state, ID),
   modelFooter: (state: AppStore) => selectModelFooter(state),
+  /** Round 6: the header's pull request and checks (pull-request/PullRequestStatus.tsx). */
+  pullRequest: (state: AppStore) => selectPullRequest(state, ID),
 } as const;
 type View = keyof typeof VIEWS;
 
@@ -182,6 +185,23 @@ const COVERAGE: Record<EventName, Scenario[]> = {
       shows: { view: "transcript", what: "the person's message" },
       before: working,
       event: (s) => turnStarted(s),
+    },
+    // Round 6: a turn the engine started by itself is drawn as scheduled, never as typed.
+    {
+      shows: { view: "transcript", what: "the scheduled prompt, under its schedule" },
+      before: working,
+      event: (s) =>
+        s.emit("turn.started", {
+          turnId: "t1",
+          prompt: { content: [{ type: "text", text: "check the deploy" }], mentions: [] },
+          command: null,
+          origin: {
+            kind: "schedule",
+            scheduleId: "a1b2c3d4",
+            humanSchedule: "every 5 minutes",
+            loop: "fixed",
+          },
+        }),
     },
   ],
   "turn.finished": [
@@ -538,6 +558,67 @@ const COVERAGE: Record<EventName, Scenario[]> = {
       event: (s) =>
         s.emit("subagent.updated", {
           agent: makeSubagent("agent-1", { background: true, status: "queued", queuePosition: 1 }),
+        }),
+    },
+  ],
+  // Round 6: the session's scheduled prompts and loops.
+  "pullRequest.updated": [
+    {
+      shows: { view: "pullRequest", what: "the pull request and its checks in the header" },
+      event: (s) =>
+        s.emit("pullRequest.updated", {
+          status: {
+            branch: "fix-split",
+            repo: { host: "github.com", owner: "me", name: "tally" },
+            pullRequest: {
+              number: 12,
+              title: "Fix the split",
+              url: "https://github.com/me/tally/pull/12",
+              state: "open",
+              reviewDecision: "approved",
+              headBranch: "fix-split",
+              baseBranch: "main",
+              checks: [
+                {
+                  id: "job:456",
+                  name: "test",
+                  workflow: "CI",
+                  status: "failing",
+                  url: "https://github.com/me/tally/actions/runs/123/job/456",
+                  logAvailable: true,
+                },
+              ],
+            },
+            problem: null,
+            checkedAt: T0,
+            checking: false,
+          },
+        }),
+    },
+  ],
+  "schedules.updated": [
+    {
+      shows: { view: "tasksPane", what: "the scheduled prompts and loops, each with its next run" },
+      event: (s) =>
+        s.emit("schedules.updated", {
+          tasks: [
+            {
+              id: "a1b2c3d4",
+              cron: "*/5 * * * *",
+              humanSchedule: "every 5 minutes",
+              prompt: "check the deploy",
+              recurring: true,
+              loop: "fixed",
+              createdAt: T0,
+              nextFireAt: T0 + 300_000,
+              lastFiredAt: null,
+              fireCount: 0,
+              expiresAt: T0 + 30 * 86_400_000,
+              reason: null,
+            },
+          ],
+          active: true,
+          inactiveReason: null,
         }),
     },
   ],

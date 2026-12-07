@@ -4,6 +4,7 @@ import { run } from "../app/run.ts";
 import { useSystemTheme } from "../app/useTheme.ts";
 import { getBridge } from "../bridge/index.ts";
 import { useActions, useAppStore } from "../state/store.ts";
+import { UpdatesSectionContainer } from "../updates/UpdatesSection.tsx";
 import { HooksPage } from "./HooksPage.tsx";
 import { McpPage } from "./McpPage.tsx";
 import { ModelsPage } from "./ModelsPage.tsx";
@@ -285,6 +286,7 @@ export function SettingsContainer() {
       pluginsPage={<PluginsPageContainer />}
       webPage={<WebPageContainer />}
       outputStyle={<OutputStylePickerContainer />}
+      updates={<UpdatesSectionContainer />}
       shortcutsPage={<ShortcutsPageContainer />}
       notices={<SettingsNotices />}
       onSelectPage={(next) => actions.setSettingsPage(next)}

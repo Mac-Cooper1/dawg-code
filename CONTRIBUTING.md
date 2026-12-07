@@ -154,3 +154,38 @@ A maintainer sets up three things once, in the repository's settings on GitHub. 
 3. **A ruleset protecting `v*` tags.** Settings → Rules → Rulesets → New tag ruleset, targeting `v*`, restricting creations, updates and deletions, with only maintainers allowed to bypass. Then only a maintainer can push a release tag, and a pushed tag cannot be moved or deleted.
 
 To release, set `version` in `apps/desktop/package.json`, merge that to `main`, tag the commit `v<version>` and push the tag. The workflow drafts the release. Check the draft and its files, then publish it on GitHub. Re-running the workflow for the same tag replaces the draft's files and notes; once the release is published, a re-run stops before it builds anything.
+
+A version with a prerelease part (`1.3.0-beta.1`, tagged `v1.3.0-beta.1`) is a beta. The draft is marked as a prerelease, so it never becomes the latest release.
+
+### Update feeds
+
+Installed copies of dawg-code check for updates only when they are signed with a Developer ID and in an Applications folder. They read a small feed for their channel and architecture from the release tagged `update-feeds`:
+
+```
+https://github.com/Mac-Cooper1/dawg-code/releases/download/update-feeds/<stable|beta>-<arm64|x64>.json
+```
+
+The update-feeds workflow ([.github/workflows/update-feeds.yml](.github/workflows/update-feeds.yml)) keeps those feeds in step with the published releases. It runs when a release is published, unpublished, deleted or edited, and from the Actions tab (Run workflow). It builds the feeds from the list of releases (`apps/desktop/packaging/update-feed.ts`) in a read-only job. A second job then uploads them; it is the only one that can write:
+
+1. each release a feed names gets `update-<arch>.json`, which points Squirrel.Mac at that release's `dawg-code-<version>-<arch>.zip`;
+2. then the four channel feeds go to the `update-feeds` release. The workflow creates that release the first time, as a prerelease that is never the latest.
+
+The rules:
+
+- drafts never count;
+- stable is the newest release without a prerelease part or GitHub's prerelease mark;
+- beta is the newest of all, by semantic version order;
+- a release counts for an architecture only when its zip for that architecture is uploaded.
+
+To check the feeds by hand from a checkout:
+
+```bash
+gh api --paginate --slurp "repos/Mac-Cooper1/dawg-code/releases?per_page=100" > /tmp/releases.json
+cd apps/desktop && node packaging/update-feed.ts --releases /tmp/releases.json --out /tmp/feeds
+```
+
+Do not delete the `update-feeds` release or edit its assets by hand: run the workflow instead. Unpublishing or deleting a release moves the feeds back to the newest release still published. An unsigned release is offered like any other, and a signed app refuses it with a signature error. So publish unsigned builds only before the first signed one, or as drafts.
+
+The feed builder always comes from the default branch: the workflow checks it out whichever release started the run, so editing or deleting an old release never rebuilds the feeds with that release's older rules. The workflow file itself is another matter: for a release event GitHub reads `update-feeds.yml` from the commit the release's tag points at. A change to the workflow's own steps therefore applies to releases tagged after it; run it from the Actions tab to use main's copy.
+
+Keep GitHub's "immutable releases" setting off for this repository. The workflow replaces assets after a release is published (each release's `update-<arch>.json`, and the channel feeds on `update-feeds`), which an immutable release refuses.

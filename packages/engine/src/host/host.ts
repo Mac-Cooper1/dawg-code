@@ -30,10 +30,12 @@ import { type CommandRegistry, createCommandRegistry } from "../commands/index.t
 import { parseSlashCommand } from "../commands/registry.ts";
 import type { EndpointDescription } from "../commands/types.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
+import { withLanguageServers } from "../lsp/report.ts";
 import { mcpHandlers, withMcpPrompts } from "../mcp/host-handlers.ts";
 import { memoryHandlers, withClaudeMemory } from "../memory/host-handlers.ts";
 import { outputStyleHandlers } from "../output-styles/host-handlers.ts";
 import { pluginHandlers } from "../plugins/host-handlers.ts";
+import { pullRequestHandlers } from "../pull-request/host-handlers.ts";
 import type { Engine } from "../runtime/engine.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import { rewindSession } from "../runtime/rewind.ts";
@@ -442,6 +444,12 @@ export function createEngineHost(
       return { stopped: await runtime.stopBackground(params.taskId) };
     },
 
+    // Round 6: the person cancels a scheduled prompt or loop (../schedule).
+    "schedules.cancel": async (params) => {
+      const runtime = await requireOpen(params.sessionId);
+      return { cancelled: runtime.cancelSchedule(params.id) };
+    },
+
     "subagent.stop": async (params) => {
       const runtime = await requireOpen(params.sessionId);
       const agents = runtime.agents;
@@ -503,7 +511,13 @@ export function createEngineHost(
         projectDir: params.projectDir,
       });
       // Items that would run but wait for consent say so (../trust/report.ts).
-      return { ...report, items: withApproval(items, approval), approval };
+      const approved = withApproval(items, approval);
+      // Round 6: language servers say whether they wait, run or failed (../lsp/report.ts).
+      const lsp = engine.lsp;
+      const dir = params.projectDir;
+      const shown =
+        lsp === null || dir === null ? approved : withLanguageServers(approved, lsp.states(dir));
+      return { ...report, items: shown, approval };
     },
 
     "project.trust": async (params) => {
@@ -579,6 +593,9 @@ export function createEngineHost(
 
     // Round 5: plugins and marketplaces for Settings → Plugins (../plugins).
     ...pluginHandlers(engine),
+
+    // Round 6: the session's pull request and checks, for the header (../pull-request).
+    ...pullRequestHandlers(requireOpen, holder),
 
     "permission.respond": async (params) => {
       const runtime = await requireOpen(params.sessionId);
@@ -669,6 +686,8 @@ export function createEngineHost(
     const remaining = attachments.detach(sessionId, holder);
     const runtime = engine.get(sessionId);
     if (runtime === undefined || runtime.closed) return;
+    // Round 6: this connection no longer shows the session's pull request.
+    runtime.pullRequest?.watch(holder, false);
     if (remaining > 0) {
       // Another window still has it: it now answers alone.
       runtime.setCapabilities(attachments.capabilities(sessionId));

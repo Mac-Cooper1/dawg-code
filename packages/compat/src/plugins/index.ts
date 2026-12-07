@@ -22,7 +22,13 @@ export {
   readMarketplace,
   readPluginSource,
 } from "./marketplace.ts";
-export { type PluginMcpServer, type PluginRead, type ReadPluginInput, readPlugin } from "./read.ts";
+export {
+  type PluginLspServer,
+  type PluginMcpServer,
+  type PluginRead,
+  type ReadPluginInput,
+  readPlugin,
+} from "./read.ts";
 export { pluginsReportProvider } from "./report.ts";
 export {
   type PluginComponents,

@@ -64,6 +64,11 @@ export interface TerminalService {
   onExit(listener: (event: TerminalExitEvent) => void): Unsubscribe;
   /** Ends every shell (the app is quitting). */
   disposeAll(): void;
+  /**
+   * Round 6: a running terminal's session and shell process, for the Preview pane to tell which
+   * servers that shell started (main/preview/offers.ts). Null once it has ended.
+   */
+  ownerOf?(terminalId: string): { sessionId: string; pid: number } | null;
 }
 
 interface Terminal {
@@ -257,6 +262,13 @@ export function createTerminalService(options: TerminalServiceOptions): Terminal
       return () => {
         exitListeners.delete(listener);
       };
+    },
+
+    ownerOf(terminalId) {
+      const terminal = terminals.get(terminalId);
+      return terminal?.info.alive
+        ? { sessionId: terminal.info.sessionId, pid: terminal.pty.pid }
+        : null;
     },
 
     disposeAll() {

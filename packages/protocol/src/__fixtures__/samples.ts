@@ -19,6 +19,7 @@ import type { EventName, EventPayloadInput } from "../events.ts";
 import type { McpServerInfo } from "../mcp.ts";
 import type { MarketplaceInfo, PluginInfo } from "../plugins.ts";
 import type { OutputStyleChoice, OutputStyleInfo, StatusLine } from "../presentation.ts";
+import type { PullRequestStatus } from "../pull-requests.ts";
 import type { SubagentDefinition, SubagentInfo } from "../subagents.ts";
 import type { MethodName, MethodParams, ResultInput } from "../methods.ts";
 import type { SessionSnapshot } from "../methods.ts";
@@ -63,6 +64,42 @@ const statusLine: StatusLine = {
   problem: null,
   needsApproval: false,
   updatedAt: 1_700_000_000_000,
+};
+
+/** Added (round 6): a session's pull request and its checks (pull-requests.ts). */
+const pullRequestStatus: PullRequestStatus = {
+  branch: "fix-split",
+  repo: { host: "github.com", owner: "me", name: "tally" },
+  pullRequest: {
+    number: 12,
+    title: "Fix the split",
+    url: "https://github.com/me/tally/pull/12",
+    state: "open",
+    reviewDecision: "review-required",
+    headBranch: "fix-split",
+    baseBranch: "main",
+    checks: [
+      {
+        id: "job:4567",
+        name: "test (macos-latest)",
+        workflow: "CI",
+        status: "failing",
+        url: "https://github.com/me/tally/actions/runs/123/job/4567",
+        logAvailable: true,
+      },
+      {
+        id: "status:0",
+        name: "coverage",
+        workflow: null,
+        status: "pending",
+        url: null,
+        logAvailable: false,
+      },
+    ],
+  },
+  problem: null,
+  checkedAt: 1_700_000_000_000,
+  checking: false,
 };
 
 export const summary: SessionSummary = {
@@ -700,6 +737,12 @@ export const methodSamples: MethodSamples = {
     badParams: { sessionId: "s1" },
     badResult: {},
   },
+  "schedules.cancel": {
+    params: { sessionId: "s1", id: "a1b2c3d4" },
+    result: { cancelled: true },
+    badParams: { sessionId: "s1", id: "" },
+    badResult: { cancelled: "yes" },
+  },
   "subagent.stop": {
     params: { sessionId: "s1", agentId: "agent-1" },
     result: { stopped: true },
@@ -1034,6 +1077,49 @@ export const methodSamples: MethodSamples = {
     badParams: { projectDir: "/Users/me/tally", name: "", scope: "project" },
     badResult: { name: "Diagrams first", path: "x" },
   },
+  "pullRequest.status": {
+    params: { sessionId: "s1", refresh: true },
+    result: { status: pullRequestStatus },
+    badParams: { sessionId: "" },
+    badResult: { status: { ...pullRequestStatus, checking: "no" } },
+  },
+  "pullRequest.watch": {
+    params: { sessionId: "s1", watching: true },
+    result: {
+      status: {
+        ...pullRequestStatus,
+        pullRequest: null,
+        problem: {
+          kind: "signed-out",
+          message: "gh is not signed in to github.com.",
+          fix: "Run gh auth login in a terminal.",
+        },
+      },
+    },
+    badParams: { sessionId: "s1" },
+    badResult: {
+      status: {
+        ...pullRequestStatus,
+        problem: { kind: "offline", message: "x", fix: null },
+      },
+    },
+  },
+  "pullRequest.failedLog": {
+    params: { sessionId: "s1", checkId: "job:4567" },
+    result: {
+      log: {
+        checkName: "test (macos-latest)",
+        workflow: "CI",
+        number: 12,
+        url: "https://github.com/me/tally/actions/runs/123/job/4567",
+        text: "== Run tests ==\nFAIL split.test.ts\n",
+        lines: 2,
+        omittedLines: 0,
+      },
+    },
+    badParams: { sessionId: "s1", checkId: "" },
+    badResult: { log: { checkName: "test", text: "x", lines: -1 } },
+  },
 };
 
 type EventSamples = { [E in EventName]: { payload: EventPayloadInput<E>; bad: unknown } };
@@ -1266,6 +1352,30 @@ export const eventSamples: EventSamples = {
     payload: { ...base, task: backgroundTask },
     bad: { ...base, task: { ...backgroundTask, status: "paused" } },
   },
+  "schedules.updated": {
+    payload: {
+      ...base,
+      tasks: [
+        {
+          id: "a1b2c3d4",
+          cron: "*/5 * * * *",
+          humanSchedule: "every 5 minutes",
+          prompt: "check the deploy",
+          recurring: true,
+          loop: "fixed",
+          createdAt: 1_700_000_000_000,
+          nextFireAt: 1_700_000_285_000,
+          lastFiredAt: null,
+          fireCount: 0,
+          expiresAt: 1_702_592_000_000,
+          reason: null,
+        },
+      ],
+      active: true,
+      inactiveReason: null,
+    },
+    bad: { ...base, tasks: [{ id: "a1b2c3d4", loop: "hourly" }], active: true, inactiveReason: null },
+  },
   "subagent.updated": {
     payload: { ...base, agent: subagentInfo },
     bad: { ...base, agent: { ...subagentInfo, status: "sleeping" } },
@@ -1339,6 +1449,10 @@ export const eventSamples: EventSamples = {
   "statusLine.updated": {
     payload: { ...base, statusLine },
     bad: { ...base, statusLine: { ...statusLine, lines: "main" } },
+  },
+  "pullRequest.updated": {
+    payload: { ...base, status: pullRequestStatus },
+    bad: { ...base, status: { ...pullRequestStatus, pullRequest: { number: 0 } } },
   },
   error: {
     payload: { ...base, turnId: null, error: errorInfo },

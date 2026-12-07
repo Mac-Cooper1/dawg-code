@@ -52,10 +52,12 @@ export function initialAppState(
       dockWidth: windowState.dockWidth,
       selectedSessionId: windowState.selectedSessionId,
       search: "",
+      split: null,
     },
     ui: {
       drafts: {},
       attachments: {},
+      checkLogs: {},
       mentionPaths: {},
       queues: {},
       draftImagesNotKept: {},

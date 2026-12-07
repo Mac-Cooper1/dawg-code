@@ -1,0 +1,190 @@
+name: Update feeds
+
+# The auto-update feeds (Phase 5, Part A, "Auto-update"). The release workflow only drafts; when
+# a person publishes a release (or unpublishes or deletes one), this rebuilds the feeds from the
+# repository's published releases, so they only ever name a published release, never a draft.
+#
+# The feeds are assets of one release with the fixed tag `update-feeds`, marked as a prerelease
+# and never as the latest release, so GitHub's "Latest" stays the newest stable version:
+#   https://github.com/<owner>/<repo>/releases/download/update-feeds/<channel>-<arch>.json
+# for stable and beta, arm64 and x64. Each release a feed names also gets its own
+# `update-<arch>.json` (Squirrel.Mac's format), uploaded first, so a feed never points at a
+# release whose update file is not there yet. apps/desktop/packaging/update-feed.ts decides what
+# goes in them; CONTRIBUTING.md ("Releasing") says how it fits together.
+#
+# Two jobs: `build` reads the releases and runs the feed builder with read-only access;
+# `publish`, the only job that can write, checks the files it was handed and uploads them with
+# `gh` alone (no checkout, no dependencies). Values from the event reach scripts only through
+# environment variables, and the tag is checked before it is used.
+#
+# Changes this workflow makes with its own token start no workflow runs, so it never triggers
+# itself.
+#
+# For a release event GitHub runs this file as it is at the release's tag, and checks that commit
+# out by default. `build` checks out the default branch instead, so the feed builder's rules are
+# always main's, never an old release's: editing, unpublishing or deleting an old release must not
+# rebuild every feed with the rules it shipped with. (This YAML itself is still the tag's.)
+
+on:
+  release:
+    types: [published, unpublished, deleted, edited]
+  workflow_dispatch:
+
+# One at a time, in order: each run rebuilds everything from the list it reads, so the last one
+# to finish leaves the feeds matching the releases.
+concurrency:
+  group: update-feeds
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the feeds
+    # The feeds' own release changes nothing.
+    if: github.event_name == 'workflow_dispatch' || github.event.release.tag_name != 'update-feeds'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The feed builder from main, whichever release's event started this run.
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The feed builder needs only zod; no package's install scripts run here.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Read the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          expect=""
+          if [ "$EVENT" = "release" ] && [ "$ACTION" = "published" ]; then
+            if ! printf '%s' "$TAG" | grep -Eq '^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z.-]{1,100})?$'; then
+              echo "::notice::The published tag is not v and a release version; the feeds are rebuilt from the other releases."
+            else
+              expect="$TAG"
+            fi
+          fi
+          # A release just published can take a moment to appear in the list.
+          for attempt in 1 2 3 4 5 6; do
+            gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+            if [ -z "$expect" ] || jq -e --arg tag "$expect" 'flatten | any(.tag_name == $tag and .draft == false)' "$RUNNER_TEMP/releases.json" > /dev/null; then
+              break
+            fi
+            if [ "$attempt" = 6 ]; then
+              echo "::error::The published release is not in the list of releases."
+              exit 1
+            fi
+            sleep 10
+          done
+          printf '%s' "$expect" > "$RUNNER_TEMP/expect.txt"
+      - name: Build the feeds
+        working-directory: apps/desktop
+        run: |
+          expect=$(cat "$RUNNER_TEMP/expect.txt")
+          set -- --releases "$RUNNER_TEMP/releases.json" --out "$RUNNER_TEMP/feeds"
+          if [ -n "$expect" ]; then set -- "$@" --expect "$expect"; fi
+          node packaging/update-feed.ts "$@"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: update-feeds
+          path: ${{ runner.temp }}/feeds
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Upload the feeds
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job that can write to the repository: it uploads release assets.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: update-feeds
+          path: feeds
+      - name: Check the files
+        working-directory: feeds
+        run: |
+          tag_pattern='^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z.-]{1,100})?$'
+          status=0
+          while IFS= read -r file; do
+            case "$file" in
+              ./feeds/stable-arm64.json|./feeds/stable-x64.json|./feeds/beta-arm64.json|./feeds/beta-x64.json)
+                if ! jq -e '.schema == 1 and (.version | type == "string") and .tag == ("v" + .version)' "$file" > /dev/null; then
+                  echo "::error::$file is not a channel feed."
+                  status=1
+                fi
+                ;;
+              ./releases/*/update-arm64.json|./releases/*/update-x64.json)
+                tag=$(basename "$(dirname "$file")")
+                if ! printf '%s' "$tag" | grep -Eq "$tag_pattern" || [ "$(dirname "$file")" != "./releases/$tag" ]; then
+                  echo "::error::$file is not under a release tag."
+                  status=1
+                elif ! jq -e --arg prefix "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/" '.url | type == "string" and startswith($prefix) and endswith(".zip")' "$file" > /dev/null; then
+                  echo "::error::$file does not point at its own release's zip."
+                  status=1
+                fi
+                ;;
+              *)
+                echo "::error::Unexpected file $file."
+                status=1
+                ;;
+            esac
+          done < <(find . -type f | sort)
+          exit "$status"
+      - name: Make the feeds' release if it is missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view update-feeds --json isDraft > /dev/null 2> "$RUNNER_TEMP/view.err"; then
+            exit 0
+          fi
+          if ! grep -q "release not found" "$RUNNER_TEMP/view.err"; then
+            cat "$RUNNER_TEMP/view.err" >&2
+            exit 1
+          fi
+          gh release create update-feeds \
+            --prerelease \
+            --latest=false \
+            --title "Update feeds" \
+            --notes "Where installed copies of dawg-code look for updates. Not a release: download dawg-code from a versioned release."
+      # Each release's update file first, then the channel feeds that name it.
+      - name: Upload the release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ ! -d feeds/releases ]; then
+            echo "No release has a feed yet."
+            exit 0
+          fi
+          for dir in feeds/releases/*/; do
+            tag=$(basename "$dir")
+            gh release upload "$tag" --clobber "$dir"update-*.json
+          done
+      - name: Upload the channel feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for name in stable-arm64.json stable-x64.json beta-arm64.json beta-x64.json; do
+            if [ -f "feeds/feeds/$name" ]; then
+              gh release upload update-feeds --clobber "feeds/feeds/$name"
+            elif gh release view update-feeds --json assets --jq '.assets[].name' | grep -qx "$name"; then
+              # Nothing that channel offers that Mac is published any more.
+              gh release delete-asset update-feeds "$name" --yes
+            fi
+          done

@@ -3,10 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { ResolvedTheme } from "../../shared/bridge.ts";
 import type { TitleBarView } from "../state/types.ts";
-import { renderInTheme, THEMES } from "../test/render.tsx";
-import { type PlatformOs, PlatformProvider } from "./platform.tsx";
+import { THEMES } from "../test/render.tsx";
+import type { PlatformOs } from "./platform.tsx";
 import { TitleBar, type TitleBarProps } from "./TitleBar.tsx";
-import { sampleTitleBar } from "./testing.tsx";
+import { createTestStore, renderWithStore, sampleTitleBar } from "./testing.tsx";
 
 function setup(
   theme: ResolvedTheme,
@@ -23,12 +23,12 @@ function setup(
     onSetAppearance: vi.fn(),
     ...options.props,
   };
-  renderInTheme(
-    <PlatformProvider os={options.os ?? "darwin"}>
-      <TitleBar {...props} />
-    </PlatformProvider>,
+  // Round 6: in a store, for the session's pull request (pull-request/PullRequestStatus.tsx).
+  renderWithStore(<TitleBar {...props} />, {
     theme,
-  );
+    store: createTestStore().store,
+    os: options.os ?? "darwin",
+  });
   return props;
 }
 
@@ -56,6 +56,14 @@ describe.each(THEMES)("TitleBar (%s)", (theme) => {
   it("shows no agent chip for a session run as dawg", () => {
     setup(theme, { view: { agentName: null } });
     expect(screen.queryByText(/^agent ·/)).not.toBeInTheDocument();
+  });
+
+  it("leaves the title and chips to the sides of a split view, keeping the pane buttons (round 6)", () => {
+    setup(theme, { props: { split: true } });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Split view");
+    expect(screen.getByText("tally")).not.toBeVisible();
+    expect(screen.getByText("worktree · split-cents")).not.toBeVisible();
+    expect(screen.getByRole("navigation", { name: "Side panes" })).toBeInTheDocument();
   });
 
   it("toggles the sidebar and names the button after what it does", async () => {

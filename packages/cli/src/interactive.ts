@@ -7,6 +7,11 @@
  *
  * Ctrl+C interrupts a running turn; a second one, or one at the prompt, quits. `/exit` and the
  * end of input quit too.
+ *
+ * Round 6: a turn the engine starts by itself between turns (a scheduled prompt, a loop's next
+ * run, a monitor's lines) is followed like a typed one, under a line that says where it came
+ * from. While a self-paced loop waits for its next run, Ctrl+C or Esc at an empty prompt cancels
+ * that run instead of quitting.
  */
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -50,31 +55,64 @@ type RequestEvent = Extract<
   { event: "permission.requested" | "question.asked" | "plan.proposed" | "elicitation.requested" }
 >;
 
-/** Lines from the input, in order; `next` resolves null at the end of input. */
+/**
+ * Lines from the input, in order; `next` resolves null at the end of input.
+ *
+ * Round 6 review: at an interactive terminal (`answersAfterQuestion`) an answer counts only when
+ * it is typed after its question is shown: `ask` throws away the lines that wait and what is
+ * half-typed, so a reply meant for something else (the model's own question, typed just before a
+ * scheduled turn asked for a permission) is never taken as an approval. Lines are numbered as
+ * they come, so a line read at the prompt can be told from one typed after a question.
+ */
 class LineQueue {
-  #lines: string[] = [];
-  #waiters: ((line: string | null) => void)[] = [];
+  #lines: { line: string; n: number }[] = [];
+  #waiters: ((line: string | null, n: number) => void)[] = [];
   #closed = false;
+  #count = 0;
+  /** The number of the line `next` gave last (the first line read is 1). */
+  lastTaken = 0;
+  /** True at an interactive terminal: only what is typed after a question answers it. */
+  answersAfterQuestion = false;
+  /** Empties the line being typed, at an interactive terminal. */
+  clearTyped: (() => void) | null = null;
 
   push(line: string): void {
+    this.#count += 1;
     const waiter = this.#waiters.shift();
-    if (waiter !== undefined) waiter(line);
-    else this.#lines.push(line);
+    if (waiter !== undefined) waiter(line, this.#count);
+    else this.#lines.push({ line, n: this.#count });
+  }
+
+  /** How many lines have come so far. */
+  get count(): number {
+    return this.#count;
+  }
+
+  /** Throws away the lines that wait and what is half-typed. How many lines it threw away. */
+  dropWaiting(): number {
+    const dropped = this.#lines.length;
+    this.#lines = [];
+    this.clearTyped?.();
+    return dropped;
   }
 
   close(): void {
     this.#closed = true;
-    for (const waiter of this.#waiters.splice(0)) waiter(null);
+    for (const waiter of this.#waiters.splice(0)) waiter(null, this.#count);
   }
 
   /** The next line; with `signal`, gives up when it aborts and leaves the line for later. */
   next(signal?: AbortSignal): Promise<string | null> {
-    const line = this.#lines.shift();
-    if (line !== undefined) return Promise.resolve(line);
+    const waiting = this.#lines.shift();
+    if (waiting !== undefined) {
+      this.lastTaken = waiting.n;
+      return Promise.resolve(waiting.line);
+    }
     if (this.#closed) return Promise.resolve(null);
     return new Promise((resolve, reject) => {
-      const waiter = (value: string | null) => {
+      const waiter = (value: string | null, n: number) => {
         signal?.removeEventListener("abort", onAbort);
+        if (value !== null) this.lastTaken = n;
         resolve(value);
       };
       const onAbort = () => {
@@ -89,6 +127,12 @@ class LineQueue {
       this.#waiters.push(waiter);
     });
   }
+}
+
+/** Round 6: a turn of a session. */
+interface TurnRef {
+  sessionId: string;
+  turnId: string;
 }
 
 /** The request being answered was closed (the turn was interrupted or ended). */
@@ -111,6 +155,15 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
   });
   rl.on("line", (line) => lines.push(line));
   rl.on("close", () => lines.close());
+  // Round 6 review: at a terminal, an answer is only what is typed after its question.
+  if (tty) {
+    lines.answersAfterQuestion = true;
+    lines.clearTyped = () => {
+      const typed = rl as unknown as { line: string; cursor: number };
+      typed.line = "";
+      typed.cursor = 0;
+    };
+  }
   /** While true, what is typed is not echoed: a client secret at `/mcp login` (round 4). */
   let hidden = false;
   const echo = rl as unknown as { _writeToOutput?: (text: string) => void; history?: string[] };
@@ -138,8 +191,51 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
   let quitting = false;
   /** A message to put back on the input line (after `/rewind`). */
   let refill: string | null = null;
+  /** Round 6: the session's scheduled prompts and loops, as last sent. */
+  let schedules: SessionSnapshot["schedules"];
+  /** Round 6: a turn the engine started by itself (scheduled, or a monitor's), to follow. */
+  let engineTurn: TurnRef | null = null;
+  /** Round 6 review: the session told to hold its own turns while the prompt line has text. */
+  let holding: string | null = null;
+  /** Round 6 review: lines that had come when a background agent's question was shown. */
+  let askedAtPromptAfter = 0;
+
+  /**
+   * Round 6 review: while something is half-typed at the prompt, the session starts no turn by
+   * itself (scheduled prompt, loop, monitor); it may once the line is sent or cleared.
+   */
+  const holdWhileTyping = () => {
+    const typed = (rl as { line?: string }).line ?? "";
+    const want = tty && atPrompt && typed !== "" ? (current?.session.id ?? null) : null;
+    if (want === holding) return;
+    if (holding !== null) running?.engine.get(holding)?.holdScheduledTurns(false);
+    holding = want;
+    if (want !== null) running?.engine.get(want)?.holdScheduledTurns(true);
+  };
+
+  /** Round 6: cancels a self-paced loop's next run, when one waits; true when it did. */
+  const cancelWakeup = (): boolean => {
+    const state = schedules;
+    const loop = state?.tasks.find((t) => t.loop === "self-paced");
+    if (state === undefined || loop === undefined || running === null || current === null) {
+      return false;
+    }
+    // Gone at once, so a second Ctrl+C quits.
+    schedules = { ...state, tasks: state.tasks.filter((t) => t !== loop) };
+    void running.client
+      .request("schedules.cancel", { sessionId: current.session.id, id: loop.id })
+      .then(
+        () => err(`\nCancelled the self-paced loop ${loop.id}: it will not run again.`),
+        (error: unknown) => err(error instanceof Error ? error.message : String(error)),
+      )
+      .finally(() => {
+        if (atPrompt && tty) rl.prompt(true);
+      });
+    return true;
+  };
 
   const interrupt = () => {
+    if (active === null && atPrompt && cancelWakeup()) return;
     if (active === null || running === null) {
       // At the prompt (or still starting): Ctrl+C quits.
       if (running === null) io.exitNow(EXIT.interrupted);
@@ -156,6 +252,15 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
   };
   rl.on("SIGINT", interrupt);
   const stopSignals = io.onSignal(interrupt);
+  // Round 6: Esc on an empty prompt cancels a self-paced loop's next run, as Ctrl+C does.
+  if (tty) {
+    io.stdin.on("keypress", (_sequence: string, key: { name?: string } | undefined) => {
+      holdWhileTyping();
+      if (key?.name === "escape" && atPrompt && (rl as { line?: string }).line === "") {
+        cancelWakeup();
+      }
+    });
+  }
 
   try {
     running = await start(options, io, {
@@ -200,9 +305,31 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
         `session ${current.session.id}, ${current.session.mode} mode${asAgent(current)}.`,
     );
     err("Type /help for commands, /exit to quit. Ctrl+C interrupts a turn.");
+    schedules = current.schedules;
+    const restored = schedules?.tasks.length ?? 0;
+    if (restored > 0) {
+      err(
+        `${restored === 1 ? "1 scheduled prompt or loop is" : `${restored} scheduled prompts and loops are`} back from last time; they run only while dawg is open. /tasks lists them.`,
+      );
+    }
 
     const view = new View(io, () => current?.session.cwd ?? cwd);
     statusLine = current.statusLine ?? null;
+    /**
+     * Round 6: while a status line shows, the session's pull request is looked up for its `pr`
+     * field (engine/src/pull-request), with the engine's gentle polling.
+     */
+    let prWatched: string | null = null;
+    const followPullRequest = () => {
+      const want = tty && statusLine !== null ? (current?.session.id ?? null) : null;
+      if (want === prWatched) return;
+      const watch = (sessionId: string, watching: boolean) =>
+        void client.request("pullRequest.watch", { sessionId, watching }).catch(() => {});
+      if (prWatched !== null) watch(prWatched, false);
+      prWatched = want;
+      if (want !== null) watch(want, true);
+    };
+    followPullRequest();
     /** The status line's rows for this terminal, drawn only at an interactive terminal. */
     const statusRows = () =>
       tty
@@ -242,6 +369,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
       if (event.payload.sessionId !== current?.session.id) return;
       if (event.event === "statusLine.updated") {
         statusLine = event.payload.statusLine;
+        followPullRequest();
         // Between turns, the new line replaces the old one above the prompt at once.
         if (atPrompt && tty) {
           const rows = statusRows();
@@ -250,6 +378,17 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
           rl.prompt(true);
         }
         return;
+      }
+      if (event.event === "schedules.updated") {
+        const { sessionId: _id, seq: _seq, time: _time, ...state } = event.payload;
+        schedules = state;
+        return;
+      }
+      // Round 6: a turn the engine started by itself while nothing of ours runs: follow it.
+      if (event.event === "turn.started" && event.payload.origin !== undefined && active === null) {
+        engineTurn = { sessionId: event.payload.sessionId, turnId: event.payload.turnId };
+        if (atPrompt && tty) io.stdout.write("\n");
+        idleWait?.abort();
       }
       view.render(event);
       if (
@@ -265,6 +404,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
           view.endLine();
           for (const l of permissionLines(event.payload.request, view.cwd())) view.line(l);
           view.write(`${ALLOW_QUESTION}\n`);
+          askedAtPromptAfter = lines.count;
         }
         // A background agent's request for input takes several answers: stop waiting at the
         // prompt, and the loop below asks it field by field.
@@ -285,13 +425,19 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
       wake();
     });
 
-    const follow = async (sessionId: string, turnId: string) => {
+    /** `engineStarted`: a turn a scheduled prompt or a monitor started (round 6). */
+    const follow = async (sessionId: string, turnId: string, engineStarted = false) => {
       active = { sessionId, turnId };
       interrupting = false;
       const key = `${sessionId}/${turnId}`;
       while (!finished.has(key)) {
         const request = requests.shift();
         if (request !== undefined) {
+          // Round 6 review: lines from a pipe were written for the person's own turns.
+          if (engineStarted && !tty) {
+            await refuseForPipe(client, request, view, err);
+            continue;
+          }
           const closer = closers.get(requestIdOf(request)) ?? new AbortController();
           await answer(client, request, lines, view, err, closer.signal, io.env);
           continue;
@@ -389,6 +535,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
           }
           if (result.openedSession !== null) {
             current = result.openedSession;
+            schedules = current.schedules;
             err(`Session ${current.session.id} in ${current.session.cwd}${asAgent(current)}.`);
           }
           if (result.turnId !== null) await follow(sessionId, result.turnId);
@@ -450,6 +597,14 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
     }
     stopFirstTurns();
     while (!quitting) {
+      // Round 6: a scheduled prompt or a monitor's lines started a turn: follow it to its end.
+      // (Set by the event handler, which the compiler does not see.)
+      const started = engineTurn as TurnRef | null;
+      if (active === null && started !== null) {
+        engineTurn = null;
+        await follow(started.sessionId, started.turnId, true);
+        continue;
+      }
       // Between turns, a background agent's request for input is asked here.
       const asking = requests[0];
       if (active === null && asking?.event === "elicitation.requested") {
@@ -472,6 +627,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
       idleWait = new AbortController();
       let line: string | null;
       atPrompt = true;
+      holdWhileTyping();
       try {
         line = await lines.next(idleWait.signal);
       } catch (error) {
@@ -480,11 +636,20 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
       } finally {
         idleWait = null;
         atPrompt = false;
+        // Sent (or the prompt left): the session may start its own turns again, after its
+        // usual idle moment, so a message just sent goes first.
+        holdWhileTyping();
       }
       if (line === null) break;
       // Between turns, a line answers a background agent's permission request first.
       const idle = requests[0];
       if (active === null && idle?.event === "permission.requested") {
+        // Round 6 review: a line typed before the question was shown does not answer it.
+        if (tty && lines.lastTaken <= askedAtPromptAfter) {
+          view.line("(typed before the question, so not taken as the answer)");
+          view.line(ALLOW_QUESTION);
+          continue;
+        }
         const response = permissionAnswer(line);
         if (response === null) {
           view.line(ALLOW_QUESTION);
@@ -575,6 +740,34 @@ class View {
         if (blocked !== null) this.line(blocked);
         if (event.payload.display?.kind === "diff" && event.payload.outcome === "success") {
           for (const l of diffLines(event.payload.display, cwd)) this.line(l);
+        }
+        break;
+      }
+      case "turn.started": {
+        // Round 6: where a turn nobody typed came from.
+        const origin = event.payload.origin;
+        if (origin?.kind === "schedule") {
+          const what =
+            origin.loop === "fixed"
+              ? "loop"
+              : origin.loop === "self-paced"
+                ? "self-paced loop"
+                : "scheduled prompt";
+          const prompt = event.payload.prompt.content
+            .map((p) => (p.type === "text" ? p.text : ""))
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim();
+          const shown = prompt.length > 80 ? `${prompt.slice(0, 79)}…` : prompt;
+          this.line(`(${what} ${origin.scheduleId}, ${origin.humanSchedule}: ${shown})`);
+        } else if (origin?.kind === "monitor") {
+          const count =
+            origin.lines === 0
+              ? "ended"
+              : origin.lines === 1
+                ? "1 new line"
+                : `${origin.lines} new lines`;
+          this.line(`(monitor ${origin.taskId}, ${origin.description}: ${count})`);
         }
         break;
       }
@@ -713,11 +906,80 @@ async function ask(
   question: string,
   signal: AbortSignal,
 ): Promise<string | null> {
+  // Round 6 review: at a terminal, only what is typed after the question answers it.
+  if (lines.answersAfterQuestion) {
+    const dropped = lines.dropWaiting();
+    if (dropped > 0) {
+      view.line(
+        dropped === 1
+          ? "(a line typed before this question was not taken as the answer)"
+          : `(${dropped} lines typed before this question were not taken as the answer)`,
+      );
+    }
+  }
   view.write(question);
   try {
     return await lines.next(signal);
   } finally {
     view.endLine();
+  }
+}
+
+/** Round 6 review: why an engine-started turn's request is refused when input is a pipe. */
+const PIPE_REFUSAL =
+  "no one can answer it here: a scheduled prompt or a monitor started this turn, and lines from a pipe answer only your own turns";
+
+/**
+ * Round 6 review: a turn the engine started by itself while input comes from a pipe. The piped
+ * lines were written for the person's own turns, so none answers this one's requests: each is
+ * refused as `dawg -p` refuses it, with a line saying why.
+ */
+async function refuseForPipe(
+  client: Client,
+  request: RequestEvent,
+  view: View,
+  err: (line: string) => void,
+): Promise<void> {
+  const sessionId = request.payload.sessionId;
+  const message = `Refused: ${PIPE_REFUSAL}.`;
+  try {
+    switch (request.event) {
+      case "permission.requested":
+        view.line(`(${request.payload.request.toolName} denied: ${PIPE_REFUSAL})`);
+        await client.request("permission.respond", {
+          sessionId,
+          requestId: request.payload.request.requestId,
+          response: { behavior: "deny", message },
+        });
+        return;
+      case "question.asked":
+        view.line(`(question not answered: ${PIPE_REFUSAL})`);
+        await client.request("question.respond", {
+          sessionId,
+          requestId: request.payload.requestId,
+          response: { outcome: "dismissed", message },
+        });
+        return;
+      case "plan.proposed":
+        view.line(`(plan not approved: ${PIPE_REFUSAL})`);
+        await client.request("plan.respond", {
+          sessionId,
+          requestId: request.payload.requestId,
+          response: { decision: "reject", message },
+        });
+        return;
+      case "elicitation.requested":
+        view.line(`(request for input declined: ${PIPE_REFUSAL})`);
+        await client.request("elicitation.respond", {
+          sessionId,
+          requestId: request.payload.requestId,
+          action: "decline",
+        });
+        return;
+    }
+  } catch (error) {
+    // Most often the turn ended before the refusal arrived; nothing waits on it now.
+    err(error instanceof Error ? error.message : String(error));
   }
 }
 

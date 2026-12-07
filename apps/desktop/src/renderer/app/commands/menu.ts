@@ -193,6 +193,13 @@ export function buildMenuModel(state: AppStore): MenuModel {
           }),
         ),
       ),
+      // Round 6: two sessions side by side.
+      submenu("Split view", [
+        action("split.open-next", { label: "Open the next session beside" }),
+        action("split.focus-other"),
+        action("split.swap"),
+        action("split.close-side", { label: "Close this side" }),
+      ]),
       SEPARATOR,
       action("palette.toggle", { label: "Command palette" }),
       SEPARATOR,
@@ -239,6 +246,7 @@ export function buildMenuModel(state: AppStore): MenuModel {
     help: compact([
       action("help.shortcuts"),
       SEPARATOR,
+      action("help.check-for-updates"),
       action("help.export-diagnostics"),
       action("help.github", { label: "dawg-code on GitHub" }),
     ]),

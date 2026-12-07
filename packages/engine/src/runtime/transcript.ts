@@ -264,7 +264,13 @@ export function eventsFromRecords(records: readonly SessionRecord[]): Synthesize
         turn = { id: turnIdFor(r.seq), start: time, lastText: null };
         push(
           "turn.started",
-          { turnId: turn.id, prompt: { content: r.message.content, mentions: [] }, command: null },
+          {
+            turnId: turn.id,
+            prompt: { content: r.message.content, mentions: [] },
+            command: null,
+            // Round 6 review: a turn the engine started stays marked as such in a fork.
+            ...(r.message.origin === undefined ? {} : { origin: r.message.origin }),
+          },
           time,
         );
         break;

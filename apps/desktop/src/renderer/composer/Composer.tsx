@@ -2,6 +2,7 @@ import type { CommandInfo, FileMention, PermissionMode } from "@dawg/protocol";
 import {
   type DragEvent,
   type KeyboardEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -82,6 +83,11 @@ export interface ComposerProps {
   onManageModels(): void;
   /** Esc twice with the field empty while nothing runs: the rewind dialog. */
   onRewind?(): void;
+  /**
+   * Round 6: failing checks' logs attached to the message, drawn under the images
+   * (pull-request/CheckLogAttachments.tsx). Set only while there are some: they can be sent alone.
+   */
+  logs?: ReactNode;
 }
 
 /** A value that belongs to one session: it reads as `initial` in any other. */
@@ -197,7 +203,9 @@ export function Composer(props: ComposerProps) {
   const send = () => {
     if (!props.canSend || props.disabled || preparing > 0) return false;
     const text = view.draft;
-    if (text.trim() === "" && props.attachments.length === 0) return false;
+    if (text.trim() === "" && props.attachments.length === 0 && props.logs === undefined) {
+      return false;
+    }
     const known = new Set([...props.mentionPaths, ...(found.current.get(sessionId) ?? [])]);
     const mentions = resolveMentions(text, (path) => known.has(path));
     if (mentions.length > 0) props.onSubmit(text, mentions);
@@ -443,6 +451,7 @@ export function Composer(props: ComposerProps) {
               textarea.current?.focus();
             }}
           />
+          {props.logs}
           {/*
             The textarea drives whichever menu is open, which owns no focus: it says a list pops
             up, which one, and which option is active. (It keeps the textbox role: a combobox

@@ -7,6 +7,7 @@ import type { Pane } from "../../shared/bridge.ts";
 import { ChangesPane } from "./changes/index.tsx";
 import { FilesPane } from "./files/index.tsx";
 import { PlanPane } from "./plan/index.tsx";
+import { PreviewPane } from "./preview/index.tsx";
 import { TasksPane } from "./tasks/index.tsx";
 import { TerminalPane } from "./terminal/index.tsx";
 import type { PaneProps } from "./types.ts";
@@ -19,4 +20,5 @@ export const PANE_COMPONENTS: Record<Pane, ComponentType<PaneProps>> = {
   terminal: TerminalPane,
   plan: PlanPane,
   tasks: TasksPane,
+  preview: PreviewPane,
 };

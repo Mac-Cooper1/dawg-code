@@ -131,6 +131,15 @@ prompt, quits. Plain text only: no colours or cursor movement, so it works throu
 answers to prompts are simply the next lines of input. The end of input quits after the running
 turn, answering anything still asked with "no".
 
+Scheduled prompts, loops (`/loop`) and monitors start turns by themselves between your prompts,
+each under a line that says where it came from. `/tasks` lists them and `/tasks cancel <id>`
+cancels one. While a self-paced loop waits for its next run, Ctrl+C or Esc at an empty prompt
+cancels that run instead of quitting. `-p` never schedules. At a terminal, nothing starts by
+itself while the prompt line holds text, and a line typed before a question appears is not taken
+as its answer. Through a pipe, a turn dawg started takes no answers from input: its permission
+requests are denied and its questions dismissed, each with a line saying why, and the next line
+is your next prompt.
+
 `/rewind` lists the points the conversation can go back to, newest first (each message, its time
 and the files its turn changed), and asks which one, then what to do: restore files and
 conversation, restore the conversation, restore files, or summarise from there. A file changed

@@ -19,6 +19,7 @@ import { run } from "../../app/run.ts";
 import { getBridge } from "../../bridge/index.ts";
 import { displayPath } from "../../lib/format.ts";
 import { useActions, useAppStore, useAppStoreApi } from "../../state/store.ts";
+import { findMessageField } from "../../ui/focus.ts";
 import { Button, IconButton } from "../../ui/index.ts";
 import { PaneEmpty } from "../PaneEmpty.tsx";
 import type { PaneProps } from "../types.ts";
@@ -32,9 +33,6 @@ const createXtermView: TerminalViewFactory = async (options) => {
   const { createXtermView: create } = await import("./xterm-view.ts");
   return create(options);
 };
-
-/** The composer's text field, to focus after sending it a selection. */
-const COMPOSER_SELECTOR = 'textarea[aria-label="Message to dawg"]';
 
 function useTerminalManager(theme: ResolvedTheme): TerminalManager {
   const createView = useContext(TerminalViewContext) ?? createXtermView;
@@ -134,9 +132,8 @@ export function TerminalPane({ sessionId }: PaneProps) {
         sessionId,
         draft.trim() === "" ? block : `${draft.replace(/\s+$/, "")}\n\n${block}`,
       );
-      document
-        .querySelector<HTMLTextAreaElement>(COMPOSER_SELECTOR)
-        ?.focus({ preventScroll: true });
+      // Round 6: the focused side's message field, in a split view (the pane's session).
+      findMessageField()?.focus({ preventScroll: true });
     },
     [actions, sessionId, store],
   );

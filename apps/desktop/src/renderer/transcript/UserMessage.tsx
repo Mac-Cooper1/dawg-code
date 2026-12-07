@@ -5,6 +5,7 @@ import type { UserMessageItem } from "../state/types.ts";
 import { Chip } from "../ui/index.ts";
 import { Divider } from "./Divider.tsx";
 import type { TranscriptEnv } from "./env.ts";
+import { OriginMessage } from "./OriginMessage.tsx";
 import styles from "./UserMessage.module.css";
 
 /** The first line of a turn the engine started for a background agent, short enough for a divider. */
@@ -28,6 +29,8 @@ export const UserMessage = memo(function UserMessage({
 }) {
   // The engine started this turn for a background agent that ended: no person wrote it.
   if (item.fromAgent) return <Divider text={noticeLine(item.text)} />;
+  // Round 6: a scheduled prompt, a loop's run or a monitor's lines: nobody typed it either.
+  if (item.origin !== undefined) return <OriginMessage item={item} origin={item.origin} />;
   const images = item.images.filter((image) => image.mediaType.startsWith("image/"));
   return (
     <article className={styles.message} aria-label="Your message">
@@ -53,6 +56,19 @@ export const UserMessage = memo(function UserMessage({
             />
           ))}
         </div>
+      )}
+      {/* Round 6: failing checks' logs sent with it, by name (state/pull-requests.ts). */}
+      {item.logs !== undefined && item.logs.length > 0 && (
+        <ul className={styles.mentions} aria-label="Attached CI logs">
+          {item.logs.map((log, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a message's logs never reorder
+            <li key={index}>
+              <Chip icon="terminal" title={`${log.lines} ${log.lines === 1 ? "line" : "lines"}`}>
+                {`CI log · ${log.title}`}
+              </Chip>
+            </li>
+          ))}
+        </ul>
       )}
       {item.mentions.length > 0 && (
         <ul className={styles.mentions} aria-label="Mentioned files">

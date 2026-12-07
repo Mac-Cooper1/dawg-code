@@ -26,6 +26,8 @@ function mainBodies(harness: Harness): Body[] {
 describe("cache stability", () => {
   it("each request begins with the previous request's entire message list, byte for byte", async () => {
     h = await startHarness({
+      // Round 6: room for the default tools' descriptions, so nothing here is compacted.
+      mock: { contextWindow: 16_384 },
       // Nobody answers prompts here: anything that would ask is denied, and the turn goes on.
       engine: { capabilities: { permissionPrompts: false } },
       files: {

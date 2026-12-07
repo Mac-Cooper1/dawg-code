@@ -113,6 +113,8 @@ function newSession(summary: SessionSummary, open: boolean): MutableSession {
     subagents: [],
     usage: null,
     statusLine: null,
+    schedules: null,
+    pullRequest: null,
     commands: [],
     activeTurnId: null,
     promptProgress: null,
@@ -215,6 +217,10 @@ function applySnapshot(draft: Draft, snapshot: SessionSnapshot): void {
   session.background = snapshot.background;
   session.usage = snapshot.usage;
   session.statusLine = snapshot.statusLine ?? null;
+  // Round 6: an engine without scheduled prompts sends none.
+  session.schedules = snapshot.schedules ?? null;
+  // Round 6: an engine without pull request lookups sends none.
+  session.pullRequest = snapshot.pullRequest ?? null;
   session.commands = snapshot.commands;
   session.activeTurnId = snapshot.activeTurnId;
   if (snapshot.activeTurnId === null) {
@@ -403,6 +409,14 @@ function applyEvent(draft: Draft, event: EngineEvent, live: boolean): void {
     case "statusLine.updated":
       session.statusLine = event.payload.statusLine;
       return;
+    case "pullRequest.updated":
+      session.pullRequest = event.payload.status;
+      return;
+    case "schedules.updated": {
+      const { tasks, active, inactiveReason } = event.payload;
+      session.schedules = { tasks, active, inactiveReason };
+      return;
+    }
     case "compaction.started":
       session.compactionId = event.payload.compactionId;
       touch(session, event.payload.time);

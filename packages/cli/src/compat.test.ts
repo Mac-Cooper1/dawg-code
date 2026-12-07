@@ -218,4 +218,44 @@ describe("dawg compat", () => {
     expect(approved).toContain("You approved the 1 definition of code from this setup.");
     expect(approved.startsWith("Claude Code setup in your home folder\n")).toBe(true);
   });
+
+  it("says what state a language server is in (round 6)", () => {
+    const server = {
+      kind: "other" as const,
+      name: "Language server: gopls",
+      source: {
+        path: "/opt/homebrew/bin/gopls",
+        origin: "dawg" as const,
+        scope: "project" as const,
+      },
+      status: "needs-approval" as const,
+      notes: ["Runs /opt/homebrew/bin/gopls serve in the project's folder for .go files."],
+      languageServer: {
+        server: "gopls",
+        state: "needs-approval" as const,
+        command: "/opt/homebrew/bin/gopls serve",
+        extensions: [".go"],
+      },
+    };
+    const missing = {
+      ...server,
+      name: "Language server: rust-analyzer",
+      source: { ...server.source, path: "/p/Cargo.toml" },
+      status: "not-supported" as const,
+      notes: ["Not installed. To install it: rustup component add rust-analyzer."],
+      languageServer: {
+        ...server.languageServer,
+        server: "rust-analyzer",
+        state: "not-installed" as const,
+      },
+    };
+    const out = renderCompatReport(
+      { projectDir: "/p", items: [server, missing], approval: null },
+      "/home",
+    );
+    expect(out).toContain("Other  Language server: gopls  (project, dawg)");
+    expect(out).toContain("- Waits for your approval: answer y when dawg asks in this project");
+    expect(out).toContain("- Not installed. To install it: rustup component add rust-analyzer.");
+    expect(out).toContain("      - Not installed.\n");
+  });
 });

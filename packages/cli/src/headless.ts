@@ -80,6 +80,9 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
       generateTitles: false,
       // Nobody sees a status line here, so the person's command never runs for nothing.
       statusLine: false,
+      // The run ends with its turn, so nothing scheduled could ever fire: CronCreate and /loop
+      // say so instead of accepting a task that would silently never run.
+      scheduling: false,
       log,
       verbose,
     });

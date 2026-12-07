@@ -1,6 +1,8 @@
 import type { Pane, ResolvedTheme } from "../../shared/bridge.ts";
+import { PullRequestStatus } from "../pull-request/PullRequestStatus.tsx";
 import type { TitleBarView } from "../state/types.ts";
 import { Chip, Icon, IconButton } from "../ui/index.ts";
+import { RestartToUpdate } from "../updates/RestartToUpdate.tsx";
 import { PANES, paneCount } from "./panes.ts";
 import { ThemeSwitch } from "./ThemeSwitch.tsx";
 import styles from "./TitleBar.module.css";
@@ -16,6 +18,11 @@ export interface TitleBarProps {
   /** Opens the dock on `pane`, or closes it when that pane is already showing. */
   onTogglePane(pane: Pane): void;
   onSetAppearance(appearance: ResolvedTheme): void;
+  /**
+   * Round 6: the window shows two sessions side by side. Each side heads itself with its title,
+   * chips and status, so the bar leaves them out and keeps the pane buttons (for the focused side).
+   */
+  split?: boolean;
 }
 
 /** The main window's title bar: sidebar toggle, session title and chips, pane buttons, theme. */
@@ -30,8 +37,9 @@ export function TitleBar(props: TitleBarProps) {
         active={!props.sidebarOpen}
         onClick={props.onToggleSidebar}
       />
-      <h1 className={styles.title}>{view.title}</h1>
-      <span className={styles.chips}>
+      <h1 className={styles.title}>{props.split ? "Split view" : view.title}</h1>
+      {/* In a split view each side's header shows the session's chips and status instead. */}
+      <span className={styles.chips} hidden={props.split}>
         {view.projectName && (
           <Chip icon="folder" title="Project">
             {view.projectName}
@@ -46,6 +54,10 @@ export function TitleBar(props: TitleBarProps) {
           <Chip icon="model" title={`Runs as the ${view.agentName} agent`}>
             {`agent · ${view.agentName}`}
           </Chip>
+        )}
+        {/* Round 6: the branch's pull request and checks (pull-request/). */}
+        {!props.split && view.sessionId !== null && (
+          <PullRequestStatus sessionId={view.sessionId} />
         )}
       </span>
       <span className={styles.grow} />
@@ -93,6 +105,8 @@ export function TitleBar(props: TitleBarProps) {
           })}
         </nav>
       )}
+      {/* Round 6: only once an update has downloaded (updates/). */}
+      <RestartToUpdate place="titlebar" />
       <span className={styles.separator} aria-hidden="true" />
       <ThemeSwitch theme={props.theme} onSetAppearance={props.onSetAppearance} />
     </TitleBarFrame>

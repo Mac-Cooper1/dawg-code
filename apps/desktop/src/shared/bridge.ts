@@ -21,6 +21,20 @@ import type {
   DiagnosticsSaveResult,
 } from "./diagnostics.ts";
 import type { KeybindingsOpenResult, KeybindingsState } from "./keybindings.ts";
+import type {
+  PreviewCandidate,
+  PreviewConsoleEntry,
+  PreviewConsoleEvent,
+  PreviewNavigateInput,
+  PreviewOffer,
+  PreviewRect,
+  PreviewServerInput,
+  PreviewServersState,
+  PreviewStartResult,
+  PreviewState,
+  PreviewTaskEnded,
+} from "./preview.ts";
+import { UpdateChannelSchema, type UpdateState } from "./updates.ts";
 
 export const BRIDGE_VERSION = 1;
 
@@ -72,6 +86,8 @@ export const DesktopSettingsSchema = z.object({
    * once, when a session there was first opened (Settings → Project setup has the details).
    */
   projectSetupNoticed: z.array(z.string().min(1)).default([]),
+  /** Round 6: Settings → General → Updates. Beta sees stable releases too (shared/updates.ts). */
+  updateChannel: UpdateChannelSchema.default("stable"),
 });
 export type DesktopSettings = z.infer<typeof DesktopSettingsSchema>;
 
@@ -82,6 +98,7 @@ export const DesktopSettingsPatchSchema = z.strictObject({
   dockBadge: z.boolean().optional(),
   newSessionWorktree: NewSessionWorktreeSchema.optional(),
   projectSetupNoticed: z.array(z.string().min(1)).optional(),
+  updateChannel: UpdateChannelSchema.optional(),
 });
 export type DesktopSettingsPatch = z.infer<typeof DesktopSettingsPatchSchema>;
 
@@ -91,7 +108,8 @@ export const DEFAULT_SETTINGS: DesktopSettings = DesktopSettingsSchema.parse({})
 // Window state (persisted in `<data root>/state.json`, one entry per window)
 // ---------------------------------------------------------------------------------------------
 
-export const PaneSchema = z.enum(["changes", "files", "terminal", "plan", "tasks"]);
+// Round 6: "preview", the project's dev server (shared/preview.ts).
+export const PaneSchema = z.enum(["changes", "files", "terminal", "plan", "tasks", "preview"]);
 export type Pane = z.infer<typeof PaneSchema>;
 
 export const SIDEBAR_WIDTH = { min: 200, max: 420, default: 264 } as const;
@@ -125,6 +143,18 @@ export const SavedComposerSchema = z.object({
 });
 export type SavedComposer = z.infer<typeof SavedComposerSchema>;
 
+/**
+ * Round 6: a window split into two sessions side by side. `ratio` is the left side's share of
+ * the main column; the focused side's session is also `selectedSessionId`.
+ */
+export const SavedSplitSchema = z.object({
+  left: z.string().min(1),
+  right: z.string().min(1),
+  focused: z.enum(["left", "right"]),
+  ratio: z.number().min(0.25).max(0.75),
+});
+export type SavedSplit = z.infer<typeof SavedSplitSchema>;
+
 /** What a window remembers between launches. Saved by the renderer, debounced. */
 export const WindowStateSchema = z.object({
   sidebarOpen: z.boolean().default(true),
@@ -148,6 +178,8 @@ export const WindowStateSchema = z.object({
    * composer's draft and the messages queued or held above it. Images are not kept.
    */
   composers: z.record(z.string(), SavedComposerSchema).default({}),
+  /** Round 6: the split view, or null for one session. */
+  split: SavedSplitSchema.nullable().default(null),
 });
 export type WindowState = z.infer<typeof WindowStateSchema>;
 
@@ -1252,6 +1284,60 @@ export interface DawgBridge {
   };
 
   /**
+   * Round 6: auto-update (shared/updates.ts, main/updates). Only a signed copy in Applications
+   * ever checks; the state says why another never does. The channel is a desktop setting.
+   */
+  readonly updates: {
+    state(): Promise<UpdateState>;
+    /** Checks now, unless a check or a download is under way or an update is ready. */
+    check(): Promise<UpdateState>;
+    /** Quits and installs a downloaded update; false when none is ready. */
+    restart(): Promise<boolean>;
+    onState(listener: (state: UpdateState) => void): Unsubscribe;
+  };
+
+  /**
+   * Round 6: the Preview pane (shared/preview.ts, main/preview). Each window has its own page per
+   * project, in a view main lays over the rectangle the pane reports. Nothing here opens a page
+   * by itself: offers and configured servers wait for the person.
+   */
+  readonly preview: {
+    state(projectDir: string): Promise<PreviewState>;
+    /** Where the pane's page area is, in CSS pixels; null hides the page. One-way. */
+    setBounds(projectDir: string, rect: PreviewRect | null): void;
+    /** Opens an address. One outside this Mac resolves with a "refused" notice instead. */
+    navigate(input: PreviewNavigateInput): Promise<PreviewState>;
+    reload(projectDir: string): Promise<void>;
+    back(projectDir: string): Promise<void>;
+    forward(projectDir: string): Promise<void>;
+    /** Developer tools for the page, in a window of their own. */
+    showDevtools(projectDir: string): Promise<void>;
+    dismissNotice(projectDir: string): Promise<void>;
+    /** The page's console so far (the newest `PREVIEW_CONSOLE_LIMIT`). */
+    console(projectDir: string): Promise<PreviewConsoleEntry[]>;
+    clearConsole(projectDir: string): Promise<void>;
+    /** This window's pages' state as it changes. */
+    onState(listener: (state: PreviewState) => void): Unsubscribe;
+    /** New console lines, about ten times a second at most. */
+    onConsole(listener: (event: PreviewConsoleEvent) => void): Unsubscribe;
+    /** Servers commands started, confirmed by main. */
+    offers(): Promise<PreviewOffer[]>;
+    onOffers(listener: (offers: PreviewOffer[]) => void): Unsubscribe;
+    /** A background command printed a loopback address. One-way. */
+    report(candidate: PreviewCandidate): void;
+    /** A background command ended. One-way. */
+    taskEnded(input: PreviewTaskEnded): void;
+    dismissOffer(offerId: string): Promise<void>;
+    /** The project's launch files' entries, with what each needs. */
+    servers(projectDir: string): Promise<PreviewServersState>;
+    /** A project's servers changed; ask `servers` again. */
+    onServersChanged(listener: (projectDir: string) => void): Unsubscribe;
+    /** Starts an entry once the person asked (never rejects for an expected failure). */
+    startServer(input: PreviewServerInput): Promise<PreviewStartResult>;
+    stopServer(input: PreviewServerInput): Promise<void>;
+  };
+
+  /**
    * Keybindings (shared/keybindings.ts): `~/.dawg/keybindings.json` over Claude Code's
    * `~/.claude/keybindings.json`, key by key. Main watches both files.
    */
@@ -1361,6 +1447,31 @@ export const IPC = {
   diagnosticsPreview: "dawg:diagnostics:preview",
   diagnosticsSave: "dawg:diagnostics:save",
   diagnosticsReveal: "dawg:diagnostics:reveal",
+  updatesState: "dawg:updates:state",
+  updatesCheck: "dawg:updates:check",
+  updatesRestart: "dawg:updates:restart",
+  updatesStateChanged: "dawg:updates:state-changed",
+  previewState: "dawg:preview:state",
+  previewSetBounds: "dawg:preview:set-bounds",
+  previewNavigate: "dawg:preview:navigate",
+  previewReload: "dawg:preview:reload",
+  previewBack: "dawg:preview:back",
+  previewForward: "dawg:preview:forward",
+  previewShowDevtools: "dawg:preview:show-devtools",
+  previewDismissNotice: "dawg:preview:dismiss-notice",
+  previewConsole: "dawg:preview:console",
+  previewClearConsole: "dawg:preview:clear-console",
+  previewStateChanged: "dawg:preview:state-changed",
+  previewConsoleChanged: "dawg:preview:console-changed",
+  previewOffers: "dawg:preview:offers",
+  previewOffersChanged: "dawg:preview:offers-changed",
+  previewReport: "dawg:preview:report",
+  previewTaskEnded: "dawg:preview:task-ended",
+  previewDismissOffer: "dawg:preview:dismiss-offer",
+  previewServers: "dawg:preview:servers",
+  previewServersChanged: "dawg:preview:servers-changed",
+  previewStartServer: "dawg:preview:start-server",
+  previewStopServer: "dawg:preview:stop-server",
   keybindingsGet: "dawg:keybindings:get",
   keybindingsOpen: "dawg:keybindings:open",
   keybindingsChanged: "dawg:keybindings:changed",

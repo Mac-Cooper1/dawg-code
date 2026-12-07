@@ -1,6 +1,7 @@
 import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { ToolContext, ToolDefinition, ToolOutput } from "../../contracts/index.ts";
+import { withDiagnostics } from "../../lsp/after-edit.ts";
 import {
   applyLineEnding,
   atomicWriteFile,
@@ -208,11 +209,13 @@ async function writePath(
     ? `Created ${filePath} (${plural(totalLines, "line")}).`
     : `Wrote ${filePath} (${plural(totalLines, "line")}), replacing its previous contents.`;
   if (kept.length > 0) message += ` Kept the file's ${joinWords(kept)}.`;
-  return {
+  const output: ToolOutput = {
     content: textParts(message),
     display: buildDiffDisplay(filePath, before, text),
     touched: { written: [filePath] },
   };
+  // Round 6: the problems the change brought, from the file's language server (../../lsp).
+  return withDiagnostics(ctx, { filePath, before, after: text }, output);
 }
 
 function joinWords(words: string[]): string {

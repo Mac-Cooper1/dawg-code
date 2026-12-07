@@ -18,6 +18,7 @@ import {
   type OutputStyleInfo,
   type PendingRequest,
   type PluginInfo,
+  type PullRequestStatus,
   RpcError,
   type Server,
   type SessionSnapshot,
@@ -74,6 +75,16 @@ export interface FakeEngineOptions {
 }
 
 /** Settings → Plugins' fixtures (round 5). */
+/** Round 6: a session nobody has looked up a pull request for yet. */
+const NO_PULL_REQUEST: PullRequestStatus = {
+  branch: null,
+  repo: null,
+  pullRequest: null,
+  problem: null,
+  checkedAt: null,
+  checking: false,
+};
+
 const FAKE_PLUGIN: PluginInfo = {
   id: "formatter@acme",
   name: "formatter",
@@ -226,6 +237,16 @@ export class FakeEngine {
       case "request.resolved": {
         const id = event.payload.requestId;
         session.pending = session.pending.filter((request) => requestIdOf(request) !== id);
+        break;
+      }
+      // Round 6: and the latest pull request status.
+      case "pullRequest.updated":
+        session.snapshot = { ...session.snapshot, pullRequest: event.payload.status };
+        break;
+      // Round 6: the snapshot keeps the latest list of scheduled prompts.
+      case "schedules.updated": {
+        const { tasks, active, inactiveReason } = event.payload;
+        session.snapshot = { ...session.snapshot, schedules: { tasks, active, inactiveReason } };
         break;
       }
       case "background.updated": {
@@ -537,6 +558,43 @@ export class FakeEngine {
           },
         });
         return { stopped: true };
+      },
+      // Round 6: cancels a scheduled prompt or loop the snapshot lists.
+      "schedules.cancel": (params) => {
+        const state = known(params.sessionId).snapshot.schedules;
+        if (state === undefined || !state.tasks.some((task) => task.id === params.id)) {
+          return { cancelled: false };
+        }
+        this.emit(params.sessionId, "schedules.updated", {
+          ...state,
+          tasks: state.tasks.filter((task) => task.id !== params.id),
+        });
+        return { cancelled: true };
+      },
+      // Round 6: the pull request the snapshot holds; a failing Actions job's log is canned.
+      "pullRequest.status": (params) => ({
+        status: known(params.sessionId).snapshot.pullRequest ?? NO_PULL_REQUEST,
+      }),
+      "pullRequest.watch": (params) => ({
+        status: known(params.sessionId).snapshot.pullRequest ?? NO_PULL_REQUEST,
+      }),
+      "pullRequest.failedLog": (params) => {
+        const status = known(params.sessionId).snapshot.pullRequest;
+        const check = status?.pullRequest?.checks.find((c) => c.id === params.checkId);
+        if (status?.pullRequest == null || check === undefined || !check.logAvailable) {
+          throw new RpcError(ErrorCodes.InvalidParams, "That check has no log to send.");
+        }
+        return {
+          log: {
+            checkName: check.name,
+            workflow: check.workflow,
+            number: status.pullRequest.number,
+            url: check.url,
+            text: "== Run tests ==\nFAIL src/split.test.ts\nExpected 0.33, got 0.3",
+            lines: 3,
+            omittedLines: 0,
+          },
+        };
       },
       "permission.respond": (params) => this.answer(params.sessionId, params.requestId),
       "question.respond": (params) => this.answer(params.sessionId, params.requestId),

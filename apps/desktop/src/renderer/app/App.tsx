@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import type { ResolvedTheme } from "../../shared/bridge.ts";
 import { ExportDiagnosticsDialogContainer } from "../diagnostics/ExportDiagnosticsDialog.tsx";
 import { FirstRunContainer } from "../onboarding/FirstRunContainer.tsx";
+import { useBackgroundServerWatch } from "../panes/preview/watch.ts";
 import { SettingsContainer } from "../settings/SettingsContainer.tsx";
 import { useActions, useAppStore } from "../state/store.ts";
 import { TrustDialogContainer } from "../trust/TrustDialog.tsx";
@@ -34,6 +35,8 @@ export function App() {
   useRegionKeys();
   useAttention();
   useMenuBar();
+  // Round 6: servers background commands start, offered in the Preview pane (panes/preview).
+  useBackgroundServerWatch();
 
   const body =
     view === "settings" ? <SettingsContainer /> : firstRun ? <FirstRunContainer /> : <MainWindow />;

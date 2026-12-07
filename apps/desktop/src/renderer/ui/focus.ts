@@ -15,9 +15,57 @@ export function focusIsLost(): boolean {
   return active === null || active === document.body || active === document.documentElement;
 }
 
+/**
+ * Round 6: in a split view each side has a composer. The focused side carries this attribute,
+ * and "the" message field is the one inside it.
+ */
+export const FOCUSED_SIDE_ATTRIBUTE = "data-split-focused";
+
+/** The message field of the session the window shows: in a split view, the focused side's. */
+export function findMessageField(): HTMLTextAreaElement | null {
+  return (
+    document.querySelector<HTMLTextAreaElement>(
+      `[${FOCUSED_SIDE_ATTRIBUTE}] ${MESSAGE_FIELD_SELECTOR}`,
+    ) ?? document.querySelector<HTMLTextAreaElement>(MESSAGE_FIELD_SELECTOR)
+  );
+}
+
+/** Names a split view side's region: `data-split-side="left"`. */
+export const SPLIT_SIDE_ATTRIBUTE = "data-split-side";
+
+/**
+ * Where focus lands on a decision card that waits for an answer (DecisionFrame marks them): the
+ * button ⏎ presses (Allow once, Approve), else its first control (a question's first option, a
+ * form's first field), as when the card appears.
+ */
+const PENDING_CARD_CONTROLS = [
+  "[data-pending-card] [aria-keyshortcuts='Enter']:not(:disabled)",
+  "[data-pending-card] :is(button, input, textarea, select):not(:disabled)",
+];
+
+/**
+ * Puts focus in one side of a split view, as showing a session would: on a card that waits for
+ * an answer while the side's message field is empty (so ⏎ and esc answer it), else in the field.
+ */
+export function focusSplitSide(side: "left" | "right"): boolean {
+  const region = document.querySelector<HTMLElement>(`[${SPLIT_SIDE_ATTRIBUTE}="${side}"]`);
+  if (!region) return false;
+  const field = region.querySelector<HTMLTextAreaElement>(MESSAGE_FIELD_SELECTOR);
+  const card =
+    field === null || field.value === ""
+      ? (PENDING_CARD_CONTROLS.map((selector) => region.querySelector<HTMLElement>(selector)).find(
+          (found) => found !== null,
+        ) ?? null)
+      : null;
+  const target = card ?? (field?.disabled ? null : field);
+  if (!target) return false;
+  target.focus({ preventScroll: true });
+  return document.activeElement === target;
+}
+
 /** Focuses the message field, if there is one and it can take focus. */
 export function focusMessageField(): boolean {
-  const field = document.querySelector<HTMLTextAreaElement>(MESSAGE_FIELD_SELECTOR);
+  const field = findMessageField();
   if (!field || field.disabled) return false;
   field.focus({ preventScroll: true });
   return document.activeElement === field;

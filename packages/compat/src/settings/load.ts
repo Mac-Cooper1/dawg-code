@@ -2,6 +2,7 @@ import { join, resolve } from "node:path";
 import type { PermissionMode } from "@dawg/protocol";
 import { resolveUserPath } from "../internal/paths.ts";
 import { mergeSandboxSettings } from "../sandbox/settings.ts";
+import { DISABLE_CRON_ENV, envSwitchOn, LOOP_KEEPALIVE_ENV } from "../schedule/switches.ts";
 import type {
   LoadedSettingsFile,
   PermissionRule,
@@ -139,6 +140,13 @@ export function mergeSettings(input: MergeSettingsInput): Settings {
   const modes: { mode: PermissionMode; path: string; key: string }[] = [];
   let bypassDisabled = false;
   const envLayers: Readonly<Record<string, string>>[] = [];
+  // Round 6 review: the scheduling switches, level by level (../schedule/switches.ts).
+  let cronDisabled = false;
+  let loopKeepalive: string | null = null;
+  const personal = (env: Readonly<Record<string, string>>) => {
+    if (envSwitchOn(env[DISABLE_CRON_ENV])) cronDisabled = true;
+    loopKeepalive ??= env[LOOP_KEEPALIVE_ENV] ?? null;
+  };
 
   // Flags.
   for (const rule of flags.allowedTools ?? [])
@@ -151,7 +159,10 @@ export function mergeSettings(input: MergeSettingsInput): Settings {
   if (flags.permissionMode !== undefined) {
     modes.push({ mode: flags.permissionMode, path: FLAGS_PROBLEM_PATH, key: "--permission-mode" });
   }
-  if (flags.env) envLayers.push(flags.env);
+  if (flags.env) {
+    envLayers.push(flags.env);
+    personal(flags.env);
+  }
 
   // Files, highest precedence first.
   specs.forEach((spec, i) => {
@@ -184,6 +195,8 @@ export function mergeSettings(input: MergeSettingsInput): Settings {
     }
     if (result.bypassDisabled) bypassDisabled = true;
     envLayers.push(result.env);
+    if (spec.source === "user") personal(result.env);
+    else if (envSwitchOn(result.env[DISABLE_CRON_ENV])) cronDisabled = true;
   });
 
   let defaultMode: PermissionMode | null = null;
@@ -228,5 +241,6 @@ export function mergeSettings(input: MergeSettingsInput): Settings {
     sandbox,
     files,
     problems,
+    scheduling: { cronDisabled, loopKeepalive },
   };
 }

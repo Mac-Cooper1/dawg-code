@@ -194,3 +194,87 @@
   object-fit: contain;
   background: var(--panel);
 }
+
+/* Round 6: which notebook cell an edit changed, above its diff. */
+.cellInfo {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  background: var(--panel);
+}
+
+/* Round 6: the problems a language server reported after an edit, under its diff. */
+.problems {
+  border-top: 1px solid var(--line);
+  padding: 6px 12px 8px;
+  background: var(--panel);
+}
+
+.problemsTitle {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-2);
+  margin-bottom: 4px;
+}
+
+.problemList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 200px;
+  overflow: auto;
+}
+
+.problem {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: var(--text-xs);
+  color: var(--ink);
+}
+
+.problemError,
+.problemWarning {
+  flex: none;
+  min-width: 52px;
+  font-weight: 600;
+}
+
+.problemError {
+  color: var(--red);
+}
+
+.problemWarning {
+  color: var(--amber);
+}
+
+.problemPlace {
+  flex: none;
+  font-family: var(--mono);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.problemMessage {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.problemsMore {
+  padding-top: 4px;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  user-select: none;
+}

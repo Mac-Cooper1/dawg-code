@@ -247,6 +247,54 @@ describe.each(THEMES)("Sidebar (%s)", (theme) => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
+  it("opens a session beside the one that shows: menus, ⌥-click, ⌥⏎ and dragging (round 6)", async () => {
+    const onOpenBeside = vi.fn();
+    const on = handlers();
+    renderInTheme(
+      <Harness
+        {...on}
+        onOpenBeside={onOpenBeside}
+        groups={sampleSidebar()}
+        footer={SAMPLE_FOOTER}
+      />,
+      theme,
+    );
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+
+    await user.pointer({ keys: "[MouseRight]", target: row(/^Flaky CSV import test/) });
+    const menu = screen.getByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Open beside", "Rename", "Fork", "Mark as unread", "Archive", "Delete…"]);
+    await user.click(within(menu).getByRole("menuitem", { name: "Open beside" }));
+    expect(onOpenBeside).toHaveBeenLastCalledWith("csv");
+
+    // The session that shows has nothing to open beside.
+    await user.pointer({ keys: "[MouseRight]", target: row(/^Fix the failing split test/) });
+    expect(screen.getByRole("menuitem", { name: "Open beside" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await user.keyboard("{Escape}");
+
+    await user.keyboard("{Alt>}");
+    await user.click(row(/^Docs search page/));
+    await user.keyboard("{/Alt}");
+    expect(onOpenBeside).toHaveBeenLastCalledWith("docs");
+    expect(on.onSelect).not.toHaveBeenCalled();
+
+    row(/^Receipt PDF layout/).focus();
+    await user.keyboard("{Alt>}{Enter}{/Alt}");
+    expect(onOpenBeside).toHaveBeenLastCalledWith("pdf");
+    expect(on.onSelect).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(on.onSelect).toHaveBeenLastCalledWith("pdf");
+
+    expect(row(/^Receipt PDF layout/)).toHaveAttribute("draggable", "true");
+  });
+
   it("asks before deleting, naming the session, and deletes only when confirmed", async () => {
     const { on, user } = setup(theme);
     await user.pointer({ keys: "[MouseRight]", target: row(/^Receipt PDF layout/) });

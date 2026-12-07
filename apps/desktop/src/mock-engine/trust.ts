@@ -8,6 +8,12 @@
  *   dawg does not run yet.
  * - `~/.dawg/settings.json` (the person's own): a Notification hook, which needs no consent.
  *
+ * - Round 6: `~/code/dawg-console`, a TypeScript project with no recorded sessions (a folder the
+ *   person picks for a new session), calls for typescript-language-server, installed in
+ *   `/opt/homebrew/bin`. A language server reads the project's code, so it waits for consent like
+ *   hooks do (the real engine's lsp/trust.ts), and it starts out waiting. It is a project of its
+ *   own so the recorded sessions' projects open without a trust dialog.
+ *
  * The project's code starts approved, as if the person said yes on an earlier day: a dialog that
  * opened by itself on a recorded session would stand in front of every walk through the mock app.
  * Taking consent back (`project.trust` with `approved: false`) makes it wait again.
@@ -63,6 +69,30 @@ function idOf(hook: MockHook): string {
 }
 
 const PROJECT_CODE = "Runs a command from the project's files.";
+
+/** Round 6: a well-known language server a project's languages call for, installed. */
+interface MockLanguageServer {
+  server: string;
+  path: string;
+  args: string[];
+  extensions: string[];
+}
+
+/** ".ts, .tsx and .js" */
+function extensionList(extensions: readonly string[]): string {
+  if (extensions.length <= 1) return extensions.join("");
+  return `${extensions.slice(0, -1).join(", ")} and ${extensions.at(-1)}`;
+}
+
+/** What it runs, as the real engine says it (lsp/trust.ts `languageServerNotes`, first note). */
+function serverNote(server: MockLanguageServer): string {
+  return `Runs ${[server.path, ...server.args].join(" ")} in the project's folder for ${extensionList(server.extensions)} files, once one is read or edited`;
+}
+
+/** Round 6 review: the consent's second note, as the real engine writes it for this server. */
+function serverMayNote(server: MockLanguageServer): string {
+  return `A language server may run the project's own code and fetch its dependencies over the network: ${server.server} runs the TypeScript in the project's node_modules when the project has one.`;
+}
 
 export class MockTrust {
   readonly #homeDir: string;
@@ -137,15 +167,59 @@ export class MockTrust {
     ];
   }
 
+  /** Round 6: the language servers a project calls for (only dawg-console's, here). */
+  #languageServers(projectDir: string | null): MockLanguageServer[] {
+    if (projectDir?.replace(/\/+$/, "") !== `${this.#homeDir}/code/dawg-console`) return [];
+    return [
+      {
+        server: "typescript-language-server",
+        path: "/opt/homebrew/bin/typescript-language-server",
+        args: ["--stdio"],
+        extensions: [".ts", ".tsx", ".js", ".jsx"],
+      },
+    ];
+  }
+
   #approval(projectDir: string): CodeApproval | null {
     const needing = this.#hooks(projectDir).filter((hook) => hook.consent);
-    if (needing.length === 0) return null;
-    const hash = `mock:${hashOf(JSON.stringify(needing))}`;
+    const servers = this.#languageServers(projectDir);
+    if (needing.length === 0 && servers.length === 0) return null;
+    // Hooks alone hash as they did before round 6, so consent given then still holds.
+    const hash = `mock:${hashOf(JSON.stringify(servers.length === 0 ? needing : [needing, servers]))}`;
     const approved = this.#approved.get(projectDir) === hash;
     return {
       hash,
       approved,
-      items: needing.map((hook) => this.#item(hook, approved)),
+      items: [
+        ...needing.map((hook) => this.#item(hook, approved)),
+        ...servers.map(
+          (server): CompatItem => ({
+            kind: "other",
+            name: `Language server: ${server.server}`,
+            source: { path: server.path, origin: "dawg", scope: "project" },
+            status: approved ? "loaded" : "needs-approval",
+            notes: [`${serverNote(server)}.`, serverMayNote(server)],
+          }),
+        ),
+      ],
+    };
+  }
+
+  /** Round 6: a language server in the report, with its state (the real engine's lsp/report.ts). */
+  #serverItem(server: MockLanguageServer, approved: boolean): CompatItem {
+    const note = serverNote(server);
+    return {
+      kind: "other",
+      name: `Language server: ${server.server}`,
+      source: { path: server.path, origin: "dawg", scope: "project" },
+      status: approved ? "loaded" : "needs-approval",
+      notes: [approved ? `${note}.` : `${note}, so it waits for your approval.`],
+      languageServer: {
+        server: server.server,
+        state: approved ? "ready" : "needs-approval",
+        command: [server.path, ...server.args].join(" "),
+        extensions: server.extensions,
+      },
     };
   }
 
@@ -171,7 +245,10 @@ export class MockTrust {
     const approved = approval?.approved ?? true;
     return {
       projectDir,
-      items: this.#hooks(projectDir).map((hook) => this.#item(hook, approved)),
+      items: [
+        ...this.#hooks(projectDir).map((hook) => this.#item(hook, approved)),
+        ...this.#languageServers(projectDir).map((server) => this.#serverItem(server, approved)),
+      ],
       approval,
     };
   }

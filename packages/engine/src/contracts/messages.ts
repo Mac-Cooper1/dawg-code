@@ -5,7 +5,7 @@
  * history). Everything here must serialise the same way every time, because the prompt cache
  * depends on each request repeating the previous one byte for byte.
  */
-import type { ContentPart } from "@dawg/protocol";
+import type { ContentPart, TurnOrigin } from "@dawg/protocol";
 
 export interface SystemMessage {
   role: "system";
@@ -21,6 +21,14 @@ export interface UserMessage {
    * many chat templates accept a system message only at the very start.
    */
   kind: "prompt" | "note";
+  /**
+   * Added in review (round 6): set when the engine wrote this for a turn or delivery it started
+   * by itself, a scheduled prompt or a monitor's lines: on that prompt, on the note in dawg's
+   * words that goes just before it, and on a monitor's lines delivered during a turn (a "note"
+   * whose text is quoted output, not a note). Never sent to the model; it keeps the message from
+   * being taken for the person's through compaction, summaries, forks and export.
+   */
+  origin?: TurnOrigin;
 }
 
 export interface ToolCall {

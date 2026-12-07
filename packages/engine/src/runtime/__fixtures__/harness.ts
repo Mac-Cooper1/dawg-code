@@ -125,6 +125,8 @@ export async function startHarness(options: HarnessOptions = {}): Promise<Harnes
       }),
       // Subagents' tools change every prefix; tests that use them ask for them.
       subagents: false,
+      // Round 6: no gh or git for pull requests; tests that use them give fakes.
+      pullRequests: false,
       ...options.engine,
       ...overrides,
       limits: { retryDelayMs: 0, ...options.engine?.limits, ...overrides.limits },

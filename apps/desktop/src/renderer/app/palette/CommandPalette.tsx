@@ -11,6 +11,7 @@ import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 
 import { StatusMark } from "../../sidebar/StatusMark.tsx";
 import { selectTitleBar } from "../../state/selectors.ts";
 import { type AppStoreApi, useAppStoreApi } from "../../state/store.ts";
+import { findMessageField } from "../../ui/focus.ts";
 import { ConfirmDialog, Icon, Kbd } from "../../ui/index.ts";
 import { commandContext } from "../commands/dispatch.ts";
 import { formatShortcut, isComposing, matchesShortcut, spokenShortcut } from "../commands/keys.ts";
@@ -32,14 +33,13 @@ import { recentCommandIds, rememberCommand } from "./recent.ts";
 /** Rows Page Up and Page Down move by. */
 const PAGE = 8;
 
-/** The composer's text field: where focus goes after opening a session. */
-const COMPOSER_SELECTOR = 'textarea[aria-label="Message to dawg"]';
-
 /**
  * Where focus goes when what had it before the palette is gone (the action changed the view):
- * the message field, or the page Settings shows.
+ * the message field (round 6: the focused side's, in a split view), or the page Settings shows.
  */
-const FALLBACK_FOCUS = `${COMPOSER_SELECTOR}, nav [aria-current="page"]`;
+function fallbackFocus(): HTMLElement | null {
+  return findMessageField() ?? document.querySelector<HTMLElement>('nav [aria-current="page"]');
+}
 
 function nothingFocused(): boolean {
   return document.activeElement === null || document.activeElement === document.body;
@@ -71,7 +71,7 @@ export function CommandPalette() {
               event.preventDefault();
               if (back) back.focus({ preventScroll: true });
               else if (nothingFocused()) {
-                document.querySelector<HTMLElement>(FALLBACK_FOCUS)?.focus({ preventScroll: true });
+                fallbackFocus()?.focus({ preventScroll: true });
               }
               controller.flush();
             }}
@@ -304,7 +304,7 @@ function openSession(store: AppStoreApi, controller: PaletteController, id: Sess
     // when it appeared.
     setTimeout(() => {
       if (document.activeElement?.closest("main")) return;
-      document.querySelector<HTMLTextAreaElement>(COMPOSER_SELECTOR)?.focus();
+      findMessageField()?.focus();
     }, 0);
   });
 }

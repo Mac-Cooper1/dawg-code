@@ -58,6 +58,8 @@ export async function start(
     generateTitles: boolean;
     /** Round 5: run the settings' status line command (default true). */
     statusLine?: boolean;
+    /** Round 6: scheduled prompts and loops (default true; `-p` runs leave them off). */
+    scheduling?: boolean;
     log: (line: string) => void;
     verbose: (line: string) => void;
   },
@@ -72,6 +74,7 @@ export async function start(
       models,
       generateTitles: input.generateTitles,
       ...(input.statusLine === undefined ? {} : { statusLine: input.statusLine }),
+      ...(input.scheduling === undefined ? {} : { scheduling: input.scheduling }),
       search,
       env: io.env,
     });

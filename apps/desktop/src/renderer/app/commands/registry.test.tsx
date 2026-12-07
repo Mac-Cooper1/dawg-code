@@ -310,6 +310,39 @@ describe("running actions", () => {
     expect(test.actions.deleteSession).not.toHaveBeenCalled();
   });
 
+  it("splits the window, moves between its sides, swaps and closes them", () => {
+    const test = sessionsStore({ open: { fix: {}, csv: {} } });
+    const canRun = (id: string) => availability(command(id), test.store.getState());
+    expect(canRun("split.focus-other")).toBe("The window shows one session");
+    expect(canRun("split.swap")).toBe("The window shows one session");
+    runIn(test, "split.open-next");
+    expect(test.actions.openBeside).toHaveBeenLastCalledWith("csv");
+    expect(test.store.getState().layout.split).toMatchObject({
+      left: "fix",
+      right: "csv",
+      focused: "right",
+    });
+    expect(canRun("split.open-next")).toBe("The window is already split");
+    runIn(test, "split.focus-other");
+    expect(test.actions.focusSplitSide).toHaveBeenLastCalledWith("left");
+    expect(test.store.getState().layout.selectedSessionId).toBe("fix");
+    runIn(test, "split.swap");
+    expect(test.store.getState().layout.split).toMatchObject({
+      left: "csv",
+      right: "fix",
+      focused: "right",
+    });
+    runIn(test, "split.close-side");
+    expect(test.store.getState().layout).toMatchObject({ split: null, selectedSessionId: "csv" });
+  });
+
+  it("splits with nothing when there is no other session", () => {
+    const { store } = sessionsStore({ summaries: SAMPLE_SESSIONS.slice(0, 1) });
+    expect(availability(command("split.open-next"), store.getState())).toBe(
+      "There is no other session",
+    );
+  });
+
   it("opens Settings pages and changes the appearance", () => {
     const test = sessionsStore();
     runIn(test, "settings.permissions");

@@ -15,7 +15,10 @@ export function approvalLines(approval: CodeApproval, projectDir: string): strin
   const waiting = approval.items.filter((item) => item.status === "needs-approval");
   const lines = [`${projectDir} has code that runs on your Mac and waits for your approval:`];
   for (const item of waiting) {
-    lines.push(`  ${item.kind === "mcp-server" ? "MCP server" : item.kind}: ${item.name}`);
+    // Round 6: a language server's name says what it is ("Language server: gopls").
+    const kind =
+      item.kind === "mcp-server" ? "MCP server: " : item.kind === "other" ? "" : `${item.kind}: `;
+    lines.push(`  ${kind}${item.name}`);
     lines.push(`    from ${item.source.path}`);
     for (const note of item.notes) lines.push(`    ${note}`);
   }

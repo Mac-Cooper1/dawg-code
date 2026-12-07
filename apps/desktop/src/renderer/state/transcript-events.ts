@@ -23,6 +23,7 @@ import {
 } from "./draft.ts";
 import type { UsageTotals } from "./internals.ts";
 import { findItemIndex, findPermissionIndex, itemsMoved } from "./item-index.ts";
+import { readCheckLogPart } from "./pull-requests.ts";
 import type {
   AssistantTextItem,
   CompactionItem,
@@ -133,8 +134,19 @@ export function turnStarted(
   const items = writeItems(draft, session.id);
   const id = itemIds.user(p.turnId);
   if (indexOfId(items, id) !== -1) return;
+  // Round 6: a failing check's log the person attached shows as a chip, not as their words. Only
+  // a part the client marked, in a turn nobody but the person started: text shaped like a log in
+  // a scheduled prompt, a monitor's lines or a subagent's task stays text.
+  const marked = new Set(p.origin === undefined ? (p.prompt.checkLogParts ?? []) : []);
+  const logs: { title: string; lines: number }[] = [];
   const text = p.prompt.content
-    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .flatMap((part, index) => {
+      if (part.type !== "text") return [];
+      const log = marked.has(index) ? readCheckLogPart(part.text) : null;
+      if (log === null) return [part.text];
+      logs.push(log);
+      return [];
+    })
     .join("\n\n");
   const images = p.prompt.content.flatMap((part) =>
     part.type === "image" ? [{ mediaType: part.mediaType, data: part.data }] : [],
@@ -149,7 +161,10 @@ export function turnStarted(
     mentions: p.prompt.mentions,
     command: p.command,
   };
+  if (logs.length > 0) item.logs = logs;
   if (startedForAgent(session, text, p.command)) item.fromAgent = true;
+  // Round 6: a scheduled prompt, a loop's run or a monitor's lines: nobody typed it.
+  if (p.origin !== undefined) item.origin = p.origin;
   items.push(item);
 }
 

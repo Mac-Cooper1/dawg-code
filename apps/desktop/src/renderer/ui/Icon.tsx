@@ -154,6 +154,18 @@ const ICONS = {
       <path d="M4 4.5l.7 8.6a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9l.7-8.6M6.7 7v4.5M9.3 7v4.5" />
     </>
   ),
+  // Round 6: split view (two sessions side by side), and swapping its sides.
+  split: (
+    <>
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <path d="M8 3v10" />
+    </>
+  ),
+  swap: <path d="M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13" />,
+  // Round 6: the Preview pane's page controls.
+  back: <path d="M13 8H3.5M7.5 4L3.5 8l4 4" />,
+  forward: <path d="M3 8h9.5M8.5 4l4 4-4 4" />,
+  reload: <path d="M13 3.5V7H9.5M12.6 6.8A5 5 0 1 0 13 9.5" />,
 } satisfies Record<string, ReactElement>;
 
 export type IconName = keyof typeof ICONS;

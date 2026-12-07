@@ -7,6 +7,7 @@ import type {
   BackgroundTask,
   EngineEvent,
   PendingRequest,
+  SchedulesState,
   SessionStatus,
   TaskItem,
   Usage,
@@ -48,6 +49,8 @@ export class SessionState {
   /** Background commands by task id, latest state, oldest first. */
   readonly background = new Map<string, BackgroundTask>();
   usage: Usage | null = null;
+  /** Round 6: the latest list of scheduled prompts and loops; null until one is made. */
+  schedules: SchedulesState | null = null;
   /** Oldest first. */
   readonly pending = new Map<string, PendingRequest>();
   turn: OpenTurn | null = null;
@@ -74,6 +77,11 @@ export class SessionState {
       case "background.updated":
         this.background.set(event.payload.task.taskId, { ...event.payload.task });
         return;
+      case "schedules.updated": {
+        const { tasks, active, inactiveReason } = event.payload;
+        this.schedules = { tasks: tasks.map((t) => ({ ...t })), active, inactiveReason };
+        return;
+      }
       case "usage.updated":
         this.usage = event.payload.usage;
         return;

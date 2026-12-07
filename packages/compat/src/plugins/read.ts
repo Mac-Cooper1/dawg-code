@@ -2,8 +2,8 @@
 /**
  * One plugin folder into the parts dawg runs (code.claude.com/docs/en/plugins-reference): skills,
  * commands, agents, hooks and MCP servers, each namespaced with the plugin's name, with the
- * plugin variables written in. Parts dawg does not run (LSP servers, themes, monitors, `bin/`)
- * are listed with why, never dropped silently.
+ * plugin variables written in. Parts dawg does not run (themes, monitors, `bin/`) are listed
+ * with why, never dropped silently. Round 6: LSP servers run too (the engine's lsp/).
  *
  * Default places, and how the manifest's fields change them:
  *   skills/<name>/SKILL.md   `skills` adds folders ("." is the plugin's root)
@@ -11,7 +11,7 @@
  *   agents/**.md             `agents` replaces the folder (files)
  *   hooks/hooks.json         `hooks` adds (files with a "hooks" key, or the events inline)
  *   .mcp.json                `mcpServers` adds; a later server of the same name replaces one before
- *   .lsp.json                `lspServers` (not supported yet)
+ *   .lsp.json                `lspServers` adds; a later server of the same name replaces one before
  *   output-styles/           `outputStyles` replaces the folder
  */
 import { createHash } from "node:crypto";
@@ -23,6 +23,8 @@ import type { AgentDefinition } from "../agents/types.ts";
 import { type HookDefinition, type HookFile, parseHooksValue } from "../hooks/read.ts";
 import { hookSupport } from "../hooks/support.ts";
 import { compareCodeUnits } from "../internal/paths.ts";
+import { type LspServerConfig, parseLspServerConfig } from "../lsp/config.ts";
+import { commandLine } from "../mcp/config.ts";
 import { isPlainObject, listFiles, readFrontMatter, readJson, readText } from "../report/files.ts";
 import { defineSkill } from "../skills/read.ts";
 import { parseInjections } from "../skills/substitute.ts";
@@ -43,6 +45,7 @@ import {
 import { splitPluginId } from "./sources.ts";
 import {
   mentionsPluginData,
+  mentionsProjectDir,
   mentionsUserConfig,
   type PluginVariables,
   pluginDataDir,
@@ -59,6 +62,23 @@ export interface PluginMcpServer {
   source: CompatSource;
   /** With the plugin variables written in, and them set in a local server's `env`. */
   raw: unknown;
+  /** As written, for consent. */
+  written: unknown;
+}
+
+/**
+ * Round 6: one language server a plugin defines (`.lsp.json`, the manifest's `lspServers`), with
+ * the plugin variables written into `command`, `args`, `env` and `workspaceFolder` and set in its
+ * environment, as documented.
+ */
+export interface PluginLspServer {
+  /** Its name in the plugin's file. */
+  name: string;
+  /** The plugin's name (the namespace of its parts). */
+  plugin: string;
+  /** The file it is defined in; `source.plugin` is the plugin's id. */
+  source: CompatSource;
+  config: LspServerConfig;
   /** As written, for consent. */
   written: unknown;
 }
@@ -102,6 +122,8 @@ export interface PluginRead {
   agents: AgentDefinition[];
   hooks: HookFile[];
   mcpServers: PluginMcpServer[];
+  /** Round 6: its language servers. */
+  lspServers: PluginLspServer[];
   /** Folders of output styles (`output-styles/`, or the manifest's `outputStyles`). */
   outputStyleDirs: string[];
   /** Every part, for people: the preview, Settings → Plugins, the report. */
@@ -687,31 +709,70 @@ class Reader {
     return [...found.values()];
   }
 
-  /** LSP servers: listed, not run. */
-  async lspServers(): Promise<void> {
-    const names: string[] = [];
-    const take = (value: unknown) => {
-      if (isPlainObject(value)) names.push(...Object.keys(value));
+  /**
+   * Round 6: LSP servers. `.lsp.json` at the plugin's root first, then each of the manifest's
+   * entries in order; a later server of the same name replaces one before. A file (or inline map)
+   * with an invalid entry is skipped whole, as documented.
+   */
+  async lspServers(): Promise<PluginLspServer[]> {
+    const found = new Map<string, PluginLspServer>();
+    const add = (servers: unknown, file: string, label: string) => {
+      if (!isPlainObject(servers)) {
+        this.notes.push(`${label} should map language server names to their configurations.`);
+        return;
+      }
+      const parsed: PluginLspServer[] = [];
+      for (const [name, written] of Object.entries(servers)) {
+        const read = parseLspServerConfig(name, written);
+        if (!read.ok) {
+          this.notes.push(`${label} is skipped: ${read.problem}`);
+          return;
+        }
+        if (mentionsPluginData(written)) this.usesData = true;
+        const config = read.config;
+        const sub = (text: string) => substitutePluginVariables(text, this.vars);
+        const env: Record<string, string> = {};
+        for (const [key, value] of Object.entries(config.env)) env[key] = sub(value);
+        parsed.push({
+          name,
+          plugin: this.name,
+          source: this.source(file),
+          config: {
+            ...config,
+            command: sub(config.command),
+            args: config.args.map(sub),
+            // Documented: the server's environment has the plugin variables set.
+            env: { ...pluginEnv(this.vars), ...env },
+            workspaceFolder: config.workspaceFolder === null ? null : sub(config.workspaceFolder),
+          },
+          written,
+        });
+      }
+      for (const server of parsed) found.set(server.name, server);
     };
-    const lsp = path.join(this.root, ".lsp.json");
-    if (await this.contained(lsp)) {
-      const file = await readJson(lsp);
-      if (file.kind === "ok") take(file.data);
-    }
+    const readFile = async (file: string, label: string) => {
+      if (!(await this.contained(file))) return;
+      const read = await readJson(file);
+      if (read.kind === "missing") return;
+      if (read.kind === "invalid") {
+        this.notes.push(`${label}: ${read.message}`);
+        return;
+      }
+      add(read.data, file, label);
+    };
+    await readFile(path.join(this.root, ".lsp.json"), ".lsp.json");
     const value = this.data.lspServers;
     for (const entry of Array.isArray(value) ? value : value === undefined ? [] : [value]) {
       if (typeof entry === "string") {
-        const found = await this.resolve(entry, "lspServers");
-        if (found === null || !(await this.contained(found))) continue;
-        const read = await readJson(found);
-        if (read.kind === "ok") take(read.data);
-      } else take(entry);
+        const file = await this.resolve(entry, "lspServers");
+        if (file !== null) await readFile(file, entry);
+      } else if (isPlainObject(entry)) {
+        add(entry, this.manifest.path, "plugin.json lspServers");
+      } else {
+        this.notes.push("lspServers should be a path, an object of servers, or a list of them.");
+      }
     }
-    for (const name of names) {
-      this.components.push(
-        other(`LSP server: ${name}`, "not-supported", ["LSP servers are not supported yet."]),
-      );
-    }
+    return [...found.values()];
   }
 
   async outputStyleDirs(): Promise<string[]> {
@@ -896,6 +957,7 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
     agents: [],
     hooks: [],
     mcpServers: [],
+    lspServers: [],
     outputStyleDirs: [],
     components: reader.components,
     codeHash: null,
@@ -913,7 +975,7 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
   const agents = await reader.agents();
   const hooks = await reader.hooks();
   const servers = await reader.mcpServers();
-  await reader.lspServers();
+  const lspServers = await reader.lspServers();
   const styleDirs = await reader.outputStyleDirs();
   await reader.others();
   if (reader.problems.length > 0) return result;
@@ -1000,6 +1062,34 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
       code: true,
     });
   }
+  for (const server of lspServers) {
+    const userConfig = mentionsUserConfig(server.written);
+    // Round 6 review: a command that names the project's folder runs the project's own files.
+    const written = isPlainObject(server.written) ? server.written : {};
+    const runsProject = mentionsProjectDir([written.command, written.args]);
+    parts.push({
+      kind: "other",
+      name: `Language server: ${server.name}`,
+      detail: oneLine(commandLine(server.config.command, server.config.args)),
+      status: userConfig ? "partly-supported" : "loaded",
+      notes: [
+        `For ${Object.keys(server.config.extensionToLanguage).join(", ")} files. It starts when one is read or edited.`,
+        ...(runsProject
+          ? [
+              "Its command runs files from the project's folder (${CLAUDE_PROJECT_DIR}). Approving the plugin does not cover them: they are the project's code, and they can change without dawg asking again.",
+            ]
+          : []),
+        "A language server may run the project's own code and fetch its dependencies over the network.",
+        ...(userConfig
+          ? ["Uses ${user_config.*} values, which dawg does not ask for yet: they stay as written."]
+          : []),
+        ...(server.config.transport === "socket"
+          ? ['Its transport is "socket"; dawg runs it over stdio, as Claude Code does.']
+          : []),
+      ],
+      code: true,
+    });
+  }
   // Parts dawg runs first, then what it only lists.
   result.components = [...parts, ...reader.components];
 
@@ -1027,8 +1117,21 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
         return grants.length === 0 ? [] : [{ name: def.name, grants }];
       }),
   };
+  // Round 6: a plugin's language servers are code consent covers. Named only when it has some,
+  // so the hash of a plugin without them is what it was.
+  const codeWithLsp =
+    lspServers.length === 0
+      ? code
+      : {
+          ...code,
+          lspServers: Object.fromEntries(lspServers.map((server) => [server.name, server.written])),
+        };
   const hasCode =
-    code.hooks.length > 0 || servers.length > 0 || code.skills.length > 0 || code.agents.length > 0;
+    code.hooks.length > 0 ||
+    servers.length > 0 ||
+    lspServers.length > 0 ||
+    code.skills.length > 0 ||
+    code.agents.length > 0;
   // What those parts run is mostly the plugin's own files, so consent covers every one of them.
   let files: string | null = null;
   if (hasCode) {
@@ -1048,8 +1151,9 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
   result.agents = namedAgents;
   result.hooks = hooks;
   result.mcpServers = servers;
+  result.lspServers = lspServers;
   result.outputStyleDirs = styleDirs;
-  result.codeHash = hasCode ? sha256(JSON.stringify(sortKeys({ ...code, files }))) : null;
+  result.codeHash = hasCode ? sha256(JSON.stringify(sortKeys({ ...codeWithLsp, files }))) : null;
   result.usesData = reader.usesData;
   return result;
 }

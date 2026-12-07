@@ -5,6 +5,7 @@
  * after the batch, so a replayed or duplicate event that changes nothing triggers nothing.
  */
 import type { SessionId, StopReason } from "@dawg/protocol";
+import { visibleSessionIds } from "./split.ts";
 import type { AppState, EngineSlice, UiState } from "./types.ts";
 
 export interface TurnEnded {
@@ -61,7 +62,8 @@ export function followUps(
   }
   let seenSeq = prev.ui.seenSeq;
   let stoppedByUser = prev.ui.stoppedByUser;
-  const selected = prev.layout.selectedSessionId;
+  // Round 6: both sides of a split are on screen.
+  const visible = visibleSessionIds(prev.layout);
 
   for (const [id, session] of Object.entries(next.sessions)) {
     const before = prev.sessions[id];
@@ -75,7 +77,7 @@ export function followUps(
       // The engine restarted from scratch and the transcript is being rebuilt.
       seenSeq = { ...seenSeq, [id]: session.summary.lastSeq };
     }
-    if (id === selected && (seenSeq[id] ?? 0) < session.highWaterSeq) {
+    if (visible.includes(id) && (seenSeq[id] ?? 0) < session.highWaterSeq) {
       seenSeq = { ...seenSeq, [id]: session.highWaterSeq };
     }
     if (session.activeTurnId !== null && session.activeTurnId !== before?.activeTurnId) {

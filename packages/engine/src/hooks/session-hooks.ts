@@ -210,9 +210,20 @@ export interface PreCompactVerdict {
   instructions: string[];
 }
 
+/**
+ * Round 6 (review): tools that run what another tool runs, and go through its checks. Monitor
+ * runs a shell command through exactly Bash's permission rules and sandbox, so the hooks whose
+ * matcher picks "Bash" fire for it too (with `tool_name` "Monitor" and the same
+ * `tool_input.command`), as do those that pick "Monitor"; a hook that picks both runs once.
+ * A dawg decision: the hooks reference names no such tool.
+ */
+const MATCHES_AS: Readonly<Record<string, string>> = { Monitor: "Bash" };
+
 interface RunContext {
   /** What the matcher is tested against; null for events without matchers. */
   matchValue: string | null;
+  /** A second value a matcher may pick instead (`MATCHES_AS`); the hook still runs once. */
+  alsoMatch?: string;
   /** The event's own input fields. */
   fields: Record<string, unknown>;
   turnId: string | null;
@@ -629,6 +640,7 @@ export class SessionHooks {
   }): Promise<PreToolUseVerdict> {
     const ran = await this.#run("PreToolUse", {
       matchValue: call.toolName,
+      ...alsoMatch(call.toolName),
       fields: {
         tool_name: call.toolName,
         tool_input: call.toolInput,
@@ -678,6 +690,7 @@ export class SessionHooks {
   }): Promise<HookEffects> {
     const ran = await this.#run("PostToolUse", {
       matchValue: call.toolName,
+      ...alsoMatch(call.toolName),
       fields: {
         tool_name: call.toolName,
         tool_input: call.toolInput,
@@ -923,6 +936,7 @@ export class SessionHooks {
           ];
     const ran = await this.#run("PermissionRequest", {
       matchValue: call.toolName,
+      ...alsoMatch(call.toolName),
       fields: {
         tool_name: call.toolName,
         tool_input: call.toolInput,
@@ -982,6 +996,7 @@ export class SessionHooks {
   }): Promise<HookEffects> {
     const ran = await this.#run("PostToolUseFailure", {
       matchValue: call.toolName,
+      ...alsoMatch(call.toolName),
       fields: {
         tool_name: call.toolName,
         tool_input: call.toolInput,
@@ -1551,7 +1566,12 @@ export class SessionHooks {
       if (hook.event !== event) continue;
       if (hookSupport(hook, loaded.http).status === "not-supported") continue;
       if (hook.handler.type === "mcp_tool" && ctx.mcpReady === false) continue;
-      if (ctx.matchValue !== null && !matcherMatches(event, hook.matcher, ctx.matchValue)) continue;
+      if (
+        ctx.matchValue !== null &&
+        !matcherMatches(event, hook.matcher, ctx.matchValue) &&
+        (ctx.alsoMatch === undefined || !matcherMatches(event, hook.matcher, ctx.alsoMatch))
+      )
+        continue;
       if (hook.handler.if !== null) {
         // "On other events, a hook with `if` set doesn't run."
         if (!EVENTS_WITH_IF.has(event) || ctx.ifMatches === undefined) continue;
@@ -1834,4 +1854,10 @@ export class SessionHooks {
       // A session that closed while a background hook ran has nowhere to report it.
     }
   }
+}
+
+/** The second matcher value a tool event is tested against, if its tool has one. */
+function alsoMatch(toolName: string): { alsoMatch?: string } {
+  const as = MATCHES_AS[toolName];
+  return as === undefined ? {} : { alsoMatch: as };
 }

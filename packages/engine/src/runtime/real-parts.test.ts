@@ -74,9 +74,11 @@ describe("with the real prompt parts", () => {
     const profile = { ...getModelProfile(null), chatTemplateKwargs: { enable_thinking: true } };
     h = await startHarness({
       slots: { main: 0, utility: 1 },
+      // Round 6: a window the real prefix, with every default tool, still leaves room in.
+      mock: { contextWindow: 16_384 },
       engine: { ...realParts(profile), generateTitles: true },
       script: {
-        replies: [text("first"), contextOverflow(9000, 8192), text("after")],
+        replies: [text("first"), contextOverflow(17_000, 16_384), text("after")],
         lanes: {
           summary: { match: { lastUser: "being compacted" }, replies: [text("Goal: test.")] },
           title: { match: { system: "short title" }, replies: [text("Kwargs test")] },

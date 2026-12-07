@@ -59,6 +59,8 @@ const STREAMING: ReadonlySet<string> = new Set([
   "prompt.progress",
   // Round 5: the status line's output; a snapshot carries the latest.
   "statusLine.updated",
+  // Round 6: a pull request's status, which a snapshot carries too.
+  "pullRequest.updated",
 ]);
 
 const RESERVE_BLOCK = 256;

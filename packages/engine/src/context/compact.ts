@@ -345,6 +345,10 @@ function buildView(
 /**
  * The most recent turns that fit, cut at a turn boundary; or, when the latest turn alone does
  * not fit, that turn's prompt and as many of its latest steps as fit, cut between steps.
+ *
+ * A turn the engine started by itself keeps the notes in dawg's words written just before its
+ * prompt (marked with the same `origin`), so a scheduled prompt or a monitor's output is never
+ * kept without the words that say it is not the person's (review, round 6).
  */
 export function selectRecent(
   history: readonly Message[],
@@ -364,14 +368,14 @@ export function selectRecent(
     start = turn.start;
     count++;
   }
-  if (count > 0) return history.slice(start);
+  if (count > 0) return history.slice(framedStart(history, start, from));
 
   // The latest turn is too big: its prompt (and any notes before its first step), then the
   // latest steps that fit.
   const last = turns[turns.length - 1] as Span;
   const steps = splitSteps(history, last);
   const leadEnd = steps[0]?.start ?? last.end;
-  const lead = history.slice(last.start, leadEnd);
+  const lead = history.slice(framedStart(history, last.start, from), leadEnd);
   used = limits.tokens(lead);
   // A prompt too large to keep (a huge paste) is left to the summary.
   if (used > limits.budget) return [];
@@ -384,6 +388,22 @@ export function selectRecent(
     keepFrom = step.start;
   }
   return [...lead, ...history.slice(keepFrom, last.end)];
+}
+
+/**
+ * Where a turn starting at `start` really starts: before the run of origin-marked notes written
+ * just ahead of its prompt (never before `from`).
+ */
+function framedStart(history: readonly Message[], start: number, from: number): number {
+  const prompt = history[start];
+  if (prompt?.role !== "user" || prompt.origin === undefined) return start;
+  let at = start;
+  while (at - 1 >= from) {
+    const before = history[at - 1];
+    if (before?.role !== "user" || before.kind !== "note" || before.origin === undefined) break;
+    at -= 1;
+  }
+  return at;
 }
 
 export function planFiles(
