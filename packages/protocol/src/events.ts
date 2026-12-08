@@ -34,6 +34,7 @@ import * as elicitation from "./elicitation.ts";
 import * as presentation from "./presentation.ts";
 import * as pullRequests from "./pull-requests.ts";
 import * as schedules from "./schedules.ts";
+import * as structured from "./structured-output.ts";
 import * as subagents from "./subagents.ts";
 import * as workflows from "./workflows.ts";
 
@@ -157,6 +158,11 @@ export const TurnFinishedEventSchema = EventBaseSchema.extend({
   /** Set when `stopReason` is "error". */
   error: ErrorInfoSchema.nullable(),
   durationMs: z.number().nonnegative(),
+  /**
+   * Added (Phase 5, round 7 follow-up): in a session opened with `outputFormat`, the turn's
+   * structured answer, or why there is none (structured-output.ts). Absent in other sessions.
+   */
+  structuredOutput: structured.TurnStructuredOutputSchema.optional(),
 });
 
 export const MessageStartedEventSchema = EventBaseSchema.extend({

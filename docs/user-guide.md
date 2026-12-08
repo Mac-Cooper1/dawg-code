@@ -319,6 +319,8 @@ It needs a model: `--endpoint <url>` for any OpenAI-compatible server, or `--mod
 
 `-p` runs one turn with nobody to ask: a permission request is refused unless a rule or the mode allows it. `--output-format` chooses `text`, `json` (one object with the result, usage and session id) or `stream-json` (every engine event, one per line). Other common options: `--permission-mode`, `--allowedTools`, `--disallowedTools`, `--max-turns`, `--continue`, `--resume <id>`, `--effort`, `--sandbox`. A `-p` run never runs project code you have not approved. `--approve-project-code` approves what the project defines now; use it only in projects you trust.
 
+`--json-schema '<schema>'` makes the answer a JSON object that follows the schema: printed as JSON, or in `structured_output` with `--output-format json`. dawg checks each answer and sends the model back what doesn't match; after five misses (`MAX_STRUCTURED_OUTPUT_RETRIES`) the run ends with an error.
+
 ```sh
 pnpm dawg -p "fix the failing test" --endpoint http://127.0.0.1:8080/v1 \
   --permission-mode acceptEdits --allowedTools "Bash(npm test *)" --output-format json

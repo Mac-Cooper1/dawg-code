@@ -7,8 +7,10 @@ import type {
   Effort,
   ErrorInfo,
   ForkPoint,
+  OutputFormat,
   PermissionMode,
   StopReason,
+  TurnStructuredOutput,
   Usage,
 } from "@dawg/protocol";
 import type { ModelClient } from "../contracts/model.ts";
@@ -241,6 +243,11 @@ export interface NewSessionOptions extends OpenSessionOptions {
    * agent, whatever the setting names.
    */
   agent?: string | null;
+  /**
+   * Added (round 7 follow-up): structured output (../structured-output): every turn ends with an
+   * answer that matches the schema. InvalidParams when the schema cannot be used.
+   */
+  outputFormat?: OutputFormat;
 }
 
 /**
@@ -253,6 +260,8 @@ export interface ResumeSessionOptions extends OpenSessionOptions {
   strictMcpConfig?: boolean;
   /** Added (round 4, subagents): the session's own agents for this opening, as for a new one. */
   agents?: Readonly<Record<string, unknown>>;
+  /** Added (round 7 follow-up): structured output for this opening, as for a new one. */
+  outputFormat?: OutputFormat;
 }
 
 export interface ForkSessionOptions extends OpenSessionOptions {
@@ -285,6 +294,8 @@ export interface TurnOutcome {
   /** The session's usage when the turn ended. */
   usage: Usage | null;
   durationMs: number;
+  /** Added (round 7 follow-up): in a session with an `outputFormat`, the turn's answer. */
+  structuredOutput?: TurnStructuredOutput;
 }
 
 export interface CompactionOutcome {

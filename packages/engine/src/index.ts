@@ -20,6 +20,7 @@ export * from "./runtime/index.ts";
 export * from "./sandbox/index.ts";
 export * from "./session/index.ts";
 export * from "./skills/index.ts";
+export * from "./structured-output/index.ts";
 export * from "./toolcall/index.ts";
 export * from "./tools/index.ts";
 export * from "./tools/interactive/index.ts";

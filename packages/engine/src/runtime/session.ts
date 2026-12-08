@@ -154,6 +154,7 @@ import {
   withSkillsReattached,
 } from "../skills/index.ts";
 import { type StatusLineRunner, startStatusLine } from "../status-line/session.ts";
+import type { OutputTurn, StructuredOutput } from "../structured-output/index.ts";
 import {
   type BackgroundTaskInfo,
   ENV_FILES_STATE_KEY,
@@ -290,6 +291,11 @@ export interface RuntimeInit {
    * from the engine's when left out, none when it has none.
    */
   languageServers?: SessionLanguageServers | null;
+  /**
+   * Added (round 7 follow-up): structured output (../structured-output): the StructuredOutput
+   * tool, and an answer owed by every turn. Ignored for a subagent.
+   */
+  output?: StructuredOutput;
 }
 
 interface PendingEntry {
@@ -495,6 +501,9 @@ export class SessionRuntime {
   /** Subagents' requests for input waiting here: an interrupt of this session's turn stops them. */
   readonly #agentAsks = new Set<AbortController>();
   #lastOutcome: TurnOutcome | null = null;
+  /** Added (round 7 follow-up): the session's structured output, and the running turn's answer. */
+  readonly #output: StructuredOutput | null;
+  #outputTurn: OutputTurn | null = null;
   #lastTurnFailed: boolean;
   #closed = false;
   #closing: Promise<void> | null = null;
@@ -692,6 +701,14 @@ export class SessionRuntime {
         this.#tools = [...this.#tools, ...offered];
         this.#toolMap = new Map([...this.#toolMap, ...offered.map((t) => [t.name, t] as const)]);
       }
+    }
+    // Round 7 follow-up: the main conversation answers through StructuredOutput; it comes last,
+    // so the tools before it keep their order.
+    this.#output = role === null ? (init.output ?? null) : null;
+    if (this.#output !== null) {
+      const tool = this.#output.tool;
+      this.#tools = [...this.#tools, tool];
+      this.#toolMap = new Map([...this.#toolMap, [tool.name, tool] as const]);
     }
     this.#memory = init.memory ?? null;
     // A subagent's own memory has its own instructions (../agents/memory.ts).
@@ -913,6 +930,11 @@ export class SessionRuntime {
   /** Added (round 5): the agent the session runs as, by name; null for dawg itself. */
   get agentName(): string | null {
     return this.#mainAgent?.name ?? null;
+  }
+
+  /** Added (round 7 follow-up): the output format it opened with, so `/clear` keeps it. */
+  get outputFormat(): StructuredOutput["format"] | null {
+    return this.#output?.format ?? null;
   }
 
   /** Added (round 5, review): the mode is the agent's, so `/clear` works it out again. */
@@ -1494,6 +1516,12 @@ export class SessionRuntime {
     seed?: SeededCall,
   ): Promise<void> {
     let result: LoopResult;
+    // Round 7 follow-up: the answer this turn owes, if the session has an output schema.
+    if (this.#output !== null) {
+      const started = this.#output.startTurn({ ...process.env, ...this.#settings.env });
+      this.#outputTurn = started.turn;
+      if (started.problem !== null) this.notice(started.problem);
+    }
     try {
       // A turn brought back after a restart may be the session's first to send a request.
       if (resume !== undefined) await this.#settleMcp();
@@ -1520,12 +1548,15 @@ export class SessionRuntime {
       this.#stopFailureHooks(turnId, result.error);
     }
     const durationMs = Math.max(0, this.#ctx.clock() - startedAt);
+    const answer = this.#outputTurn?.outcome();
+    this.#outputTurn = null;
     this.#emit("turn.finished", {
       turnId,
       stopReason: result.stopReason,
       finalText: result.finalText,
       error: result.error,
       durationMs,
+      ...(answer === undefined ? {} : { structuredOutput: answer }),
     });
     this.#lastOutcome = {
       turnId,
@@ -1534,6 +1565,7 @@ export class SessionRuntime {
       error: result.error,
       usage: this.#usage.snapshot(),
       durationMs,
+      ...(answer === undefined ? {} : { structuredOutput: answer }),
     };
     this.#lastTurnFailed = result.stopReason === "error";
     this.#busy = null;
@@ -4084,6 +4116,7 @@ export class SessionRuntime {
       onStop: (turn) =>
         this.#role !== null ? this.#subagentStopHooks(this.#role, turn) : this.#stopHooks(turn),
       hookStopRequested: () => this.#hookStop,
+      ...(this.#outputTurn === null ? {} : { structuredOutput: this.#outputTurn }),
       // A subagent's changes go to its parent's checkpoint (../agents/role.ts).
       fileChanges:
         this.#role?.fileChanges === undefined
@@ -4297,10 +4330,12 @@ export class SessionRuntime {
       workflowsOff: () => workflowsOff(this.#settings.files),
       scheduler: () =>
         this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
+      // Round 7 follow-up: a fork keeps the prefix whole (its cache), but cannot run
+      // StructuredOutput: only the main conversation gives the session's answer.
       forkBasis: () => ({
         prefix: this.#prefix,
-        tools: this.#tools,
-        toolMap: this.#toolMap,
+        tools: this.#tools.filter((t) => t !== this.#output?.tool),
+        toolMap: new Map([...this.#toolMap].filter(([, t]) => t !== this.#output?.tool)),
         view: this.#writer.snapshot.view,
       }),
       offeredTools: () => this.#baseTools,
