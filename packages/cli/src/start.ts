@@ -88,7 +88,7 @@ export async function start(
     });
     const opened = engine;
     let closing: Promise<void> | null = null;
-    return {
+    const running: Running = {
       paths,
       models,
       engine: opened,
@@ -104,6 +104,11 @@ export async function start(
         return closing;
       },
     };
+    // The terminal closing (SIGHUP) closes the run as quitting does: its turn is interrupted and
+    // saved, and what its sessions started is stopped. A close already under way is waited for.
+    // ./cli.ts bounds the wait.
+    io.onHangup?.(() => running.close());
+    return running;
   } catch (error) {
     await engine?.close().catch(() => {});
     await models.close();

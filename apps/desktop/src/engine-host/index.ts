@@ -15,7 +15,8 @@
  *   transcript items, for the performance tests (`src/mock-engine/long-session.ts`).
  *
  * Main stops the host with SIGTERM: the engine closes its sessions (a running turn is
- * interrupted, transcripts are flushed, locks released) before the process exits.
+ * interrupted, transcripts are flushed, locks released) before the process exits, within
+ * `STOP_DEADLINE_MS`.
  *
  * Output goes to stdout/stderr, which main forwards to its log with an "[engine-host]" prefix.
  */
@@ -27,8 +28,14 @@ import { createHostedEngine, type EngineConfig, parseEngineKind, parseSpeed } fr
 import { startEngineHost } from "./host.ts";
 import { bundledRipgrepPath } from "./real-engine.ts";
 
-/** How long closing the engine may take before the process exits anyway. */
-const STOP_DEADLINE_MS = 5_000;
+/**
+ * How long closing the engine may take before the process exits anyway. Main's `kill()` gives a
+ * utility process about 2 s after its SIGTERM, then SIGKILL (Electron 45, measured: 1.95 s; it
+ * does not wait longer while main waits). Exiting before that runs the engine's exit hooks, which
+ * kill what is left of the process groups it started (monitors, background commands, language
+ * servers, hooks). Those are sessions of their own: after a SIGKILL they ran on past the app.
+ */
+const STOP_DEADLINE_MS = 1_500;
 
 function log(message: string): void {
   process.stderr.write(`${message}\n`);

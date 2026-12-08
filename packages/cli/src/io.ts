@@ -13,9 +13,22 @@ export interface Io {
    * handler decides what an interrupt means at that moment.
    */
   onSignal(handler: (signal: "SIGINT" | "SIGTERM") => void): () => void;
+  /**
+   * Calls `close` when the terminal closes (SIGHUP), until the returned function is called. The
+   * process then exits with `EXIT.hangup` once every `close` has settled, or after
+   * `HANGUP_CLOSE_MS` at the most. A pretend `Io` in a test may leave it out.
+   */
+  onHangup?(close: () => Promise<void>): () => void;
   /** Ends the process at once, as a second Ctrl+C asks. */
   exitNow(code: number): never;
 }
+
+/**
+ * Once the terminal has closed, the longest dawg takes to close what it runs before it exits.
+ * Enough for a background command to get SIGINT and then SIGKILL (2 s apart) and for SessionEnd
+ * hooks (1.5 s each by default); what is still running after it is killed by the exit hooks.
+ */
+export const HANGUP_CLOSE_MS = 5_000;
 
 /** Most bytes of a prompt read from standard input. */
 export const MAX_STDIN_BYTES = 10 * 1024 * 1024;

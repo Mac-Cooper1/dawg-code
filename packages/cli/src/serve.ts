@@ -4,7 +4,8 @@
  * diagnostics go to standard error.
  *
  * When the input ends (the driving process closed it or died), every session is closed, a
- * running turn interrupted first, and the process exits 0. SIGINT and SIGTERM do the same.
+ * running turn interrupted first, and the process exits 0. SIGINT and SIGTERM do the same, and
+ * so does SIGHUP, within a time limit (exit 129, see `hangUp` in ./cli.ts).
  */
 import { createEngineHost } from "@dawg/engine";
 import { createNdjsonTransport, DEFAULT_MAX_LINE_LENGTH } from "@dawg/protocol";
@@ -25,6 +26,18 @@ export async function runServe(options: CliOptions, io: Io): Promise<number> {
       io.exitNow(signal === "SIGTERM" ? EXIT.terminated : EXIT.interrupted);
     signalled = signal === "SIGTERM" ? EXIT.terminated : EXIT.interrupted;
     stop();
+  });
+  let markClosed = () => {};
+  /** Settles once the engine and the models are closed. */
+  const closed = new Promise<void>((resolve) => {
+    markClosed = resolve;
+  });
+  // The terminal closing (SIGHUP) closes everything as the end of input does. Before the engine
+  // serves there is nothing of its own to close: the exit hooks see to the models.
+  const stopHangup = io.onHangup?.(async () => {
+    if (stop === null) return;
+    stop();
+    await closed;
   });
   try {
     const { paths, models } = await startModels(options, io, verbose);
@@ -56,5 +69,7 @@ export async function runServe(options: CliOptions, io: Io): Promise<number> {
     return failure.exitCode;
   } finally {
     stopSignals();
+    stopHangup?.();
+    markClosed();
   }
 }
