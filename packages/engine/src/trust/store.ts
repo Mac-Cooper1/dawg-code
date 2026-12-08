@@ -83,6 +83,11 @@ export class TrustStore implements CodeTrust {
   #queue: Promise<unknown> = Promise.resolve();
 
   readonly switches: HookSwitches;
+  /**
+   * Round 7: approvals for this process only (`dawg acp --approve-project-code`), never written:
+   * definition hashes, the person's own and each project's.
+   */
+  readonly #forNow = { user: new Set<string>(), projects: new Map<string, Set<string>>() };
 
   constructor(options: TrustStoreOptions) {
     this.file = path.join(path.resolve(options.storeRoot), TRUST_FILE);
@@ -110,7 +115,7 @@ export class TrustStore implements CodeTrust {
     const dir = projectDir === null ? null : path.resolve(projectDir);
     const definitions = await collectDefinitions({ projectDir: dir, homeDir: this.#homeDir });
     if (definitions.length === 0) return null;
-    const data = await this.#read();
+    const data = await this.#view();
     const approvedSet = approvedFor(data, dir);
     const items = definitions.map((d) => ({
       ...d.item,
@@ -172,7 +177,7 @@ export class TrustStore implements CodeTrust {
 
   async allows(source: CompatSource, projectDir: string | null): Promise<boolean> {
     if (!needsConsent(source)) return true;
-    const [inFile, data] = await Promise.all([readDefinitionsIn(source), this.#read()]);
+    const [inFile, data] = await Promise.all([readDefinitionsIn(source), this.#view()]);
     // A file that is there but cannot be read as its loader reads it is refused: consent never
     // covers what it could not see (fails closed).
     if (!inFile.readable) return false;
@@ -189,8 +194,47 @@ export class TrustStore implements CodeTrust {
     projectDir: string | null,
   ): Promise<boolean> {
     if (!needsConsent(source)) return true;
-    const scope = scopeFor(await this.#read(), source, projectDir);
+    const scope = scopeFor(await this.#view(), source, projectDir);
     return scope?.approved.includes(id) === true;
+  }
+
+  /**
+   * Round 7: approves what the project defines now (the hash the person was shown, as `decide`
+   * checks it) for as long as this process runs, without writing anything: the next run asks
+   * again. For `dawg acp --approve-project-code`, where an editor picks the folders.
+   */
+  async approveForNow(projectDir: string, hash: string): Promise<void> {
+    const dir = path.resolve(projectDir);
+    const definitions = await collectDefinitions({ projectDir: dir, homeDir: this.#homeDir });
+    if (definitions.length === 0) {
+      throw new TrustError("Nothing in this project needs approval any more.");
+    }
+    if (approvalHash(definitions) !== hash) {
+      throw new TrustError(
+        "The project's hooks or MCP servers changed since they were shown, so nothing was approved. Review them again.",
+      );
+    }
+    for (const d of definitions) {
+      if (d.scope === "user") {
+        this.#forNow.user.add(d.hash);
+        continue;
+      }
+      const hashes = this.#forNow.projects.get(dir) ?? new Set<string>();
+      hashes.add(d.hash);
+      this.#forNow.projects.set(dir, hashes);
+    }
+  }
+
+  /** The stored consent with this process's own approvals added; never written back. */
+  async #view(): Promise<TrustFile> {
+    const data = await this.#read();
+    if (this.#forNow.user.size === 0 && this.#forNow.projects.size === 0) return data;
+    data.user.approved = [...new Set([...data.user.approved, ...this.#forNow.user])];
+    for (const [dir, hashes] of this.#forNow.projects) {
+      const scope = projectScope(data, dir);
+      scope.approved = [...new Set([...scope.approved, ...hashes])];
+    }
+    return data;
   }
 
   async #read(): Promise<TrustFile> {

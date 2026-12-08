@@ -78,11 +78,14 @@ describe("format", () => {
 });
 
 describe("modes", () => {
-  it("cycles default → acceptEdits → plan → default", () => {
-    expect(MODE_CYCLE).toEqual(["default", "acceptEdits", "plan"]);
+  it("cycles default → acceptEdits → plan → auto → default", () => {
+    expect(MODE_CYCLE).toEqual(["default", "acceptEdits", "plan", "auto"]);
     expect(nextMode("default")).toBe("acceptEdits");
-    expect(nextMode("plan")).toBe("default");
+    expect(nextMode("plan")).toBe("auto");
+    expect(nextMode("auto")).toBe("default");
     expect(nextMode("bypassPermissions")).toBe("default");
+    // Round 7: auto was just refused, so the next press goes on past it.
+    expect(nextMode("plan", true)).toBe("default");
   });
 });
 

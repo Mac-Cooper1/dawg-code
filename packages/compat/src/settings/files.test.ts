@@ -278,9 +278,9 @@ describe("updatePermissionSettings", () => {
     await expect(
       updatePermissionSettings({
         file: p.dawgLocal(),
-        defaultMode: "auto" as unknown as "default",
+        defaultMode: "turbo" as unknown as "default",
       }),
-    ).rejects.toThrow('"auto" is not a permission mode.');
+    ).rejects.toThrow('"turbo" is not a permission mode.');
     await expect(stat(p.dawgLocal())).rejects.toThrow();
   });
 
@@ -466,7 +466,7 @@ describe("readSettingsFiles", () => {
     await put(p.claudeUser(), {
       permissions: { defaultMode: "bypassPermissions", disableBypassPermissionsMode: "disable" },
     });
-    await put(p.dawgUser(), { permissions: { defaultMode: "auto" } });
+    await put(p.dawgUser(), { permissions: { defaultMode: "turbo" } });
     const state = await readSettingsFiles({ projectDir: project, homeDir: home });
     const byPath = new Map(state.files.map((f) => [f.path, f]));
     expect(byPath.get(p.dawgLocal())?.defaultMode).toBe("bypassPermissions");
@@ -475,7 +475,7 @@ describe("readSettingsFiles", () => {
       expect.stringMatching(/^A project's own settings cannot start sessions in bypassPermissions/),
     ]);
     expect(byPath.get(p.dawgUser())?.problems.map((x) => x.message)).toEqual([
-      'Permission mode "auto" is not supported; ignored.',
+      'Permission mode "turbo" is not supported; ignored.',
     ]);
     expect(byPath.get(p.claudeUser())?.problems.map((x) => x.message)).toEqual([
       expect.stringMatching(/^bypassPermissions mode is disabled/),

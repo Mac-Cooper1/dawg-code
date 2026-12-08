@@ -407,9 +407,15 @@ const shared = new SharedSandboxRuntime();
  */
 export class SandboxHost {
   #closed = false;
+  /** Added (Phase 5, round 7): a stand-in for the availability check, for tests. */
+  readonly #availability: (() => SandboxAvailability) | null;
+
+  constructor(options: { availability?: () => SandboxAvailability } = {}) {
+    this.#availability = options.availability ?? null;
+  }
 
   availability(): SandboxAvailability {
-    return shared.availability();
+    return this.#availability?.() ?? shared.availability();
   }
 
   /** Starts the runtime for this engine (once); rejects when it cannot start. */

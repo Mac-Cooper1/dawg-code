@@ -299,7 +299,9 @@ const LOOSENESS: Readonly<Record<PermissionMode, number>> = {
   dontAsk: 1,
   default: 2,
   acceptEdits: 3,
-  bypassPermissions: 4,
+  // Round 7: the classifier lets through more than acceptEdits, inside the sandbox.
+  auto: 4,
+  bypassPermissions: 5,
 };
 
 /**
@@ -322,6 +324,9 @@ export function agentMode(input: {
   if (parent === "bypassPermissions" || parent === "acceptEdits" || parent === "plan") {
     return parent;
   }
+  // Round 7: in auto mode an agent's own mode is ignored, as documented; its calls go through
+  // the same checks as the parent's.
+  if (parent === "auto") return parent;
   const own = spec.permissionMode;
   if (own === null || !input.allowed(own)) return parent;
   if (spec.projectCode && !input.approved && LOOSENESS[own] > LOOSENESS[parent]) return parent;

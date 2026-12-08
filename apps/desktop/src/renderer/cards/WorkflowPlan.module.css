@@ -1,0 +1,110 @@
+/* Round 7: a Workflow call's plan on its permission card. */
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--code);
+  padding: 9px 12px;
+}
+
+.name {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.description {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+
+.meta {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.path {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+}
+
+.label {
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.phases {
+  margin: 0;
+  padding-left: 20px;
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+
+.phaseTitle {
+  font-weight: 600;
+}
+
+.phaseDescription {
+  color: var(--ink-3);
+}
+
+.args,
+.script {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  color: var(--ink);
+}
+
+.args {
+  max-height: 120px;
+}
+
+.script {
+  max-height: 320px;
+  white-space: pre;
+}
+
+.script:focus-visible {
+  outline-offset: -2px;
+}
+
+.code {
+  margin: 0;
+  font: inherit;
+  white-space: pre;
+}
+
+.toggle {
+  color: var(--acc-text);
+  font-weight: 500;
+  font-size: var(--text-sm);
+}
+
+.toggle:hover {
+  text-decoration: underline;
+}
+
+.count {
+  color: var(--ink-3);
+  font-weight: 400;
+}

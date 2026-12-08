@@ -10,3 +10,6 @@ allowBuilds:
   node-pty: false
   # electron-builder brings it for Windows installers, which dawg does not build.
   electron-winstaller: false
+
+minimumReleaseAgeExclude:
+  - "@agentclientprotocol/sdk@2.13.0"

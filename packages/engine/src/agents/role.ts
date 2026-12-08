@@ -39,6 +39,12 @@ export interface SubagentRole {
   rules(): PermissionState["rules"];
   /** Whether anyone can answer its permission prompts (the parent's client). */
   canAskPermission(): boolean;
+  /**
+   * Added (Phase 5, round 7): the events of the session the person talks to, for auto mode's
+   * classifier, which judges an agent's calls against what the person asked there (its own first
+   * prompt is a task the parent wrote). Absent: its own events.
+   */
+  personEvents?(): readonly { event: string; payload: Record<string, unknown> }[];
   /** Raises its permission request in the parent session, labelled with it. */
   askPermission(
     request: PermissionRequest,

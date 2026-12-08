@@ -1,4 +1,5 @@
 /** The `dawg` command's dispatch, and the process's streams and signals. */
+import { runAcp } from "./acp/run.ts";
 import { HELP, parseArgs } from "./args.ts";
 import { runCompat } from "./compat.ts";
 import { cliVersion } from "./engine.ts";
@@ -99,6 +100,7 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
       const { options } = parsed;
       if (options.command === "serve") return runServe(options, io);
       if (options.command === "compat") return runCompat(options, io);
+      if (options.command === "acp") return runAcp(options, io);
       if (options.print) return runHeadless(options, io);
       return runInteractive(options, io);
     }

@@ -136,6 +136,7 @@ describe("the menu model", () => {
       "Ask first",
       "Accept edits",
       "Plan",
+      "Auto",
       "Don’t ask",
       "Bypass",
     ]);

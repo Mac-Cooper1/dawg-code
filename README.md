@@ -101,19 +101,20 @@ Without `corepack enable`, prefix commands with `corepack` and call the recursiv
 
 ### Layout
 
-| Path                | Contents                                                      |
-| ------------------- | ------------------------------------------------------------- |
-| `apps/desktop`      | The Electron app                                              |
-| `packages/protocol` | Schemas for messages between the engine and its clients       |
-| `packages/engine`   | The agent loop, tools, permissions, sessions                  |
-| `packages/compat`   | Readers for Claude Code configuration conventions             |
-| `packages/models`   | Hardware probe, model catalog, downloader, runtime supervisor |
-| `packages/cli`      | The headless `dawg` command                                   |
-| `packages/mock-model` | A scripted model server for deterministic tests             |
-| `evals/runner`      | Eval task runner and scoreboard                               |
-| `evals/proxy`       | Recording proxy used by evals                                 |
-| `evals/tasks`       | Eval tasks                                                    |
-| `catalog`           | Model catalog data                                            |
+| Path                  | Contents                                                          |
+| --------------------- | ----------------------------------------------------------------- |
+| `apps/desktop`        | The Electron app                                                  |
+| `packages/protocol`   | Schemas for messages between the engine and its clients           |
+| `packages/engine`     | The agent loop, tools, permissions, sessions                      |
+| `packages/compat`     | Readers for Claude Code configuration conventions                 |
+| `packages/models`     | Hardware probe, model catalog, downloader, runtime supervisor     |
+| `packages/cli`        | The `dawg` command, with `dawg serve` and `dawg acp` for editors  |
+| `packages/sdk`        | `@dawg/sdk`, dawg as a TypeScript library                         |
+| `packages/mock-model` | A scripted model server for deterministic tests                   |
+| `evals/runner`        | Eval task runner and scoreboard                                   |
+| `evals/proxy`         | Recording proxy used by evals                                     |
+| `evals/tasks`         | Eval tasks                                                        |
+| `catalog`             | Model catalog data                                                |
 
 ### Conventions
 

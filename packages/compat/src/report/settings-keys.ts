@@ -48,6 +48,8 @@ export const KEYS_WITH_OWN_ITEMS: ReadonlySet<string> = new Set([
   "sandbox",
   // Honoured (round 5): the agent new sessions run as, one item per file (./agents.ts).
   "agent",
+  // Honoured (round 7): auto mode's settings, one item per file that has them (./auto-mode.ts).
+  "autoMode",
 ]);
 
 /**
@@ -118,9 +120,15 @@ export const MODEL_KEYS: ReadonlySet<string> = new Set([
 
 /**
  * Keys dawg honours though the settings reader does not take them, and no item of the report
- * describes: auto memory's switch, which sessions read for themselves (engine/src/memory).
+ * describes: auto memory's switch, which sessions read for themselves (engine/src/memory), and
+ * the workflow switches (round 7).
  */
-export const HONOURED_KEYS: ReadonlySet<string> = new Set(["autoMemoryEnabled"]);
+export const HONOURED_KEYS: ReadonlySet<string> = new Set([
+  "autoMemoryEnabled",
+  // Round 7: the switches that turn workflows off (engine/src/workflows/settings.ts).
+  "disableWorkflows",
+  "enableWorkflows",
+]);
 
 /** Environment variables that configure Claude Code itself or Anthropic's API. */
 export const HOSTED_ENV_PREFIXES = ["env.ANTHROPIC_", "env.CLAUDE_CODE_"];

@@ -27,6 +27,7 @@ import type { CommandContext, PaletteUi } from "../app/commands/types.ts";
 import { createFakeBridge, type FakeBridge } from "./__fixtures__/fake-bridge.ts";
 import { FakeEngine } from "./__fixtures__/fake-engine.ts";
 import { makeBackgroundTask, makeSubagent, PROJECT } from "./__fixtures__/streams.ts";
+import { makeWorkflowRun } from "./__fixtures__/workflows.ts";
 import { type AppStoreApi, createAppStore } from "./store.ts";
 import type { AppActions, UiState } from "./types.ts";
 
@@ -174,6 +175,11 @@ function runningCommand(engine: FakeEngine): void {
 
 function runningAgent(engine: FakeEngine): void {
   engine.emit(ID, "subagent.updated", { agent: makeSubagent("agent-1", { background: true }) });
+}
+
+/** Round 7: a workflow run whose agents still work. */
+function runningWorkflow(engine: FakeEngine): void {
+  engine.emit(ID, "workflow.updated", { run: makeWorkflowRun() });
 }
 
 /** Round 6: a loop the session runs every 5 minutes. */
@@ -823,6 +829,17 @@ const REACH: Record<MethodName, Reach> = {
       },
     ],
     components: [{ file: "panes/tasks/index.tsx", action: "cancelSchedule" }],
+  },
+  // Round 7: Stop on a workflow run's row in the Tasks pane.
+  "workflow.cancel": {
+    wire: [
+      {
+        action: "cancelWorkflow",
+        setup: runningWorkflow,
+        call: (a) => a.cancelWorkflow(ID, "wf-1a2b3c4d"),
+      },
+    ],
+    components: [{ file: "panes/tasks/index.tsx", action: "cancelWorkflow" }],
   },
   "subagent.stop": {
     wire: [

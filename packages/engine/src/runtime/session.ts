@@ -123,6 +123,13 @@ import {
   type SessionOutputStyle,
   stylePrefixInput,
 } from "../output-styles/session-style.ts";
+import {
+  type AutoModeJudge,
+  autoModeJudge,
+  autoModeRefusal,
+  autoModeSandboxProblem,
+  resolveAutoModeLists,
+} from "../permissions/auto/index.ts";
 import { readDeniedBy } from "../permissions/index.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
 import { PullRequestTracker } from "../pull-request/tracker.ts";
@@ -154,6 +161,8 @@ import { fileTracker } from "../tools/files/index.ts";
 import { NoOneToAskError, RequestDismissedError } from "../tools/interactive/index.ts";
 import { LSP_TOOL_NAME } from "../tools/lsp/index.ts";
 import { getMonitorHub, monitorCaution, monitorOutputText } from "../tools/monitor/hub.ts";
+import { workflowsOff, workflowsOffByEnvironment } from "../workflows/settings.ts";
+import { WORKFLOW_TOOL_NAME } from "../workflows/tool.ts";
 import { backgroundFromEvents, toBackgroundTask } from "./background.ts";
 import type { EngineContext } from "./context.ts";
 import { RuntimeError } from "./errors.ts";
@@ -399,6 +408,8 @@ export class SessionRuntime {
   readonly #ownMcp: { servers?: Readonly<Record<string, unknown>>; strict: boolean };
   /** Set when this session is a subagent (../agents). */
   readonly #role: SubagentRole | null;
+  /** Round 7: the session said its auto mode lost the sandbox, until the sandbox is back. */
+  #autoModeFallbackSaid = false;
   /** A main session's subagents (../agents); null in a subagent. */
   #agents: SubagentManager | null = null;
   /** Added (round 5): the agent a main session runs as; null for dawg itself and in a subagent. */
@@ -453,6 +464,8 @@ export class SessionRuntime {
   /** Output files of background commands from earlier runs, which the registry does not know. */
   #backgroundPaths = new Map<string, string>();
   #dirs: string[];
+  /** Round 7 review: folders the person added with `/add-dir`, theirs even if a project's settings also name them. */
+  #addedByPerson = new Set<string>();
   #forkPoint: Sidecar["forkPoint"];
 
   #status: SessionStatus = "idle";
@@ -661,11 +674,13 @@ export class SessionRuntime {
         const agents = init.agents;
         this.#agents = agents;
         this.#bag.get(AGENTS_STATE_KEY, () => agents);
-        this.#tools = [...this.#tools, ...agents.tools];
-        this.#toolMap = new Map([
-          ...this.#toolMap,
-          ...agents.tools.map((t) => [t.name, t] as const),
-        ]);
+        // Round 7 review: a session that opens with workflows off is not offered the tool.
+        const off =
+          workflowsOffByEnvironment(process.env, init.settings.env) ??
+          workflowsOff(init.settings.files);
+        const offered = agents.tools.filter((t) => off === null || t.name !== WORKFLOW_TOOL_NAME);
+        this.#tools = [...this.#tools, ...offered];
+        this.#toolMap = new Map([...this.#toolMap, ...offered.map((t) => [t.name, t] as const)]);
       }
     }
     this.#memory = init.memory ?? null;
@@ -1279,6 +1294,10 @@ export class SessionRuntime {
       ...(this.#schedules === null ? {} : { schedules: this.#schedules.state() }),
       // Round 6: its pull request as last looked up.
       ...(this.#pullRequest === null ? {} : { pullRequest: this.#pullRequest.status() }),
+      // Round 7: its workflow runs, when it has had any.
+      ...((this.#agents?.workflows.list().length ?? 0) === 0
+        ? {}
+        : { workflows: this.#agents?.workflows.list() ?? [] }),
     };
   }
 
@@ -1314,7 +1333,8 @@ export class SessionRuntime {
     // Round 6: `origin` for a turn the engine starts by itself (../schedule), and the note in
     // dawg's words that goes just before its prompt (review: written with it, so they stay
     // together through compaction).
-    options: SkillPromptOptions & { origin?: TurnOrigin; originNote?: string } = {},
+    // Round 7 review: `wake` for a turn the engine starts when background work ends.
+    options: SkillPromptOptions & { origin?: TurnOrigin; originNote?: string; wake?: boolean } = {},
   ): Promise<{ turnId: string }> {
     this.#assertOpen();
     if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is already running.");
@@ -1393,6 +1413,7 @@ export class SessionRuntime {
       prompt: shown,
       command,
       ...(options.origin === undefined ? {} : { origin: options.origin }),
+      ...(options.wake === true ? { wake: true } : {}),
     });
     this.#schedules?.turnStarted(options.origin ?? null, command?.name ?? null);
     void this.#runTurn(turnId, controller, startedAt).finally(release);
@@ -1506,7 +1527,9 @@ export class SessionRuntime {
     if (!this.#modeAllowed(mode)) {
       throw new RuntimeError(
         "InvalidState",
-        "bypassPermissions mode is turned off by permissions.disableBypassPermissionsMode.",
+        mode === "auto"
+          ? (this.#autoModeRefusal() ?? "Auto mode is not available in this session.")
+          : "bypassPermissions mode is turned off by permissions.disableBypassPermissionsMode.",
       );
     }
     this.#applyMode(mode);
@@ -1631,6 +1654,7 @@ export class SessionRuntime {
     if (info === null || !info.isDirectory()) {
       throw new RuntimeError("InvalidState", `${absolute} is not a directory.`);
     }
+    if (options.source === "slash_command") this.#addedByPerson.add(absolute);
     if (absolute === this.cwd || this.#dirs.includes(absolute)) return [...this.#dirs];
     // "Doesn't fire ... when you add a directory that is already a working directory or inside one."
     const inside = [this.cwd, ...this.#dirs].some((dir) => {
@@ -2612,7 +2636,51 @@ export class SessionRuntime {
   // -------------------------------------------------------------------------------------------
 
   #modeAllowed(mode: PermissionMode): boolean {
+    // Round 7: auto mode needs the sandbox on and working, and settings may turn it off.
+    if (mode === "auto") return this.#autoModeRefusal() === null;
     return mode !== "bypassPermissions" || !this.#settings.permissions.bypassDisabled;
+  }
+
+  /** Why the session cannot enter auto mode now, for the person; null when it can. */
+  #autoModeRefusal(): string | null {
+    return autoModeRefusal(this.#settings, () => this.#ctx.sandbox.availability());
+  }
+
+  /** Null while the sandbox is on and can run; otherwise why not. */
+  #autoModeSandboxProblem(): string | null {
+    return autoModeSandboxProblem(this.#settings, () => this.#ctx.sandbox.availability());
+  }
+
+  /**
+   * Auto mode's judge for this session's calls (../permissions/auto). Its requests go to the
+   * side client (the helper when there is one), never the conversation's slots, and count as
+   * side usage. Without a working sandbox it asks the person and sends nothing.
+   */
+  #autoModeJudge(): AutoModeJudge {
+    return autoModeJudge({
+      target: () => {
+        const target = this.#utility;
+        const endpoint = target.client.endpoint;
+        const weakest = endpoint.template?.reasoningEffortLevels?.[0];
+        const kwargs = this.#ctx.profileFor(endpoint).chatTemplateKwargs;
+        return {
+          client: target.client,
+          ...(target.slot === undefined ? {} : { slot: target.slot }),
+          ...(weakest === undefined ? {} : { reasoningEffort: weakest }),
+          ...(kwargs === null ? {} : { chatTemplateKwargs: kwargs }),
+        };
+      },
+      lists: () => resolveAutoModeLists(this.#settings.autoMode),
+      sandboxProblem: () => {
+        const problem = this.#autoModeSandboxProblem();
+        return problem === null ? null : `${problem} Auto mode's safety check runs only inside it.`;
+      },
+      personEvents: () => this.#role?.personEvents?.() ?? this.#log.all(),
+      ownEvents: () => this.#log.all(),
+      cwd: () => this.cwd,
+      ...(this.#role === null ? {} : { agent: this.#role.label.agentType }),
+      onUsage: (usage) => this.#usage.recordSide(usage),
+    });
   }
 
   /** Picks up changed settings files; see settings-reload.ts for what applies live. */
@@ -2646,7 +2714,34 @@ export class SessionRuntime {
       ask: [...fresh.permissions.ask],
       deny: [...fresh.permissions.deny],
     });
-    if (!this.#modeAllowed(this.#mode)) {
+    // Round 7: auto mode turned off by settings ends it; a sandbox that stopped leaves it on,
+    // asking the person about everything its check would have judged, and says so once.
+    if (this.#mode === "auto" && fresh.autoMode?.disabled === true) {
+      this.#applyMode("default");
+      this.#emit("error", {
+        turnId: null,
+        error: errorInfo(
+          "other",
+          "Auto mode was turned off by permissions.disableAutoMode, so this session now asks first.",
+          null,
+          false,
+        ),
+      });
+    } else if (this.#mode === "auto") {
+      const problem = this.#autoModeSandboxProblem();
+      if (problem !== null && !this.#autoModeFallbackSaid) {
+        this.#emit("error", {
+          turnId: null,
+          error: errorInfo(
+            "other",
+            `${problem} Auto mode needs it, so until it is back on, auto mode asks you about everything its safety check would have judged.`,
+            null,
+            false,
+          ),
+        });
+      }
+      this.#autoModeFallbackSaid = problem !== null;
+    } else if (!this.#modeAllowed(this.#mode)) {
       this.#applyMode("default");
       this.#emit("error", {
         turnId: null,
@@ -2959,6 +3054,13 @@ export class SessionRuntime {
 
   async #mentionText(mention: Prompt["mentions"][number]): Promise<string> {
     const absolute = path.resolve(this.cwd, mention.path);
+    // Round 7: Read deny rules cover what the person mentions too (an `@` in the app, a file an
+    // editor shares over ACP), as documented for @-mentions. Only deny: a mention is the
+    // person's own act, so a rule that would ask does not stop it.
+    const denied = readDeniedBy(absolute, this.#permissionState());
+    if (denied !== null) {
+      return `The person mentioned ${absolute}; it was not read, because the deny rule ${denied.rule} covers it.`;
+    }
     const info = await stat(absolute).catch(() => null);
     if (info === null) return `The person mentioned ${absolute}, which does not exist.`;
     if (info.isDirectory()) return `The person mentioned the directory ${absolute}.`;
@@ -3542,6 +3644,21 @@ export class SessionRuntime {
       cwd: this.cwd,
       workingDirectories: [this.cwd, ...this.#dirs],
       homeDir: this.#ctx.homeDir,
+      // Round 7: auto mode's own setting about shell allow rules.
+      ...(this.#settings.autoMode === undefined
+        ? {}
+        : { autoMode: { classifyAllShell: this.#settings.autoMode.classifyAllShell } }),
+      // Round 7 review: directories only a project's own settings added, which auto mode does
+      // not trust as working directories (../permissions/decide.ts).
+      ...(this.#settings.permissions.projectDirectories === undefined
+        ? {}
+        : {
+            projectDirectories: this.#settings.permissions.projectDirectories.filter(
+              (d) => !this.#addedByPerson.has(d),
+            ),
+          }),
+      // Round 7 review: the session's own saved output and workflow results, read without asking.
+      readableDirectories: [this.#writer.toolResultsDir, path.join(this.#sessionDir, "workflows")],
       // The file tools keep the project's memory folder without asking (../memory); round 5:
       // and the folder of an agent the session runs as.
       memoryDirectories: [
@@ -3869,6 +3986,8 @@ export class SessionRuntime {
       probeContext: () => this.#probeContext(),
       canAskPermission: () =>
         this.#role?.canAskPermission() ?? this.#capabilities.permissionPrompts,
+      // Round 7: auto mode's judge, asked only about calls auto mode leaves to it.
+      autoMode: this.#autoModeJudge(),
       // A subagent's prompts are raised in its parent, labelled with it.
       askPermission: (request, turnId, signal) =>
         this.#role !== null
@@ -3879,6 +3998,10 @@ export class SessionRuntime {
         if (restored === null || restored.ask.kind !== "permission") return null;
         return {
           suggestions: restored.ask.request.suggestions,
+          // Round 7 review: the workflow plan the card showed, which the answer approves.
+          ...(restored.ask.request.workflow === undefined
+            ? {}
+            : { workflow: restored.ask.request.workflow }),
           wait: (signal) => this.#awaitRestored<PermissionResponse>(restored, signal),
         };
       },
@@ -4109,7 +4232,8 @@ export class SessionRuntime {
         this.#queuedNotes.push({ type: "text", text });
       },
       wake: async (text) => {
-        await this.prompt({ content: [{ type: "text", text }] });
+        // Marked, so auto mode's check never reads dawg's words as the person's.
+        await this.prompt({ content: [{ type: "text", text }] }, { wake: true });
       },
       subscribe: (listener) => this.#log.subscribe(listener),
       storedEvents: () => this.#log.all(),
@@ -4117,6 +4241,13 @@ export class SessionRuntime {
       effortLevels: () => this.#effortLevels(),
       // Round 5: the subagent model and effort variables, with the settings' env laid over.
       agentEnvironment: () => readAgentEnvironment({ ...process.env, ...this.#settings.env }),
+      // Round 7: what workflows read (../workflows): the environment, one script's consent, and
+      // the settings that turn them off.
+      environment: () => ({ ...process.env, ...this.#settings.env }),
+      allowsDefinition: (source, id) =>
+        ctx.trust.allowsDefinition?.(source, id, this.projectDir) ??
+        ctx.trust.allows(source, this.projectDir),
+      workflowsOff: () => workflowsOff(this.#settings.files),
       scheduler: () =>
         this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
       forkBasis: () => ({

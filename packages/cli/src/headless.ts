@@ -5,11 +5,11 @@
  */
 import path from "node:path";
 import { parseSlashCommand } from "@dawg/engine";
-import type { EngineEvent, EventPayload, SessionStatus, Usage } from "@dawg/protocol";
+import type { EngineEvent, EventPayload, SessionStatus, Usage, WorkflowRun } from "@dawg/protocol";
 import type { CliOptions } from "./args.ts";
 import { EXIT } from "./exit-codes.ts";
 import { type Io, readAll } from "./io.ts";
-import { agentLine, sandboxLine, toolLine } from "./render.ts";
+import { agentLine, autoModeLine, sandboxLine, toolLine, workflowLines } from "./render.ts";
 import { openSession, RunError, runErrorFrom } from "./session.ts";
 import { type Running, start } from "./start.ts";
 import { approveProjectCode, hookLine, skippedLine } from "./trust.ts";
@@ -110,12 +110,16 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
     let usage: Usage | null = snapshot.usage;
     let status: SessionStatus = snapshot.session.status;
     const finished = new Map<string, TurnFinished>();
-    /** The latest turn to end, and the subagents still queued or running. */
+    /**
+     * The latest turn to end, and the subagents and workflow runs (round 7) still queued or
+     * running.
+     */
     let latest: TurnFinished | null = null;
     let turnsStarted = 0;
     const working = new Set<string>();
     let wake = () => {};
     const started = new Map<string, { toolName: string; input: Record<string, unknown> }>();
+    const workflows = new Map<string, WorkflowRun>();
 
     handle = (event: EngineEvent) => {
       if (event.payload.sessionId !== sessionId) return;
@@ -141,7 +145,23 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
           const agent = event.payload.agent;
           if (agent.status === "queued" || agent.status === "running") working.add(agent.agentId);
           else working.delete(agent.agentId);
-          if (agent.status !== "running" || agent.toolUses === 0) verbose(agentLine(agent));
+          // Round 7: a workflow's agents are told of by phase, as below.
+          const shown = agent.workflowRunId === undefined;
+          if (shown && (agent.status !== "running" || agent.toolUses === 0)) {
+            verbose(agentLine(agent));
+          }
+          wake();
+          break;
+        }
+        // Round 7: a workflow run is waited for like a background agent; the session wakes with
+        // a turn of its own when it ends, and that turn's answer is the run's output.
+        case "workflow.updated": {
+          const run = event.payload.run;
+          const key = `workflow:${run.runId}`;
+          if (run.status === "running") working.add(key);
+          else working.delete(key);
+          for (const line of workflowLines(run, workflows.get(run.runId))) verbose(line);
+          workflows.set(run.runId, run);
           wake();
           break;
         }
@@ -153,6 +173,9 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
           break;
         case "tool.finished": {
           verbose(toolLine(started.get(event.payload.toolCallId), event.payload, cwd));
+          // Round 7: what auto mode's check let run, and why.
+          const allowed = autoModeLine(event.payload);
+          if (allowed !== null) verbose(allowed);
           // What the sandbox stopped is worth a line even without --verbose.
           const blocked = sandboxLine(event.payload.display);
           if (blocked !== null) log(blocked.trim());

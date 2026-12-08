@@ -58,6 +58,7 @@ export function ModeMenu(props: {
                 value={mode}
                 title={MODE_INFO[mode].label}
                 description={MODE_INFO[mode].description}
+                {...(MODE_INFO[mode].badge ? { badge: MODE_INFO[mode].badge } : {})}
               />
             ))}
           </DropdownMenu.RadioGroup>

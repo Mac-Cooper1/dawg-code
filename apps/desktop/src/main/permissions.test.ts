@@ -271,6 +271,16 @@ describe("write", () => {
     expect(state.defaultMode).toBe("bypassPermissions");
   });
 
+  it("keeps auto as a default mode to the person's own settings (round 7)", async () => {
+    for (const scope of ["project", "local"] as const) {
+      await expect(write({ scope, projectDir: project, defaultMode: "auto" })).rejects.toThrow(
+        /^Only your own settings can start sessions in auto mode/,
+      );
+    }
+    const state = await write({ scope: "user", projectDir: null, defaultMode: "auto" });
+    expect(state.defaultMode).toBe("auto");
+  });
+
   it("refuses a file it cannot parse, with the compat sentence and no class name", async () => {
     await put(files.dawgLocal(), "[1]");
     const attempt = write({ scope: "local", projectDir: project, allow: ["Read"] });

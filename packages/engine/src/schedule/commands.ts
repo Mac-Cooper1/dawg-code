@@ -11,7 +11,8 @@
  * out, dawg schedules the loop itself, so it never depends on a model calling a tool correctly.
  *
  * `/tasks` lists what runs in the session besides its turns: scheduled prompts and loops, and
- * background commands and monitors; `/tasks cancel <id>` cancels or stops one.
+ * background commands and monitors; `/tasks cancel <id>` cancels or stops one. Round 7: and
+ * workflow runs (../workflows), stopped with their agents the same way.
  */
 import { CommandError, type CommandResult, type SlashCommand } from "../commands/types.ts";
 import { RuntimeError } from "../runtime/errors.ts";
@@ -126,6 +127,15 @@ export const tasksCommand: SlashCommand = {
         runner?.delete(id);
         return { kind: "output", text: `Cancelled ${code(id)}.` };
       }
+      // Round 7: a workflow run, by its run id.
+      const workflows = ctx.session.agents?.workflows ?? null;
+      const run = workflows?.list().find((r) => r.runId === id);
+      if (workflows !== null && run !== undefined) {
+        if (run.status !== "running")
+          return { kind: "output", text: `${code(id)} had already ended.` };
+        await workflows.stop(id);
+        return { kind: "output", text: `Stopped ${code(id)} and its agents.` };
+      }
       const background = ctx.session.background().find((t) => t.taskId === id);
       if (background !== undefined) {
         if (background.status !== "running") {
@@ -172,6 +182,17 @@ export const tasksCommand: SlashCommand = {
       lines.push(
         `- ${code(t.taskId)} ${t.monitor === undefined ? "command" : "monitor"}${deadline}: ${oneLine(what)}`,
       );
+    }
+    // Round 7: workflow runs that are going.
+    const runs = (ctx.session.agents?.workflows.list() ?? []).filter((r) => r.status === "running");
+    if (runs.length > 0) {
+      lines.push("", "**Workflows**");
+      for (const r of runs) {
+        const done = r.phases.reduce((sum, p) => sum + p.counts.completed, 0);
+        lines.push(
+          `- ${code(r.runId)} workflow ${oneLine(r.name, 60)}: ${done} of ${r.agentCount} agents done.`,
+        );
+      }
     }
     lines.push("", "Cancel or stop one with /tasks cancel <id>.");
     return { kind: "output", text: lines.join("\n") };

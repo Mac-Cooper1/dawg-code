@@ -187,6 +187,11 @@ export interface EngineOptions {
    * tests give a fake runner, finder or environment; `false` for no lookups at all.
    */
   pullRequests?: PullRequestOptions | false;
+  /**
+   * Added (Phase 5, round 7): stands in for the sandbox runtime's check of whether it can run
+   * here, which auto mode depends on. Tests only; absent: the real check.
+   */
+  sandboxAvailability?: () => { available: boolean; reason: string | null; warnings: string[] };
 }
 
 export interface OpenSessionOptions {

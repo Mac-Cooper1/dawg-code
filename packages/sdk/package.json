@@ -1,0 +1,26 @@
+{
+  "name": "@dawg/sdk",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dawg/cli": "workspace:*",
+    "@dawg/compat": "workspace:*",
+    "@dawg/engine": "workspace:*",
+    "@dawg/models": "workspace:*",
+    "@dawg/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@dawg/mock-model": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

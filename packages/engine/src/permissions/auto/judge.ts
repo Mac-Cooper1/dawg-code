@@ -1,0 +1,102 @@
+/**
+ * Auto mode's judge as the turn loop sees it: one call in, allow or ask out. The session builds
+ * one from its side client, its settings and its events (runtime/session.ts); the executor asks
+ * it about calls only the mode would have asked about (`PermissionDecision.classifiable`).
+ *
+ * Before any request it checks what auto mode stands on: the sandbox must be on and working.
+ * Without it, it asks the person and sends nothing.
+ */
+import type { ModelUsage } from "../../contracts/model.ts";
+import type { AutoModeCallContext, PermissionSubject } from "../../contracts/permissions.ts";
+import { type AutoVerdict, type ClassifierTarget, classify } from "./classifier.ts";
+import type { AutoModeLists } from "./defaults.ts";
+import { type EventView, personMessages, recentCalls, sessionEdits } from "./input.ts";
+import { INPUT_LIMITS } from "./prompt.ts";
+
+/** A call to judge. */
+export interface JudgedCall {
+  toolCallId: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  subject: PermissionSubject;
+  /** Added in review (round 7): what the decision found about the call (`autoContext`). */
+  context?: AutoModeCallContext;
+}
+
+export interface AutoModeJudge {
+  /** Never throws; every failure is an ask. */
+  judge(call: JudgedCall, signal: AbortSignal): Promise<AutoVerdict>;
+}
+
+export interface AutoModeJudgeOptions {
+  /** Where the classifier's request goes; null when no model can take it. */
+  target(): ClassifierTarget | null;
+  /** The lists, with the person's settings spliced in (`resolveAutoModeLists`). */
+  lists(): AutoModeLists;
+  /** Null while the sandbox is on and working; otherwise why not, for the person. */
+  sandboxProblem(): string | null;
+  /** Events holding the person's messages: the session's, or its top session's for a subagent. */
+  personEvents(): readonly EventView[];
+  /** Events holding the agent's own calls. */
+  ownEvents(): readonly EventView[];
+  cwd(): string;
+  /** A subagent's type, when a subagent makes the calls. */
+  agent?: string;
+  onUsage?(usage: ModelUsage): void;
+  timeoutMs?: number;
+}
+
+export function autoModeJudge(options: AutoModeJudgeOptions): AutoModeJudge {
+  return {
+    async judge(call, signal) {
+      const problem = options.sandboxProblem();
+      if (problem !== null) {
+        return { decision: "ask", reason: problem, answered: false };
+      }
+      const subject = call.subject;
+      const cwd = options.cwd();
+      const own = options.ownEvents();
+      const person = options.personEvents();
+      // Review (round 7): a workflow by name, path or resume shows only its name in the input;
+      // the check reads the script the call would start.
+      const plan = subject.kind === "other" ? subject.workflow : undefined;
+      // Review (round 7): a command can run what the session's edits made, so it is judged
+      // knowing which files those were.
+      const edits =
+        subject.kind === "command" ? sessionEdits(own === person ? [own] : [own, person], cwd) : [];
+      return classify({
+        target: options.target(),
+        lists: options.lists(),
+        input: {
+          personMessages: personMessages(person),
+          recentCalls: recentCalls(own, INPUT_LIMITS.recentCalls, call.toolCallId),
+          action: { tool: call.toolName, input: call.input },
+          cwd,
+          ...(subject.kind === "command"
+            ? { runs: subject.sandbox?.run === "inside" ? "sandbox" : "outside the sandbox" }
+            : {}),
+          ...(options.agent === undefined ? {} : { agent: options.agent }),
+          ...(call.context === undefined
+            ? {}
+            : { why: call.context.why, links: call.context.links }),
+          ...(plan === undefined
+            ? {}
+            : {
+                workflow: {
+                  name: plan.name,
+                  description: plan.description,
+                  source: plan.source,
+                  path: plan.path,
+                  script: plan.script,
+                  resumeFrom: plan.resumeFrom,
+                },
+              }),
+          ...(edits.length === 0 ? {} : { sessionEdits: edits }),
+        },
+        signal,
+        ...(options.onUsage === undefined ? {} : { onUsage: options.onUsage }),
+        ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+      });
+    },
+  };
+}

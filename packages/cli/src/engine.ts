@@ -13,6 +13,7 @@ import {
   type Engine,
   type EngineHost,
   getModelProfile,
+  type PromptAssembler,
   resolveDawgHome,
   type SearchProvider,
 } from "@dawg/engine";
@@ -72,6 +73,16 @@ export function buildEngine(input: {
   search?: SearchProvider | null;
   /** The environment: `DAWG_CREDENTIAL_STORE` picks where MCP sign-ins are kept. */
   env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * Added (Phase 5, round 7): what writes the model's instructions, for `@dawg/sdk`'s
+   * `systemPrompt`. Default the engine's own.
+   */
+  assembler?: PromptAssembler;
+  /**
+   * Added (Phase 5, round 7): the settings flags, when they are more than `options` give
+   * (`@dawg/sdk` turns bypassPermissions mode off). Default `settingsFlagsFrom(options)`.
+   */
+  settingsFlags?: SettingsFlags;
 }): Engine {
   const { options, paths, models } = input;
   const search = input.search ?? null;
@@ -80,7 +91,7 @@ export function buildEngine(input: {
     homeDir: paths.homeDir,
     models: models.provider,
     profile: (endpoint) => getModelProfile(profileIdForModel(endpoint.model)),
-    settingsFlags: settingsFlagsFrom(options),
+    settingsFlags: input.settingsFlags ?? settingsFlagsFrom(options),
     generateTitles: input.generateTitles,
     statusLine: input.statusLine ?? true,
     scheduling: input.scheduling ?? true,
@@ -97,6 +108,7 @@ export function buildEngine(input: {
       }),
     },
     ...(options.maxTurns === null ? {} : { limits: { maxRequestsPerTurn: options.maxTurns } }),
+    ...(input.assembler === undefined ? {} : { assembler: input.assembler }),
   });
 }
 

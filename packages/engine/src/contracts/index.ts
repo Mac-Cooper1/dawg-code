@@ -22,6 +22,7 @@ export {
   type ToolSchema,
 } from "./model.ts";
 export type {
+  AutoModeCallContext,
   CommandSandboxPlan,
   PermissionDecision,
   PermissionEngine,

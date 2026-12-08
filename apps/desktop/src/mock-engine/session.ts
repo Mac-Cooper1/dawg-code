@@ -429,6 +429,8 @@ export class MockSession {
       ),
       // Round 6: only once the session has scheduled something, as an engine that has them.
       ...(this.state.schedules === null ? {} : { schedules: this.state.schedules }),
+      // Round 7: only once the session has run a workflow (workflows.ts).
+      ...(this.state.workflows.size === 0 ? {} : { workflows: [...this.state.workflows.values()] }),
     };
   }
 }

@@ -24,6 +24,7 @@ import {
   type Stream,
   T0,
 } from "./__fixtures__/streams.ts";
+import { makeWorkflowRun } from "./__fixtures__/workflows.ts";
 import { selectPullRequest } from "./pull-requests.ts";
 import { emptyEngineSlice, reduceAll } from "./reducer.ts";
 import {
@@ -594,6 +595,13 @@ const COVERAGE: Record<EventName, Scenario[]> = {
             checking: false,
           },
         }),
+    },
+  ],
+  // Round 7: a workflow run, its phases and their agents.
+  "workflow.updated": [
+    {
+      shows: { view: "tasksPane", what: "the workflow's row with its phases and agents" },
+      event: (s) => s.emit("workflow.updated", { run: makeWorkflowRun() }),
     },
   ],
   "schedules.updated": [

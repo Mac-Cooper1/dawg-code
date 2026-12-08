@@ -1,4 +1,5 @@
 export const packageName = "@dawg/protocol";
+export * from "./auto-mode.ts";
 export * from "./checkpoints.ts";
 export * from "./common.ts";
 export * from "./elicitation.ts";
@@ -17,4 +18,5 @@ export * from "./schedules.ts";
 export * from "./subagents.ts";
 export * from "./transport/index.ts";
 export * from "./version.ts";
+export * from "./workflows.ts";
 export * from "./worktrees.ts";

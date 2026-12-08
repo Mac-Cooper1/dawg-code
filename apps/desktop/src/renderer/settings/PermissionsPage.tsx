@@ -22,7 +22,7 @@ import type {
   PermissionsWriteInput,
 } from "../../shared/bridge.ts";
 import { basename, shortenPath } from "../lib/format.ts";
-import { MODE_INFO, MODE_ORDER, type ModeTone } from "../lib/modes.ts";
+import { AUTO_MODE_NOTE, MODE_INFO, MODE_ORDER, type ModeTone } from "../lib/modes.ts";
 import { sidebarOrder } from "../state/sidebar-order.ts";
 import type { AppState } from "../state/types.ts";
 import { Button, Icon, IconButton, Tag, type TagTone } from "../ui/index.ts";
@@ -117,7 +117,8 @@ function errorText(error: unknown): string {
 
 /**
  * The file new sessions take their mode from: the first, in precedence order, whose mode is not
- * ignored (bypass only counts from the person's own files, and not when a file turns it off).
+ * ignored (bypass only counts from the person's own files, and not when a file turns it off;
+ * round 7: auto only counts from the person's own files too).
  */
 function modeSource(state: PermissionSettingsState): PermissionSettingsFile | null {
   return (
@@ -127,9 +128,16 @@ function modeSource(state: PermissionSettingsState): PermissionSettingsFile | nu
         !(
           file.defaultMode === "bypassPermissions" &&
           (file.scope !== "user" || state.bypassDisabled)
-        ),
+        ) &&
+        !(file.defaultMode === "auto" && file.scope !== "user"),
     ) ?? null
   );
+}
+
+/** Round 7: a mode's name where it is chosen, with "(experimental)" where the mode is. */
+function modeOptionLabel(mode: DefaultMode): string {
+  const info = MODE_INFO[mode];
+  return info.badge ? `${info.label} (${info.badge.toLowerCase()})` : info.label;
 }
 
 type Change = Omit<PermissionsWriteInput, "scope" | "projectDir">;
@@ -283,8 +291,14 @@ export function PermissionsPage(props: PermissionsPageProps) {
             <p className={styles.summaryLine}>
               New sessions start in{" "}
               <Tag tone={MODE_TAG[MODE_INFO[mode].tone]}>{MODE_INFO[mode].label}</Tag>
+              {MODE_INFO[mode].badge && <Tag tone="amber">{MODE_INFO[mode].badge}</Tag>}
               <span className={styles.muted}>{MODE_INFO[mode].description}.</span>
             </p>
+            {mode === "auto" && state.sandbox !== undefined && !state.sandbox.enabled && (
+              <p className={styles.muted}>
+                The sandbox is off, so new sessions start in Ask first until it is on.
+              </p>
+            )}
             <p className={styles.muted}>
               {source === null
                 ? "No settings file sets a mode, so this is the default."
@@ -387,9 +401,12 @@ function OwnFile(props: {
   const modeId = useId();
   const scope = file.scope;
   const editable = file.writable;
+  // Bypass and (round 7) auto mode start sessions only from the person's own file.
   const modes = MODE_ORDER.filter(
-    (m) => m !== "bypassPermissions" || scope === "user" || file.defaultMode === m,
+    (m) =>
+      (m !== "bypassPermissions" && m !== "auto") || scope === "user" || file.defaultMode === m,
   );
+  const autoNoteId = useId();
 
   return (
     <div className={styles.card}>
@@ -411,6 +428,7 @@ function OwnFile(props: {
           className={styles.select}
           value={file.defaultMode ?? ""}
           disabled={!editable}
+          aria-describedby={scope === "user" ? autoNoteId : undefined}
           onChange={(event) => {
             const value = event.target.value;
             void props.save(scope, () => ({
@@ -421,7 +439,7 @@ function OwnFile(props: {
           <option value="">Not set</option>
           {modes.map((m) => (
             <option key={m} value={m}>
-              {MODE_INFO[m].label}
+              {modeOptionLabel(m)}
             </option>
           ))}
         </select>
@@ -431,6 +449,11 @@ function OwnFile(props: {
             : `${MODE_INFO[file.defaultMode].description}.`}
         </span>
       </div>
+      {scope === "user" && (
+        <p className={styles.fileNote} id={autoNoteId}>
+          <Tag tone="amber">Experimental</Tag> Auto mode: {AUTO_MODE_NOTE}
+        </p>
+      )}
       <div className={styles.lists}>
         {LISTS.map((list) => (
           <RuleListView

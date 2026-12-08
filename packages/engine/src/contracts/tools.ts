@@ -12,6 +12,7 @@ import type {
   TaskItem,
   ToolDisplay,
   ToolProgress,
+  WorkflowPlan,
 } from "@dawg/protocol";
 import type { ToolLanguageServers } from "../lsp/types.ts";
 import type { JsonSchema } from "./model.ts";
@@ -174,6 +175,12 @@ export interface ToolContext extends ToolProbeContext {
    * edit and the LSP tool. Absent where there are none (tests, a client without them).
    */
   readonly lsp?: ToolLanguageServers;
+  /**
+   * Added in review (round 7): the workflow plan the permission check approved this call with
+   * (its prompt's, a rule's, or a brought-back card's). The Workflow tool starts a run only when
+   * what it would run still has this plan's digest. Absent: none was approved.
+   */
+  readonly approvedWorkflow?: WorkflowPlan;
   /** Reports live progress. Cheap; may be called often. */
   progress(update: ToolProgress): void;
   /**

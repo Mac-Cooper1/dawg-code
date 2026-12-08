@@ -9,6 +9,7 @@ import type {
   PermissionQuery,
   PermissionReason,
 } from "../contracts/permissions.ts";
+import { isCiConfigPath } from "./auto/ci.ts";
 
 export interface WordingContext {
   /** The session's working directory, to show paths relative to it. */
@@ -80,6 +81,13 @@ export function describeReason(
       if (reason.why === "settings") {
         return `${shown} is a settings or tool configuration file, which always needs approval to change`;
       }
+      // Added in review (round 7).
+      if (reason.why === "credentials") {
+        return `${shown} holds credentials or the settings that hand them out, which always needs approval to change`;
+      }
+      if (reason.why === "startup") {
+        return `${shown} is where programs that start by themselves are kept, which always needs approval to change`;
+      }
       return `${shown} is outside the working directories`;
     }
     case "critical_removal": {
@@ -114,6 +122,9 @@ export function describeReason(
       return "no permission is needed";
     case "sandbox":
       return "it runs in the sandbox, which is set to allow sandboxed commands without asking";
+    // Added in review (round 7).
+    case "project_code":
+      return `it runs the code in ${displayPath(reason.path, ctx)}, a project file, which always needs approval to run`;
     case "mode":
       return describeMode(reason.mode, query);
     default:
@@ -138,6 +149,16 @@ function describeMode(mode: string, query: PermissionQuery): string {
     return "no one can answer questions in this session";
   }
   if (mode === "bypassPermissions") return "permission checks are bypassed in this session";
+  if (mode === "auto") {
+    const s = query.subject;
+    if (s.kind === "edit" && s.paths.some(isCiConfigPath)) {
+      return "it changes continuous-integration configuration, which auto mode does not accept on its own";
+    }
+    if (s.kind === "edit") return "edits inside the working directories are accepted in auto mode";
+    if (s.kind === "command" && s.sandbox?.run === "outside") {
+      return "auto mode asks before any command runs outside the sandbox";
+    }
+  }
   switch (kind) {
     case "read":
       return "it reads outside the working directories, and no rule allows that";
@@ -175,6 +196,17 @@ export function describePermissionRequest(
   decision: PermissionDecision,
   ctx: WordingContext = {},
 ): { title: string; reason: string } {
+  // Added in review (round 7): a call auto mode's check judged says what the check was told.
+  const auto = decision.behavior === "ask" ? decision.autoContext : undefined;
+  if (auto !== undefined) {
+    const links = auto.links
+      .slice(0, 3)
+      .map((l) => `${displayPath(l.path, ctx)} leads to ${displayPath(l.real, ctx)}`);
+    return {
+      title: requestTitle(query, ctx),
+      reason: `${capitalize(auto.why)}${links.length === 0 ? "" : ` (${links.join("; ")})`}.`,
+    };
+  }
   return {
     title: requestTitle(query, ctx),
     reason: `${capitalize(describeReason(decision.reason, query, ctx))}.`,

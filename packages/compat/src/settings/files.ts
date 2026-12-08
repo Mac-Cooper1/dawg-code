@@ -11,7 +11,10 @@ import { mergeSettings, type SettingsFileSpec, settingsFilePaths } from "./load.
 import { type ParsedSettings, type ReadSettingsResult, readSettingsFile } from "./parse.ts";
 import { settingsWriteProblem } from "./write.ts";
 
-export interface SettingsFileState extends SettingsFileSpec, Omit<ParsedSettings, "problems"> {
+export interface SettingsFileState
+  extends SettingsFileSpec,
+    // Round 7: auto mode's settings are read for sessions only; this page does not show them.
+    Omit<ParsedSettings, "problems" | "autoMode" | "autoModeDisabled"> {
   exists: boolean;
   /** `updatePermissionSettings` would write it: one of dawg's files that it can parse. */
   writable: boolean;
@@ -120,6 +123,8 @@ function emptyRead(): ReadSettingsResult {
     bypassDisabled: false,
     env: {},
     sandbox: null,
+    autoMode: null,
+    autoModeDisabled: false,
     ignoredKeys: [],
     problems: [],
     exists: false,

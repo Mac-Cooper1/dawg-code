@@ -42,6 +42,7 @@ import { rewindSession } from "../runtime/rewind.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { projectSkills, sessionCommandRegistry } from "../skills/index.ts";
 import { withApproval } from "../trust/report.ts";
+import { withSavedWorkflows } from "../workflows/report.ts";
 import { attachmentsFor } from "./attachments.ts";
 import { toRpcError } from "./errors.ts";
 
@@ -450,6 +451,19 @@ export function createEngineHost(
       return { cancelled: runtime.cancelSchedule(params.id) };
     },
 
+    // Round 7: the person stops a workflow run and its agents (../workflows).
+    "workflow.cancel": async (params) => {
+      const runtime = await requireOpen(params.sessionId);
+      const workflows = runtime.agents?.workflows ?? null;
+      if (workflows === null || !workflows.list().some((run) => run.runId === params.runId)) {
+        throw new RuntimeError(
+          "InvalidParams",
+          `There is no workflow run ${params.runId} in this session.`,
+        );
+      }
+      return { stopped: await workflows.stop(params.runId) };
+    },
+
     "subagent.stop": async (params) => {
       const runtime = await requireOpen(params.sessionId);
       const agents = runtime.agents;
@@ -505,8 +519,13 @@ export function createEngineHost(
       });
       const approval = await engine.trust.approval(params.projectDir);
       // Round 4: Claude Code's memory for the project, as the import sees it (../memory).
-      const items = await withClaudeMemory(report.items, {
+      const remembered = await withClaudeMemory(report.items, {
         engine,
+        homeDir,
+        projectDir: params.projectDir,
+      });
+      // Round 7: saved workflows by the names they run by, as a run reads them (../workflows).
+      const items = await withSavedWorkflows(remembered, {
         homeDir,
         projectDir: params.projectDir,
       });

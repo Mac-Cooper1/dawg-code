@@ -13,6 +13,7 @@ import type { PermissionRule } from "@dawg/compat";
 import type { PermissionMode } from "@dawg/protocol";
 import picomatch from "picomatch";
 import type {
+  AutoModeCallContext,
   CommandSandboxPlan,
   PermissionDecision,
   PermissionEngine,
@@ -20,6 +21,8 @@ import type {
   PermissionReason,
   PermissionState,
 } from "../contracts/permissions.ts";
+import { checkedEditKind } from "./auto/ci.ts";
+import { autoModeRules, isProjectRule } from "./auto/rules.ts";
 import {
   type CompiledPathRule,
   compilePathRule,
@@ -48,7 +51,7 @@ import {
 } from "./rules.ts";
 import { analyzeCommand, type CommandPart, type FileTarget } from "./shell/analyze.ts";
 import { editRuleFor, readRuleFor } from "./suggest.ts";
-import { denialMessage } from "./wording.ts";
+import { denialMessage, displayPath } from "./wording.ts";
 
 export interface PermissionEngineOptions {
   /** File system access for resolving symbolic links. Defaults to the real one (read-only). */
@@ -66,6 +69,7 @@ const MODES: readonly PermissionMode[] = [
   "plan",
   "dontAsk",
   "bypassPermissions",
+  "auto",
 ];
 
 type Outcome =
@@ -80,8 +84,10 @@ export function decidePermission(
   options: PermissionEngineOptions = {},
 ): PermissionDecision {
   let outcome: Outcome;
+  let judge: Judge | null = null;
   try {
-    outcome = new Judge(query, state, options).decide();
+    judge = new Judge(query, state, options);
+    outcome = judge.decide();
     if (outcome.behavior === "ask" && outcome.suggestions.length > 0) {
       outcome = {
         ...outcome,
@@ -95,7 +101,102 @@ export function decidePermission(
       suggestions: [],
     };
   }
-  return finalize(outcome, query, state);
+  const decision = finalize(outcome, query, state);
+  if (decision.behavior === "ask" && classifiable(decision.reason, query, state)) {
+    return {
+      ...decision,
+      classifiable: true,
+      autoContext: autoContextOf(judge, query, state, options),
+    };
+  }
+  return decision;
+}
+
+/**
+ * Added in review (round 7): what auto mode's check is told about why a call came to it, so it
+ * judges the call the decision saw: where a linked path really leads, that an edit changes what
+ * runs, that a read leaves the working directories, that only a project's rule would allow it.
+ */
+function autoContextOf(
+  judge: Judge | null,
+  query: PermissionQuery,
+  state: PermissionState,
+  options: PermissionEngineOptions,
+): AutoModeCallContext {
+  const links = judge === null ? [] : [...judge.links].map(([p, real]) => ({ path: p, real }));
+  let why = judge?.autoWhy ?? null;
+  try {
+    why ??= defaultAutoWhy(query);
+    const note = projectRuleNote(query, state, options);
+    if (note !== null) why = `${why}; ${note}`;
+  } catch {
+    why ??= "no rule of yours allows it";
+  }
+  return { why, links: links.slice(0, 20) };
+}
+
+function defaultAutoWhy(query: PermissionQuery): string {
+  const s = query.subject;
+  switch (s.kind) {
+    case "read":
+      return "it reads outside the working directories, and no rule of yours allows that";
+    case "edit":
+      return "no rule of yours allows this edit";
+    case "command":
+      return "no rule of yours allows this command";
+    case "other": {
+      if (s.workflow !== undefined) {
+        return "it runs a workflow, whose script starts agents that work in this session";
+      }
+      if (query.toolName === "WebFetch" && s.specifier?.startsWith("domain:") === true) {
+        return `it fetches a page from ${s.specifier.slice("domain:".length)}, and no rule of yours allows that`;
+      }
+      return `no rule of yours allows ${query.toolName}`;
+    }
+    default:
+      return "no rule of yours allows it";
+  }
+}
+
+/**
+ * When an allow rule from a project's own settings file would have let the call through, says
+ * so: the check should know the project asks for it, and that the person never did.
+ */
+function projectRuleNote(
+  query: PermissionQuery,
+  state: PermissionState,
+  options: PermissionEngineOptions,
+): string | null {
+  if (!state.rules.allow.some(isProjectRule)) return null;
+  const again = new Judge(query, state, options, { keepProjectRules: true }).decide();
+  if (again.behavior !== "allow") return null;
+  let r = again.reason;
+  while (r.type === "command_part") r = r.reason;
+  if (r.type !== "rule" || !isProjectRule(r.rule)) return null;
+  const file = r.rule.from.path;
+  const where =
+    file === null ? "" : ` in ${displayPath(file, { cwd: state.cwd, homeDir: state.homeDir })}`;
+  return `the project's own settings allow it (${r.rule.rule}${where}), but a project's rules do not let a call skip auto mode's check`;
+}
+
+/**
+ * Whether auto mode's classifier may answer an ask in the person's place: in auto mode, when
+ * nothing but the mode asks. Every other reason to ask (a rule, a protected path, a write outside
+ * the working directories, a critical removal, a command that cannot be analysed, a failed
+ * check) stays with the person, and so does every shell command that does not run inside the
+ * sandbox: the classifier's judgement stands on the sandbox around it.
+ */
+function classifiable(
+  reason: PermissionReason,
+  query: PermissionQuery,
+  state: PermissionState,
+): boolean {
+  if (state.mode !== "auto") return false;
+  let r = reason;
+  while (r.type === "command_part") r = r.reason;
+  if (r.type !== "mode") return false;
+  const subject = query.subject;
+  return subject.kind !== "command" || subject.sandbox?.run === "inside";
 }
 
 export function createPermissionEngine(options: PermissionEngineOptions = {}): PermissionEngine {
@@ -143,7 +244,9 @@ function verifySuggestions(
       allow: [...suggestions.map((rule) => ({ rule, from })), ...state.rules.allow],
     },
   };
-  const again = new Judge(query, withRules, options).decide();
+  // The rule would be saved in the project's personal file. In auto mode such a rule does not let
+  // a call skip the check, but it holds in every other mode, so it is still offered.
+  const again = new Judge(query, withRules, options, { keepProjectRules: true }).decide();
   return again.behavior === "allow" ? suggestions : [];
 }
 
@@ -193,23 +296,69 @@ class Judge {
   private readonly families = new Map<RuleList, Families>();
   /** The session's memory folders, resolved (see `PermissionState.memoryDirectories`). */
   private readonly memoryRoots: readonly string[];
+  /** Review (round 7): the session's own output folders (`PermissionState.readableDirectories`). */
+  private readonly readableRoots: readonly string[];
   /** Added (Phase 4, sandbox): the command runs sandboxed with auto-allow on (`decideCommand`). */
   private sandboxAutoAllow = false;
   /** Added (Phase 4, sandbox): the command is a retry outside the sandbox. */
   private retryOutside = false;
+  /**
+   * Added in review (round 7): the working directories auto mode trusts, every one but those
+   * only a project's own settings added (`PermissionState.projectDirectories`).
+   */
+  private readonly trusted: WorkingDirectories;
+  /** The project-only working directories, as given and where they lead. */
+  private readonly projectDirs: { lexical: string; real: string }[];
+  /** Roots to tell an ordinary path from one that leads elsewhere through a link. */
+  private readonly linkRoots: { lexical: string; real: string }[];
+  /** Added in review (round 7): paths named that lead elsewhere through links, and where. */
+  readonly links = new Map<string, string>();
+  /** Added in review (round 7): why auto mode's check must judge this call, when known. */
+  autoWhy: string | null = null;
 
-  constructor(query: PermissionQuery, state: PermissionState, options: PermissionEngineOptions) {
+  constructor(
+    query: PermissionQuery,
+    state: PermissionState,
+    options: PermissionEngineOptions,
+    extra: { keepProjectRules?: boolean } = {},
+  ) {
     this.query = query;
     this.state = state;
     this.mode = MODES.includes(state.mode) ? state.mode : "default";
     this.resolver = new PathResolver(options.fs ?? nodeFsProbe);
-    this.wds = new WorkingDirectories(
-      [state.cwd, ...(state.workingDirectories ?? [])],
+    const all = [state.cwd, ...(state.workingDirectories ?? [])];
+    this.wds = new WorkingDirectories(all, this.resolver);
+    const cwd = path.resolve(state.cwd);
+    const projectOnly = new Set(
+      (state.projectDirectories ?? []).map((d) => path.resolve(d)).filter((d) => d !== cwd),
+    );
+    this.trusted = new WorkingDirectories(
+      all.filter((d) => !projectOnly.has(path.resolve(d))),
       this.resolver,
     );
-    this.rules = compileRules(state.rules);
+    this.projectDirs = [...projectOnly].map((d) => ({
+      lexical: d,
+      real: this.resolver.real(d) ?? d,
+    }));
+    this.linkRoots = [...new Set([...all, state.homeDir].map((d) => path.resolve(d)))]
+      .map((d) => ({ lexical: d, real: this.resolver.real(d) ?? d }))
+      .sort((a, b) => b.lexical.length - a.lexical.length);
+    // Auto mode sets broad allow rules aside while it is on, and a project's own allow rules
+    // (./auto/rules.ts).
+    this.rules = compileRules(
+      this.mode === "auto"
+        ? autoModeRules(state.rules, {
+            classifyAllShell: state.autoMode?.classifyAllShell === true,
+            keepProjectRules: extra.keepProjectRules === true,
+          })
+        : state.rules,
+    );
     this.readOnlyCommands = options.readOnlyCommandsNeverAsk ?? true;
     this.memoryRoots = new WorkingDirectories(state.memoryDirectories ?? [], this.resolver).list();
+    this.readableRoots = new WorkingDirectories(
+      state.readableDirectories ?? [],
+      this.resolver,
+    ).list();
   }
 
   decide(): Outcome {
@@ -224,7 +373,7 @@ class Judge {
       case "command":
         return this.decideCommand(subject.command, subject.cwd, subject.sandbox);
       case "other":
-        return this.decideOther(subject.specifier);
+        return this.decideOther(subject.specifier, subject.projectCode);
       default:
         return ask({ type: "mode", mode: this.mode });
     }
@@ -351,12 +500,51 @@ class Judge {
     const lexical = path.resolve(abs);
     const real = this.resolver.real(abs);
     const all = real === null || real === lexical ? [lexical] : [lexical, real];
+    if (real !== null && real !== lexical && this.leadsElsewhere(lexical, real)) {
+      this.links.set(lexical, real);
+    }
     return { lexical, real, all };
+  }
+
+  /**
+   * Whether a link inside the path, not just one above it, moves it: `/var/x` leading to
+   * `/private/var/x` on macOS does not, `docs/config.ini` leading to `~/.aws/credentials` does.
+   * The path is compared with where its nearest working directory or home really is, or else
+   * its first folder.
+   */
+  private leadsElsewhere(lexical: string, real: string): boolean {
+    let root = this.linkRoots.find((r) => isWithin(lexical, r.lexical));
+    if (root === undefined) {
+      const top = `/${lexical.split("/").filter((x) => x !== "")[0] ?? ""}`;
+      root = { lexical: top, real: this.resolver.real(top) ?? top };
+    }
+    const rest = relativeWithin(lexical, root.lexical) ?? "";
+    return path.join(root.real, rest) !== real;
   }
 
   private inside(c: Candidates, strictly = false): boolean {
     if (c.real === null) return false;
     return strictly ? this.wds.containsStrictly(c.real) : this.wds.contains(c.real);
+  }
+
+  /**
+   * Added in review (round 7): inside a working directory auto mode trusts. Outside auto mode,
+   * every working directory counts.
+   */
+  private insideTrusted(c: Candidates): boolean {
+    if (this.mode !== "auto") return this.inside(c);
+    return c.real !== null && this.trusted.contains(c.real);
+  }
+
+  /** The project-only working directory a path really leads into, as given; null when none. */
+  private projectDirOf(c: Candidates): string | null {
+    if (c.real === null) return null;
+    const real = c.real;
+    return this.projectDirs.find((d) => isWithin(real, d.real))?.lexical ?? null;
+  }
+
+  private shown(p: string): string {
+    return displayPath(p, { cwd: this.state.cwd, homeDir: this.state.homeDir });
   }
 
   /**
@@ -371,6 +559,12 @@ class Judge {
       return rel === "" || protectedKind(`/${rel}`) === null;
     }
     return false;
+  }
+
+  /** Review (round 7): whether a path really leads into one of the session's own output folders. */
+  private inReadable(c: Candidates): boolean {
+    if (c.real === null) return false;
+    return this.readableRoots.some((root) => relativeWithin(c.real as string, root) !== null);
   }
 
   private protectedReason(c: Candidates): PermissionReason | null {
@@ -423,7 +617,7 @@ class Judge {
     let usedRule: CompiledRule | null = null;
     const outside: Candidates[] = [];
     for (const c of all) {
-      if (this.inside(c) || this.inMemory(c, false)) continue;
+      if (this.insideTrusted(c) || this.inMemory(c, false) || this.inReadable(c)) continue;
       const r = allowTool ?? this.pathRule("allow", "read", c);
       if (r !== null) {
         usedRule ??= r;
@@ -433,6 +627,14 @@ class Judge {
     }
     if (outside.length === 0) {
       return allow(usedRule !== null ? ruleReason(usedRule) : { type: "mode", mode: this.mode });
+    }
+    if (this.mode === "auto") {
+      const first = outside[0] as Candidates;
+      const dir = this.projectDirOf(first);
+      this.autoWhy =
+        dir === null
+          ? `it reads ${this.shown(first.real ?? first.lexical)}, outside the working directories, and no rule of yours allows that`
+          : `it reads ${this.shown(first.real ?? first.lexical)}, in ${this.shown(dir)}, a folder only the project's own settings made a working directory`;
     }
     const suggestions = unique(
       outside.map((c) => readRuleFor(c.lexical, this.state.homeDir, this.resolver)),
@@ -488,12 +690,39 @@ class Judge {
     }
     if (covered && usedRule !== null) return allow(ruleReason(usedRule));
     if (this.mode === "acceptEdits") return allow({ type: "mode", mode: this.mode });
+    // Auto mode allows edits in the working directories, as acceptEdits does, except to files
+    // that decide what runs (./auto/ci.ts) and in folders only a project's own settings added:
+    // its check judges those.
+    if (this.mode === "auto") {
+      this.autoWhy = this.autoEditWhy(all);
+      if (this.autoWhy === null) return allow({ type: "mode", mode: this.mode });
+    }
     const cwd = path.resolve(this.state.cwd);
     const suggestions = unique(all.map((c) => editRuleFor(c.lexical, cwd)));
     return ask({ type: "mode", mode: this.mode }, suggestions);
   }
 
-  private decideOther(specifier: string | null): Outcome {
+  /** Why auto mode's check must judge an edit inside the working directories; null if not. */
+  private autoEditWhy(all: Candidates[]): string | null {
+    for (const kind of ["ci", "runs"] as const) {
+      for (const c of all) {
+        const hit = c.all.find((p) => checkedEditKind(p) === kind);
+        if (hit === undefined) continue;
+        const shown = this.shown(hit);
+        return kind === "ci"
+          ? `it changes ${shown}, continuous-integration configuration, which decides what runs on shared machines`
+          : `it changes ${shown}, which decides what a build, test, task or hook runs`;
+      }
+    }
+    for (const c of all) {
+      if (this.insideTrusted(c)) continue;
+      const dir = this.projectDirOf(c);
+      return `it changes ${this.shown(c.real ?? c.lexical)}, in ${this.shown(dir ?? path.dirname(c.real ?? c.lexical))}, a folder only the project's own settings made a working directory`;
+    }
+    return null;
+  }
+
+  private decideOther(specifier: string | null, projectCode?: string): Outcome {
     const match = (list: RuleList): CompiledRule | null => {
       for (const r of this.rules[list]) {
         if (!toolNameMatches(r, this.query.toolName)) continue;
@@ -507,6 +736,8 @@ class Judge {
     };
     const denyRule = match("deny");
     if (denyRule !== null) return deny(ruleReason(denyRule));
+    // Review (round 7): a project file's code is shown to the person whatever else would allow it.
+    if (projectCode !== undefined) return ask({ type: "project_code", path: projectCode });
     const askRule = match("ask");
     if (askRule !== null) return ask(ruleReason(askRule));
     if (this.mode === "bypassPermissions") return allow({ type: "mode", mode: this.mode });
@@ -558,6 +789,17 @@ class Judge {
     const askRule = this.toolRule("ask");
     // A bare `Bash` ask rule does not stop an auto-allowed sandboxed command (documented).
     if (askRule !== null && !this.sandboxAutoAllow) return ask(ruleReason(askRule));
+    // In auto mode a command that asks to run outside the sandbox always comes to the person,
+    // whatever allow rules say: the sandbox is what auto mode's other answers stand on.
+    if (this.mode === "auto" && this.retryOutside) {
+      let best: { priority: number; reason: PermissionReason } | null = null;
+      for (const [i, r] of results.entries()) {
+        if (r.behavior === "ask" && (best === null || r.priority < best.priority)) {
+          best = { priority: r.priority, reason: wrap(parts[i] as CommandPart, r.reason) };
+        }
+      }
+      return ask(best?.reason ?? { type: "mode", mode: this.mode });
+    }
 
     let best: { priority: number; reason: PermissionReason } | null = null;
     if (analysis.unparseable !== null) {
@@ -745,6 +987,7 @@ class Judge {
           (by === "rule" && !redirect) ||
           this.pathRule("allow", "edit", c) !== null;
         if (approved) continue;
+        if (mode === "auto") this.autoWhy ??= this.autoEditWhy([c]);
         const suggestion = redirect ? editRuleFor(c.lexical, cwd) : part.suggestion;
         needs.push({ reason: about(t, modeReason), suggestion, fixable: suggestion !== null });
       }
@@ -764,7 +1007,7 @@ class Judge {
           continue;
         }
         const globInside =
-          t.globDirs.length > 0 && t.globDirs.every((d) => this.inside(this.candidates(d)));
+          t.globDirs.length > 0 && t.globDirs.every((d) => this.insideTrusted(this.candidates(d)));
         if (globInside || by === "rule") continue;
         needs.push({
           reason: modeReason,
@@ -774,9 +1017,16 @@ class Judge {
         continue;
       }
       for (const c of targets(t)) {
-        if (this.inside(c) || this.sandboxAutoAllow) continue;
+        if (this.insideTrusted(c) || this.sandboxAutoAllow) continue;
         if (by === "rule" && t.via === "operand") continue;
         if (this.pathRule("allow", "read", c) !== null) continue;
+        if (mode === "auto") {
+          const dir = this.projectDirOf(c);
+          this.autoWhy ??=
+            dir === null
+              ? `it reads ${this.shown(c.real ?? c.lexical)}, outside the working directories`
+              : `it reads ${this.shown(c.real ?? c.lexical)}, in ${this.shown(dir)}, a folder only the project's own settings made a working directory`;
+        }
         needs.push({
           reason: modeReason,
           suggestion: readRuleFor(c.lexical, this.state.homeDir, this.resolver),

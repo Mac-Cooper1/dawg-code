@@ -12,12 +12,14 @@
  * when the turn is interrupted: a call still without a result then gets an "interrupted" one,
  * because chat templates require every call to have its result.
  */
+import { isDeepStrictEqual } from "node:util";
 import type {
   ContentPart,
   PermissionRequest,
   PermissionResponse,
   ToolDisplay,
   ToolOutcome,
+  WorkflowPlan,
 } from "@dawg/protocol";
 import type { ToolCall, ToolResultMessage } from "../contracts/messages.ts";
 import type {
@@ -27,6 +29,7 @@ import type {
   PermissionState,
 } from "../contracts/permissions.ts";
 import type { AnyTool, ToolContext, ToolOutput, ToolProbeContext } from "../contracts/tools.ts";
+import type { AutoModeJudge, AutoVerdict } from "../permissions/auto/index.ts";
 import { denialMessage, describePermissionRequest } from "../permissions/index.ts";
 import { displayForPlan } from "../sandbox/session.ts";
 import { type PreparedCall, validateToolInput } from "../toolcall/index.ts";
@@ -113,6 +116,12 @@ export interface ExecutorHost {
     call: HookedCall & { error: string; isInterrupt: boolean; durationMs: number | null },
     signal: AbortSignal,
   ): Promise<void>;
+  /**
+   * Added (Phase 5, round 7): auto mode's judge. Asked about a call only the mode would have
+   * asked about (`classifiable` decisions, which only auto mode makes), before PermissionRequest
+   * hooks and the person; its allow runs the call, its ask goes on to them. Absent: never asked.
+   */
+  autoMode?: AutoModeJudge;
 }
 
 /**
@@ -161,6 +170,8 @@ export interface ExecutedCall {
 export interface RestoredPermission {
   /** The rules "always allow" saves when the answer names none: the request's suggestions. */
   suggestions: readonly string[];
+  /** Added in review (round 7): the workflow plan the card showed, which the answer approves. */
+  workflow?: WorkflowPlan;
   /** The person's answer. Rejects when `signal` aborts; the host then cancels the request. */
   wait(signal: AbortSignal): Promise<PermissionResponse>;
 }
@@ -184,6 +195,11 @@ interface Settled {
   display: ToolDisplay | null;
   touched: { read: string[]; written: string[] };
   durationMs: number | null;
+}
+
+/** Added (Phase 5, round 7): what auto mode's judge said about a call, for `tool.finished`. */
+interface AutoModeMark {
+  check: AutoVerdict | null;
 }
 
 const NOTHING_TOUCHED = { read: [], written: [] };
@@ -214,7 +230,7 @@ export async function executeToolCalls(
     return appending;
   };
 
-  const finish = (index: number, settled: Settled): void => {
+  const finish = (index: number, settled: Settled, mark?: AutoModeMark): void => {
     const prepared = calls[index] as PreparedCall;
     const call = prepared.call;
     const marked = settled.isError ? markAsError(settled.content) : settled.content;
@@ -244,6 +260,7 @@ export async function executeToolCalls(
       content,
       display: settled.display,
       durationMs: settled.durationMs,
+      ...(mark?.check ? { autoMode: mark.check } : {}),
     });
   };
 
@@ -262,8 +279,9 @@ export async function executeToolCalls(
 
   const runOne = async (index: number): Promise<void> => {
     start(index);
-    const settled = await settle(calls[index] as PreparedCall, batch, host);
-    finish(index, settled);
+    const mark: AutoModeMark = { check: null };
+    const settled = await settle(calls[index] as PreparedCall, batch, host, mark);
+    finish(index, settled, mark);
     await flush();
   };
 
@@ -305,6 +323,13 @@ export async function executeToolCalls(
   }
   await flush();
   return results as ExecutedCall[];
+}
+
+/** The reason a permission request gives when auto mode's judge sent the call to the person. */
+function autoModeAskReason(check: AutoVerdict): string {
+  return check.answered
+    ? `Auto mode's safety check asks you to decide: ${check.reason}`
+    : `${check.reason} Auto mode asks you instead.`;
 }
 
 /** Read-only calls that will actually run may share the stage with each other. */
@@ -349,6 +374,7 @@ async function settle(
   prepared: PreparedCall,
   batch: BatchContext,
   host: ExecutorHost,
+  mark: AutoModeMark = { check: null },
 ): Promise<Settled> {
   if (prepared.status !== "ready") return textResult(prepared.error, "invalid", true);
   const call = prepared.call;
@@ -377,9 +403,12 @@ async function settle(
   let suggestions: readonly string[] = [];
   /** The input the call runs with: the model's, or the one a PreToolUse hook gave it. */
   let input = target.input;
+  // Review (round 7): the workflow plan the check approved; the Workflow tool runs only that.
+  let approvedWorkflow: WorkflowPlan | undefined;
   const restored = host.restoredPermission?.(call.id) ?? null;
   if (restored !== null) {
     suggestions = restored.suggestions;
+    approvedWorkflow = restored.workflow;
     try {
       answer = await restored.wait(batch.signal);
     } catch (error) {
@@ -443,6 +472,7 @@ async function settle(
         true,
       );
     }
+    approvedWorkflow = workflowOf(query);
     let decision: PermissionDecision = host.permissions.decide(query, state);
     if (decision.behavior === "deny") return textResult(decision.message, "denied", true);
     // A hook's allow skips the prompt; its ask makes one. Neither gets past a deny.
@@ -450,6 +480,45 @@ async function settle(
       decision = { behavior: "allow", reason: decision.reason };
     } else if (hook?.decision === "ask" && decision.behavior === "allow") {
       decision = { behavior: "ask", reason: decision.reason, suggestions: [] };
+    }
+    // Auto mode (Phase 5, round 7): when only the mode would ask, its judge answers first. A
+    // hook's ask still comes to the person.
+    if (
+      decision.behavior === "ask" &&
+      decision.classifiable === true &&
+      hook?.decision !== "ask" &&
+      host.autoMode !== undefined
+    ) {
+      const check = await host.autoMode.judge(
+        {
+          toolCallId: call.id,
+          toolName: tool.name,
+          input,
+          subject: query.subject,
+          // Review (round 7): why the decision left it to the check, and where links lead.
+          ...(decision.autoContext === undefined ? {} : { context: decision.autoContext }),
+        },
+        batch.signal,
+      );
+      if (batch.signal.aborted) {
+        return textResult(
+          "Interrupted: the person stopped the turn before this call ran.",
+          "interrupted",
+          true,
+        );
+      }
+      // The mode or the rules may have changed while the check ran: its answer counts only if
+      // the call would still go to it now.
+      const now = host.permissions.decide(query, host.permissionState());
+      if (now.behavior === "deny") return textResult(now.message, "denied", true);
+      if (now.behavior === "allow") {
+        decision = now;
+      } else if (now.classifiable !== true) {
+        decision = now;
+      } else {
+        mark.check = check;
+        decision = check.decision === "allow" ? { behavior: "allow", reason: now.reason } : now;
+      }
     }
     // PermissionRequest hooks answer a prompt that would be shown, before the person sees it.
     if (decision.behavior === "ask" && host.permissionRequest !== undefined) {
@@ -502,6 +571,7 @@ async function settle(
             );
           }
           input = checked.value;
+          approvedWorkflow = workflowOf(query);
           const again = host.permissions.decide(query, host.permissionState());
           if (again.behavior === "deny") return textResult(again.message, "denied", true);
           if (again.behavior === "ask" && askedByRule(again.reason)) {
@@ -519,6 +589,13 @@ async function settle(
     if (decision.behavior === "ask") {
       const wording = { cwd: state.cwd, homeDir: state.homeDir };
       if (!host.canAskPermission()) {
+        if (mark.check !== null) {
+          return textResult(
+            `Denied: auto mode's safety check did not allow this call on its own (${mark.check.reason.replace(/\.$/, "")}), and no one can approve it in this session. Use an approach that is already allowed, or stop and explain what you need.`,
+            "denied",
+            true,
+          );
+        }
         return textResult(
           denialMessage(query, decision.reason, { ...wording, dontAsk: true }),
           "denied",
@@ -536,15 +613,24 @@ async function settle(
         reason:
           hook?.decision === "ask" && hook.reason !== null
             ? `A PreToolUse hook asks you to confirm: ${hook.reason}`
-            : described.reason,
+            : mark.check !== null
+              ? // Review (round 7): dawg's own reason first, then the check's.
+                `${described.reason} ${autoModeAskReason(mark.check)}`
+              : described.reason,
         suggestions: decision.suggestions,
       };
+      // Added (Phase 5, round 7): why auto mode's judge sent this call to the person.
+      if (mark.check !== null) request.autoMode = mark.check;
       // Added (Phase 4, sandbox): where a shell command would run, for the card to say.
       const sandbox =
         query.subject.kind === "command"
           ? displayForPlan(query.subject.sandbox ?? null)
           : undefined;
       if (sandbox !== undefined) request.sandbox = sandbox;
+      // Added (Phase 5, round 7): a workflow's plan and script, for the person to read first.
+      if (query.subject.kind === "other" && query.subject.workflow !== undefined) {
+        request.workflow = query.subject.workflow;
+      }
       suggestions = decision.suggestions;
       try {
         answer = await host.askPermission(request, batch.turnId, batch.signal);
@@ -567,6 +653,102 @@ async function settle(
         true,
       );
     }
+    // Added (Phase 5, round 7): an answer may change the input (the library API's `canUseTool`).
+    // It is checked as a PermissionRequest hook's is: the tool's schema, then the deny rules.
+    if (answer.updatedInput !== undefined) {
+      const checked = validateToolInput(
+        { name: tool.name, description: tool.description, parameters: tool.inputSchema },
+        answer.updatedInput,
+      );
+      if (!checked.ok) {
+        const issues = checked.issues
+          .map((i) => (i.path === "" ? i.problem : `${i.path}: ${i.problem}`))
+          .join("; ");
+        return textResult(
+          `Error: the answer to the permission request changed this call's input to one ${tool.name} does not accept (${issues}), so it was not run.`,
+          "error",
+          true,
+        );
+      }
+      let changed: PermissionQuery;
+      try {
+        changed = {
+          toolName: tool.name,
+          subject: tool.permission(checked.value, host.probeContext()),
+        };
+      } catch (error) {
+        return textResult(
+          `Denied: the permission check for this call failed (${errorMessage(error)}), so it was not run.`,
+          "denied",
+          true,
+        );
+      }
+      const now = host.permissionState();
+      const again = host.permissions.decide(changed, now);
+      if (again.behavior === "deny") return textResult(again.message, "denied", true);
+      input = checked.value;
+      approvedWorkflow = workflowOf(changed);
+      // Round 7 (review): dawg would ask about the new input itself (a protected path, an ask
+      // rule, a folder outside the working ones), so it is asked about as it will run. An answer
+      // that changes it once more is refused rather than asked about again.
+      if (again.behavior === "ask") {
+        const wording = { cwd: now.cwd, homeDir: now.homeDir };
+        if (!host.canAskPermission()) {
+          return textResult(
+            denialMessage(changed, again.reason, { ...wording, dontAsk: true }),
+            "denied",
+            true,
+          );
+        }
+        const described = describePermissionRequest(changed, again, wording);
+        const request: PermissionRequest = {
+          requestId: host.newId("request"),
+          toolCallId: call.id,
+          toolName: tool.name,
+          input,
+          title: described.title,
+          reason: described.reason,
+          suggestions: again.suggestions,
+        };
+        const sandbox =
+          changed.subject.kind === "command"
+            ? displayForPlan(changed.subject.sandbox ?? null)
+            : undefined;
+        if (sandbox !== undefined) request.sandbox = sandbox;
+        if (changed.subject.kind === "other" && changed.subject.workflow !== undefined) {
+          request.workflow = changed.subject.workflow;
+        }
+        let second: PermissionResponse;
+        try {
+          second = await host.askPermission(request, batch.turnId, batch.signal);
+        } catch (error) {
+          if (batch.signal.aborted) return textResult(INTERRUPTED_WAITING, "interrupted", true);
+          return textResult(
+            `Denied: the permission request failed (${errorMessage(error)}), so this call was not run.`,
+            "denied",
+            true,
+          );
+        }
+        if (second.behavior === "deny") {
+          const said = second.message?.trim() ?? "";
+          return textResult(
+            `Denied: the person did not allow this ${tool.name} call.${said === "" ? "" : ` They said: ${said}`} Do not try it again unchanged; adjust your approach or ask what they would prefer.`,
+            "denied",
+            true,
+          );
+        }
+        if (second.updatedInput !== undefined && !isDeepStrictEqual(second.updatedInput, input)) {
+          return textResult(
+            `Denied: the answer to the permission request changed this call's input again, so it was not run.`,
+            "denied",
+            true,
+          );
+        }
+        // Rules to keep come from the answer about what runs.
+        answer = second;
+        suggestions = again.suggestions;
+      }
+    }
     if (answer.scope === "always") {
       const rules = answer.rules ?? suggestions;
       if (rules.length > 0) await host.allowAlways(rules);
@@ -587,9 +769,14 @@ async function settle(
   const startedAt = host.now();
   let output: ToolOutput;
   try {
+    const context = host.toolContext({
+      turnId: batch.turnId,
+      toolCallId: call.id,
+      signal: batch.signal,
+    });
     output = await tool.execute(
       input,
-      host.toolContext({ turnId: batch.turnId, toolCallId: call.id, signal: batch.signal }),
+      approvedWorkflow === undefined ? context : { ...context, approvedWorkflow },
     );
   } catch (error) {
     if (changing.length > 0) await host.fileChanges?.after(batch.turnId, changing);
@@ -680,6 +867,11 @@ function editedPaths(
   } catch {
     return [];
   }
+}
+
+/** The workflow plan a permission query carries, if any. */
+function workflowOf(query: PermissionQuery): WorkflowPlan | undefined {
+  return query.subject.kind === "other" ? query.subject.workflow : undefined;
 }
 
 /** Whether an ask came from an ask rule (directly or for one part of a command). */

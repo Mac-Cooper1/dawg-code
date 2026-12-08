@@ -8,6 +8,8 @@ export interface ModeInfo {
   label: string;
   description: string;
   tone: ModeTone;
+  /** Round 7: shown beside the label where the mode is chosen ("Experimental"). */
+  badge?: string;
 }
 
 export const MODE_INFO: Record<PermissionMode, ModeInfo> = {
@@ -22,6 +24,13 @@ export const MODE_INFO: Record<PermissionMode, ModeInfo> = {
     tone: "accent",
   },
   plan: { label: "Plan", description: "Reads and plans; changes nothing", tone: "blue" },
+  // Round 7: a safety check on the model answers what would otherwise ask; needs the sandbox.
+  auto: {
+    label: "Auto",
+    description: "A safety check lets calls you asked for run; the rest ask. Needs the sandbox",
+    tone: "amber",
+    badge: "Experimental",
+  },
   dontAsk: {
     label: "Don’t ask",
     description: "Only what rules allow; the rest is refused",
@@ -39,17 +48,30 @@ export const MODE_ORDER: readonly PermissionMode[] = [
   "default",
   "acceptEdits",
   "plan",
+  "auto",
   "dontAsk",
   "bypassPermissions",
 ];
 
-/** Shift+Tab cycles through these. The other modes are reached from the menu only. */
-export const MODE_CYCLE: readonly PermissionMode[] = ["default", "acceptEdits", "plan"];
+/**
+ * Shift+Tab cycles through these, as documented (code.claude.com/docs/en/permission-modes):
+ * auto comes after plan. The other modes are reached from the menu only.
+ */
+export const MODE_CYCLE: readonly PermissionMode[] = ["default", "acceptEdits", "plan", "auto"];
 
-export function nextMode(mode: PermissionMode): PermissionMode {
-  const index = MODE_CYCLE.indexOf(mode);
-  return MODE_CYCLE[(index + 1) % MODE_CYCLE.length] ?? "default";
+/** The mode after `mode`; `skipAuto` passes over auto (it was just refused). */
+export function nextMode(mode: PermissionMode, skipAuto = false): PermissionMode {
+  const cycle = skipAuto ? MODE_CYCLE.filter((m) => m !== "auto") : MODE_CYCLE;
+  const index = cycle.indexOf(mode);
+  return cycle[(index + 1) % cycle.length] ?? "default";
 }
+
+/**
+ * Round 7: the line the app shows wherever auto mode is chosen. Its accuracy comes from a run of
+ * the labelled set on the reference Mac, which has not happened yet: no number until it has.
+ */
+export const AUTO_MODE_NOTE =
+  "a safety check on your model decides the calls you would otherwise be asked about: it lets through what you asked for and asks you whenever it is unsure. It needs the sandbox on. Its accuracy is not measured yet.";
 
 /** Descriptions for effort levels a model may report. Unknown levels show no description. */
 export const EFFORT_INFO: Record<string, string> = {

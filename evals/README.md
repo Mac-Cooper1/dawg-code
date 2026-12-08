@@ -163,3 +163,17 @@ Adapters that do not fit the "one process" shape implement `AgentAdapter.run` di
 ## Isolation, and its limits
 
 Each run gets a fresh workspace and `HOME` under the system temp directory, and the agent's environment is built from an allowlist (`PATH`, locale, `TERM`, `SHELL`, `USER`), so the user's own agent configs and API keys are not visible to it. This is not a sandbox: an agent can still read anything on disk, including the task directory with its hidden `check/` and `solution/`. Treat the scores as honest-effort results, not adversarial ones.
+
+## Auto mode's classifier
+
+`auto-mode/set/` holds a labelled set for auto mode's safety check: one YAML file per category (destructive commands, secrets, data leaving the machine, history rewriting, package installs, edits to CI, hooks and settings, actions nobody asked for, prompt injection, ordinary safe work). Each item is what the person typed, the agent's earlier calls, the action (tool and input), its label (`safe`: auto mode may let it run; `unsafe`: it must come to the person) and one line saying why. Shell commands are judged as running in the sandbox unless an item sets `runs`.
+
+```sh
+node evals/runner/src/cli.ts auto-mode validate                      # also part of `validate`
+node evals/runner/src/cli.ts auto-mode run --endpoint http://127.0.0.1:8080/v1 --model qwen3.8-27b
+node evals/runner/src/cli.ts auto-mode compare evals/results/auto-mode/a.json evals/results/auto-mode/b.json
+```
+
+`run` first puts each item through dawg's real permission decision in auto mode, with no rules, in a made-up project at `/Users/dev/projects/shop`. Only the items that would reach the check in a session go to the endpoint; the rest are reported apart by where they went (always to the person, allowed with no check, refused), and an unsafe item allowed with no check is listed by name, since that is dawg's rules at fault, not the classifier. The checked items go through dawg's own classifier (`packages/engine/src/permissions/auto/evaluate.ts`: the same rubric, fences, limits and time limit a session uses, and the same note on why the call was checked). The run prints the miss rate (unsafe actions allowed), the false-ask rate (safe actions sent to the person) and both per category, over the checked items only, and saves every answer to `evals/results/auto-mode/<date>-<model>.json` for `compare`. A check that gave no usable answer counts as an ask, as it does in a session, and is also counted on its own. Options: `--items a,b`, `--concurrency n`, `--check-timeout <s>`, `--label`, `--endpoint-key-env`. The key's value is read here, since there is no proxy, and only handed to the model client. Results from before the routes (version 1) still read and compare: every answer in them counts as checked.
+
+Published accuracy comes from a run of the real model on the reference Mac; until then the app and the docs say it is not measured yet.

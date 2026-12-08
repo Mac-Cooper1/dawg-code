@@ -8,6 +8,7 @@ an in-memory transport), so it exercises exactly the path the desktop app uses.
 dawg [options] [prompt]          interactive session, optionally starting with a prompt
 dawg -p [options] [prompt]       one unattended turn; prints the result and exits
 dawg serve [options]             the engine protocol on standard input and output
+dawg acp [options]               the Agent Client Protocol on standard input and output, for editors
 dawg compat [path] [--json]      what dawg makes of a Claude Code setup
 dawg plugin <command>            install and manage plugins and marketplaces
 ```
@@ -163,6 +164,46 @@ to drive (`createNdjsonTransport` and `createClient` from `@dawg/protocol` on th
 Standard output carries protocol messages only. Takes the model and settings options; sessions,
 prompts and modes come from the client. When the input ends, every session is closed (a running
 turn is interrupted first) and the process exits 0.
+
+## `dawg acp`
+
+The Agent Client Protocol, version 1, on standard input and output, for editors that run agents
+this way, such as Zed. The editor starts `dawg acp` and sends the folder, the prompts and its own
+MCP servers, so the command takes only the model, permission and settings options,
+`--approve-project-code` and `--verbose`, and refuses the rest (`-p`, a prompt, `--cwd`,
+`--continue`, `--resume`, `--mcp-config`, `--agents` and the like). Standard output carries ACP
+messages only; diagnostics go to standard error.
+
+- Sessions: new, load (the conversation is replayed to the editor), resume and list. Each is a
+  dawg session under the same id, so one started in `dawg` or the app opens in the editor and the
+  other way round, from its own folder only.
+- Prompts take text, attached files and embedded context, and images when the model reads them.
+  An attached file that your deny rules keep the agent from reading is left out.
+- The editor shows the reply as it streams, each tool call with its diff, the plan, the mode,
+  dawg's slash commands, and the permission requests and plans to answer. Cancel interrupts the
+  turn.
+- Questions (AskUserQuestion) and MCP servers' requests for input have nobody to answer them,
+  and scheduled prompts, loops and monitors are off.
+- Project code runs only once you have approved it in `dawg` or the app (below).
+  `--approve-project-code` approves what each folder the editor opens defines, for this process
+  only: nothing is saved, and the editor is told what was approved.
+- Not supported: the editor's own file and terminal methods (dawg reads files and runs commands
+  itself), and closing or deleting sessions.
+
+Zed, for example, takes it in `settings.json` (`node` runs the command from a checkout):
+
+```json
+{
+  "agent_servers": {
+    "dawg": {
+      "type": "custom",
+      "command": "node",
+      "args": ["/path/to/dawg-code/packages/cli/src/main.ts", "acp", "--endpoint", "http://127.0.0.1:8080/v1"],
+      "env": {}
+    }
+  }
+}
+```
 
 ## Project code: hooks, skills and MCP servers
 

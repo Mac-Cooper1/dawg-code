@@ -46,6 +46,8 @@ import type { CompatItem, CompatSource } from "@dawg/protocol";
 import { languageServerDefinitions } from "../lsp/trust.ts";
 import { launchDefinitions, launchIdsIn } from "../preview/trust.ts";
 import { statusLineDefinitions, statusLineIdsIn } from "../status-line/trust.ts";
+import { isWorkflowFile } from "../workflows/saved.ts";
+import { workflowDefinitions, workflowIdsIn } from "../workflows/trust.ts";
 import { fileExists, readConsentJson, readConsentText } from "./files.ts";
 
 /** One definition that needs consent, as the trust dialog lists it. */
@@ -331,7 +333,9 @@ function agentDefinition(def: AgentDefinition): TrustDefinition | null {
   if (!isProjectAgentCode(def) || def.status === "invalid") return null;
   const grants = toolGrants(def);
   const mode =
-    def.permissionMode === "acceptEdits" || def.permissionMode === "bypassPermissions"
+    def.permissionMode === "acceptEdits" ||
+    def.permissionMode === "auto" ||
+    def.permissionMode === "bypassPermissions"
       ? def.permissionMode
       : null;
   const notes: string[] = [];
@@ -560,9 +564,21 @@ export async function collectDefinitions(options: CollectOptions): Promise<Trust
   const servers = await languageServerDefinitions(options);
   // Round 6: the preview servers in the project's launch files (../preview/trust.ts).
   const launch = await launchDefinitions(options);
+  // Round 7: the project's saved workflows (../workflows/trust.ts).
+  const workflows = await workflowDefinitions(options);
   // One handler written identically in two files is one definition for each file: both files
   // must be approved, since either could change on its own.
-  return [...hooks, ...skills, ...mcp, ...agents, ...hosts, ...statusLines, ...servers, ...launch];
+  return [
+    ...hooks,
+    ...skills,
+    ...mcp,
+    ...agents,
+    ...hosts,
+    ...statusLines,
+    ...servers,
+    ...launch,
+    ...workflows,
+  ];
 }
 
 /** The hashes of the definitions in one file now, for checking a hook still is what was approved. */
@@ -592,6 +608,8 @@ async function unusable(file: string): Promise<FileDefinitions> {
 }
 
 export async function readDefinitionsIn(source: CompatSource): Promise<FileDefinitions> {
+  // Round 7: a saved workflow's script (../workflows/trust.ts).
+  if (isWorkflowFile(source.path)) return workflowIdsIn(source);
   if (source.path.endsWith(".md")) {
     if (isAgentFile(source.path)) {
       const def = await readAgentFile(source.path, source);

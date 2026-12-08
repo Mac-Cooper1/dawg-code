@@ -16,10 +16,12 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.13.0",
     "@dawg/compat": "workspace:*",
     "@dawg/engine": "workspace:*",
     "@dawg/models": "workspace:*",
-    "@dawg/protocol": "workspace:*"
+    "@dawg/protocol": "workspace:*",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@dawg/mock-model": "workspace:*"

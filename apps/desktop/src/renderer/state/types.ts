@@ -16,6 +16,7 @@
  * This file is a contract. Add fields freely; rename or remove only deliberately.
  */
 import type {
+  AutoModeCheck,
   BackgroundTask,
   Checkpoint,
   CodeApproval,
@@ -62,6 +63,7 @@ import type {
   ToolOutcome,
   TurnOrigin,
   Usage,
+  WorkflowRun,
 } from "@dawg/protocol";
 import type {
   AddedModelFile,
@@ -204,6 +206,8 @@ export interface ToolCallItem extends ItemBase {
    * agent belongs to its own call, so this card keeps the state of the task it started.
    */
   agent?: SubagentInfo;
+  /** Round 7: what auto mode's safety check said about the call, from `tool.finished`. */
+  autoMode?: AutoModeCheck;
 }
 
 /** The task list as of the latest `tasks.updated` in a turn. One per turn, updated in place. */
@@ -441,6 +445,11 @@ export interface SessionView {
    * null until the engine sends them.
    */
   schedules: SchedulesState | null;
+  /**
+   * Round 7: the session's workflow runs, oldest first, each as its latest `workflow.updated`
+   * (or the snapshot) says.
+   */
+  workflows: WorkflowRun[];
   /**
    * Round 6: the session's pull request and checks, from the snapshot and `pullRequest.updated`
    * (state/pull-requests.ts); null until the engine sends them.
@@ -1010,6 +1019,8 @@ export interface TasksPaneView {
   agents: readonly SubagentInfo[];
   /** Round 6: its scheduled prompts and loops, and whether they fire; null when not known. */
   schedules: SchedulesState | null;
+  /** Round 7: its workflow runs, oldest first. Their agents are not among `agents`. */
+  workflows: readonly WorkflowRun[];
 }
 
 /** A subagent's transcript, shown read-only in place of its parent session's. */
@@ -1365,6 +1376,8 @@ export interface AppActions extends PluginActions, OutputStyleActions, PullReque
   stopBackground(sessionId: SessionId, taskId: string): Promise<boolean>;
   /** Round 6: cancels a scheduled prompt or loop (`schedules.cancel`). False when it failed. */
   cancelSchedule(sessionId: SessionId, id: string): Promise<boolean>;
+  /** Round 7: stops a workflow run and its agents (`workflow.cancel`). False when it failed. */
+  cancelWorkflow(sessionId: SessionId, runId: string): Promise<boolean>;
 
   // --- Subagents ---------------------------------------------------------------------------------
   /**

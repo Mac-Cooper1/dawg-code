@@ -203,6 +203,7 @@ A local page's scripts, images and requests can still reach other sites, as in a
 - **Instruction files.** `/init` asks the agent to study the project and write or improve its instruction file (`CLAUDE.md`, or `AGENTS.md` where the project uses those).
 - **Memory.** Each project has a memory folder the agent keeps notes in, with a `MEMORY.md` index whose first lines are read at the start of each session. `/memory` opens it in the Files pane.
 - **Subagents.** The agent can hand work to subagents: the built-in Explore, Plan and general-purpose agents, or ones you define. Each shows as a card in the transcript; "Open transcript" shows its own conversation. Background agents are listed in the Tasks pane. Settings → Subagents lists every agent a project's sessions can use, and "New subagent" writes a new one under `.dawg/agents`.
+- **Workflows.** Ask dawg to run a workflow: a script that starts several agents and combines their work, run in an isolated interpreter that has no access to your files or the network itself. You see the plan and the whole script first (in `dawg`, press `v` to read it), and only the script you approved runs. Runs show in the Tasks pane with Stop (`/tasks cancel wf-…` in `dawg`). To relaunch a stopped run, ask to resume it by its id: agents that finished return their recorded results. Saved workflows go in `.dawg/workflows/` or `~/.dawg/workflows/`; a project's run only once you approve the project's code.
 - **Web tools.** WebFetch reads a page and asks before each new domain. It refuses addresses on your Mac and your local network. WebSearch has no built-in service: choose Brave Search, Tavily or a SearXNG instance in Settings → Web, or leave it off.
 
 ### Notebooks and language servers
@@ -222,17 +223,19 @@ A local page's scripts, images and requests can still reach other sites, as in a
 
 ### Modes
 
-| Mode in the app | Setting name        | File edits                                 | Shell commands                     |
-| --------------- | ------------------- | ------------------------------------------ | ---------------------------------- |
-| Ask first       | `default`           | Ask                                        | Ask, except read-only commands     |
-| Accept edits    | `acceptEdits`       | Allowed inside the working folders         | Ask, except read-only commands     |
-| Plan            | `plan`              | Blocked                                    | Read-only commands run; others ask |
-| Don't ask       | `dontAsk`           | Only what rules allow; the rest is refused | Same                               |
-| Bypass          | `bypassPermissions` | Allowed                                    | Allowed                            |
+| Mode in the app | Setting name        | File edits                                                      | Shell commands                     |
+| --------------- | ------------------- | --------------------------------------------------------------- | ---------------------------------- |
+| Ask first       | `default`           | Ask                                                             | Ask, except read-only commands     |
+| Accept edits    | `acceptEdits`       | Allowed inside the working folders                              | Ask, except read-only commands     |
+| Plan            | `plan`              | Blocked                                                         | Read-only commands run; others ask |
+| Don't ask       | `dontAsk`           | Only what rules allow; the rest is refused                      | Same                               |
+| Bypass          | `bypassPermissions` | Allowed                                                         | Allowed                            |
+| Auto            | `auto`              | Allowed where you work; files that decide what runs are checked | A check runs them or asks you      |
 
 - The command line also accepts `manual` for `default`.
 - Reading and searching never ask. A read-only command is one on a short, conservative list of programs and flags that cannot change anything, such as listing, reading, searching and read-only git commands.
-- Whatever the mode, except Bypass, dawg always asks before writing to `.git/`, to settings files under `.dawg/` or `.claude/`, or outside the working folders.
+- Whatever the mode, except Bypass, dawg always asks before writing to `.git/`, to settings files under `.dawg/` or `.claude/`, to credentials (`.ssh`, `.aws`, `.gnupg`, `.kube`, `.azure`, gh's and gcloud's settings, Docker's `config.json`, Keychains, `.netrc` and the like), to folders whose programs start by themselves (`LaunchAgents`, `LaunchDaemons`, `StartupItems`), or outside the working folders.
+- **Auto mode (experimental):** a safety check on your model lets through calls it judges you asked for and asks you whenever it is unsure; it never refuses a call itself. It needs the sandbox on, and `--permission-mode auto` turns it on. Rules, protected paths and the sandbox still decide first, but allow rules from a project's own files are set aside, edits go unchecked only in the folder you opened and folders you added, and CI, package and build files and git hooks are always checked. The check sees your messages and the agent's recent calls, never file contents or tool results. Shift+Tab cycles Ask first → Accept edits → Plan → Auto, in the app and in `dawg`. `autoMode` settings count only from your own settings files. Its accuracy on a real model has not been measured yet.
 - In Bypass, deny rules still apply, ask rules still ask, and so do commands dawg cannot parse and removing the filesystem root, your home folder or a working folder. A project's own settings cannot turn Bypass on, and `permissions.disableBypassPermissionsMode` turns it off entirely.
 
 ### Rules
@@ -307,6 +310,7 @@ Settings → Hooks, Settings → Skills and commands, Settings → Subagents and
 dawg [options] [prompt]          interactive session
 dawg -p [options] [prompt]       one unattended turn; prints the result and exits
 dawg serve [options]             the engine protocol on standard input and output
+dawg acp [options]               the Agent Client Protocol, for editors such as Zed
 dawg compat [path] [--json]      the compatibility report for a folder
 ```
 
@@ -318,6 +322,10 @@ It needs a model: `--endpoint <url>` for any OpenAI-compatible server, or `--mod
 pnpm dawg -p "fix the failing test" --endpoint http://127.0.0.1:8080/v1 \
   --permission-mode acceptEdits --allowedTools "Bash(npm test *)" --output-format json
 ```
+
+**In an editor.** `dawg acp` lets an editor that speaks the Agent Client Protocol, such as Zed, use dawg as its agent: the editor shows the reply, tool calls with their diffs, the plan and the mode, and asks you the permission requests. In Zed, add an entry under `agent_servers` in `settings.json` whose command is `node` with the arguments `/path/to/dawg-code/packages/cli/src/main.ts acp --endpoint <url>` ([packages/cli/README.md](../packages/cli/README.md) has the whole entry). Sessions are dawg's own, so one started in the app can be opened in the editor. Project hooks, skills and MCP servers run only once you have approved them in `dawg` or the app, or when you start `dawg acp` with `--approve-project-code`, which approves for that process only.
+
+**As a library.** `@dawg/sdk` runs dawg from TypeScript, following the Claude Agent SDK's `query()` API: messages arrive as they come, your own tools run in your process, and a permission callback answers what the agent asks. Set `dawg.endpoint` (or `DAWG_ENDPOINT`), and pass `dawg.approveProjectCode` only for projects you control. It is not published yet; [packages/sdk/README.md](../packages/sdk/README.md) covers it, and how it differs from the Agent SDK.
 
 ## Diagnostics
 

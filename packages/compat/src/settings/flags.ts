@@ -16,6 +16,12 @@ export interface SettingsFlags {
   env?: Readonly<Record<string, string>>;
   /** Added (Phase 4, sandbox): `--sandbox`, which turns the sandbox on for the session. */
   sandbox?: boolean;
+  /**
+   * Added (Phase 5, round 7): turns bypassPermissions mode off, as
+   * `permissions.disableBypassPermissionsMode` does. `@dawg/sdk` sets it unless the caller passed
+   * `allowDangerouslySkipPermissions`.
+   */
+  bypassDisabled?: boolean;
 }
 
 function isSeparator(ch: string): boolean {

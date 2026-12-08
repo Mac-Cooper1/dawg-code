@@ -13,11 +13,19 @@ import { languageServerReportItems } from "../lsp/report.ts";
 import { outputStyleReportItems } from "../output-styles/report.ts";
 import { scheduleReportItems } from "../schedule/report.ts";
 import { statusLineReportItems } from "../status-line/report.ts";
+import { autoModeReportProvider } from "./auto-mode.ts";
 import { configRoots, displayPath, isDirectory, listFiles, readText, stem } from "./files.ts";
 import type { ReportContext, ReportProvider } from "./types.ts";
 
-export const PHASE_5 = {
-  workflows: "Workflows arrive in Phase 5.",
+/**
+ * Round 7: what a saved workflow file does in dawg. Notes for the parts of a script dawg accepts
+ * but does not act on are added when the file's text mentions them.
+ */
+export const WORKFLOW_NOTES = {
+  runs: "The model runs it by name with the Workflow tool; each run asks first as your permission mode says, and its agents work under the session's permissions.",
+  command: "Not offered as a slash command of its own: ask for it by name.",
+  stallMs:
+    "Uses stallMs: accepted, but dawg does not restart a stalled agent yet, so it waits for it.",
 } as const;
 
 function other(
@@ -29,7 +37,11 @@ function other(
   return { kind: "other", name, source, status, notes };
 }
 
-/** `workflows/*.js` in Claude Code's folders. */
+/**
+ * `workflows/*.js` in Claude Code's folders and dawg's (round 7: supported). Named by the file
+ * here; the engine renames each by its `meta.name`, marks one it cannot run as invalid, and adds
+ * consent for a project's (engine/src/workflows/report.ts).
+ */
 async function workflows(context: ReportContext): Promise<CompatItem[]> {
   const items: CompatItem[] = [];
   for (const root of configRoots(context)) {
@@ -37,7 +49,18 @@ async function workflows(context: ReportContext): Promise<CompatItem[]> {
     if (!(await isDirectory(dir))) continue;
     for (const path of await listFiles(dir, ".js", { recursive: false })) {
       const source = { path, origin: root.origin, scope: root.scope };
-      items.push(other(`Workflow: /${stem(path)}`, source, "not-supported", [PHASE_5.workflows]));
+      const read = await readText(path);
+      if (read.kind === "invalid") {
+        items.push(other(`Workflow: ${stem(path)}`, source, "invalid", [read.message]));
+        continue;
+      }
+      const text = read.kind === "ok" ? read.text : "";
+      const notes: string[] = [WORKFLOW_NOTES.runs, WORKFLOW_NOTES.command];
+      const stall = /\bstallMs\b/.test(text);
+      if (stall) notes.push(WORKFLOW_NOTES.stallMs);
+      items.push(
+        other(`Workflow: ${stem(path)}`, source, stall ? "partly-supported" : "loaded", notes),
+      );
     }
   }
   return items;
@@ -107,6 +130,8 @@ export const otherProvider: ReportProvider = async (context) => {
     launchReportItems(context),
     // Round 6: what changes scheduled prompts and /loop: settings env, loop.md (../schedule).
     scheduleReportItems(context),
+    // Round 7: auto mode's settings, from the person's own files only (./auto-mode.ts).
+    autoModeReportProvider(context),
   ]);
   return parts.flat();
 };

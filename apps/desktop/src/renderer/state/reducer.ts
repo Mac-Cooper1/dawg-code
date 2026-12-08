@@ -16,6 +16,7 @@ import type {
   SessionSnapshot,
   SessionSummary,
   SubagentInfo,
+  WorkflowRun,
 } from "@dawg/protocol";
 import { basename } from "../lib/format.ts";
 import {
@@ -114,6 +115,7 @@ function newSession(summary: SessionSummary, open: boolean): MutableSession {
     usage: null,
     statusLine: null,
     schedules: null,
+    workflows: [],
     pullRequest: null,
     commands: [],
     activeTurnId: null,
@@ -219,6 +221,8 @@ function applySnapshot(draft: Draft, snapshot: SessionSnapshot): void {
   session.statusLine = snapshot.statusLine ?? null;
   // Round 6: an engine without scheduled prompts sends none.
   session.schedules = snapshot.schedules ?? null;
+  // Round 7: an engine without workflows sends none.
+  session.workflows = snapshot.workflows ?? [];
   // Round 6: an engine without pull request lookups sends none.
   session.pullRequest = snapshot.pullRequest ?? null;
   session.commands = snapshot.commands;
@@ -417,6 +421,10 @@ function applyEvent(draft: Draft, event: EngineEvent, live: boolean): void {
       session.schedules = { tasks, active, inactiveReason };
       return;
     }
+    // Round 7: a workflow run started, moved on or ended.
+    case "workflow.updated":
+      session.workflows = withWorkflow(session.workflows ?? [], event.payload.run);
+      return;
     case "compaction.started":
       session.compactionId = event.payload.compactionId;
       touch(session, event.payload.time);
@@ -451,6 +459,13 @@ function withBackgroundTask(list: BackgroundTask[], task: BackgroundTask): Backg
 }
 
 /** The list with `agent` in it, as `withBackgroundTask` does for commands (by `agentId`). */
+/** Round 7: the list with `run` in its place (by `runId`), or added at the end. */
+function withWorkflow(list: WorkflowRun[], run: WorkflowRun): WorkflowRun[] {
+  const index = list.findIndex((candidate) => candidate.runId === run.runId);
+  if (index === -1) return [...list, run];
+  return list.map((candidate, i) => (i === index ? run : candidate));
+}
+
 function withSubagent(list: SubagentInfo[], agent: SubagentInfo): SubagentInfo[] {
   const index = list.findIndex((candidate) => candidate.agentId === agent.agentId);
   if (index === -1) return [...list, agent];
