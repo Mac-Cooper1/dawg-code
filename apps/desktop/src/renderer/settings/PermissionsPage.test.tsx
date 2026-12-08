@@ -246,6 +246,31 @@ describe.each(THEMES)("PermissionsPage (%s)", (theme) => {
     expect(screen.getByText("No settings file sets a mode, so this is the default.")).toBeVisible();
   });
 
+  it("offers auto mode, labelled experimental, only in the person's own settings", async () => {
+    const { fake, user } = setup(theme);
+    const projectSelect = await within(await waitFor(() => personal())).findByRole("combobox", {
+      name: "Default mode",
+    });
+    expect(within(projectSelect).queryByRole("option", { name: /^Auto/ })).toBeNull();
+    const own = within(yours()).getByRole("combobox", { name: "Default mode" });
+    expect(within(own).getByRole("option", { name: "Auto (experimental)" })).toBeInTheDocument();
+    // What it does and what it needs, said where it is chosen and read with the select.
+    const note = within(yours()).getByText(/^Auto mode:/);
+    expect(note).toHaveTextContent("Experimental");
+    expect(note).toHaveTextContent("It needs the sandbox on.");
+    expect(note).toHaveTextContent("Its accuracy is not measured yet.");
+    expect(own).toHaveAttribute("aria-describedby", note.id);
+
+    await user.selectOptions(own, "auto");
+    await waitFor(() => expect(fake.files.get(PATHS.user)?.defaultMode).toBe("auto"));
+    const summary = screen.getByText(/New sessions start in/);
+    expect(within(summary).getByText("Experimental")).toBeVisible();
+    // The sandbox is off here, so sessions cannot start in it yet.
+    expect(
+      screen.getByText("The sandbox is off, so new sessions start in Ask first until it is on."),
+    ).toBeVisible();
+  });
+
   it("shows a failed save as a one-line notice that can be dismissed", async () => {
     const { fake, user } = setup(theme, { [PATHS.local]: { allow: ["Read"] } });
     await waitFor(() => expect(rulesIn(personal(), "Allow")).toEqual(["Read"]));

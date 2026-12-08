@@ -75,7 +75,11 @@ function pendingPower(def: AgentDefinition): { what: string; plural: boolean } {
     const grants = toolGrants(def);
     if (grants.length > 0)
       parts.push({ text: `its tool grants (${grants.join(", ")})`, plural: true });
-    if (def.permissionMode === "acceptEdits" || def.permissionMode === "bypassPermissions") {
+    if (
+      def.permissionMode === "acceptEdits" ||
+      def.permissionMode === "auto" ||
+      def.permissionMode === "bypassPermissions"
+    ) {
       parts.push({ text: `its ${def.permissionMode} mode`, plural: false });
     }
   }

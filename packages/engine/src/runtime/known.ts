@@ -16,6 +16,8 @@ const MODES: readonly PermissionMode[] = [
   "default",
   "acceptEdits",
   "plan",
+  // Round 7.
+  "auto",
   "dontAsk",
   "bypassPermissions",
 ];

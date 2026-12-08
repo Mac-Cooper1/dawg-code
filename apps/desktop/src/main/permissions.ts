@@ -199,6 +199,12 @@ export function createPermissionSettingsService(
         "Only your own settings can start sessions in bypassPermissions mode; a project's settings cannot.",
       );
     }
+    // Round 7: as documented, a project's settings cannot start sessions in auto mode either.
+    if (input.defaultMode === "auto" && input.scope !== "user") {
+      throw new Error(
+        "Only your own settings can start sessions in auto mode; a project's settings cannot.",
+      );
+    }
     const projectDir = input.scope === "user" ? null : input.projectDir;
     const file = dawgSettingsPath(input.scope, { projectDir, homeDir });
 

@@ -25,6 +25,12 @@ export interface CodeTrust {
    */
   decide(projectDir: string, hash: string, approved: boolean): Promise<boolean>;
   /**
+   * Round 7: approves the definitions with this hash for as long as this process runs, and
+   * writes nothing (`dawg acp --approve-project-code`). Rejects as `decide` does. Absent in
+   * stores that cannot.
+   */
+  approveForNow?(projectDir: string, hash: string): Promise<void>;
+  /**
    * Whether code defined in this file may run now, for a session in `projectDir`. False when the
    * file is there but cannot be read as its loader reads it.
    */

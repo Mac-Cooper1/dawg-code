@@ -11,6 +11,7 @@ import type {
   SessionStatus,
   TaskItem,
   Usage,
+  WorkflowRun,
 } from "@dawg/protocol";
 
 export interface OpenTurn {
@@ -51,6 +52,8 @@ export class SessionState {
   usage: Usage | null = null;
   /** Round 6: the latest list of scheduled prompts and loops; null until one is made. */
   schedules: SchedulesState | null = null;
+  /** Round 7: each workflow run's latest state, by run id, oldest first. */
+  readonly workflows = new Map<string, WorkflowRun>();
   /** Oldest first. */
   readonly pending = new Map<string, PendingRequest>();
   turn: OpenTurn | null = null;
@@ -82,6 +85,9 @@ export class SessionState {
         this.schedules = { tasks: tasks.map((t) => ({ ...t })), active, inactiveReason };
         return;
       }
+      case "workflow.updated":
+        this.workflows.set(event.payload.run.runId, event.payload.run);
+        return;
       case "usage.updated":
         this.usage = event.payload.usage;
         return;

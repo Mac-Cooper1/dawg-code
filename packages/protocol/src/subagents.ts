@@ -99,6 +99,11 @@ export const SubagentInfoSchema = SubagentLabelSchema.extend({
    * with the session's agents, so a resumed session still refuses.
    */
   stoppedByPerson: z.boolean().optional(),
+  /**
+   * Added (Phase 5, round 7): the workflow run that started it with `agent()` (workflows.ts).
+   * Its progress shows with the run rather than among the background agents.
+   */
+  workflowRunId: z.string().min(1).optional(),
 });
 export type SubagentInfo = z.infer<typeof SubagentInfoSchema>;
 

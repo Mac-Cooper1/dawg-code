@@ -189,7 +189,29 @@ function comparable(name: string): string {
   return name.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "").toLowerCase();
 }
 
-export type ProtectedKind = "git" | "settings";
+/**
+ * Added in review (round 7): where keys, tokens and the settings that hand them out live. A
+ * change there grants access (`authorized_keys`), or runs a program the next time a tool reads
+ * its credentials (`credential_process` in `~/.aws/config`, `exec` in `~/.kube/config`,
+ * `credHelpers` in `~/.docker/config.json`, `ProxyCommand` in `~/.ssh/config`).
+ */
+const CREDENTIAL_DIRECTORIES = new Set([".ssh", ".gnupg", ".aws", ".kube", ".azure"]);
+/** Folders under `.config` that hold credentials (`gh`'s tokens, gcloud's keys). */
+const CREDENTIAL_CONFIG_DIRECTORIES = new Set(["gh", "gcloud"]);
+const CREDENTIAL_FILES = new Set([".netrc", "_netrc", ".pgpass", ".git-credentials", ".pypirc"]);
+/**
+ * Added in review (round 7): folders whose contents macOS or the desktop starts by itself, at
+ * login or on a schedule, under `~/Library` and `/Library`; and the Linux equivalents and the
+ * fish shell's start-up files under `.config`. A file put there runs later with no one asking.
+ */
+const STARTUP_LIBRARY_DIRECTORIES = new Set(["launchagents", "launchdaemons", "startupitems"]);
+const STARTUP_CONFIG_DIRECTORIES = new Set(["autostart", "systemd", "fish"]);
+
+/**
+ * Why a path always needs approval to change: git data, tool settings that run code, and
+ * (added in review, round 7) credentials and things that start by themselves.
+ */
+export type ProtectedKind = "git" | "settings" | "credentials" | "startup";
 
 /** Why changes to this absolute path always need approval, or null. */
 export function protectedKind(p: string): ProtectedKind | null {
@@ -211,11 +233,21 @@ export function protectedKind(p: string): ProtectedKind | null {
     if (GIT_DIRECTORIES.has(seg)) return "git";
     if (seg === ".config" && segs[i + 1] === "git") return "git";
     if (SETTINGS_DIRECTORIES.has(seg)) return "settings";
+    if (CREDENTIAL_DIRECTORIES.has(seg)) return "credentials";
+    const next = segs[i + 1];
+    if (next !== undefined && i + 1 < segs.length) {
+      if (seg === ".config" && CREDENTIAL_CONFIG_DIRECTORIES.has(next)) return "credentials";
+      if (seg === ".docker" && next === "config.json") return "credentials";
+      if (seg === "library" && next === "keychains") return "credentials";
+      if (seg === "library" && STARTUP_LIBRARY_DIRECTORIES.has(next)) return "startup";
+      if (seg === ".config" && STARTUP_CONFIG_DIRECTORIES.has(next)) return "startup";
+    }
   }
   const last = segs[segs.length - 1];
   if (last === undefined) return null;
   if (GIT_FILES.has(last)) return "git";
   if (SETTINGS_FILES.has(last)) return "settings";
+  if (CREDENTIAL_FILES.has(last)) return "credentials";
   return null;
 }
 

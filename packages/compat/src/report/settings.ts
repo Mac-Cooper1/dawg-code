@@ -93,6 +93,8 @@ export const settingsProvider: ReportProvider = async (context) => {
     for (const problem of file.problems) {
       // The sandbox's own item (../sandbox/report.ts) reports problems with its keys.
       if (problem.key?.startsWith("sandbox") === true) continue;
+      // Round 7: so does auto mode's (./auto-mode.ts).
+      if (problem.key === "autoMode" || problem.key?.startsWith("autoMode.") === true) continue;
       item.notes.push(sentence(`${problem.key}: ${problem.message}`));
     }
     if (item.notes.length > 0) item.status = "partly-supported";

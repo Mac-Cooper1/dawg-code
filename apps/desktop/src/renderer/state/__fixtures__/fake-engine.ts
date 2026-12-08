@@ -249,6 +249,17 @@ export class FakeEngine {
         session.snapshot = { ...session.snapshot, schedules: { tasks, active, inactiveReason } };
         break;
       }
+      // Round 7: and the latest state of each workflow run.
+      case "workflow.updated": {
+        const { run } = event.payload;
+        const list = session.snapshot.workflows ?? [];
+        const index = list.findIndex((candidate) => candidate.runId === run.runId);
+        session.snapshot = {
+          ...session.snapshot,
+          workflows: index === -1 ? [...list, run] : list.map((old, i) => (i === index ? run : old)),
+        };
+        break;
+      }
       case "background.updated": {
         const { task } = event.payload;
         const list = session.snapshot.background;
@@ -570,6 +581,34 @@ export class FakeEngine {
           tasks: state.tasks.filter((task) => task.id !== params.id),
         });
         return { cancelled: true };
+      },
+      // Round 7: stops a workflow run the snapshot lists, and its agents still working.
+      "workflow.cancel": (params) => {
+        const run = (known(params.sessionId).snapshot.workflows ?? []).find(
+          (candidate) => candidate.runId === params.runId,
+        );
+        if (run === undefined) {
+          throw new RpcError(ErrorCodes.InvalidParams, `No workflow run ${params.runId}`);
+        }
+        if (run.status !== "running") return { stopped: false };
+        const ended = this.time + 100;
+        this.emit(params.sessionId, "workflow.updated", {
+          run: {
+            ...run,
+            status: "stopped",
+            endedAt: ended,
+            error: "Stopped by you.",
+            phases: run.phases.map((phase) => ({
+              ...phase,
+              agents: phase.agents.map((agent) =>
+                agent.state === "running" || agent.state === "queued" || agent.state === "pending"
+                  ? { ...agent, state: "stopped" as const, queuePosition: null, endedAt: ended }
+                  : agent,
+              ),
+            })),
+          },
+        });
+        return { stopped: true };
       },
       // Round 6: the pull request the snapshot holds; a failing Actions job's log is canned.
       "pullRequest.status": (params) => ({

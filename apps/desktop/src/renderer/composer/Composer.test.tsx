@@ -309,6 +309,7 @@ describe.each(THEMES)("Composer (%s)", (theme) => {
     it.each([
       ["default", "Ask first", undefined],
       ["plan", "Plan", styles.toneBlue],
+      ["auto", "Auto", styles.toneAmber],
       ["dontAsk", "Don’t ask", styles.toneAmber],
       ["bypassPermissions", "Bypass", styles.toneRed],
     ] as const)("tones %s", (mode, label, tone) => {
@@ -320,7 +321,7 @@ describe.each(THEMES)("Composer (%s)", (theme) => {
       }
     });
 
-    it("lists the five modes with the current one checked, and picks one", async () => {
+    it("lists the six modes with the current one checked, and picks one", async () => {
       const { on, user } = setup(theme);
       await user.click(screen.getByRole("button", { name: "Permission mode: Accept edits" }));
       const menu = screen.getByRole("menu");
@@ -330,6 +331,8 @@ describe.each(THEMES)("Composer (%s)", (theme) => {
         "Ask firstAsks before every edit and command",
         "Accept editsEdits apply; commands still ask",
         "PlanReads and plans; changes nothing",
+        // Round 7: auto mode, labelled experimental, with what it needs.
+        "Auto ExperimentalA safety check lets calls you asked for run; the rest ask. Needs the sandbox",
         "Don’t askOnly what rules allow; the rest is refused",
         "BypassEverything runs without asking",
       ]);

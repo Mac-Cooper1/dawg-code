@@ -21,12 +21,14 @@ import {
   type EngineEvent,
   type EventPayload,
   type PendingRequest,
+  type PermissionRequest,
   type PermissionResponse,
   type PlanResponse,
   type QuestionAnswer,
   type QuestionResponse,
   RpcError,
   type SessionSnapshot,
+  type WorkflowRun,
 } from "@dawg/protocol";
 import type { CliOptions } from "./args.ts";
 import { answerElicitation } from "./elicitation.ts";
@@ -36,13 +38,17 @@ import type { Io } from "./io.ts";
 import { CliKeybindings, type LineEditor } from "./keybindings.ts";
 import { openInBrowser, signInFromTerminal } from "./mcp-sign-in.ts";
 import { importMemoryInteractively } from "./memory-import.ts";
+import { AUTO_MODE_NOTE, cycleMode } from "./mode-cycle.ts";
 import {
   agentLine,
+  autoModeLine,
   colourOn,
   diffLines,
   permissionLines,
   sandboxLine,
+  scriptLines,
   toolLine,
+  workflowLines,
 } from "./render.ts";
 import { editorCommand, openInEditor, rewindInteractively } from "./rewind.ts";
 import { openSession, runErrorFrom } from "./session.ts";
@@ -269,6 +275,43 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
       }
     });
   }
+  // Round 7: Shift+Tab cycles the permission mode (./mode-cycle.ts), auto included. Taken before
+  // readline and the person's keybindings see the key. Refused auto mode says why, once a lap.
+  let skipAuto = false;
+  /** Presses in a row go one after another, each from the mode the last one left. */
+  let cycling: Promise<void> = Promise.resolve();
+  const cycleOnce = async () => {
+    const sessionId = current?.session.id;
+    if (running === null || sessionId === undefined) return;
+    const { client, engine } = running;
+    const mode = engine.get(sessionId)?.mode ?? current?.session.mode ?? "default";
+    // The new mode's line (or the refusal) goes under the prompt line, which is drawn again after.
+    if (atPrompt && tty) io.stdout.write("\n");
+    const { next, refused } = await cycleMode({
+      mode,
+      skipAuto,
+      setMode: (next) => client.request("session.setMode", { sessionId, mode: next }),
+    });
+    skipAuto = refused !== null && next === "auto";
+    if (refused !== null) err(`(${refused} Shift+Tab again to go on to default mode.)`);
+    if (atPrompt && tty && !inputClosed) rl.prompt(true);
+  };
+  const shiftTab = () => {
+    cycling = cycling.then(cycleOnce).catch(() => {});
+  };
+  if (tty) {
+    const editor = rl as unknown as LineEditor;
+    const plain = editor._ttyWrite?.bind(rl);
+    if (plain !== undefined) {
+      editor._ttyWrite = (sequence, key) => {
+        if (key?.name === "tab" && key.shift === true && key.ctrl !== true && key.meta !== true) {
+          shiftTab();
+          return;
+        }
+        plain(sequence, key);
+      };
+    }
+  }
 
   try {
     running = await start(options, io, {
@@ -322,6 +365,8 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
     }
 
     const view = new View(io, () => current?.session.cwd ?? cwd);
+    // Round 7: the mode the session opened in, so the first change (Shift+Tab) is shown.
+    view.knowMode(current.session.mode);
     statusLine = current.statusLine ?? null;
     /**
      * Round 6: while a status line shows, the session's pull request is looked up for its `pr`
@@ -411,7 +456,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
         if (active === null && event.event === "permission.requested") {
           view.endLine();
           for (const l of permissionLines(event.payload.request, view.cwd())) view.line(l);
-          view.write(`${ALLOW_QUESTION}\n`);
+          view.write(`${permissionQuestion(event.payload.request)}\n`);
           askedAtPromptAfter = lines.count;
         }
         // A background agent's request for input takes several answers: stop waiting at the
@@ -663,12 +708,14 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
         // Round 6 review: a line typed before the question was shown does not answer it.
         if (tty && lines.lastTaken <= askedAtPromptAfter) {
           view.line("(typed before the question, so not taken as the answer)");
-          view.line(ALLOW_QUESTION);
+          view.line(permissionQuestion(idle.payload.request));
           continue;
         }
         const response = permissionAnswer(line);
         if (response === null) {
-          view.line(ALLOW_QUESTION);
+          // Round 7: v shows a workflow's script before the answer.
+          if (showsScript(idle.payload.request, line, view)) askedAtPromptAfter = lines.count;
+          view.line(permissionQuestion(idle.payload.request));
           continue;
         }
         requests.shift();
@@ -711,6 +758,8 @@ class View {
   #mode: string | null = null;
   /** Each subagent's state as last shown, so a line goes out only when it changes. */
   readonly #agents = new Map<string, string>();
+  /** Round 7: each workflow run as last shown, so only what changed gets a line. */
+  readonly #workflows = new Map<string, WorkflowRun>();
 
   constructor(io: Io, cwd: () => string) {
     this.#io = io;
@@ -719,6 +768,11 @@ class View {
 
   cwd(): string {
     return this.#cwd();
+  }
+
+  /** The mode the session is in now, without a line: later changes get one. */
+  knowMode(mode: string): void {
+    this.#mode = mode;
   }
 
   write(text: string): void {
@@ -752,6 +806,9 @@ class View {
         break;
       case "tool.finished": {
         this.line(toolLine(this.#started.get(event.payload.toolCallId), event.payload, cwd));
+        // Round 7: a call auto mode's check let run says so, with its reason.
+        const allowed = autoModeLine(event.payload);
+        if (allowed !== null) this.line(allowed);
         const blocked = sandboxLine(event.payload.display);
         if (blocked !== null) this.line(blocked);
         if (event.payload.display?.kind === "diff" && event.payload.outcome === "success") {
@@ -808,6 +865,8 @@ class View {
       case "session.updated":
         if (this.#mode !== null && event.payload.mode !== this.#mode) {
           this.line(`(mode: ${event.payload.mode})`);
+          // Round 7: what auto mode is, each time it is entered.
+          if (event.payload.mode === "auto") this.line(AUTO_MODE_NOTE);
         }
         this.#mode = event.payload.mode;
         break;
@@ -820,6 +879,8 @@ class View {
         break;
       case "subagent.updated": {
         const agent = event.payload.agent;
+        // Round 7: a workflow's agents are told of by phase (below), not one line each.
+        if (agent.workflowRunId !== undefined) break;
         const key = `${agent.status}/${agent.queuePosition ?? ""}`;
         if (this.#agents.get(agent.agentId) === key) break;
         this.#agents.set(agent.agentId, key);
@@ -831,6 +892,12 @@ class View {
         this.endLine();
         this.#io.stderr.write(`${skippedLine(event.payload, false)}\n`);
         break;
+      case "workflow.updated": {
+        const run = event.payload.run;
+        for (const l of workflowLines(run, this.#workflows.get(run.runId))) this.line(l);
+        this.#workflows.set(run.runId, run);
+        break;
+      }
       case "turn.finished":
         this.endLine();
         if (event.payload.stopReason === "interrupted") this.line("(interrupted)");
@@ -1075,14 +1142,34 @@ async function answerPermission(
   view.endLine();
   for (const l of permissionLines(payload.request, view.cwd())) view.line(l);
   for (;;) {
-    const line = await ask(lines, view, ALLOW_QUESTION, signal);
+    const line = await ask(lines, view, permissionQuestion(payload.request), signal);
     if (line === null) return { behavior: "deny", message: "No answer: the input ended." };
     const response = permissionAnswer(line);
     if (response !== null) return response;
+    showsScript(payload.request, line, view);
   }
 }
 
 const ALLOW_QUESTION = "Allow? y = once, a = always, n = deny (n <reason> to say why): ";
+/** Round 7: a workflow's question also offers its script, and "always" is for that workflow. */
+const WORKFLOW_QUESTION =
+  "Allow? y = once, a = always for this workflow, n = deny (n <reason> to say why), v = view the script: ";
+
+/** Review (round 7): a project file's script is asked about every time, so "always" is not offered. */
+const WORKFLOW_ONCE_QUESTION =
+  "Allow? y = once, n = deny (n <reason> to say why), v = view the script: ";
+
+function permissionQuestion(request: PermissionRequest): string {
+  if (request.workflow === undefined) return ALLOW_QUESTION;
+  return request.suggestions.length === 0 ? WORKFLOW_ONCE_QUESTION : WORKFLOW_QUESTION;
+}
+
+/** Prints a workflow's whole script when the line asks for it (v); true when it did. */
+function showsScript(request: PermissionRequest, line: string, view: View): boolean {
+  if (request.workflow === undefined || !/^v(iew)?$/i.test(line.trim())) return false;
+  for (const l of scriptLines(request.workflow)) view.line(l);
+  return true;
+}
 
 /** An answer to a permission request as typed, or null when the line is not one. */
 function permissionAnswer(line: string): PermissionResponse | null {

@@ -124,7 +124,7 @@ async function nextPortReply(trigger: "connect" | "none"): Promise<unknown> {
             method: "initialize",
             params: {
               // PROTOCOL_VERSION in @dawg/protocol; the page cannot import it.
-              protocolVersion: 2,
+              protocolVersion: 3,
               client: { name: "dawg-e2e", version: "0.0.0" },
               capabilities: {},
             },

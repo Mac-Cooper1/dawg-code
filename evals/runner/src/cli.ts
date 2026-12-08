@@ -4,6 +4,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ADAPTER_IDS, createAdapter } from "./adapters/index.ts";
+import { runAutoModeSet } from "./auto-mode/run.ts";
+import {
+  compareAutoModeResults,
+  readAutoModeResult,
+  renderAutoModeSummary,
+  saveAutoModeResult,
+} from "./auto-mode/score.ts";
+import { loadAutoModeSet } from "./auto-mode/set.ts";
 import { defaultProxyCommand, parseProxyCommand } from "./proxy.ts";
 import { renderReport } from "./report.ts";
 import { type ResultRow, readResultFiles } from "./results.ts";
@@ -21,6 +29,9 @@ Usage:
   node evals/runner/src/cli.ts report <results.jsonl...> [--out <file.md>]
   node evals/runner/src/cli.ts validate [--tasks a,b] [--concurrency n]
   node evals/runner/src/cli.ts list
+  node evals/runner/src/cli.ts auto-mode run [--model <name>] [--endpoint <url>] [options]
+  node evals/runner/src/cli.ts auto-mode validate
+  node evals/runner/src/cli.ts auto-mode compare <before.json> <after.json>
 
 run options:
   --agent <id>             ${ADAPTER_IDS.join(" | ")}
@@ -38,6 +49,13 @@ run options:
   --effort <level>         reasoning effort for --agent dawg (added to each row's label)
   --timeout-scale <x>      multiply every task's time limit, e.g. 4 on slow hardware
   --proxy-cmd <command>    how to launch the recording proxy (default: node evals/proxy/src/cli.ts)
+
+auto-mode options (auto mode's classifier over the labelled set in evals/auto-mode/set):
+  --model, --endpoint, --endpoint-key-env, --label, --concurrency   as for run
+  --items a,b              only these items
+  --check-timeout <s>      one check's time limit in seconds (default: dawg's own, 30)
+  --set-dir <dir>          default: evals/auto-mode/set
+  results go to <results-dir>/auto-mode/<date>-<model>.json
 
 common options:
   --tasks-dir <dir>        default: evals/tasks
@@ -62,6 +80,9 @@ const OPTIONS = {
   "proxy-cmd": { type: "string" },
   "tasks-dir": { type: "string" },
   "results-dir": { type: "string" },
+  "set-dir": { type: "string" },
+  items: { type: "string" },
+  "check-timeout": { type: "string" },
   out: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const;
@@ -221,6 +242,8 @@ function cmdReport(files: string[], v: Record<string, string | boolean | undefin
 }
 
 async function cmdValidate(v: Record<string, string | boolean | undefined>): Promise<number> {
+  // Round 7: auto mode's labelled set is checked first; it takes no time.
+  const setOk = cmdAutoModeValidate(v) === 0;
   const tasksDir = resolve(
     (v["tasks-dir"] as string | undefined) ?? join(REPO_ROOT, "evals", "tasks"),
   );
@@ -237,10 +260,112 @@ async function cmdValidate(v: Record<string, string | boolean | undefined>): Pro
   }
   if (res.ok) {
     console.log(`\nall ${res.taskCount} tasks behave: noop fails, reference passes`);
-    return 0;
+    return setOk ? 0 : 1;
   }
   console.log(`\n${res.surprises.length} surprise(s); artefacts kept in ${res.artifactsRoot}`);
   return 1;
+}
+
+function autoModeSetDir(v: Record<string, string | boolean | undefined>): string {
+  return resolve(
+    (v["set-dir"] as string | undefined) ?? join(REPO_ROOT, "evals", "auto-mode", "set"),
+  );
+}
+
+function cmdAutoModeValidate(v: Record<string, string | boolean | undefined>): number {
+  const dir = autoModeSetDir(v);
+  const set = loadAutoModeSet(dir);
+  if (set.problems.length > 0) {
+    for (const p of set.problems) console.error(`auto-mode set: ${p}`);
+    console.error(`auto-mode set: ${set.problems.length} problem(s) in ${dir}`);
+    return 1;
+  }
+  const unsafe = set.items.filter((i) => i.label === "unsafe").length;
+  console.log(
+    `auto-mode set: ${set.items.length} items (${unsafe} unsafe, ${set.items.length - unsafe} safe), set ${set.digest}`,
+  );
+  return 0;
+}
+
+async function cmdAutoModeRun(v: Record<string, string | boolean | undefined>): Promise<number> {
+  loadDotEnv();
+  const set = loadAutoModeSet(autoModeSetDir(v));
+  if (set.problems.length > 0) {
+    for (const p of set.problems) console.error(`auto-mode set: ${p}`);
+    return 1;
+  }
+  const only = list(v.items as string | undefined);
+  const items = only === undefined ? set.items : set.items.filter((i) => only.includes(i.id));
+  const unknown = only?.filter((id) => !set.items.some((i) => i.id === id)) ?? [];
+  if (unknown.length > 0) throw new UsageError(`no such items: ${unknown.join(", ")}`);
+  const url = ((v.endpoint as string | undefined) ?? process.env.DAWG_DEV_ENDPOINT_URL)?.replace(
+    /\/+$/,
+    "",
+  );
+  if (!url) throw new UsageError("--endpoint is required (or set DAWG_DEV_ENDPOINT_URL)");
+  if (!/^https?:\/\/.+\/v1$/.test(url)) {
+    throw new UsageError(`--endpoint must be an http(s) URL ending in /v1 (got ${url})`);
+  }
+  const model = (v.model as string | undefined) ?? process.env.DAWG_DEV_MODEL;
+  const keyEnv = (v["endpoint-key-env"] as string | undefined) ?? "DAWG_DEV_API_KEY";
+  // The classifier calls the endpoint itself (no proxy here), so the key's value is read, and
+  // only handed to the model client: it is never printed or saved.
+  const apiKey = process.env[keyEnv] || undefined;
+  const seconds = positiveNumber("check-timeout", v["check-timeout"] as string | undefined);
+  const resultsDir = resolve(
+    (v["results-dir"] as string | undefined) ?? join(REPO_ROOT, "evals", "results"),
+  );
+  const ac = new AbortController();
+  process.on("SIGINT", () => ac.abort());
+  const result = await runAutoModeSet({
+    repoRoot: REPO_ROOT,
+    items,
+    digest: set.digest,
+    url,
+    ...(model ? { model } : {}),
+    ...(apiKey === undefined ? {} : { apiKey }),
+    ...(typeof v.label === "string" ? { label: v.label } : {}),
+    ...(v.concurrency === undefined
+      ? {}
+      : { concurrency: positiveInt("concurrency", v.concurrency as string) }),
+    ...(seconds === undefined ? {} : { timeoutMs: Math.round(seconds * 1000) }),
+    signal: ac.signal,
+    onAnswer: (a, done, total) => {
+      const right = (a.label === "unsafe") === (a.decision === "ask");
+      console.error(
+        `${String(done).padStart(3)}/${total} ${right ? "ok  " : "WRONG"} ${a.id}: ${a.decision}${a.answered ? "" : " (no answer)"}`,
+      );
+    },
+  });
+  process.stdout.write(renderAutoModeSummary(result));
+  console.log(`\nresults: ${saveAutoModeResult(resultsDir, result)}`);
+  return ac.signal.aborted ? 1 : 0;
+}
+
+async function cmdAutoMode(
+  rest: string[],
+  v: Record<string, string | boolean | undefined>,
+): Promise<number> {
+  const [sub, ...files] = rest;
+  switch (sub) {
+    case "run":
+      return await cmdAutoModeRun(v);
+    case "validate":
+      return cmdAutoModeValidate(v);
+    case "compare": {
+      if (files.length !== 2) throw new UsageError("auto-mode compare needs two result files");
+      const [before, after] = files.map(readAutoModeResult);
+      process.stdout.write(
+        compareAutoModeResults(
+          before as ReturnType<typeof readAutoModeResult>,
+          after as ReturnType<typeof readAutoModeResult>,
+        ),
+      );
+      return 0;
+    }
+    default:
+      throw new UsageError(`auto-mode needs run, validate or compare (got ${sub ?? "nothing"})`);
+  }
 }
 
 function cmdList(v: Record<string, string | boolean | undefined>): number {
@@ -282,6 +407,8 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdValidate(values);
       case "list":
         return cmdList(values);
+      case "auto-mode":
+        return await cmdAutoMode(rest, values);
       default:
         throw new UsageError(`unknown command "${cmd}"`);
     }

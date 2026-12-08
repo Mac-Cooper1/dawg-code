@@ -1,0 +1,346 @@
+/**
+ * The ACP agent: `initialize`, the session methods and `session/cancel`, on the library's
+ * agent-side connection, over one in-process dawg engine. Each ACP session is a dawg session
+ * under the same id, so a session started in `dawg` or the app can be loaded in an editor and
+ * the other way round.
+ *
+ * Advertised, and nothing else: `loadSession`; prompts with embedded context, and images when
+ * the model takes them; MCP servers over HTTP and SSE (and stdio, which every agent takes);
+ * `session/list` and `session/resume`. No authentication: everything is local.
+ *
+ * Nothing the editor sends approves project code: there is no method for it, and `_meta` is
+ * never read. `--approve-project-code` on the command line approves what a project defines
+ * when one of its sessions opens, for this process only: an editor picks the folders, so
+ * nothing is saved, and the person is told in the editor what it approved. A stored session is
+ * opened only from its own folder.
+ */
+import { realpath } from "node:fs/promises";
+import path from "node:path";
+import {
+  type AgentConnection,
+  agent,
+  type ClientCapabilities,
+  PROTOCOL_VERSION,
+  RequestError,
+  type Stream,
+} from "@agentclientprotocol/sdk";
+import { loadSettings } from "@dawg/compat";
+import {
+  type Client,
+  type CompatItem,
+  type EngineEvent,
+  type MethodParams,
+  type PermissionMode,
+  PermissionModeSchema,
+  type SessionSnapshot,
+} from "@dawg/protocol";
+import type { CliOptions } from "../args.ts";
+import { settingsFlagsFrom } from "../engine.ts";
+import { contextWindowWarning } from "../session.ts";
+import { approvalLines } from "../trust.ts";
+import { AcpSession, acpError } from "./session.ts";
+import { bounded, mcpServersFrom } from "./translate.ts";
+
+export interface AcpAgentDeps {
+  /** dawg's protocol client, on the in-process engine. */
+  client: Client;
+  options: CliOptions;
+  homeDir: string;
+  version: string;
+  /** Whether the model new sessions use takes images. */
+  images: () => Promise<boolean>;
+  /**
+   * `--approve-project-code`: approves what the project defines now, for this process only.
+   * The items it approved; null when nothing waited.
+   */
+  approveForNow: (projectDir: string) => Promise<CompatItem[] | null>;
+  log: (line: string) => void;
+  verbose: (line: string) => void;
+}
+
+export interface AcpAgent {
+  connection: AgentConnection;
+  /** Resolves when the editor closed its end, or `close` was called. */
+  closed: Promise<void>;
+  close(): void;
+}
+
+export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
+  const { client, options, log, verbose } = deps;
+  const sessions = new Map<string, AcpSession>();
+  /** Events of sessions being loaded, until their `AcpSession` exists. */
+  const early = new Map<string, EngineEvent[]>();
+  let capabilities: ClientCapabilities = {};
+  let images = false;
+  let connection: AgentConnection | null = null;
+
+  const stopEvents = client.onEvent((event) => {
+    const id = event.payload.sessionId;
+    const session = sessions.get(id);
+    if (session !== undefined) session.handle(event);
+    else early.get(id)?.push(event);
+  });
+
+  const requireSession = (sessionId: string): AcpSession => {
+    const session = sessions.get(sessionId);
+    if (session === undefined) {
+      throw new RequestError(
+        -32002,
+        `Session ${sessionId} is not open on this connection; load it first.`,
+        { sessionId },
+      );
+    }
+    return session;
+  };
+
+  const absolute = (value: string, field: string) => {
+    if (!path.isAbsolute(value)) {
+      throw new RequestError(-32602, `${field} must be an absolute path, not "${value}".`);
+    }
+  };
+
+  /** The modes a session may switch to: every mode, less bypass where settings turn it off. */
+  const allowedModes = async (snapshot: SessionSnapshot): Promise<PermissionMode[]> => {
+    const all = [...PermissionModeSchema.options];
+    try {
+      const settings = await loadSettings({
+        projectDir: snapshot.session.cwd,
+        localDir: snapshot.session.projectDir,
+        homeDir: deps.homeDir,
+        flags: settingsFlagsFrom(options),
+      });
+      return settings.permissions.bypassDisabled
+        ? all.filter((mode) => mode !== "bypassPermissions")
+        : all;
+    } catch {
+      return all;
+    }
+  };
+
+  /** What the person is told about project code that waits for approval, or null. */
+  const projectCodeNotice = async (projectDir: string): Promise<string | null> => {
+    const report = await client.request("project.inspect", { projectDir }).catch(() => null);
+    const approval = report?.approval ?? null;
+    if (approval === null || approval.approved) return null;
+    if (!approval.items.some((item) => item.status === "needs-approval")) return null;
+    return bounded(
+      [
+        ...approvalLines(approval, projectDir),
+        "",
+        "dawg acp does not run it until you approve it. Run dawg in the project folder, which asks, or approve it in the dawg app under Settings → Project setup. Starting dawg acp with --approve-project-code approves what the project defines now.",
+      ].join("\n"),
+    );
+  };
+
+  /**
+   * `--approve-project-code` for one project: approved for this run only, said on standard
+   * error and, through `tell`, in the editor.
+   */
+  const approveForRun = async (projectDir: string): Promise<string | null> => {
+    if (!options.approveProjectCode) return null;
+    const items = await deps.approveForNow(projectDir).catch((error: unknown) => {
+      log(
+        `Could not approve the project code in ${projectDir}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    });
+    if (items === null || items.length === 0) return null;
+    log(
+      `Approved ${items.length} ${items.length === 1 ? "item" : "items"} of project code in ${projectDir} for this run (--approve-project-code): ${items.map((item) => item.name).join("; ")}`,
+    );
+    return bounded(
+      [
+        `dawg acp was started with --approve-project-code, so this code from ${projectDir} runs until dawg acp exits. The approval is not saved:`,
+        ...items.map((item) => {
+          const kind =
+            item.kind === "mcp-server"
+              ? "MCP server: "
+              : item.kind === "other"
+                ? ""
+                : `${item.kind}: `;
+          return `  ${kind}${item.name} (from ${item.source.path})`;
+        }),
+      ].join("\n"),
+    );
+  };
+
+  /** The same folder, also through links (/tmp and /private/tmp). */
+  const sameFolder = async (a: string, b: string): Promise<boolean> => {
+    const real = (p: string) => realpath(p).catch(() => path.resolve(p));
+    return (await real(a)) === (await real(b));
+  };
+
+  /** A stored session's folder, from the list of sessions, or null when it is not listed. */
+  const storedFolder = async (sessionId: string): Promise<string | null> => {
+    let cursor: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const list: MethodParams<"session.list"> = { includeArchived: true, limit: 1000 };
+      if (cursor !== undefined) list.cursor = cursor;
+      const result = await client.request("session.list", list);
+      const found = result.sessions.find((s) => s.id === sessionId);
+      if (found !== undefined) return found.cwd;
+      if (result.nextCursor === null) return null;
+      cursor = result.nextCursor;
+    }
+    return null;
+  };
+
+  const notFromHere = (sessionId: string, folder: string) =>
+    new RequestError(
+      -32602,
+      `Session ${sessionId} belongs to ${folder}: open it from that folder, not from another one.`,
+    );
+
+  const sessionDeps = () => {
+    if (connection === null) throw new Error("The connection is not open.");
+    return {
+      client,
+      acp: connection.client,
+      notices: capabilities.session?.notices != null,
+      images,
+      verbose,
+    };
+  };
+
+  /** Makes the `AcpSession` for an opened dawg session, and registers it. */
+  const adopt = async (
+    snapshot: SessionSnapshot,
+    hold: boolean,
+    approved: string | null,
+  ): Promise<AcpSession> => {
+    const session = new AcpSession(sessionDeps(), snapshot, await allowedModes(snapshot));
+    if (hold) session.holdLiveEvents();
+    sessions.set(session.id, session);
+    for (const event of early.get(session.id) ?? []) session.handle(event);
+    early.delete(session.id);
+    if (approved !== null) session.addNotice("Project code approved for this run", approved);
+    const waiting = await projectCodeNotice(snapshot.session.projectDir);
+    if (waiting !== null) session.addNotice("Project code was not run", waiting);
+    const warning = contextWindowWarning(snapshot.modelInfo?.contextWindow ?? 0);
+    if (warning !== null) log(warning);
+    return session;
+  };
+
+  /** Opens a stored session (`session/load`, `session/resume`). */
+  const reopen = async (params: {
+    sessionId: string;
+    cwd: string;
+    mcpServers?: Parameters<typeof mcpServersFrom>[0] | undefined;
+  }): Promise<{ session: AcpSession; snapshot: SessionSnapshot }> => {
+    absolute(params.cwd, "cwd");
+    if (sessions.has(params.sessionId)) {
+      throw new RequestError(-32600, `Session ${params.sessionId} is already open here.`);
+    }
+    // A stored session opens only from its own folder, so an editor in one project cannot open
+    // (and, with --approve-project-code, approve the code of) another.
+    const folder = await storedFolder(params.sessionId).catch(() => null);
+    if (folder !== null && !(await sameFolder(folder, params.cwd))) {
+      throw notFromHere(params.sessionId, folder);
+    }
+    const resume: MethodParams<"session.resume"> = { sessionId: params.sessionId };
+    const servers = mcpServersFrom(params.mcpServers ?? []);
+    if (servers !== null) resume.mcpServers = servers;
+    early.set(params.sessionId, []);
+    try {
+      const snapshot = await client.request("session.resume", resume).catch((error: unknown) => {
+        throw acpError(error);
+      });
+      // Not listed, then: checked again now that it is open, before anything is approved.
+      if (!(await sameFolder(snapshot.session.cwd, params.cwd))) {
+        throw notFromHere(params.sessionId, snapshot.session.cwd);
+      }
+      // As for `dawg -p --resume`: the project is known once the session is open.
+      const approved = await approveForRun(snapshot.session.projectDir);
+      return { session: await adopt(snapshot, true, approved), snapshot };
+    } finally {
+      early.delete(params.sessionId);
+    }
+  };
+
+  const app = agent({ name: "dawg" })
+    .onRequest("initialize", async ({ params }) => {
+      capabilities = params.clientCapabilities ?? {};
+      images = await deps.images().catch(() => false);
+      return {
+        // ACP 1 is the only version dawg speaks, so it is the answer whatever was asked.
+        protocolVersion: PROTOCOL_VERSION,
+        agentCapabilities: {
+          loadSession: true,
+          promptCapabilities: { image: images, audio: false, embeddedContext: true },
+          mcpCapabilities: { http: true, sse: true },
+          sessionCapabilities: { list: {}, resume: {} },
+        },
+        authMethods: [],
+        agentInfo: { name: "dawg", title: "dawg", version: deps.version },
+      };
+    })
+    .onRequest("session/new", async ({ params }) => {
+      absolute(params.cwd, "cwd");
+      const approved = await approveForRun(params.cwd);
+      const create: MethodParams<"session.create"> = { cwd: params.cwd, promptFollows: true };
+      const servers = mcpServersFrom(params.mcpServers);
+      if (servers !== null) create.mcpServers = servers;
+      if (options.model !== null) create.model = options.model;
+      const snapshot = await client.request("session.create", create).catch((error: unknown) => {
+        throw acpError(error);
+      });
+      const session = await adopt(snapshot, false, approved);
+      setTimeout(() => session.announce(), 0);
+      return { sessionId: session.id, modes: session.modeState() };
+    })
+    .onRequest("session/load", async ({ params }) => {
+      const { session, snapshot } = await reopen(params);
+      await session.replay(snapshot.session.lastSeq);
+      setTimeout(() => session.announce(), 0);
+      return { modes: session.modeState() };
+    })
+    .onRequest("session/resume", async ({ params }) => {
+      const { session, snapshot } = await reopen(params);
+      // No history to send: only the events after the session opened.
+      session.release(snapshot.session.lastSeq);
+      setTimeout(() => session.announce(), 0);
+      return { modes: session.modeState() };
+    })
+    .onRequest("session/list", async ({ params }) => {
+      const list: MethodParams<"session.list"> = { limit: 100 };
+      if (params.cwd != null) {
+        absolute(params.cwd, "cwd");
+        list.projectDir = params.cwd;
+      }
+      if (params.cursor != null) list.cursor = params.cursor;
+      const result = await client.request("session.list", list).catch((error: unknown) => {
+        throw acpError(error);
+      });
+      return {
+        sessions: result.sessions.map((s) => ({
+          sessionId: s.id,
+          cwd: s.cwd,
+          title: s.title,
+          updatedAt: new Date(s.lastActivityAt).toISOString(),
+        })),
+        nextCursor: result.nextCursor,
+      };
+    })
+    .onRequest("session/prompt", ({ params }) =>
+      requireSession(params.sessionId).prompt(params.prompt),
+    )
+    .onRequest("session/set_mode", async ({ params }) => {
+      await requireSession(params.sessionId).setMode(params.modeId);
+      return {};
+    })
+    .onNotification("session/cancel", ({ params }) => {
+      sessions.get(params.sessionId)?.cancel();
+    });
+
+  connection = app.connect(stream);
+  const opened = connection;
+  const closed = opened.closed.then(() => {
+    stopEvents();
+    for (const session of sessions.values()) session.close();
+  });
+  return {
+    connection: opened,
+    closed,
+    close: () => opened.close(),
+  };
+}

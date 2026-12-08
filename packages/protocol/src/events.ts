@@ -5,6 +5,7 @@
  * Ordering rules a client can rely on are listed in this package's README.
  */
 import { z } from "zod";
+import * as autoMode from "./auto-mode.ts";
 import {
   BackgroundTaskSchema,
   CompatSourceSchema,
@@ -34,6 +35,7 @@ import * as presentation from "./presentation.ts";
 import * as pullRequests from "./pull-requests.ts";
 import * as schedules from "./schedules.ts";
 import * as subagents from "./subagents.ts";
+import * as workflows from "./workflows.ts";
 
 const IdSchema = z.string().min(1);
 
@@ -138,6 +140,12 @@ export const TurnStartedEventSchema = EventBaseSchema.extend({
    * prompt, a loop or a monitor's output, so it is never shown as typed (schedules.ts).
    */
   origin: schedules.TurnOriginSchema.optional(),
+  /**
+   * Added (Phase 5, round 7 review): true when the engine started the turn to say that
+   * background work it ran has ended (a background agent, a workflow run). Its prompt is dawg's
+   * words, not the person's: auto mode's safety check does not read it as theirs.
+   */
+  wake: z.boolean().optional(),
 });
 
 /** Added: a turn ended. The last event of the turn. */
@@ -220,6 +228,12 @@ export const ToolFinishedEventSchema = EventBaseSchema.extend({
   display: ToolDisplaySchema.nullable(),
   /** Null when the tool never ran. */
   durationMs: z.number().nonnegative().nullable(),
+  /**
+   * Added (Phase 5, round 7): set in auto mode when the call went through its safety check:
+   * "allow" when the check let it run, "ask" when it sent it to the person or, where nobody can
+   * answer, it was refused for that (auto-mode.ts).
+   */
+  autoMode: autoMode.AutoModeCheckSchema.optional(),
 });
 
 export const PermissionRequestedEventSchema = EventBaseSchema.extend(PermissionAskSchema.shape);
@@ -394,6 +408,7 @@ export const events = {
   "background.updated": BackgroundUpdatedEventSchema,
   "schedules.updated": schedules.SchedulesUpdatedEventSchema,
   "subagent.updated": subagents.SubagentUpdatedEventSchema,
+  "workflow.updated": workflows.WorkflowUpdatedEventSchema,
   "hook.ran": HookRanEventSchema,
   "hook.skipped": HookSkippedEventSchema,
   "usage.updated": UsageUpdatedEventSchema,

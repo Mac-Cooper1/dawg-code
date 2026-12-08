@@ -15,8 +15,21 @@ export interface ParsedSettings {
   env: Record<string, string>;
   /** Added (Phase 4, sandbox): the file's `sandbox` key, or null when it has none. */
   sandbox: SandboxFileSettings | null;
+  /** Added (Phase 5, round 7): the file's `autoMode` key, or null when it has none. */
+  autoMode: AutoModeFileSettings | null;
+  /** Added (Phase 5, round 7): `permissions.disableAutoMode` is "disable". */
+  autoModeDisabled: boolean;
   ignoredKeys: string[];
   problems: SettingsProblem[];
+}
+
+/** Added (Phase 5, round 7): one file's `autoMode`, each list as written (null when absent). */
+export interface AutoModeFileSettings {
+  environment: string[] | null;
+  allow: string[] | null;
+  softDeny: string[] | null;
+  hardDeny: string[] | null;
+  classifyAllShell: boolean | null;
 }
 
 export interface ReadSettingsResult extends ParsedSettings {
@@ -28,6 +41,8 @@ export type PermissionListName = (typeof PERMISSION_LISTS)[number];
 
 /** The documented value of `permissions.disableBypassPermissionsMode`. */
 const BYPASS_DISABLE_VALUE = "disable";
+/** The documented value of `permissions.disableAutoMode`. */
+const AUTO_DISABLE_VALUE = "disable";
 
 /**
  * Environment variables that configure Claude Code itself or Anthropic's API (keys, endpoints,
@@ -49,6 +64,9 @@ const HONOURED_HOSTED_ENV: ReadonlySet<string> = new Set([
   // Round 6: scheduled prompts and loops (engine/src/schedule/runner.ts).
   "CLAUDE_CODE_DISABLE_CRON",
   "CLAUDE_CODE_LOOP_KEEPALIVE",
+  // Round 7: workflows' concurrency and their switch (engine/src/workflows).
+  "CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS",
+  "CLAUDE_CODE_DISABLE_WORKFLOWS",
 ]);
 
 /** Keys that describe the file rather than configure anything. Not reported as ignored. */
@@ -64,6 +82,8 @@ function emptyParsed(): ParsedSettings {
     bypassDisabled: false,
     env: {},
     sandbox: null,
+    autoMode: null,
+    autoModeDisabled: false,
     ignoredKeys: [],
     problems: [],
   };
@@ -168,10 +188,70 @@ function parsePermissions(value: unknown, path: string, into: ParsedSettings): v
           });
         }
         break;
+      case "disableAutoMode":
+        if (entry === AUTO_DISABLE_VALUE) {
+          into.autoModeDisabled = true;
+        } else {
+          into.problems.push({
+            path,
+            key: dotted,
+            message: `Expected "${AUTO_DISABLE_VALUE}", found ${JSON.stringify(entry) ?? describe(entry)}; ignored.`,
+          });
+        }
+        break;
       default:
         into.ignoredKeys.push(dotted);
     }
   }
+}
+
+/** The lists of `autoMode`, as the file names them. */
+const AUTO_MODE_LISTS = {
+  environment: "environment",
+  allow: "allow",
+  soft_deny: "softDeny",
+  hard_deny: "hardDeny",
+} as const;
+
+/**
+ * Added (Phase 5, round 7): the documented `autoMode` key. Whether a file may set it at all is
+ * decided where its level is known (load.ts).
+ */
+function parseAutoMode(value: unknown, path: string, into: ParsedSettings): void {
+  if (!isPlainObject(value)) {
+    into.problems.push({
+      path,
+      key: "autoMode",
+      message: `Expected an object, found ${describe(value)}.`,
+    });
+    return;
+  }
+  const out: AutoModeFileSettings = {
+    environment: null,
+    allow: null,
+    softDeny: null,
+    hardDeny: null,
+    classifyAllShell: null,
+  };
+  for (const [key, entry] of Object.entries(value)) {
+    const dotted = `autoMode.${key}`;
+    if (Object.hasOwn(AUTO_MODE_LISTS, key)) {
+      const name = AUTO_MODE_LISTS[key as keyof typeof AUTO_MODE_LISTS];
+      out[name] = readStringList(entry, dotted, path, into.problems);
+    } else if (key === "classifyAllShell") {
+      if (typeof entry === "boolean") out.classifyAllShell = entry;
+      else {
+        into.problems.push({
+          path,
+          key: dotted,
+          message: `Expected true or false, found ${describe(entry)}; ignored.`,
+        });
+      }
+    } else {
+      into.ignoredKeys.push(dotted);
+    }
+  }
+  into.autoMode = out;
 }
 
 function parseEnv(value: unknown, path: string, origin: SettingsOrigin, into: ParsedSettings) {
@@ -243,7 +323,8 @@ export function parseSettingsText(
       const read = parseSandboxSettings(value, path);
       out.sandbox = read.settings;
       out.problems.push(...read.problems);
-    } else if (!METADATA_KEYS.has(key)) out.ignoredKeys.push(key);
+    } else if (key === "autoMode") parseAutoMode(value, path, out);
+    else if (!METADATA_KEYS.has(key)) out.ignoredKeys.push(key);
   }
   return out;
 }

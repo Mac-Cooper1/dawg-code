@@ -118,6 +118,21 @@ describe("loadSettings levels", () => {
     expect(s.env).toEqual({ A: "1" });
   });
 
+  test("directories only a project's own files added are listed apart (auto mode, review round 7)", async () => {
+    await put(p.dawgProject(), { permissions: { additionalDirectories: ["../vendor", "~"] } });
+    await put(p.dawgLocal(), { permissions: { additionalDirectories: ["../scratch"] } });
+    await put(p.dawgUser(), { permissions: { additionalDirectories: ["~/notes"] } });
+    const s = await load({ addDirs: ["../shared", "../vendor"] });
+    const work = (d: string) => join(root, "work", d);
+    expect([...s.permissions.additionalDirectories].sort()).toEqual(
+      [work("shared"), work("vendor"), work("scratch"), home, join(home, "notes")].sort(),
+    );
+    // `../vendor` was also passed as a flag, so the person added it; `~/notes` is the person's own file's.
+    expect([...(s.permissions.projectDirectories ?? [])].sort()).toEqual(
+      [work("scratch"), home].sort(),
+    );
+  });
+
   test("all levels together: lists combine highest first, single values override, env merges per key", async () => {
     await put(p.claudeUser(), {
       permissions: { allow: ["U1", "shared"], defaultMode: "dontAsk" },
@@ -252,7 +267,7 @@ describe("validation", () => {
   });
 
   test("unsupported modes are problems; manual is an alias for default", async () => {
-    await put(p.dawgProject(), { permissions: { defaultMode: "auto" } });
+    await put(p.dawgProject(), { permissions: { defaultMode: "turbo" } });
     await put(p.claudeUser(), { permissions: { defaultMode: "manual" } });
     const s = await load();
     expect(s.permissions.defaultMode).toBe("default");
@@ -278,7 +293,7 @@ describe("ignored keys", () => {
       model: "some-hosted-model",
       apiKeyHelper: "/bin/get-key",
       hooks: {},
-      permissions: { allow: ["Read"], disableAutoMode: "disable" },
+      permissions: { allow: ["Read"], someFutureSetting: true },
       env: {
         ANTHROPIC_API_KEY: "secret-value",
         ANTHROPIC_BASE_URL: "https://example.invalid",
@@ -292,7 +307,7 @@ describe("ignored keys", () => {
       "model",
       "apiKeyHelper",
       "hooks",
-      "permissions.disableAutoMode",
+      "permissions.someFutureSetting",
       "env.ANTHROPIC_API_KEY",
       "env.ANTHROPIC_BASE_URL",
       "env.CLAUDE_CODE_USE_BEDROCK",
@@ -482,5 +497,19 @@ describe("addPermissionRules", () => {
     await expect(
       addPermissionRules({ projectDir: project, list: "ask", rules: [" "] }),
     ).rejects.toBeInstanceOf(SettingsWriteError);
+  });
+});
+
+describe("the bypassDisabled flag (Phase 5, round 7: @dawg/sdk)", () => {
+  test("turns bypassPermissions mode off, the person's default mode included", async () => {
+    await put(p.dawgUser(), { permissions: { defaultMode: "bypassPermissions" } });
+    expect((await load()).permissions).toMatchObject({
+      defaultMode: "bypassPermissions",
+      bypassDisabled: false,
+    });
+    const s = await load({ bypassDisabled: true });
+    expect(s.permissions.bypassDisabled).toBe(true);
+    expect(s.permissions.defaultMode).toBeNull();
+    expect(s.problems.map((pr) => pr.key)).toEqual(["permissions.defaultMode"]);
   });
 });

@@ -618,6 +618,8 @@ export function toolFinished(
       content: p.content,
       display: p.display,
       durationMs: p.durationMs,
+      // Round 7: auto mode's check let it run (or sent it to the person), with why.
+      ...(p.autoMode === undefined ? {} : { autoMode: p.autoMode }),
     };
     return;
   }
@@ -640,6 +642,7 @@ export function toolFinished(
     startedAt: hidden?.time ?? p.time - (p.durationMs ?? 0),
     durationMs: p.durationMs,
     permissionRequestId: null,
+    ...(p.autoMode === undefined ? {} : { autoMode: p.autoMode }),
   });
 }
 

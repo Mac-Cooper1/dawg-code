@@ -34,6 +34,7 @@ import * as presentation from "./presentation.ts";
 import * as pullRequests from "./pull-requests.ts";
 import * as schedules from "./schedules.ts";
 import * as subagents from "./subagents.ts";
+import * as workflows from "./workflows.ts";
 import * as worktrees from "./worktrees.ts";
 
 const IdSchema = z.string().min(1);
@@ -118,6 +119,8 @@ export const SessionSnapshotSchema = z.object({
   pullRequest: pullRequests.PullRequestStatusSchema.nullable().optional(),
   /** Added (Phase 5, round 6): the session's scheduled prompts and loops (schedules.ts). */
   schedules: schedules.SchedulesStateSchema.optional(),
+  /** Added (Phase 5, round 7): the session's workflow runs, oldest first (workflows.ts). */
+  workflows: z.array(workflows.WorkflowRunSchema).optional(),
 });
 export type SessionSnapshot = z.infer<typeof SessionSnapshotSchema>;
 
@@ -493,6 +496,7 @@ export const methods = {
     result: subagents.SubagentStopResultSchema,
   },
   "subagent.send": subagents.SubagentSendMethod,
+  "workflow.cancel": workflows.WorkflowCancelMethod,
   "project.inspect": { params: ProjectInspectParamsSchema, result: CompatReportSchema },
   "project.trust": { params: ProjectTrustParamsSchema, result: ProjectTrustResultSchema },
   "hooks.list": { params: HooksListParamsSchema, result: HooksListResultSchema },

@@ -7,6 +7,9 @@ import type {
   PermissionRequest,
   SubagentInfo,
   ToolDisplay,
+  WorkflowPhase,
+  WorkflowPlan,
+  WorkflowRun,
 } from "@dawg/protocol";
 
 function shortPath(file: string, cwd: string): string {
@@ -64,6 +67,14 @@ export function describeInput(
     }
     case "SendMessage":
       return `to ${str("to") ?? "?"}: ${oneLine(str("message") ?? "", 60)}`;
+    // Round 7: a workflow, by its saved name, its file or as a script of the model's.
+    case "Workflow": {
+      const scriptPath = str("scriptPath");
+      const which = str("name") ?? (scriptPath === null ? "script" : shortPath(scriptPath, cwd));
+      const title = str("title") ?? str("description");
+      const resume = str("resumeFromRunId");
+      return `${oneLine(which, 60)}${title === null ? "" : `: ${oneLine(title, 60)}`}${resume === null ? "" : `, relaunching ${resume}`}`;
+    }
     default: {
       const json = JSON.stringify(input);
       return json === "{}" ? "" : oneLine(json);
@@ -122,6 +133,16 @@ export function toolLine(
     case "interrupted":
       return `* ${head}: interrupted`;
   }
+}
+
+/**
+ * Added (Phase 5, round 7): the line under a call auto mode's safety check let run without
+ * asking, with its reason, or null. Indented, so it reads as part of the call above it.
+ */
+export function autoModeLine(finished: EventPayload<"tool.finished">): string | null {
+  const check = finished.autoMode;
+  if (check === undefined || check.decision !== "allow") return null;
+  return `  Allowed by auto mode: ${oneLine(check.reason, 160)}`;
 }
 
 /**
@@ -186,6 +207,7 @@ export function permissionLines(request: PermissionRequest, cwd: string): string
   const outside = outsideReason(request);
   if (outside !== null) lines.push(`  ${outside}`);
   if (request.display?.kind === "diff") lines.push(...diffLines(request.display, cwd, 16));
+  if (request.workflow !== undefined) lines.push(...workflowPlanLines(request.workflow, cwd));
   return lines;
 }
 
@@ -237,4 +259,154 @@ export function agentLine(agent: SubagentInfo, options: { colour?: boolean } = {
     case "stopped":
       return `${head}: stopped${agent.stoppedByPerson === true ? " by you" : ""}`;
   }
+}
+
+// -------------------------------------------------------------------------------------------
+// Added (Phase 5, round 7): workflows
+// -------------------------------------------------------------------------------------------
+
+/**
+ * Control characters and the bidirectional overrides shown as escapes. A script under review is
+ * printed as it is, and a raw escape sequence or override could hide part of it on screen.
+ */
+function visible(text: string): string {
+  return text.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: these are what it finds
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+    (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`,
+  );
+}
+
+/**
+ * What a workflow's permission prompt shows before the run starts: where the script comes from,
+ * what it says it does, its phases and arguments. The script itself is one key away (v), so a
+ * long one does not push the question off the screen.
+ */
+export function workflowPlanLines(plan: WorkflowPlan, cwd: string): string[] {
+  const file = plan.path === null ? "" : visible(shortPath(plan.path, cwd));
+  const from =
+    plan.source === "inline"
+      ? "a script the model wrote for this task"
+      : plan.source === "project"
+        ? `saved in this project (${file})`
+        : plan.source === "user"
+          ? `one of your saved workflows (${file})`
+          : `the script in ${file}`;
+  const lines = [`  Workflow ${visible(oneLine(plan.name, 60))}: ${from}`];
+  if (plan.description.trim() !== "") lines.push(`  ${visible(oneLine(plan.description, 160))}`);
+  if (plan.phases.length > 0) {
+    lines.push(`  Phases: ${visible(oneLine(plan.phases.map((p) => p.title).join(", "), 160))}`);
+  }
+  if (plan.args !== null) lines.push(`  Arguments: ${visible(oneLine(plan.args, 160))}`);
+  if (plan.resumeFrom !== null) {
+    lines.push(
+      `  Relaunches ${plan.resumeFrom}: agents that finished there give their recorded results.`,
+    );
+  }
+  const count = scriptLines(plan).length;
+  lines.push(
+    `  Its agents work in the background under this session's permissions. The script is ${count === 1 ? "1 line" : `${count} lines`}: v shows it.`,
+  );
+  return lines;
+}
+
+/** The whole script, with line numbers, for reading before a run is allowed. */
+export function scriptLines(plan: WorkflowPlan): string[] {
+  // A final newline ends the last line rather than starting another.
+  const lines = plan.script.replace(/\r?\n$/, "").split(/\r?\n/);
+  const width = String(lines.length).length;
+  return lines.map((line, i) => `  ${String(i + 1).padStart(width)}  ${visible(line)}`);
+}
+
+function total(phase: WorkflowPhase): number {
+  const c = phase.counts;
+  return c.pending + c.queued + c.running + c.completed + c.failed + c.stopped;
+}
+
+function busy(phase: WorkflowPhase): boolean {
+  return phase.counts.pending + phase.counts.queued + phase.counts.running > 0;
+}
+
+/** A phase has finished once its agents have, and the run has moved on to another or ended. */
+function phaseDone(run: WorkflowRun, phase: WorkflowPhase): boolean {
+  if (total(phase) === 0 || busy(phase)) return false;
+  return run.status !== "running" || run.phases.some((other) => other !== phase && busy(other));
+}
+
+function agents(count: number): string {
+  return count === 1 ? "1 agent" : `${count} agents`;
+}
+
+/**
+ * The lines one update of a workflow run adds, given the last update shown for the same run
+ * (undefined for its first): the run starting, phases starting and finishing, agents failing,
+ * new `log()` lines and the run ending. Single agents' progress is left out, so a wide fan-out
+ * stays readable; /tasks lists the runs, and the app's Tasks pane shows every agent.
+ */
+export function workflowLines(run: WorkflowRun, previous: WorkflowRun | undefined): string[] {
+  const tag = `[${run.runId} ${visible(oneLine(run.name, 40))}]`;
+  const out: string[] = [];
+  if (previous === undefined) {
+    const about = run.description.trim() === "" ? "" : `: ${visible(oneLine(run.description))}`;
+    const resumed = run.resumedFrom === null ? "" : ` (relaunching ${run.resumedFrom})`;
+    out.push(`${tag} started${resumed}${about}`);
+  }
+  for (const note of run.notes.slice(previous?.notes.length ?? 0)) {
+    out.push(`${tag} note: ${visible(oneLine(note, 200))}`);
+  }
+  const before = new Map((previous?.phases ?? []).map((p) => [p.title, p]));
+  for (const phase of run.phases) {
+    const was = before.get(phase.title);
+    const name =
+      phase.title === null ? "Before the first phase" : visible(oneLine(phase.title, 60));
+    if (total(phase) > 0 && (was === undefined || total(was) === 0))
+      out.push(`${tag} ${name}: started`);
+    const failedBefore = new Set(
+      (was?.agents ?? []).filter((a) => a.state === "failed").map((a) => a.index),
+    );
+    for (const agent of phase.agents) {
+      if (agent.state !== "failed" || failedBefore.has(agent.index)) continue;
+      const why = agent.error === null ? "" : `: ${visible(oneLine(agent.error, 120))}`;
+      out.push(
+        `${tag} agent ${agent.index + 1} "${visible(oneLine(agent.label, 40))}" failed${why}`,
+      );
+    }
+    const doneBefore = previous !== undefined && was !== undefined && phaseDone(previous, was);
+    if (phaseDone(run, phase) && !doneBefore) {
+      const c = phase.counts;
+      const extra = [
+        c.failed > 0 ? `${c.failed} failed` : "",
+        c.stopped > 0 ? `${c.stopped} stopped` : "",
+      ]
+        .filter((part) => part !== "")
+        .join(", ");
+      out.push(`${tag} ${name}: done, ${agents(total(phase))}${extra === "" ? "" : ` (${extra})`}`);
+    }
+  }
+  for (const line of newLogs(previous?.logs ?? [], run.logs)) {
+    out.push(`${tag} ${visible(oneLine(line, 200))}`);
+  }
+  if (run.status !== "running" && (previous === undefined || previous.status === "running")) {
+    const why = run.error === null ? "" : `: ${visible(oneLine(run.error, 200))}`;
+    out.push(
+      run.status === "completed"
+        ? `${tag} done, ${agents(run.agentCount)}`
+        : `${tag} ${run.status}${why}`,
+    );
+  }
+  return out;
+}
+
+/**
+ * The log lines not shown yet. An update carries only the latest few, so the earlier list's
+ * longest tail that starts the new one marks where the new lines begin.
+ */
+function newLogs(seen: readonly string[], now: readonly string[]): readonly string[] {
+  for (let start = 0; start < seen.length; start += 1) {
+    const tail = seen.slice(start);
+    if (tail.length <= now.length && tail.every((line, i) => line === now[i])) {
+      return now.slice(tail.length);
+    }
+  }
+  return now;
 }

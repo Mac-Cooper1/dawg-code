@@ -15,6 +15,7 @@ import {
 } from "../lib/tools.ts";
 import type { ToolCallItem } from "../state/types.ts";
 import { Icon, Spinner } from "../ui/index.ts";
+import { AUTO_MODE_MARK, AutoModeDetails, AutoModeMark } from "./AutoMode.tsx";
 import { DiffView } from "./DiffView.tsx";
 import type { TranscriptEnv } from "./env.ts";
 import { FileLinesView } from "./FileLinesView.tsx";
@@ -387,6 +388,7 @@ export const ToolCard = memo(function ToolCard({ item, open, env }: ToolCardProp
       part.kind === "diff" ? `+${part.additions} −${part.deletions}` : part.text,
     ),
     sandbox === undefined ? null : sandboxMarkText(sandbox),
+    item.autoMode?.decision === "allow" ? AUTO_MODE_MARK : null,
     time,
   ]
     .filter(Boolean)
@@ -417,6 +419,7 @@ export const ToolCard = memo(function ToolCard({ item, open, env }: ToolCardProp
           <MetaView key={index} part={part} />
         ))}
         {sandbox !== undefined && <SandboxMark sandbox={sandbox} />}
+        {item.autoMode && <AutoModeMark check={item.autoMode} />}
         {time !== null && <span className={styles.meta}>{time}</span>}
         <Icon
           name="chevron-right"
@@ -427,6 +430,7 @@ export const ToolCard = memo(function ToolCard({ item, open, env }: ToolCardProp
       {open && (
         <div id={bodyId} className={styles.body}>
           <ToolBody item={item} env={env} />
+          {item.autoMode && <AutoModeDetails check={item.autoMode} />}
         </div>
       )}
     </div>

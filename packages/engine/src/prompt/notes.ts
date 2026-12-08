@@ -68,6 +68,8 @@ export function describeMode(mode: PermissionMode): string {
       return "file edits inside the working directories go ahead without asking; shell commands still ask unless a rule allows them.";
     case "plan":
       return "you cannot change files, and shell commands are limited to ones that change nothing. Investigate, then present your plan with ExitPlanMode.";
+    case "auto":
+      return "file edits inside the working directories go ahead without asking. Other calls that would ask the user first go to a safety check, which lets a call run when it is plainly part of what the user asked for and sends anything else to the user. Shell commands run in the sandbox; one that asks to run outside it always goes to the user. Do only what the user asked for.";
     case "dontAsk":
       return "nothing asks for approval: anything that would have asked is denied. Work with what is already allowed.";
     case "bypassPermissions":

@@ -124,6 +124,11 @@ export function createFakePermissions(options: FakePermissionsOptions): FakePerm
       problems.push(
         "permissions.defaultMode: bypassPermissions mode is disabled by permissions.disableBypassPermissionsMode; ignored.",
       );
+    } else if (mode === "auto" && spec.scope !== "user") {
+      // Round 7: as compat says it.
+      problems.push(
+        "permissions.defaultMode: A project's own settings cannot start sessions in auto mode; ignored. Set it in your user settings or pass --permission-mode auto.",
+      );
     }
     return {
       scope: spec.scope,
@@ -147,7 +152,8 @@ export function createFakePermissions(options: FakePermissionsOptions): FakePerm
     const source = listed.find(
       (file) =>
         file.defaultMode !== null &&
-        !(file.defaultMode === "bypassPermissions" && (file.scope !== "user" || bypassDisabled)),
+        !(file.defaultMode === "bypassPermissions" && (file.scope !== "user" || bypassDisabled)) &&
+        !(file.defaultMode === "auto" && file.scope !== "user"),
     );
     return {
       projectDir,
@@ -167,6 +173,11 @@ export function createFakePermissions(options: FakePermissionsOptions): FakePerm
     if (input.defaultMode === "bypassPermissions" && input.scope !== "user") {
       throw new Error(
         "Only your own settings can start sessions in bypassPermissions mode; a project's settings cannot.",
+      );
+    }
+    if (input.defaultMode === "auto" && input.scope !== "user") {
+      throw new Error(
+        "Only your own settings can start sessions in auto mode; a project's settings cannot.",
       );
     }
     const spec = permissionFilePaths(

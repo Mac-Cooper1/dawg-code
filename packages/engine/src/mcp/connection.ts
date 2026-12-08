@@ -9,6 +9,7 @@
  * failed). Signing in with OAuth (oauth.ts) plugs in through `authProvider`, and a sign-in that
  * stops working during a call (its renewal refused) makes it "needs sign-in" again.
  */
+import type { ChildProcess } from "node:child_process";
 import type { McpServerConfig } from "@dawg/compat";
 import {
   type AuthProvider,
@@ -32,6 +33,43 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { type McpCaller, McpElicitations, stillRequiredNote } from "./elicitation.ts";
 
 export type ConnectionState = "starting" | "connected" | "failed" | "needs-sign-in" | "stopped";
+
+/** Round 7: local servers' processes that may still run. Killed when the engine's process exits. */
+const liveServers = new Set<ChildProcess>();
+let serverExitHookInstalled = false;
+
+function trackServer(child: ChildProcess): void {
+  if (!serverExitHookInstalled) {
+    serverExitHookInstalled = true;
+    // Stopping a server ends its input, then signals it from timers that do not keep the
+    // process alive: one that ignores the end of its input would outlive dawg. What is still
+    // running when the process exits is killed then, synchronously, as shell commands' process
+    // groups are (../tools/exec/process.ts). A child that has exited is never signalled.
+    process.on("exit", () => {
+      for (const server of liveServers) {
+        try {
+          server.kill("SIGKILL");
+        } catch {
+          // Gone already.
+        }
+      }
+    });
+  }
+  liveServers.add(child);
+  child.once("exit", () => liveServers.delete(child));
+}
+
+/** The SDK's stdio transport, with its server's process killed if dawg exits first. */
+export class TrackedStdioTransport extends StdioClientTransport {
+  override async start(): Promise<void> {
+    await super.start();
+    // The SDK keeps the child in a field of its own; without it, nothing is tracked.
+    const child = (this as unknown as { _process?: ChildProcess })._process;
+    if (child !== undefined && child.exitCode === null && child.signalCode === null) {
+      trackServer(child);
+    }
+  }
+}
 
 export interface ConnectionOptions {
   name: string;
@@ -187,7 +225,7 @@ export class McpConnection {
   #transport(): Transport {
     const config = this.config;
     if (config.type === "stdio") {
-      const transport = new StdioClientTransport({
+      const transport = new TrackedStdioTransport({
         command: config.command,
         args: config.args,
         env: {

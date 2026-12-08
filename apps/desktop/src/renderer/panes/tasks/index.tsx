@@ -6,6 +6,8 @@
  *
  * Round 6: the session's scheduled prompts and loops, each with its next run and Cancel; a
  * monitor (a background command whose lines reach the model) says when it stops.
+ *
+ * Round 7: the session's workflow runs, each with its phases and agents, and Stop.
  */
 import type { TaskItem } from "@dawg/protocol";
 import { useCallback, useEffect, useId, useState } from "react";
@@ -19,6 +21,7 @@ import { AgentRow } from "./AgentRow.tsx";
 import { BackgroundRow } from "./BackgroundRow.tsx";
 import { SchedulesSection } from "./ScheduleRow.tsx";
 import styles from "./Tasks.module.css";
+import { WorkflowRow } from "./WorkflowRow.tsx";
 
 const STATUS_LABEL: Record<TaskItem["status"], string> = {
   completed: "Done: ",
@@ -77,10 +80,12 @@ export function TasksPane({ sessionId }: PaneProps) {
   const actions = useActions();
   const headingId = useId();
   const agentsHeadingId = useId();
+  const workflowsHeadingId = useId();
   const background = view?.background ?? [];
   const agents = view?.agents ?? [];
   const schedules = view?.schedules ?? null;
   const scheduled = schedules?.tasks ?? [];
+  const workflows = view?.workflows ?? [];
   const now = useClock(
     scheduled.length > 0 || background.some((task) => task.status === "running"),
   );
@@ -100,13 +105,18 @@ export function TasksPane({ sessionId }: PaneProps) {
     (id: string) => run(actions.cancelSchedule(sessionId, id)),
     [actions, sessionId],
   );
+  const onStopWorkflow = useCallback(
+    (runId: string) => run(actions.cancelWorkflow(sessionId, runId)),
+    [actions, sessionId],
+  );
 
   if (
     !view ||
     (view.tasks.length === 0 &&
       background.length === 0 &&
       agents.length === 0 &&
-      scheduled.length === 0)
+      scheduled.length === 0 &&
+      workflows.length === 0)
   ) {
     return (
       <PaneEmpty pane="tasks" title="No tasks yet">
@@ -141,6 +151,23 @@ export function TasksPane({ sessionId }: PaneProps) {
           </ul>
         )}
       </section>
+      {workflows.length > 0 && (
+        <section className={styles.section} aria-labelledby={workflowsHeadingId}>
+          <h3 id={workflowsHeadingId} className={styles.heading}>
+            Workflows
+          </h3>
+          <ul className={styles.card} aria-labelledby={workflowsHeadingId}>
+            {workflows.map((workflow) => (
+              <WorkflowRow
+                key={workflow.runId}
+                run={workflow}
+                onOpenAgent={onOpenAgent}
+                onStop={onStopWorkflow}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
       {agents.length > 0 && (
         <section className={styles.section} aria-labelledby={agentsHeadingId}>
           <h3 id={agentsHeadingId} className={styles.heading}>

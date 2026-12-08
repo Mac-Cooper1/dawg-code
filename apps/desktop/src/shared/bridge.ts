@@ -771,6 +771,7 @@ export const DefaultModeSchema = z.enum([
   "default",
   "acceptEdits",
   "plan",
+  "auto",
   "dontAsk",
   "bypassPermissions",
 ]);

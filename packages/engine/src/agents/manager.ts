@@ -22,6 +22,7 @@
  *   definitions' own hooks, effort, colour, compaction window and `omitClaudeMd`; custom agents
  *   starting in the background by default; "stopped by you" kept across a resume.
  */
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type {
   CompatSource,
@@ -34,18 +35,22 @@ import type {
   SubagentLabel,
 } from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
-import type { PermissionState } from "../contracts/permissions.ts";
+import type { PermissionQuery, PermissionState } from "../contracts/permissions.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool, ElicitationRequest, ToolContext, ToolOutput } from "../contracts/tools.ts";
 import type { SessionHooks } from "../hooks/session-hooks.ts";
 import type { WorktreeGuard } from "../hooks/worktree.ts";
 import type { Emit } from "../loop/types.ts";
 import type { SlotScheduler } from "../model/slots.ts";
+import { decidePermission, describePermissionRequest } from "../permissions/index.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { TurnOutcome } from "../runtime/types.ts";
 import type { SessionSkills } from "../skills/session-skills.ts";
+import { WorkflowManager } from "../workflows/manager.ts";
+import type { AgentOutcome, AgentProgress, WorkflowAgentRequest } from "../workflows/run.ts";
+import { makeWorkflowTool } from "../workflows/tool.ts";
 import {
   type AgentEnvironment,
   agentEffortChoice,
@@ -153,6 +158,15 @@ export interface AgentHost {
    * environment with the settings' `env` laid over. Absent: none set.
    */
   agentEnvironment?(): AgentEnvironment;
+  /**
+   * Added (Phase 5, round 7, workflows): the engine's environment with the settings' `env` laid
+   * over. Absent: the engine's own.
+   */
+  environment?(): Record<string, string | undefined>;
+  /** Added (round 7): whether one definition, by its hash, has the person's consent. */
+  allowsDefinition?(source: CompatSource, id: string): Promise<boolean>;
+  /** Added (round 7): why the settings turn workflows off (`disableWorkflows`), or null. */
+  workflowsOff?(): string | null;
   /** The scheduler of the parent's conversation slots, or null when they are not ours. */
   scheduler(): SlotScheduler | null;
   /** What a fork copies: the parent's prefix, tools and view now. */
@@ -205,6 +219,8 @@ interface Agent {
   memory?: AgentMemory | null;
   /** Added (round 5): its current task came from the person (`subagent.send`), not the model. */
   fromPerson?: boolean;
+  /** Added (round 7): told each change of its state, for the workflow run it belongs to. */
+  watch?: (info: SubagentInfo) => void;
 }
 
 type TaskResult =
@@ -318,11 +334,16 @@ export class SubagentManager {
   #stopEvents: (() => void) | null = null;
   readonly #agentTool: AnyTool;
   readonly #sendTool: AnyTool;
+  /** Added (Phase 5, round 7): the session's workflows, whose agents are this session's subagents. */
+  readonly workflows: WorkflowManager;
+  readonly #workflowTool: AnyTool;
 
-  constructor(registry: AgentRegistry) {
+  constructor(registry: AgentRegistry, workflows: WorkflowManager = new WorkflowManager()) {
     this.registry = registry;
     this.#agentTool = makeAgentTool(this);
     this.#sendTool = makeSendMessageTool(this);
+    this.workflows = workflows;
+    this.#workflowTool = makeWorkflowTool(workflows);
   }
 
   static async load(input: {
@@ -334,12 +355,24 @@ export class SubagentManager {
     /** Added (round 5): the agents of the plugins in force (../plugins). */
     plugins?: Parameters<typeof AgentRegistry.load>[0]["plugins"];
   }): Promise<SubagentManager> {
-    return new SubagentManager(await AgentRegistry.load(input));
+    // Round 7: the saved workflows, which the Workflow tool's description lists.
+    const [registry, workflows] = await Promise.all([
+      AgentRegistry.load(input),
+      WorkflowManager.load({
+        homeDir: input.homeDir,
+        cwd: input.cwd,
+        projectDir: input.projectDir,
+      }),
+    ]);
+    return new SubagentManager(registry, workflows);
   }
 
-  /** The session's `Agent` and `SendMessage` tools, whose descriptions list its agents. */
+  /**
+   * The session's `Agent` and `SendMessage` tools, whose descriptions list its agents, and (round
+   * 7) the `Workflow` tool.
+   */
   get tools(): readonly AnyTool[] {
-    return [this.#agentTool, this.#sendTool];
+    return [this.#agentTool, this.#sendTool, this.#workflowTool];
   }
 
   get sessionId(): string | null {
@@ -387,6 +420,38 @@ export class SubagentManager {
       if (event.event === "turn.started") seats?.setActive(host.sessionId, true);
       if (event.event === "turn.finished") seats?.setActive(host.sessionId, false);
     });
+    // Round 7: the session's workflows start their agents here (../workflows).
+    this.workflows.bind(
+      {
+        sessionId: host.sessionId,
+        sessionDir: host.sessionDir,
+        cwd: host.cwd,
+        projectDir: host.projectDir,
+        emit: host.emit,
+        now: () => host.now(),
+        activeTurnId: () => host.activeTurnId(),
+        closed: () => host.closed(),
+        busy: () => host.busy(),
+        queueNote: (text) => host.queueNote(text),
+        wake: (text) => host.wake(text),
+        storedEvents: () => host.storedEvents(),
+        environment: () => host.environment?.() ?? { ...process.env },
+        slots: () => host.scheduler()?.slots.length ?? null,
+        allows: (source) => host.allows(source),
+        ...(host.allowsDefinition === undefined
+          ? {}
+          : {
+              allowsDefinition: (source: CompatSource, id: string) =>
+                host.allowsDefinition?.(source, id) ?? Promise.resolve(false),
+            }),
+        workflowsOff: () => host.workflowsOff?.() ?? null,
+      },
+      {
+        start: (request) => this.#startWorkflowAgent(request),
+        followUp: (agentId, message, signal, progress) =>
+          this.#followUpWorkflowAgent(agentId, message, signal, progress),
+      },
+    );
   }
 
   #requireHost(): AgentHost {
@@ -883,6 +948,8 @@ export class SubagentManager {
 
   /** Stops every agent and waits for them, before the session closes. */
   async close(): Promise<void> {
+    // Round 7: the workflows first, so no run starts another agent while these stop.
+    await this.workflows.close().catch(() => {});
     this.#closing = true;
     const tasks = [...this.#agents.values()].flatMap((agent) =>
       agent.task === null ? [] : [agent.task],
@@ -981,6 +1048,258 @@ export class SubagentManager {
         return { error: `The agent failed: ${result.error.message}` };
       case "stopped":
         return { error: "The agent was stopped before it answered." };
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Added (Phase 5, round 7): a workflow's agents
+  // -------------------------------------------------------------------------------------------
+
+  /**
+   * One `agent()` call of a workflow run (../workflows/run.ts): a subagent like any other, of the
+   * type the call names (general-purpose by default), in its own worktree when the call asks,
+   * judged by the session's mode and rules, its prompts raised in the parent. It is not a
+   * background agent of the conversation's: the run hears when it ends, not the model.
+   */
+  async #startWorkflowAgent(request: WorkflowAgentRequest): Promise<AgentOutcome> {
+    const host = this.#host;
+    if (host === null || this.#closing || host.closed()) {
+      return { kind: "refused", message: "The session is closing." };
+    }
+    if (request.signal.aborted) return { kind: "stopped" };
+    const type = request.agentType ?? GENERAL_PURPOSE;
+    if (type === FORK_TYPE) {
+      return {
+        kind: "refused",
+        message:
+          "A workflow's agent cannot be a fork: give it a task that says everything it needs.",
+      };
+    }
+    const spec = this.registry.find(type);
+    if (spec === undefined) {
+      const known = this.registry.names.map((n) => `"${n}"`).join(", ");
+      return {
+        kind: "refused",
+        message: `There is no agent type "${type}". Use one of: ${known}.`,
+      };
+    }
+    // Review (round 7): the Agent tool's own rules hold for a workflow's agents too.
+    const refusal = await this.#workflowAgentRules(host, request, spec);
+    if (request.signal.aborted) return { kind: "stopped" };
+    if (refusal !== null) return { kind: "failed", message: refusal };
+    const memory = await this.#memoryFor(spec);
+    const tools = agentTools(spec, host.offeredTools(), { memory: memory !== null });
+    if (tools.length === 0 && !wantsMcp(spec)) {
+      return {
+        kind: "refused",
+        message: `The ${spec.name} agent would have no tools: none of the tools its file lists is available to subagents.`,
+      };
+    }
+    // The session has one model: the run notes that a model option is mapped to it (../workflows).
+    const effort = this.#effortOf(request.effort ?? undefined, spec, []);
+    const approved =
+      (spec.projectCode || spec.serversNeedConsent === true || spec.hooksNeedConsent === true) &&
+      spec.source !== null
+        ? await host.allows(spec.source).catch(() => false)
+        : true;
+    const number = this.#next;
+    this.#next += 1;
+    const agentId = `agent-${number}`;
+    const childId = childSessionId(host.sessionId, number);
+    const agent: Agent = {
+      info: {
+        agentId,
+        sessionId: childId,
+        agentType: spec.name,
+        description: oneLine(request.label, 120),
+        toolCallId: null,
+        turnId: request.turnId,
+        fork: false,
+        background: false,
+        status: "queued",
+        queuePosition: null,
+        worktree: null,
+        startedAt: host.now(),
+        endedAt: null,
+        toolUses: 0,
+        activity: null,
+        result: null,
+        error: null,
+        workflowRunId: request.runId,
+        ...((spec.color ?? null) === null ? {} : { color: spec.color ?? null }),
+      },
+      spec,
+      cwd: host.cwd,
+      worktree: null,
+      approved,
+      runtime: null,
+      task: null,
+      stopRuns: 0,
+      memory,
+    };
+    this.#agents.set(agentId, agent);
+    // The call's isolation, else the definition's, as for the Agent tool.
+    const isolation = request.isolation ?? spec.isolation ?? null;
+    if (isolation === "worktree") {
+      try {
+        agent.worktree = await createAgentWorktree(
+          host.cwd,
+          `agent-${shortId(childId)}`,
+          host.hooks,
+          this.#worktreeGuard(),
+        );
+        agent.cwd = agent.worktree.cwd;
+        agent.info.worktree = { path: agent.worktree.path, branch: agent.worktree.branch };
+      } catch (error) {
+        this.#agents.delete(agentId);
+        return {
+          kind: "failed",
+          message: `Could not start the agent in a worktree: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+    }
+    try {
+      const initial = await this.#initialMessages(agent, request.signal);
+      agent.runtime = await host.open({
+        childId,
+        cwd: agent.cwd,
+        create: {
+          title: agent.info.description,
+          mode: this.#modeOf(agent),
+          initialMessages: initial,
+          ...(effort === null ? {} : { effort }),
+        },
+        role: this.#role(agent),
+      });
+    } catch (error) {
+      this.#agents.delete(agentId);
+      if (agent.worktree !== null) await finishAgentWorktree(agent.worktree).catch(() => {});
+      return {
+        kind: "failed",
+        message: `Could not start the agent: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    return this.#workflowTask(agent, request.prompt, request.signal, request.progress);
+  }
+
+  /**
+   * Review (round 7): the Agent tool's permission decision for a workflow's agent, made before it
+   * starts. A deny rule refuses it; an ask rule asks the person, here and now; anything else is
+   * covered by the approval of the workflow's plan. Returns why it may not start, or null.
+   */
+  async #workflowAgentRules(
+    host: AgentHost,
+    request: WorkflowAgentRequest,
+    spec: AgentSpec,
+  ): Promise<string | null> {
+    const state = host.permissionState();
+    const names = [...new Set([request.agentType ?? GENERAL_PURPOSE, spec.name])];
+    let asking: { query: PermissionQuery; decision: ReturnType<typeof decidePermission> } | null =
+      null;
+    for (const name of names) {
+      const query: PermissionQuery = {
+        toolName: "Agent",
+        subject: { kind: "other", specifier: name },
+      };
+      const decision = decidePermission(query, state);
+      const reason = decision.reason;
+      // In dontAsk mode an ask comes back as a deny; only a rule's verdict counts here.
+      if (reason.type !== "rule") continue;
+      if (reason.list === "deny") {
+        return `The workflow's agent was refused: the deny rule ${reason.rule.rule} blocks the ${spec.name} agent.`;
+      }
+      if (reason.list === "ask") asking ??= { query, decision };
+    }
+    if (asking === null) return null;
+    const wording = { cwd: state.cwd, homeDir: state.homeDir };
+    if (!host.canAskPermission() || asking.decision.behavior === "deny") {
+      return `The workflow's agent was refused: a rule asks before the ${spec.name} agent starts, and no one can answer in this session.`;
+    }
+    const described = describePermissionRequest(asking.query, asking.decision, wording);
+    const permission: PermissionRequest = {
+      requestId: randomUUID(),
+      toolCallId: `${request.runId}-agent-${request.index}`,
+      toolName: "Agent",
+      input: {
+        subagent_type: spec.name,
+        description: oneLine(request.label, 120),
+        prompt: request.prompt,
+      },
+      title: `Start the ${spec.name} agent for workflow ${request.runId}`,
+      reason: described.reason,
+      suggestions: [],
+    };
+    let answer: PermissionResponse;
+    try {
+      answer = await host.askPermission(
+        permission,
+        request.turnId ?? host.activeTurnId() ?? request.runId,
+        request.signal,
+      );
+    } catch (error) {
+      return `The workflow's agent was refused: the permission request failed (${error instanceof Error ? error.message : String(error)}).`;
+    }
+    if (answer.behavior === "deny") {
+      const said = answer.message?.trim() ?? "";
+      return `The person did not allow the ${spec.name} agent to start.${said === "" ? "" : ` They said: ${said}`}`;
+    }
+    return null;
+  }
+
+  /** Another message to a workflow's agent that has finished: a reply its schema can take. */
+  async #followUpWorkflowAgent(
+    agentId: string,
+    message: string,
+    signal: AbortSignal,
+    progress: (update: AgentProgress) => void,
+  ): Promise<AgentOutcome> {
+    const host = this.#host;
+    const agent = this.#agents.get(agentId);
+    if (host === null || this.#closing || host.closed()) {
+      return { kind: "refused", message: "The session is closing." };
+    }
+    if (agent === undefined || agent.info.workflowRunId === undefined) {
+      return { kind: "failed", message: `There is no workflow agent ${agentId} in this session.` };
+    }
+    if (agent.task !== null) return { kind: "failed", message: `${agentId} is still working.` };
+    if (signal.aborted) return { kind: "stopped" };
+    const problem = await this.#reopen(agent);
+    if (problem !== null) return { kind: "failed", message: problem };
+    this.#update(agent, {
+      status: "queued",
+      endedAt: null,
+      result: null,
+      error: null,
+      activity: null,
+    });
+    return this.#workflowTask(agent, message, signal, progress);
+  }
+
+  /** Runs one task of a workflow's agent and tells the run how it goes. */
+  async #workflowTask(
+    agent: Agent,
+    prompt: string,
+    signal: AbortSignal,
+    progress: (update: AgentProgress) => void,
+  ): Promise<AgentOutcome> {
+    agent.watch = (info) => {
+      progress({
+        ...(info.status === "queued" || info.status === "running" ? { state: info.status } : {}),
+        queuePosition: info.status === "queued" ? info.queuePosition : null,
+        activity: info.activity,
+      });
+    };
+    progress({ agentId: agent.info.agentId, sessionId: agent.info.sessionId, state: "queued" });
+    this.#emit(agent);
+    const result = await this.#launch(agent, prompt, signal).done;
+    agent.watch = undefined;
+    switch (result.kind) {
+      case "completed":
+        return { kind: "completed", text: result.text };
+      case "failed":
+        return { kind: "failed", message: result.error.message };
+      case "stopped":
+        return { kind: "stopped" };
     }
   }
 
@@ -1369,6 +1688,8 @@ export class SubagentManager {
         return grants.length === 0 ? rules : { ...rules, allow: [...grants, ...rules.allow] };
       },
       canAskPermission: () => host.canAskPermission(),
+      // Round 7: auto mode judges its calls against what the person asked the parent.
+      personEvents: () => host.storedEvents(),
       askPermission: (request, turnId, signal) => {
         // A read-only agent's shell runs only what changes nothing: in plan mode anything else
         // would ask, so it is refused here instead of troubling the person.
@@ -1432,6 +1753,11 @@ export class SubagentManager {
   #update(agent: Agent, changes: Partial<SubagentInfo>): void {
     agent.info = { ...agent.info, ...changes };
     this.#emit(agent);
+    try {
+      agent.watch?.(agent.info);
+    } catch {
+      // A run that stopped listening has nothing to learn.
+    }
   }
 
   #emit(agent: Agent): void {

@@ -242,4 +242,88 @@ describe("the tool executor", () => {
       "no thanks",
     );
   });
+
+  describe("an answer that changes the input (round 7 review)", () => {
+    // A tool whose permission names its target, and rules that ask about "ask-*" targets only
+    // once the first answer is in.
+    const target = (ran: Record<string, unknown>[]): AnyTool => ({
+      ...tool("T", false, async (input) => {
+        ran.push(input);
+        return { content: [{ type: "text", text: "ran" }] };
+      }),
+      permission: (input) => ({ kind: "other", specifier: String(input.target) }),
+    });
+    const decide: PermissionEngine["decide"] = (query) =>
+      query.subject.kind === "other" && query.subject.specifier?.startsWith("ask-") === true
+        ? { behavior: "ask", reason: { type: "mode", mode: "default" }, suggestions: ["T(ask-*)"] }
+        : { behavior: "allow", reason: { type: "not_needed" } };
+    const first = (): PermissionDecision => ({
+      behavior: "ask",
+      reason: { type: "mode", mode: "default" },
+      suggestions: [],
+    });
+
+    it("asks again about a new input dawg would ask about, and runs it as answered", async () => {
+      const ran: Record<string, unknown>[] = [];
+      const asked: Record<string, unknown>[] = [];
+      const answers: PermissionResponse[] = [
+        { behavior: "allow", scope: "once", updatedInput: { target: "ask-b" } },
+        { behavior: "allow", scope: "once" },
+      ];
+      const r = await makeHost([target(ran)], {
+        decide: (query, state) =>
+          query.subject.kind === "other" && query.subject.specifier === "a"
+            ? first()
+            : decide(query, state),
+      });
+      r.host.askPermission = async (request) => {
+        asked.push(request.input);
+        return answers.shift() as PermissionResponse;
+      };
+      const [result] = await executeToolCalls([ready("T", "1", { target: "a" })], batch(), r.host);
+      expect(asked).toEqual([{ target: "a" }, { target: "ask-b" }]);
+      expect(result?.outcome).toBe("success");
+      expect(ran).toEqual([{ target: "ask-b" }]);
+    });
+
+    it("refuses a second answer that changes the input again", async () => {
+      const ran: Record<string, unknown>[] = [];
+      const answers: PermissionResponse[] = [
+        { behavior: "allow", scope: "once", updatedInput: { target: "ask-b" } },
+        { behavior: "allow", scope: "once", updatedInput: { target: "ask-c" } },
+      ];
+      const r = await makeHost([target(ran)], {
+        decide: (query, state) =>
+          query.subject.kind === "other" && query.subject.specifier === "a"
+            ? first()
+            : decide(query, state),
+        answer: async () => answers.shift() as PermissionResponse,
+      });
+      const [result] = await executeToolCalls([ready("T", "1", { target: "a" })], batch(), r.host);
+      expect(result?.outcome).toBe("denied");
+      expect((result?.result.content[0] as { text: string } | undefined)?.text).toContain(
+        "changed this call's input again",
+      );
+      expect(ran).toEqual([]);
+    });
+
+    it("runs a new input dawg would allow without asking again", async () => {
+      const ran: Record<string, unknown>[] = [];
+      let asks = 0;
+      const r = await makeHost([target(ran)], {
+        decide: (query, state) =>
+          query.subject.kind === "other" && query.subject.specifier === "a"
+            ? first()
+            : decide(query, state),
+        answer: async () => {
+          asks += 1;
+          return { behavior: "allow", scope: "once", updatedInput: { target: "b" } };
+        },
+      });
+      const [result] = await executeToolCalls([ready("T", "1", { target: "a" })], batch(), r.host);
+      expect(asks).toBe(1);
+      expect(result?.outcome).toBe("success");
+      expect(ran).toEqual([{ target: "b" }]);
+    });
+  });
 });

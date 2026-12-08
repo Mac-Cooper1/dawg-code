@@ -3,7 +3,7 @@
  * See docs/specs/phase-2-engine-core.md, "Permissions".
  */
 import type { PermissionRule, PermissionSettings } from "@dawg/compat";
-import type { PermissionMode } from "@dawg/protocol";
+import type { PermissionMode, WorkflowPlan } from "@dawg/protocol";
 
 /**
  * What one tool call would do, in the terms the permission engine judges. A tool reports this
@@ -32,7 +32,18 @@ export type PermissionSubject =
    * Anything else. Rules match on the tool's name and, when there is one, on the specifier text
    * (the part inside the brackets of `Tool(specifier)`).
    */
-  | { kind: "other"; specifier: string | null };
+  | {
+      kind: "other";
+      specifier: string | null;
+      /** Added (Phase 5, round 7): a Workflow call's plan, which a prompt for it shows whole. */
+      workflow?: WorkflowPlan;
+      /**
+       * Added in review (round 7): a file of the project's whose code the call would run (a
+       * Workflow `scriptPath`). Only a deny rule decides before it: no allow rule or mode skips
+       * showing it to the person.
+       */
+      projectCode?: string;
+    };
 
 /**
  * Added (Phase 4, sandbox): where a shell command runs while the sandbox is on.
@@ -70,6 +81,36 @@ export interface PermissionState {
    * inside them (`.git`, `.dawg`...). Shell commands get nothing from them. Absent: none.
    */
   memoryDirectories?: readonly string[];
+  /**
+   * Added (Phase 5, round 7): auto mode's settings that bear on the decision itself. Absent: the
+   * defaults (broad shell allow rules are set aside, narrow ones kept).
+   */
+  autoMode?: { classifyAllShell: boolean };
+  /**
+   * Added in review (Phase 5, round 7): working directories that only a project's own settings
+   * files added (`permissions.additionalDirectories` in `.claude/` or `.dawg/`, shared or
+   * personal), not the person (flags, `/add-dir`, their own settings). In auto mode the files
+   * there are read and changed only after auto mode's check, never on the strength of being a
+   * working directory. Absent: none.
+   */
+  projectDirectories?: readonly string[];
+  /**
+   * Added in review (round 7): folders of the session's own output the file tools read without
+   * asking: its saved tool output (background commands' output files) and its workflow runs'
+   * results. Never changed without asking; deny and ask rules still apply. Absent: none.
+   */
+  readableDirectories?: readonly string[];
+}
+
+/**
+ * Added in review (Phase 5, round 7): why a classifiable call needs auto mode's check, and where
+ * the paths it names really lead, for the check to read and the permission card to show.
+ */
+export interface AutoModeCallContext {
+  /** A sentence fragment in lower case: "it reads outside the working directories". */
+  why: string;
+  /** Paths the call names that lead elsewhere through links, with where each really leads. */
+  links: { path: string; real: string }[];
 }
 
 export type PermissionReason =
@@ -78,7 +119,12 @@ export type PermissionReason =
   /** No rule matched; the mode's default applied. */
   | { type: "mode"; mode: PermissionMode }
   /** A path that is always asked about, whatever the rules say. */
-  | { type: "protected"; path: string; why: "git" | "settings" | "outside_working_directories" }
+  | {
+      type: "protected";
+      path: string;
+      /** credentials and startup: added in review (round 7). */
+      why: "git" | "settings" | "credentials" | "startup" | "outside_working_directories";
+    }
   /** One part of a compound shell command decided the outcome. */
   | { type: "command_part"; part: string; reason: PermissionReason }
   /** The command could not be parsed safely, so it is treated with suspicion. */
@@ -94,7 +140,9 @@ export type PermissionReason =
   /** The call needs no permission. */
   | { type: "not_needed" }
   /** Added (Phase 4, sandbox): it runs in the sandbox, whose settings allow that without asking. */
-  | { type: "sandbox" };
+  | { type: "sandbox" }
+  /** Added in review (round 7): it runs code from this project file (`projectCode`). */
+  | { type: "project_code"; path: string };
 
 export type PermissionDecision =
   | { behavior: "allow"; reason: PermissionReason }
@@ -103,6 +151,16 @@ export type PermissionDecision =
       reason: PermissionReason;
       /** Rules that "allow always" would save, in `Tool(specifier)` form. May be empty. */
       suggestions: string[];
+      /**
+       * Added (Phase 5, round 7): in auto mode, true when nothing but the mode asks, so auto
+       * mode's classifier may answer in the person's place. Never set for an ask rule, a
+       * protected path, a write outside the working directories, a critical removal, a command
+       * that cannot be analysed, a command outside the sandbox or a failed check: those always
+       * come to the person.
+       */
+      classifiable?: boolean;
+      /** Added in review (round 7): with `classifiable`, what the check is told about why. */
+      autoContext?: AutoModeCallContext;
     }
   | {
       behavior: "deny";

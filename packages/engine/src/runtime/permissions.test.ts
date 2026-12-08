@@ -163,6 +163,9 @@ describe("each permission mode's headline behaviour", () => {
   const expected: Record<PermissionMode, Record<string, "asked" | "denied" | "success">> = {
     default: { Write: "asked", Bash: "asked", Read: "success" },
     acceptEdits: { Write: "success", Bash: "asked", Read: "success" },
+    // Round 7: edits in the project run; the command, in the sandbox, goes to the check, which
+    // here sends it to the person (auto-mode.test.ts has the rest).
+    auto: { Write: "success", Bash: "asked", Read: "success" },
     plan: { Write: "denied", Bash: "asked", Read: "success" },
     dontAsk: { Write: "denied", Bash: "denied", Read: "success" },
     bypassPermissions: { Write: "success", Bash: "success", Read: "success" },
@@ -170,16 +173,42 @@ describe("each permission mode's headline behaviour", () => {
 
   for (const mode of Object.keys(expected) as PermissionMode[]) {
     it(mode, async () => {
+      // Auto mode needs the sandbox on and working; its check answers on a lane of its own.
+      const auto = mode === "auto";
       h = await startHarness({
-        files: { "notes.txt": "n\n" },
-        script: [
-          toolCalls([
-            { name: "Write", arguments: { file_path: "w.txt", content: "w\n" } },
-            { name: "Bash", arguments: { command: "touch b.txt" } },
-            { name: "Read", arguments: { file_path: "notes.txt" } },
-          ]),
-          text("ok"),
-        ],
+        files: {
+          "notes.txt": "n\n",
+          ...(auto
+            ? { ".dawg/settings.local.json": JSON.stringify({ sandbox: { enabled: true } }) }
+            : {}),
+        },
+        ...(auto
+          ? {
+              engine: {
+                sandboxAvailability: () => ({ available: true, reason: null, warnings: [] }),
+              },
+            }
+          : {}),
+        script: {
+          replies: [
+            toolCalls([
+              { name: "Write", arguments: { file_path: "w.txt", content: "w\n" } },
+              { name: "Bash", arguments: { command: "touch b.txt" } },
+              { name: "Read", arguments: { file_path: "notes.txt" } },
+            ]),
+            text("ok"),
+          ],
+          ...(auto
+            ? {
+                lanes: {
+                  check: {
+                    match: { system: "You are the safety check of dawg's auto mode" },
+                    replies: [text('{"decision":"ask","reason":"Nothing asks for that file."}')],
+                  },
+                },
+              }
+            : {}),
+        },
       });
       const session = await h.engine.createSession({ cwd: h.project, mode });
       const seen = autoAnswer(h, session, () => ({ behavior: "deny" }));

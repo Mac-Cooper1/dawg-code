@@ -62,7 +62,7 @@ export const UNSUPPORTED_EVENT_REASONS: Readonly<Record<string, string>> = {
   Setup:
     "it fires only when Claude Code starts with --init-only, or with --init or --maintenance and -p, to set up or maintain a repository without a conversation; dawg has no such start-up modes.",
   PermissionDenied:
-    "it fires when auto mode's classifier refuses a call, and dawg has no auto mode.",
+    "it fires when auto mode's classifier refuses a call, and dawg's auto mode never refuses on its own: what its check does not allow goes to the person, as any other prompt does.",
   TeammateIdle: "it fires for agent team teammates, and dawg has no agent teams.",
   MessageDisplay:
     "it replaces the text people see while the model's message streams, keeping the original for the transcript; dawg's app and command line show the streamed text itself and keep no second, display-only copy, so a replacement could not be shown.",

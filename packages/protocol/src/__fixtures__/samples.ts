@@ -23,6 +23,7 @@ import type { PullRequestStatus } from "../pull-requests.ts";
 import type { SubagentDefinition, SubagentInfo } from "../subagents.ts";
 import type { MethodName, MethodParams, ResultInput } from "../methods.ts";
 import type { SessionSnapshot } from "../methods.ts";
+import type { WorkflowRun } from "../workflows.ts";
 
 const base = { sessionId: "s1", seq: 1, time: 1_700_000_000_000 };
 const cwd = "/tmp/project";
@@ -172,6 +173,112 @@ export const permissionRequest: PermissionRequest = {
   title: "Run a shell command",
   reason: "No rule allows this command",
   suggestions: ["Bash(npm test *)"],
+};
+
+/** Added (round 7): a workflow run with two phases, one agent failed, one running (workflows.ts). */
+export const workflowRun: WorkflowRun = {
+  runId: "wf-1a2b3c4d",
+  name: "audit-routes",
+  description: "Audit every route handler for missing auth checks",
+  status: "running",
+  phases: [
+    {
+      title: "Find",
+      declared: true,
+      counts: { pending: 0, queued: 0, running: 0, completed: 1, failed: 0, stopped: 0 },
+      agents: [
+        {
+          index: 0,
+          label: "List the route files",
+          phase: "Find",
+          state: "completed",
+          agentId: "agent-1",
+          sessionId: "s1-agent-1",
+          queuePosition: null,
+          replayed: false,
+          activity: null,
+          result: '{"files":["src/routes/users.ts","src/routes/admin.ts"]}',
+          error: null,
+          startedAt: 1_700_000_000_000,
+          endedAt: 1_700_000_030_000,
+        },
+      ],
+      hidden: 0,
+    },
+    {
+      title: "Audit",
+      declared: true,
+      counts: { pending: 0, queued: 0, running: 1, completed: 0, failed: 1, stopped: 0 },
+      agents: [
+        {
+          index: 1,
+          label: "src/routes/users.ts",
+          phase: "Audit",
+          state: "failed",
+          agentId: "agent-2",
+          sessionId: "s1-agent-2",
+          queuePosition: null,
+          replayed: false,
+          activity: null,
+          result: null,
+          error: "The model's server stopped answering.",
+          startedAt: 1_700_000_030_000,
+          endedAt: 1_700_000_050_000,
+        },
+        {
+          index: 2,
+          label: "src/routes/admin.ts",
+          phase: "Audit",
+          state: "running",
+          agentId: "agent-3",
+          sessionId: "s1-agent-3",
+          queuePosition: null,
+          replayed: false,
+          activity: "Read src/routes/admin.ts",
+          result: null,
+          error: null,
+          startedAt: 1_700_000_030_000,
+          endedAt: null,
+        },
+      ],
+      hidden: 0,
+    },
+  ],
+  logs: ["Found 2 route files."],
+  agentCount: 3,
+  result: null,
+  error: null,
+  startedAt: 1_700_000_000_000,
+  endedAt: null,
+  turnId: "t1",
+  scriptPath: "/Users/me/.dawg/projects/tally/s1/workflows/wf-1a2b3c4d/script.js",
+  resumedFrom: null,
+  notes: [],
+};
+
+/** Added (round 7): a Workflow call's permission request, with the plan it would run. */
+export const workflowRequest: PermissionRequest = {
+  requestId: "p2",
+  toolCallId: "c2",
+  toolName: "Workflow",
+  input: { name: "audit-routes" },
+  title: "Run the workflow audit-routes",
+  reason: "No rule allows this tool",
+  suggestions: ["Workflow(audit-routes)"],
+  workflow: {
+    name: "audit-routes",
+    description: "Audit every route handler for missing auth checks",
+    phases: [
+      { title: "Find", description: null },
+      { title: "Audit", description: "One agent per file" },
+    ],
+    source: "project",
+    path: "/Users/me/tally/.claude/workflows/audit-routes.js",
+    script: "export const meta = { name: 'audit-routes', description: 'Audit every route handler' }\nreturn await agent('List the route files.')\n",
+    args: null,
+    resumeFrom: null,
+    digest: "sha256:4f2a9c0d1e8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a29",
+  },
 };
 
 export const snapshot: SessionSnapshot = {
@@ -586,7 +693,12 @@ export const methodSamples: MethodSamples = {
       strictMcpConfig: true,
       agents: { reviewer: { description: "Reviews code" } },
     },
-    result: snapshot,
+    // Round 7: a resumed session's workflow runs, and a Workflow call waiting with its plan.
+    result: {
+      ...snapshot,
+      pending: [{ kind: "permission", turnId: "t1", request: workflowRequest }],
+      workflows: [{ ...workflowRun, status: "stopped", error: "The session closed." }],
+    },
     badParams: { sessionId: 7 },
     badResult: { session: summary },
   },
@@ -742,6 +854,13 @@ export const methodSamples: MethodSamples = {
     result: { cancelled: true },
     badParams: { sessionId: "s1", id: "" },
     badResult: { cancelled: "yes" },
+  },
+  // Added (Phase 5, round 7): stopping a workflow run and its agents.
+  "workflow.cancel": {
+    params: { sessionId: "s1", runId: "wf-1a2b3c4d" },
+    result: { stopped: true },
+    badParams: { sessionId: "s1", runId: "" },
+    badResult: { stopped: "yes" },
   },
   "subagent.stop": {
     params: { sessionId: "s1", agentId: "agent-1" },
@@ -1234,6 +1353,8 @@ export const eventSamples: EventSamples = {
         deletions: 1,
       },
       durationMs: 12,
+      // Round 7: what auto mode's safety check said about the call.
+      autoMode: { decision: "allow", reason: "An edit the person asked for.", answered: true },
     },
     bad: {
       ...base,
@@ -1247,7 +1368,15 @@ export const eventSamples: EventSamples = {
     },
   },
   "permission.requested": {
-    payload: { ...base, turnId: "t1", request: permissionRequest },
+    payload: {
+      ...base,
+      turnId: "t1",
+      // Round 7: a request auto mode's safety check sent to the person.
+      request: {
+        ...permissionRequest,
+        autoMode: { decision: "ask", reason: "It pushes to the main branch.", answered: true },
+      },
+    },
     bad: { ...base, turnId: "t1", request: { ...permissionRequest, suggestions: "none" } },
   },
   "question.asked": {
@@ -1375,6 +1504,10 @@ export const eventSamples: EventSamples = {
       inactiveReason: null,
     },
     bad: { ...base, tasks: [{ id: "a1b2c3d4", loop: "hourly" }], active: true, inactiveReason: null },
+  },
+  "workflow.updated": {
+    payload: { ...base, run: workflowRun },
+    bad: { ...base, run: { ...workflowRun, status: "paused" } },
   },
   "subagent.updated": {
     payload: { ...base, agent: subagentInfo },

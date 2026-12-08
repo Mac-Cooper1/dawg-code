@@ -5,19 +5,21 @@
  * against these types. Add to it freely; rename or remove only deliberately, and say so.
  */
 import { z } from "zod";
+import { AutoModeCheckSchema } from "./auto-mode.ts";
 import {
   EditDiagnosticsSchema,
   LanguageServerStatusSchema,
   NotebookCellEditSchema,
 } from "./lsp.ts";
 import { CommandSandboxSchema } from "./sandbox.ts";
+import { WorkflowPlanSchema } from "./workflows.ts";
 
 /**
  * Additive changes keep this number. Breaking changes bump it, including a value added to an enum
  * the engine sends (README, "Versioning"). 2: Phase 4 (new tool display kinds, the "elicitation"
  * pending request). 1: Phases 1 to 3.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 // ---------------------------------------------------------------------------------------------
 // Modes and status
@@ -27,6 +29,7 @@ export const PermissionModeSchema = z.enum([
   "default",
   "acceptEdits",
   "plan",
+  "auto",
   "dontAsk",
   "bypassPermissions",
 ]);
@@ -285,6 +288,16 @@ export const PermissionRequestSchema = z.object({
    * run, and why outside when it would (sandbox.ts).
    */
   sandbox: CommandSandboxSchema.optional(),
+  /**
+   * Added (Phase 5, round 7): set in auto mode when its safety check sent this call to the
+   * person: what it said, or why it could not say (auto-mode.ts). `decision` is always "ask".
+   */
+  autoMode: AutoModeCheckSchema.optional(),
+  /**
+   * Added (Phase 5, round 7): set for a `Workflow` call: the run it would start, with its phases
+   * and whole script, so the person can read it before saying yes (workflows.ts).
+   */
+  workflow: WorkflowPlanSchema.optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 
@@ -295,6 +308,12 @@ export const PermissionResponseSchema = z.discriminatedUnion("behavior", [
     scope: z.enum(["once", "always"]),
     /** Rules to save with "always". Defaults to the request's suggestions. */
     rules: z.array(z.string()).optional(),
+    /**
+     * Added (Phase 5, round 7): run the call with this input instead of the model's (the library
+     * API's `canUseTool`). The engine checks it against the tool's schema and the deny rules
+     * first; an input the tool does not accept is not run.
+     */
+    updatedInput: z.record(z.string(), z.unknown()).optional(),
   }),
   z.object({
     behavior: z.literal("deny"),
@@ -467,6 +486,12 @@ export const PromptSchema = z.object({
    * client sets it; a turn the engine starts (a scheduled prompt, a subagent's task) never has it.
    */
   checkLogParts: z.array(z.number().int().nonnegative()).max(64).optional(),
+  /**
+   * Added (Phase 5, round 7 review): which parts of `content` (by index) hold content the person
+   * attached rather than typed, such as a file an editor embedded in the prompt (`dawg acp`).
+   * Auto mode's safety check does not read them as the person's words. Only a client sets it.
+   */
+  attachedParts: z.array(z.number().int().nonnegative()).max(256).optional(),
 });
 export type Prompt = z.infer<typeof PromptSchema>;
 export type PromptInput = z.input<typeof PromptSchema>;

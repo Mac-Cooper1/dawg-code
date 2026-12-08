@@ -28,6 +28,7 @@ import {
 } from "@dawg/protocol";
 import { findMockModel, MOCK_DEFAULT_MODEL_ID } from "../shared/mock-models.ts";
 import type { MockClock, MockConnection, MockEngine, MockEngineOptions } from "./api.ts";
+import { asksForAutoMode, autoModeTurn } from "./auto-mode.ts";
 import { byteLength, outputPage } from "./background.ts";
 import {
   memoryText,
@@ -79,6 +80,7 @@ import { MockSubagentFiles } from "./subagent-files.ts";
 import { asksForAgent, MockAgents } from "./subagents.ts";
 import { MockTrust } from "./trust.ts";
 import { compactAtFor } from "./usage.ts";
+import { asksForWorkflow, MockWorkflows } from "./workflows.ts";
 
 /**
  * The status line while a turn waits for the model, as the real engine words it. Clients go by
@@ -134,6 +136,8 @@ class Engine implements MockEngine {
   readonly #outputStyles: MockOutputStyles;
   /** Round 6: scheduled prompts, loops and monitors (schedules.ts). */
   readonly #schedules: MockSchedules;
+  /** Round 7: workflow runs (workflows.ts). */
+  readonly #workflows: MockWorkflows;
   /** Round 6: a session's pull request, always outside a repository here (pull-requests.ts). */
   readonly #pullRequests: MockPullRequests;
   /** Sessions made from scenarios, in the order given. */
@@ -162,6 +166,12 @@ class Engine implements MockEngine {
       clock: this.#clock,
       speed: () => this.#speed,
       play: (session, steps) => this.#play(session, steps),
+      alive: (session) => !this.#disposed && this.#sessions.get(session.id) === session,
+    });
+    this.#workflows = new MockWorkflows({
+      clock: this.#clock,
+      speed: () => this.#speed,
+      homeDir: options.homeDir,
       alive: (session) => !this.#disposed && this.#sessions.get(session.id) === session,
     });
     this.#engineInfo = options.engineInfo ?? DEFAULT_ENGINE_INFO;
@@ -221,6 +231,7 @@ class Engine implements MockEngine {
       session.player = null;
       session.queue = null;
       this.#schedules.forget(session.id);
+      this.#workflows.forget(session.id);
     }
     for (const connection of [...this.#connections]) connection.transport.close();
   }
@@ -500,6 +511,11 @@ class Engine implements MockEngine {
         const session = this.#openHere(connection, params.sessionId);
         return { cancelled: this.#schedules.cancel(session, params.id) };
       },
+      // Round 7 (workflows.ts).
+      "workflow.cancel": (params) => {
+        const session = this.#openHere(connection, params.sessionId);
+        return { stopped: this.#workflows.cancel(session, params.runId) };
+      },
       // Round 6 (pull-requests.ts).
       "pullRequest.status": (params) => ({
         status: this.#pullRequests.status(
@@ -748,6 +764,12 @@ class Engine implements MockEngine {
     const ran = this.#trust.promptHookRan(session.settings.projectDir, 24);
     if (ran !== null) session.emit("hook.ran", ran);
     const text = promptText(prompt);
+    if (asksForWorkflow(text)) {
+      // Round 7: a scripted Workflow call; the run goes on in the background (workflows.ts).
+      const { turnId, steps } = this.#workflows.turn(session, text);
+      this.#play(session, steps);
+      return { turnId };
+    }
     if (asksForAgent(text)) {
       // A scripted Agent call (subagents.ts).
       const { turnId, steps } = this.#agents.turn(session, text);
@@ -769,6 +791,12 @@ class Engine implements MockEngine {
     if (asksForNotebook(text)) {
       // Round 6: a scripted NotebookEdit and an Edit with the language server's problems (notebook.ts).
       const { turnId, steps } = notebookTurn(session, this.#pace.speed, text);
+      this.#play(session, steps);
+      return { turnId };
+    }
+    if (asksForAutoMode(session)) {
+      // Round 7: in auto mode, one call its safety check allows and one it sends to the person.
+      const { turnId, steps } = autoModeTurn(session, this.#pace.speed, text);
       this.#play(session, steps);
       return { turnId };
     }
@@ -834,6 +862,7 @@ class Engine implements MockEngine {
    */
   #delete(session: MockSession): void {
     this.#schedules.forget(session.id);
+    this.#workflows.forget(session.id);
     this.#pullRequests.forget(session.id);
     this.#interrupt(session);
     session.player?.stop();

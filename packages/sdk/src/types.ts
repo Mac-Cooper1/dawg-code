@@ -1,0 +1,593 @@
+/**
+ * The public types of `@dawg/sdk`, in dawg's own words. They follow the shapes the Claude Agent
+ * SDK documents for TypeScript (code.claude.com/docs/en/agent-sdk/typescript) wherever those
+ * apply to a local engine, so code written for it ports with few changes. What dawg adds is under
+ * `Options.dawg` and in the `dawg_event` message; README.md lists the differences.
+ */
+import type { EngineEvent, PermissionMode } from "@dawg/protocol";
+
+export type { EngineEvent, PermissionMode };
+
+// ---------------------------------------------------------------------------------------------
+// Content
+// ---------------------------------------------------------------------------------------------
+
+export interface TextBlock {
+  type: "text";
+  text: string;
+}
+
+/** The model's reasoning, when it gave any. Local models sign nothing: `signature` is "". */
+export interface ThinkingBlock {
+  type: "thinking";
+  thinking: string;
+  signature: string;
+}
+
+export interface ToolUseBlock {
+  type: "tool_use";
+  /** The call's id; the matching `tool_result` carries it as `tool_use_id`. */
+  id: string;
+  /** As permission rules name it: `Bash`, `mcp__weather__get_temperature`. */
+  name: string;
+  input: Record<string, unknown>;
+}
+
+export interface ImageBlock {
+  type: "image";
+  source: { type: "base64"; media_type: string; data: string };
+}
+
+export interface ToolResultBlock {
+  type: "tool_result";
+  tool_use_id: string;
+  /** What the model was given as the result. */
+  content: (TextBlock | ImageBlock)[];
+  is_error: boolean;
+}
+
+export type AssistantContentBlock = TextBlock | ThinkingBlock | ToolUseBlock;
+export type UserContentBlock = TextBlock | ImageBlock | ToolResultBlock;
+
+/** Tokens of one reply. dawg's endpoints report no cache writes: that figure is always 0. */
+export interface MessageUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens: number;
+  cache_creation_input_tokens: number;
+}
+
+/** One reply of the model, in the Messages API's shape. */
+export interface AssistantMessageBody {
+  id: string;
+  type: "message";
+  role: "assistant";
+  model: string;
+  content: AssistantContentBlock[];
+  stop_reason: "end_turn" | "tool_use" | null;
+  stop_sequence: null;
+  usage: MessageUsage;
+}
+
+export interface UserMessageBody {
+  role: "user";
+  content: string | UserContentBlock[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Messages a query yields
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Part of a reply. dawg yields one assistant message for the reply's text and reasoning, then one
+ * per tool call as the call starts, all with the same `message.id`.
+ */
+export interface SDKAssistantMessage {
+  type: "assistant";
+  uuid: string;
+  session_id: string;
+  message: AssistantMessageBody;
+  /** Always null: subagents' own messages are not yielded (see `dawg.includeEvents`). */
+  parent_tool_use_id: string | null;
+}
+
+/**
+ * A user message: in a query's output, the result of one tool call (`tool_result`); as streaming
+ * input, a prompt.
+ */
+export interface SDKUserMessage {
+  type: "user";
+  uuid?: string;
+  session_id?: string;
+  message: UserMessageBody;
+  parent_tool_use_id: string | null;
+  isSynthetic?: boolean;
+  /** For a tool result: dawg's own view of it (the protocol's `display`), or null. */
+  tool_use_result?: unknown;
+}
+
+/** The first message of a query, once its session is open. */
+export interface SDKSystemMessage {
+  type: "system";
+  subtype: "init";
+  uuid: string;
+  session_id: string;
+  /** No key is managed for a local model: always "none". */
+  apiKeySource: "none";
+  /** dawg's version (there is no Claude Code here). */
+  claude_code_version: string;
+  cwd: string;
+  /** The session's tools, as the model and permission rules name them. */
+  tools: string[];
+  mcp_servers: { name: string; status: string }[];
+  model: string;
+  permissionMode: PermissionMode;
+  slash_commands: string[];
+  /** The session's output style; "default" when it has none. */
+  output_style: string;
+  skills: string[];
+  /** Plugins are not listed here yet: always empty. */
+  plugins: { name: string; path: string }[];
+}
+
+/** A stream event of a reply, with `includePartialMessages`. Main session only. */
+export interface SDKPartialAssistantMessage {
+  type: "stream_event";
+  event: StreamEvent;
+  parent_tool_use_id: null;
+  uuid: string;
+  session_id: string;
+}
+
+export type StreamEvent =
+  | { type: "message_start"; message: AssistantMessageBody }
+  | {
+      type: "content_block_start";
+      index: number;
+      content_block: { type: "text"; text: string } | { type: "thinking"; thinking: string };
+    }
+  | {
+      type: "content_block_delta";
+      index: number;
+      delta: { type: "text_delta"; text: string } | { type: "thinking_delta"; thinking: string };
+    }
+  | { type: "content_block_stop"; index: number }
+  | {
+      type: "message_delta";
+      delta: { stop_reason: "end_turn" | "tool_use" | null; stop_sequence: null };
+      usage: { output_tokens: number };
+    }
+  | { type: "message_stop" };
+
+/** The conversation was compacted: what came before is now a summary. */
+export interface SDKCompactBoundaryMessage {
+  type: "system";
+  subtype: "compact_boundary";
+  uuid: string;
+  session_id: string;
+  compact_metadata: { trigger: "manual" | "auto"; pre_tokens: number };
+}
+
+/** Tokens over one prompt's turn. */
+export interface ResultUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens: number;
+  cache_creation_input_tokens: number;
+}
+
+/** Per model. Nothing is billed: `costUSD` is always 0. */
+export interface ModelUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens: number;
+  cacheCreationInputTokens: number;
+  webSearchRequests: number;
+  costUSD: number;
+  contextWindow: number;
+  /** Not reported by dawg's endpoints: 0. */
+  maxOutputTokens: number;
+}
+
+/** A call that was refused, by a rule, the mode, or `canUseTool`. */
+export interface SDKPermissionDenial {
+  tool_name: string;
+  tool_use_id: string;
+  tool_input: Record<string, unknown>;
+}
+
+interface ResultFields {
+  type: "result";
+  uuid: string;
+  session_id: string;
+  duration_ms: number;
+  /** dawg does not time model requests apart from the rest of a turn: the same as `duration_ms`. */
+  duration_api_ms: number;
+  is_error: boolean;
+  /** Model requests the turn made. */
+  num_turns: number;
+  stop_reason: string | null;
+  /** A local model costs nothing per token: always 0. */
+  total_cost_usd: number;
+  usage: ResultUsage;
+  modelUsage: Record<string, ModelUsage>;
+  permission_denials: SDKPermissionDenial[];
+}
+
+/** The end of one prompt's turn. */
+export type SDKResultMessage =
+  | (ResultFields & { subtype: "success"; result: string })
+  | (ResultFields & {
+      /** `error_max_turns`: the turn reached `maxTurns`. Otherwise it failed or was interrupted. */
+      subtype: "error_max_turns" | "error_during_execution";
+      errors: string[];
+    });
+
+/** dawg's addition, with `dawg.includeEvents`: one of the engine's own protocol events. */
+export interface SDKDawgEventMessage {
+  type: "dawg_event";
+  uuid: string;
+  session_id: string;
+  event: EngineEvent;
+}
+
+export type SDKMessage =
+  | SDKAssistantMessage
+  | SDKUserMessage
+  | SDKResultMessage
+  | SDKSystemMessage
+  | SDKPartialAssistantMessage
+  | SDKCompactBoundaryMessage
+  | SDKDawgEventMessage;
+
+// ---------------------------------------------------------------------------------------------
+// Permissions
+// ---------------------------------------------------------------------------------------------
+
+export type PermissionBehavior = "allow" | "deny" | "ask";
+
+/**
+ * Where an update goes. dawg writes only under `.dawg`: rules for any settings file are saved to
+ * the project's `.dawg/settings.local.json`. Rules for "session" or "cliArg" are not saved: the
+ * call is allowed once.
+ */
+export type PermissionUpdateDestination =
+  | "userSettings"
+  | "projectSettings"
+  | "localSettings"
+  | "session"
+  | "cliArg";
+
+export interface PermissionRuleValue {
+  toolName: string;
+  ruleContent?: string;
+}
+
+/**
+ * A change to permissions. dawg applies `addRules` with behavior "allow" (saved as "allow
+ * always" rules) and `setMode`; it ignores the others.
+ */
+export type PermissionUpdate =
+  | {
+      type: "addRules" | "replaceRules" | "removeRules";
+      rules: PermissionRuleValue[];
+      behavior: PermissionBehavior;
+      destination: PermissionUpdateDestination;
+    }
+  | { type: "setMode"; mode: PermissionMode; destination: PermissionUpdateDestination }
+  | {
+      type: "addDirectories" | "removeDirectories";
+      directories: string[];
+      destination: PermissionUpdateDestination;
+    };
+
+export type PermissionResult =
+  | {
+      behavior: "allow";
+      /** Run the call with this input; checked against the tool's schema and deny rules. */
+      updatedInput?: Record<string, unknown>;
+      updatedPermissions?: PermissionUpdate[];
+      toolUseID?: string;
+    }
+  | {
+      behavior: "deny";
+      /** Told to the model. */
+      message: string;
+      /** Also stop the turn. */
+      interrupt?: boolean;
+      toolUseID?: string;
+    };
+
+/**
+ * Asked only for calls dawg would otherwise ask the person about; the rules and the mode decide
+ * the rest first. Also asked for `AskUserQuestion` and `ExitPlanMode` (see README.md).
+ */
+export type CanUseTool = (
+  toolName: string,
+  input: Record<string, unknown>,
+  options: {
+    /** Aborted when the request no longer needs an answer (the turn ended, the query closed). */
+    signal: AbortSignal;
+    /** "Allow always" rules that would cover this call, as permission updates. */
+    suggestions?: PermissionUpdate[];
+    /** Why dawg asks, in a sentence. */
+    decisionReason?: string;
+    toolUseID: string;
+    /** Set when a subagent makes the call: its id in the session ("agent-1"). */
+    agentID?: string;
+    requestId: string;
+  },
+) => Promise<PermissionResult>;
+
+// ---------------------------------------------------------------------------------------------
+// MCP servers and in-process tools
+// ---------------------------------------------------------------------------------------------
+
+export interface McpStdioServerConfig {
+  type?: "stdio";
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+}
+
+export interface McpSSEServerConfig {
+  type: "sse";
+  url: string;
+  headers?: Record<string, string>;
+}
+
+export interface McpHttpServerConfig {
+  type: "http";
+  url: string;
+  headers?: Record<string, string>;
+}
+
+/** Made by `createSdkMcpServer`: tools that run in this process. */
+export interface McpSdkServerConfigWithInstance {
+  type: "sdk";
+  name: string;
+  /** dawg's own server object. Treat it as opaque. */
+  instance: SdkMcpServer;
+}
+
+export type McpServerConfig =
+  | McpStdioServerConfig
+  | McpSSEServerConfig
+  | McpHttpServerConfig
+  | McpSdkServerConfigWithInstance;
+
+/** The server object of `createSdkMcpServer`. Opaque: its members are dawg's. */
+export interface SdkMcpServer {
+  readonly name: string;
+  readonly version: string;
+}
+
+/** A tool's result, as MCP's `CallToolResult` has it. */
+export interface CallToolResult {
+  content: (
+    | { type: "text"; text: string }
+    | { type: "image"; data: string; mimeType: string }
+    | { type: "audio"; data: string; mimeType: string }
+    | {
+        type: "resource";
+        resource: { uri: string; mimeType?: string; text?: string; blob?: string };
+      }
+    | { type: "resource_link"; uri: string; name: string; description?: string; mimeType?: string }
+  )[];
+  structuredContent?: Record<string, unknown>;
+  isError?: boolean;
+}
+
+/** MCP's hints about a tool. Metadata only: they change no permission. */
+export interface ToolAnnotations {
+  title?: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
+/**
+ * The parts of a Standard Schema (standardschema.dev) dawg uses: zod 4 schemas have them, and so
+ * do other libraries that convert to JSON Schema. `tool()` needs both validation and conversion.
+ */
+export interface StandardSchemaLike<Input = unknown, Output = Input> {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (
+      value: unknown,
+    ) => StandardSchemaResult<Output> | Promise<StandardSchemaResult<Output>>;
+    readonly types?: { readonly input: Input; readonly output: Output } | undefined;
+    readonly jsonSchema?: {
+      readonly input: (options: { readonly target: string }) => Record<string, unknown>;
+    };
+  };
+}
+
+export type StandardSchemaResult<Output> =
+  | { readonly value: Output; readonly issues?: undefined }
+  | {
+      readonly issues: ReadonlyArray<{
+        readonly message: string;
+        readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined;
+      }>;
+    };
+
+/** A tool's input schema: an object of field schemas (a zod raw shape), or one object schema. */
+export type ToolInputSchema = Readonly<Record<string, StandardSchemaLike>> | StandardSchemaLike;
+
+type OutputOf<S> = S extends StandardSchemaLike<unknown, infer O> ? O : never;
+type OptionalKeys<S> = {
+  [K in keyof S]-?: undefined extends OutputOf<S[K]> ? K : never;
+}[keyof S];
+type Flatten<T> = { [K in keyof T]: T[K] } & {};
+
+/** The arguments a handler receives for an input schema. */
+export type InferToolInput<S extends ToolInputSchema> = S extends StandardSchemaLike
+  ? OutputOf<S>
+  : Flatten<
+      { [K in Exclude<keyof S, OptionalKeys<S>>]: OutputOf<S[K]> } & {
+        [K in OptionalKeys<S>]?: OutputOf<S[K]>;
+      }
+    >;
+
+export interface ToolExtra {
+  /** Aborted when the call is cancelled (the turn was interrupted, the query closed). */
+  signal: AbortSignal;
+}
+
+/** Made by `tool()`. */
+export interface SdkMcpToolDefinition<S extends ToolInputSchema = ToolInputSchema> {
+  name: string;
+  description: string;
+  inputSchema: S;
+  // A method, so a list of tools with different schemas is one SdkMcpToolDefinition[].
+  handler(args: InferToolInput<S>, extra: ToolExtra): Promise<CallToolResult>;
+  annotations?: ToolAnnotations;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Options
+// ---------------------------------------------------------------------------------------------
+
+/** dawg reads every source; see `Options.settingSources`. */
+export type SettingSource = "user" | "project" | "local";
+
+/** A subagent for this query, as `--agents` takes one. */
+export interface AgentDefinition {
+  /** When the model should use it. */
+  description: string;
+  /** Its instructions. */
+  prompt: string;
+  tools?: string[];
+  disallowedTools?: string[];
+  model?: string;
+  mcpServers?: unknown[];
+  skills?: string[];
+  initialPrompt?: string;
+  maxTurns?: number;
+  background?: boolean;
+  memory?: "user" | "project" | "local";
+  effort?: string;
+  /** `bypassPermissions` needs `allowDangerouslySkipPermissions: true`, or the query is refused. */
+  permissionMode?: PermissionMode;
+}
+
+/**
+ * A string (or strings, joined by blank lines) takes the place of dawg's own instructions, as a
+ * subagent's prompt does: what dawg says about its tools, the project's instruction files,
+ * skills, MCP servers' instructions and memory still follow. The preset keeps dawg's own
+ * instructions and puts `append` last. Subagents keep their own prompts either way. A new
+ * session with a `systemPrompt` runs as no agent, whatever agent the settings name.
+ */
+export type SystemPromptOption =
+  | string
+  | string[]
+  | { type: "custom"; prompt: string | string[] }
+  /** dawg's own instructions, with `append` after them. "claude_code" is accepted for ports. */
+  | { type: "preset"; preset: "dawg" | "claude_code"; append?: string };
+
+/** dawg's own options: where the model comes from, consent, and what else to see. */
+export interface DawgOptions {
+  /**
+   * An OpenAI-compatible root, such as `http://127.0.0.1:8080/v1`. Default `DAWG_ENDPOINT` from
+   * `env`. Give this or `modelFile`.
+   */
+  endpoint?: string;
+  /** The endpoint's key. Default `DAWG_API_KEY` from `env`. Never passed to tools. */
+  apiKey?: string;
+  /** A GGUF file to run with the bundled runtime (llama-server) instead of an endpoint. */
+  modelFile?: string;
+  /** Context window for `modelFile`, in tokens. Default 32,768. */
+  contextSize?: number;
+  /**
+   * Approve the code the project defines (hooks, skills' shell, project MCP servers and the rest)
+   * before the session opens, as `dawg -p --approve-project-code` does. Without it, that code
+   * does not run. Only for projects you control.
+   */
+  approveProjectCode?: boolean;
+  /** Run shell commands in the macOS sandbox, as `--sandbox` does. */
+  sandbox?: boolean;
+  /** Also yield every engine event as a `dawg_event` message. */
+  includeEvents?: boolean;
+}
+
+export interface Options {
+  /** Aborting stops the query and everything it started; the generator throws `AbortError`. */
+  abortController?: AbortController;
+  /** More folders the session may work in, besides `cwd`. */
+  additionalDirectories?: string[];
+  agents?: Record<string, AgentDefinition>;
+  /** Required for `permissionMode: "bypassPermissions"`. */
+  allowDangerouslySkipPermissions?: boolean;
+  /** Allow rules, as in settings: `Read`, `Bash(git log *)`, `mcp__weather__*`. */
+  allowedTools?: string[];
+  canUseTool?: CanUseTool;
+  /** Continue the latest session in `cwd`, or start one when there is none. */
+  continue?: boolean;
+  /** The session's working directory. Default `process.cwd()`. */
+  cwd?: string;
+  /** Deny rules. */
+  disallowedTools?: string[];
+  /**
+   * The engine's whole environment, which tools inherit. Default `process.env`; spread it to add
+   * to it.
+   */
+  env?: Record<string, string | undefined>;
+  /** With `resume` or `continue`: work in a copy of the session, leaving it as it was. */
+  forkSession?: boolean;
+  /** Also yield `stream_event` messages as the model writes. */
+  includePartialMessages?: boolean;
+  /** Most model requests per prompt. */
+  maxTurns?: number;
+  /** The session's own MCP servers, over every other definition. */
+  mcpServers?: Record<string, McpServerConfig>;
+  /** The model id. Default the endpoint's only (or only loaded) model. */
+  model?: string;
+  permissionMode?: PermissionMode;
+  /** A session id to resume. */
+  resume?: string;
+  /**
+   * dawg reads the user's, the project's and the project's local settings, the documented
+   * default. A list naming fewer is refused rather than ignored.
+   */
+  settingSources?: SettingSource[];
+  /** Called with the engine's diagnostic output. Without it, nothing is written anywhere. */
+  stderr?: (data: string) => void;
+  /** Only `mcpServers`: none of the project's or the person's. */
+  strictMcpConfig?: boolean;
+  /** Replace dawg's instructions (a string), or append to them (the preset form). */
+  systemPrompt?: SystemPromptOption;
+  /** dawg's own options. */
+  dawg?: DawgOptions;
+}
+
+/** A slash command the session offers. */
+export interface SlashCommand {
+  name: string;
+  description: string;
+  argumentHint: string;
+}
+
+export interface McpServerStatus {
+  name: string;
+  /** "connected", "starting", "failed", "needs-approval", "needs-sign-in" or "off". */
+  status: string;
+}
+
+/** What `query()` returns: the messages, and ways to steer the query while it runs. */
+export interface Query extends AsyncGenerator<SDKMessage, void> {
+  /** Stops the running turn. Its result is `error_during_execution`. */
+  interrupt(): Promise<void>;
+  setPermissionMode(mode: PermissionMode): Promise<void>;
+  /**
+   * Switches model. During a turn the change waits for the next turn. Without an id, back to the
+   * model the query started with.
+   */
+  setModel(model?: string): Promise<void>;
+  supportedCommands(): Promise<SlashCommand[]>;
+  mcpServerStatus(): Promise<McpServerStatus[]>;
+  /** Ends the query at once and stops everything it started. */
+  close(): void;
+}

@@ -10,7 +10,7 @@ import { type PermissionMode, PermissionModeSchema } from "@dawg/protocol";
 export type OutputFormat = "text" | "json" | "stream-json";
 
 export interface CliOptions {
-  command: "run" | "serve" | "compat";
+  command: "run" | "serve" | "compat" | "acp";
   /** `-p`: one turn, nobody to answer, then exit. */
   print: boolean;
   /** Prompt words given on the command line, joined by spaces; null when none. */
@@ -205,6 +205,11 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
         command = "compat";
         continue;
       }
+      // Round 7: `dawg acp`, the Agent Client Protocol for editors (./acp/run.ts).
+      if (i === 0 && arg === "acp" && !afterDoubleDash) {
+        command = "acp";
+        continue;
+      }
       positionals.push(arg);
       continue;
     }
@@ -334,6 +339,26 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
       throw new UsageError(`dawg serve does not take ${refused.join(", ")}: clients send those.`);
     }
   }
+  // Round 7: an editor drives sessions over ACP; it sends the folder, the prompts and its own
+  // MCP servers, so only what sets up the model, the permissions and consent is taken here.
+  if (command === "acp") {
+    const refused = [
+      options.print && "-p",
+      values.outputFormat !== undefined && "--output-format",
+      options.continue && "--continue",
+      options.resume !== null && "--resume",
+      options.effort !== null && "--effort",
+      options.prompt !== null && "a prompt",
+      options.cwd !== null && "--cwd",
+      options.mcpConfigs.length > 0 && "--mcp-config",
+      options.strictMcpConfig && "--strict-mcp-config",
+      options.agents !== null && "--agents",
+      options.agent !== null && "--agent",
+    ].filter((x): x is string => typeof x === "string");
+    if (refused.length > 0) {
+      throw new UsageError(`dawg acp does not take ${refused.join(", ")}: the editor sends those.`);
+    }
+  }
   return { kind: "options", options };
 }
 
@@ -404,6 +429,9 @@ Usage:
   dawg [options] [prompt]          Start an interactive session (optionally with a first prompt)
   dawg -p [options] [prompt]       Run one turn without asking anything, print the result, exit
   dawg serve [options]             Serve the engine protocol on standard input and output
+  dawg acp [options]               Serve the Agent Client Protocol on standard input and
+                                   output, for editors such as Zed. Takes the model and
+                                   permission options, --approve-project-code and --verbose
   dawg compat [path] [--json]      Show what dawg makes of the Claude Code setup in a folder
                                    (default: the current one) and your home folder
   dawg plugin <command>            Install and manage plugins and marketplaces
@@ -427,7 +455,9 @@ Output (with -p):
                                    stream-json: every protocol event, one JSON object per line
 
 Permissions:
-  --permission-mode <mode>         default, acceptEdits, plan, dontAsk or bypassPermissions
+  --permission-mode <mode>         default, acceptEdits, plan, dontAsk, bypassPermissions or
+                                   auto (experimental: a safety check answers in your place;
+                                   turns the sandbox on, which it needs)
   --dangerously-skip-permissions   Same as --permission-mode bypassPermissions
   --allowedTools <rules...>        Allow rules, e.g. "Bash(npm test *)" Edit Read
   --disallowedTools <rules...>     Deny rules, in the same form

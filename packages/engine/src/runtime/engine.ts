@@ -32,6 +32,7 @@ import { DEFAULT_LSP_OPTIONS, LspManager } from "../lsp/manager.ts";
 import { McpManager } from "../mcp/manager.ts";
 import { autoMemoryEnabled } from "../memory/index.ts";
 import { type SlotPool, SlotScheduler } from "../model/slots.ts";
+import { autoModeRefusal } from "../permissions/auto/index.ts";
 import { createPermissionEngine } from "../permissions/index.ts";
 import { PluginManager } from "../plugins/manager.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
@@ -135,7 +136,11 @@ export class Engine {
       autoMemory: options.autoMemory ?? false,
       statusLine: options.statusLine ?? true,
       scheduling: options.scheduling ?? true,
-      sandbox: new SandboxHost(),
+      sandbox: new SandboxHost(
+        options.sandboxAvailability === undefined
+          ? {}
+          : { availability: options.sandboxAvailability },
+      ),
       mcp: new McpManager({
         homeDir: options.homeDir,
         storeRoot: options.storeRoot,
@@ -295,12 +300,25 @@ export class Engine {
     }
     // Round 5 (review): kept with the session, so each opening works the agent's mode out again.
     const modeFromAgent = own.mode !== null;
-    const mode = options.mode ?? own.mode ?? settings.permissions.defaultMode ?? "default";
+    let mode = options.mode ?? own.mode ?? settings.permissions.defaultMode ?? "default";
     if (mode === "bypassPermissions" && settings.permissions.bypassDisabled) {
       throw new RuntimeError(
         "InvalidState",
         "bypassPermissions mode is turned off by permissions.disableBypassPermissionsMode.",
       );
+    }
+    // Round 7: auto mode needs the sandbox on and working. Asked for by name, it is refused;
+    // from settings or an agent, the session starts in default mode and says why.
+    if (mode === "auto") {
+      const refusal = autoModeRefusal(settings, () => ctx.sandbox.availability());
+      if (refusal !== null) {
+        if (options.mode === "auto") throw new RuntimeError("InvalidState", refusal);
+        mode = "default";
+        main.parts.startNotices = [
+          ...(main.parts.startNotices ?? []),
+          `This session starts in default mode rather than auto mode. ${refusal}`,
+        ];
+      }
     }
     const directories = unique(
       [
@@ -451,10 +469,10 @@ export class Engine {
     if (own === "bypassPermissions" && settings.permissions.bypassDisabled) {
       return { mode: null, notice: null };
     }
-    if (own === "bypassPermissions" && fromProject) {
+    if ((own === "bypassPermissions" || own === "auto") && fromProject) {
       return {
         mode: null,
-        notice: `The ${main.agent?.name} agent asks for bypassPermissions mode, which an agent named by a project's settings file never gets, so the session starts in its usual mode.`,
+        notice: `The ${main.agent?.name} agent asks for ${own} mode, which an agent named by a project's settings file never gets, so the session starts in its usual mode.`,
       };
     }
     return { mode: own, notice: null };
@@ -739,6 +757,17 @@ export class Engine {
           main.parts.startNotices = [...(main.parts.startNotices ?? []), own.notice];
         }
         if (next !== state.mode) await writer.setState({ mode: next });
+      }
+      // Round 7: a session left in auto mode opens in default mode while auto mode cannot run.
+      if (writer.snapshot.state.mode === "auto") {
+        const refusal = autoModeRefusal(settings, () => ctx.sandbox.availability());
+        if (refusal !== null) {
+          await writer.setState({ mode: "default" });
+          main.parts.startNotices = [
+            ...(main.parts.startNotices ?? []),
+            `This session opens in default mode rather than auto mode. ${refusal}`,
+          ];
+        }
       }
       const sidecar: Sidecar = {
         v: 1,

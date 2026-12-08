@@ -154,7 +154,12 @@ export function refusedAgentName(name: string): string | null {
 const PROJECT_SCOPES: ReadonlySet<CompatSource["scope"]> = new Set(["project", "local", "nested"]);
 
 /** Modes looser than asking first: from a project file they are project-supplied power. */
-const LOOSE_MODES: ReadonlySet<PermissionMode> = new Set(["acceptEdits", "bypassPermissions"]);
+const LOOSE_MODES: ReadonlySet<PermissionMode> = new Set([
+  "acceptEdits",
+  // Round 7: auto mode lets its safety check allow calls without asking.
+  "auto",
+  "bypassPermissions",
+]);
 
 /** A `tools` entry written as a permission rule, `Tool(specifier)`. */
 const RULE_ENTRY = /^([A-Za-z_][\w-]*)\((.*)\)$/s;
@@ -391,6 +396,8 @@ const MODES: Readonly<Record<string, PermissionMode>> = {
   plan: "plan",
   dontask: "dontAsk",
   bypasspermissions: "bypassPermissions",
+  // Round 7.
+  auto: "auto",
 };
 
 /** Reads one file. Never throws: a file that cannot be used comes back `invalid`, with why. */
@@ -492,9 +499,7 @@ export function defineAgent(
     permissionMode = MODES[rawMode.toLowerCase()] ?? null;
     if (permissionMode === null) {
       notes.add(
-        rawMode.toLowerCase() === "auto"
-          ? "permissionMode auto is not available in dawg, so the parent's mode applies."
-          : `permissionMode “${rawMode}” is not a documented mode, so the parent's mode applies.`,
+        `permissionMode “${rawMode}” is not a documented mode, so the parent's mode applies.`,
         true,
       );
     }

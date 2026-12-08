@@ -4,7 +4,7 @@
  * from the previous ones where nothing visible changed (`stable`), so a component subscribed
  * to the sidebar does not re-render for every streamed token of another session.
  */
-import type { SessionId, SubagentInfo } from "@dawg/protocol";
+import type { SessionId, SubagentInfo, WorkflowRun } from "@dawg/protocol";
 import { agentTitle } from "../lib/agents.ts";
 import { basename, formatRelativeTime, shortenPath } from "../lib/format.ts";
 import { createKeyedMemo, shallowEqual, stable } from "./memo.ts";
@@ -39,6 +39,7 @@ const EMPTY_PENDING: readonly PendingRef[] = Object.freeze([]);
 const EMPTY_QUEUE: readonly QueuedMessage[] = Object.freeze([]);
 const EMPTY_FLAGS: Readonly<Record<string, boolean>> = Object.freeze({});
 const EMPTY_AGENTS: readonly SubagentInfo[] = Object.freeze([]);
+const EMPTY_WORKFLOWS: readonly WorkflowRun[] = Object.freeze([]);
 const NO_TURNS: Readonly<Record<string, true>> = Object.freeze({});
 
 export const PLACEHOLDERS = {
@@ -279,20 +280,23 @@ export function selectTasksPane(state: AppStore, sessionId: SessionId): TasksPan
   const session = state.sessions[sessionId];
   if (!session) return null;
   const subagents = session.subagents ?? EMPTY_AGENTS;
+  const workflows = session.workflows ?? EMPTY_WORKFLOWS;
   return tasksPaneMemo.get(
     sessionId,
-    [session.open, session.tasks, session.background, subagents, session.schedules],
+    [session.open, session.tasks, session.background, subagents, session.schedules, workflows],
     (previous) =>
       stable(previous, {
         sessionId,
         open: session.open,
         tasks: session.tasks,
         background: session.background,
+        // Round 7: a workflow's agents show under its run, not here.
         agents: sameElements(
           previous?.agents,
-          subagents.filter((agent) => agent.background),
+          subagents.filter((agent) => agent.background && agent.workflowRunId == null),
         ),
         schedules: session.schedules,
+        workflows,
       }),
   );
 }

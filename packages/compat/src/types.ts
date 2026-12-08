@@ -40,6 +40,13 @@ export interface PermissionSettings {
   defaultMode: PermissionMode | null;
   /** Extra working directories, absolute, combined across levels, no duplicates. */
   additionalDirectories: string[];
+  /**
+   * Added in review (Phase 5, round 7): the directories of `additionalDirectories` that only a
+   * project's own settings files add (shared or personal, `.claude` or `.dawg`), not the flags or
+   * the person's own files. Auto mode does not trust them as working directories. Absent where
+   * settings were built by hand: none.
+   */
+  projectDirectories?: string[];
   /** True when any level turns the bypass mode off. */
   bypassDisabled: boolean;
 }
@@ -77,6 +84,37 @@ export interface Settings {
    * as `env` merges them (schedule/switches.ts). Absent where settings were built by hand.
    */
   scheduling?: SchedulingSwitches;
+  /**
+   * Added (Phase 5, round 7): auto mode's settings. Absent where settings were built by hand;
+   * absent means dawg's defaults and auto mode not turned off.
+   */
+  autoMode?: AutoModeSettings;
+}
+
+/**
+ * Added (Phase 5, round 7): the documented `autoMode` key (code.claude.com/docs/en/
+ * auto-mode-config), read only from the person's own files: a project's files, shared or
+ * personal, `.claude` or `.dawg`, never change what auto mode allows (they are reported as
+ * ignored), as the docs say of `.claude/settings.json` and `.claude/settings.local.json`.
+ *
+ * Each list holds prose rules for the classifier, combined across the person's files, highest
+ * precedence first, with `"$defaults"` kept where it was written: the engine puts dawg's own
+ * defaults there. Null when no file sets the list, which means the defaults alone.
+ */
+export interface AutoModeSettings {
+  environment: string[] | null;
+  allow: string[] | null;
+  /** `soft_deny` in the file. */
+  softDeny: string[] | null;
+  /** `hard_deny` in the file. */
+  hardDeny: string[] | null;
+  /** `classifyAllShell`: shell allow rules do not apply in auto mode; every command is judged. */
+  classifyAllShell: boolean;
+  /**
+   * `permissions.disableAutoMode: "disable"` in any file. Documented for managed settings, which
+   * dawg does not have; since it only takes a mode away, any file may set it.
+   */
+  disabled: boolean;
 }
 
 export interface SchedulingSwitches {

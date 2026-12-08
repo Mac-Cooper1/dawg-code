@@ -109,6 +109,7 @@ export function sessionView(
     usage: null,
     statusLine: null,
     schedules: null,
+    workflows: [],
     pullRequest: null,
     commands: [],
     activeTurnId: null,

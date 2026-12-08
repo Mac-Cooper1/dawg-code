@@ -202,7 +202,7 @@ test("Help → Export diagnostics… lists what goes in, and saves a zip without
   const versions = JSON.parse(
     (await run("/usr/bin/unzip", ["-p", zip, `${top}/versions.json`])).stdout,
   );
-  expect(versions).toMatchObject({ engineProtocol: 2, packaged: false });
+  expect(versions).toMatchObject({ engineProtocol: 3, packaged: false });
 
   await dialog.getByRole("button", { name: "Show in Finder" }).click();
   await expect.poll(() => app.evaluate(() => (globalThis as Recorder).shown ?? [])).toEqual([zip]);

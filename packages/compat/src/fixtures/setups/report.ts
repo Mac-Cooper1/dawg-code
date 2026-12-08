@@ -574,7 +574,8 @@ export const FIXTURES: Record<string, CompatFixture> = {
       "home/.claude/keybindings.json": JSON.stringify({ bindings: [] }),
       "home/.claude/plugins/installed_plugins.json": JSON.stringify({}),
       "home/.claude/themes/dusk.json": JSON.stringify({ base: "dark", overrides: {} }),
-      "project/.claude/workflows/release.js": "export default async function release() {}\n",
+      "project/.claude/workflows/release.js":
+        "export const meta = { name: 'release', description: 'Checks the release notes.' }\nreturn await agent('Check the release notes')\n",
       "project/.worktreeinclude": ".env\n",
     },
     expected: {
@@ -635,11 +636,12 @@ export const FIXTURES: Record<string, CompatFixture> = {
         { kind: "other", name: "Terminal theme: dusk", scope: "user", origin: "claude", status: "not-supported" },
         {
           kind: "other",
-          name: "Workflow: /release",
+          name: "Workflow: release",
           scope: "project",
           origin: "claude",
-          status: "not-supported",
-          notes: ["Workflows arrive in Phase 5."],
+          // Round 7: supported; the engine's consent marks the project's as needing approval.
+          status: "loaded",
+          notes: ["runs it by name with the Workflow tool"],
         },
         {
           kind: "other",
@@ -650,8 +652,9 @@ export const FIXTURES: Record<string, CompatFixture> = {
           notes: ["into each new worktree"],
         },
       ],
-      // Round 5: the status line in Claude Code's user settings waits for consent.
-      approval: { items: 1 },
+      // Round 5: the status line in Claude Code's user settings waits for consent. Round 7: so
+      // does the project's saved workflow.
+      approval: { items: 2 },
     },
   },
 

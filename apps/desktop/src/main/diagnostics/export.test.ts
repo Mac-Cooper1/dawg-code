@@ -102,7 +102,7 @@ function sources(overrides: Partial<DiagnosticsSources> = {}): DiagnosticsSource
     homeDir: home,
     app: { version: "0.5.0", packaged: true, arch: "arm64", translated: false },
     versions: { electron: "45.4.1", chrome: "146.0.7680.65", node: "24.11.0", v8: "14.6" },
-    protocolVersion: 2,
+    protocolVersion: 3,
     modelsState: async () => ({
       ...models,
       servers: [
@@ -214,7 +214,7 @@ describe("what an export holds", () => {
     expect(lines.versions).toEqual([
       "dawg-code 0.5.0 for arm64",
       "Electron 45.4.1 · Chromium 146.0.7680.65 · Node 24.11.0",
-      "Engine protocol 2",
+      "Engine protocol 3",
       "Model runtime: llama.cpp version: 7212 (2a9f4b1), built with Apple clang",
     ]);
     // None on this Mac: nothing to offer.

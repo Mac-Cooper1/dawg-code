@@ -225,6 +225,8 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
   const tracking = new Map<SessionId, { key: string; promise: Promise<WorkspaceInfo | null> }>();
   /** Projects checked in this app run for code waiting for consent (the project trust dialog). */
   const trustChecked = new Set<string>();
+  /** Round 7: sessions whose last Shift+Tab into auto mode was refused. */
+  const autoRefused = new Set<SessionId>();
   /** "Not now" per project: the approval hash it was said to. A changed hash asks again. */
   const trustPutOff = new Map<string, string>();
 
@@ -1881,14 +1883,28 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       });
     },
     async setMode(sessionId, mode: PermissionMode) {
-      await request("Could not change the mode", () =>
-        connection.request("session.setMode", { sessionId, mode }),
-      );
+      try {
+        await connection.request("session.setMode", { sessionId, mode });
+        autoRefused.delete(sessionId);
+      } catch (error) {
+        // Round 7: auto mode is refused without a working sandbox; the notice says why and
+        // leads to the setting. The session stays in its mode.
+        if (mode === "auto") autoRefused.add(sessionId);
+        notice(
+          `Could not change the mode: ${errorText(error)}.`,
+          "error",
+          mode === "auto"
+            ? { label: "Open Permissions", run: () => actions.setSettingsPage("permissions") }
+            : undefined,
+        );
+      }
     },
     async cycleMode(sessionId) {
       const session = get().sessions[sessionId];
       if (!session) return;
-      await actions.setMode(sessionId, nextMode(session.summary.mode));
+      // Round 7: auto mode was refused on the last press, so this one goes on past it.
+      const skipAuto = autoRefused.delete(sessionId);
+      await actions.setMode(sessionId, nextMode(session.summary.mode, skipAuto));
     },
     async setModel(sessionId, modelId) {
       await request("Could not change the model", () =>
@@ -2092,6 +2108,13 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     async cancelSchedule(sessionId, id) {
       const result = await request("Could not cancel the scheduled prompt", () =>
         connection.request("schedules.cancel", { sessionId, id }),
+      );
+      return result !== null;
+    },
+    // Round 7: stops a workflow run and the agents in it.
+    async cancelWorkflow(sessionId, runId) {
+      const result = await request("Could not stop the workflow", () =>
+        connection.request("workflow.cancel", { sessionId, runId }),
       );
       return result !== null;
     },
