@@ -70,6 +70,12 @@ export interface HandlerResult {
    * An empty list clears it. Paths that are not absolute are left out.
    */
   watchPaths: string[] | null;
+  /**
+   * Added (round 7 follow-up): PostToolUse's replacement for the tool's output, as the hook gave
+   * it (`updatedToolOutput`, or the older `updatedMCPToolOutput`, which counts for MCP tools
+   * only), or null when it gave none. ./updated-output.ts reads it into a result.
+   */
+  updatedOutput: { value: unknown; mcpOnly: boolean } | null;
   /** The line the person sees in `hook.ran`. */
   message: string | null;
 }
@@ -196,6 +202,7 @@ function blank(run: Pick<CommandRun, "exitCode" | "durationMs">): HandlerResult 
     elicitation: null,
     worktreePath: null,
     watchPaths: null,
+    updatedOutput: null,
     message: null,
   };
 }
@@ -387,6 +394,15 @@ function applyJson(
   }
   if (event === "UserPromptSubmit" || event === "SessionStart") {
     out.sessionTitle = str(mine?.sessionTitle);
+  }
+  if (event === "PostToolUse") {
+    // Added (round 7 follow-up): "To replace the tool's output before Claude sees it, set
+    // updatedToolOutput"; `updatedMCPToolOutput` is the older field, for MCP tools only.
+    if (mine?.updatedToolOutput !== undefined && mine.updatedToolOutput !== null) {
+      out.updatedOutput = { value: mine.updatedToolOutput, mcpOnly: false };
+    } else if (mine?.updatedMCPToolOutput !== undefined && mine.updatedMCPToolOutput !== null) {
+      out.updatedOutput = { value: mine.updatedMCPToolOutput, mcpOnly: true };
+    }
   }
   if (WATCH_PATHS_EVENTS.has(event)) {
     // The reference gives the field without saying where it sits, so either place is read.

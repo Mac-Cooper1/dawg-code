@@ -5,6 +5,10 @@
  * `TaskOutput` is the documented name of the tool that read a task's output; the public
  * reference now lists it as removed (the model reads the output file instead) and no longer
  * documents its inputs, so its inputs here are our own choice.
+ *
+ * Round 7 follow-up: `TaskStop` also stops a workflow run by its run id, the way Stop in the Tasks
+ * pane does: the run and every agent it started (../../workflows/runs.ts). Only a main session has
+ * runs to stop; a subagent's TaskStop, a workflow's own agents included, finds none.
  */
 import type { CommandDisplay } from "@dawg/protocol";
 import type { PermissionSubject } from "../../contracts/permissions.ts";
@@ -14,6 +18,7 @@ import {
   type ToolDefinition,
   type ToolOutput,
 } from "../../contracts/tools.ts";
+import { type WorkflowRuns, workflowRunsOf } from "../../workflows/runs.ts";
 import { type BackgroundTaskInfo, getBackgroundTasks } from "./background.ts";
 import { formatDuration } from "./bash.ts";
 
@@ -33,7 +38,7 @@ const TASK_OUTPUT_DEFAULT_WAIT_MS = 30_000;
 
 export const taskStopTool: ToolDefinition<TaskStopInput> = {
   name: "TaskStop",
-  description: `Stop a background task that Bash started with run_in_background, given the task id that call returned. The task's command and every process it started are ended.`,
+  description: `Stop a background task that Bash started with run_in_background, given the task id that call returned. The task's command and every process it started are ended. Also stops a running workflow run, given its run id (wf-…), with every agent it started.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -51,11 +56,20 @@ export const taskStopTool: ToolDefinition<TaskStopInput> = {
   async execute(input: TaskStopInput, ctx: ToolContext): Promise<ToolOutput> {
     const id = (input.task_id ?? input.shell_id ?? "").trim();
     const tasks = getBackgroundTasks(ctx.state);
+    const runs = workflowRunsOf(ctx.state);
     if (!id)
-      return errorOutput(`Give the task_id of the task to stop.${runningList(tasks.running())}`);
+      return errorOutput(
+        `Give the task_id of the task to stop.${runningList(tasks.running(), runs)}`,
+      );
     const before = tasks.get(id);
-    if (!before)
-      return errorOutput(`There is no background task ${id}.${runningList(tasks.running())}`);
+    if (!before) {
+      // Round 7 follow-up: a workflow run, by its run id.
+      const run = runs?.list().find((r) => r.runId === id);
+      if (runs !== null && run !== undefined) return stopRun(runs, id, run.status);
+      return errorOutput(
+        `There is no background task ${shortId(id)}.${runningList(tasks.running(), runs)}`,
+      );
+    }
     if (before.status !== "running") {
       const text = `Task ${id} had already ended: ${describeEnd(before)}.`;
       return { content: [{ type: "text", text }], display: displayOf(before, null, [text]) };
@@ -142,10 +156,46 @@ function describeEnd(info: BackgroundTaskInfo): string {
   }
 }
 
-function runningList(running: BackgroundTaskInfo[]): string {
-  if (running.length === 0) return " No background tasks are running.";
+function runningList(running: BackgroundTaskInfo[], runs: WorkflowRuns | null = null): string {
   const lines = running.map((t) => `\n- ${t.id}: ${t.description ?? t.command}`);
+  // Round 7 follow-up: and the session's workflow runs that are going, for TaskStop.
+  for (const run of runs?.list() ?? []) {
+    if (run.status === "running") lines.push(`\n- ${run.runId}: workflow ${oneLine(run.name)}`);
+  }
+  if (lines.length === 0) return " No background tasks are running.";
   return ` Running background tasks:${lines.join("")}`;
+}
+
+/** A task id from the model, cut short for a message. */
+function shortId(id: string): string {
+  return id.length > 80 ? `${id.slice(0, 79)}…` : id;
+}
+
+function oneLine(value: string): string {
+  const flat = value
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat.length > 80 ? `${flat.slice(0, 79)}…` : flat;
+}
+
+/** Stops a workflow run as Stop in the Tasks pane does: the run and every agent it started. */
+async function stopRun(runs: WorkflowRuns, id: string, status: string): Promise<ToolOutput> {
+  if (status !== "running") {
+    return {
+      content: [{ type: "text", text: `Workflow run ${id} had already ended (${status}).` }],
+    };
+  }
+  let stopped: boolean;
+  try {
+    stopped = await runs.stop(id, "Stopped with TaskStop.");
+  } catch (error) {
+    return errorOutput(`Workflow run ${id} could not be stopped: ${(error as Error).message}`);
+  }
+  const text = stopped
+    ? `Stopped workflow run ${id} and every agent it started.`
+    : `Workflow run ${id} had already ended.`;
+  return { content: [{ type: "text", text }] };
 }
 
 /**

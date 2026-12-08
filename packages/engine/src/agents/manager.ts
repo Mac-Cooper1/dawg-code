@@ -354,6 +354,12 @@ export class SubagentManager {
     sessionAgents?: Parameters<typeof AgentRegistry.load>[0]["sessionAgents"];
     /** Added (round 5): the agents of the plugins in force (../plugins). */
     plugins?: Parameters<typeof AgentRegistry.load>[0]["plugins"];
+    /**
+     * Added (round 7 follow-up): the workflows of the plugins in force, and every plugin folder,
+     * whose other files never run as workflows (../workflows/manager.ts).
+     */
+    pluginWorkflows?: Parameters<typeof WorkflowManager.load>[0]["plugins"];
+    pluginFolders?: readonly string[];
   }): Promise<SubagentManager> {
     // Round 7: the saved workflows, which the Workflow tool's description lists.
     const [registry, workflows] = await Promise.all([
@@ -362,6 +368,8 @@ export class SubagentManager {
         homeDir: input.homeDir,
         cwd: input.cwd,
         projectDir: input.projectDir,
+        ...(input.pluginWorkflows === undefined ? {} : { plugins: input.pluginWorkflows }),
+        ...(input.pluginFolders === undefined ? {} : { pluginFolders: input.pluginFolders }),
       }),
     ]);
     return new SubagentManager(registry, workflows);

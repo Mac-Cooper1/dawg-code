@@ -77,6 +77,12 @@ export interface ModelSetup {
   available?(): Promise<ModelChoice[]>;
   /** Stops the bundled runtime and the helper model, if started. Safe to call more than once. */
   close(): Promise<void>;
+  /**
+   * Added (round 7 follow-up): true once the helper model is ready for side requests; false at
+   * once when there is none, or when it fails to start. For a one-off side request that should
+   * go to the helper (`dawg auto-mode critique`), which would otherwise go out before it loads.
+   */
+  helperReady?(): Promise<boolean>;
 }
 
 export interface ModelSetupOptions {
@@ -139,6 +145,8 @@ interface HelperRuntime {
   /** Where side requests go while the helper is ready; null while it starts, restarts or failed. */
   route(): SideRoute | null;
   endpoint(): Endpoint | null;
+  /** Added (round 7 follow-up): settles true once it is ready, false when it fails to start. */
+  ready: Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -194,7 +202,10 @@ async function startHelper(options: ModelSetupOptions): Promise<HelperRuntime | 
     ),
   );
   // A failure to start is reported by the "failure" event above.
-  supervisor.start().catch(() => {});
+  const ready = supervisor.start().then(
+    () => true,
+    () => false,
+  );
   let stopped: Promise<void> | null = null;
   return {
     route() {
@@ -205,6 +216,7 @@ async function startHelper(options: ModelSetupOptions): Promise<HelperRuntime | 
       return { client: client.client, scheduler };
     },
     endpoint: () => supervisor.endpoint ?? null,
+    ready,
     close() {
       stopped ??= supervisor.stop().catch(() => {});
       return stopped;
@@ -418,6 +430,7 @@ async function setupEndpoint(
     close: async () => {
       await helper?.close();
     },
+    helperReady: () => helper?.ready ?? Promise.resolve(false),
   };
 }
 
@@ -530,5 +543,6 @@ async function setupModelFile(
       },
     ],
     close,
+    helperReady: () => helper?.ready ?? Promise.resolve(false),
   };
 }

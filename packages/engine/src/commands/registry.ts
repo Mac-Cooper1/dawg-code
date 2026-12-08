@@ -80,6 +80,7 @@ export class CommandRegistry {
       source: c.source ?? "builtin",
       kind: c.kind ?? "command",
       ...(c.plugin === undefined ? {} : { plugin: c.plugin }),
+      ...(c.workflow === true ? { workflow: true } : {}),
     }));
   }
 

@@ -91,7 +91,11 @@ export interface ExecutorHost {
    * whole new input, or add context (the host keeps that for the next safe point). Absent: none.
    */
   preToolUse?(call: HookedCall, signal: AbortSignal): Promise<ToolHookVerdict>;
-  /** PostToolUse hooks, after a call that succeeded. What they say is the host's to keep. */
+  /**
+   * PostToolUse hooks, after a call that succeeded. What they say is the host's to keep. Since
+   * round 7 follow-up, they may answer with a result the model gets instead of the tool's
+   * (`updatedToolOutput`); null keeps the tool's.
+   */
   postToolUse?(
     call: HookedCall & {
       content: ContentPart[];
@@ -99,7 +103,7 @@ export interface ExecutorHost {
       durationMs: number | null;
     },
     signal: AbortSignal,
-  ): Promise<void>;
+  ): Promise<ContentPart[] | null>;
   /**
    * Added (Phase 4, hooks): PermissionRequest hooks, when the call would ask the person (or be
    * refused because nobody can answer): they may answer instead. Never when a rule decided.
@@ -475,8 +479,13 @@ async function settle(
     approvedWorkflow = workflowOf(query);
     let decision: PermissionDecision = host.permissions.decide(query, state);
     if (decision.behavior === "deny") return textResult(decision.message, "denied", true);
-    // A hook's allow skips the prompt; its ask makes one. Neither gets past a deny.
-    if (hook?.decision === "allow" && decision.behavior === "ask") {
+    // A hook's allow skips the prompt the mode would show, and only that one; its ask makes one.
+    // Neither gets past a deny.
+    if (
+      hook?.decision === "allow" &&
+      decision.behavior === "ask" &&
+      onlyTheModeAsks(decision, query)
+    ) {
       decision = { behavior: "allow", reason: decision.reason };
     } else if (hook?.decision === "ask" && decision.behavior === "allow") {
       decision = { behavior: "ask", reason: decision.reason, suggestions: [] };
@@ -810,7 +819,8 @@ async function settle(
   if (changing.length > 0) await host.fileChanges?.after(batch.turnId, changing);
   const durationMs = Math.max(0, host.now() - startedAt);
   const isError = output.isError === true;
-  const content = await spillIfLarge(output.content, call, host);
+  let content = await spillIfLarge(output.content, call, host);
+  let display = output.display ?? null;
   // PostToolUseFailure runs after calls that failed, unless the person stopped the turn.
   if (isError && !batch.signal.aborted && host.postToolUseFailure !== undefined) {
     await host.postToolUseFailure(
@@ -819,7 +829,7 @@ async function settle(
         toolCallId: call.id,
         toolName: tool.name,
         input,
-        error: failureText(content, output.display ?? null),
+        error: failureText(content, display),
         isInterrupt: false,
         durationMs,
       },
@@ -828,25 +838,32 @@ async function settle(
   }
   // PostToolUse runs after calls that succeeded, before the model sees the result.
   if (!isError && !batch.signal.aborted && host.postToolUse !== undefined) {
-    await host.postToolUse(
+    const replaced = await host.postToolUse(
       {
         turnId: batch.turnId,
         toolCallId: call.id,
         toolName: tool.name,
         input,
         content,
-        display: output.display ?? null,
+        display,
         durationMs,
       },
       batch.signal,
     );
+    // A hook's `updatedToolOutput` is the result, bounded as any is. The tool's own display
+    // (a command's output, a diff) goes with the output it showed, so the transcript shows the
+    // replacement alone.
+    if (replaced !== null) {
+      content = await spillIfLarge(replaced, call, host);
+      display = null;
+    }
   }
   return {
     content,
     isError,
     // A tool that stops on the interrupt reports it in its own result (the output so far).
     outcome: isError ? (batch.signal.aborted ? "interrupted" : "error") : "success",
-    display: output.display ?? null,
+    display,
     touched: isError
       ? NOTHING_TOUCHED
       : { read: output.touched?.read ?? [], written: output.touched?.written ?? [] },
@@ -872,6 +889,26 @@ function editedPaths(
 /** The workflow plan a permission query carries, if any. */
 function workflowOf(query: PermissionQuery): WorkflowPlan | undefined {
   return query.subject.kind === "other" ? query.subject.workflow : undefined;
+}
+
+/**
+ * Added (round 7 follow-up): whether a PreToolUse hook's allow may answer this ask. The hooks
+ * reference: allow skips the prompt "except for actions no mode auto-approves", and "deny and ask
+ * rules are still evaluated regardless of what the hook returns". So only an ask the mode alone
+ * makes (as auto mode's `classifiable` test reads it); an ask rule, a protected path, a write
+ * outside the working directories, a critical removal, a command that cannot be analysed, a
+ * failed check and a retry outside the sandbox still go to the person.
+ */
+function onlyTheModeAsks(decision: PermissionDecision, query: PermissionQuery): boolean {
+  let reason = decision.reason;
+  while (reason.type === "command_part") reason = reason.reason;
+  if (reason.type !== "mode") return false;
+  const subject = query.subject;
+  return !(
+    subject.kind === "command" &&
+    subject.sandbox?.run === "outside" &&
+    subject.sandbox.why === "retry"
+  );
 }
 
 /** Whether an ask came from an ask rule (directly or for one part of a command). */

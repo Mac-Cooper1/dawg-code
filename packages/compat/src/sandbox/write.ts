@@ -6,11 +6,12 @@
 import {
   editDawgSettingsFile,
   SettingsWriteError,
+  type SettingsWriteOptions,
   type UpdatePermissionSettingsResult,
 } from "../settings/write.ts";
 import { domainEntryProblem } from "./settings.ts";
 
-export interface UpdateSandboxSettingsOptions {
+export interface UpdateSandboxSettingsOptions extends SettingsWriteOptions {
   /** One of dawg's settings files, absolute (see `dawgSettingsPath`). */
   file: string;
   /** Each boolean given sets the key; null removes it; left out keeps it. */
@@ -85,32 +86,37 @@ export async function updateSandboxSettings(
       if (problem !== null) throw new SettingsWriteError(problem);
     }
   }
-  return editDawgSettingsFile(options.file, (data) => {
-    const current = data.sandbox;
-    if (current !== undefined && !isPlainObject(current)) {
-      throw new SettingsWriteError(
-        `${options.file} has a "sandbox" value that is not an object; fix it by hand first.`,
-      );
-    }
-    const sandbox = { ...(current ?? {}) };
-    if (domains !== undefined) {
-      const network = sandbox.network;
-      if (network !== undefined && !isPlainObject(network)) {
+  const homeDir = options.homeDir === undefined ? {} : { homeDir: options.homeDir };
+  return editDawgSettingsFile(
+    options.file,
+    (data) => {
+      const current = data.sandbox;
+      if (current !== undefined && !isPlainObject(current)) {
         throw new SettingsWriteError(
-          `${options.file} has a "sandbox.network" value that is not an object; fix it by hand first.`,
+          `${options.file} has a "sandbox" value that is not an object; fix it by hand first.`,
         );
       }
-      const nextNetwork = withUpdates(
-        network ?? {},
-        new Map([["allowedDomains", domains.length === 0 ? undefined : domains]]),
-      );
-      top.set("network", Object.keys(nextNetwork).length === 0 ? undefined : nextNetwork);
-    }
-    const next = withUpdates(sandbox, top);
-    if (Object.keys(next).length === 0) {
-      if (current !== undefined) delete data.sandbox;
-      return;
-    }
-    data.sandbox = next;
-  });
+      const sandbox = { ...(current ?? {}) };
+      if (domains !== undefined) {
+        const network = sandbox.network;
+        if (network !== undefined && !isPlainObject(network)) {
+          throw new SettingsWriteError(
+            `${options.file} has a "sandbox.network" value that is not an object; fix it by hand first.`,
+          );
+        }
+        const nextNetwork = withUpdates(
+          network ?? {},
+          new Map([["allowedDomains", domains.length === 0 ? undefined : domains]]),
+        );
+        top.set("network", Object.keys(nextNetwork).length === 0 ? undefined : nextNetwork);
+      }
+      const next = withUpdates(sandbox, top);
+      if (Object.keys(next).length === 0) {
+        if (current !== undefined) delete data.sandbox;
+        return;
+      }
+      data.sandbox = next;
+    },
+    homeDir,
+  );
 }

@@ -11,6 +11,7 @@ dawg serve [options]             the engine protocol on standard input and outpu
 dawg acp [options]               the Agent Client Protocol on standard input and output, for editors
 dawg compat [path] [--json]      what dawg makes of a Claude Code setup
 dawg plugin <command>            install and manage plugins and marketplaces
+dawg auto-mode <command>         show, review and reset auto mode's rules
 ```
 
 Run it from a checkout with `pnpm dawg ...` (or `node packages/cli/src/main.ts ...`).
@@ -59,6 +60,7 @@ family (`qwen3.8`, `qwen3.6`, `laguna-xs-2.1`, `gpt-oss`), else the default prof
 | --- | --- |
 | `-p`, `--print` | Run one turn unattended and exit. The prompt is the arguments, or standard input when there are none (up to 10 MB). A prompt that starts with a known slash command (`/init`, `/status`, ...) runs that command. |
 | `--output-format text\|json\|stream-json` | With `-p`. See below. |
+| `--json-schema <JSON>` | With `-p` only: structured output. The turn's answer must be a JSON object that follows this JSON Schema (draft-07). A schema dawg cannot use exits 2 with `Error: --json-schema is not a valid JSON Schema: ` and why. See "Structured output" below. |
 | `--endpoint <url>`, `--model <id>`, `--model-file <path>`, `--context-size <n>` | See above. When the model's context window is under 32,768 tokens, a warning on standard error says how little room is left once dawg's own instructions and tools are in it. |
 | `--effort <level>` | Reasoning effort for the session, from the levels the model's chat template offers (for example `low`, `medium`, `xhigh`). A level the model lacks exits 2 and names the ones it has. With `--continue` or `--resume` it replaces the session's stored effort. Lower effort is the biggest speed lever on slow hardware. |
 | `--permission-mode <mode>` | `default`, `acceptEdits`, `plan`, `dontAsk`, `bypassPermissions` (`manual` means `default`). Refused (exit 2) when settings turn bypass off. |
@@ -106,6 +108,42 @@ Nobody can answer during a `-p` run: a permission request is denied unless a rul
 allows it, and the question and plan tools are told that nobody can answer. No title is generated
 for the session (it would cost a model request after the turn).
 
+### Structured output (`--json-schema`)
+
+```sh
+dawg -p "List the exported functions in src/index.ts" --output-format json \
+  --json-schema '{"type":"object","properties":{"functions":{"type":"array","items":{"type":"string"}}},"required":["functions"]}' \
+  | jq .structured_output
+```
+
+The session gets one more tool, `StructuredOutput`, whose description holds the schema. The model
+works as usual, then calls it with the answer as the call's input. dawg checks the answer against
+the schema (JSON Schema draft-07; `format` is an annotation, not checked): an answer that matches
+ends the turn; one that does not goes back to the model as the call's error, listing what is
+wrong, and the model tries again. A reply that ends without the call is told the answer is still
+owed. Each miss counts: after `MAX_STRUCTURED_OUTPUT_RETRIES` of them (an environment or settings
+`env` variable, 1 to 20, default 5, the one Workflows read) the turn ends in error (exit 1, error
+kind `invalid_model_output`).
+
+- `text`: the answer, as one line of JSON, and nothing else (nothing when there is none).
+- `json`: the answer in `structured_output`, the name Claude Code's docs use, absent when there is
+  none; `result` is still the final message.
+- `stream-json`: `turn.finished` carries `structuredOutput: {output?, rejected, limitReached}`.
+
+Limits, since the answer is the model's: the schema at most 100,000 characters and 100 levels
+deep, its root an object (the answer is a tool call's input), and at most 10 seconds to compile;
+the answer at most 500,000 characters and 64 levels deep; one second to check it (a `pattern` that
+backtracks without end is stopped); at most 20 problems listed back to the model. One answer is
+checked per reply: another `StructuredOutput` call in the same reply is a miss, not checked. A
+turn has one second of checking per attempt in all; once that is used, answers are misses without
+a check. Subagents never get the tool. The interactive `dawg`, `dawg serve` and `dawg acp` refuse
+the flag.
+
+Two behaviours of the checker to know: OpenAPI's `nullable: true` is honoured next to `type` (null
+is allowed too; without `type` the schema is refused), as Ajv, the checker, always does; and
+`$async` is refused. An answer key named `__proto__` is checked, but it is dropped on the way to
+the output, as the protocol reads objects.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -141,7 +179,11 @@ turn, answering anything still asked with "no".
 
 Scheduled prompts, loops (`/loop`) and monitors start turns by themselves between your prompts,
 each under a line that says where it came from. `/tasks` lists them and `/tasks cancel <id>`
-cancels one. While a self-paced loop waits for its next run, Ctrl+C or Esc at an empty prompt
+cancels one. Workflows (round 7 follow-up): a saved workflow runs as `/<name> args` after the
+same permission prompt as when the model runs it; `/workflows` lists the session's runs with
+their status, phase and agents (and names any workflow left without a command because its name
+starts with `mcp__`, kept for MCP prompts), and `/workflows stop <id>` stops one (the app's live list keys do
+not apply in this line-based view). While a self-paced loop waits for its next run, Ctrl+C or Esc at an empty prompt
 cancels that run instead of quitting. `-p` never schedules. At a terminal, nothing starts by
 itself while the prompt line holds text, and a line typed before a question appears is not taken
 as its answer. Through a pipe, a turn dawg started takes no answers from input: its permission
@@ -171,7 +213,7 @@ The Agent Client Protocol, version 1, on standard input and output, for editors 
 this way, such as Zed. The editor starts `dawg acp` and sends the folder, the prompts and its own
 MCP servers, so the command takes only the model, permission and settings options,
 `--approve-project-code` and `--verbose`, and refuses the rest (`-p`, a prompt, `--cwd`,
-`--continue`, `--resume`, `--mcp-config`, `--agents` and the like). Standard output carries ACP
+`--continue`, `--resume`, `--mcp-config`, `--agents`, `--json-schema` and the like). Standard output carries ACP
 messages only; diagnostics go to standard error.
 
 - Sessions: new, load (the conversation is replayed to the editor), resume, list, close and
@@ -281,6 +323,52 @@ what the plugin holds and asks first; when standard input or output is not a ter
 written to `.dawg` settings files; Claude Code's own installs are read in place and never
 changed. Git runs only for install, update and adding or updating a marketplace. Exit code 0 on
 success, 2 for bad usage or an unknown plugin, 1 when the work failed.
+
+## `dawg auto-mode`
+
+Auto mode's rules (Phase 5 spec, "Auto mode"), with the subcommands code.claude.com documents for
+`claude auto-mode`:
+
+- `defaults` prints dawg's built-in rules as one JSON object with four lists of prose rules,
+  `allow`, `soft_deny`, `hard_deny` and `environment`: the ones the check is built with
+  (engine `permissions/auto/defaults.ts`), in dawg's own words. `--label <prefix>` keeps only the
+  rules whose label (the words before the first colon) starts with the prefix, in any case; the
+  other lists print empty, and when nothing matches standard error lists dawg's labels, which
+  are not Claude Code's.
+- `config` prints the same object with your `autoMode` settings applied: each list on its own,
+  `"$defaults"` replaced by dawg's list where you put it, a list without it in place of dawg's.
+  It reads settings exactly as a session does: only your own files, `~/.dawg/settings.json` and
+  `~/.claude/settings.json`, whose entries are combined (dawg's first). Standard error names the
+  files, what each sets and anything wrong in them, any project file whose `autoMode` was not
+  used, `classifyAllShell` and `permissions.disableAutoMode`. A list that is not a list (such
+  as `"hard_deny": "Never X"`) is named there and read as if it were not there, so dawg's
+  defaults for it stay; an empty list (`[]`) replaces them with nothing, as documented.
+- `critique` sends the entries you wrote (not `"$defaults"`, not a project's) to the model with
+  dawg's own instructions, and prints what it says about entries that are ambiguous, redundant
+  or likely to misfire, then a note for each list that replaces dawg's defaults. It takes the
+  model options (`--endpoint`, `--model-file`, `--context-size`, `--model`, `--verbose`) and
+  uses the helper model when there is one, waiting up to 60 seconds for it to load. One request,
+  bounded: 80 entries, 1,200 characters each, 24,000 in all (the rest are counted and not sent),
+  4,096 output tokens, 2 minutes. The review is printed without escape sequences or invisible
+  characters, cut at 12,000 characters. With no entries of your own it says so and sends
+  nothing, without a model, and still notes each list you emptied.
+- `reset` removes the `autoMode` section from `~/.dawg/settings.json` after printing it and
+  asking; `-y` (`--yes`) does not ask, and with nobody to ask (standard input or output is not a
+  terminal) it needs `--yes`. At the question Ctrl+C stops with exit code 130 and Ctrl+D is no.
+  It writes through compat's settings writer, so only dawg's file: never into Claude Code's
+  folder or files, whatever links lead there (`~/.claude` under another name, both folders one
+  folder, both files one file), never a file it cannot parse. A link to a file elsewhere (your
+  dotfiles) is written through and kept. Every other key stays, and the file keeps its permission
+  bits, but it is written back as 2-space JSON: its own layout goes, and so does the precision of
+  a number JSON cannot hold exactly (a 20-digit integer). A section that changed after it was
+  shown is left alone, and so is the file when another program writes it at the same moment
+  (the write starts over on its new content, up to 3 times). Claude Code's
+  `~/.claude/settings.json` is read only to say whether it has an `autoMode` section, which stays
+  and goes on applying.
+
+Exit code 0 when done or when there is nothing to do (also a declined reset), 1 when the model
+failed or took too long, or the file could not be changed, 2 for bad usage, no model configured,
+or a reset with nobody to ask; 130 and 143 when interrupted.
 
 ## Examples
 

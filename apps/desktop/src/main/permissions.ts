@@ -238,11 +238,14 @@ export function createPermissionSettingsService(
       if (permissions || input.sandbox === undefined) {
         await updatePermissionSettings({
           file,
+          homeDir,
           ...(input.defaultMode === undefined ? {} : { defaultMode: input.defaultMode }),
           ...lists,
         });
       }
-      if (input.sandbox !== undefined) await updateSandboxSettings({ file, ...input.sandbox });
+      if (input.sandbox !== undefined) {
+        await updateSandboxSettings({ file, ...input.sandbox, homeDir });
+      }
     } catch (error) {
       // Its sentence is the whole story; the class name would only add noise in the notice.
       if (error instanceof SettingsWriteError) throw new Error(error.message);

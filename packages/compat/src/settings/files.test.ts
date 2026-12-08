@@ -252,7 +252,8 @@ describe("updatePermissionSettings", () => {
     const dotfiles = join(root, "dotfiles", "dawg");
     await put(join(dotfiles, "settings.json"), { permissions: { allow: ["Read"] } });
     await symlink(dotfiles, join(home, ".dawg"));
-    await updatePermissionSettings({ file: p.dawgUser(), allow: ["Read", "Edit"] });
+    // The home folder tells the person's own file from a project's, whose links stay inside.
+    await updatePermissionSettings({ file: p.dawgUser(), allow: ["Read", "Edit"], homeDir: home });
     expect(await json(join(dotfiles, "settings.json"))).toEqual({
       permissions: { allow: ["Read", "Edit"] },
     });

@@ -65,9 +65,12 @@ function description(saved: readonly SavedWorkflow[]): string {
     lines.push("", "Saved workflows (run with name):");
     for (const s of usable) {
       lines.push(
-        s.source.scope === "user"
-          ? `- ${s.name}: ${oneLine(s.parsed?.meta.description ?? "", 300)}`
-          : `- ${s.name} (from the project's files; runs only once the person has approved it)`,
+        // Round 7 follow-up: a plugin's, which the person installed and approved.
+        s.plugin !== null
+          ? `- ${s.name} (from the plugin ${s.plugin.name}): ${oneLine(s.parsed?.meta.description ?? "", 300)}`
+          : s.source.scope === "user"
+            ? `- ${s.name}: ${oneLine(s.parsed?.meta.description ?? "", 300)}`
+            : `- ${s.name} (from the project's files; runs only once the person has approved it)`,
       );
     }
   }

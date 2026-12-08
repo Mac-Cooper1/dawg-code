@@ -15,6 +15,7 @@ import {
   createNdjsonTransport,
   DEFAULT_MAX_LINE_LENGTH,
 } from "@dawg/protocol";
+import type { HookSetting } from "./hooks.ts";
 
 const ENTRY = fileURLToPath(new URL("./engine-main.ts", import.meta.url));
 
@@ -43,6 +44,11 @@ export interface EngineSettings {
   systemPrompt?: { replace?: string; append?: string };
   /** Fork this session (null: the latest in `cwd`) before serving, and report the copy's id. */
   fork?: { sessionId: string | null; cwd: string };
+  /**
+   * Added (round 7 follow-up): the query's hook callbacks (hooks.ts), on its loopback server,
+   * with the header that server wants.
+   */
+  hooks?: { authorization: string; callbacks: HookSetting[] };
 }
 
 /** What the engine process says on its side channel. */
@@ -65,6 +71,24 @@ export interface EngineProcess {
   close(): Promise<void>;
 }
 
+/**
+ * Added (round 7 follow-up): `env` with 127.0.0.1 in `NO_PROXY` and `no_proxy`. The engine
+ * reaches the query's loopback server (tools, hook callbacks) with its bearer token; a proxy the
+ * caller's environment names (`HTTP_PROXY` with `NODE_USE_ENV_PROXY`) must never get it.
+ */
+export function loopbackUnproxied(env: Record<string, string>): Record<string, string> {
+  const out = { ...env };
+  for (const key of ["NO_PROXY", "no_proxy"]) {
+    const hosts = (out[key] ?? "")
+      .split(",")
+      .map((host) => host.trim())
+      .filter((host) => host !== "");
+    if (!hosts.includes("127.0.0.1")) hosts.push("127.0.0.1");
+    out[key] = hosts.join(",");
+  }
+  return out;
+}
+
 export class EngineStartError extends Error {
   override name = "EngineStartError";
 }
@@ -82,7 +106,7 @@ export async function startEngineProcess(input: {
   try {
     child = spawn(process.execPath, [ENTRY], {
       cwd: input.cwd,
-      env: input.env,
+      env: loopbackUnproxied(input.env),
       stdio: ["pipe", "pipe", "pipe", "pipe"],
       // Its own process group: a terminal's Ctrl+C is the caller's to handle, not the engine's.
       detached: true,

@@ -13,6 +13,7 @@ import type {
 } from "../contracts/prompt.ts";
 import type { AnyTool, ToolLimits } from "../contracts/tools.ts";
 import type { EngineServices } from "../contracts/web.ts";
+import type { CallbackHook } from "../hooks/callback.ts";
 import type { IdKind } from "../loop/types.ts";
 import type { LspManager } from "../lsp/manager.ts";
 import type { McpManager } from "../mcp/manager.ts";
@@ -43,6 +44,8 @@ export interface EngineContext {
   limits: RuntimeLimits;
   capabilities: ClientCapabilities;
   settingsFlags: SettingsFlags | undefined;
+  /** Added (round 7 follow-up): the embedding program's hook callbacks (../hooks/callback.ts). */
+  callbackHooks?: readonly CallbackHook[];
   externalImports: "allow" | "block";
   ripgrepPath: string | null;
   generateTitles: boolean;

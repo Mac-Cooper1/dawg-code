@@ -14,6 +14,7 @@
  * again once; a context overflow compacts and sends again once. Notes are only ever appended
  * where they cannot separate a tool call from its result.
  */
+import type { ErrorInfo } from "@dawg/protocol";
 import type { AssistantMessage, Message } from "../contracts/messages.ts";
 import {
   type ModelClient,
@@ -76,6 +77,28 @@ export interface TurnHost extends ExecutorHost {
    * turn then ends there. Absent: never.
    */
   hookStopRequested?(): boolean;
+  /**
+   * Added (round 7 follow-up): set when the turn must end with a structured answer
+   * (../structured-output). Absent: the turn ends when the model stops calling tools.
+   */
+  readonly structuredOutput?: StructuredTurn;
+}
+
+/**
+ * A turn that must end with a structured answer, given through a tool. It decides; the loop
+ * only ends the turn or asks again where it says.
+ */
+export interface StructuredTurn {
+  /**
+   * After a batch's results are in: `{ error: null }` when it held an accepted answer (the turn
+   * ends as when the model stops), `{ error }` when the answers have run out, null to carry on.
+   */
+  afterBatch(executed: readonly ExecutedCall[]): { error: ErrorInfo | null } | null;
+  /**
+   * The model ended a reply without calling tools: a note asking for the answer, the error that
+   * ends the turn when the answers have run out, or null when an answer came earlier in the turn.
+   */
+  missing(): { note: SystemNote } | { error: ErrorInfo } | null;
 }
 
 interface Partial_ {
@@ -103,9 +126,19 @@ export interface ResumedBatch {
   lastText: string | null;
 }
 
+/**
+ * Round 7 follow-up: a call the turn makes before its first request, for the person (a saved
+ * workflow run as a slash command). It is recorded as an assistant message and then takes the
+ * same path as a call the model made: hooks, the permission check, the tool's own checks.
+ */
+export interface SeededCall {
+  toolName: string;
+  input: Record<string, unknown>;
+}
+
 export async function runTurn(
   host: TurnHost,
-  turn: { turnId: string; signal: AbortSignal; resume?: ResumedBatch },
+  turn: { turnId: string; signal: AbortSignal; resume?: ResumedBatch; seed?: SeededCall },
 ): Promise<LoopResult> {
   const { turnId, signal } = turn;
   const limits = host.loopLimits;
@@ -137,6 +170,19 @@ export async function runTurn(
       }
     }
     await host.afterToolBatch(executed);
+    // Round 7 follow-up: an accepted structured answer ends the turn as the model stopping does,
+    // so Stop hooks run and may keep it going; too many rejected answers end it in error.
+    const answered = host.structuredOutput?.afterBatch(executed) ?? null;
+    if (answered !== null) {
+      await appendPending();
+      if (answered.error !== null) {
+        return { stopReason: "error", finalText: lastText, error: answered.error };
+      }
+      const keepGoing =
+        host.onStop !== undefined && (await host.onStop({ turnId, lastText, signal }));
+      if (signal.aborted) return interrupted();
+      if (!keepGoing) return { stopReason: "completed", finalText: lastText, error: null };
+    }
     if (repeatedTimes >= limits.repeatStopAt) {
       await appendPending();
       return {
@@ -162,8 +208,10 @@ export async function runTurn(
     return null;
   };
 
-  if (turn.resume !== undefined) {
-    const { messageId, calls, alreadyStarted } = turn.resume;
+  const resume =
+    turn.resume ?? (turn.seed === undefined ? undefined : await seedCall(host, turnId, turn.seed));
+  if (resume !== undefined) {
+    const { messageId, calls, alreadyStarted } = resume;
     const executed = await executeToolCalls(
       calls,
       { turnId, messageId, signal, alreadyStarted },
@@ -285,6 +333,17 @@ export async function runTurn(
 
     if (prepared.calls.length === 0) {
       if (!cutOff) {
+        // Round 7 follow-up: a turn that still owes its structured answer is not ending, so it is
+        // asked for (before Stop hooks, which run when the turn would end), while attempts remain.
+        const missing = host.structuredOutput?.missing() ?? null;
+        if (missing !== null) {
+          await appendPending();
+          if ("error" in missing) {
+            return { stopReason: "error", finalText: lastText, error: missing.error };
+          }
+          await host.appendNote(missing.note);
+          continue;
+        }
         // Stop hooks may keep the turn going; what they said is now in history.
         if (host.onStop !== undefined && (await host.onStop({ turnId, lastText, signal }))) {
           if (signal.aborted) return interrupted();
@@ -303,6 +362,37 @@ export async function runTurn(
     const ended = await afterBatch(executed);
     if (ended !== null) return ended;
   }
+}
+
+/**
+ * Records a seeded call as an assistant message with no text and announces it as one, so history,
+ * clients and a restart see it the way they see a call the model made. The call goes through the
+ * same preparation, so a tool the session does not offer becomes an error result, never a run.
+ */
+async function seedCall(host: TurnHost, turnId: string, seed: SeededCall): Promise<ResumedBatch> {
+  const messageId = host.newId("message");
+  const prepared = prepareToolCalls(
+    {
+      content: "",
+      toolCalls: [{ id: "", name: seed.toolName, arguments: JSON.stringify(seed.input) }],
+      finishReason: "tool_calls",
+    },
+    host.prefix().tools,
+    { newId: () => host.newId("call"), isIdTaken: (id) => host.isCallIdTaken(id) },
+  );
+  host.emit("message.started", { turnId, messageId });
+  await host.appendMessage(
+    { role: "assistant", content: "", toolCalls: prepared.calls.map((c) => c.call) },
+    { info: { finishReason: "tool_calls" } },
+  );
+  host.emit("message.finished", {
+    turnId,
+    messageId,
+    text: "",
+    reasoning: null,
+    toolCalls: prepared.calls.map((c) => ({ toolCallId: c.call.id, toolName: c.call.name })),
+  });
+  return { messageId, calls: prepared.calls, alreadyStarted: new Set(), lastText: null };
 }
 
 /** No text and no calls. Reasoning alone gives the person nothing. */

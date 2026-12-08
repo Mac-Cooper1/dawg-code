@@ -13,9 +13,10 @@
  *   .mcp.json                `mcpServers` adds; a later server of the same name replaces one before
  *   .lsp.json                `lspServers` adds; a later server of the same name replaces one before
  *   output-styles/           `outputStyles` replaces the folder
+ *   workflows/*.js           `workflows` replaces the folder (files or folders; round 7 follow-up)
  */
 import { createHash } from "node:crypto";
-import { readdir, stat } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { CompatItemStatus, CompatSource, PluginComponent } from "@dawg/protocol";
 import { defineAgent, emptyAgent, toolGrants } from "../agents/read.ts";
@@ -83,6 +84,27 @@ export interface PluginLspServer {
   written: unknown;
 }
 
+/**
+ * Round 7 follow-up: one workflow script a plugin ships (`workflows/*.js`, or the files and
+ * folders the manifest's `workflows` names), run as `/<plugin>:<meta.name>`. The engine reads
+ * its `meta` (this package cannot parse a script). Its text is read here, once, and its digest
+ * is part of the plugin's code hash, so what runs is exactly what the person's approval of the
+ * plugin covers.
+ */
+export interface PluginWorkflow {
+  /** The plugin's name: the namespace its workflows run under. */
+  plugin: string;
+  /** The file (absolute); `source.plugin` is the plugin's id. */
+  path: string;
+  /** From the plugin's folder, with "/": its part's name is "Workflow: <rel>". */
+  rel: string;
+  source: CompatSource;
+  /** The script as read with the plugin; null when it could not be read. */
+  script: string | null;
+  /** Why it cannot run, or null. */
+  problem: string | null;
+}
+
 export interface ReadPluginInput {
   /** The plugin's folder (absolute): the installed version. */
   root: string;
@@ -126,6 +148,8 @@ export interface PluginRead {
   lspServers: PluginLspServer[];
   /** Folders of output styles (`output-styles/`, or the manifest's `outputStyles`). */
   outputStyleDirs: string[];
+  /** Round 7 follow-up: its workflow scripts. */
+  workflows: PluginWorkflow[];
   /** Every part, for people: the preview, Settings → Plugins, the report. */
   components: PluginComponent[];
   /**
@@ -147,7 +171,13 @@ const COMPONENT_KEYS = [
   "mcpServers",
   "outputStyles",
   "lspServers",
+  // Round 7 follow-up: as the other folders a field replaces.
+  "workflows",
 ] as const;
+
+/** Round 7 follow-up: the most workflow scripts read from one plugin, and the largest file. */
+const MAX_PLUGIN_WORKFLOWS = 200;
+const MAX_PLUGIN_WORKFLOW_BYTES = 1024 * 1024;
 
 /** Marketplace-only keys of an entry, which are not manifest fields. */
 const ENTRY_ONLY_KEYS = new Set([
@@ -814,6 +844,82 @@ class Reader {
     return kept;
   }
 
+  /**
+   * Round 7 follow-up: the plugin's workflow scripts. `workflows/*.js` by default; the manifest's
+   * `workflows` (files or folders, `./` paths inside the plugin) replaces that folder, as
+   * documented. A link is not followed, as for a saved workflow: a script is what is in the
+   * plugin's own files.
+   */
+  async workflows(): Promise<PluginWorkflow[]> {
+    await this.replaced("workflows", "workflows");
+    const files: string[] = [];
+    const fromFolder = async (dir: string) => {
+      files.push(
+        ...(await listFiles(dir, ".js", { recursive: false, limit: MAX_PLUGIN_WORKFLOWS })),
+      );
+    };
+    if (this.data.workflows === undefined) {
+      const dir = path.join(this.root, "workflows");
+      if (await isDir(dir)) await fromFolder(dir);
+    } else {
+      for (const entry of pathList(this.data.workflows).slice(0, MAX_PLUGIN_WORKFLOWS)) {
+        if (files.length >= MAX_PLUGIN_WORKFLOWS) break;
+        const found = await this.resolve(entry, "workflows");
+        if (found === null) continue;
+        if (await isDir(found)) await fromFolder(found);
+        else if (found.endsWith(".js")) files.push(found);
+        else
+          this.notes.push(
+            `workflows should name .js files or folders of them: ${String(entry).slice(0, 200)}`,
+          );
+      }
+    }
+    const out: PluginWorkflow[] = [];
+    for (const file of [...new Set(files)].slice(0, MAX_PLUGIN_WORKFLOWS)) {
+      const rel = path.relative(this.root, file).split(path.sep).join("/");
+      const workflow: PluginWorkflow = {
+        plugin: this.name,
+        path: file,
+        rel,
+        source: this.source(file),
+        script: null,
+        problem: null,
+      };
+      out.push(workflow);
+      const info = await lstat(file).catch(() => null);
+      if (info === null) {
+        workflow.problem = "The file could not be read.";
+      } else if (info.isSymbolicLink()) {
+        workflow.problem = "It is a symbolic link, which dawg does not follow for a workflow.";
+      } else if (!info.isFile()) {
+        workflow.problem = "It is not a file.";
+      } else if (info.size > MAX_PLUGIN_WORKFLOW_BYTES) {
+        workflow.problem = "It is too large to be a workflow script.";
+      } else if (!(await this.contained(file))) {
+        workflow.problem = "It leads outside the plugin's folder (a link), so it is not read.";
+      } else {
+        const read = await readText(file);
+        if (read.kind === "ok") workflow.script = read.text;
+        else
+          workflow.problem = read.kind === "missing" ? "The file could not be read." : read.message;
+      }
+      this.components.push({
+        kind: "other",
+        name: `Workflow: ${rel}`,
+        detail: "",
+        status: workflow.problem === null ? "loaded" : "invalid",
+        notes:
+          workflow.problem === null
+            ? [
+                `Runs as /${this.name}:<its meta.name>, with the text after the command as its args; the model can also run it by that name with the Workflow tool. Each run asks first as your permission mode says.`,
+              ]
+            : [workflow.problem],
+        code: true,
+      });
+    }
+    return out;
+  }
+
   /** Folders and files dawg does not run, listed so nothing is dropped silently. */
   async others(): Promise<void> {
     const checks: [string, string, string][] = [
@@ -824,7 +930,6 @@ class Reader {
       ],
       ["themes", "Themes", "Themes are not supported: dawg has its own appearance settings."],
       ["monitors", "Monitors", "Monitors are not supported yet."],
-      ["workflows", "Workflows", "Workflows are not supported yet."],
       [
         "settings.json",
         "Plugin settings (settings.json)",
@@ -959,6 +1064,7 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
     mcpServers: [],
     lspServers: [],
     outputStyleDirs: [],
+    workflows: [],
     components: reader.components,
     codeHash: null,
     usesData: false,
@@ -977,6 +1083,7 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
   const servers = await reader.mcpServers();
   const lspServers = await reader.lspServers();
   const styleDirs = await reader.outputStyleDirs();
+  const workflows = await reader.workflows();
   await reader.others();
   if (reader.problems.length > 0) return result;
 
@@ -1126,10 +1233,24 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
           ...code,
           lspServers: Object.fromEntries(lspServers.map((server) => [server.name, server.written])),
         };
+  // Round 7 follow-up: its workflows are code too, each by the digest of the text read above, so
+  // the approval covers exactly the script that runs (a file changed while the plugin was read
+  // gives a hash nobody approved). Named only when it has some, so other plugins' hashes stay.
+  const codeWithWorkflows =
+    workflows.length === 0
+      ? codeWithLsp
+      : {
+          ...codeWithLsp,
+          workflows: workflows.map((w) => ({
+            path: w.rel,
+            script: w.script === null ? null : sha256(w.script),
+          })),
+        };
   const hasCode =
     code.hooks.length > 0 ||
     servers.length > 0 ||
     lspServers.length > 0 ||
+    workflows.length > 0 ||
     code.skills.length > 0 ||
     code.agents.length > 0;
   // What those parts run is mostly the plugin's own files, so consent covers every one of them.
@@ -1153,7 +1274,10 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
   result.mcpServers = servers;
   result.lspServers = lspServers;
   result.outputStyleDirs = styleDirs;
-  result.codeHash = hasCode ? sha256(JSON.stringify(sortKeys({ ...codeWithLsp, files }))) : null;
+  result.workflows = workflows;
+  result.codeHash = hasCode
+    ? sha256(JSON.stringify(sortKeys({ ...codeWithWorkflows, files })))
+    : null;
   result.usesData = reader.usesData;
   return result;
 }

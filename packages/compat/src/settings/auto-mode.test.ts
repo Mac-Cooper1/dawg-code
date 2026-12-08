@@ -110,6 +110,21 @@ describe("autoMode settings", () => {
     expect(s.files.find((f) => f.path === p.dawgUser())?.ignoredKeys).toEqual(["autoMode.mystery"]);
     expect(keyGroup("autoMode.mystery")).toBe("own-item");
   });
+
+  test("a list that is not a list is read as absent, so dawg's defaults stay (round 7 follow-up)", async () => {
+    await put(p.dawgUser(), { autoMode: { hard_deny: "Never X", soft_deny: [] } });
+    const s = await load();
+    // Absent, not empty: dawg's defaults for it stay. An explicit [] still replaces them.
+    expect(s.autoMode?.hardDeny).toBeNull();
+    expect(s.autoMode?.softDeny).toEqual([]);
+    expect(s.problems).toContainEqual(
+      expect.objectContaining({
+        path: p.dawgUser(),
+        key: "autoMode.hard_deny",
+        message: expect.stringMatching(/^Expected a list of strings, found .*; ignored/),
+      }),
+    );
+  });
 });
 
 describe("defaultMode auto", () => {

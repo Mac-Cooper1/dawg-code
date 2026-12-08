@@ -11,6 +11,7 @@ import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   addPermissionRules,
+  claudePluginsDir,
   type InstructionFile,
   type InstructionSet,
   loadInstructions,
@@ -18,6 +19,7 @@ import {
   type OutputStyleFolder,
   type PermissionRule,
   type PluginComponents,
+  pluginStoreDir,
   renderInstructions,
   type Settings,
   type SettingsFileRef,
@@ -61,6 +63,7 @@ import {
 import type { MainAgent } from "../agents/main-agent.ts";
 import { mapEffort } from "../agents/manager.ts";
 import { CheckpointStore, type Present, type RestoreOutcome } from "../checkpoints/index.ts";
+import type { WorkflowCommandCall } from "../commands/types.ts";
 import { partialSummaryNote } from "../context/summary.ts";
 import type { Message } from "../contracts/messages.ts";
 import type { ModelClient, ModelReply, ModelRequest } from "../contracts/model.ts";
@@ -104,6 +107,7 @@ import {
   type RoomCheck,
   type RoomResult,
   runTurn,
+  type SeededCall,
   type TurnHost,
 } from "../loop/turn.ts";
 import type { Emit, LoopResult } from "../loop/types.ts";
@@ -150,6 +154,7 @@ import {
   withSkillsReattached,
 } from "../skills/index.ts";
 import { type StatusLineRunner, startStatusLine } from "../status-line/session.ts";
+import type { OutputTurn, StructuredOutput } from "../structured-output/index.ts";
 import {
   type BackgroundTaskInfo,
   ENV_FILES_STATE_KEY,
@@ -161,6 +166,8 @@ import { fileTracker } from "../tools/files/index.ts";
 import { NoOneToAskError, RequestDismissedError } from "../tools/interactive/index.ts";
 import { LSP_TOOL_NAME } from "../tools/lsp/index.ts";
 import { getMonitorHub, monitorCaution, monitorOutputText } from "../tools/monitor/hub.ts";
+import { workflowCommandNote } from "../workflows/commands.ts";
+import { WORKFLOW_RUNS_STATE_KEY } from "../workflows/runs.ts";
 import { workflowsOff, workflowsOffByEnvironment } from "../workflows/settings.ts";
 import { WORKFLOW_TOOL_NAME } from "../workflows/tool.ts";
 import { backgroundFromEvents, toBackgroundTask } from "./background.ts";
@@ -284,6 +291,11 @@ export interface RuntimeInit {
    * from the engine's when left out, none when it has none.
    */
   languageServers?: SessionLanguageServers | null;
+  /**
+   * Added (round 7 follow-up): structured output (../structured-output): the StructuredOutput
+   * tool, and an answer owed by every turn. Ignored for a subagent.
+   */
+  output?: StructuredOutput;
 }
 
 interface PendingEntry {
@@ -489,6 +501,9 @@ export class SessionRuntime {
   /** Subagents' requests for input waiting here: an interrupt of this session's turn stops them. */
   readonly #agentAsks = new Set<AbortController>();
   #lastOutcome: TurnOutcome | null = null;
+  /** Added (round 7 follow-up): the session's structured output, and the running turn's answer. */
+  readonly #output: StructuredOutput | null;
+  #outputTurn: OutputTurn | null = null;
   #lastTurnFailed: boolean;
   #closed = false;
   #closing: Promise<void> | null = null;
@@ -607,6 +622,8 @@ export class SessionRuntime {
       ...(mainAgent === null ? {} : { agentType: mainAgent.name, agentHooks: mainAgent.hooks }),
       // Added (round 5): the hooks of the plugins in force, already approved (../plugins).
       ...(init.pluginParts === undefined ? {} : { pluginHooks: init.pluginParts.hooks }),
+      // Added (round 7 follow-up): the embedding program's own callbacks.
+      ...(ctx.callbackHooks === undefined ? {} : { callbackHooks: ctx.callbackHooks }),
     });
     // Round 5: Bash sources what SessionStart, CwdChanged and FileChanged hooks wrote.
     this.#bag.get(ENV_FILES_STATE_KEY, () => () => this.#hooks.envFiles());
@@ -674,6 +691,8 @@ export class SessionRuntime {
         const agents = init.agents;
         this.#agents = agents;
         this.#bag.get(AGENTS_STATE_KEY, () => agents);
+        // Round 7 follow-up: TaskStop stops a workflow run by its id (../workflows/runs.ts).
+        this.#bag.get(WORKFLOW_RUNS_STATE_KEY, () => agents.workflows);
         // Round 7 review: a session that opens with workflows off is not offered the tool.
         const off =
           workflowsOffByEnvironment(process.env, init.settings.env) ??
@@ -682,6 +701,14 @@ export class SessionRuntime {
         this.#tools = [...this.#tools, ...offered];
         this.#toolMap = new Map([...this.#toolMap, ...offered.map((t) => [t.name, t] as const)]);
       }
+    }
+    // Round 7 follow-up: the main conversation answers through StructuredOutput; it comes last,
+    // so the tools before it keep their order.
+    this.#output = role === null ? (init.output ?? null) : null;
+    if (this.#output !== null) {
+      const tool = this.#output.tool;
+      this.#tools = [...this.#tools, tool];
+      this.#toolMap = new Map([...this.#toolMap, [tool.name, tool] as const]);
     }
     this.#memory = init.memory ?? null;
     // A subagent's own memory has its own instructions (../agents/memory.ts).
@@ -798,7 +825,20 @@ export class SessionRuntime {
             homeDir: init.ctx.homeDir,
             cwd,
             projectDir: init.sidecar?.projectDir ?? cwd,
-            ...(plugins === null ? {} : { plugins: plugins.agents }),
+            ...(plugins === null
+              ? {}
+              : {
+                  plugins: plugins.agents,
+                  // Round 7 follow-up: the plugins' workflows (../workflows).
+                  pluginWorkflows: plugins.workflows,
+                }),
+            // Round 7 follow-up: every plugin folder, whose files run only as a loaded plugin's
+            // workflows, even when the plugins could not be read.
+            pluginFolders: [
+              pluginStoreDir(init.ctx.storeRoot),
+              claudePluginsDir(init.ctx.homeDir),
+              ...(plugins?.plugins ?? []).map((plugin) => plugin.read.root),
+            ],
           })));
     // Round 5: the output style, for a main session or a fork (a typed subagent has its own
     // instructions in place of dawg's).
@@ -890,6 +930,11 @@ export class SessionRuntime {
   /** Added (round 5): the agent the session runs as, by name; null for dawg itself. */
   get agentName(): string | null {
     return this.#mainAgent?.name ?? null;
+  }
+
+  /** Added (round 7 follow-up): the output format it opened with, so `/clear` keeps it. */
+  get outputFormat(): StructuredOutput["format"] | null {
+    return this.#output?.format ?? null;
   }
 
   /** Added (round 5, review): the mode is the agent's, so `/clear` works it out again. */
@@ -1334,7 +1379,13 @@ export class SessionRuntime {
     // dawg's words that goes just before its prompt (review: written with it, so they stay
     // together through compaction).
     // Round 7 review: `wake` for a turn the engine starts when background work ends.
-    options: SkillPromptOptions & { origin?: TurnOrigin; originNote?: string; wake?: boolean } = {},
+    // Round 7 follow-up: `workflowCall` for a saved or plugin workflow run as a slash command.
+    options: SkillPromptOptions & {
+      origin?: TurnOrigin;
+      originNote?: string;
+      wake?: boolean;
+      workflowCall?: WorkflowCommandCall;
+    } = {},
   ): Promise<{ turnId: string }> {
     this.#assertOpen();
     if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is already running.");
@@ -1382,6 +1433,10 @@ export class SessionRuntime {
       await this.#checkpoints.open(turnId);
       // What the hooks added goes with the prompt ("added to Claude's context alongside it").
       for (const text of promptNotes) await this.#appendNote({ type: "text", text });
+      // Round 7 follow-up: a workflow run as a command; the model is told the call came from it.
+      if (options.workflowCall !== undefined) {
+        await this.#appendNote({ type: "text", text: workflowCommandNote(options.workflowCall) });
+      }
       // The person's message ends the last skill's grants; a skill they ran grants its own.
       this.#skills.startTurn(promptText(prompt.content) ?? "", options.invocation ?? null);
     } catch (error) {
@@ -1416,7 +1471,17 @@ export class SessionRuntime {
       ...(options.wake === true ? { wake: true } : {}),
     });
     this.#schedules?.turnStarted(options.origin ?? null, command?.name ?? null);
-    void this.#runTurn(turnId, controller, startedAt).finally(release);
+    // Round 7 follow-up: the turn starts with the workflow's `Workflow` call, made for the person,
+    // which takes the tool's own path: hooks, the permission check with the plan, the run's checks.
+    const call = options.workflowCall;
+    const seed =
+      call === undefined
+        ? undefined
+        : {
+            toolName: WORKFLOW_TOOL_NAME,
+            input: { name: call.name, ...(call.args === undefined ? {} : { args: call.args }) },
+          };
+    void this.#runTurn(turnId, controller, startedAt, undefined, seed).finally(release);
     return { turnId };
   }
 
@@ -1448,8 +1513,15 @@ export class SessionRuntime {
     controller: AbortController,
     startedAt: number,
     resume?: ResumedBatch,
+    seed?: SeededCall,
   ): Promise<void> {
     let result: LoopResult;
+    // Round 7 follow-up: the answer this turn owes, if the session has an output schema.
+    if (this.#output !== null) {
+      const started = this.#output.startTurn({ ...process.env, ...this.#settings.env });
+      this.#outputTurn = started.turn;
+      if (started.problem !== null) this.notice(started.problem);
+    }
     try {
       // A turn brought back after a restart may be the session's first to send a request.
       if (resume !== undefined) await this.#settleMcp();
@@ -1457,6 +1529,7 @@ export class SessionRuntime {
         turnId,
         signal: controller.signal,
         ...(resume === undefined ? {} : { resume }),
+        ...(seed === undefined ? {} : { seed }),
       });
     } catch (error) {
       result = { stopReason: "error", finalText: null, error: errorInfoFrom(error) };
@@ -1475,12 +1548,15 @@ export class SessionRuntime {
       this.#stopFailureHooks(turnId, result.error);
     }
     const durationMs = Math.max(0, this.#ctx.clock() - startedAt);
+    const answer = this.#outputTurn?.outcome();
+    this.#outputTurn = null;
     this.#emit("turn.finished", {
       turnId,
       stopReason: result.stopReason,
       finalText: result.finalText,
       error: result.error,
       durationMs,
+      ...(answer === undefined ? {} : { structuredOutput: answer }),
     });
     this.#lastOutcome = {
       turnId,
@@ -1489,6 +1565,7 @@ export class SessionRuntime {
       error: result.error,
       usage: this.#usage.snapshot(),
       durationMs,
+      ...(answer === undefined ? {} : { structuredOutput: answer }),
     };
     this.#lastTurnFailed = result.stopReason === "error";
     this.#busy = null;
@@ -3368,8 +3445,8 @@ export class SessionRuntime {
       durationMs: number | null;
     },
     signal: AbortSignal,
-  ): Promise<void> {
-    if (!this.#hooks.has("PostToolUse")) return;
+  ): Promise<ContentPart[] | null> {
+    if (!this.#hooks.has("PostToolUse")) return null;
     const effects = await this.#hooks.postToolUse({
       turnId: call.turnId,
       toolCallId: call.toolCallId,
@@ -3381,6 +3458,8 @@ export class SessionRuntime {
       ifMatches: this.#ifMatches(call.toolName, call.input),
     });
     this.#applyHookEffects(effects);
+    // Round 7 follow-up: `updatedToolOutput`, the result the model gets instead.
+    return effects.updatedOutput;
   }
 
   /**
@@ -4040,6 +4119,7 @@ export class SessionRuntime {
       onStop: (turn) =>
         this.#role !== null ? this.#subagentStopHooks(this.#role, turn) : this.#stopHooks(turn),
       hookStopRequested: () => this.#hookStop,
+      ...(this.#outputTurn === null ? {} : { structuredOutput: this.#outputTurn }),
       // A subagent's changes go to its parent's checkpoint (../agents/role.ts).
       fileChanges:
         this.#role?.fileChanges === undefined
@@ -4253,10 +4333,12 @@ export class SessionRuntime {
       workflowsOff: () => workflowsOff(this.#settings.files),
       scheduler: () =>
         this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
+      // Round 7 follow-up: a fork keeps the prefix whole (its cache), but cannot run
+      // StructuredOutput: only the main conversation gives the session's answer.
       forkBasis: () => ({
         prefix: this.#prefix,
-        tools: this.#tools,
-        toolMap: this.#toolMap,
+        tools: this.#tools.filter((t) => t !== this.#output?.tool),
+        toolMap: new Map([...this.#toolMap].filter(([, t]) => t !== this.#output?.tool)),
         view: this.#writer.snapshot.view,
       }),
       offeredTools: () => this.#baseTools,

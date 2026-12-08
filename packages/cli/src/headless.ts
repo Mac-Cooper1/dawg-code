@@ -4,7 +4,7 @@
  * output holds the result in the chosen format and nothing else; diagnostics go to standard error.
  */
 import path from "node:path";
-import { parseSlashCommand } from "@dawg/engine";
+import { compileOutputSchema, parseSlashCommand } from "@dawg/engine";
 import type { EngineEvent, EventPayload, SessionStatus, Usage, WorkflowRun } from "@dawg/protocol";
 import type { CliOptions } from "./args.ts";
 import { EXIT } from "./exit-codes.ts";
@@ -73,6 +73,17 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
   });
 
   try {
+    // Round 7 follow-up: a schema dawg cannot use is refused before anything starts. The engine
+    // compiles it again when the session opens; this is only to fail early and plainly.
+    if (options.jsonSchema !== null) {
+      const compiled = compileOutputSchema(options.jsonSchema);
+      if (!compiled.ok) {
+        throw new RunError(
+          EXIT.usage,
+          `--json-schema is not a valid JSON Schema: ${compiled.problem}`,
+        );
+      }
+    }
     const text = await promptText(options, io);
     running = await start(options, io, {
       capabilities: NOBODY,
@@ -239,6 +250,8 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
 
     const stopReason = end?.stopReason ?? "completed";
     const result = end === null ? (output ?? "") : (end.finalText ?? "");
+    // Round 7 follow-up: the answer `--json-schema` asked for, when the model gave one.
+    const answer = end?.structuredOutput?.output;
     const code = terminated ? EXIT.terminated : exitFor(stopReason);
     if (end?.error)
       log(
@@ -260,7 +273,11 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
     }
 
     if (options.outputFormat === "text") {
-      if (result !== "") io.stdout.write(result.endsWith("\n") ? result : `${result}\n`);
+      // With `--json-schema`, the answer is what was asked for: printed as JSON, ready for jq,
+      // or nothing when there is none.
+      if (options.jsonSchema !== null) {
+        if (answer !== undefined) io.stdout.write(`${JSON.stringify(answer)}\n`);
+      } else if (result !== "") io.stdout.write(result.endsWith("\n") ? result : `${result}\n`);
     } else if (options.outputFormat === "json") {
       const finalUsage: Usage | null = usage;
       const requests = (finalUsage?.totals.requests ?? startRequests) - startRequests;
@@ -278,6 +295,9 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
           numRequests: requests,
           durationMs: end?.durationMs ?? 0,
           usage: finalUsage,
+          // Round 7 follow-up: under the name Claude Code's docs give it, so `jq
+          // .structured_output` works as written there; absent when there is no answer.
+          ...(answer === undefined ? {} : { structured_output: answer }),
         })}\n`,
       );
     }

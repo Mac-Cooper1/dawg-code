@@ -86,6 +86,8 @@ export function autoModeJudge(options: AutoModeJudgeOptions): AutoModeJudge {
                   name: plan.name,
                   description: plan.description,
                   source: plan.source,
+                  // F4 review, finding 3: a plugin's script is not the person's own.
+                  ...(plan.plugin === undefined ? {} : { plugin: plan.plugin }),
                   path: plan.path,
                   script: plan.script,
                   resumeFrom: plan.resumeFrom,
