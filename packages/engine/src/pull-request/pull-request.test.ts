@@ -573,6 +573,34 @@ describe("runProcess", () => {
     expect(Date.now() - started).toBeLessThan(KILL_GRACE_MS + 1500);
   });
 
+  it("stops a program still running when the process that started it exits", async () => {
+    // Its own session: the hangup of the terminal dawg runs in never reaches it, so the exit
+    // hook in ../tools/exec has to stop it.
+    const pidFile = path.join(root, "outlive.pid");
+    const script = path.join(bin, "outlive.sh");
+    await writeFile(script, `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 30\n`, { mode: 0o755 });
+    const runner = path.join(root, "outlive.mjs");
+    await writeFile(
+      runner,
+      [
+        'import { existsSync } from "node:fs";',
+        `import { runProcess } from ${JSON.stringify(new URL("./run.ts", import.meta.url).href)};`,
+        `void runProcess(${JSON.stringify(script)}, [], {`,
+        `  cwd: ${JSON.stringify(root)}, env: { PATH: "${SAFE_PATH}" }, timeoutMs: 60000, maxBytes: 1000,`,
+        "});",
+        // Exits while the program runs, as dawg does when its terminal closes.
+        `setInterval(() => existsSync(${JSON.stringify(pidFile)}) && process.exit(0), 20);`,
+      ].join("\n"),
+    );
+    await run(process.execPath, [runner], { timeout: 15_000 });
+    const program = Number((await readFile(pidFile, "utf8")).trim());
+    try {
+      await vi.waitFor(() => expect(alive(program)).toBe(false), { timeout: 5000 });
+    } finally {
+      if (alive(program)) process.kill(program, "SIGKILL");
+    }
+  });
+
   it("stops a program that prints too much, keeping the start", async () => {
     const result = await runProcess("/usr/bin/yes", [], {
       cwd: root,

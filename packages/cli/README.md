@@ -113,11 +113,18 @@ for the session (it would cost a model request after the turn).
 | 1 | A model or engine error: endpoint unreachable, the model failed, the turn ended in error |
 | 2 | Bad usage: unknown or conflicting flags, no prompt, no model configured, unknown session, a refused mode |
 | 3 | The turn stopped at the `--max-turns` limit |
+| 129 | The terminal closed (SIGHUP) |
 | 130 | Interrupted by SIGINT (Ctrl+C) |
 | 143 | Stopped by SIGTERM |
 
 The first SIGINT interrupts the turn cleanly (the transcript records it, every tool call gets a
 result) and the command exits 130; a second one exits at once. SIGTERM does the same with 143.
+
+When the terminal closes (SIGHUP), in any mode (`dawg serve` too), dawg quits: a running turn is
+interrupted and saved, and the monitors, background commands, hooks and language servers it
+started are stopped, within 5 seconds and without waiting on the terminal; then the command exits
+129. Those processes run in process groups of their own, which the terminal's hangup does not
+reach, so they would otherwise outlive dawg.
 
 ## Interactive mode
 

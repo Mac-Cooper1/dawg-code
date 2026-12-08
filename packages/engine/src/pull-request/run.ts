@@ -7,9 +7,11 @@
  * The time limit is a hard bound. The program starts in a process group of its own, and stopping
  * it signals the whole group (SIGTERM, then SIGKILL after `KILL_GRACE_MS`), so a child it left
  * behind goes too. Should anything still hold the output pipes after that (a process that left
- * the group), they are closed from this side and the run settles with what was read.
+ * the group), they are closed from this side and the run settles with what was read. A group
+ * still running when dawg exits is killed then, with the engine's others (../tools/exec).
  */
 import { spawn } from "node:child_process";
+import { groupAlive, trackGroup, untrackGroup } from "../tools/exec/process.ts";
 
 export interface RunOptions {
   cwd: string;
@@ -85,6 +87,9 @@ export const runProcess: ProcessRunner = (file, args, options) =>
       resolve(notStarted(error));
       return;
     }
+    // Its own session: a closing terminal's hangup never reaches it, so dawg's exit hook must.
+    const group = OWN_GROUP ? child.pid : undefined;
+    if (group !== undefined) trackGroup(group);
     let exited = false;
     let exitCode: number | null = null;
     const timers: ReturnType<typeof setTimeout>[] = [];
@@ -189,6 +194,8 @@ export const runProcess: ProcessRunner = (file, args, options) =>
     const finish = (run: ProcessRun) => {
       if (settled) return;
       settled = true;
+      // Forgotten once empty, so a reused id is never signalled.
+      if (group !== undefined && !groupAlive(group)) untrackGroup(group);
       clearTimeout(timer);
       for (const handle of timers) clearTimeout(handle);
       options.signal?.removeEventListener("abort", onAbort);

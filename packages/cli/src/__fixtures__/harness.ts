@@ -1,7 +1,9 @@
 /**
  * Runs the real `dawg` command as a child process against the scripted mock model, in a temporary
  * directory with its own home and data root. `close()` stops every child, the mock, and removes
- * the directory.
+ * the directory. A child still running is asked to quit first (SIGTERM), so that what it started
+ * in process groups of its own (monitors, background commands, language servers) goes with it:
+ * SIGKILL, the last resort, skips the exit hooks that stop those.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
@@ -17,6 +19,9 @@ import {
 } from "@dawg/mock-model";
 
 export const MAIN = fileURLToPath(new URL("../main.ts", import.meta.url));
+
+/** How long `close()` gives a child to exit after each signal. */
+const QUIT_WAIT_MS = 3_000;
 
 export interface RunResult {
   code: number | null;
@@ -156,11 +161,31 @@ export async function startHarness(
       return out;
     },
     async close() {
-      for (const child of children) child.kill("SIGKILL");
+      await Promise.all([...children].map(quit));
       await mock.close();
       await rm(root, { recursive: true, force: true });
     },
   };
+}
+
+/**
+ * Stops a dawg child so that its exit hooks run. The first SIGTERM during an interactive turn
+ * only interrupts the turn (and at the prompt it may only cancel a loop's next run), so a second
+ * one follows; SIGKILL only if neither ended it.
+ */
+async function quit(child: ChildProcess): Promise<void> {
+  for (const signal of ["SIGTERM", "SIGTERM", "SIGKILL"] as const) {
+    if (child.exitCode !== null || child.signalCode !== null || !child.kill(signal)) return;
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        child.off("exit", done);
+        resolve();
+      };
+      const timer = setTimeout(done, QUIT_WAIT_MS);
+      child.once("exit", done);
+    });
+  }
 }
 
 /** The parsed lines of a stream-json run. */

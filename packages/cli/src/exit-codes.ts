@@ -8,6 +8,8 @@ export const EXIT = {
   usage: 2,
   /** The turn stopped at the `--max-turns` limit. */
   turnLimit: 3,
+  /** The terminal closed: SIGHUP (128 + 1). What dawg was running was closed first. */
+  hangup: 129,
   /** Interrupted with SIGINT (128 + 2). */
   interrupted: 130,
   /** Stopped with SIGTERM (128 + 15). */
