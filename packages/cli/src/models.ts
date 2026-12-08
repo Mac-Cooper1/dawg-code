@@ -56,12 +56,25 @@ export class ModelSetupError extends Error {
   }
 }
 
+/** A model a session may switch to, for a model picker (`dawg acp`'s config options). */
+export interface ModelChoice {
+  id: string;
+  contextWindow: number;
+  /** The listing says it reads images. */
+  vision: boolean;
+}
+
 export interface ModelSetup {
   provider: ModelProvider;
   /** The model a session gets when it names none. */
   defaultModel: string;
   /** For `/status`: where a model's requests go. */
   describe(modelId: string): EndpointDescription | null;
+  /**
+   * The models a session may switch to, as the app's model picker lists them: what the endpoint
+   * serves, or the one model file that is loaded. Asked afresh on each call.
+   */
+  available?(): Promise<ModelChoice[]>;
   /** Stops the bundled runtime and the helper model, if started. Safe to call more than once. */
   close(): Promise<void>;
 }
@@ -395,6 +408,13 @@ async function setupEndpoint(
         ? null
         : { kind: endpoint.kind, url: safeUrl(endpoint.baseUrl) };
     },
+    // Every model the endpoint lists: `connect` takes any of them.
+    available: async () =>
+      (await listServer(url, apiKey)).models.map((m) => ({
+        id: m.id,
+        contextWindow: m.contextWindow,
+        vision: m.capabilities.vision,
+      })),
     close: async () => {
       await helper?.close();
     },
@@ -502,6 +522,13 @@ async function setupModelFile(
       },
     },
     describe: () => ({ kind: "bundled", url: safeUrl(endpoint.baseUrl) }),
+    available: async () => [
+      {
+        id: endpoint.model,
+        contextWindow: endpoint.contextWindow,
+        vision: endpoint.capabilities.vision,
+      },
+    ],
     close,
   };
 }

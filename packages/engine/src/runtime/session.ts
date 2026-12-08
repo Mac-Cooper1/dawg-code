@@ -3812,7 +3812,10 @@ export class SessionRuntime {
           mode: request.mode,
           fields: request.fields,
           url: request.url,
-          ...(request.completion === true ? { completion: true } : {}),
+          // Round 7 follow-up: whether the server can say the page is done (it named it).
+          ...(request.completion === true
+            ? { completion: true, serverCompletes: typeof request.elicitationId === "string" }
+            : {}),
           ...(agent === null ? {} : { agent }),
         },
         waiting,

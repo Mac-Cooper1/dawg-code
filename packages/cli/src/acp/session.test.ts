@@ -9,12 +9,31 @@ import { AcpSession } from "./session.ts";
 
 const AGENT = { agentId: "agent-1", sessionId: "s2", agentType: "Explore", description: "look" };
 
+interface Options {
+  /** The `elicitation/create` modes the editor shows; none by default. */
+  elicitation?: { form: boolean; url: boolean };
+  /** The editor's answer to a form; `signal` aborts when dawg takes the form back. */
+  form?: (params: Record<string, unknown>, signal: AbortSignal | undefined) => unknown;
+  /** How long an editor without forms waits on a page's server. */
+  pageWaitMs?: number;
+  /** The models the model option lists. */
+  models?: () => Promise<{ id: string; contextWindow: number; vision: boolean }[]>;
+  /** The engine's refusal of a request, if any. */
+  refuse?: (method: string) => Error | null;
+  allowedModes?: string[];
+}
+
 /** `startTurn` answers session.prompt: the turn's id, or a SessionBusy error to throw. */
-function setup(startTurn: (t: { request: typeof request }) => Promise<string | RpcError>) {
+function setup(
+  startTurn: (t: { request: typeof request }) => Promise<string | RpcError>,
+  options: Options = {},
+) {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const client = {
     async request(method: string, params: Record<string, unknown>) {
       calls.push({ method, params });
+      const refused = options.refuse?.(method) ?? null;
+      if (refused !== null) throw refused;
       if (method === "session.prompt") {
         const answer = await startTurn({ request });
         if (answer instanceof RpcError) throw answer;
@@ -25,12 +44,25 @@ function setup(startTurn: (t: { request: typeof request }) => Promise<string | R
     onEvent: () => () => {},
   };
   const asked: unknown[] = [];
+  const forms: Record<string, unknown>[] = [];
+  const answering: boolean[] = [];
+  const notified: { method: string; params: Record<string, unknown> }[] = [];
   const editor = {
-    async request(_method: string, params: unknown) {
+    async request(
+      method: string,
+      params: Record<string, unknown>,
+      sending?: { cancellationSignal?: AbortSignal },
+    ) {
+      if (method === "elicitation/create") {
+        forms.push(params);
+        return (await options.form?.(params, sending?.cancellationSignal)) ?? { action: "decline" };
+      }
       asked.push(params);
       return { outcome: { outcome: "selected", optionId: "allow-once" } };
     },
-    async notify() {},
+    async notify(method: string, params: Record<string, unknown>) {
+      notified.push({ method, params });
+    },
   };
   const session = new AcpSession(
     {
@@ -38,13 +70,20 @@ function setup(startTurn: (t: { request: typeof request }) => Promise<string | R
       acp: editor as never,
       notices: false,
       images: false,
+      elicitation: options.elicitation ?? { form: false, url: false },
+      answering: (_id: string, on: { questions: boolean; elicitation: boolean }) => {
+        answering.push(on.elicitation);
+      },
+      models: options.models ?? (async () => []),
+      ...(options.pageWaitMs === undefined ? {} : { pageWaitMs: options.pageWaitMs }),
       verbose: () => {},
     },
     {
       session: { id: "s1", cwd: "/p", projectDir: "/p", mode: "default", status: "idle" },
+      modelInfo: { id: "m1", contextWindow: 0, vision: false, reasoning: false, effortLevels: [] },
       commands: [],
     } as never,
-    ["default"],
+    (options.allowedModes ?? ["default"]) as never,
   );
   let seq = 1;
   function event(name: string, payload: Record<string, unknown>) {
@@ -80,7 +119,29 @@ function setup(startTurn: (t: { request: typeof request }) => Promise<string | R
       error: null,
       durationMs: 1,
     });
-  return { session, event, request, answers, asked, finish };
+  /** dawg's answers to questions and to servers' requests for input, by request id. */
+  const replies = () =>
+    calls
+      .filter((c) => c.method === "question.respond" || c.method === "elicitation.respond")
+      .map((c) => [
+        c.params.requestId,
+        c.method === "question.respond"
+          ? (c.params.response as { outcome: string }).outcome
+          : c.params.action,
+      ]);
+  return {
+    session,
+    event,
+    request,
+    answers,
+    asked,
+    finish,
+    forms,
+    answering,
+    replies,
+    calls,
+    notified,
+  };
 }
 
 const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -142,5 +203,411 @@ describe("requests while an editor's prompt waits or runs", () => {
     expect(t.answers()).toEqual([["early", "allow"]]);
     t.finish("turn-editor");
     expect(await prompting).toEqual({ stopReason: "end_turn" });
+  });
+});
+
+describe("questions and forms while an editor's prompt waits or runs", () => {
+  const forms = { form: true, url: true };
+  const question = (t: ReturnType<typeof setup>, requestId: string, turnId: string) =>
+    t.event("question.asked", {
+      turnId,
+      requestId,
+      toolCallId: `call-${requestId}`,
+      questions: [
+        { question: "Which?", options: [{ label: "A" }, { label: "B" }], multiSelect: false },
+      ],
+    });
+  const serverAsks = (t: ReturnType<typeof setup>, requestId: string, turnId: string) =>
+    t.event("elicitation.requested", {
+      turnId,
+      requestId,
+      toolCallId: null,
+      server: "forms",
+      message: "Name?",
+      mode: "form",
+      fields: [
+        {
+          name: "name",
+          title: null,
+          description: null,
+          required: true,
+          type: "string",
+          format: null,
+          minLength: null,
+          maxLength: null,
+          default: null,
+        },
+      ],
+      url: null,
+    });
+
+  it("asks nothing for a self-started turn while the prompt waits, then asks for its own", async () => {
+    let busy = true;
+    const t = setup(
+      async () =>
+        busy ? new RpcError(ErrorCodes.SessionBusy, "A turn is running.") : "turn-editor",
+      {
+        elicitation: forms,
+        form: (params) => ({
+          action: "accept",
+          content: JSON.stringify(params).includes('"q1"') ? { q1: "B" } : { name: "Ada" },
+        }),
+      },
+    );
+    t.event("session.status", { status: "working" });
+    const prompting = t.session.prompt([{ type: "text", text: "hello" }]);
+    await tick();
+    question(t, "q-self", "turn-self");
+    serverAsks(t, "e-self", "turn-self");
+    await tick();
+    expect(t.forms).toEqual([]);
+    expect(t.replies()).toEqual([
+      ["q-self", "dismissed"],
+      ["e-self", "decline"],
+    ]);
+    // The engine may ask this client only while the prompt starts or runs its own turn.
+    expect(t.answering).toEqual([true, false]);
+
+    busy = false;
+    t.event("session.status", { status: "idle" });
+    await tick(150);
+    question(t, "q-mine", "turn-editor");
+    serverAsks(t, "e-mine", "turn-editor");
+    await tick();
+    expect(t.forms).toHaveLength(2);
+    expect(t.replies().slice(2)).toEqual(
+      expect.arrayContaining([
+        ["q-mine", "answered"],
+        ["e-mine", "accept"],
+      ]),
+    );
+    const answered = t.calls.find((c) => c.params.requestId === "q-mine");
+    expect(answered?.params.response).toEqual({
+      outcome: "answered",
+      answers: [{ question: "Which?", selected: ["B"] }],
+    });
+    t.finish("turn-editor");
+    expect(await prompting).toEqual({ stopReason: "end_turn" });
+    expect(t.answering.at(-1)).toBe(false);
+  });
+
+  it("refuses for an editor without forms, and never turns the engine's asking on", async () => {
+    const t = setup(async () => "turn-editor");
+    const prompting = t.session.prompt([{ type: "text", text: "hello" }]);
+    await tick();
+    question(t, "q1", "turn-editor");
+    serverAsks(t, "e1", "turn-editor");
+    await tick();
+    expect(t.forms).toEqual([]);
+    expect(t.replies()).toEqual([
+      ["q1", "dismissed"],
+      ["e1", "decline"],
+    ]);
+    expect(t.answering).toEqual([]);
+    t.finish("turn-editor");
+    await prompting;
+  });
+});
+
+describe("pages, subagents' forms and config options (round 7 follow-up review)", () => {
+  /** A page the server refused a call until it is done (-32042). */
+  const page = (
+    t: ReturnType<typeof setup>,
+    requestId: string,
+    extra: Record<string, unknown> = {},
+  ) =>
+    t.event("elicitation.requested", {
+      turnId: "turn-editor",
+      requestId,
+      toolCallId: null,
+      server: "pages",
+      message: "Connect your account.",
+      mode: "url",
+      fields: [],
+      url: "https://example.com/connect",
+      completion: true,
+      serverCompletes: true,
+      ...extra,
+    });
+  const resolved = (t: ReturnType<typeof setup>, requestId: string) =>
+    t.event("request.resolved", {
+      kind: "elicitation",
+      turnId: "turn-editor",
+      requestId,
+      outcome: "answered",
+      response: { action: "accept", content: null },
+    });
+  const completed = (t: ReturnType<typeof setup>) =>
+    t.notified
+      .filter((n) => n.method === "elicitation/complete")
+      .map((n) => n.params.elicitationId);
+
+  /** The editor opens every page at once, and answers the page form when the test says. */
+  function opening() {
+    const pending: { settle: (answer: unknown) => void; signal: AbortSignal | undefined }[] = [];
+    const form = (params: Record<string, unknown>, signal: AbortSignal | undefined) =>
+      params.mode === "url"
+        ? { action: "accept" }
+        : new Promise((settle) => {
+            pending.push({ settle, signal });
+          });
+    return { pending, form };
+  }
+
+  it("asks the person whether they are done on a page, and takes that back if the server says so first", async () => {
+    const editor = opening();
+    const t = setup(async () => "turn-editor", {
+      elicitation: { form: true, url: true },
+      form: editor.form,
+    });
+    const prompting = t.session.prompt([{ type: "text", text: "go" }]);
+    await tick();
+    page(t, "p1");
+    await tick();
+    // The page, then a one-field form whose accept says the person is done there.
+    expect(t.forms.map((f) => f.mode)).toEqual(["url", "form"]);
+    expect(t.forms[1]).toMatchObject({
+      message: expect.stringContaining("waits until you are done on the page"),
+      requestedSchema: { properties: { done: { type: "boolean" } } },
+    });
+    expect(t.replies()).toEqual([]);
+    editor.pending[0]?.settle({ action: "accept", content: { done: true } });
+    await tick();
+    expect(t.replies()).toEqual([["p1", "accept"]]);
+    resolved(t, "p1");
+    expect(completed(t)).toEqual(["p1"]);
+
+    // The server says the page is done while its form is open: the form is taken back.
+    page(t, "p2");
+    await tick();
+    expect(editor.pending).toHaveLength(2);
+    resolved(t, "p2");
+    await tick();
+    expect(editor.pending[1]?.signal?.aborted).toBe(true);
+    editor.pending[1]?.settle({ action: "decline" });
+    await tick();
+    expect(t.replies()).toEqual([["p1", "accept"]]);
+    expect(completed(t)).toEqual(["p1", "p2"]);
+
+    // Not done: the call is given up.
+    page(t, "p3");
+    await tick();
+    editor.pending[2]?.settle({ action: "accept", content: { done: false } });
+    await tick();
+    expect(t.replies()).toEqual([
+      ["p1", "accept"],
+      ["p3", "decline"],
+    ]);
+    t.finish("turn-editor");
+    await prompting;
+  });
+
+  it("asks about a page the server cannot say is done (no elicitationId) too, until cancel or close", async () => {
+    const editor = opening();
+    const t = setup(async () => "turn-editor", {
+      elicitation: { form: true, url: true },
+      form: editor.form,
+      pageWaitMs: 50,
+    });
+    const prompting = t.session.prompt([{ type: "text", text: "go" }]);
+    await tick();
+    page(t, "p1", { serverCompletes: false });
+    await tick();
+    // The page, then the same one-field form as for a page the server named.
+    expect(t.forms.map((f) => f.mode)).toEqual(["url", "form"]);
+    expect(t.forms[1]).toMatchObject({
+      message: expect.stringContaining("waits until you are done on the page"),
+      requestedSchema: { properties: { done: { type: "boolean" } } },
+    });
+    // No server's word to wait for, and no time limit: the form stays until the person answers.
+    await tick(150);
+    expect(t.replies()).toEqual([]);
+    expect(editor.pending[0]?.signal?.aborted).toBe(false);
+    editor.pending[0]?.settle({ action: "accept", content: { done: true } });
+    await tick();
+    expect(t.replies()).toEqual([["p1", "accept"]]);
+    resolved(t, "p1");
+    expect(completed(t)).toEqual(["p1"]);
+
+    // Only cancel (or close) takes the form back: the call is then given up.
+    page(t, "p2", { serverCompletes: false });
+    await tick(150);
+    expect(editor.pending[1]?.signal?.aborted).toBe(false);
+    t.session.cancel();
+    await tick();
+    expect(editor.pending[1]?.signal?.aborted).toBe(true);
+    editor.pending[1]?.settle({ action: "accept", content: { done: true } });
+    await tick();
+    expect(t.replies()).toEqual([
+      ["p1", "accept"],
+      ["p2", "decline"],
+    ]);
+    t.finish("turn-editor");
+    await prompting;
+  });
+
+  it("accepts at once a page the server cannot say is done in an editor without forms", async () => {
+    const editor = opening();
+    const t = setup(async () => "turn-editor", {
+      elicitation: { form: false, url: true },
+      form: editor.form,
+    });
+    const prompting = t.session.prompt([{ type: "text", text: "go" }]);
+    await tick();
+    page(t, "p1", { serverCompletes: false });
+    await tick();
+    expect(t.forms.map((f) => f.mode)).toEqual(["url"]);
+    expect(t.replies()).toEqual([["p1", "accept"]]);
+    resolved(t, "p1");
+    expect(completed(t)).toEqual([]);
+    t.finish("turn-editor");
+    await prompting;
+  });
+
+  it("without forms, waits on the server for a while, then lets the engine call again", async () => {
+    const editor = opening();
+    const t = setup(async () => "turn-editor", {
+      elicitation: { form: false, url: true },
+      form: editor.form,
+      pageWaitMs: 100,
+    });
+    const prompting = t.session.prompt([{ type: "text", text: "go" }]);
+    await tick();
+    page(t, "p1");
+    await tick();
+    expect(t.replies()).toEqual([]);
+    await tick(150);
+    expect(t.replies()).toEqual([["p1", "accept"]]);
+
+    // The server's word comes first: nothing more to do, and the editor is told.
+    page(t, "p2");
+    await tick();
+    resolved(t, "p2");
+    await tick(150);
+    expect(t.replies()).toEqual([["p1", "accept"]]);
+    expect(completed(t)).toEqual(["p2"]);
+    expect(t.forms.map((f) => f.mode)).toEqual(["url", "url"]);
+    t.finish("turn-editor");
+    await prompting;
+  });
+
+  it("takes a subagent's answer after the prompt's turn ended, and takes its form back on cancel", async () => {
+    let turn = 0;
+    const pending: { settle: (answer: unknown) => void; signal: AbortSignal | undefined }[] = [];
+    const t = setup(async () => `turn-${++turn}`, {
+      elicitation: { form: true, url: false },
+      form: (_params, signal) =>
+        new Promise((settle) => {
+          pending.push({ settle, signal });
+        }),
+    });
+    const ask = (requestId: string) =>
+      t.event("elicitation.requested", {
+        turnId: "turn-agent",
+        requestId,
+        toolCallId: "agent-call",
+        server: "forms",
+        message: "Name?",
+        mode: "form",
+        fields: [
+          {
+            name: "name",
+            title: null,
+            description: null,
+            required: true,
+            type: "string",
+            format: null,
+            minLength: null,
+            maxLength: null,
+            default: null,
+          },
+        ],
+        url: null,
+        agent: AGENT,
+      });
+    const first = t.session.prompt([{ type: "text", text: "start" }]);
+    await tick();
+    ask("e1");
+    await tick();
+    expect(t.forms).toHaveLength(1);
+    t.finish("turn-1");
+    expect(await first).toEqual({ stopReason: "end_turn" });
+    // The subagent goes on, and its request with it: the answer still counts.
+    expect(pending[0]?.signal?.aborted).toBe(false);
+    pending[0]?.settle({ action: "accept", content: { name: "Ada" } });
+    await tick();
+    const accepted = t.calls.find((c) => c.params.requestId === "e1");
+    expect(accepted?.params).toMatchObject({ action: "accept", content: { name: "Ada" } });
+
+    const second = t.session.prompt([{ type: "text", text: "again" }]);
+    await tick();
+    ask("e2");
+    await tick();
+    t.session.cancel();
+    await tick();
+    expect(pending[1]?.signal?.aborted).toBe(true);
+    pending[1]?.settle({ action: "accept", content: { name: "Late" } });
+    await tick();
+    expect(t.replies().at(-1)).toEqual(["e2", "decline"]);
+    t.finish("turn-2");
+    expect(await second).toEqual({ stopReason: "cancelled" });
+  });
+
+  it("sends the options when the editor's own change fails while dawg changed one meanwhile", async () => {
+    let listModels: (models: { id: string; contextWindow: number; vision: boolean }[]) => void =
+      () => {};
+    const t = setup(async () => "turn-editor", {
+      models: () =>
+        new Promise((resolve) => {
+          listModels = resolve;
+        }),
+      refuse: (method) =>
+        method === "session.setModel"
+          ? new RpcError(ErrorCodes.SessionBusy, "A turn is running.")
+          : null,
+      allowedModes: ["default", "acceptEdits", "plan"],
+    });
+    const updated = (mode: string) =>
+      t.event("session.updated", {
+        title: null,
+        mode,
+        model: "m1",
+        modelInfo: {
+          id: "m1",
+          contextWindow: 0,
+          vision: false,
+          reasoning: false,
+          effortLevels: [],
+        },
+        effort: null,
+        archived: false,
+        additionalDirectories: [],
+        changed: ["mode"],
+      });
+    const configUpdates = () =>
+      t.notified
+        .map((n) => n.params.update as { sessionUpdate: string; configOptions?: unknown[] })
+        .filter((u) => u?.sessionUpdate === "config_option_update");
+    const setting = t.session.setConfigOption("model", "m2").catch((error: unknown) => error);
+    await tick();
+    // An approved plan (or auto mode turning off) moves the mode while the set is on its way.
+    updated("acceptEdits");
+    await tick();
+    expect(configUpdates()).toEqual([]);
+    listModels([
+      { id: "m1", contextWindow: 0, vision: false },
+      { id: "m2", contextWindow: 0, vision: false },
+    ]);
+    expect(await setting).toMatchObject({ code: -32600 });
+    expect(configUpdates()).toHaveLength(1);
+    expect(JSON.stringify(configUpdates()[0])).toContain('"currentValue":"acceptEdits"');
+
+    // A change that succeeds carries the state in its answer: no update.
+    const ok = t.session.setConfigOption("mode", "plan");
+    // The engine's event comes before its answer.
+    updated("plan");
+    await ok;
+    await tick();
+    expect(configUpdates()).toHaveLength(1);
   });
 });

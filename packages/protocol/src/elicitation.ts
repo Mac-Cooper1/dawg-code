@@ -133,6 +133,12 @@ export const ElicitationAskSchema = z.object({
    */
   completion: z.boolean().optional(),
   /**
+   * Added (round 7 follow-up), with `completion`: whether the server named the page (an
+   * `elicitationId`), so it can say when the person is done there. False: it cannot, and only
+   * the person can. Absent on events from before it.
+   */
+  serverCompletes: z.boolean().optional(),
+  /**
    * Set when a subagent's call caused it: it is raised in the parent session, labelled with the
    * agent, as the agent's permission requests are. `toolCallId` is then a call in the agent's
    * session and `turnId` may be one of its turns.

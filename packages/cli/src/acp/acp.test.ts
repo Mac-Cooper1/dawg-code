@@ -2,28 +2,27 @@
  * `dawg acp` end to end: the real command as a child process, driven by the ACP library's own
  * client-side connection over its standard input and output, against the scripted model.
  */
-import { execFile } from "node:child_process";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
-import {
-  type AnyMessage,
-  type ClientCapabilities,
-  type ClientConnection,
-  type ContentBlock,
-  client,
-  type RequestPermissionRequest,
-  type SessionNotification,
-  type Stream,
-} from "@agentclientprotocol/sdk";
-import { type ScriptReply, stalled, text, toolCall } from "@dawg/mock-model";
+import type { ClientCapabilities, ContentBlock } from "@agentclientprotocol/sdk";
+import { stalled, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  agentText,
+  alive,
+  allowOnce,
+  closeEditor,
+  descendants,
+  editor,
+  exists,
+  expectPureStdout,
+  ofKind,
+  withTitles,
+} from "../__fixtures__/acp-editor.ts";
 import { type Child, type Harness, startHarness, until } from "../__fixtures__/harness.ts";
 import { HELP, parseArgs } from "../args.ts";
 import { EXIT } from "../exit-codes.ts";
-
-const execFileAsync = promisify(execFile);
 
 let h: Harness | null = null;
 const tails: number[] = [];
@@ -34,158 +33,6 @@ afterEach(async () => {
     if (alive(pid)) process.kill(pid, "SIGKILL");
   }
 });
-
-/** Sessions name themselves after their first turn; titles get a lane of their own. */
-function withTitles(replies: ScriptReply[]) {
-  return {
-    replies,
-    lanes: {
-      title: { match: { hasTools: false }, replies: [text("A title"), text("A title")] },
-    },
-  };
-}
-
-const exists = (file: string) =>
-  access(file).then(
-    () => true,
-    () => false,
-  );
-
-/** The child's standard input and output as the library's `Stream`, one message per line. */
-function childStream(child: Child): Stream {
-  const stdin = child.process.stdin;
-  const stdout = child.process.stdout;
-  if (stdin === null || stdout === null) throw new Error("no pipes");
-  let buffer = "";
-  const readable = new ReadableStream<AnyMessage>({
-    start(controller) {
-      let open = true;
-      stdout.on("data", (chunk: string) => {
-        buffer += chunk;
-        for (let i = buffer.indexOf("\n"); i !== -1; i = buffer.indexOf("\n")) {
-          const line = buffer.slice(0, i);
-          buffer = buffer.slice(i + 1);
-          // A line that is not JSON fails the purity check of each test, not the reader.
-          if (line.trim() !== "" && open) {
-            try {
-              controller.enqueue(JSON.parse(line) as AnyMessage);
-            } catch {}
-          }
-        }
-      });
-      stdout.on("close", () => {
-        if (!open) return;
-        open = false;
-        controller.close();
-      });
-    },
-  });
-  const writable = new WritableStream<AnyMessage>({
-    write: (message) =>
-      new Promise<void>((resolve, reject) => {
-        stdin.write(`${JSON.stringify(message)}\n`, (error) => (error ? reject(error) : resolve()));
-      }),
-    close: () => {
-      stdin.end();
-    },
-  });
-  return { readable, writable };
-}
-
-type Answer = (request: RequestPermissionRequest, requestId: unknown) => Promise<unknown> | unknown;
-
-interface Editor {
-  child: Child;
-  connection: ClientConnection;
-  agent: ClientConnection["agent"];
-  updates: SessionNotification[];
-  asked: RequestPermissionRequest[];
-  /** How the next permission requests are answered. */
-  answer: Answer;
-  initialize(capabilities?: ClientCapabilities): Promise<void>;
-  newSession(extra?: Record<string, unknown>): Promise<string>;
-  /** Writes a raw line to dawg's standard input. */
-  raw(line: string): void;
-}
-
-/** Starts `dawg acp` and connects to it as an editor. */
-function editor(harness: Harness, args: string[] = []): Editor {
-  const child = harness.spawn(["acp", "--endpoint", harness.mock.baseUrl, ...args]);
-  const updates: SessionNotification[] = [];
-  const asked: RequestPermissionRequest[] = [];
-  const ed: Editor = {
-    child,
-    updates,
-    asked,
-    answer: () => ({ outcome: { outcome: "cancelled" } }),
-    connection: null as unknown as ClientConnection,
-    agent: null as unknown as ClientConnection["agent"],
-    async initialize(capabilities = {}) {
-      const init = await ed.agent.request("initialize", {
-        protocolVersion: 1,
-        clientCapabilities: capabilities,
-      });
-      expect(init.protocolVersion).toBe(1);
-    },
-    async newSession(extra = {}) {
-      const created = await ed.agent.request("session/new", {
-        cwd: harness.project,
-        mcpServers: [],
-        ...extra,
-      });
-      return created.sessionId;
-    },
-    raw(line) {
-      child.process.stdin?.write(`${line}\n`);
-    },
-  };
-  const app = client({ name: "test-editor" })
-    .onRequest("session/request_permission", async ({ params, requestId }) => {
-      asked.push(params);
-      return (await ed.answer(params, requestId)) as never;
-    })
-    .onNotification("session/update", ({ params }) => {
-      updates.push(params);
-    });
-  ed.connection = app.connect(childStream(child));
-  ed.agent = ed.connection.agent;
-  return ed;
-}
-
-/** Every line dawg wrote to standard output is a JSON-RPC 2.0 message. */
-function expectPureStdout(child: Child): void {
-  const lines = child
-    .stdout()
-    .split("\n")
-    .filter((l) => l !== "");
-  expect(lines.length).toBeGreaterThan(0);
-  for (const line of lines) {
-    expect(() => JSON.parse(line), line).not.toThrow();
-    expect((JSON.parse(line) as { jsonrpc?: string }).jsonrpc).toBe("2.0");
-  }
-}
-
-const ofKind = <K extends SessionNotification["update"]["sessionUpdate"]>(
-  updates: readonly SessionNotification[],
-  kind: K,
-) =>
-  updates
-    .map((u) => u.update)
-    .filter((u): u is Extract<SessionNotification["update"], { sessionUpdate: K }> => {
-      return u.sessionUpdate === kind;
-    });
-
-const agentText = (updates: readonly SessionNotification[]) =>
-  ofKind(updates, "agent_message_chunk")
-    .map((u) => (u.content.type === "text" ? u.content.text : ""))
-    .join("");
-
-const allowOnce = () => ({ outcome: { outcome: "selected", optionId: "allow-once" } });
-
-async function closeEditor(ed: Editor) {
-  ed.child.process.stdin?.end();
-  return ed.child.exited;
-}
 
 describe("dawg acp", () => {
   it("is a subcommand the help lists, and refuses what the editor sends itself", () => {
@@ -811,46 +658,9 @@ describe("dawg acp", () => {
   });
 });
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** The monitor's `tail` processes under `child`, once there is one. */
 async function tailsOf(child: Child): Promise<number[]> {
-  const root = child.process.pid;
-  if (root === undefined) throw new Error("dawg did not start");
-  const end = Date.now() + 15_000;
-  for (;;) {
-    const { stdout } = await execFileAsync("ps", ["-A", "-ww", "-o", "pid=,ppid=,command="]);
-    const rows = stdout.split("\n").flatMap((line) => {
-      const row = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-      return row === null
-        ? []
-        : [{ pid: Number(row[1]), ppid: Number(row[2]), command: row[3] as string }];
-    });
-    const under = new Set([root]);
-    for (let grew = true; grew; ) {
-      grew = false;
-      for (const row of rows) {
-        if (!under.has(row.pid) && under.has(row.ppid)) {
-          under.add(row.pid);
-          grew = true;
-        }
-      }
-    }
-    const found = rows
-      .filter((r) => under.has(r.pid) && r.command.startsWith("tail -n +1 -f some.log"))
-      .map((r) => r.pid);
-    if (found.length > 0) {
-      tails.push(...found);
-      return found;
-    }
-    if (Date.now() > end) throw new Error("the monitor's tail never started");
-    await new Promise((r) => setTimeout(r, 100));
-  }
+  const found = await descendants(child, "tail -n +1 -f some.log");
+  tails.push(...found);
+  return found;
 }
