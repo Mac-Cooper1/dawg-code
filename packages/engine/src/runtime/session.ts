@@ -607,6 +607,8 @@ export class SessionRuntime {
       ...(mainAgent === null ? {} : { agentType: mainAgent.name, agentHooks: mainAgent.hooks }),
       // Added (round 5): the hooks of the plugins in force, already approved (../plugins).
       ...(init.pluginParts === undefined ? {} : { pluginHooks: init.pluginParts.hooks }),
+      // Added (round 7 follow-up): the embedding program's own callbacks.
+      ...(ctx.callbackHooks === undefined ? {} : { callbackHooks: ctx.callbackHooks }),
     });
     // Round 5: Bash sources what SessionStart, CwdChanged and FileChanged hooks wrote.
     this.#bag.get(ENV_FILES_STATE_KEY, () => () => this.#hooks.envFiles());
@@ -3368,8 +3370,8 @@ export class SessionRuntime {
       durationMs: number | null;
     },
     signal: AbortSignal,
-  ): Promise<void> {
-    if (!this.#hooks.has("PostToolUse")) return;
+  ): Promise<ContentPart[] | null> {
+    if (!this.#hooks.has("PostToolUse")) return null;
     const effects = await this.#hooks.postToolUse({
       turnId: call.turnId,
       toolCallId: call.toolCallId,
@@ -3381,6 +3383,8 @@ export class SessionRuntime {
       ifMatches: this.#ifMatches(call.toolName, call.input),
     });
     this.#applyHookEffects(effects);
+    // Round 7 follow-up: `updatedToolOutput`, the result the model gets instead.
+    return effects.updatedOutput;
   }
 
   /**

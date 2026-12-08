@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import type { SettingsFlags } from "@dawg/compat";
 import {
+  type CallbackHook,
   createCredentialStore,
   createEngine,
   createEngineHost,
@@ -83,6 +84,8 @@ export function buildEngine(input: {
    * (`@dawg/sdk` turns bypassPermissions mode off). Default `settingsFlagsFrom(options)`.
    */
   settingsFlags?: SettingsFlags;
+  /** Added (round 7 follow-up): `@dawg/sdk`'s hook callbacks, for every session. Default none. */
+  callbackHooks?: readonly CallbackHook[];
 }): Engine {
   const { options, paths, models } = input;
   const search = input.search ?? null;
@@ -109,6 +112,7 @@ export function buildEngine(input: {
     },
     ...(options.maxTurns === null ? {} : { limits: { maxRequestsPerTurn: options.maxTurns } }),
     ...(input.assembler === undefined ? {} : { assembler: input.assembler }),
+    ...(input.callbackHooks === undefined ? {} : { callbackHooks: input.callbackHooks }),
   });
 }
 

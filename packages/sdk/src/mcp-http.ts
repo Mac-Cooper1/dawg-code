@@ -4,23 +4,36 @@
  * one per query, serving each `createSdkMcpServer()` server at its own path. The engine connects
  * to it as to any remote MCP server the person gave for the session.
  *
+ * Round 7 follow-up: it also takes the engine's calls to the query's hook callbacks
+ * (`options.hooks`, hooks.ts) at `/hooks/<n>`: the hook input in, the callback's answer out.
+ *
  * Only the engine may use it: every request must carry the query's random bearer token, which
- * travels to the engine over the protocol pipe and never through arguments or the environment.
+ * travels to the engine over the protocol pipe and its side channel, never through arguments or
+ * the environment.
  * Requests from a browser page (an Origin header, or a Host other than the loopback address and
  * port) are refused, so a web page cannot reach it by DNS rebinding either. Bodies are bounded.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { HookCallbacks } from "./hooks.ts";
 import type { SdkServer } from "./tools.ts";
 import type { McpHttpServerConfig } from "./types.ts";
 
 /** Largest request body accepted, in bytes. */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
+/** Largest hook input accepted: PostToolBatch carries every result of a batch. */
+const MAX_HOOK_BODY_BYTES = 32 * 1024 * 1024;
+/** A hook callback's path. */
+const HOOK_ROUTE = /^\/hooks\/(\d{1,6})$/;
 
 export interface ToolServer {
   /** The definition the engine is given for the server registered under `name`. */
   config(name: string): McpHttpServerConfig;
+  /** Where the engine posts hook callback `index`'s input. */
+  hookUrl(index: number): string;
+  /** The Authorization header every request must carry. */
+  readonly authorization: string;
   /** Cancels calls in flight and stops listening. */
   close(): Promise<void>;
 }
@@ -36,9 +49,13 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Starts one server for the given in-process MCP servers, by the name the query gave each. */
+/**
+ * Starts one server for the given in-process MCP servers, by the name the query gave each, and
+ * the query's hook callbacks, if it has any.
+ */
 export async function startToolServer(
   servers: ReadonlyMap<string, SdkServer>,
+  hooks?: HookCallbacks,
 ): Promise<ToolServer> {
   const token = randomBytes(32).toString("hex");
   const expected = Buffer.from(`Bearer ${token}`);
@@ -74,6 +91,30 @@ export async function startToolServer(
         "content-length": Buffer.byteLength(text),
       })
       .end(text);
+  };
+
+  const sendText = (res: ServerResponse, status: number, type: string, text: string) => {
+    if (res.headersSent) return;
+    res
+      .writeHead(status, { "content-type": type, "content-length": Buffer.byteLength(text) })
+      .end(text);
+  };
+
+  /** One call of a hook callback: the engine stops waiting by hanging up. */
+  const handleHook = async (index: number, input: unknown, res: ServerResponse) => {
+    const callbacks = hooks as HookCallbacks;
+    const gone = new AbortController();
+    inFlight.add(gone);
+    res.on("close", () => {
+      if (!res.writableFinished) gone.abort();
+    });
+    try {
+      const answer = await callbacks.call(index, input, gone.signal);
+      if (answer.status === 200) sendText(res, 200, "application/json", answer.json);
+      else sendText(res, answer.status, "text/plain; charset=utf-8", answer.text);
+    } finally {
+      inFlight.delete(gone);
+    }
   };
 
   const authorized = (req: IncomingMessage): boolean => {
@@ -157,7 +198,9 @@ export async function startToolServer(
       }
       const route = req.url ?? "";
       const server = paths.get(route);
-      if (server === undefined) {
+      const hookMatch = hooks === undefined ? null : HOOK_ROUTE.exec(route);
+      const hook = hookMatch === null ? null : Number(hookMatch[1]);
+      if (server === undefined && (hook === null || hook >= (hooks as HookCallbacks).size)) {
         send(res, 404);
         return;
       }
@@ -168,9 +211,10 @@ export async function startToolServer(
       }
       const chunks: Buffer[] = [];
       let size = 0;
+      const limit = hook === null ? MAX_BODY_BYTES : MAX_HOOK_BODY_BYTES;
       for await (const chunk of req) {
         size += (chunk as Buffer).length;
-        if (size > MAX_BODY_BYTES) {
+        if (size > limit) {
           send(res, 413);
           req.destroy();
           return;
@@ -181,11 +225,23 @@ export async function startToolServer(
       try {
         message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       } catch {
+        if (hook !== null) {
+          sendText(res, 400, "text/plain; charset=utf-8", "The hook input is not JSON.");
+          return;
+        }
         send(res, 400, {
           jsonrpc: "2.0",
           id: null,
           error: { code: -32700, message: "Parse error" },
         });
+        return;
+      }
+      if (hook !== null) {
+        await handleHook(hook, message, res);
+        return;
+      }
+      if (server === undefined) {
+        send(res, 404);
         return;
       }
       if (!isObject(message) || message.jsonrpc !== "2.0") {
@@ -215,6 +271,8 @@ export async function startToolServer(
   port = (http.address() as AddressInfo).port;
 
   return {
+    authorization: `Bearer ${token}`,
+    hookUrl: (index) => `http://127.0.0.1:${port}/hooks/${index}`,
     config(name) {
       const route = pathOf.get(name);
       if (route === undefined) throw new Error(`No in-process server named ${name}.`);
@@ -228,6 +286,7 @@ export async function startToolServer(
       if (closed) return;
       closed = true;
       for (const controller of inFlight) controller.abort();
+      hooks?.close();
       await new Promise<void>((resolve) => {
         http.close(() => resolve());
         http.closeAllConnections();

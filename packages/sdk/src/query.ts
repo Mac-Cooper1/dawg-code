@@ -34,6 +34,7 @@ import {
   type Usage,
 } from "@dawg/protocol";
 import { type EngineProcess, type EngineSettings, startEngineProcess } from "./engine-process.ts";
+import { HookCallbacks, type HookRegistration, hookRegistrations } from "./hooks.ts";
 import { startToolServer, type ToolServer } from "./mcp-http.ts";
 import { SdkServer } from "./tools.ts";
 import type {
@@ -173,11 +174,16 @@ class DawgQuery implements Query {
   readonly #asks = new Map<string, { controller: AbortController; turnId: string }>();
 
   readonly #notes: string[];
+  /** `options.hooks`, as they were when the query was made. */
+  readonly #hooks: HookRegistration[];
 
   constructor(prompt: string | AsyncIterable<SDKUserMessage>, options: Options, notes: string[]) {
     this.#prompt = prompt;
     this.#options = options;
     this.#notes = notes;
+    this.#hooks = hookRegistrations(options.hooks, (message) => {
+      throw new TypeError(`query(): ${message}`);
+    });
     this.#partial = options.includePartialMessages === true;
     this.#includeEvents = options.dawg?.includeEvents === true;
     this.#stopped = new Promise((resolve) => {
@@ -364,9 +370,20 @@ class DawgQuery implements Query {
       if (config.type === "sdk") sdkServers.set(name, config.instance as SdkServer);
       else mcpServers[name] = config;
     }
-    if (sdkServers.size > 0) {
-      this.#toolServer = await startToolServer(sdkServers);
-      for (const name of sdkServers.keys()) mcpServers[name] = this.#toolServer.config(name);
+    // Hook callbacks are served there too, to the same engine alone.
+    const hooks =
+      this.#hooks.length === 0 ? null : new HookCallbacks(this.#hooks, (line) => this.#log(line));
+    const settings = engineSettings(options, cwd);
+    if (sdkServers.size > 0 || hooks !== null) {
+      const server = await startToolServer(sdkServers, hooks ?? undefined);
+      this.#toolServer = server;
+      for (const name of sdkServers.keys()) mcpServers[name] = server.config(name);
+      if (hooks !== null) {
+        settings.hooks = {
+          authorization: server.authorization,
+          callbacks: hooks.settings((index) => server.hookUrl(index)),
+        };
+      }
     }
     this.#checkStop();
 
@@ -380,7 +397,7 @@ class DawgQuery implements Query {
     this.#engine = await startEngineProcess({
       cwd,
       env: environment(options.env),
-      settings: engineSettings(options, cwd),
+      settings,
       capabilities,
       clientVersion: SDK_VERSION,
       stderr: options.stderr ?? null,
@@ -1318,6 +1335,7 @@ const KNOWN_OPTIONS = new Set([
   "disallowedTools",
   "env",
   "forkSession",
+  "hooks",
   "includePartialMessages",
   "maxTurns",
   "mcpServers",
@@ -1336,7 +1354,6 @@ const KNOWN_OPTIONS = new Set([
  * options dawg does not know are reported on `stderr`.
  */
 const REFUSED_OPTIONS = new Set([
-  "hooks",
   "tools",
   "sandbox",
   "outputFormat",
@@ -1462,6 +1479,7 @@ function checkOptions(prompt: unknown, options: Options): string[] {
   ) {
     fail('systemPrompt is a string, a list of strings, or { type: "preset", append }.');
   }
+  hookRegistrations(options.hooks, fail);
   const context = options.dawg?.contextSize;
   if (context !== undefined && (!Number.isInteger(context) || context < 1)) {
     fail("dawg.contextSize is a whole number of tokens.");

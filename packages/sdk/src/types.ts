@@ -5,6 +5,7 @@
  * `Options.dawg` and in the `dawg_event` message; README.md lists the differences.
  */
 import type { EngineEvent, PermissionMode } from "@dawg/protocol";
+import type { HookCallbackMatcher, HookEvent } from "./hook-types.ts";
 
 export type { EngineEvent, PermissionMode };
 
@@ -537,6 +538,8 @@ export interface Options {
   env?: Record<string, string | undefined>;
   /** With `resume` or `continue`: work in a copy of the session, leaving it as it was. */
   forkSession?: boolean;
+  /** Hook callbacks, by event: they run with the settings' hooks, needing no approval. */
+  hooks?: Partial<Record<HookEvent, HookCallbackMatcher[]>>;
   /** Also yield `stream_event` messages as the model writes. */
   includePartialMessages?: boolean;
   /** Most model requests per prompt. */
