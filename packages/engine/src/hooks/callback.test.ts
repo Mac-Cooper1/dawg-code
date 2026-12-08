@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { RunningEvent } from "@dawg/compat";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EventFields } from "../loop/types.ts";
 import { NO_CODE_TRUST } from "../trust/index.ts";
 import type { CallbackHook } from "./callback.ts";
@@ -351,8 +351,8 @@ describe("callback hooks", () => {
       expect(verdict.decision).toBe("deny");
       expect(verdict.reason).toContain("did not respond before its timeout");
       expect(ran(s)[0]).toMatchObject({ outcome: "timeout", decision: "deny" });
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(p.closed).toEqual(["/hooks/0"]);
+      // The program sees the connection close a moment later, later still on a busy machine.
+      await vi.waitFor(() => expect(p.closed).toEqual(["/hooks/0"]), { timeout: 10_000 });
     });
 
     it("blocks a prompt, and never blocks after a tool ran, whatever onFailure says", async () => {
@@ -429,11 +429,11 @@ describe("callback hooks", () => {
     const hooks = await s.hooks([callback(p.url(0), "PreToolUse")]);
     const controller = new AbortController();
     const pending = preToolUse(hooks, controller.signal);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Stopped once the program has the request, not after a fixed time a busy machine can miss.
+    await vi.waitFor(() => expect(p.received).toHaveLength(1), { timeout: 10_000 });
     controller.abort();
     expect(await pending).toMatchObject({ decision: null });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(p.closed).toEqual(["/hooks/0"]);
+    await vi.waitFor(() => expect(p.closed).toEqual(["/hooks/0"]), { timeout: 10_000 });
   });
 
   it("go straight to the program, whatever proxy the environment names", async () => {
