@@ -663,6 +663,14 @@ describe("an agent's own hooks on events other than its tool events", () => {
         "    - hooks:",
         `        - type: command`,
         `          command: "cat >> '${log}'; echo >> '${log}'"`,
+        // The agent's session closes as soon as its turn ends, which stops a hook still running
+        // in the background; the mock answers faster than a busy machine starts one. Its Stop
+        // hook (run as SubagentStop, before the close) waits until the log has an entry.
+        "  Stop:",
+        "    - hooks:",
+        `        - type: command`,
+        `          command: "until [ -s '${log}' ]; do sleep 0.02; done"`,
+        "          timeout: 10",
         "---",
         "Do the task.",
         "",
