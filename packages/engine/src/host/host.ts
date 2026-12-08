@@ -311,6 +311,8 @@ export function createEngineHost(
         ...(params.agents === undefined ? {} : { agents: params.agents }),
         // Round 5: the agent the session runs as (`--agent`); the `agent` setting otherwise.
         ...(params.agent === undefined ? {} : { agent: params.agent }),
+        // Round 7 follow-up: structured output (the SDK's outputFormat, -p --json-schema).
+        ...(params.outputFormat === undefined ? {} : { outputFormat: params.outputFormat }),
       });
       const snapshot = attach(runtime);
       // Round 5: the agent's initialPrompt is the first turn, once the client has the session,
@@ -336,6 +338,7 @@ export function createEngineHost(
         ...(params.mcpServers === undefined ? {} : { mcpServers: params.mcpServers }),
         ...(params.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
         ...(params.agents === undefined ? {} : { agents: params.agents }),
+        ...(params.outputFormat === undefined ? {} : { outputFormat: params.outputFormat }),
       });
       return attach(runtime);
     },

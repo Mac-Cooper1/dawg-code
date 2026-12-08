@@ -14,6 +14,7 @@
  * again once; a context overflow compacts and sends again once. Notes are only ever appended
  * where they cannot separate a tool call from its result.
  */
+import type { ErrorInfo } from "@dawg/protocol";
 import type { AssistantMessage, Message } from "../contracts/messages.ts";
 import {
   type ModelClient,
@@ -76,6 +77,28 @@ export interface TurnHost extends ExecutorHost {
    * turn then ends there. Absent: never.
    */
   hookStopRequested?(): boolean;
+  /**
+   * Added (round 7 follow-up): set when the turn must end with a structured answer
+   * (../structured-output). Absent: the turn ends when the model stops calling tools.
+   */
+  readonly structuredOutput?: StructuredTurn;
+}
+
+/**
+ * A turn that must end with a structured answer, given through a tool. It decides; the loop
+ * only ends the turn or asks again where it says.
+ */
+export interface StructuredTurn {
+  /**
+   * After a batch's results are in: `{ error: null }` when it held an accepted answer (the turn
+   * ends as when the model stops), `{ error }` when the answers have run out, null to carry on.
+   */
+  afterBatch(executed: readonly ExecutedCall[]): { error: ErrorInfo | null } | null;
+  /**
+   * The model ended a reply without calling tools: a note asking for the answer, the error that
+   * ends the turn when the answers have run out, or null when an answer came earlier in the turn.
+   */
+  missing(): { note: SystemNote } | { error: ErrorInfo } | null;
 }
 
 interface Partial_ {
@@ -137,6 +160,19 @@ export async function runTurn(
       }
     }
     await host.afterToolBatch(executed);
+    // Round 7 follow-up: an accepted structured answer ends the turn as the model stopping does,
+    // so Stop hooks run and may keep it going; too many rejected answers end it in error.
+    const answered = host.structuredOutput?.afterBatch(executed) ?? null;
+    if (answered !== null) {
+      await appendPending();
+      if (answered.error !== null) {
+        return { stopReason: "error", finalText: lastText, error: answered.error };
+      }
+      const keepGoing =
+        host.onStop !== undefined && (await host.onStop({ turnId, lastText, signal }));
+      if (signal.aborted) return interrupted();
+      if (!keepGoing) return { stopReason: "completed", finalText: lastText, error: null };
+    }
     if (repeatedTimes >= limits.repeatStopAt) {
       await appendPending();
       return {
@@ -285,6 +321,17 @@ export async function runTurn(
 
     if (prepared.calls.length === 0) {
       if (!cutOff) {
+        // Round 7 follow-up: a turn that still owes its structured answer is not ending, so it is
+        // asked for (before Stop hooks, which run when the turn would end), while attempts remain.
+        const missing = host.structuredOutput?.missing() ?? null;
+        if (missing !== null) {
+          await appendPending();
+          if ("error" in missing) {
+            return { stopReason: "error", finalText: lastText, error: missing.error };
+          }
+          await host.appendNote(missing.note);
+          continue;
+        }
         // Stop hooks may keep the turn going; what they said is now in history.
         if (host.onStop !== undefined && (await host.onStop({ turnId, lastText, signal }))) {
           if (signal.aborted) return interrupted();

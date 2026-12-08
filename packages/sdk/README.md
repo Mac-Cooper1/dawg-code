@@ -213,6 +213,43 @@ for await (const message of query({
 `continue: true` reopens the latest session in `cwd` (or starts one). With `forkSession: true`,
 `resume` or `continue` work in a copy, and the original stays as it was.
 
+## Structured output
+
+```ts
+import { query } from "@dawg/sdk";
+import { z } from "zod";
+
+const Exports = z.object({ functions: z.array(z.string()) });
+
+for await (const message of query({
+  prompt: "List the exported functions in src/index.ts",
+  options: {
+    outputFormat: { type: "json_schema", schema: z.toJSONSchema(Exports, { target: "draft-07" }) },
+  },
+})) {
+  if (message.type === "result" && message.subtype === "success") {
+    console.log(Exports.parse(message.structured_output).functions);
+  }
+}
+```
+
+With `outputFormat`, each prompt's answer is a JSON object that follows the schema, in the
+success result's `structured_output`. The session gets one more tool, `StructuredOutput` (listed in
+the init message's `tools`), whose description holds the schema; the model calls it with the
+answer once its work is done. The answer is checked with JSON Schema draft-07 (`format` is an
+annotation, not checked): a mismatch goes back to the model as the call's error, listing what is
+wrong, and a reply that ends without the call is told the answer is still owed. After
+`MAX_STRUCTURED_OUTPUT_RETRIES` misses (from `env` or settings, 1 to 20, default 5) the result is
+`error_max_structured_output_retries`. A schema that names another draft (zod's default is
+2020-12, hence `target: "draft-07"`), does not compile, or whose root is not an object is refused
+before the prompt is sent, naming the problem (so is `$async`). Limits: the schema at most 100,000
+characters and 10 seconds to compile, the answer at most 500,000 characters and 64 levels deep, one
+second to check it. One answer is checked per reply (another call in it is a miss), and a prompt
+has one second of checking per attempt in all, after which answers are misses. Subagents never get
+the tool. OpenAPI's `nullable: true` is honoured next to `type`, as Ajv, the checker, always does
+(without `type` the schema is refused); an answer key named `__proto__` is dropped from
+`structured_output`.
+
 ## Several prompts, and steering
 
 ```ts
@@ -301,14 +338,14 @@ that changes later needs approving again. Use it only for projects you control.
 | `setModel()` | During a turn, applies from the next turn. |
 | Slash commands in prompts | Only `/compact`, `/clear` and custom commands and skills run; other built-ins get an error result. |
 | `mcpServers` keys | Two keys that make the same tool names (`a.b` and `a_b` both give `mcp__a_b__*`) are refused. |
+| `outputFormat` | The schema's root must describe an object (the answer is a tool call's input), at most 100,000 characters; the answer at most 500,000. `MAX_STRUCTURED_OUTPUT_RETRIES` counts attempts, replies without the call included. |
 
-Not supported yet: `tools`, `outputFormat` (structured
-output), `settings` and `managedSettings`, `skills`, `toolAliases`, `permissionPrompts`,
+Not supported yet: `tools`, `settings` and `managedSettings`, `skills`, `toolAliases`, `permissionPrompts`,
 `persistSession: false` (sessions are always saved), `maxBudgetUsd`, `maxThinkingTokens` and
 `setMaxThinkingTokens()`, `fallbackModel`, `plugins`, `rewindFiles()`, `onElicitation` (MCP
 elicitation requests are declined), session stores, `streamInput()`, `supportedModels()`,
 `supportedAgents()`, `accountInfo()`, and the remaining control methods. `tools`,
-`sandbox` (use `dawg.sandbox`), `outputFormat`, `settings`, `managedSettings`, `skills`,
+`sandbox` (use `dawg.sandbox`), `settings`, `managedSettings`, `skills`,
 `toolAliases`, `permissionPrompts`, `persistSession: false`, `permissionPromptToolName`,
 `extraArgs` and the options for running Claude Code's executable are refused with an error, since
 running without them could let through what they were meant to stop or keep what they were meant

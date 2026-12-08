@@ -15,6 +15,7 @@ export * from "./presentation.ts";
 export * from "./pull-requests.ts";
 export * from "./sandbox.ts";
 export * from "./schedules.ts";
+export * from "./structured-output.ts";
 export * from "./subagents.ts";
 export * from "./transport/index.ts";
 export * from "./version.ts";

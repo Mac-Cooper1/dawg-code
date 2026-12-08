@@ -33,6 +33,7 @@ import * as plugins from "./plugins.ts";
 import * as presentation from "./presentation.ts";
 import * as pullRequests from "./pull-requests.ts";
 import * as schedules from "./schedules.ts";
+import * as structured from "./structured-output.ts";
 import * as subagents from "./subagents.ts";
 import * as workflows from "./workflows.ts";
 import * as worktrees from "./worktrees.ts";
@@ -154,6 +155,11 @@ export const SessionCreateParamsSchema = z.object({
    * submitted on its own as the session's first turn once the session is created.
    */
   promptFollows: z.boolean().optional(),
+  /**
+   * Added (Phase 5, round 7 follow-up): structured output for this opening (structured-output.ts).
+   * Kept for `/clear`'s new session; never stored, so a later opening has it only if given again.
+   */
+  outputFormat: structured.OutputFormatSchema.optional(),
 });
 
 export const SessionResumeParamsSchema = z.object({
@@ -172,6 +178,11 @@ export const SessionResumeParamsSchema = z.object({
    * earlier opening.
    */
   agents: subagents.SessionAgentsSchema.optional(),
+  /**
+   * Added (Phase 5, round 7 follow-up): structured output for this opening, as `session.create`
+   * takes it. InvalidState when the session is open already.
+   */
+  outputFormat: structured.OutputFormatSchema.optional(),
 });
 
 export const SessionForkParamsSchema = z.object({

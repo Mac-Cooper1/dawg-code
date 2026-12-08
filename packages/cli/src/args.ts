@@ -56,6 +56,11 @@ export interface CliOptions {
    * model and settings), over the `agent` setting. Null when not given.
    */
   agent: string | null;
+  /**
+   * Added (round 7 follow-up): `--json-schema`, with `-p` only: the JSON Schema the turn's answer
+   * must follow (structured output), parsed here and compiled by the engine. Null when not given.
+   */
+  jsonSchema: Record<string, unknown> | null;
   /** `dawg compat`: the folder to report on (default: the current one). */
   path: string | null;
   /** `dawg compat --json`: the report as JSON. */
@@ -110,6 +115,7 @@ const FLAGS: Record<string, Spec> = {
   "--strict-mcp-config": { type: "boolean", key: "strictMcpConfig" },
   "--agents": { type: "value", key: "agents", metavar: "JSON" },
   "--agent": { type: "value", key: "agent", metavar: "name" },
+  "--json-schema": { type: "value", key: "jsonSchema", metavar: "JSON" },
   "--json": { type: "boolean", key: "json" },
   "-h": { type: "boolean", key: "help" },
   "--help": { type: "boolean", key: "help" },
@@ -299,6 +305,7 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
     strictMcpConfig: flags.has("strictMcpConfig"),
     agents: values.agents ?? null,
     agent: values.agent === undefined ? null : agentName(values.agent),
+    jsonSchema: values.jsonSchema === undefined ? null : jsonSchema(values.jsonSchema),
     path: null,
     json: false,
   };
@@ -322,6 +329,10 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
   if (!options.print && values.outputFormat !== undefined && command === "run") {
     throw new UsageError("--output-format only applies with -p.");
   }
+  // Round 7 follow-up: as in Claude Code, structured output is for print mode only.
+  if (!options.print && options.jsonSchema !== null && command === "run") {
+    throw new UsageError("--json-schema only applies with -p.");
+  }
   if (command === "serve") {
     const refused = [
       options.print && "-p",
@@ -334,6 +345,7 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
       options.strictMcpConfig && "--strict-mcp-config",
       options.agents !== null && "--agents",
       options.agent !== null && "--agent",
+      options.jsonSchema !== null && "--json-schema",
     ].filter((x): x is string => typeof x === "string");
     if (refused.length > 0) {
       throw new UsageError(`dawg serve does not take ${refused.join(", ")}: clients send those.`);
@@ -354,6 +366,7 @@ function parseOrThrow(argv: readonly string[]): ParsedArgs {
       options.strictMcpConfig && "--strict-mcp-config",
       options.agents !== null && "--agents",
       options.agent !== null && "--agent",
+      options.jsonSchema !== null && "--json-schema",
     ].filter((x): x is string => typeof x === "string");
     if (refused.length > 0) {
       throw new UsageError(`dawg acp does not take ${refused.join(", ")}: the editor sends those.`);
@@ -398,9 +411,30 @@ function compatOptions(
     strictMcpConfig: false,
     agents: null,
     agent: null,
+    jsonSchema: null,
     path: positionals[0] ?? null,
     json: flags.has("json"),
   };
+}
+
+/**
+ * `--json-schema`'s value read as JSON: an object, or bad usage. Whether it is a schema dawg can
+ * use is the engine's to say (headless.ts asks before the run starts).
+ */
+function jsonSchema(value: string): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    throw new UsageError(`--json-schema is not a valid JSON Schema: it is not JSON (${why}).`);
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new UsageError(
+      "--json-schema is not a valid JSON Schema: the schema must be a JSON object.",
+    );
+  }
+  return parsed as Record<string, unknown>;
 }
 
 /** An agent's name, as `--agent` gives it: whether one has it is the engine's to say. */
@@ -453,6 +487,10 @@ Output (with -p):
   --output-format <format>         text (default): the final message
                                    json: one object with the result, usage and session id
                                    stream-json: every protocol event, one JSON object per line
+  --json-schema <JSON>             Structured output: the answer must be a JSON object that
+                                   follows this JSON Schema (draft-07). Printed as JSON with
+                                   text, in "structured_output" with json, and on turn.finished
+                                   with stream-json
 
 Permissions:
   --permission-mode <mode>         default, acceptEdits, plan, dontAsk, bypassPermissions or
