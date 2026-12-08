@@ -22,6 +22,7 @@ import type {
 } from "../contracts/prompt.ts";
 import type { AnyTool, ToolLimits } from "../contracts/tools.ts";
 import type { SearchProvider } from "../contracts/web.ts";
+import type { CallbackHook } from "../hooks/callback.ts";
 import type { IdKind, LoopLimits } from "../loop/types.ts";
 import type { LspManagerOptions } from "../lsp/manager.ts";
 import type { McpManagerOptions } from "../mcp/manager.ts";
@@ -126,6 +127,11 @@ export interface EngineOptions {
   capabilities?: Partial<ClientCapabilities>;
   /** Command-line settings (`--allowedTools`, `--permission-mode`...), highest precedence. */
   settingsFlags?: SettingsFlags;
+  /**
+   * Added (Phase 5, round 7 follow-up): the embedding program's own hook callbacks
+   * (`@dawg/sdk`'s `options.hooks`, ../hooks/callback.ts), for every session. Default none.
+   */
+  callbackHooks?: readonly CallbackHook[];
   /** Whether project instruction files may import files from outside the project. */
   externalImports?: "allow" | "block";
   /** The ripgrep binary for Grep and Glob, or null to look one up. */

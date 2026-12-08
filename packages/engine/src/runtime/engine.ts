@@ -127,6 +127,7 @@ export class Engine {
         ...options.capabilities,
       },
       settingsFlags: options.settingsFlags,
+      ...(options.callbackHooks === undefined ? {} : { callbackHooks: options.callbackHooks }),
       externalImports: options.externalImports ?? "block",
       ripgrepPath: options.ripgrepPath ?? null,
       generateTitles: options.generateTitles ?? true,

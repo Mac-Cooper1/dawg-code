@@ -244,7 +244,7 @@ describe("options", () => {
   });
 
   it("refuses options whose absence could let through what they stop, and reports the rest", async () => {
-    const refused = ["hooks", "tools", "sandbox", "outputFormat", "settings", "managedSettings"];
+    const refused = ["tools", "sandbox", "outputFormat", "settings", "managedSettings"];
     refused.push("extraArgs", "skills", "toolAliases", "permissionPrompts");
     for (const key of refused) {
       expect(() => query({ prompt: "Hi", options: { [key]: {} } as Options })).toThrow(

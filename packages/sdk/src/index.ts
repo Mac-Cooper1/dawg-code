@@ -4,6 +4,45 @@
  * the Claude Agent SDK's TypeScript API where they apply to a local engine; README.md lists what
  * differs.
  */
+export type {
+  AsyncHookJSONOutput,
+  BaseHookInput,
+  ConfigChangeHookInput,
+  CwdChangedHookInput,
+  DirectoryAddedHookInput,
+  ElicitationHookInput,
+  ElicitationResultHookInput,
+  FileChangedHookInput,
+  HookCallback,
+  HookCallbackMatcher,
+  HookEvent,
+  HookInput,
+  HookJSONOutput,
+  InstructionsLoadedHookInput,
+  NotificationHookInput,
+  PermissionRequestHookInput,
+  PostCompactHookInput,
+  PostModelSwitchHookInput,
+  PostToolBatchHookInput,
+  PostToolBatchToolCall,
+  PostToolUseFailureHookInput,
+  PostToolUseHookInput,
+  PreCompactHookInput,
+  PreModelSwitchHookInput,
+  PreSkillShellCommandHookInput,
+  PreToolUseHookInput,
+  SessionEndHookInput,
+  SessionStartHookInput,
+  StopFailureHookInput,
+  StopHookInput,
+  SubagentStartHookInput,
+  SubagentStopHookInput,
+  SyncHookJSONOutput,
+  UserPromptExpansionHookInput,
+  UserPromptSubmitHookInput,
+  WorktreeCreateHookInput,
+  WorktreeRemoveHookInput,
+} from "./hook-types.ts";
 export { AbortError, query } from "./query.ts";
 export { createSdkMcpServer, tool } from "./tools.ts";
 export type {
