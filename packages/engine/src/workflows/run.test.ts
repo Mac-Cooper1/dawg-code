@@ -339,9 +339,18 @@ describe("relaunching from the records", () => {
 
   it("replays completed agents and starts over the ones that were running when it stopped", async () => {
     const first = fakeLauncher({ reply: (p) => (p === "b" ? "hang" : `first ${p}`) });
-    const one = runner(FAN, { launcher: first.launcher, runId: "wf-first001" });
+    const seen: WorkflowRun[] = [];
+    const one = runner(FAN, { launcher: first.launcher, runId: "wf-first001", updates: seen });
     const done = one.start();
-    await new Promise((r) => setTimeout(r, 40));
+    // Stopped once a, c and d are done while b hangs. A fixed 40 ms raced slow runners, where
+    // a was still running when the stop came and was recorded as stopped.
+    const deadline = Date.now() + 10_000;
+    const finished = () =>
+      (seen.at(-1)?.phases[0]?.agents ?? []).filter((a) => a.state === "completed").length;
+    while (finished() < 3) {
+      if (Date.now() > deadline) throw new Error("a, c and d did not finish");
+      await new Promise((r) => setTimeout(r, 5));
+    }
     await one.run.stop("Stopped by you.");
     await done;
 
