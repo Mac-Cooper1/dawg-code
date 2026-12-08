@@ -675,7 +675,10 @@ describe("the callbacks' server", () => {
     method = "POST",
   ): Promise<{ status: number; body: string }> {
     return new Promise((resolve, reject) => {
-      const req = request(url, { method, headers }, (res) => {
+      // Every body declares its length: a GET's body otherwise reaches the server as the next
+      // request on the kept-alive connection, which it refuses by closing that connection.
+      const framed = { ...headers, "content-length": String(Buffer.byteLength(body)) };
+      const req = request(url, { method, headers: framed }, (res) => {
         let text = "";
         res.setEncoding("utf8");
         res.on("data", (chunk: string) => {
