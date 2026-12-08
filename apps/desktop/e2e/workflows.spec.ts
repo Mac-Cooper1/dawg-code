@@ -77,7 +77,12 @@ async function showTasks(): Promise<void> {
 
 test("a workflow run: its phases and agents in Tasks, and Stop once confirmed", async () => {
   await sidebar().getByRole("button", { name: "New session in tally" }).click();
-  await expect(composer()).toBeVisible({ timeout: 30_000 });
+  // The newest session opens at startup, so a message box shows before this one is made: type
+  // only once the new session's own heading is up.
+  await expect(page.getByRole("heading", { level: 1, name: "New session" })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(composer()).toBeVisible();
   await composer().fill("Run a workflow that audits the route handlers");
   await composer().press("Enter");
   await expect(
