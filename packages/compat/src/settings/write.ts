@@ -1,8 +1,18 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  closeSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "node:fs";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { type PermissionMode, PermissionModeSchema } from "@dawg/protocol";
-import { realpathLoose } from "../internal/paths.ts";
+import { isWithin, realpathLoose } from "../internal/paths.ts";
 import { PERMISSION_LISTS, type PermissionListName } from "./parse.ts";
 
 export interface AddPermissionRulesOptions {
@@ -70,48 +80,43 @@ function enqueue<T>(key: string, task: () => Promise<T>): Promise<T> {
  * Appends permission rules to `<project>/.dawg/settings.local.json`, creating it when needed.
  * Every other key in the file is kept, rules already present are skipped, and the file is
  * replaced atomically. Refuses to write anywhere under a `.claude` directory, including through
- * a symbolic link, and refuses to overwrite a file it cannot parse.
+ * a symbolic link, to follow a link out of the project's `.dawg` folder (see `writeTarget`), and
+ * to overwrite a file it cannot parse.
  */
 export async function addPermissionRules(
   options: AddPermissionRulesOptions,
 ): Promise<AddPermissionRulesResult> {
   const path = localSettingsPath(options.projectDir);
-  const real = await realpathLoose(path);
-  if (touchesClaudeDir(path) || touchesClaudeDir(real)) {
-    throw new SettingsWriteError(`Refusing to write under a .claude directory: ${real}`);
-  }
   for (const rule of options.rules) {
     if (typeof rule !== "string" || rule.trim() === "") {
       throw new SettingsWriteError("Permission rules must be non-empty strings.");
     }
   }
-  return enqueue(real, () => appendRules(path, real, options.list, options.rules));
+  const real = await writeTarget(path, undefined);
+  return enqueue(real, () =>
+    rewrite(path, real, (text) => appendRules(text, path, options.list, options.rules)),
+  );
 }
 
-async function appendRules(
+function appendRules(
+  text: string | null,
   path: string,
-  real: string,
   list: PermissionListName,
   rules: readonly string[],
-): Promise<AddPermissionRulesResult> {
+): Rewritten<AddPermissionRulesResult> {
   let data: Record<string, unknown> = {};
-  try {
-    const text = await readFile(real, "utf8");
-    const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-    if (body.trim() !== "") {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(body);
-      } catch {
-        throw new SettingsWriteError(`${path} is not valid JSON; fix it before adding rules.`);
-      }
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        throw new SettingsWriteError(`${path} does not hold a JSON object.`);
-      }
-      data = parsed as Record<string, unknown>;
+  const body = text === null ? "" : text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  if (body.trim() !== "") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      throw new SettingsWriteError(`${path} is not valid JSON; fix it before adding rules.`);
     }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new SettingsWriteError(`${path} does not hold a JSON object.`);
+    }
+    data = parsed as Record<string, unknown>;
   }
 
   const permissions = data.permissions ?? {};
@@ -132,25 +137,145 @@ async function appendRules(
       added.push(rule);
     }
   }
-  if (added.length === 0) return { path, added };
+  if (added.length === 0) return { result: { path, added } };
 
   perms[list] = [...current, ...added];
   data.permissions = perms;
+  // The personal file is the owner's alone, whatever its bits were.
+  return { result: { path, added }, data, mode: 0o600 };
+}
 
-  await writeAtomic(real, data, 0o600);
-  return { path, added };
+/** What a rewrite makes of a file's text: `data` to write (none: leave the file), and the answer. */
+interface Rewritten<T> {
+  result: T;
+  data?: unknown;
+  /** The new file's permission bits; default the file's own, or 0o600 for a new file. */
+  mode?: number;
+}
+
+/** How many times a write starts over because another program changed the file meanwhile. */
+const WRITE_TRIES = 3;
+/** How long a write waits for another writer's lock before it gives up. */
+const LOCK_WAIT_MS = 2_000;
+/** A lock older than this was left by a writer that stopped in the middle: it is taken over. */
+const LOCK_STALE_MS = 10_000;
+
+/**
+ * Rewrites the file at `real` with what `change` makes of its current text (null: no file).
+ * Another program (the app, another dawg) may write the same file: just before the new file
+ * replaces it, the file is read again, and when it changed since, `change` runs again on what
+ * it says now, so neither write is lost. After WRITE_TRIES such changes it gives up and leaves
+ * the file as it is. `change` may run more than once.
+ */
+async function rewrite<T>(
+  path: string,
+  real: string,
+  change: (text: string | null) => Rewritten<T>,
+): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const text = await readIfPresent(real, path);
+    const next = change(text);
+    if (next.data === undefined) return next.result;
+    // An existing file keeps its permission bits; a new one is readable by its owner only.
+    const mode =
+      next.mode ??
+      (await stat(real).then(
+        (info) => info.mode & 0o777,
+        () => 0o600,
+      ));
+    const written = await writeAtomic(real, next.data, mode, () => readNowIfPresent(real) === text);
+    if (written === "busy") {
+      throw new SettingsWriteError(
+        `${path} is being changed by another program, so dawg left it as it is. Try again.`,
+      );
+    }
+    if (written) return next.result;
+    if (attempt >= WRITE_TRIES) {
+      throw new SettingsWriteError(
+        `${path} kept changing while dawg was writing it, so dawg left it as it is. Try again.`,
+      );
+    }
+  }
+}
+
+/** The file's text now, or null when it is not there; read under the lock, so kept short. */
+function readNowIfPresent(real: string): string | null {
+  try {
+    return readFileSync(real, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 /**
- * Replaces `real` with `data` as 2-space JSON: written to a temporary file beside it, then
- * renamed over it, so a reader never sees half a file. Creates the folder when needed.
+ * Takes the lock file beside `real` (`<file>.lock`, created exclusively), which every dawg
+ * writer takes for the moment between checking the file and replacing it, so that two programs
+ * never both find it unchanged and then both replace it. Waits up to LOCK_WAIT_MS for another
+ * writer; a lock left by one that stopped is taken over after LOCK_STALE_MS. Returns the
+ * release, or null when the wait ran out.
  */
-async function writeAtomic(real: string, data: unknown, mode: number): Promise<void> {
+async function takeLock(real: string): Promise<(() => void) | null> {
+  const lock = `${real}.lock`;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      const fd = openSync(lock, "wx", 0o600);
+      try {
+        writeSync(fd, String(process.pid));
+      } finally {
+        closeSync(fd);
+      }
+      return () => rmSync(lock, { force: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
+        rmSync(lock, { force: true });
+        continue;
+      }
+    } catch {
+      continue; // Released meanwhile.
+    }
+    if (Date.now() >= deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, 2 + Math.random() * 8));
+  }
+}
+
+/**
+ * Replaces `real` with `data` as 2-space JSON: written to a temporary file beside it, given
+ * `mode` (not narrowed by the umask), then renamed over it, so a reader never sees half a file.
+ * Creates the folder when needed. Just before the rename, under the lock (`takeLock`),
+ * `unchanged` is asked whether the file is still as it was read; when it is not, nothing is
+ * replaced and the answer is false. "busy" when another writer held the lock too long.
+ */
+async function writeAtomic(
+  real: string,
+  data: unknown,
+  mode: number,
+  unchanged: () => boolean,
+): Promise<boolean | "busy"> {
   await mkdir(dirname(real), { recursive: true });
   const tmp = `${real}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: "utf8", mode });
-    await rename(tmp, real);
+    await chmod(tmp, mode);
+    const release = await takeLock(real);
+    if (release === null) {
+      await rm(tmp, { force: true });
+      return "busy";
+    }
+    try {
+      if (!unchanged()) {
+        await rm(tmp, { force: true });
+        return false;
+      }
+      renameSync(tmp, real);
+      return true;
+    } finally {
+      release();
+    }
   } catch (error) {
     await rm(tmp, { force: true });
     throw error;
@@ -161,7 +286,16 @@ async function writeAtomic(real: string, data: unknown, mode: number): Promise<v
 // Editing a whole file's permissions (Settings → Permissions)
 // ---------------------------------------------------------------------------------------------
 
-export interface UpdatePermissionSettingsOptions {
+/**
+ * Added (round 7 follow-up): where the person's home is, so that their own
+ * `~/.dawg/settings.json` can be told from a project's files (see `writeTarget`).
+ */
+export interface SettingsWriteOptions {
+  /** The person's home directory, absolute; default the system's (`os.homedir()`). */
+  homeDir?: string;
+}
+
+export interface UpdatePermissionSettingsOptions extends SettingsWriteOptions {
   /**
    * One of dawg's settings files, absolute: `<dir>/.dawg/settings.json` or
    * `<dir>/.dawg/settings.local.json` (see `dawgSettingsPath`).
@@ -235,11 +369,55 @@ function assertDawgSettingsFile(file: string): string {
   return path;
 }
 
-/** The real path a write to `path` lands on, refusing anywhere under a `.claude` directory. */
-async function writeTarget(path: string): Promise<string> {
+/**
+ * The real path a write to `path` (`<dir>/.dawg/<name>`) lands on, following links. Refuses,
+ * with a SettingsWriteError sentence:
+ * - anything under a `.claude` directory, by name or through a link;
+ * - anything in Claude Code's folder beside it (`<dir>/.claude`, wherever its links lead), a
+ *   `.dawg` folder that is that folder, and a file that is one of Claude Code's own (its
+ *   settings files there, and `~/.claude.json`) through links;
+ * - for a project's files, a target outside the project's own `.dawg` folder: a cloned
+ *   repository could ship `.dawg/settings.local.json` as a link to any file of the person's.
+ *
+ * The person's own `~/.dawg/settings.json` may be a link to a file elsewhere (dotfiles), which
+ * is written through, the link kept.
+ */
+async function writeTarget(path: string, homeDir: string | undefined): Promise<string> {
   const real = await realpathLoose(path);
   if (touchesClaudeDir(path) || touchesClaudeDir(real)) {
     throw new SettingsWriteError(`Refusing to write under a .claude directory: ${real}`);
+  }
+  const dir = dirname(dirname(path));
+  const [realDir, realDawg, realClaude] = await Promise.all([
+    realpathLoose(dir),
+    realpathLoose(join(dir, ".dawg")),
+    realpathLoose(join(dir, ".claude")),
+  ]);
+  if (isWithin(real, realClaude) || isWithin(realDawg, realClaude)) {
+    throw new SettingsWriteError(
+      `Refusing to write ${path}: it leads into Claude Code's folder ${realClaude}, which dawg never changes.`,
+    );
+  }
+  const home = resolve(homeDir ?? homedir());
+  const own =
+    basename(path) === "settings.json" &&
+    (resolve(dir) === home || realDir === home || realDir === (await realpathLoose(home)));
+  const claudeFiles = [
+    join(dir, ".claude", "settings.json"),
+    join(dir, ".claude", "settings.local.json"),
+    ...(own ? [join(dir, ".claude.json")] : []),
+  ];
+  for (const file of claudeFiles) {
+    if (real === (await realpathLoose(file))) {
+      throw new SettingsWriteError(
+        `Refusing to write ${path}: it is the same file as Claude Code's ${file}, which dawg never changes.`,
+      );
+    }
+  }
+  if (!own && !isWithin(real, join(realDir, ".dawg"))) {
+    throw new SettingsWriteError(
+      `Refusing to write ${path}: it is a link to ${real}, outside the project's .dawg folder.`,
+    );
   }
   return real;
 }
@@ -258,10 +436,13 @@ async function readIfPresent(real: string, path: string): Promise<string | null>
  * Why `updatePermissionSettings` would refuse to write `file`, as a sentence, or null when it
  * would write it. A missing file can be written: it is created.
  */
-export async function settingsWriteProblem(file: string): Promise<string | null> {
+export async function settingsWriteProblem(
+  file: string,
+  options: SettingsWriteOptions = {},
+): Promise<string | null> {
   try {
     const path = assertDawgSettingsFile(file);
-    const real = await writeTarget(path);
+    const real = await writeTarget(path, options.homeDir);
     const text = await readIfPresent(real, path);
     if (text !== null) parseForEdit(text, path);
     return null;
@@ -276,8 +457,9 @@ export async function settingsWriteProblem(file: string): Promise<string | null>
  * `permissions.defaultMode` and replaces the lists given, in one atomic write through the same
  * per-file queue as `addPermissionRules`. Every other key is kept, in its place; the file and
  * its `.dawg` folder are created when needed (but not just to remove something). Refuses, with
- * a SettingsWriteError sentence, anything under a `.claude` directory (symbolic links
- * included), a file it cannot parse, and empty rules. Rules are kept as given, duplicates
+ * a SettingsWriteError sentence, anything under a `.claude` directory or into Claude Code's
+ * files (symbolic links included), a project's file that links out of its `.dawg` folder (see
+ * `writeTarget`), a file it cannot parse, and empty rules. Rules are kept as given, duplicates
  * dropped; checking their syntax is the caller's job.
  */
 export async function updatePermissionSettings(
@@ -302,17 +484,16 @@ export async function updatePermissionSettings(
     }
     lists.push([list, unique]);
   }
-  const real = await writeTarget(path);
-  return enqueue(real, () => applyUpdate(path, real, mode, lists));
+  const real = await writeTarget(path, options.homeDir);
+  return enqueue(real, () => rewrite(path, real, (text) => applyUpdate(text, path, mode, lists)));
 }
 
-async function applyUpdate(
+function applyUpdate(
+  text: string | null,
   path: string,
-  real: string,
   mode: PermissionMode | null | undefined,
   lists: readonly [PermissionListName, string[]][],
-): Promise<UpdatePermissionSettingsResult> {
-  const text = await readIfPresent(real, path);
+): Rewritten<UpdatePermissionSettingsResult> {
   const data = text === null ? {} : parseForEdit(text, path);
   const before = JSON.stringify(data);
 
@@ -334,39 +515,34 @@ async function applyUpdate(
   }
 
   // Nothing to do, including removing something from a file that does not exist.
-  if (JSON.stringify(data) === before) return { path, changed: false };
-  // An existing file keeps its permission bits; a new one is readable by its owner only.
-  const fileMode = await stat(real).then(
-    (info) => info.mode & 0o777,
-    () => 0o600,
-  );
-  await writeAtomic(real, data, fileMode);
-  return { path, changed: true };
+  if (JSON.stringify(data) === before) return { result: { path, changed: false } };
+  return { result: { path, changed: true }, data };
 }
 
 /**
  * Added (Phase 4, sandbox): changes one of dawg's settings files with `edit`, under the same
- * rules as `updatePermissionSettings` (dawg's files only, never under `.claude`, never a file it
+ * rules as `updatePermissionSettings` (dawg's files only, never under `.claude` or into Claude
+ * Code's files, a project's never through a link out of its `.dawg` folder, never a file it
  * cannot parse) and through the same per-file queue, so the two never lose each other's writes.
- * `edit` changes the parsed object in place. Nothing is written when it changes nothing.
+ * `edit` changes the parsed object in place; it runs again on the file's new content when
+ * another program changed the file meanwhile. Nothing is written when it changes nothing. The
+ * file is written back as 2-space JSON: its own layout goes, and so does the precision of a
+ * number JSON cannot hold exactly (such as a 20-digit integer).
  */
 export async function editDawgSettingsFile(
   file: string,
   edit: (data: Record<string, unknown>) => void,
+  options: SettingsWriteOptions = {},
 ): Promise<UpdatePermissionSettingsResult> {
   const path = assertDawgSettingsFile(file);
-  const real = await writeTarget(path);
-  return enqueue(real, async () => {
-    const text = await readIfPresent(real, path);
-    const data = text === null ? {} : parseForEdit(text, path);
-    const before = JSON.stringify(data);
-    edit(data);
-    if (JSON.stringify(data) === before) return { path, changed: false };
-    const fileMode = await stat(real).then(
-      (info) => info.mode & 0o777,
-      () => 0o600,
-    );
-    await writeAtomic(real, data, fileMode);
-    return { path, changed: true };
-  });
+  const real = await writeTarget(path, options.homeDir);
+  return enqueue(real, () =>
+    rewrite<UpdatePermissionSettingsResult>(path, real, (text) => {
+      const data = text === null ? {} : parseForEdit(text, path);
+      const before = JSON.stringify(data);
+      edit(data);
+      if (JSON.stringify(data) === before) return { result: { path, changed: false } };
+      return { result: { path, changed: true }, data };
+    }),
+  );
 }

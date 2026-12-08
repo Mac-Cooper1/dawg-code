@@ -145,7 +145,11 @@ export async function writeOutputStyleSetting(
   dirs: { projectDir: string | null; homeDir: string },
 ): Promise<{ path: string; changed: boolean }> {
   const path = outputStyleSettingsPath(scope, dirs);
-  return editDawgSettingsFile(path, (data) => {
-    data.outputStyle = name;
-  });
+  return editDawgSettingsFile(
+    path,
+    (data) => {
+      data.outputStyle = name;
+    },
+    { homeDir: dirs.homeDir },
+  );
 }

@@ -11,6 +11,7 @@ dawg serve [options]             the engine protocol on standard input and outpu
 dawg acp [options]               the Agent Client Protocol on standard input and output, for editors
 dawg compat [path] [--json]      what dawg makes of a Claude Code setup
 dawg plugin <command>            install and manage plugins and marketplaces
+dawg auto-mode <command>         show, review and reset auto mode's rules
 ```
 
 Run it from a checkout with `pnpm dawg ...` (or `node packages/cli/src/main.ts ...`).
@@ -262,6 +263,52 @@ what the plugin holds and asks first; when standard input or output is not a ter
 written to `.dawg` settings files; Claude Code's own installs are read in place and never
 changed. Git runs only for install, update and adding or updating a marketplace. Exit code 0 on
 success, 2 for bad usage or an unknown plugin, 1 when the work failed.
+
+## `dawg auto-mode`
+
+Auto mode's rules (Phase 5 spec, "Auto mode"), with the subcommands code.claude.com documents for
+`claude auto-mode`:
+
+- `defaults` prints dawg's built-in rules as one JSON object with four lists of prose rules,
+  `allow`, `soft_deny`, `hard_deny` and `environment`: the ones the check is built with
+  (engine `permissions/auto/defaults.ts`), in dawg's own words. `--label <prefix>` keeps only the
+  rules whose label (the words before the first colon) starts with the prefix, in any case; the
+  other lists print empty, and when nothing matches standard error lists dawg's labels, which
+  are not Claude Code's.
+- `config` prints the same object with your `autoMode` settings applied: each list on its own,
+  `"$defaults"` replaced by dawg's list where you put it, a list without it in place of dawg's.
+  It reads settings exactly as a session does: only your own files, `~/.dawg/settings.json` and
+  `~/.claude/settings.json`, whose entries are combined (dawg's first). Standard error names the
+  files, what each sets and anything wrong in them, any project file whose `autoMode` was not
+  used, `classifyAllShell` and `permissions.disableAutoMode`. A list that is not a list (such
+  as `"hard_deny": "Never X"`) is named there and read as if it were not there, so dawg's
+  defaults for it stay; an empty list (`[]`) replaces them with nothing, as documented.
+- `critique` sends the entries you wrote (not `"$defaults"`, not a project's) to the model with
+  dawg's own instructions, and prints what it says about entries that are ambiguous, redundant
+  or likely to misfire, then a note for each list that replaces dawg's defaults. It takes the
+  model options (`--endpoint`, `--model-file`, `--context-size`, `--model`, `--verbose`) and
+  uses the helper model when there is one, waiting up to 60 seconds for it to load. One request,
+  bounded: 80 entries, 1,200 characters each, 24,000 in all (the rest are counted and not sent),
+  4,096 output tokens, 2 minutes. The review is printed without escape sequences or invisible
+  characters, cut at 12,000 characters. With no entries of your own it says so and sends
+  nothing, without a model, and still notes each list you emptied.
+- `reset` removes the `autoMode` section from `~/.dawg/settings.json` after printing it and
+  asking; `-y` (`--yes`) does not ask, and with nobody to ask (standard input or output is not a
+  terminal) it needs `--yes`. At the question Ctrl+C stops with exit code 130 and Ctrl+D is no.
+  It writes through compat's settings writer, so only dawg's file: never into Claude Code's
+  folder or files, whatever links lead there (`~/.claude` under another name, both folders one
+  folder, both files one file), never a file it cannot parse. A link to a file elsewhere (your
+  dotfiles) is written through and kept. Every other key stays, and the file keeps its permission
+  bits, but it is written back as 2-space JSON: its own layout goes, and so does the precision of
+  a number JSON cannot hold exactly (a 20-digit integer). A section that changed after it was
+  shown is left alone, and so is the file when another program writes it at the same moment
+  (the write starts over on its new content, up to 3 times). Claude Code's
+  `~/.claude/settings.json` is read only to say whether it has an `autoMode` section, which stays
+  and goes on applying.
+
+Exit code 0 when done or when there is nothing to do (also a declined reset), 1 when the model
+failed or took too long, or the file could not be changed, 2 for bad usage, no model configured,
+or a reset with nobody to ask; 130 and 143 when interrupted.
 
 ## Examples
 

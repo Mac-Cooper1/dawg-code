@@ -11,12 +11,34 @@ export {
   classify,
 } from "./classifier.ts";
 export {
+  type AutoModeCritique,
+  CRITIQUE_LIMITS,
+  CRITIQUE_TIMEOUT_MS,
+  type CritiqueOptions,
+  cleanReviewText,
+  critiqueAutoMode,
+  critiqueData,
+  critiqueSystemText,
+  critiqueUserText,
+} from "./critique.ts";
+export {
   type AutoModeLists,
   DEFAULT_LISTS,
   DEFAULTS_MARKER,
   resolveAutoModeLists,
 } from "./defaults.ts";
 export { type EventView, personMessages, recentCalls } from "./input.ts";
+export {
+  AUTO_MODE_LIST_KEYS,
+  type AutoModeListKey,
+  autoModeListsAsDocumented,
+  autoModeListsWithoutDefaults,
+  autoModeRuleLabel,
+  type CustomAutoModeEntry,
+  customAutoModeEntries,
+  type DocumentedAutoModeLists,
+  matchAutoModeLabel,
+} from "./inspect.ts";
 export {
   type AutoModeJudge,
   type AutoModeJudgeOptions,
