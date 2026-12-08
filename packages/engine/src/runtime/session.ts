@@ -4187,6 +4187,8 @@ export class SessionRuntime {
         outputStyle: this.#style.name,
         openedAt,
         now: this.#ctx.clock(),
+        // Round 8: `workspace.git_worktree`, from the pull request's git state.
+        gitWorktree: this.#pullRequest?.gitWorktree ?? null,
       }),
       subscribe: (listener) => this.#log.subscribe(listener),
       emit: (statusLine) => this.#emit("statusLine.updated", { statusLine }),

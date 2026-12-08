@@ -103,6 +103,38 @@ const pullRequestStatus: PullRequestStatus = {
   checking: false,
 };
 
+/** Added (round 8): a GitLab merge request, with a running job's log on offer. */
+const mergeRequestStatus: PullRequestStatus = {
+  branch: "fix-ledger",
+  repo: { host: "gitlab.com", owner: "group/sub", name: "ledger" },
+  pullRequest: {
+    number: 7,
+    title: "Fix the ledger",
+    url: "https://gitlab.com/group/sub/ledger/-/merge_requests/7",
+    state: "open",
+    reviewDecision: null,
+    headBranch: "fix-ledger",
+    baseBranch: "main",
+    checks: [
+      {
+        id: "check:0123456789abcdef",
+        name: "lint",
+        workflow: "test",
+        status: "pending",
+        url: "https://gitlab.com/group/sub/ledger/-/jobs/13",
+        logAvailable: true,
+        logPartial: true,
+      },
+    ],
+    kind: "mr",
+    mergeable: false,
+  },
+  problem: null,
+  checkedAt: 1_700_000_000_000,
+  checking: false,
+  kind: "mr",
+};
+
 export const summary: SessionSummary = {
   id: "s1",
   title: "Fix the failing test",
@@ -1591,8 +1623,8 @@ export const eventSamples: EventSamples = {
     bad: { ...base, statusLine: { ...statusLine, lines: "main" } },
   },
   "pullRequest.updated": {
-    payload: { ...base, status: pullRequestStatus },
-    bad: { ...base, status: { ...pullRequestStatus, pullRequest: { number: 0 } } },
+    payload: { ...base, status: mergeRequestStatus },
+    bad: { ...base, status: { ...mergeRequestStatus, kind: "pr" } },
   },
   error: {
     payload: { ...base, turnId: null, error: errorInfo },
