@@ -164,6 +164,15 @@ export async function startHarness(
 }
 
 /** The parsed lines of a stream-json run. */
+/** Waits until `check` holds, polling; throws, naming `what`, after `timeoutMs`. */
+export async function until(check: () => boolean, what: string, timeoutMs = 15_000): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
 export function jsonLines(stdout: string): { event: string; payload: Record<string, unknown> }[] {
   return stdout
     .split("\n")

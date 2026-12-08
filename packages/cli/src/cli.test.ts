@@ -8,7 +8,7 @@ import {
   type Transport,
 } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { type Harness, jsonLines, startHarness } from "./__fixtures__/harness.ts";
+import { type Harness, jsonLines, startHarness, until } from "./__fixtures__/harness.ts";
 import { EXIT } from "./exit-codes.ts";
 
 let h: Harness | null = null;
@@ -167,16 +167,17 @@ describe("exit codes", () => {
 describe("termination", () => {
   it("stops the turn cleanly on SIGTERM and exits 143", async () => {
     h = await startHarness({ script: [stalled(text("never ends"))] });
+    const harness = h;
     const child = h.spawn(["-p", "wait", "--output-format", "json", ...endpointArgs()]);
     child.process.stdin?.end();
-    for (let i = 0; i < 500 && h.mock.chatRequests.length === 0; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-    }
+    // The turn has started once the model has its request. (A fixed five seconds ran out on a
+    // busy machine before dawg had even started, and the signal then quit it instead.)
+    await until(() => harness.mock.chatRequests.length > 0, "the model's request", 25_000);
     child.process.kill("SIGTERM");
     const result = await child.exited;
     expect(result.code).toBe(EXIT.terminated);
     expect(JSON.parse(result.stdout)).toMatchObject({ stopReason: "interrupted", isError: true });
-  });
+  }, 60_000);
 });
 
 describe("unattended permissions", () => {
