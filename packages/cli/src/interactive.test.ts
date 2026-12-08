@@ -2,11 +2,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type ScriptReply, stalled, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
-import { type Harness, startHarness } from "./__fixtures__/harness.ts";
+import { type Harness, startHarness, until } from "./__fixtures__/harness.ts";
+import { closeTerminals, terminal } from "./__fixtures__/terminal.ts";
 import { EXIT } from "./exit-codes.ts";
 
 let h: Harness | null = null;
 afterEach(async () => {
+  await closeTerminals();
   await h?.close();
   h = null;
 });
@@ -175,16 +177,61 @@ describe("interactive mode through pipes", () => {
 
   it("interrupts a turn on the first SIGINT and quits on the next", async () => {
     h = await startHarness({ script: withTitles([stalled(text("never ends"))]) });
+    const harness = h;
     const child = h.spawn(["--endpoint", h.mock.baseUrl]);
     child.process.stdin?.write("wait forever\n");
-    for (let i = 0; i < 500 && h.mock.chatRequests.length === 0; i++) {
-      await new Promise((r) => setTimeout(r, 10));
-    }
+    // The turn has started once the model has its request. (A fixed five seconds ran out on a
+    // busy machine before dawg had even started, and the signal then quit it instead.)
+    await until(() => harness.mock.chatRequests.length > 0, "the model's request", 25_000);
     child.process.kill("SIGINT");
     await child.waitForStdout("(interrupted)");
     // At the prompt, Ctrl+C quits like the end of input does.
     child.process.kill("SIGINT");
     const result = await child.exited;
     expect(result.code).toBe(EXIT.ok);
+  }, 60_000);
+});
+
+describe("interactive mode at a terminal", () => {
+  it("after Ctrl+D during a turn, finishes the turn and quits without an error", async () => {
+    h = await startHarness({
+      script: withTitles([text("Done thinking.", { pacing: { firstEventDelayMs: 1000 } })]),
+    });
+    const harness = h;
+    const t = terminal(harness);
+    await t.waitFor("Type /help");
+    t.type("think it over\r");
+    await until(() => harness.mock.chatRequests.length > 0, "the model's request");
+    // Ctrl+D on the empty prompt line while the model thinks. Drawing the prompt after the
+    // turn used to throw ("readline was closed"), and dawg exited with an error.
+    t.type("\u0004");
+    expect(await t.exited).toBe(EXIT.ok);
+    expect(t.plain()).toContain("Done thinking.");
+    expect(t.plain()).not.toContain("Error:");
+  });
+
+  it("keeps the cursor at the end of what was typed during a turn", async () => {
+    h = await startHarness({
+      script: withTitles([
+        text("First reply.", { pacing: { firstEventDelayMs: 1000 } }),
+        text("Second reply."),
+      ]),
+    });
+    const harness = h;
+    const t = terminal(harness);
+    await t.waitFor("Type /help");
+    t.type("first\r");
+    await until(() => harness.mock.chatRequests.length > 0, "the model's request");
+    // While the model thinks, the person starts the next message.
+    t.type("abc");
+    await t.waitFor("First reply.");
+    await t.waitFor("> abc");
+    // More typing goes after it. (The prompt used to move the cursor to the start: "dabc".)
+    t.type("d\r");
+    await t.waitFor("Second reply.");
+    const sent = harness.mock.chatRequests.map((request) => JSON.stringify(request.body));
+    expect(sent.some((body) => body.includes('"content":"abcd"'))).toBe(true);
+    t.end();
+    expect(await t.exited).toBe(EXIT.ok);
   });
 });

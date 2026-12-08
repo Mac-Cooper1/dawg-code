@@ -247,9 +247,14 @@ async function showPane(name: "Terminal" | "Tasks" | "Preview") {
 
 /** Shows the pane's list of servers, over an open page or not. */
 async function showServers() {
+  // One button, "Servers" over a page and "Back to the page" over the list. The pane may still be
+  // drawing after a switch, so wait for the button before reading which it is: reading at once
+  // found neither, skipped the click and left the page showing.
   const toggle = dock().getByRole("button", { name: "Servers", exact: true });
+  const back = dock().getByRole("button", { name: "Back to the page" });
+  await expect(toggle.or(back)).toBeVisible();
   if (await toggle.isVisible()) await toggle.click();
-  await expect(dock().getByRole("button", { name: "Back to the page" })).toBeVisible();
+  await expect(back).toBeVisible();
 }
 
 /** The views main lays over the window: each page's address, place and whether it shows. */

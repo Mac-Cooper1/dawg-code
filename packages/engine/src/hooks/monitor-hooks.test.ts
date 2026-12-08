@@ -66,19 +66,22 @@ describe("hooks for Monitor", () => {
   });
 
   it("gives the hook tool_name Monitor and the command; a hook for both runs once", async () => {
-    const seen = "hook-input.jsonl";
-    const record = `cat >> "${seen}"; echo >> "${seen}"`;
+    // Matching hooks run at once, so each writes a file of its own: lines appended to one file
+    // by several could run together.
     const harness = await withUserHooks(
       {
         PreToolUse: [
           // Picks both names: runs once.
-          { matcher: "Bash|Monitor", hooks: [{ type: "command", command: record }] },
-          { matcher: "Bash", hooks: [{ type: "command", command: `echo bash-only >> "${seen}"` }] },
+          {
+            matcher: "Bash|Monitor",
+            hooks: [{ type: "command", command: "cat >> both.jsonl; echo >> both.jsonl" }],
+          },
+          { matcher: "Bash", hooks: [{ type: "command", command: "echo ran >> bash-only.txt" }] },
           {
             matcher: "Monitor",
-            hooks: [{ type: "command", command: `echo monitor-only >> "${seen}"` }],
+            hooks: [{ type: "command", command: "echo ran >> monitor-only.txt" }],
           },
-          { matcher: "Write", hooks: [{ type: "command", command: `echo write >> "${seen}"` }] },
+          { matcher: "Write", hooks: [{ type: "command", command: "echo ran >> write.txt" }] },
         ],
       },
       {
@@ -97,14 +100,15 @@ describe("hooks for Monitor", () => {
       | { taskId: string }
       | undefined;
     if (task !== undefined) await session.stopBackground(task.taskId);
-    const lines = (await readFile(path.join(harness.project, seen), "utf8"))
-      .split("\n")
-      .filter((l) => l.trim() !== "");
+    const lines = async (file: string) =>
+      (await readFile(path.join(harness.project, file), "utf8"))
+        .split("\n")
+        .filter((l) => l.trim() !== "");
     // The Bash hook and the Monitor hook ran once each with the Monitor call; Write's did not.
-    expect(lines.filter((l) => l === "bash-only")).toHaveLength(1);
-    expect(lines.filter((l) => l === "monitor-only")).toHaveLength(1);
-    expect(lines).not.toContain("write");
-    const inputs = lines.filter((l) => l.startsWith("{")).map((l) => JSON.parse(l));
+    expect(await lines("bash-only.txt")).toEqual(["ran"]);
+    expect(await lines("monitor-only.txt")).toEqual(["ran"]);
+    expect(await exists(path.join(harness.project, "write.txt"))).toBe(false);
+    const inputs = (await lines("both.jsonl")).map((l) => JSON.parse(l));
     expect(inputs).toHaveLength(1);
     expect(inputs[0]).toMatchObject({
       hook_event_name: "PreToolUse",

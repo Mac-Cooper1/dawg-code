@@ -154,7 +154,15 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
     prompt: "> ",
   });
   rl.on("line", (line) => lines.push(line));
-  rl.on("close", () => lines.close());
+  /**
+   * True once input has ended: Ctrl+D on an empty line (even during a turn), or the end of a
+   * pipe. Readline then throws on `prompt`, `write`, `pause` and `resume`, so none is called.
+   */
+  let inputClosed = false;
+  rl.on("close", () => {
+    inputClosed = true;
+    lines.close();
+  });
   // Round 6 review: at a terminal, an answer is only what is typed after its question.
   if (tty) {
     lines.answersAfterQuestion = true;
@@ -229,7 +237,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
         (error: unknown) => err(error instanceof Error ? error.message : String(error)),
       )
       .finally(() => {
-        if (atPrompt && tty) rl.prompt(true);
+        if (atPrompt && tty && !inputClosed) rl.prompt(true);
       });
     return true;
   };
@@ -371,7 +379,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
         statusLine = event.payload.statusLine;
         followPullRequest();
         // Between turns, the new line replaces the old one above the prompt at once.
-        if (atPrompt && tty) {
+        if (atPrompt && tty && !inputClosed) {
           const rows = statusRows();
           io.stdout.write(redrawStatusRows(statusRowsDrawn, rows));
           statusRowsDrawn = rows.length;
@@ -562,7 +570,8 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
     /** Opens a file in `$VISUAL` or `$EDITOR`, at an interactive terminal. */
     const editFile = async (index: string) => {
       const editor = editorCommand(io.env);
-      if (editor === null || !tty) {
+      // Once input has ended dawg is on its way out: no editor takes the terminal.
+      if (editor === null || !tty || inputClosed) {
         if (editor === null && tty) err(`Set $EDITOR to open ${path.basename(index)} from here.`);
         return;
       }
@@ -614,14 +623,21 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
         continue;
       }
       if (tty) {
-        // Round 5: the status line sits just above the prompt.
         view.endLine();
-        const rows = statusRows();
-        for (const row of rows) io.stdout.write(`${row}\n`);
-        statusRowsDrawn = rows.length;
-        rl.prompt();
-        // A rewound message comes back on the line, to send again or change.
-        if (refill !== null) rl.write(refill);
+        // After Ctrl+D (even during a turn) no prompt comes back: what is left is sent, then
+        // dawg quits.
+        if (!inputClosed) {
+          // Round 5: the status line sits just above the prompt.
+          const rows = statusRows();
+          for (const row of rows) io.stdout.write(`${row}\n`);
+          statusRowsDrawn = rows.length;
+          // `true` leaves the cursor at the end of anything typed during the turn. Without it
+          // readline moves the cursor to the start, so more typing went in front of that text
+          // and Ctrl+U cleared nothing.
+          rl.prompt(true);
+          // A rewound message comes back on the line, to send again or change.
+          if (refill !== null) rl.write(refill);
+        }
       }
       refill = null;
       idleWait = new AbortController();

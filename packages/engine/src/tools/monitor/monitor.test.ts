@@ -5,7 +5,7 @@
  * starts.
  */
 import { existsSync } from "node:fs";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
@@ -53,11 +53,9 @@ describe("lines as they arrive", () => {
   it("start a turn of their own while the session is idle, marked as the monitor's", async () => {
     h = await startHarness({
       engine: FAST,
+      files: { "build.log": "" },
       script: [
-        toolCall("Monitor", {
-          description: "build log",
-          command: "sleep 0.5; printf 'compiling\\nerror: x\\n'; sleep 30",
-        }),
+        toolCall("Monitor", { description: "build log", command: "tail -n +1 -f build.log" }),
         text("Watching the build."),
         text("The build failed with error x."),
       ],
@@ -78,6 +76,9 @@ describe("lines as they arrive", () => {
       299_000,
     );
 
+    // The turn is over: lines written now start a turn of their own. (A timer in the command
+    // raced the first turn on a slow machine, and its lines arrived inside that turn instead.)
+    await appendFile(path.join(h.project, "build.log"), "compiling\nerror: x\n");
     const started = await monitorTurn(h, session.id);
     expect(started.payload.origin).toEqual({
       kind: "monitor",
@@ -169,14 +170,17 @@ describe("lines as they arrive", () => {
   it("a flood is summarised: the first and last lines, a count, and the file with all of them", async () => {
     h = await startHarness({
       engine: FAST,
+      files: { "noise.log": "" },
       script: [
-        toolCall("Monitor", { description: "noisy", command: "sleep 0.3; seq 1 5000; sleep 30" }),
+        toolCall("Monitor", { description: "noisy", command: "tail -n +1 -f noise.log" }),
         text("Watching."),
         text("That was a lot."),
       ],
     });
     const session = await h.engine.createSession({ cwd: h.project });
     await session.run(ask("watch the noise"));
+    const flood = Array.from({ length: 5000 }, (_, i) => String(i + 1)).join("\n");
+    await appendFile(path.join(h.project, "noise.log"), `${flood}\n`);
     const started = await monitorTurn(h, session.id);
     const delivered = promptText(started);
     expect(delivered).toMatch(/printed 5,000 lines/);

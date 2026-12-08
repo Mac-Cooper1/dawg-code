@@ -8,68 +8,20 @@
  * answers it, and nothing starts by itself while the prompt line has text. The terminal cases
  * run `main` in this process with a pretend terminal, on the harness's temporary HOME.
  */
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { PassThrough } from "node:stream";
-import { stripVTControlCharacters } from "node:util";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Harness, startHarness } from "./__fixtures__/harness.ts";
-import { main } from "./cli.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import { type Harness, startHarness, until } from "./__fixtures__/harness.ts";
+import { closeTerminals, terminal } from "./__fixtures__/terminal.ts";
 import { EXIT } from "./exit-codes.ts";
-import type { Io } from "./io.ts";
 
 let h: Harness | null = null;
 afterEach(async () => {
-  vi.unstubAllEnvs();
+  await closeTerminals();
   await h?.close();
   h = null;
 });
-
-/** `main` in this process with a pretend terminal: type into it, read what it shows. */
-function terminal(harness: Harness) {
-  // Everything that reads the environment sees the harness's temporary folders.
-  for (const [name, value] of Object.entries(harness.env)) vi.stubEnv(name, value);
-  const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => {} });
-  let shown = "";
-  const stdout = Object.assign(new PassThrough(), { isTTY: true, columns: 100 });
-  stdout.setEncoding("utf8");
-  stdout.on("data", (chunk: string) => {
-    shown += chunk;
-  });
-  let errors = "";
-  const stderr = new PassThrough();
-  stderr.setEncoding("utf8");
-  stderr.on("data", (chunk: string) => {
-    errors += chunk;
-  });
-  const io: Io = {
-    stdin,
-    stdout,
-    stderr,
-    env: { ...harness.env },
-    cwd: harness.project,
-    onSignal: () => () => {},
-    exitNow: (code: number): never => {
-      throw new Error(`exitNow(${code})`);
-    },
-  };
-  const exited = main(["--endpoint", harness.mock.baseUrl], io);
-  const plain = () => stripVTControlCharacters(shown + errors);
-  return {
-    exited,
-    /** What the terminal shows (and the error stream), escape sequences left out. */
-    plain,
-    type: (keys: string) => stdin.write(keys),
-    end: () => stdin.end(),
-    waitFor: (pattern: string | RegExp, what = String(pattern)) =>
-      until(
-        () => (typeof pattern === "string" ? plain().includes(pattern) : pattern.test(plain())),
-        what,
-        20_000,
-      ),
-  };
-}
 
 /** Interactive sessions name themselves after the first turn; titles get their own lane. */
 function withTitles(replies: ScriptReply[]) {
@@ -79,41 +31,41 @@ function withTitles(replies: ScriptReply[]) {
   };
 }
 
-async function until(check: () => boolean, what: string, timeoutMs = 15_000): Promise<void> {
-  const end = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
+/**
+ * A log the monitor follows with `tail -n +1 -f`: the test writes its lines once the turn that
+ * started the monitor is over. (A timer in the command raced that turn on a slow machine, and the
+ * lines arrived inside it instead of starting a turn of their own.)
+ */
+function watchedLog(harness: Harness, name: string) {
+  const file = path.join(harness.project, name);
+  writeFileSync(file, "");
+  return { write: (lines: string) => appendFileSync(file, lines) };
 }
 
 describe("scheduling in interactive dawg", () => {
   it("follows a monitor's turn, labelled, and /tasks lists the monitor", async () => {
     h = await startHarness({
       script: withTitles([
-        toolCall("Monitor", {
-          description: "build log",
-          command: "sleep 0.5; printf 'error: x\\n'; sleep 30",
-        }),
+        toolCall("Monitor", { description: "build log", command: "tail -n +1 -f build.log" }),
         text("Watching the build."),
         text("The build failed with error x."),
       ]),
     });
+    const log = watchedLog(h, "build.log");
     const child = h.spawn(["--endpoint", h.mock.baseUrl]);
     const stdin = child.process.stdin;
     if (stdin === null) throw new Error("no stdin");
     stdin.write("watch the build\n");
-    // sleep and printf only read: no permission prompt in the default mode.
+    // tail only reads: no permission prompt in the default mode.
     await child.waitForStdout("Watching the build.");
+    log.write("error: x\n");
     await child.waitForStdout("The build failed with error x.");
     stdin.write("/tasks\n");
     await child.waitForStdout("Cancel or stop one with /tasks cancel");
     stdin.end();
     const result = await child.exited;
     expect(result.code).toBe(EXIT.ok);
-    expect(result.stdout).toContain(
-      "* Monitor build log: sleep 0.5; printf 'error: x\\n'; sleep 30: done",
-    );
+    expect(result.stdout).toContain("* Monitor build log: tail -n +1 -f build.log: done");
     expect(result.stdout).toMatch(/\(monitor bash-1, build log: 1 new line\)\nThe build failed/);
     expect(result.stdout).toMatch(/`bash-1` monitor, stops at \d\d:\d\d( on \d+ \w+)?: build log/);
     expect(result.stdout).toContain("only while dawg is open");
@@ -156,10 +108,7 @@ describe("a reply never answers a question it was not typed for (review)", () =>
   it("through a pipe, a monitor's turn takes no answer from input; the line goes on as a prompt", async () => {
     h = await startHarness({
       script: withTitles([
-        toolCall("Monitor", {
-          description: "app log",
-          command: "sleep 1; echo 'error: disk full'; sleep 30",
-        }),
+        toolCall("Monitor", { description: "app log", command: "tail -n +1 -f app.log" }),
         text("Watching the log. Shall I also tidy the build folder? (yes/no)"),
         // The monitor's turn: the model reacts slowly, then asks to run something.
         toolCall(
@@ -171,11 +120,13 @@ describe("a reply never answers a question it was not typed for (review)", () =>
         text("Tidying the build folder, then."),
       ]),
     });
+    const log = watchedLog(h, "app.log");
     const child = h.spawn(["--endpoint", h.mock.baseUrl]);
     const stdin = child.process.stdin;
     if (stdin === null) throw new Error("no stdin");
     stdin.write("watch the log\n");
     await child.waitForStdout("Shall I also tidy");
+    log.write("error: disk full\n");
     await child.waitForStdout("(monitor bash-1");
     // The person answers the model's question, before the monitor's turn asks anything.
     stdin.write("yes\n");
@@ -222,20 +173,22 @@ describe("a reply never answers a question it was not typed for (review)", () =>
   it("at a terminal, nothing starts by itself while the prompt line has text", async () => {
     h = await startHarness({
       script: withTitles([
-        toolCall("Monitor", {
-          description: "app log",
-          command: "sleep 0.5; echo 'error: disk full'; sleep 30",
-        }),
+        toolCall("Monitor", { description: "app log", command: "tail -n +1 -f app.log" }),
         text("Watching."),
         text("Saw the error."),
       ]),
     });
+    const log = watchedLog(h, "app.log");
     const t = terminal(h);
     await t.waitFor("Type /help");
     t.type("watch the log\r");
     await t.waitFor("Watching.");
     // Half a message typed: the monitor's line waits.
     t.type("tidy the bu");
+    // Wait for it on the prompt line: the turn is over and the hold is on. (Its echo alone can
+    // show while the turn still runs, and a line written then goes into that turn.)
+    await t.waitFor("> tidy the bu");
+    log.write("error: disk full\n");
     await new Promise((r) => setTimeout(r, 4000));
     expect(t.plain()).not.toContain("(monitor bash-1");
     // Cleared (Ctrl+U): the monitor's turn goes ahead.
