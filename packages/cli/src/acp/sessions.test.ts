@@ -310,7 +310,9 @@ describe("dawg acp: closing and deleting sessions", () => {
     });
     send({ jsonrpc: "2.0", id: 2, method: "session/delete", params: { sessionId: "no-such" } });
     send({ jsonrpc: "2.0", id: 3, method: "session/delete", params: { sessionId: openHere } });
-    await raw.waitForStdout(/"id":3/);
+    // The ACP library runs requests side by side, so the two answers can come in either order:
+    // wait for both.
+    await raw.waitForStdout(/^(?=[\s\S]*"id":2[,}])(?=[\s\S]*"id":3[,}])/);
     const answers = raw
       .stdout()
       .split("\n")
