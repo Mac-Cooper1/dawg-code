@@ -447,13 +447,15 @@ class DawgQuery implements Query {
     const client = engine.client;
     const shared: Pick<
       MethodParams<"session.resume">,
-      "mcpServers" | "strictMcpConfig" | "agents"
+      "mcpServers" | "strictMcpConfig" | "agents" | "outputFormat"
     > = {};
     if (Object.keys(mcpServers).length > 0) shared.mcpServers = mcpServers;
     if (options.strictMcpConfig === true) shared.strictMcpConfig = true;
     if (options.agents !== undefined && Object.keys(options.agents).length > 0) {
       shared.agents = options.agents as unknown as Record<string, Record<string, unknown>>;
     }
+    // Round 7 follow-up: the engine compiles the schema and refuses one it cannot use.
+    if (options.outputFormat !== undefined) shared.outputFormat = options.outputFormat;
     const approve = options.dawg?.approveProjectCode === true;
     // Approved before a new session opens, so its SessionStart hooks run too; a resumed
     // session's project is only known once it is open.
@@ -735,11 +737,13 @@ class DawgQuery implements Query {
             },
       permission_denials: run.denials,
     };
+    const answer = end?.structuredOutput;
     if (stopReason === "completed") {
       return {
         ...base,
         subtype: "success",
         result: end === null ? (output ?? "") : (end.finalText ?? ""),
+        ...(answer?.output === undefined ? {} : { structured_output: answer.output }),
       };
     }
     const errors: string[] = [];
@@ -762,7 +766,12 @@ class DawgQuery implements Query {
     }
     return {
       ...base,
-      subtype: stopReason === "turn_limit" ? "error_max_turns" : "error_during_execution",
+      subtype:
+        stopReason === "turn_limit"
+          ? "error_max_turns"
+          : answer?.limitReached === true
+            ? "error_max_structured_output_retries"
+            : "error_during_execution",
       errors,
     };
   }
@@ -1340,6 +1349,7 @@ const KNOWN_OPTIONS = new Set([
   "maxTurns",
   "mcpServers",
   "model",
+  "outputFormat",
   "permissionMode",
   "resume",
   "settingSources",
@@ -1356,7 +1366,6 @@ const KNOWN_OPTIONS = new Set([
 const REFUSED_OPTIONS = new Set([
   "tools",
   "sandbox",
-  "outputFormat",
   "permissionPromptToolName",
   "spawnClaudeCodeProcess",
   "executable",
@@ -1480,6 +1489,13 @@ function checkOptions(prompt: unknown, options: Options): string[] {
     fail('systemPrompt is a string, a list of strings, or { type: "preset", append }.');
   }
   hookRegistrations(options.hooks, fail);
+  const format = options.outputFormat;
+  if (
+    format !== undefined &&
+    !(isPlainObject(format) && format.type === "json_schema" && isPlainObject(format.schema))
+  ) {
+    fail('outputFormat is { type: "json_schema", schema: <a JSON Schema object> }.');
+  }
   const context = options.dawg?.contextSize;
   if (context !== undefined && (!Number.isInteger(context) || context < 1)) {
     fail("dawg.contextSize is a whole number of tokens.");

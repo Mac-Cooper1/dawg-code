@@ -681,6 +681,11 @@ export const methodSamples: MethodSamples = {
       strictMcpConfig: false,
       agents: { reviewer: { description: "Reviews code", prompt: "You review code.", tools: ["Read"] } },
       agent: "reviewer",
+      // Round 7 follow-up: structured output.
+      outputFormat: {
+        type: "json_schema",
+        schema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+      },
     },
     result: { ...snapshot, session: { ...snapshot.session, agent: "reviewer" } },
     badParams: { cwd: "" },
@@ -1290,6 +1295,8 @@ export const eventSamples: EventSamples = {
       finalText: "Done.",
       error: null,
       durationMs: 1234,
+      // Round 7 follow-up: the turn's structured answer.
+      structuredOutput: { output: { name: "dawg" }, rejected: 1, limitReached: false },
     },
     bad: { ...base, turnId: "t1", stopReason: "bored", finalText: null, error: null, durationMs: 1 },
   },

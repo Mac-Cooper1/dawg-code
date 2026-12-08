@@ -59,6 +59,7 @@ family (`qwen3.8`, `qwen3.6`, `laguna-xs-2.1`, `gpt-oss`), else the default prof
 | --- | --- |
 | `-p`, `--print` | Run one turn unattended and exit. The prompt is the arguments, or standard input when there are none (up to 10 MB). A prompt that starts with a known slash command (`/init`, `/status`, ...) runs that command. |
 | `--output-format text\|json\|stream-json` | With `-p`. See below. |
+| `--json-schema <JSON>` | With `-p` only: structured output. The turn's answer must be a JSON object that follows this JSON Schema (draft-07). A schema dawg cannot use exits 2 with `Error: --json-schema is not a valid JSON Schema: ` and why. See "Structured output" below. |
 | `--endpoint <url>`, `--model <id>`, `--model-file <path>`, `--context-size <n>` | See above. When the model's context window is under 32,768 tokens, a warning on standard error says how little room is left once dawg's own instructions and tools are in it. |
 | `--effort <level>` | Reasoning effort for the session, from the levels the model's chat template offers (for example `low`, `medium`, `xhigh`). A level the model lacks exits 2 and names the ones it has. With `--continue` or `--resume` it replaces the session's stored effort. Lower effort is the biggest speed lever on slow hardware. |
 | `--permission-mode <mode>` | `default`, `acceptEdits`, `plan`, `dontAsk`, `bypassPermissions` (`manual` means `default`). Refused (exit 2) when settings turn bypass off. |
@@ -105,6 +106,42 @@ Standard output holds the result and nothing else; everything else goes to stand
 Nobody can answer during a `-p` run: a permission request is denied unless a rule or the mode
 allows it, and the question and plan tools are told that nobody can answer. No title is generated
 for the session (it would cost a model request after the turn).
+
+### Structured output (`--json-schema`)
+
+```sh
+dawg -p "List the exported functions in src/index.ts" --output-format json \
+  --json-schema '{"type":"object","properties":{"functions":{"type":"array","items":{"type":"string"}}},"required":["functions"]}' \
+  | jq .structured_output
+```
+
+The session gets one more tool, `StructuredOutput`, whose description holds the schema. The model
+works as usual, then calls it with the answer as the call's input. dawg checks the answer against
+the schema (JSON Schema draft-07; `format` is an annotation, not checked): an answer that matches
+ends the turn; one that does not goes back to the model as the call's error, listing what is
+wrong, and the model tries again. A reply that ends without the call is told the answer is still
+owed. Each miss counts: after `MAX_STRUCTURED_OUTPUT_RETRIES` of them (an environment or settings
+`env` variable, 1 to 20, default 5, the one Workflows read) the turn ends in error (exit 1, error
+kind `invalid_model_output`).
+
+- `text`: the answer, as one line of JSON, and nothing else (nothing when there is none).
+- `json`: the answer in `structured_output`, the name Claude Code's docs use, absent when there is
+  none; `result` is still the final message.
+- `stream-json`: `turn.finished` carries `structuredOutput: {output?, rejected, limitReached}`.
+
+Limits, since the answer is the model's: the schema at most 100,000 characters and 100 levels
+deep, its root an object (the answer is a tool call's input), and at most 10 seconds to compile;
+the answer at most 500,000 characters and 64 levels deep; one second to check it (a `pattern` that
+backtracks without end is stopped); at most 20 problems listed back to the model. One answer is
+checked per reply: another `StructuredOutput` call in the same reply is a miss, not checked. A
+turn has one second of checking per attempt in all; once that is used, answers are misses without
+a check. Subagents never get the tool. The interactive `dawg`, `dawg serve` and `dawg acp` refuse
+the flag.
+
+Two behaviours of the checker to know: OpenAPI's `nullable: true` is honoured next to `type` (null
+is allowed too; without `type` the schema is refused), as Ajv, the checker, always does; and
+`$async` is refused. An answer key named `__proto__` is checked, but it is dropped on the way to
+the output, as the protocol reads objects.
 
 ## Exit codes
 
@@ -171,7 +208,7 @@ The Agent Client Protocol, version 1, on standard input and output, for editors 
 this way, such as Zed. The editor starts `dawg acp` and sends the folder, the prompts and its own
 MCP servers, so the command takes only the model, permission and settings options,
 `--approve-project-code` and `--verbose`, and refuses the rest (`-p`, a prompt, `--cwd`,
-`--continue`, `--resume`, `--mcp-config`, `--agents` and the like). Standard output carries ACP
+`--continue`, `--resume`, `--mcp-config`, `--agents`, `--json-schema` and the like). Standard output carries ACP
 messages only; diagnostics go to standard error.
 
 - Sessions: new, load (the conversation is replayed to the editor), resume and list. Each is a
