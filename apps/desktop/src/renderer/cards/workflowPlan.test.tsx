@@ -89,6 +89,24 @@ describe.each(THEMES)("PermissionCard for a workflow (%s)", (theme) => {
     expect(card).toHaveTextContent('Input{"issues":[1024,1025]}');
   });
 
+  // F4 review, finding 3: a plugin's workflow has the source "user", and read as the person's own.
+  it("names the plugin a workflow comes from, not the person's own workflows", () => {
+    const item = workflowItem(
+      makeWorkflowPlan({
+        source: "user",
+        plugin: "acme",
+        path: "/opt/plugins/acme/workflows/a.js",
+      }),
+    );
+    renderInTheme(
+      <PermissionCard item={item} shownAgain={false} autoFocus={false} env={makeEnv()} />,
+      theme,
+    );
+    const card = screen.getByRole("region", { name: /Run the workflow audit-routes/ });
+    expect(card).toHaveTextContent("From the plugin acme: /opt/plugins/acme/workflows/a.js");
+    expect(card).not.toHaveTextContent("One of your saved workflows");
+  });
+
   it("keeps the plan on the card shown again after the answer", () => {
     const item = { ...workflowItem(), state: "answered" as const, response: null };
     renderInTheme(

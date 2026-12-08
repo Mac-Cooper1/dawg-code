@@ -304,6 +304,11 @@ their skills as a note once the agent reads or edits a file there.
 - `prompt(input, options?)`: `options.command` shows the command as typed in `turn.started`;
   `options.invocation` grants the skill's `allowed-tools` (allow rules) and `disallowed-tools`
   (deny rules) until the person's next message, through `#permissionState`.
+  `options.workflowCall` (round 7 follow-up: a saved or plugin workflow run as a command) starts
+  the turn with that `Workflow` call, made for the person (`runTurn`'s `seed`): it is recorded as
+  an assistant message with no text and goes through the executor as a model's call does (hooks,
+  rules, auto mode's check, the prompt with the plan, the digest check and consent at launch). A
+  note before it tells the model the call came from the command.
 - The `Skill` tool renders a body (arguments, `${CLAUDE_*}` variables, `!` commands judged by the
   permission engine and never asking, `@` files when reading them needs no asking) and grants
   likewise. An identical reload answers "already loaded".

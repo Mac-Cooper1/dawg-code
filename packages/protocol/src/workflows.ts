@@ -65,6 +65,12 @@ export const WorkflowPlanSchema = z.object({
    * approval never covers a file changed after it was shown.
    */
   digest: z.string().optional(),
+  /**
+   * Added (round 7 follow-up): the plugin a workflow comes from, by its name, for a plugin's
+   * workflow (`/<plugin>:<meta.name>`). `source` is then "user": the person installed it. Missing
+   * for every other workflow.
+   */
+  plugin: z.string().optional(),
 });
 export type WorkflowPlan = z.infer<typeof WorkflowPlanSchema>;
 

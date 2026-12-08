@@ -11,6 +11,7 @@ import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   addPermissionRules,
+  claudePluginsDir,
   type InstructionFile,
   type InstructionSet,
   loadInstructions,
@@ -18,6 +19,7 @@ import {
   type OutputStyleFolder,
   type PermissionRule,
   type PluginComponents,
+  pluginStoreDir,
   renderInstructions,
   type Settings,
   type SettingsFileRef,
@@ -61,6 +63,7 @@ import {
 import type { MainAgent } from "../agents/main-agent.ts";
 import { mapEffort } from "../agents/manager.ts";
 import { CheckpointStore, type Present, type RestoreOutcome } from "../checkpoints/index.ts";
+import type { WorkflowCommandCall } from "../commands/types.ts";
 import { partialSummaryNote } from "../context/summary.ts";
 import type { Message } from "../contracts/messages.ts";
 import type { ModelClient, ModelReply, ModelRequest } from "../contracts/model.ts";
@@ -104,6 +107,7 @@ import {
   type RoomCheck,
   type RoomResult,
   runTurn,
+  type SeededCall,
   type TurnHost,
 } from "../loop/turn.ts";
 import type { Emit, LoopResult } from "../loop/types.ts";
@@ -161,6 +165,8 @@ import { fileTracker } from "../tools/files/index.ts";
 import { NoOneToAskError, RequestDismissedError } from "../tools/interactive/index.ts";
 import { LSP_TOOL_NAME } from "../tools/lsp/index.ts";
 import { getMonitorHub, monitorCaution, monitorOutputText } from "../tools/monitor/hub.ts";
+import { workflowCommandNote } from "../workflows/commands.ts";
+import { WORKFLOW_RUNS_STATE_KEY } from "../workflows/runs.ts";
 import { workflowsOff, workflowsOffByEnvironment } from "../workflows/settings.ts";
 import { WORKFLOW_TOOL_NAME } from "../workflows/tool.ts";
 import { backgroundFromEvents, toBackgroundTask } from "./background.ts";
@@ -676,6 +682,8 @@ export class SessionRuntime {
         const agents = init.agents;
         this.#agents = agents;
         this.#bag.get(AGENTS_STATE_KEY, () => agents);
+        // Round 7 follow-up: TaskStop stops a workflow run by its id (../workflows/runs.ts).
+        this.#bag.get(WORKFLOW_RUNS_STATE_KEY, () => agents.workflows);
         // Round 7 review: a session that opens with workflows off is not offered the tool.
         const off =
           workflowsOffByEnvironment(process.env, init.settings.env) ??
@@ -800,7 +808,20 @@ export class SessionRuntime {
             homeDir: init.ctx.homeDir,
             cwd,
             projectDir: init.sidecar?.projectDir ?? cwd,
-            ...(plugins === null ? {} : { plugins: plugins.agents }),
+            ...(plugins === null
+              ? {}
+              : {
+                  plugins: plugins.agents,
+                  // Round 7 follow-up: the plugins' workflows (../workflows).
+                  pluginWorkflows: plugins.workflows,
+                }),
+            // Round 7 follow-up: every plugin folder, whose files run only as a loaded plugin's
+            // workflows, even when the plugins could not be read.
+            pluginFolders: [
+              pluginStoreDir(init.ctx.storeRoot),
+              claudePluginsDir(init.ctx.homeDir),
+              ...(plugins?.plugins ?? []).map((plugin) => plugin.read.root),
+            ],
           })));
     // Round 5: the output style, for a main session or a fork (a typed subagent has its own
     // instructions in place of dawg's).
@@ -1336,7 +1357,13 @@ export class SessionRuntime {
     // dawg's words that goes just before its prompt (review: written with it, so they stay
     // together through compaction).
     // Round 7 review: `wake` for a turn the engine starts when background work ends.
-    options: SkillPromptOptions & { origin?: TurnOrigin; originNote?: string; wake?: boolean } = {},
+    // Round 7 follow-up: `workflowCall` for a saved or plugin workflow run as a slash command.
+    options: SkillPromptOptions & {
+      origin?: TurnOrigin;
+      originNote?: string;
+      wake?: boolean;
+      workflowCall?: WorkflowCommandCall;
+    } = {},
   ): Promise<{ turnId: string }> {
     this.#assertOpen();
     if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is already running.");
@@ -1384,6 +1411,10 @@ export class SessionRuntime {
       await this.#checkpoints.open(turnId);
       // What the hooks added goes with the prompt ("added to Claude's context alongside it").
       for (const text of promptNotes) await this.#appendNote({ type: "text", text });
+      // Round 7 follow-up: a workflow run as a command; the model is told the call came from it.
+      if (options.workflowCall !== undefined) {
+        await this.#appendNote({ type: "text", text: workflowCommandNote(options.workflowCall) });
+      }
       // The person's message ends the last skill's grants; a skill they ran grants its own.
       this.#skills.startTurn(promptText(prompt.content) ?? "", options.invocation ?? null);
     } catch (error) {
@@ -1418,7 +1449,17 @@ export class SessionRuntime {
       ...(options.wake === true ? { wake: true } : {}),
     });
     this.#schedules?.turnStarted(options.origin ?? null, command?.name ?? null);
-    void this.#runTurn(turnId, controller, startedAt).finally(release);
+    // Round 7 follow-up: the turn starts with the workflow's `Workflow` call, made for the person,
+    // which takes the tool's own path: hooks, the permission check with the plan, the run's checks.
+    const call = options.workflowCall;
+    const seed =
+      call === undefined
+        ? undefined
+        : {
+            toolName: WORKFLOW_TOOL_NAME,
+            input: { name: call.name, ...(call.args === undefined ? {} : { args: call.args }) },
+          };
+    void this.#runTurn(turnId, controller, startedAt, undefined, seed).finally(release);
     return { turnId };
   }
 
@@ -1450,6 +1491,7 @@ export class SessionRuntime {
     controller: AbortController,
     startedAt: number,
     resume?: ResumedBatch,
+    seed?: SeededCall,
   ): Promise<void> {
     let result: LoopResult;
     try {
@@ -1459,6 +1501,7 @@ export class SessionRuntime {
         turnId,
         signal: controller.signal,
         ...(resume === undefined ? {} : { resume }),
+        ...(seed === undefined ? {} : { seed }),
       });
     } catch (error) {
       result = { stopReason: "error", finalText: null, error: errorInfoFrom(error) };

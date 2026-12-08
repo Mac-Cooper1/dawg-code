@@ -116,6 +116,7 @@ describe("registry", () => {
       "status",
       "statusline",
       "tasks",
+      "workflows",
     ]);
   });
 });

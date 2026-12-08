@@ -56,6 +56,7 @@ export const DAWG_COMMAND_NAMES: readonly string[] = [
   "status",
   "statusline",
   "tasks",
+  "workflows",
 ];
 
 /** What a command name typed after `/` may look like here (the engine's registry agrees). */

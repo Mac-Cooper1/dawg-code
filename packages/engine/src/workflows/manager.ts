@@ -23,11 +23,16 @@
  *   back after a restart, never runs what nobody saw. A saved workflow that needs consent
  *   (./trust.ts) runs only once approved, by name or by its path; any other file of the
  *   project's is shown to the person before every run (`projectCode`).
+ * - Round 7 follow-up: a plugin's workflow runs by its name (`<plugin>:<meta.name>`) or its path,
+ *   only while the file still holds the text read with its plugin, which the plugin's approval
+ *   covers (compat's plugin hash). Any other file in a plugin's folder is refused: a plugin that
+ *   is off or waits for approval gives the session nothing to run.
  */
 import { randomBytes } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { PluginWorkflow } from "@dawg/compat";
 import type { CompatSource, WorkflowPlan, WorkflowRun, WorkflowSource } from "@dawg/protocol";
 import type { Emit } from "../loop/types.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
@@ -160,20 +165,34 @@ export class WorkflowManager {
   /** Runs of earlier opens, from the stored events. */
   readonly #history = new Map<string, WorkflowRun>();
   #closing = false;
+  /** Round 7 follow-up: folders whose files run only as a loaded plugin workflow. */
+  readonly #pluginFolders: readonly string[];
 
-  constructor(saved: SavedWorkflowSet = { all: [], byName: new Map() }) {
+  constructor(
+    saved: SavedWorkflowSet = { all: [], byName: new Map() },
+    /** Round 7 follow-up: plugins' folders (installs and stores, whether on, off or waiting). */
+    pluginFolders: readonly string[] = [],
+  ) {
     this.saved = saved;
+    this.#pluginFolders = pluginFolders.map((dir) => path.resolve(dir));
   }
 
   static async load(input: {
     homeDir: string;
     cwd: string;
     projectDir: string;
+    /** Round 7 follow-up: the workflows of the plugins in force, already approved. */
+    plugins?: readonly PluginWorkflow[];
+    /** Round 7 follow-up: every plugin folder, whose other files never run as workflows. */
+    pluginFolders?: readonly string[];
   }): Promise<WorkflowManager> {
-    const saved = await loadSavedWorkflows(input).catch(
-      (): SavedWorkflowSet => ({ all: [], byName: new Map() }),
-    );
-    return new WorkflowManager(saved);
+    const saved = await loadSavedWorkflows({
+      homeDir: input.homeDir,
+      cwd: input.cwd,
+      projectDir: input.projectDir,
+      ...(input.plugins === undefined ? {} : { plugins: input.plugins }),
+    }).catch((): SavedWorkflowSet => ({ all: [], byName: new Map() }));
+    return new WorkflowManager(saved, input.pluginFolders ?? []);
   }
 
   get sessionId(): string | null {
@@ -271,6 +290,40 @@ export class WorkflowManager {
     });
   }
 
+  /**
+   * Whether a file is in a plugin's folder, where it was found or where it really is. No folder
+   * is exempt as a whole, not even one that holds the project: `resolve` asks `#inProject` first,
+   * so a file of the project's (a plugin worked on in place) is project code, shown before every
+   * run, and every other file here is refused wherever the project is (F4 review, finding 1).
+   */
+  #inPluginFolder(file: string, real: string | null): boolean {
+    return this.#pluginFolders.some((dir) => {
+      const realDir = realOrNull(dir) ?? dir;
+      return (
+        isWithin(file, dir) || (real !== null && (isWithin(real, dir) || isWithin(real, realDir)))
+      );
+    });
+  }
+
+  /**
+   * Round 7 follow-up: a plugin's workflow as it is now, or why it cannot run: the file must
+   * still hold the text read with its plugin, the text its approval covers.
+   */
+  #pluginScript(saved: SavedWorkflow): { script: string } | { error: string } {
+    let now: string;
+    try {
+      now = readScriptFile(saved.path);
+    } catch (error) {
+      return { error: `The workflow "${saved.name}" could not be read: ${errorText(error)}` };
+    }
+    if (saved.script === null || now !== saved.script) {
+      return {
+        error: `The workflow "${saved.name}" changed since this session read its plugin, so it did not run: approving the plugin covered the script as it was. Start a new session; if the plugin's files changed, dawg asks for its approval again.`,
+      };
+    }
+    return { script: now };
+  }
+
   /** Whether a file is the project's: in the project, the working folder or a working directory. */
   #inProject(file: string, real: string | null, roots: readonly string[]): boolean {
     const host = this.#host;
@@ -328,19 +381,34 @@ export class WorkflowManager {
         }
         saved = savedHere;
         file = savedHere.path;
-        source = savedHere.source.scope === "user" ? "user" : "project";
+        source =
+          savedHere.source.scope === "user" || savedHere.plugin !== null ? "user" : "project";
       } else if (isWorkflowFile(file) || (real !== null && isWorkflowFile(real))) {
         return {
           error: `${file} is in a workflows folder but is not one of this session's saved workflows, so it cannot run.`,
         };
+      } else if (this.#inProject(file, real, roots)) {
+        // The project's own file, a plugin worked on in place included: shown before every run.
+        source = "file";
+        projectCode = file;
+      } else if (this.#inPluginFolder(file, real)) {
+        // Round 7 follow-up: a plugin's files run only as its workflows, once it is on and approved.
+        return {
+          error: `${file} is in a plugin's folder but is not one of this session's plugin workflows, so it cannot run. A plugin's workflows run by name once the plugin is on and approved.`,
+        };
       } else {
         source = "file";
-        if (this.#inProject(file, real, roots)) projectCode = file;
       }
-      try {
-        script = readScriptFile(file);
-      } catch (error) {
-        return { error: `The script at ${file} could not be read: ${errorText(error)}` };
+      if (saved?.plugin != null) {
+        const read = this.#pluginScript(saved);
+        if ("error" in read) return read;
+        script = read.script;
+      } else {
+        try {
+          script = readScriptFile(file);
+        } catch (error) {
+          return { error: `The script at ${file} could not be read: ${errorText(error)}` };
+        }
       }
     } else if (typeof input.script === "string" && input.script.trim() !== "") {
       script = input.script;
@@ -363,12 +431,19 @@ export class WorkflowManager {
         };
       }
       file = saved.path;
-      source = saved.source.scope === "user" ? "user" : "project";
-      try {
-        // Read again, so what runs is the file as it is now, the same text the prompt shows.
-        script = readScriptFile(saved.path);
-      } catch (error) {
-        return { error: `The saved workflow "${name}" could not be read: ${errorText(error)}` };
+      // A plugin's is the person's: they installed it (round 7 follow-up; `plan.plugin` names it).
+      source = saved.source.scope === "user" || saved.plugin !== null ? "user" : "project";
+      if (saved.plugin !== null) {
+        const read = this.#pluginScript(saved);
+        if ("error" in read) return read;
+        script = read.script;
+      } else {
+        try {
+          // Read again, so what runs is the file as it is now, the same text the prompt shows.
+          script = readScriptFile(saved.path);
+        } catch (error) {
+          return { error: `The saved workflow "${name}" could not be read: ${errorText(error)}` };
+        }
       }
     } else if (resumeFrom !== null) {
       // Relaunching with nothing else given runs the earlier run's own script again.
@@ -415,6 +490,7 @@ export class WorkflowManager {
         args: argsText,
         resumeFrom,
         digest,
+        ...(saved?.plugin == null ? {} : { plugin: saved.plugin.name }),
       },
       parsed,
       args: input.args,
@@ -473,7 +549,9 @@ export class WorkflowManager {
     // A saved workflow someone else may have written runs only with the person's consent for
     // this exact script (./trust.ts): the project's, and those in Claude Code's folder at home.
     const saved = resolved.saved;
-    if (saved !== null && workflowNeedsConsent(saved.source)) {
+    // A plugin's workflow is covered by its plugin's approval, checked when the session read it;
+    // `resolve` above ran it only while the file still holds that text.
+    if (saved !== null && saved.plugin === null && workflowNeedsConsent(saved.source)) {
       const id = workflowId({
         path: saved.path,
         script: resolved.plan.script,

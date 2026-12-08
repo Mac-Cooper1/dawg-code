@@ -142,7 +142,11 @@ turn, answering anything still asked with "no".
 
 Scheduled prompts, loops (`/loop`) and monitors start turns by themselves between your prompts,
 each under a line that says where it came from. `/tasks` lists them and `/tasks cancel <id>`
-cancels one. While a self-paced loop waits for its next run, Ctrl+C or Esc at an empty prompt
+cancels one. Workflows (round 7 follow-up): a saved workflow runs as `/<name> args` after the
+same permission prompt as when the model runs it; `/workflows` lists the session's runs with
+their status, phase and agents (and names any workflow left without a command because its name
+starts with `mcp__`, kept for MCP prompts), and `/workflows stop <id>` stops one (the app's live list keys do
+not apply in this line-based view). While a self-paced loop waits for its next run, Ctrl+C or Esc at an empty prompt
 cancels that run instead of quitting. `-p` never schedules. At a terminal, nothing starts by
 itself while the prompt line holds text, and a line typed before a question appears is not taken
 as its answer. Through a pipe, a turn dawg started takes no answers from input: its permission
