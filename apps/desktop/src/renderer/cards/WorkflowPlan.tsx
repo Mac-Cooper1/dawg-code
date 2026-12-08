@@ -30,8 +30,12 @@ function visibleScript(script: string): string {
   return script.split(/\r?\n/).map(visibleText).join("\n");
 }
 
-/** Where the script comes from, in words. */
-export function sourceText(source: WorkflowSource): string {
+/**
+ * Where the script comes from, in words. F4 review, finding 3: a plugin's workflow has the source
+ * "user" (the person installed it), so it is named by its plugin, never as the person's own.
+ */
+export function sourceText(source: WorkflowSource, plugin?: string): string {
+  if (plugin !== undefined) return `From the plugin ${visibleText(plugin)}`;
   switch (source) {
     case "inline":
       return "Written by dawg for this task";
@@ -61,7 +65,7 @@ export function WorkflowPlanView({ plan, env }: { plan: WorkflowPlan; env: Trans
         <p className={styles.description}>{visibleText(plan.description)}</p>
       )}
       <p className={styles.meta}>
-        {sourceText(plan.source)}
+        {sourceText(plan.source, plan.plugin)}
         {path !== null && (
           <>
             {": "}

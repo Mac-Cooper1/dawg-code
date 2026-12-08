@@ -8,8 +8,9 @@
  *   Code's.
  * - On or off: `enabledPlugins` in the settings files (./settings.ts). A plugin no settings file
  *   turns on stays off.
- * - Consent: a plugin's hooks and MCP servers, and its skills, commands and agents that run
- *   commands or grant tools, are passed on only while the person's approval covers their hash
+ * - Consent: a plugin's hooks and MCP servers, its workflows (round 7 follow-up), and its skills,
+ *   commands and agents that run commands or grant tools, are passed on only while the person's
+ *   approval covers their hash
  *   (`consent.json`). Installing through dawg after its preview approves it; Claude Code's
  *   installs need one approval in dawg each; an update that changes that code asks again.
  * - A project's settings never install or fetch anything: a plugin they turn on that is not
@@ -23,7 +24,13 @@ import type { HookFile } from "../hooks/read.ts";
 import type { OutputStyleFolder } from "../output-styles/types.ts";
 import type { SkillDefinition } from "../skills/types.ts";
 import { readMarketplace } from "./marketplace.ts";
-import { type PluginLspServer, type PluginMcpServer, type PluginRead, readPlugin } from "./read.ts";
+import {
+  type PluginLspServer,
+  type PluginMcpServer,
+  type PluginRead,
+  type PluginWorkflow,
+  readPlugin,
+} from "./read.ts";
 import { type PluginSettings, readPluginSettings } from "./settings.ts";
 import { describeMarketplaceSource, splitPluginId } from "./sources.ts";
 import {
@@ -73,6 +80,8 @@ export interface PluginComponents {
   /** Round 6: language servers, in plugin order (the first to claim an extension has it). */
   lspServers: PluginLspServer[];
   outputStyleFolders: OutputStyleFolder[];
+  /** Round 7 follow-up: workflow scripts, in plugin order; the engine reads their `meta`. */
+  workflows: PluginWorkflow[];
   /** Data folders the parts in use name, to be made before they run. */
   dataDirs: string[];
   /** What settings ask for that the person has not installed or added. */
@@ -209,6 +218,7 @@ export async function resolvePlugins(context: PluginContext): Promise<PluginComp
     mcpServers: [],
     lspServers: [],
     outputStyleFolders: [],
+    workflows: [],
     dataDirs: [],
     offers: [],
     claudeMarketplaces: claudeKnown.marketplaces,
@@ -225,6 +235,7 @@ export async function resolvePlugins(context: PluginContext): Promise<PluginComp
       out.hooks.push(...read.hooks);
       out.mcpServers.push(...read.mcpServers);
       out.lspServers.push(...read.lspServers);
+      out.workflows.push(...read.workflows);
       if (read.usesData) out.dataDirs.push(read.dataDir);
     }
     for (const dir of read.outputStyleDirs) {
@@ -276,7 +287,7 @@ export function pluginInfo(plugin: ResolvedPlugin): PluginInfo {
   }
   if (plugin.consent === "needs-approval") {
     notes.push(
-      "Its hooks, MCP servers, and the commands, skills and agents that run commands or grant tools wait for your approval.",
+      "Its hooks, MCP servers, workflows, and the commands, skills and agents that run commands or grant tools wait for your approval.",
     );
   }
   const partial = read.components.some((part) => part.status !== "loaded");

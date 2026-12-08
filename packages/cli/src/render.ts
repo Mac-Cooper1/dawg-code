@@ -289,9 +289,11 @@ export function workflowPlanLines(plan: WorkflowPlan, cwd: string): string[] {
       ? "a script the model wrote for this task"
       : plan.source === "project"
         ? `saved in this project (${file})`
-        : plan.source === "user"
-          ? `one of your saved workflows (${file})`
-          : `the script in ${file}`;
+        : plan.plugin !== undefined
+          ? `from the plugin ${visible(oneLine(plan.plugin, 60))} (${file})`
+          : plan.source === "user"
+            ? `one of your saved workflows (${file})`
+            : `the script in ${file}`;
   const lines = [`  Workflow ${visible(oneLine(plan.name, 60))}: ${from}`];
   if (plan.description.trim() !== "") lines.push(`  ${visible(oneLine(plan.description, 160))}`);
   if (plan.phases.length > 0) {

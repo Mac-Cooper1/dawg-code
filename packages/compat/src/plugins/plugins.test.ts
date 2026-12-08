@@ -1006,3 +1006,94 @@ describe("a plugin's language servers", () => {
     expect(before.lspServers).toEqual([]);
   });
 });
+
+describe("workflows (round 7 follow-up)", () => {
+  const AUDIT = "export const meta = { name: 'audit', description: 'Audits.' }\nreturn 1\n";
+
+  test("reads workflows/*.js as code: listed as parts, and each script is in the hash", async () => {
+    const dir = join(root, "plugins", "flows");
+    await put(join(dir, ".claude-plugin", "plugin.json"), json({ name: "flows" }));
+    await put(join(dir, "workflows", "audit.js"), AUDIT);
+    await put(join(dir, "workflows", "notes.txt"), "not a script\n");
+    const read = await readAt(dir, "flows@tools");
+    expect(read.problems).toEqual([]);
+    expect(read.workflows).toEqual([
+      {
+        plugin: "flows",
+        path: join(dir, "workflows", "audit.js"),
+        rel: "workflows/audit.js",
+        source: {
+          path: join(dir, "workflows", "audit.js"),
+          origin: "dawg",
+          scope: "user",
+          plugin: "flows@tools",
+        },
+        script: AUDIT,
+        problem: null,
+      },
+    ]);
+    expect(read.components.find((c) => c.name === "Workflow: workflows/audit.js")).toMatchObject({
+      kind: "other",
+      status: "loaded",
+      code: true,
+    });
+    expect(read.components.map((c) => c.name).join(" ")).not.toContain("Workflows");
+    // A plugin whose only code is a workflow still needs approval, and a changed script asks again.
+    expect(read.codeHash).toMatch(/^sha256:/);
+    await writeFile(join(dir, "workflows", "audit.js"), AUDIT.replace("return 1", "return 2"));
+    expect((await readAt(dir, "flows@tools")).codeHash).not.toBe(read.codeHash);
+  });
+
+  test("the manifest's workflows replaces the folder; links and other files are not run", async () => {
+    const dir = join(root, "plugins", "flows");
+    await put(
+      join(dir, ".claude-plugin", "plugin.json"),
+      json({ name: "flows", workflows: ["./flows/one.js", "./more", "./flows/readme.md"] }),
+    );
+    await put(join(dir, "workflows", "ignored.js"), AUDIT);
+    await put(join(dir, "flows", "one.js"), AUDIT);
+    await put(join(dir, "flows", "readme.md"), "# Flows\n");
+    await put(join(dir, "more", "two.js"), AUDIT.replace("audit", "two"));
+    await put(join(root, "outside.js"), AUDIT);
+    await symlink(join(root, "outside.js"), join(dir, "more", "linked.js"));
+    const read = await readAt(dir, "flows@tools");
+    expect(read.workflows.map((w) => [w.rel, w.problem === null])).toEqual([
+      ["flows/one.js", true],
+      ["more/linked.js", false],
+      ["more/two.js", true],
+    ]);
+    expect(read.workflows.find((w) => w.rel === "more/linked.js")).toMatchObject({
+      script: null,
+      problem: expect.stringContaining("symbolic link"),
+    });
+    expect(read.notes.join("\n")).toContain(
+      'Default workflows/ folder is ignored because the manifest sets "workflows".',
+    );
+    expect(read.notes.join("\n")).toContain("workflows should name .js files or folders of them");
+    expect(read.components.find((c) => c.name === "Workflow: more/linked.js")?.status).toBe(
+      "invalid",
+    );
+  });
+
+  test("a plugin's workflows reach the session only once the plugin is approved", async () => {
+    const dir = await claudeInstall();
+    await put(join(dir, "workflows", "audit.js"), AUDIT);
+    const first = await resolvePlugins({ homeDir: home, storeRoot: store, projectDir: project });
+    expect(first.plugins[0]?.consent).toBe("needs-approval");
+    expect(first.plugins[0]?.read.workflows.map((w) => w.rel)).toEqual(["workflows/audit.js"]);
+    expect(first.workflows).toEqual([]);
+    await put(
+      join(store, "plugins", "consent.json"),
+      json({ version: 1, approved: { "acme@acme-tools": first.plugins[0]?.read.codeHash } }),
+    );
+    const approved = await resolvePlugins({ homeDir: home, storeRoot: store, projectDir: project });
+    expect(approved.workflows.map((w) => [w.plugin, w.rel])).toEqual([
+      ["acme", "workflows/audit.js"],
+    ]);
+    // The script changes after approval: it waits again.
+    await writeFile(join(dir, "workflows", "audit.js"), AUDIT.replace("return 1", "return 2"));
+    const changed = await resolvePlugins({ homeDir: home, storeRoot: store, projectDir: project });
+    expect(changed.plugins[0]?.consent).toBe("needs-approval");
+    expect(changed.workflows).toEqual([]);
+  });
+});

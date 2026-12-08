@@ -23,7 +23,9 @@ import type { ReportContext, ReportProvider } from "./types.ts";
  */
 export const WORKFLOW_NOTES = {
   runs: "The model runs it by name with the Workflow tool; each run asks first as your permission mode says, and its agents work under the session's permissions.",
-  command: "Not offered as a slash command of its own: ask for it by name.",
+  // Round 7 follow-up: the engine names the command (`/<meta.name>`), or says why it has none.
+  command:
+    "Also runs as a slash command named after its meta.name, with the text after the command as its args.",
   stallMs:
     "Uses stallMs: accepted, but dawg does not restart a stalled agent yet, so it waits for it.",
 } as const;

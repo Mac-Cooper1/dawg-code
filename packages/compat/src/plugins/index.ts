@@ -26,6 +26,7 @@ export {
   type PluginLspServer,
   type PluginMcpServer,
   type PluginRead,
+  type PluginWorkflow,
   type ReadPluginInput,
   readPlugin,
 } from "./read.ts";

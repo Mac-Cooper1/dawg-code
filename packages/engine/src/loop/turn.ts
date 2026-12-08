@@ -103,9 +103,19 @@ export interface ResumedBatch {
   lastText: string | null;
 }
 
+/**
+ * Round 7 follow-up: a call the turn makes before its first request, for the person (a saved
+ * workflow run as a slash command). It is recorded as an assistant message and then takes the
+ * same path as a call the model made: hooks, the permission check, the tool's own checks.
+ */
+export interface SeededCall {
+  toolName: string;
+  input: Record<string, unknown>;
+}
+
 export async function runTurn(
   host: TurnHost,
-  turn: { turnId: string; signal: AbortSignal; resume?: ResumedBatch },
+  turn: { turnId: string; signal: AbortSignal; resume?: ResumedBatch; seed?: SeededCall },
 ): Promise<LoopResult> {
   const { turnId, signal } = turn;
   const limits = host.loopLimits;
@@ -162,8 +172,10 @@ export async function runTurn(
     return null;
   };
 
-  if (turn.resume !== undefined) {
-    const { messageId, calls, alreadyStarted } = turn.resume;
+  const resume =
+    turn.resume ?? (turn.seed === undefined ? undefined : await seedCall(host, turnId, turn.seed));
+  if (resume !== undefined) {
+    const { messageId, calls, alreadyStarted } = resume;
     const executed = await executeToolCalls(
       calls,
       { turnId, messageId, signal, alreadyStarted },
@@ -303,6 +315,37 @@ export async function runTurn(
     const ended = await afterBatch(executed);
     if (ended !== null) return ended;
   }
+}
+
+/**
+ * Records a seeded call as an assistant message with no text and announces it as one, so history,
+ * clients and a restart see it the way they see a call the model made. The call goes through the
+ * same preparation, so a tool the session does not offer becomes an error result, never a run.
+ */
+async function seedCall(host: TurnHost, turnId: string, seed: SeededCall): Promise<ResumedBatch> {
+  const messageId = host.newId("message");
+  const prepared = prepareToolCalls(
+    {
+      content: "",
+      toolCalls: [{ id: "", name: seed.toolName, arguments: JSON.stringify(seed.input) }],
+      finishReason: "tool_calls",
+    },
+    host.prefix().tools,
+    { newId: () => host.newId("call"), isIdTaken: (id) => host.isCallIdTaken(id) },
+  );
+  host.emit("message.started", { turnId, messageId });
+  await host.appendMessage(
+    { role: "assistant", content: "", toolCalls: prepared.calls.map((c) => c.call) },
+    { info: { finishReason: "tool_calls" } },
+  );
+  host.emit("message.finished", {
+    turnId,
+    messageId,
+    text: "",
+    reasoning: null,
+    toolCalls: prepared.calls.map((c) => ({ toolCallId: c.call.id, toolName: c.call.name })),
+  });
+  return { messageId, calls: prepared.calls, alreadyStarted: new Set(), lastText: null };
 }
 
 /** No text and no calls. Reasoning alone gives the person nothing. */

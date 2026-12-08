@@ -40,9 +40,11 @@ import type { Engine } from "../runtime/engine.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import { rewindSession } from "../runtime/rewind.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
-import { projectSkills, sessionCommandRegistry } from "../skills/index.ts";
+import { projectSkills, registryNames, sessionCommandRegistry } from "../skills/index.ts";
 import { withApproval } from "../trust/report.ts";
+import { workflowCommands } from "../workflows/commands.ts";
 import { withSavedWorkflows } from "../workflows/report.ts";
+import { WORKFLOW_TOOL_NAME } from "../workflows/tool.ts";
 import { attachmentsFor } from "./attachments.ts";
 import { toRpcError } from "./errors.ts";
 
@@ -132,10 +134,21 @@ export function createEngineHost(
 
   /** Each session's commands: dawg's own, then its skills and custom commands (../skills). */
   const sessionCommands = new WeakMap<SessionRuntime, CommandRegistry>();
+  /**
+   * Round 7 follow-up: the saved and plugin workflows a session can run as commands, only where it
+   * offers the Workflow tool (a main session whose settings leave workflows on when it opens).
+   */
+  function workflowCommandsOf(runtime: SessionRuntime) {
+    const manager = runtime.agents?.workflows ?? null;
+    if (manager === null) return [];
+    if (!runtime.prefix.tools.some((tool) => tool.name === WORKFLOW_TOOL_NAME)) return [];
+    return workflowCommands(manager);
+  }
+
   function commandsOf(runtime: SessionRuntime): CommandRegistry {
     let registry = sessionCommands.get(runtime);
     if (registry === undefined) {
-      registry = sessionCommandRegistry(commands, runtime.skills);
+      registry = sessionCommandRegistry(commands, runtime.skills, workflowCommandsOf(runtime));
       sessionCommands.set(runtime, registry);
     }
     // The prompts of its MCP servers, which may connect after it opened (../mcp).
@@ -525,9 +538,12 @@ export function createEngineHost(
         projectDir: params.projectDir,
       });
       // Round 7: saved workflows by the names they run by, as a run reads them (../workflows).
+      // Round 7 follow-up: with the command each runs as, and a plugin's by its name.
       const items = await withSavedWorkflows(remembered, {
         homeDir,
         projectDir: params.projectDir,
+        storeRoot: engine.storeRoot,
+        builtinNames: registryNames(commands),
       });
       // Items that would run but wait for consent say so (../trust/report.ts).
       const approved = withApproval(items, approval);

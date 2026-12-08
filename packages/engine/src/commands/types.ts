@@ -46,7 +46,7 @@ export type CommandResult =
       prompt: PromptInput;
       text: string | null;
       /** For a skill or custom command: the command as typed, and the skill that ran. */
-      options?: SkillPromptOptions;
+      options?: SkillPromptOptions & { workflowCall?: WorkflowCommandCall };
     }
   | {
       kind: "session";
@@ -54,6 +54,17 @@ export type CommandResult =
       text: string | null;
       replaces: string | null;
     };
+
+/**
+ * Round 7 follow-up: a saved or plugin workflow the person ran as a command. The turn starts with
+ * the `Workflow` call for it, which goes through every check the model's own call would.
+ */
+export interface WorkflowCommandCall {
+  /** The workflow's name as the Workflow tool knows it (`<plugin>:<name>` for a plugin's). */
+  name: string;
+  /** The text after the command, the script's `args`. Missing when nothing was typed. */
+  args?: string;
+}
 
 export interface SlashCommand {
   /** Lowercase, without the slash, for example "compact". */
@@ -70,6 +81,8 @@ export interface SlashCommand {
   kind?: "command" | "skill";
   /** Added (round 5): the plugin it comes from, by name (../plugins). */
   plugin?: string;
+  /** Added (round 7 follow-up): runs a saved or plugin workflow (../workflows/commands.ts). */
+  workflow?: boolean;
   run(context: CommandContext): CommandResult | Promise<CommandResult>;
 }
 

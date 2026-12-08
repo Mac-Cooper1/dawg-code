@@ -23,6 +23,7 @@ import { RuntimeError } from "../runtime/errors.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { loopCommand, tasksCommand } from "../schedule/commands.ts";
 import { statusLineCommand } from "../status-line/command.ts";
+import { workflowsCommand } from "../workflows/commands.ts";
 import { chooseInstructionFile, initPrompt } from "./init.ts";
 import { memoryCommand } from "./memory.ts";
 import { splitArguments } from "./registry.ts";
@@ -117,6 +118,15 @@ function describeUsage(usage: Usage | null): string | null {
 
 /** Where a custom command or skill comes from, for `/help <name>`; "" for dawg's own. */
 function sourceLine(command: SlashCommand): string {
+  // Round 7 follow-up: a saved or plugin workflow, whose text after the name is its args.
+  if (command.workflow === true) {
+    const runs =
+      "The text after the name is its args; each run asks first as your permission mode says.";
+    if (command.plugin !== undefined)
+      return `A workflow from the plugin ${command.plugin}. ${runs}`;
+    if (command.source === "user") return `A saved workflow from your own files. ${runs}`;
+    return `A saved workflow from the project's files. ${runs}`;
+  }
   const what = command.kind === "skill" ? "A skill" : "A custom command";
   if (command.source === "user") return `${what} from your own files (~/.claude or ~/.dawg).`;
   if (command.source === "project") return `${what} from the project's files.`;
@@ -695,4 +705,6 @@ export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
   // Round 6: loops, and what runs besides the turns (../schedule).
   loopCommand,
   tasksCommand,
+  // Round 7 follow-up: the session's workflow runs (../workflows/commands.ts).
+  workflowsCommand,
 ].map((c) => ({ ...c, source: "builtin" }));

@@ -121,7 +121,9 @@ or forked on this connection; a connection receives events for the sessions it h
 `usage` (null before the first request), `pending` (unanswered permission/question/plan/elicitation requests,
 oldest first), `activeTurnId`, `commands` (`{name, description, argumentHint, source?, kind?}`
 for the `/` menu: `source` is builtin, user or project, `kind` command or skill; missing means a
-built-in command; the session's own skills and custom commands are in it), and `background` (the
+built-in command; the session's own skills and custom commands are in it; *added*, round 7
+follow-up: `plugin?`, and `workflow?: true` for a saved or plugin workflow run as `/<name> [args]`,
+whose `kind` stays command), and `background` (the
 session's background commands, oldest first), and (round 7) `workflows?`, the latest state of each
 workflow run, when the session has any. A turn a skill or custom command started has
 `turn.started.command` set, and its `prompt` is the command as typed; the model was sent its
@@ -137,7 +139,9 @@ parent turn whose prompt begins "Background agent".
 
 Round 7: a permission prompt for the `Workflow` tool carries `PermissionRequest.workflow?`
 (`WorkflowPlan`: `name`, `description`, `phases`, `source` inline/project/user/file, `path`, the
-whole `script`, `args`, `resumeFrom`), so the person can read what would run before allowing it.
+whole `script`, `args`, `resumeFrom`, and *added* `digest?` and, round 7 follow-up, `plugin?` for a
+plugin's workflow, whose `source` is then user), so the person can read what would run before
+allowing it.
 
 `SessionSummary` is `id`, `title` (null until generated), `cwd`, `projectDir`, `createdAt`,
 `lastActivityAt`, `status`, `queuePosition` (see `session.status`), `mode`, `model`, `effort`,

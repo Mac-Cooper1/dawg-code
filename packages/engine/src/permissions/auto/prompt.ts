@@ -47,6 +47,11 @@ export interface WorkflowView {
   description: string;
   /** Where the script comes from: inline, the project, the person's own folder... */
   source: string;
+  /**
+   * F4 review, finding 3: the plugin a workflow comes from, by its name. Its `source` is "user"
+   * then, so without this the check would read a plugin's script as the person's own.
+   */
+  plugin?: string;
   path: string | null;
   script: string;
   resumeFrom: string | null;
@@ -188,7 +193,7 @@ export function boundedData(input: ClassifierInput): {
             workflow: {
               name: wf.name,
               description: wf.description,
-              from: wf.source,
+              from: wf.plugin === undefined ? wf.source : `plugin ${wf.plugin}`,
               ...(wf.path === null ? {} : { file: shortPath(wf.path) }),
               ...(wf.resumeFrom === null ? {} : { resumes_run: wf.resumeFrom }),
               script: script.text,

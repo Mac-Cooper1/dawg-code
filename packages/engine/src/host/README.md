@@ -26,7 +26,10 @@ const client = createClient(clientEnd);
 ## Mapping
 
 Every method maps to one engine or runtime call (`runtime/README.md`). Session snapshots get
-their `commands` list from the registry. `session.command` runs the command; a command that
+their `commands` list from the registry: dawg's own, then skills and custom commands, then (round 7
+follow-up) saved and plugin workflows (`workflow: true`) under names still free, in a session
+offered the Workflow tool, then MCP prompts; no workflow takes a name that starts with `mcp__`,
+which is kept for MCP prompts. `session.command` runs the command; a command that
 starts a turn returns its `turnId`, one that opens a session (`/clear`, `/resume`) returns the
 new session's snapshot and that session is open on this connection from then on. An unknown
 command or a bad argument is `InvalidParams` and never reaches the model.
