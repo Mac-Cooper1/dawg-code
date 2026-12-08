@@ -27,6 +27,7 @@ export {
   editDawgSettingsFile,
   localSettingsPath,
   SettingsWriteError,
+  type SettingsWriteOptions,
   settingsWriteProblem,
   type UpdatePermissionSettingsOptions,
   type UpdatePermissionSettingsResult,

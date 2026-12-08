@@ -436,6 +436,8 @@ Usage:
                                    (default: the current one) and your home folder
   dawg plugin <command>            Install and manage plugins and marketplaces
                                    (dawg plugin --help for the commands)
+  dawg auto-mode <command>         Show, review and reset auto mode's rules: defaults,
+                                   config, critique, reset (dawg auto-mode --help)
 
 The prompt for -p comes from the arguments, or from standard input when none is given.
 

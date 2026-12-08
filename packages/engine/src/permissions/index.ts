@@ -2,6 +2,28 @@
  * The permission engine: decides whether a tool call is allowed, asked about or denied.
  * See docs/specs/phase-2-engine-core.md, "Permissions".
  */
+// Added (round 7 follow-up): what `dawg auto-mode` shows and sends (./auto/inspect.ts,
+// ./auto/critique.ts), and the rules it shows.
+export {
+  AUTO_MODE_LIST_KEYS,
+  type AutoModeCritique,
+  type AutoModeListKey,
+  type AutoModeLists,
+  autoModeListsAsDocumented,
+  autoModeListsWithoutDefaults,
+  autoModeRuleLabel,
+  type ClassifierTarget,
+  CRITIQUE_LIMITS,
+  CRITIQUE_TIMEOUT_MS,
+  type CustomAutoModeEntry,
+  critiqueAutoMode,
+  customAutoModeEntries,
+  DEFAULT_LISTS,
+  DEFAULTS_MARKER,
+  type DocumentedAutoModeLists,
+  matchAutoModeLabel,
+  resolveAutoModeLists,
+} from "./auto/index.ts";
 export {
   createPermissionEngine,
   decidePermission,
