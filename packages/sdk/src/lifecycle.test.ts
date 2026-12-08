@@ -102,6 +102,9 @@ describe("ending a query", () => {
         if (message.type === "system") sessionId = message.session_id;
         if (message.type === "user") {
           await backgroundPid(h);
+          // The stalled reply must be the aborted engine's: aborted any sooner, it would wait in
+          // the script for the resumed session's request, which would then never finish.
+          await eventually(() => h?.mock.chatRequests.length === 2);
           controller.abort();
         }
       }
@@ -136,6 +139,8 @@ describe("ending a query", () => {
       if (message.type === "system") sessionId = message.session_id;
       if (message.type === "user") {
         await backgroundPid(h);
+        // As above: the stalled reply goes to this engine, not the resumed session's.
+        await eventually(() => h?.mock.chatRequests.length === 2);
         break;
       }
     }
