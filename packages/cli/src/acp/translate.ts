@@ -1,7 +1,8 @@
 /**
  * The Agent Client Protocol's shapes, to and from dawg's: prompt content, tool calls, plans,
- * commands, modes, MCP servers, stop reasons and the choices of a permission request. Pure
- * functions, so the adapter (./session.ts) only routes.
+ * commands, modes, config options, MCP servers, stop reasons and the choices of a permission
+ * request. Pure functions, so the adapter (./session.ts) only routes. Questions and MCP servers'
+ * forms are in ./forms.ts.
  *
  * Everything sent to the editor is bounded here: text is cut with a note, raw inputs and outputs
  * are trimmed, diffs and plans have a most. What a model or a tool wrote is plain text to the
@@ -15,6 +16,7 @@ import type {
   McpServer,
   PermissionOption,
   PlanEntry,
+  SessionConfigOption,
   SessionModeState,
   StopReason,
   ToolCall,
@@ -39,6 +41,7 @@ import type {
   WorkflowPlan,
 } from "@dawg/protocol";
 import { plain } from "../elicitation.ts";
+import type { ModelChoice } from "../models.ts";
 import { describeInput, permissionLines, sandboxLine } from "../render.ts";
 
 /** Most characters of one text block sent to the editor (a tool's output, a plan). */
@@ -65,7 +68,7 @@ export function bounded(text: string, max = MAX_TEXT_CHARS): string {
 }
 
 /** One line of untrusted text for a title or a label: no control characters, no line breaks. */
-function label(text: string, max = 200): string {
+export function label(text: string, max = 200): string {
   const line = plain(text).replace(/\s+/g, " ").trim();
   return line.length > max ? `${line.slice(0, max - 3)}...` : line;
 }
@@ -143,6 +146,119 @@ export function modeState(
       description: MODE_NAMES[id].description,
     })),
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Config options
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The value of the effort option that means the model's own default, as `/effort auto` does (so,
+ * as there, a level of that very name cannot be picked).
+ */
+export const EFFORT_DEFAULT = "auto";
+/** Most models the model option lists. */
+const MAX_MODEL_CHOICES = 200;
+/** Longest model id offered: the id goes back to the endpoint as it is. */
+const MAX_MODEL_ID_CHARS = 256;
+
+/** What a session's config options are built from. */
+export interface ConfigState {
+  mode: PermissionMode;
+  /** The modes `session/set_mode` offers. */
+  allowedModes: readonly PermissionMode[];
+  /** The model the session uses now. */
+  model: string;
+  /** Null for the model's default. */
+  effort: string | null;
+  /** The levels the session's model takes, weakest first; empty when it has none. */
+  effortLevels: readonly string[];
+  /** The models this dawg can use. */
+  models: readonly ModelChoice[];
+}
+
+function modelDescription(model: ModelChoice): string {
+  const parts: string[] = [];
+  if (model.contextWindow > 0) {
+    parts.push(`${model.contextWindow.toLocaleString("en-US")}-token context window`);
+  }
+  if (model.vision) parts.push("reads images");
+  return parts.join("; ");
+}
+
+/** The models offered: listed ones with a usable id, at most `MAX_MODEL_CHOICES`, and `current`. */
+export function modelChoices(models: readonly ModelChoice[], current: string): ModelChoice[] {
+  const out: ModelChoice[] = [];
+  const seen = new Set<string>();
+  for (const model of models) {
+    if (out.length >= MAX_MODEL_CHOICES) break;
+    const id = model.id;
+    if (id === "" || id.length > MAX_MODEL_ID_CHARS || plain(id) !== id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(model);
+  }
+  // The session's own model is always there, listed or not (a list that failed, a model the
+  // endpoint no longer lists).
+  if (!seen.has(current)) out.unshift({ id: current, contextWindow: 0, vision: false });
+  return out;
+}
+
+/**
+ * A session's config options (ACP's session config options), most used first: the model, the
+ * reasoning effort when the model has levels, and the permission mode (category `mode`, beside
+ * the older `modes` field, which says the same).
+ */
+export function configOptions(state: ConfigState): SessionConfigOption[] {
+  const options: SessionConfigOption[] = [
+    {
+      id: "model",
+      name: "Model",
+      description: "The model this session talks to",
+      category: "model",
+      type: "select",
+      currentValue: state.model,
+      options: modelChoices(state.models, state.model).map((model) => {
+        const description = modelDescription(model);
+        return {
+          value: model.id,
+          name: label(model.id),
+          ...(description === "" ? {} : { description }),
+        };
+      }),
+    },
+  ];
+  if (state.effortLevels.length > 0) {
+    const levels = state.effortLevels.filter((level) => level !== EFFORT_DEFAULT);
+    const current = state.effort ?? EFFORT_DEFAULT;
+    if (current !== EFFORT_DEFAULT && !levels.includes(current)) levels.push(current);
+    options.push({
+      id: "effort",
+      name: "Effort",
+      description: "How much the model reasons before it answers",
+      category: "thought_level",
+      type: "select",
+      currentValue: current,
+      options: [
+        { value: EFFORT_DEFAULT, name: "Model default" },
+        ...levels.map((level) => ({ value: level, name: label(level, 100) })),
+      ],
+    });
+  }
+  const modes = modeState(state.mode, state.allowedModes);
+  options.push({
+    id: "mode",
+    name: "Mode",
+    description: "What dawg may do without asking",
+    category: "mode",
+    type: "select",
+    currentValue: modes.currentModeId,
+    options: modes.availableModes.map((mode) => ({
+      value: mode.id,
+      name: mode.name,
+      ...(mode.description == null ? {} : { description: mode.description }),
+    })),
+  });
+  return options;
 }
 
 // ---------------------------------------------------------------------------------------------

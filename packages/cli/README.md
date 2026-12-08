@@ -216,21 +216,40 @@ MCP servers, so the command takes only the model, permission and settings option
 `--continue`, `--resume`, `--mcp-config`, `--agents`, `--json-schema` and the like). Standard output carries ACP
 messages only; diagnostics go to standard error.
 
-- Sessions: new, load (the conversation is replayed to the editor), resume and list. Each is a
-  dawg session under the same id, so one started in `dawg` or the app opens in the editor and the
-  other way round, from its own folder only.
+- Sessions: new, load (the conversation is replayed to the editor), resume, list, close and
+  delete. Each is a dawg session under the same id, so one started in `dawg` or the app opens in
+  the editor and the other way round, from its own folder only.
+- Closing a session cancels its turn, as Cancel does, and stops what it started (monitors,
+  background commands), as quitting the editor does; it stays stored, and can be loaded again.
+- Deleting a session removes it for good, as deleting it in the app does: there is no undo. It
+  takes any session the list shows; one open in this editor is closed first, and one open in
+  another dawg process (a terminal, the app, another editor) is refused.
+- Each session's model, reasoning effort (when the model has levels) and mode are config options
+  the editor can show and change. The models are those the endpoint serves, as the app's picker
+  lists them. A change made inside dawg (`/model`, `/effort`, an approved plan, auto mode turning
+  off) is shown in the editor too.
 - Prompts take text, attached files and embedded context, and images when the model reads them.
-  An attached file that your deny rules keep the agent from reading is left out.
+  An attached file that your deny rules keep the agent from reading is left out. An image sent
+  after a switch to a model that cannot read images is not sent: the prompt ends with a refusal
+  that says why.
 - The editor shows the reply as it streams, each tool call with its diff, the plan, the mode,
   dawg's slash commands, and the permission requests and plans to answer. Cancel interrupts the
   turn.
-- Questions (AskUserQuestion) and MCP servers' requests for input have nobody to answer them,
-  and scheduled prompts, loops and monitors are off.
+- Questions (AskUserQuestion) and MCP servers' requests for input go to an editor that shows ACP
+  forms (`elicitation`), labelled with the server that asks; a page an MCP server asks you to open
+  goes only to an editor that opens pages. When the server waits until you are done on that page,
+  an editor that shows forms then asks "Done on the page?" (the server's own word that it is done,
+  when it can give one, takes the question back); one that does not waits for the server at most
+  10 minutes, or not at all when the server cannot say, then dawg calls again. Only a turn you started from the editor asks: a turn dawg starts by itself (a
+  background agent finishing) gets "nobody can answer", as `dawg -p` does. A subagent's form can
+  still be answered after the prompt ends, until you cancel or close the session. An answer that
+  is cancelled, malformed or late is a decline. An editor without forms gets "nobody can answer"
+  for all of them. Scheduled prompts, loops and monitors are off.
 - Project code runs only once you have approved it in `dawg` or the app (below).
   `--approve-project-code` approves what each folder the editor opens defines, for this process
   only: nothing is saved, and the editor is told what was approved.
 - Not supported: the editor's own file and terminal methods (dawg reads files and runs commands
-  itself), and closing or deleting sessions.
+  itself), ACP's unstable methods, and compaction progress.
 
 Zed, for example, takes it in `settings.json` (`node` runs the command from a checkout):
 

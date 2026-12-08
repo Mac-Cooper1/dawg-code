@@ -86,6 +86,7 @@ describe("a call the server refuses until a page is finished (-32042)", () => {
       fields: [],
       toolCallId: "call_files",
       completion: true,
+      serverCompletes: true,
     });
     expect(s.pending()).toEqual([
       expect.objectContaining({ kind: "elicitation", completion: true }),
@@ -142,6 +143,27 @@ describe("a call the server refuses until a page is finished (-32042)", () => {
     expect(refused).toContain(unfinishedNote("pages"));
     expect(resultText(h, s.id, 1)).toBe("3 files: a.txt, b.txt, c.txt");
     expect(pagesServer.calls.map((c) => c.outcome)).toEqual(["refused", "refused", "answered"]);
+  });
+
+  it("says when the server cannot say the page is done: it named no elicitationId", async () => {
+    h = await startHarness({
+      script: [toolCall("mcp__pages__no_id"), text("Done.")],
+      engine: { mcp: FAST },
+    });
+    const pagesServer = await pages(h);
+    const s = await h.engine.createSession({ cwd: h.project });
+    const done = s.run(prompt("Finish it"));
+    const request = (await h.waitFor(asked(s.id), 15_000)).payload as Record<string, unknown>;
+    expect(request).toMatchObject({
+      mode: "url",
+      url: `${pagesServer.base}/connect?id=noid-1`,
+      completion: true,
+      serverCompletes: false,
+    });
+    await fetch(String(request.url));
+    s.respondElicitation(String(request.requestId), { action: "accept" });
+    await done;
+    expect(resultText(h, s.id)).toBe("no id: done");
   });
 
   it("calls again only once", async () => {

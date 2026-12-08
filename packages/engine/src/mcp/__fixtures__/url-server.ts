@@ -10,6 +10,8 @@
  *   two_pages {}        refused until the pages of "pages-a" and "pages-b" are both visited
  *   always_required {}  refused every time, even after its page is visited
  *   bad_page {}         refused with a page that is not a web address
+ *   no_id {}            refused until the page of "noid-1" is visited, naming no elicitationId,
+ *                       so no completion can be sent for it
  * Pages:
  *   GET /connect?id=ID[&quiet=1]  the page the person opens: marks ID done and, unless `quiet`,
  *                                 sends the completion
@@ -67,6 +69,7 @@ const TOOLS = [
   { name: "two_pages", description: "Needs two pages finished first." },
   { name: "always_required", description: "Always wants a page finished first." },
   { name: "bad_page", description: "Wants a page that is not a web address." },
+  { name: "no_id", description: "Wants a page finished first, and never says when it is." },
 ].map((t) => ({ ...t, inputSchema: { type: "object", properties: {} } }));
 
 export async function startUrlTestServer(): Promise<UrlTestServer> {
@@ -150,6 +153,11 @@ export async function startUrlTestServer(): Promise<UrlTestServer> {
       }
       case "always_required":
         return refused([page("always-1", "Finish this, again.")]);
+      case "no_id": {
+        if (state.done.has("noid-1")) return answered("no id: done");
+        const { elicitationId: _, ...unnamed } = page("noid-1", "Finish on this page.");
+        return refused([unnamed]);
+      }
       case "bad_page":
         return refused([
           { mode: "url", elicitationId: "bad-1", url: "file:///etc/passwd", message: "Open this." },
