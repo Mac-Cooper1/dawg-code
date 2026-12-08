@@ -331,6 +331,55 @@ describe("the judge's input", () => {
     expect(mock.chatRequests).toHaveLength(1);
   });
 
+  // F4 review, finding 3: a plugin's workflow has the source "user", and reached the check as
+  // the person's own script.
+  it("tells the check a plugin's workflow comes from the plugin, not from the person", async () => {
+    mock = await startMockModel({
+      script: [
+        text('{"decision":"ask","reason":"Unsure."}'),
+        text('{"decision":"ask","reason":"Unsure."}'),
+      ],
+    });
+    const judge = autoModeJudge({
+      target: () => ({ client: createModelClient((mock as MockModel).endpoint) }),
+      lists: () => DEFAULT_LISTS,
+      sandboxProblem: () => null,
+      personEvents: () => [],
+      ownEvents: () => [],
+      cwd: () => "/p",
+    });
+    const call = (plugin?: string) => ({
+      toolCallId: "w",
+      toolName: "Workflow",
+      input: { name: plugin === undefined ? "audit" : `${plugin}:audit` },
+      subject: {
+        kind: "other" as const,
+        specifier: "audit",
+        workflow: {
+          name: "audit",
+          description: "Audits a release.",
+          phases: [],
+          source: "user" as const,
+          path: "/home/a/.dawg/plugins/acme/workflows/audit.js",
+          script: "return await agent('Audit')",
+          args: null,
+          resumeFrom: null,
+          ...(plugin === undefined ? {} : { plugin }),
+        },
+      },
+    });
+    const workflowOf = (raw: string) => {
+      const body = JSON.parse(raw) as { messages: { role: string; content: string }[] };
+      const user = body.messages.find((m) => m.role === "user")?.content ?? "";
+      const data = user.slice(user.indexOf("{"), user.lastIndexOf("}") + 1);
+      return (JSON.parse(data) as { action: { workflow: { from: string } } }).action.workflow;
+    };
+    await judge.judge(call("acme"), new AbortController().signal);
+    expect(workflowOf(mock.chatRequests[0]?.rawBody ?? "")).toMatchObject({ from: "plugin acme" });
+    await judge.judge(call(), new AbortController().signal);
+    expect(workflowOf(mock.chatRequests[1]?.rawBody ?? "")).toMatchObject({ from: "user" });
+  });
+
   it("asks without a request while the sandbox is not working", async () => {
     mock = await startMockModel({ script: [] });
     const judge = autoModeJudge({

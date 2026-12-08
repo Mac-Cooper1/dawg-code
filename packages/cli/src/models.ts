@@ -56,14 +56,33 @@ export class ModelSetupError extends Error {
   }
 }
 
+/** A model a session may switch to, for a model picker (`dawg acp`'s config options). */
+export interface ModelChoice {
+  id: string;
+  contextWindow: number;
+  /** The listing says it reads images. */
+  vision: boolean;
+}
+
 export interface ModelSetup {
   provider: ModelProvider;
   /** The model a session gets when it names none. */
   defaultModel: string;
   /** For `/status`: where a model's requests go. */
   describe(modelId: string): EndpointDescription | null;
+  /**
+   * The models a session may switch to, as the app's model picker lists them: what the endpoint
+   * serves, or the one model file that is loaded. Asked afresh on each call.
+   */
+  available?(): Promise<ModelChoice[]>;
   /** Stops the bundled runtime and the helper model, if started. Safe to call more than once. */
   close(): Promise<void>;
+  /**
+   * Added (round 7 follow-up): true once the helper model is ready for side requests; false at
+   * once when there is none, or when it fails to start. For a one-off side request that should
+   * go to the helper (`dawg auto-mode critique`), which would otherwise go out before it loads.
+   */
+  helperReady?(): Promise<boolean>;
 }
 
 export interface ModelSetupOptions {
@@ -126,6 +145,8 @@ interface HelperRuntime {
   /** Where side requests go while the helper is ready; null while it starts, restarts or failed. */
   route(): SideRoute | null;
   endpoint(): Endpoint | null;
+  /** Added (round 7 follow-up): settles true once it is ready, false when it fails to start. */
+  ready: Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -181,7 +202,10 @@ async function startHelper(options: ModelSetupOptions): Promise<HelperRuntime | 
     ),
   );
   // A failure to start is reported by the "failure" event above.
-  supervisor.start().catch(() => {});
+  const ready = supervisor.start().then(
+    () => true,
+    () => false,
+  );
   let stopped: Promise<void> | null = null;
   return {
     route() {
@@ -192,6 +216,7 @@ async function startHelper(options: ModelSetupOptions): Promise<HelperRuntime | 
       return { client: client.client, scheduler };
     },
     endpoint: () => supervisor.endpoint ?? null,
+    ready,
     close() {
       stopped ??= supervisor.stop().catch(() => {});
       return stopped;
@@ -395,9 +420,17 @@ async function setupEndpoint(
         ? null
         : { kind: endpoint.kind, url: safeUrl(endpoint.baseUrl) };
     },
+    // Every model the endpoint lists: `connect` takes any of them.
+    available: async () =>
+      (await listServer(url, apiKey)).models.map((m) => ({
+        id: m.id,
+        contextWindow: m.contextWindow,
+        vision: m.capabilities.vision,
+      })),
     close: async () => {
       await helper?.close();
     },
+    helperReady: () => helper?.ready ?? Promise.resolve(false),
   };
 }
 
@@ -502,6 +535,14 @@ async function setupModelFile(
       },
     },
     describe: () => ({ kind: "bundled", url: safeUrl(endpoint.baseUrl) }),
+    available: async () => [
+      {
+        id: endpoint.model,
+        contextWindow: endpoint.contextWindow,
+        vision: endpoint.capabilities.vision,
+      },
+    ],
     close,
+    helperReady: () => helper?.ready ?? Promise.resolve(false),
   };
 }

@@ -295,8 +295,16 @@ describe("a run", () => {
       { launcher: fake.launcher, concurrency: 2 },
     );
     const done = start();
-    await new Promise((r) => setTimeout(r, 30));
+    // Stopped once both slots are taken. A fixed 30 ms raced slow runners, where neither agent
+    // had started yet.
+    const deadline = Date.now() + 10_000;
+    while (run.working < 2) {
+      if (Date.now() > deadline) throw new Error("a and b did not start");
+      await new Promise((r) => setTimeout(r, 5));
+    }
     expect(run.working).toBe(2);
+    // The cap holds: c waits for a slot.
+    expect(fake.started).toHaveLength(2);
     expect(await run.stop("Stopped by you.")).toBe(true);
     await done;
     expect(run.status).toBe("stopped");

@@ -78,17 +78,27 @@ export function skillCommand(skill: SkillDefinition): SlashCommand | null {
 
 /**
  * A registry for one session: `base` (dawg's own commands, which keep their names) and the
- * session's skills and commands that a person may run.
+ * session's skills and commands that a person may run. Round 7 follow-up: then `extra`, the
+ * session's workflow commands (../workflows/commands.ts), each only under a name still free.
  */
 export function sessionCommandRegistry(
   base: CommandRegistry,
   skills: SessionSkills,
+  extra: readonly SlashCommand[] = [],
 ): CommandRegistry {
   const registry = new CommandRegistry(base.list());
   for (const skill of skills.initial) {
     const command = skillCommand(skill);
     if (command === null || registry.has(command.name)) continue;
     registry.register(command);
+  }
+  for (const command of extra) {
+    if (registry.has(command.name)) continue;
+    try {
+      registry.register(command);
+    } catch {
+      // A name the registry refuses stays unregistered; the compatibility report says why.
+    }
   }
   return registry;
 }

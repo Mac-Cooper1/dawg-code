@@ -113,6 +113,10 @@ export async function openSession(
     // Round 5: the agent the session runs as. Its initialPrompt goes before a prompt given now
     // (always one with -p); without one, the engine sends it as the first turn on its own.
     if (options.agent !== null) params.agent = options.agent;
+    // Round 7 follow-up: `--json-schema` (with -p): every turn owes an answer in that shape.
+    if (options.jsonSchema !== null) {
+      params.outputFormat = { type: "json_schema", schema: options.jsonSchema };
+    }
     if (options.print || (options.prompt !== null && options.prompt.trim() !== "")) {
       params.promptFollows = true;
     }
@@ -125,6 +129,9 @@ export async function openSession(
     if (mcpServers !== null) params.mcpServers = mcpServers;
     if (options.strictMcpConfig) params.strictMcpConfig = true;
     if (agents !== null) params.agents = agents;
+    if (options.jsonSchema !== null) {
+      params.outputFormat = { type: "json_schema", schema: options.jsonSchema };
+    }
     return client.request("session.resume", params);
   };
   let snapshot: SessionSnapshot;

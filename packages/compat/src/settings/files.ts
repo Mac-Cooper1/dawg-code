@@ -68,7 +68,7 @@ export async function readSettingsFiles(
     Promise.all(
       specs.map((spec) =>
         spec.origin === "dawg"
-          ? settingsWriteProblem(spec.path)
+          ? settingsWriteProblem(spec.path, { homeDir })
           : Promise.resolve(CLAUDE_READ_ONLY),
       ),
     ),

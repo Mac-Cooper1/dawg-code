@@ -1,9 +1,12 @@
 /**
  * Workflows on the command line (Phase 5, round 7): the plan in the permission prompt and `v` to
  * read the script, a line as each phase starts and finishes, and `dawg -p` waiting for a run and
- * the turn its end wakes the session with, as it does for background agents.
+ * the turn its end wakes the session with, as it does for background agents. Round 7 follow-up:
+ * a saved workflow run as `/<name> args`, and `/workflows` to list runs and stop one.
  */
-import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { type ScriptReply, stalled, text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest, WorkflowPlan, WorkflowRun } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Harness, startHarness } from "./__fixtures__/harness.ts";
@@ -121,6 +124,33 @@ describe("lines for people", () => {
     expect(describeInput("Workflow", { script: TWO_STEP, title: "Find words" }, "/p")).toBe(
       "script: Find words",
     );
+  });
+
+  it("names the plugin a workflow comes from (round 7 follow-up)", () => {
+    const lines = permissionLines(
+      {
+        requestId: "r1",
+        toolCallId: "c1",
+        toolName: "Workflow",
+        input: { name: "acme:audit", args: "2.1" },
+        title: "Run a workflow",
+        reason: "",
+        suggestions: [],
+        workflow: {
+          ...PLAN,
+          name: "audit",
+          source: "user",
+          plugin: "acme",
+          path: "/s/plugins/cache/direct/acme/1.0.0/workflows/audit.js",
+          args: '"2.1"',
+        },
+      },
+      "/p",
+    );
+    expect(lines).toContain(
+      "  Workflow audit: from the plugin acme (/s/plugins/cache/direct/acme/1.0.0/workflows/audit.js)",
+    );
+    expect(lines).toContain('  Arguments: "2.1"');
   });
 
   it("gives a line as the run and its phases start and finish, and for failures and logs", () => {
@@ -292,5 +322,59 @@ describe("interactive dawg", () => {
     expect(out).toMatch(/\[wf-[0-9a-f]{8} two-step\] Find: done, 2 agents\n/);
     expect(out).toMatch(/\[wf-[0-9a-f]{8} two-step\] done, 3 agents\n/);
     expect(out).not.toContain("general-purpose]");
+  });
+});
+
+describe("workflow commands in interactive dawg (round 7 follow-up)", () => {
+  const FAN = `export const meta = { name: 'fan', description: 'Two jobs.', phases: ['Jobs'] }
+phase('Jobs')
+return await parallel([() => agent('Job one for ' + args), () => agent('Job two for ' + args)])
+`;
+
+  it("runs a saved workflow as /<name> args after its prompt, lists it with /workflows, and stops it", async () => {
+    h = await startHarness({
+      mock: { contextWindow: 200_000 },
+      script: script({
+        one: {
+          match: { system: WORKER, lastUser: "Job one for the api" },
+          replies: [stalled(text("working"))],
+        },
+        two: {
+          match: { system: WORKER, lastUser: "Job two for the api" },
+          replies: [stalled(text("working"))],
+        },
+        parent: { match: { bodyIncludes: "as a slash command" }, replies: [text("Started fan.")] },
+      }),
+    });
+    const harness = h;
+    await mkdir(path.join(h.dawgHome, "workflows"), { recursive: true });
+    await writeFile(path.join(h.dawgHome, "workflows", "fan.js"), FAN);
+    const child = h.spawn(["--endpoint", h.mock.baseUrl]);
+    const stdin = child.process.stdin;
+    if (stdin === null) throw new Error("no stdin");
+    stdin.write("/fan the api\n");
+    await child.waitForStdout("v = view the script");
+    stdin.write("y\n");
+    await child.waitForStdout("Started fan.");
+    await expect
+      .poll(
+        () => harness.mock.chatRequests.filter((r) => r.lane === "one" || r.lane === "two").length,
+      )
+      .toBe(2);
+    const runId = /\[(wf-[0-9a-f]{8}) fan\]/.exec(child.stdout())?.[1] as string;
+    expect(runId).toBeDefined();
+    stdin.write("/workflows\n");
+    await child.waitForStdout(
+      `\`${runId}\` \`fan\`: running, phase \`Jobs\`; 2 agents, 2 running.`,
+    );
+    stdin.write(`/workflows stop ${runId}\n`);
+    await child.waitForStdout(`Stopped \`${runId}\` and its agents.`);
+    await child.waitForStdout(`[${runId} fan] stopped: Stopped by you.`);
+    stdin.end();
+    const result = await child.exited;
+    expect(result.code).toBe(EXIT.ok);
+    const out = result.stdout;
+    expect(out).toContain("  Workflow fan: one of your saved workflows (");
+    expect(out).toContain('  Arguments: "the api"');
   });
 });

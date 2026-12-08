@@ -34,6 +34,7 @@ import {
   type Usage,
 } from "@dawg/protocol";
 import { type EngineProcess, type EngineSettings, startEngineProcess } from "./engine-process.ts";
+import { HookCallbacks, type HookRegistration, hookRegistrations } from "./hooks.ts";
 import { startToolServer, type ToolServer } from "./mcp-http.ts";
 import { SdkServer } from "./tools.ts";
 import type {
@@ -173,11 +174,16 @@ class DawgQuery implements Query {
   readonly #asks = new Map<string, { controller: AbortController; turnId: string }>();
 
   readonly #notes: string[];
+  /** `options.hooks`, as they were when the query was made. */
+  readonly #hooks: HookRegistration[];
 
   constructor(prompt: string | AsyncIterable<SDKUserMessage>, options: Options, notes: string[]) {
     this.#prompt = prompt;
     this.#options = options;
     this.#notes = notes;
+    this.#hooks = hookRegistrations(options.hooks, (message) => {
+      throw new TypeError(`query(): ${message}`);
+    });
     this.#partial = options.includePartialMessages === true;
     this.#includeEvents = options.dawg?.includeEvents === true;
     this.#stopped = new Promise((resolve) => {
@@ -364,9 +370,20 @@ class DawgQuery implements Query {
       if (config.type === "sdk") sdkServers.set(name, config.instance as SdkServer);
       else mcpServers[name] = config;
     }
-    if (sdkServers.size > 0) {
-      this.#toolServer = await startToolServer(sdkServers);
-      for (const name of sdkServers.keys()) mcpServers[name] = this.#toolServer.config(name);
+    // Hook callbacks are served there too, to the same engine alone.
+    const hooks =
+      this.#hooks.length === 0 ? null : new HookCallbacks(this.#hooks, (line) => this.#log(line));
+    const settings = engineSettings(options, cwd);
+    if (sdkServers.size > 0 || hooks !== null) {
+      const server = await startToolServer(sdkServers, hooks ?? undefined);
+      this.#toolServer = server;
+      for (const name of sdkServers.keys()) mcpServers[name] = server.config(name);
+      if (hooks !== null) {
+        settings.hooks = {
+          authorization: server.authorization,
+          callbacks: hooks.settings((index) => server.hookUrl(index)),
+        };
+      }
     }
     this.#checkStop();
 
@@ -380,7 +397,7 @@ class DawgQuery implements Query {
     this.#engine = await startEngineProcess({
       cwd,
       env: environment(options.env),
-      settings: engineSettings(options, cwd),
+      settings,
       capabilities,
       clientVersion: SDK_VERSION,
       stderr: options.stderr ?? null,
@@ -430,13 +447,15 @@ class DawgQuery implements Query {
     const client = engine.client;
     const shared: Pick<
       MethodParams<"session.resume">,
-      "mcpServers" | "strictMcpConfig" | "agents"
+      "mcpServers" | "strictMcpConfig" | "agents" | "outputFormat"
     > = {};
     if (Object.keys(mcpServers).length > 0) shared.mcpServers = mcpServers;
     if (options.strictMcpConfig === true) shared.strictMcpConfig = true;
     if (options.agents !== undefined && Object.keys(options.agents).length > 0) {
       shared.agents = options.agents as unknown as Record<string, Record<string, unknown>>;
     }
+    // Round 7 follow-up: the engine compiles the schema and refuses one it cannot use.
+    if (options.outputFormat !== undefined) shared.outputFormat = options.outputFormat;
     const approve = options.dawg?.approveProjectCode === true;
     // Approved before a new session opens, so its SessionStart hooks run too; a resumed
     // session's project is only known once it is open.
@@ -718,11 +737,13 @@ class DawgQuery implements Query {
             },
       permission_denials: run.denials,
     };
+    const answer = end?.structuredOutput;
     if (stopReason === "completed") {
       return {
         ...base,
         subtype: "success",
         result: end === null ? (output ?? "") : (end.finalText ?? ""),
+        ...(answer?.output === undefined ? {} : { structured_output: answer.output }),
       };
     }
     const errors: string[] = [];
@@ -745,7 +766,12 @@ class DawgQuery implements Query {
     }
     return {
       ...base,
-      subtype: stopReason === "turn_limit" ? "error_max_turns" : "error_during_execution",
+      subtype:
+        stopReason === "turn_limit"
+          ? "error_max_turns"
+          : answer?.limitReached === true
+            ? "error_max_structured_output_retries"
+            : "error_during_execution",
       errors,
     };
   }
@@ -1318,10 +1344,12 @@ const KNOWN_OPTIONS = new Set([
   "disallowedTools",
   "env",
   "forkSession",
+  "hooks",
   "includePartialMessages",
   "maxTurns",
   "mcpServers",
   "model",
+  "outputFormat",
   "permissionMode",
   "resume",
   "settingSources",
@@ -1336,10 +1364,8 @@ const KNOWN_OPTIONS = new Set([
  * options dawg does not know are reported on `stderr`.
  */
 const REFUSED_OPTIONS = new Set([
-  "hooks",
   "tools",
   "sandbox",
-  "outputFormat",
   "permissionPromptToolName",
   "spawnClaudeCodeProcess",
   "executable",
@@ -1461,6 +1487,14 @@ function checkOptions(prompt: unknown, options: Options): string[] {
     !(isPlainObject(system) && (system.type === "custom" || system.type === "preset"))
   ) {
     fail('systemPrompt is a string, a list of strings, or { type: "preset", append }.');
+  }
+  hookRegistrations(options.hooks, fail);
+  const format = options.outputFormat;
+  if (
+    format !== undefined &&
+    !(isPlainObject(format) && format.type === "json_schema" && isPlainObject(format.schema))
+  ) {
+    fail('outputFormat is { type: "json_schema", schema: <a JSON Schema object> }.');
   }
   const context = options.dawg?.contextSize;
   if (context !== undefined && (!Number.isInteger(context) || context < 1)) {

@@ -6,7 +6,14 @@
  *
  * Advertised, and nothing else: `loadSession`; prompts with embedded context, and images when
  * the model takes them; MCP servers over HTTP and SSE (and stdio, which every agent takes);
- * `session/list` and `session/resume`. No authentication: everything is local.
+ * `session/list`, `session/resume`, `session/close` and `session/delete`. Sessions carry config
+ * options (model, effort, mode). No authentication: everything is local.
+ *
+ * - `session/close` cancels the session's work as `session/cancel` does, then releases it here
+ *   as the end of the connection would: its turn ends, and what it started is stopped. It can be
+ *   loaded or resumed again. A session that is not open here is already closed (`{}`).
+ * - `session/delete` deletes, for good, a session `session/list` shows, through the engine,
+ *   which refuses one another process has open. One open here is closed here first.
  *
  * Nothing the editor sends approves project code: there is no method for it, and `_meta` is
  * never read. `--approve-project-code` on the command line approves what a project defines
@@ -33,9 +40,11 @@ import {
   type PermissionMode,
   PermissionModeSchema,
   type SessionSnapshot,
+  type SessionSummary,
 } from "@dawg/protocol";
 import type { CliOptions } from "../args.ts";
 import { settingsFlagsFrom } from "../engine.ts";
+import type { ModelChoice } from "../models.ts";
 import { contextWindowWarning } from "../session.ts";
 import { approvalLines } from "../trust.ts";
 import { AcpSession, acpError } from "./session.ts";
@@ -49,6 +58,15 @@ export interface AcpAgentDeps {
   version: string;
   /** Whether the model new sessions use takes images. */
   images: () => Promise<boolean>;
+  /** The models a session may switch to, as the app's model picker lists them. */
+  models: () => Promise<ModelChoice[]>;
+  /**
+   * Closes one session in the engine: its work is interrupted first, then what it started is
+   * stopped and its transcript released, as when the connection ends.
+   */
+  closeSession: (sessionId: string) => Promise<void>;
+  /** Whether the engine may put questions and MCP forms to this client, for one session. */
+  answering: (sessionId: string, on: { questions: boolean; elicitation: boolean }) => void;
   /**
    * `--approve-project-code`: approves what the project defines now, for this process only.
    * The items it approved; null when nothing waited.
@@ -65,14 +83,37 @@ export interface AcpAgent {
   close(): void;
 }
 
+/** How long the list of models is kept before the endpoint is asked again. */
+const MODEL_LIST_MS = 30_000;
+
 export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
   const { client, options, log, verbose } = deps;
   const sessions = new Map<string, AcpSession>();
+  /** Sessions being closed here, until they are. */
+  const closing = new Map<string, Promise<void>>();
   /** Events of sessions being loaded, until their `AcpSession` exists. */
   const early = new Map<string, EngineEvent[]>();
   let capabilities: ClientCapabilities = {};
   let images = false;
   let connection: AgentConnection | null = null;
+  let modelList: { at: number; list: Promise<ModelChoice[]> } | null = null;
+
+  /** The models this dawg can use, asked at most every `MODEL_LIST_MS`; none when that fails. */
+  const models = (): Promise<ModelChoice[]> => {
+    const now = Date.now();
+    if (modelList === null || now - modelList.at > MODEL_LIST_MS) {
+      modelList = {
+        at: now,
+        list: deps.models().catch((error: unknown) => {
+          verbose(
+            `Could not list the models: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          return [];
+        }),
+      };
+    }
+    return modelList.list;
+  };
 
   const stopEvents = client.onEvent((event) => {
     const id = event.payload.sessionId;
@@ -170,20 +211,27 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
     return (await real(a)) === (await real(b));
   };
 
-  /** A stored session's folder, from the list of sessions, or null when it is not listed. */
-  const storedFolder = async (sessionId: string): Promise<string | null> => {
+  /** A stored session from the list of sessions, or null when it is not listed. */
+  const listed = async (
+    sessionId: string,
+    includeArchived: boolean,
+  ): Promise<SessionSummary | null> => {
     let cursor: string | undefined;
     for (let page = 0; page < 50; page++) {
-      const list: MethodParams<"session.list"> = { includeArchived: true, limit: 1000 };
+      const list: MethodParams<"session.list"> = { includeArchived, limit: 1000 };
       if (cursor !== undefined) list.cursor = cursor;
       const result = await client.request("session.list", list);
       const found = result.sessions.find((s) => s.id === sessionId);
-      if (found !== undefined) return found.cwd;
+      if (found !== undefined) return found;
       if (result.nextCursor === null) return null;
       cursor = result.nextCursor;
     }
     return null;
   };
+
+  /** A stored session's folder, or null when it is not listed. */
+  const storedFolder = async (sessionId: string): Promise<string | null> =>
+    (await listed(sessionId, true))?.cwd ?? null;
 
   const notFromHere = (sessionId: string, folder: string) =>
     new RequestError(
@@ -198,8 +246,40 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
       acp: connection.client,
       notices: capabilities.session?.notices != null,
       images,
+      // ACP: a mode is advertised only by its own non-null field; `{}` advertises none.
+      elicitation: {
+        form: capabilities.elicitation?.form != null,
+        url: capabilities.elicitation?.url != null,
+      },
+      answering: deps.answering,
+      models,
       verbose,
     };
+  };
+
+  /**
+   * Closes a session open here (`session/close`, and `session/delete` of one open here): its
+   * prompt is cancelled, the engine closes it, and it is no longer open on this connection.
+   */
+  const closeHere = (session: AcpSession): Promise<void> => {
+    let done = closing.get(session.id);
+    if (done === undefined) {
+      session.beginClose();
+      done = deps
+        .closeSession(session.id)
+        .catch((error: unknown) =>
+          log(
+            `Could not close session ${session.id}: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        )
+        .finally(() => {
+          sessions.delete(session.id);
+          closing.delete(session.id);
+          session.close();
+        });
+      closing.set(session.id, done);
+    }
+    return done;
   };
 
   /** Makes the `AcpSession` for an opened dawg session, and registers it. */
@@ -209,6 +289,7 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
     approved: string | null,
   ): Promise<AcpSession> => {
     const session = new AcpSession(sessionDeps(), snapshot, await allowedModes(snapshot));
+    session.setModelChoices(await models());
     if (hold) session.holdLiveEvents();
     sessions.set(session.id, session);
     for (const event of early.get(session.id) ?? []) session.handle(event);
@@ -228,6 +309,8 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
     mcpServers?: Parameters<typeof mcpServersFrom>[0] | undefined;
   }): Promise<{ session: AcpSession; snapshot: SessionSnapshot }> => {
     absolute(params.cwd, "cwd");
+    // A session being closed here opens again once it is closed.
+    await closing.get(params.sessionId);
     if (sessions.has(params.sessionId)) {
       throw new RequestError(-32600, `Session ${params.sessionId} is already open here.`);
     }
@@ -268,7 +351,7 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
           loadSession: true,
           promptCapabilities: { image: images, audio: false, embeddedContext: true },
           mcpCapabilities: { http: true, sse: true },
-          sessionCapabilities: { list: {}, resume: {} },
+          sessionCapabilities: { list: {}, resume: {}, close: {}, delete: {} },
         },
         authMethods: [],
         agentInfo: { name: "dawg", title: "dawg", version: deps.version },
@@ -286,20 +369,52 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
       });
       const session = await adopt(snapshot, false, approved);
       setTimeout(() => session.announce(), 0);
-      return { sessionId: session.id, modes: session.modeState() };
+      return {
+        sessionId: session.id,
+        modes: session.modeState(),
+        configOptions: session.configOptions(),
+      };
     })
     .onRequest("session/load", async ({ params }) => {
       const { session, snapshot } = await reopen(params);
       await session.replay(snapshot.session.lastSeq);
       setTimeout(() => session.announce(), 0);
-      return { modes: session.modeState() };
+      return { modes: session.modeState(), configOptions: session.configOptions() };
     })
     .onRequest("session/resume", async ({ params }) => {
       const { session, snapshot } = await reopen(params);
       // No history to send: only the events after the session opened.
       session.release(snapshot.session.lastSeq);
       setTimeout(() => session.announce(), 0);
-      return { modes: session.modeState() };
+      return { modes: session.modeState(), configOptions: session.configOptions() };
+    })
+    .onRequest("session/close", async ({ params }) => {
+      // ACP: closing a session that is not open (or no longer exists) succeeds.
+      const session = sessions.get(params.sessionId);
+      if (session !== undefined) await closeHere(session);
+      else await closing.get(params.sessionId);
+      return {};
+    })
+    .onRequest("session/delete", async ({ params }) => {
+      const { sessionId } = params;
+      // Only what `session/list` shows this editor (archived sessions are not listed). An id it
+      // does not show is an error, under the code ACP clients take as "already gone".
+      const found = await listed(sessionId, false).catch((error: unknown) => {
+        throw acpError(error);
+      });
+      if (found === null) {
+        throw new RequestError(-32002, `There is no session ${sessionId} to delete.`, {
+          sessionId,
+        });
+      }
+      const open = sessions.get(sessionId);
+      if (open !== undefined) await closeHere(open);
+      else await closing.get(sessionId);
+      // The engine refuses a session another process (the app, dawg, another editor) has open.
+      await client.request("session.delete", { sessionId }).catch((error: unknown) => {
+        throw acpError(error);
+      });
+      return {};
     })
     .onRequest("session/list", async ({ params }) => {
       const list: MethodParams<"session.list"> = { limit: 100 };
@@ -328,6 +443,12 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
       await requireSession(params.sessionId).setMode(params.modeId);
       return {};
     })
+    .onRequest("session/set_config_option", async ({ params }) => ({
+      configOptions: await requireSession(params.sessionId).setConfigOption(
+        params.configId,
+        params.value,
+      ),
+    }))
     .onNotification("session/cancel", ({ params }) => {
       sessions.get(params.sessionId)?.cancel();
     });

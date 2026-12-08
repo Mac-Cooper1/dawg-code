@@ -8,6 +8,8 @@
  *   JSON line (so nothing secret is in the arguments or inherited by tools), and sends back
  *   `ready` (or `failed`) and, for each session opened, the names of its tools.
  * - As `dawg -p` does, it makes no titles, runs no status line and schedules nothing.
+ * - The query's hook callbacks (`options.hooks`) become the engine's callback hooks, reached on
+ *   the query's loopback server and nowhere else (hooks.ts, `engineCallbacks`).
  * - When its input ends (the library closed the query, or its process died), every session is
  *   closed, a running turn interrupted first, what they started is stopped, and it exits.
  */
@@ -33,6 +35,7 @@ import {
 } from "@dawg/engine";
 import { createNdjsonTransport, DEFAULT_MAX_LINE_LENGTH } from "@dawg/protocol";
 import type { EngineSettings, SideMessage } from "./engine-process.ts";
+import { engineCallbacks } from "./hooks.ts";
 
 /** The text between dawg's instructions and an appended system prompt. */
 const SEPARATOR = "\n\n";
@@ -184,6 +187,7 @@ async function main(): Promise<number> {
   process.on("SIGINT", () => {});
   side.on("end", quit);
   try {
+    const callbacks = engineCallbacks(settings.hooks);
     const { paths, models } = await startModels(options, io, log);
     try {
       const search = await searchFromEnvironment(env, paths.dawgHome, log);
@@ -199,6 +203,7 @@ async function main(): Promise<number> {
         env,
         settingsFlags,
         ...(assembler === undefined ? {} : { assembler }),
+        ...(callbacks.length === 0 ? {} : { callbackHooks: callbacks }),
       });
       const forked = settings.fork === undefined ? null : await forkFirst(engine, settings.fork);
       reportTools(engine);

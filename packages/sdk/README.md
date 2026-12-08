@@ -117,6 +117,80 @@ several); deny dismisses it. For a plan, allow approves it and deny rejects it w
 Without `canUseTool`, a call that would ask is denied, questions are dismissed and plans rejected,
 as with `dawg -p`.
 
+## Hooks in your process
+
+```ts
+import { type HookCallback, query } from "@dawg/sdk";
+
+const noPush: HookCallback = async (input) => {
+  if (input.hook_event_name !== "PreToolUse") return {};
+  const command = (input.tool_input as { command?: unknown }).command;
+  if (typeof command !== "string" || !/\bgit\s+push\b/.test(command)) return {};
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: "Pushing is left to a person.",
+    },
+  };
+};
+
+const log: HookCallback = async (input, toolUseID) => {
+  console.log(input.hook_event_name, toolUseID);
+  return {};
+};
+
+for await (const message of query({
+  prompt: "Commit the fix",
+  options: {
+    hooks: {
+      PreToolUse: [{ matcher: "Bash", hooks: [noPush], timeout: 30 }],
+      PostToolUse: [{ hooks: [log] }],
+    },
+  },
+})) {
+  if (message.type === "result") console.log(message.subtype);
+}
+```
+
+`hooks` maps an event to a list of matchers. Each has an optional `matcher` (a tool name, names
+joined with `|`, or a regular expression; left out or `*`, it matches everything), its callbacks,
+an optional `timeout` in seconds and an optional `onFailure: "block"`. A callback is called with
+the input a command hook in settings gets, the tool call's id (tool events only) and a `signal`,
+and answers with the JSON a command hook prints, read exactly as dawg reads that: `continue: false`
+stops the turn; PreToolUse's `permissionDecision` (deny wins over ask, ask over allow) and
+`updatedInput` (checked against the tool's schema and the permission rules, so a deny rule on the
+new input still wins); PostToolUse's `updatedToolOutput`, the result the model gets instead of the
+tool's (`updatedMCPToolOutput` does the same for MCP tools only); `additionalContext`,
+`systemMessage`, `decision: "block"` and the rest. Callbacks run with the hooks in settings, ahead
+of them, and the answers combine by the same rules.
+
+A PreToolUse `allow` skips only the prompt the mode would show. Deny and ask rules still apply,
+and so does everything dawg asks about whatever the mode: a protected path (inside `.git`,
+settings, credentials, startup files), a write outside the working folders, a removal that must
+never go unseen, a command dawg cannot read, a retry outside the sandbox. Those still go to
+`canUseTool`, and are refused without it.
+
+Callbacks are your own code: they need no project-code approval, and nothing a project's files
+hold can see, change or turn them off (`disableAllHooks` included). The project's own hooks still
+wait for approval. Every event dawg runs hooks for can be used, `PreSkillShellCommand` (dawg's own)
+included; an event dawg does not run is refused when the query starts, with a sentence saying why.
+
+A callback has a command hook's default timeout (600 s; 30 s for UserPromptSubmit and model
+switches; 1.5 s for SessionEnd) unless its matcher sets one. When it runs out, its `signal` is
+aborted and the documented outcome follows: the PreToolUse call is refused, the UserPromptSubmit or
+UserPromptExpansion prompt is blocked, PostToolUse keeps the result, and other events go on
+(PreCompact is blocked with `onFailure: "block"`). An interrupt or the end of the query aborts the
+signal too. A callback that throws, returns nothing, or returns something that is not hook output
+is skipped with a line on `stderr`, and the action goes on; with `onFailure: "block"` the action is
+blocked, and the model is told the hook failed but never sees your error. `{ async: true }` lets
+the action go on at once and changes nothing; with `asyncTimeout`, the signal then stays live for
+that many milliseconds, or until the query ends (without it, nothing aborts the signal after the
+answer).
+
+The engine calls your callbacks through the loopback server your tools use, on a path of their
+own, with the same token and checks; nothing else can call or answer them.
+
 ## Resuming a session
 
 ```ts
@@ -138,6 +212,43 @@ for await (const message of query({
 
 `continue: true` reopens the latest session in `cwd` (or starts one). With `forkSession: true`,
 `resume` or `continue` work in a copy, and the original stays as it was.
+
+## Structured output
+
+```ts
+import { query } from "@dawg/sdk";
+import { z } from "zod";
+
+const Exports = z.object({ functions: z.array(z.string()) });
+
+for await (const message of query({
+  prompt: "List the exported functions in src/index.ts",
+  options: {
+    outputFormat: { type: "json_schema", schema: z.toJSONSchema(Exports, { target: "draft-07" }) },
+  },
+})) {
+  if (message.type === "result" && message.subtype === "success") {
+    console.log(Exports.parse(message.structured_output).functions);
+  }
+}
+```
+
+With `outputFormat`, each prompt's answer is a JSON object that follows the schema, in the
+success result's `structured_output`. The session gets one more tool, `StructuredOutput` (listed in
+the init message's `tools`), whose description holds the schema; the model calls it with the
+answer once its work is done. The answer is checked with JSON Schema draft-07 (`format` is an
+annotation, not checked): a mismatch goes back to the model as the call's error, listing what is
+wrong, and a reply that ends without the call is told the answer is still owed. After
+`MAX_STRUCTURED_OUTPUT_RETRIES` misses (from `env` or settings, 1 to 20, default 5) the result is
+`error_max_structured_output_retries`. A schema that names another draft (zod's default is
+2020-12, hence `target: "draft-07"`), does not compile, or whose root is not an object is refused
+before the prompt is sent, naming the problem (so is `$async`). Limits: the schema at most 100,000
+characters and 10 seconds to compile, the answer at most 500,000 characters and 64 levels deep, one
+second to check it. One answer is checked per reply (another call in it is a miss), and a prompt
+has one second of checking per attempt in all, after which answers are misses. Subagents never get
+the tool. OpenAPI's `nullable: true` is honoured next to `type`, as Ajv, the checker, always does
+(without `type` the schema is refused); an answer key named `__proto__` is dropped from
+`structured_output`.
 
 ## Several prompts, and steering
 
@@ -218,18 +329,23 @@ that changes later needs approving again. Use it only for projects you control.
 | Subagents' messages (`parent_tool_use_id`) | Not yielded; `parent_tool_use_id` is always null. See them with `includeEvents`. |
 | `permissionMode: "bypassPermissions"` | Needs `allowDangerouslySkipPermissions: true`, as documented; `permissions.disableBypassPermissionsMode` still wins. Without the switch nothing in the query runs in that mode: an `agents` entry asking for it is refused, an agent file's or your settings' bypass mode is ignored, and a session saved in it resumes in default mode. |
 | `PermissionUpdate` | `addRules` (allow) and `setMode` apply; other kinds are ignored. Saved rules go to `.dawg/settings.local.json` whatever the destination; "session" rules are not saved. |
+| `hooks` events | Those dawg does not run (`PermissionDenied`, `Setup`, `TeammateIdle`, `TaskCreated`, `TaskCompleted`, `MessageDisplay`) are refused. `PreSkillShellCommand`, dawg's own, can be used. |
+| A hook callback that fails | Reported with a line on `stderr`, not an `SDKInformationalMessage`. |
+| PreToolUse `permissionDecision: "defer"` | Taken as `deny`: dawg does not hand a call back to decide later. |
+| A hook callback's `toolUseID` | The call's id for tool events; `undefined` for others, PermissionRequest included. |
+| `updatedToolOutput` "must match the tool's output shape" | dawg's tools have results of their own, so any value replaces the output: a string, content blocks, a command's `stdout` (with `stderr`), a file's `content`; anything else as JSON. It is never ignored for not fitting. |
 | `interrupt()` | Works with a string prompt too. |
 | `setModel()` | During a turn, applies from the next turn. |
 | Slash commands in prompts | Only `/compact`, `/clear` and custom commands and skills run; other built-ins get an error result. |
 | `mcpServers` keys | Two keys that make the same tool names (`a.b` and `a_b` both give `mcp__a_b__*`) are refused. |
+| `outputFormat` | The schema's root must describe an object (the answer is a tool call's input), at most 100,000 characters; the answer at most 500,000. `MAX_STRUCTURED_OUTPUT_RETRIES` counts attempts, replies without the call included. |
 
-Not supported yet: the `hooks` option (programmatic hooks), `tools`, `outputFormat` (structured
-output), `settings` and `managedSettings`, `skills`, `toolAliases`, `permissionPrompts`,
+Not supported yet: `tools`, `settings` and `managedSettings`, `skills`, `toolAliases`, `permissionPrompts`,
 `persistSession: false` (sessions are always saved), `maxBudgetUsd`, `maxThinkingTokens` and
 `setMaxThinkingTokens()`, `fallbackModel`, `plugins`, `rewindFiles()`, `onElicitation` (MCP
 elicitation requests are declined), session stores, `streamInput()`, `supportedModels()`,
-`supportedAgents()`, `accountInfo()`, and the remaining control methods. `hooks`, `tools`,
-`sandbox` (use `dawg.sandbox`), `outputFormat`, `settings`, `managedSettings`, `skills`,
+`supportedAgents()`, `accountInfo()`, and the remaining control methods. `tools`,
+`sandbox` (use `dawg.sandbox`), `settings`, `managedSettings`, `skills`,
 `toolAliases`, `permissionPrompts`, `persistSession: false`, `permissionPromptToolName`,
 `extraArgs` and the options for running Claude Code's executable are refused with an error, since
 running without them could let through what they were meant to stop or keep what they were meant

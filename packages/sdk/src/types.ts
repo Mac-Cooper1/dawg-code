@@ -5,6 +5,7 @@
  * `Options.dawg` and in the `dawg_event` message; README.md lists the differences.
  */
 import type { EngineEvent, PermissionMode } from "@dawg/protocol";
+import type { HookCallbackMatcher, HookEvent } from "./hook-types.ts";
 
 export type { EngineEvent, PermissionMode };
 
@@ -216,10 +217,19 @@ interface ResultFields {
 
 /** The end of one prompt's turn. */
 export type SDKResultMessage =
-  | (ResultFields & { subtype: "success"; result: string })
   | (ResultFields & {
-      /** `error_max_turns`: the turn reached `maxTurns`. Otherwise it failed or was interrupted. */
-      subtype: "error_max_turns" | "error_during_execution";
+      subtype: "success";
+      result: string;
+      /** With `outputFormat`: the answer, which matched the schema. */
+      structured_output?: unknown;
+    })
+  | (ResultFields & {
+      /**
+       * `error_max_turns`: the turn reached `maxTurns`. `error_max_structured_output_retries`: no
+       * answer matched `outputFormat`'s schema in the attempts allowed. Otherwise it failed or was
+       * interrupted.
+       */
+      subtype: "error_max_turns" | "error_max_structured_output_retries" | "error_during_execution";
       errors: string[];
     });
 
@@ -488,6 +498,14 @@ export type SystemPromptOption =
   /** dawg's own instructions, with `append` after them. "claude_code" is accepted for ports. */
   | { type: "preset"; preset: "dawg" | "claude_code"; append?: string };
 
+/** Structured output: each prompt's answer is a JSON object that follows the schema (draft-07). */
+export interface JsonSchemaOutputFormat {
+  type: "json_schema";
+  schema: Record<string, unknown>;
+}
+
+export type OutputFormat = JsonSchemaOutputFormat;
+
 /** dawg's own options: where the model comes from, consent, and what else to see. */
 export interface DawgOptions {
   /**
@@ -537,6 +555,8 @@ export interface Options {
   env?: Record<string, string | undefined>;
   /** With `resume` or `continue`: work in a copy of the session, leaving it as it was. */
   forkSession?: boolean;
+  /** Hook callbacks, by event: they run with the settings' hooks, needing no approval. */
+  hooks?: Partial<Record<HookEvent, HookCallbackMatcher[]>>;
   /** Also yield `stream_event` messages as the model writes. */
   includePartialMessages?: boolean;
   /** Most model requests per prompt. */
@@ -545,6 +565,8 @@ export interface Options {
   mcpServers?: Record<string, McpServerConfig>;
   /** The model id. Default the endpoint's only (or only loaded) model. */
   model?: string;
+  /** Each prompt's answer as JSON that follows a schema, in the result's `structured_output`. */
+  outputFormat?: OutputFormat;
   permissionMode?: PermissionMode;
   /** A session id to resume. */
   resume?: string;

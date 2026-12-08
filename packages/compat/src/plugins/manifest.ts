@@ -65,7 +65,6 @@ export const UNSUPPORTED_FIELDS: Readonly<Record<string, string>> = {
     "engines is not checked: dawg does not compare its version with what the plugin asks for.",
   network:
     "network is not enforced: the plugin's hooks and servers reach the network as they like.",
-  workflows: "workflows are not supported yet.",
   experimental: "experimental components (themes, monitors) are not supported.",
 };
 

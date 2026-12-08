@@ -16,6 +16,7 @@ import {
 import type {
   ClientCapabilities,
   ForkPoint,
+  OutputFormat,
   PermissionMode,
   SessionSummary as ProtocolSummary,
   SessionStatus,
@@ -43,6 +44,7 @@ import {
   type SessionWriter,
   type SessionSummary as StoredSummary,
 } from "../session/index.ts";
+import { StructuredOutput } from "../structured-output/index.ts";
 import { CODE_TOOLS, CORE_TOOLS, SCHEDULING_TOOLS, WEB_TOOLS } from "../tools/index.ts";
 import { INTERACTIVE_TOOLS } from "../tools/interactive/index.ts";
 import { type CodeTrust, NO_CODE_TRUST } from "../trust/index.ts";
@@ -127,6 +129,7 @@ export class Engine {
         ...options.capabilities,
       },
       settingsFlags: options.settingsFlags,
+      ...(options.callbackHooks === undefined ? {} : { callbackHooks: options.callbackHooks }),
       externalImports: options.externalImports ?? "block",
       ripgrepPath: options.ripgrepPath ?? null,
       generateTitles: options.generateTitles ?? true,
@@ -260,6 +263,8 @@ export class Engine {
     await assertDirectory(cwd);
     // Added (round 4): `--agents`, read whole before anything is written.
     const sessionAgents = sessionAgentsOf(options.agents);
+    // Added (round 7 follow-up): so is the output schema.
+    const output = structuredOutputOf(options.outputFormat);
     // A worktree session belongs to its main project: personal settings come from there.
     const projectDir = options.projectDir === undefined ? cwd : path.resolve(options.projectDir);
     if (projectDir !== cwd) await assertDirectory(projectDir);
@@ -366,6 +371,7 @@ export class Engine {
       ...(options.mcpServers === undefined ? {} : { mcpServers: options.mcpServers }),
       ...(options.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
       ...(sessionAgents === undefined ? {} : { sessionAgents }),
+      ...(output === undefined ? {} : { output }),
       ...main.parts,
       settings,
       settingsStamp,
@@ -500,6 +506,13 @@ export class Engine {
         throw new RuntimeError(
           "InvalidState",
           "This session is open already, so its agents stay as they are. Close it to open it with others.",
+        );
+      }
+      // Added (round 7 follow-up): and its output schema.
+      if (options.outputFormat !== undefined) {
+        throw new RuntimeError(
+          "InvalidState",
+          "This session is open already, so its output schema stays as it is. Close it to open it with another.",
         );
       }
       if (options.capabilities !== undefined) live.setCapabilities(options.capabilities);
@@ -691,6 +704,8 @@ export class Engine {
       ...(effort === null ? {} : { effort }),
       // Round 5: the new session runs as the same agent, or as none when it ran as none.
       agent: old.agentName,
+      // Round 7 follow-up: and still owes its answers in the same shape.
+      ...(old.outputFormat === null ? {} : { outputFormat: old.outputFormat }),
     };
     await old.close("clear");
     return this.createSession(options, "clear", { agentFromProject: old.agentFromProject });
@@ -719,6 +734,8 @@ export class Engine {
     const ctx = this.#ctx;
     // Added (round 4): `--agents` with `--resume`, read whole before the session opens.
     const sessionAgents = sessionAgentsOf(options.agents);
+    // Added (round 7 follow-up): the output schema for this opening, likewise.
+    const output = structuredOutputOf(options.outputFormat);
     const writer = await this.#withStoreErrors(() => this.store.open(cwd, sessionId));
     try {
       const paths = await this.store.paths(cwd, sessionId);
@@ -787,6 +804,7 @@ export class Engine {
         ...(options.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
         // Round 4: likewise the agents given for this opening (`--agents` with `--resume`).
         ...(sessionAgents === undefined ? {} : { sessionAgents }),
+        ...(output === undefined ? {} : { output }),
         ...main.parts,
         settings,
         settingsStamp,
@@ -824,6 +842,8 @@ export class Engine {
       mainAgent?: MainAgent;
       agents?: SubagentManager;
       startNotices?: string[];
+      /** Added (round 7 follow-up): its structured output, for this opening. */
+      output?: StructuredOutput;
     },
   ): Promise<SessionRuntime> {
     const ctx = this.#ctx;
@@ -868,6 +888,7 @@ export class Engine {
         ...(agents === undefined ? {} : { agents }),
         ...(init.mainAgent === undefined ? {} : { mainAgent: init.mainAgent }),
         ...(init.startNotices === undefined ? {} : { startNotices: init.startNotices }),
+        ...(init.output === undefined ? {} : { output: init.output }),
       });
       this.#open.set(sessionId, runtime);
       return runtime;
@@ -1083,6 +1104,17 @@ function storedStatus(sidecar: Sidecar | null, failed: boolean): SessionStatus {
  * Added (round 4): the session's own agents (`session.create`'s and `session.resume`'s `agents`,
  * the command line's `--agents`), read whole: a value with any problem is refused, naming each.
  */
+/** Added (round 7 follow-up): `outputFormat`, compiled before anything is written. */
+function structuredOutputOf(format: OutputFormat | undefined): StructuredOutput | undefined {
+  if (format === undefined) return undefined;
+  const output = StructuredOutput.from(format);
+  if (output instanceof StructuredOutput) return output;
+  throw new RuntimeError(
+    "InvalidParams",
+    `The output schema (outputFormat) cannot be used: ${output.problem}`,
+  );
+}
+
 function sessionAgentsOf(
   value: Readonly<Record<string, unknown>> | undefined,
 ): AgentDefinition[] | undefined {

@@ -237,6 +237,16 @@ function parseAutoMode(value: unknown, path: string, into: ParsedSettings): void
     const dotted = `autoMode.${key}`;
     if (Object.hasOwn(AUTO_MODE_LISTS, key)) {
       const name = AUTO_MODE_LISTS[key as keyof typeof AUTO_MODE_LISTS];
+      // Round 7 follow-up: a value that is not a list is read as if it were not there, so it
+      // never takes dawg's defaults away by mistake; an empty list still does, as documented.
+      if (!Array.isArray(entry)) {
+        into.problems.push({
+          path,
+          key: dotted,
+          message: `Expected a list of strings, found ${describe(entry)}; ignored, as if it were not there.`,
+        });
+        continue;
+      }
       out[name] = readStringList(entry, dotted, path, into.problems);
     } else if (key === "classifyAllShell") {
       if (typeof entry === "boolean") out.classifyAllShell = entry;

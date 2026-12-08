@@ -7,8 +7,10 @@ import type {
   Effort,
   ErrorInfo,
   ForkPoint,
+  OutputFormat,
   PermissionMode,
   StopReason,
+  TurnStructuredOutput,
   Usage,
 } from "@dawg/protocol";
 import type { ModelClient } from "../contracts/model.ts";
@@ -22,6 +24,7 @@ import type {
 } from "../contracts/prompt.ts";
 import type { AnyTool, ToolLimits } from "../contracts/tools.ts";
 import type { SearchProvider } from "../contracts/web.ts";
+import type { CallbackHook } from "../hooks/callback.ts";
 import type { IdKind, LoopLimits } from "../loop/types.ts";
 import type { LspManagerOptions } from "../lsp/manager.ts";
 import type { McpManagerOptions } from "../mcp/manager.ts";
@@ -126,6 +129,11 @@ export interface EngineOptions {
   capabilities?: Partial<ClientCapabilities>;
   /** Command-line settings (`--allowedTools`, `--permission-mode`...), highest precedence. */
   settingsFlags?: SettingsFlags;
+  /**
+   * Added (Phase 5, round 7 follow-up): the embedding program's own hook callbacks
+   * (`@dawg/sdk`'s `options.hooks`, ../hooks/callback.ts), for every session. Default none.
+   */
+  callbackHooks?: readonly CallbackHook[];
   /** Whether project instruction files may import files from outside the project. */
   externalImports?: "allow" | "block";
   /** The ripgrep binary for Grep and Glob, or null to look one up. */
@@ -235,6 +243,11 @@ export interface NewSessionOptions extends OpenSessionOptions {
    * agent, whatever the setting names.
    */
   agent?: string | null;
+  /**
+   * Added (round 7 follow-up): structured output (../structured-output): every turn ends with an
+   * answer that matches the schema. InvalidParams when the schema cannot be used.
+   */
+  outputFormat?: OutputFormat;
 }
 
 /**
@@ -247,6 +260,8 @@ export interface ResumeSessionOptions extends OpenSessionOptions {
   strictMcpConfig?: boolean;
   /** Added (round 4, subagents): the session's own agents for this opening, as for a new one. */
   agents?: Readonly<Record<string, unknown>>;
+  /** Added (round 7 follow-up): structured output for this opening, as for a new one. */
+  outputFormat?: OutputFormat;
 }
 
 export interface ForkSessionOptions extends OpenSessionOptions {
@@ -279,6 +294,8 @@ export interface TurnOutcome {
   /** The session's usage when the turn ended. */
   usage: Usage | null;
   durationMs: number;
+  /** Added (round 7 follow-up): in a session with an `outputFormat`, the turn's answer. */
+  structuredOutput?: TurnStructuredOutput;
 }
 
 export interface CompactionOutcome {

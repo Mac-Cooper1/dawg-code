@@ -672,6 +672,12 @@ export const CommandInfoSchema = z.object({
    * name). Missing when it is not a plugin's. `source` then says where the plugin is turned on.
    */
   plugin: z.string().optional(),
+  /**
+   * Added (Phase 5, round 7 follow-up): true for a saved workflow or a plugin's workflow run as
+   * a command (`/<meta.name>`, `/<plugin>:<meta.name>`); the text after the name is the
+   * script's `args`. `kind` stays "command" and `source` says whose it is. Missing otherwise.
+   */
+  workflow: z.boolean().optional(),
 });
 export type CommandInfo = z.infer<typeof CommandInfoSchema>;
 

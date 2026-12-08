@@ -15,7 +15,8 @@
  *   `DAWG_PROJECT_DIR`. The project is the working directory.
  * - Handler types: `command` (./command.ts), `http` (./http.ts), `prompt` (./prompt.ts), `agent`
  *   (./agent.ts) and `mcp_tool` (./mcp-tool.ts), each on the events the reference lists for it.
- *   Only command hooks run in the background (`async`).
+ *   Only command hooks run in the background (`async`). Round 7 follow-up: the embedding
+ *   program's own callbacks (./callback.ts) run with them, first, needing no consent.
  * - Timeouts: 600 s for command, http and mcp_tool handlers (30 s on UserPromptSubmit and the
  *   model-switch events), 30 s for prompt, 60 s for agent; on SessionEnd 1.5 s for a handler
  *   without its own (with one, up to 60 s); a handler's `timeout` (seconds) wins.
@@ -36,6 +37,7 @@ import {
 } from "@dawg/compat";
 import {
   type CompatSource,
+  type ContentPart,
   type ElicitationContent,
   type ElicitationField,
   type ElicitationResponse,
@@ -47,6 +49,12 @@ import type { Emit } from "../loop/types.ts";
 import { canonicalJson, definitionsIn, hookId, needsConsent } from "../trust/definitions.ts";
 import type { CodeTrust } from "../trust/index.ts";
 import { type HookAgents, runAgentHook } from "./agent.ts";
+import {
+  type CallbackHook,
+  callbackDefinition,
+  interpretCallback,
+  runCallbackHook,
+} from "./callback.ts";
 import { runCommand } from "./command.ts";
 import { type FileChangeEvent, FileWatcher, matcherFiles, type WatchFolder } from "./file-watch.ts";
 import { runHttpHook } from "./http.ts";
@@ -54,6 +62,7 @@ import { matcherMatches } from "./match.ts";
 import { type HookMcp, runMcpToolHook } from "./mcp-tool.ts";
 import { capText, type HandlerResult, interpretHandler, interpretRun } from "./output.ts";
 import { runPromptHook } from "./prompt.ts";
+import { updatedToolOutput } from "./updated-output.ts";
 
 /** Default timeouts, documented per event. */
 export interface HookTimeouts {
@@ -161,6 +170,12 @@ export interface SessionHooksOptions {
   timeouts?: Partial<HookTimeouts>;
   /** What http, prompt, agent and mcp_tool handlers run on. */
   services?: HookServices;
+  /**
+   * Added (Phase 5, round 7 follow-up): the embedding program's own callbacks (./callback.ts),
+   * which fire where the settings' hooks do and run first. No consent, switch or setting applies
+   * to them.
+   */
+  callbackHooks?: readonly CallbackHook[];
 }
 
 /** What hooks ask of the session, beyond the decision their event takes. */
@@ -179,6 +194,12 @@ export interface PreToolUseVerdict extends HookEffects {
   reason: string | null;
   /** The whole new input for the call. */
   updatedInput: Record<string, unknown> | null;
+}
+
+/** Added (round 7 follow-up): PostToolUse's effects, with the output the model gets instead. */
+export interface PostToolUseVerdict extends HookEffects {
+  /** `updatedToolOutput` (or, for an MCP tool, `updatedMCPToolOutput`) as the result; or null. */
+  updatedOutput: ContentPart[] | null;
 }
 
 export interface PromptVerdict extends HookEffects {
@@ -452,11 +473,16 @@ export class SessionHooks {
   #watcher: FileWatcher | null = null;
   /** Added (round 5): where FileChanged matchers' names are, the shell's folder (CwdChanged). */
   #watchCwd: string;
+  /** Added (round 7 follow-up): the program's callbacks, as hook definitions. */
+  readonly #callbacks: readonly HookDefinition[];
+  readonly #isCallback: ReadonlySet<HookDefinition>;
 
   constructor(options: SessionHooksOptions) {
     this.#o = options;
     this.#timeouts = { ...DEFAULT_HOOK_TIMEOUTS, ...options.timeouts };
     this.#watchCwd = options.cwd;
+    this.#callbacks = (options.callbackHooks ?? []).map(callbackDefinition);
+    this.#isCallback = new Set(this.#callbacks);
   }
 
   /** Reads the hooks from the settings files. Called at start and when they change. */
@@ -477,6 +503,7 @@ export class SessionHooks {
 
   /** True when some supported handler for `event` exists (before matchers, trust and switches). */
   has(event: RunningEvent): boolean {
+    if (this.#callbacksFor(event).length > 0) return true;
     if (this.#o.subagent !== undefined && !SUBAGENT_EVENTS.has(event)) {
       // Round 5: an agent file's own hooks run on more of its events than the settings' do.
       const loaded = this.#loaded;
@@ -490,6 +517,7 @@ export class SessionHooks {
 
   /** `has`, counting `extra` (an agent file's own hooks) too. */
   #hasAny(event: RunningEvent, extra: readonly HookDefinition[]): boolean {
+    if (this.#callbacksFor(event).length > 0) return true;
     const loaded = this.#loaded;
     if (loaded === null || loaded.disabledBy !== null) return false;
     return [...loaded.hooks, ...extra].some(
@@ -582,13 +610,16 @@ export class SessionHooks {
   #watchMatcherFiles(): void {
     if (this.#o.watchFiles === undefined || this.#o.watchFiles === false) return;
     const loaded = this.#loaded;
-    const hooks =
-      loaded === null || loaded.disabledBy !== null
+    const hooks = [
+      // Round 7 follow-up: the files the program's FileChanged callbacks name are watched too.
+      ...this.#callbacksFor("FileChanged"),
+      ...(loaded === null || loaded.disabledBy !== null
         ? []
         : [...loaded.hooks, ...(this.#o.agentHooks ?? [])].filter(
             (h) =>
               h.event === "FileChanged" && hookSupport(h, loaded.http).status !== "not-supported",
-          );
+          )),
+    ];
     const files = [...new Set(hooks.flatMap((h) => matcherFiles(h.matcher, this.#watchCwd)))];
     if (files.length === 0 && this.#watcher === null) return;
     this.#ensureWatcher()?.setFixed(files);
@@ -687,7 +718,7 @@ export class SessionHooks {
     durationMs: number | null;
     signal: AbortSignal;
     ifMatches?: (rule: string) => boolean;
-  }): Promise<HookEffects> {
+  }): Promise<PostToolUseVerdict> {
     const ran = await this.#run("PostToolUse", {
       matchValue: call.toolName,
       ...alsoMatch(call.toolName),
@@ -715,7 +746,8 @@ export class SessionHooks {
         `A PostToolUse hook (${label(r.hook)}) reported a problem with the ${call.toolName} call: ${r.result.reason ?? "no reason given"}`,
       );
     }
-    return effects;
+    const given = ran.map((r) => r.result.updatedOutput);
+    return { ...effects, updatedOutput: updatedToolOutput(call.toolName, given) };
   }
 
   async userPromptSubmit(prompt: { text: string; signal: AbortSignal }): Promise<PromptVerdict> {
@@ -1550,21 +1582,37 @@ export class SessionHooks {
     return effects;
   }
 
+  /**
+   * Added (round 7 follow-up): the program's callbacks for `event`, in this session: where the
+   * settings' hooks fire (a subagent's tool events), whatever the settings say.
+   */
+  #callbacksFor(event: string): readonly HookDefinition[] {
+    if (this.#o.subagent !== undefined && !SUBAGENT_EVENTS.has(event)) return [];
+    return this.#callbacks.filter((hook) => hook.event === event);
+  }
+
   /** The handlers that apply to this run, before consent and switches. */
   #candidates(event: RunningEvent, ctx: RunContext): HookDefinition[] {
     const loaded = this.#loaded;
-    if (loaded === null || loaded.disabledBy !== null) return [];
+    const usable = loaded === null || loaded.disabledBy !== null ? null : loaded;
     const out: HookDefinition[] = [];
     const seen = new Set<string>();
     // An agent file's own hooks come after the settings' (round 4, subagents).
-    const own = [...(this.#o.agentHooks ?? []), ...(ctx.agentHooks ?? [])];
+    const own = usable === null ? [] : [...(this.#o.agentHooks ?? []), ...(ctx.agentHooks ?? [])];
     // Round 5: in a subagent, the settings' hooks fire on its tool events only; its own file's
     // hooks fire on the other events it has too.
     const settings =
-      this.#o.subagent !== undefined && !SUBAGENT_EVENTS.has(event) ? [] : loaded.hooks;
-    for (const hook of [...settings, ...own]) {
+      usable === null || (this.#o.subagent !== undefined && !SUBAGENT_EVENTS.has(event))
+        ? []
+        : usable.hooks;
+    // Round 7 follow-up: the program's callbacks come first, as a command line's flags do.
+    for (const hook of [...this.#callbacksFor(event), ...settings, ...own]) {
       if (hook.event !== event) continue;
-      if (hookSupport(hook, loaded.http).status === "not-supported") continue;
+      if (
+        !this.#isCallback.has(hook) &&
+        (usable === null || hookSupport(hook, usable.http).status === "not-supported")
+      )
+        continue;
       if (hook.handler.type === "mcp_tool" && ctx.mcpReady === false) continue;
       if (
         ctx.matchValue !== null &&
@@ -1706,6 +1754,17 @@ export class SessionHooks {
       });
     }
     try {
+      // Round 7 follow-up: only a callback the program registered is run as one; a settings
+      // file that names the type never gets here (it is not a documented type).
+      if (this.#isCallback.has(hook)) {
+        const run = await runCallbackHook({
+          ...common,
+          url: handler.url ?? "",
+          authorization: handler.headers.Authorization ?? "",
+          body: input.json,
+        });
+        return interpretCallback(event, handler, run);
+      }
       switch (handler.type) {
         case "http": {
           const policy = this.#loaded?.http ?? { allowedUrls: null, allowedEnvVars: null };
@@ -1782,16 +1841,17 @@ export class SessionHooks {
 
   async #run(event: RunningEvent, ctx: RunContext): Promise<Ran[]> {
     const candidates = this.#candidates(event, ctx);
-    // An agent file's own hooks were consented to with the file (../agents), so only the
-    // settings' hooks are checked here.
+    // An agent file's own hooks were consented to with the file (../agents), and the program's
+    // callbacks are its own code, so only the settings' hooks are checked here.
     const own = new Set([...(this.#o.agentHooks ?? []), ...(ctx.agentHooks ?? [])]);
-    const hooks = [
-      ...(await this.#permitted(
-        candidates.filter((hook) => !own.has(hook)),
+    const trusted = (hook: HookDefinition) => own.has(hook) || this.#isCallback.has(hook);
+    const permitted = new Set(
+      await this.#permitted(
+        candidates.filter((hook) => !trusted(hook)),
         ctx.turnId,
-      )),
-      ...candidates.filter((hook) => own.has(hook)),
-    ];
+      ),
+    );
+    const hooks = candidates.filter((hook) => trusted(hook) || permitted.has(hook));
     if (hooks.length === 0) return [];
     const object = this.#input(event, ctx.fields);
     const env = this.#env();

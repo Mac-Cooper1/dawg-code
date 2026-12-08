@@ -13,10 +13,16 @@
  * it in the project's code approvals (./trust.ts), like the project's hooks. The person's own
  * saved workflows need no approval.
  *
+ * Round 7 follow-up: a plugin's workflows (`workflows/*.js` in the plugin, or what its manifest's
+ * `workflows` names) join the set as `<plugin>:<meta.name>`, as documented. Only plugins that are
+ * on and approved give theirs (compat's resolvePlugins); each keeps the text read with its
+ * plugin, which that approval covers (./manager.ts runs nothing else).
+ *
  * Reading never throws: a file that cannot be used is listed with why, and never runs.
  */
 import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import type { PluginWorkflow } from "@dawg/compat";
 import type { CompatSource } from "@dawg/protocol";
 import { isCommandName, MAX_SCRIPT_CHARS, type ParsedScript, parseScript } from "./script.ts";
 
@@ -32,6 +38,11 @@ export interface SavedWorkflow {
   problem: string | null;
   /** The file of the same name that wins over this one, or null. */
   shadowedBy: string | null;
+  /**
+   * Added (round 7 follow-up): the plugin it comes from, by id and name, or null for one saved
+   * in a `workflows` folder. Its `script` is then the text the plugin's approval covers.
+   */
+  plugin: { id: string; name: string } | null;
 }
 
 export interface SavedWorkflowSet {
@@ -141,6 +152,7 @@ export async function readSavedWorkflow(
     parsed: null,
     problem,
     shadowedBy: null,
+    plugin: null,
   });
   let script: string;
   try {
@@ -180,7 +192,49 @@ export async function readSavedWorkflow(
     parsed,
     problem: null,
     shadowedBy: null,
+    plugin: null,
   };
+}
+
+/**
+ * Round 7 follow-up: one of a plugin's workflows, read from the text compat read with the plugin
+ * (never the file again: what runs is what the plugin's approval covers). Named
+ * `<plugin>:<meta.name>`. Never throws.
+ */
+export function pluginSavedWorkflow(workflow: PluginWorkflow): SavedWorkflow {
+  const plugin = { id: workflow.source.plugin ?? workflow.plugin, name: workflow.plugin };
+  const base: SavedWorkflow = {
+    name: `${workflow.plugin}:${path.basename(workflow.path, ".js")}`,
+    path: workflow.path,
+    source: workflow.source,
+    script: workflow.script,
+    parsed: null,
+    problem: workflow.problem,
+    shadowedBy: null,
+    plugin,
+  };
+  if (workflow.problem !== null || workflow.script === null) {
+    return { ...base, problem: workflow.problem ?? "The file could not be read." };
+  }
+  let script = workflow.script;
+  if (script.charCodeAt(0) === 0xfeff) script = script.slice(1);
+  if (script.length > MAX_SCRIPT_CHARS) {
+    return { ...base, problem: "It is too large to be a workflow script." };
+  }
+  let parsed: ParsedScript;
+  try {
+    parsed = parseScript(script);
+  } catch (error) {
+    return { ...base, problem: error instanceof Error ? error.message : String(error) };
+  }
+  if (!isCommandName(parsed.meta.name)) {
+    return {
+      ...base,
+      parsed,
+      problem: `Its meta.name “${parsed.meta.name}” cannot be run by name: use letters, digits, dots, dashes and underscores.`,
+    };
+  }
+  return { ...base, name: `${workflow.plugin}:${parsed.meta.name}`, script, parsed };
 }
 
 async function listScripts(dir: string): Promise<string[]> {
@@ -196,11 +250,15 @@ async function listScripts(dir: string): Promise<string[]> {
   }
 }
 
-/** Every saved workflow for a session in `cwd` (or only the person's, with `cwd` null). */
+/**
+ * Every saved workflow for a session in `cwd` (or only the person's, with `cwd` null), then the
+ * workflows of the plugins in force (round 7 follow-up).
+ */
 export async function loadSavedWorkflows(options: {
   homeDir: string;
   cwd: string | null;
   projectDir: string | null;
+  plugins?: readonly PluginWorkflow[];
 }): Promise<SavedWorkflowSet> {
   const all: SavedWorkflow[] = [];
   const byName = new Map<string, SavedWorkflow>();
@@ -233,6 +291,19 @@ export async function loadSavedWorkflows(options: {
       if (earlier !== undefined) earlier.shadowedBy = saved.path;
       byName.set(saved.name, saved);
     }
+  }
+  // A plugin's names carry its name, so they never meet a saved one's; within a plugin the first
+  // file of a name is used, as within one folder.
+  for (const workflow of options.plugins ?? []) {
+    const saved = pluginSavedWorkflow(workflow);
+    all.push(saved);
+    if (saved.problem !== null) continue;
+    const earlier = byName.get(saved.name);
+    if (earlier !== undefined) {
+      saved.shadowedBy = earlier.path;
+      continue;
+    }
+    byName.set(saved.name, saved);
   }
   return { all, byName };
 }

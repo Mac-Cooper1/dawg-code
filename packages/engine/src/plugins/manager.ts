@@ -1047,12 +1047,16 @@ export class PluginManager {
         projectDir: record.projectPath,
         homeDir: this.#o.homeDir,
       });
-      await editDawgSettingsFile(file, (data) => {
-        if (isObject(data.enabledPlugins) && id in data.enabledPlugins) {
-          delete data.enabledPlugins[id];
-          if (Object.keys(data.enabledPlugins).length === 0) delete data.enabledPlugins;
-        }
-      });
+      await editDawgSettingsFile(
+        file,
+        (data) => {
+          if (isObject(data.enabledPlugins) && id in data.enabledPlugins) {
+            delete data.enabledPlugins[id];
+            if (Object.keys(data.enabledPlugins).length === 0) delete data.enabledPlugins;
+          }
+        },
+        { homeDir: this.#o.homeDir },
+      );
     } catch {
       // A settings file that cannot be written keeps its line; the plugin is gone either way.
     }
@@ -1084,11 +1088,15 @@ export class PluginManager {
   ): Promise<string> {
     try {
       const file = dawgSettingsPath(scope, { projectDir, homeDir: this.#o.homeDir });
-      const result = await editDawgSettingsFile(file, (data) => {
-        const map = isObject(data.enabledPlugins) ? data.enabledPlugins : {};
-        map[id] = enabled;
-        data.enabledPlugins = map;
-      });
+      const result = await editDawgSettingsFile(
+        file,
+        (data) => {
+          const map = isObject(data.enabledPlugins) ? data.enabledPlugins : {};
+          map[id] = enabled;
+          data.enabledPlugins = map;
+        },
+        { homeDir: this.#o.homeDir },
+      );
       return result.path;
     } catch (error) {
       if (error instanceof SettingsWriteError) throw refused(error.message);

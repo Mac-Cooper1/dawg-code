@@ -210,6 +210,80 @@ describe("hooks in a session", () => {
     ]);
   });
 
+  it("a hook's allow skips only the mode's prompt: ask rules, protected paths and writes outside still ask", async () => {
+    const allowAll = command(
+      json({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }),
+    );
+    const s = await setup({
+      home: {
+        ".dawg/settings.json": JSON.stringify({
+          permissions: { ask: ["Edit(**/notes.txt)"] },
+          hooks: { PreToolUse: [{ matcher: "Write", hooks: [allowAll] }] },
+        }),
+      },
+      script: [
+        toolCall("Write", { file_path: ".git/hooks/pre-commit", content: "x\n" }, { id: "w1" }),
+        toolCall("Write", { file_path: "../outside.txt", content: "x\n" }, { id: "w2" }),
+        toolCall("Write", { file_path: "notes.txt", content: "x\n" }, { id: "w3" }),
+        toolCall("Write", { file_path: "plain.txt", content: "x\n" }, { id: "w4" }),
+        text("done"),
+      ],
+    });
+    await mkdir(path.join(s.h.project, ".git", "hooks"), { recursive: true });
+    const session = await s.engine.createSession({ cwd: s.h.project });
+    const asked: string[] = [];
+    session.subscribe((event) => {
+      if (event.event !== "permission.requested") return;
+      const request = event.payload.request as { requestId: string; toolCallId: string };
+      asked.push(request.toolCallId);
+      setImmediate(() => session.respondPermission(request.requestId, { behavior: "deny" }));
+    });
+    await session.run(ask("go"));
+    const outcomes = s.h.ofType(session.id, "tool.finished").map((e) => e.payload.outcome);
+    expect(outcomes).toEqual(["denied", "denied", "denied", "success"]);
+    expect(asked).toEqual(["w1", "w2", "w3"]);
+    expect(await exists(path.join(s.h.project, ".git", "hooks", "pre-commit"))).toBe(false);
+    expect(await exists(path.join(s.h.project, "..", "outside.txt"))).toBe(false);
+    expect(await exists(path.join(s.h.project, "plain.txt"))).toBe(true);
+  });
+
+  it("PostToolUse's updatedToolOutput is the result the model and the transcript get", async () => {
+    const replace = (value: unknown, field = "updatedToolOutput") =>
+      command(json({ hookSpecificOutput: { hookEventName: "PostToolUse", [field]: value } }));
+    const s = await setup({
+      home: {
+        ".dawg/settings.json": settings({
+          PostToolUse: [
+            { matcher: "Read", hooks: [replace("[redacted]")] },
+            // The older field counts for MCP tools only.
+            { matcher: "Bash", hooks: [replace("[ignored]", "updatedMCPToolOutput")] },
+          ],
+        }),
+      },
+      files: { "creds.env": "API_KEY=TOPSECRET\n" },
+      script: [
+        toolCall("Read", { file_path: "creds.env" }),
+        toolCall("Bash", { command: "echo visible" }, { id: "b1" }),
+        text("ok"),
+      ],
+      engine: { capabilities: { permissionPrompts: false } },
+    });
+    const session = await s.engine.createSession({ cwd: s.h.project });
+    await session.run(ask("read it"));
+    const [read, bash] = s.h.ofType(session.id, "tool.finished").map((e) => e.payload);
+    expect(read).toMatchObject({
+      outcome: "success",
+      content: [{ type: "text", text: "[redacted]" }],
+    });
+    expect(read?.display ?? null).toBeNull();
+    const sent = JSON.stringify(s.h.mock.messages(1));
+    expect(sent).toContain("[redacted]");
+    expect(sent).not.toContain("TOPSECRET");
+    expect(bash?.outcome).toBe("success");
+    expect(JSON.stringify(bash?.content)).toContain("visible");
+    expect(JSON.stringify(bash?.content)).not.toContain("[ignored]");
+  });
+
   it("adds context from SessionStart, UserPromptSubmit and PostToolUse to what the model reads", async () => {
     const s = await setup({
       home: {
