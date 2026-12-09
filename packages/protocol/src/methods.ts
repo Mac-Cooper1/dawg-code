@@ -65,6 +65,13 @@ export const ClientCapabilitiesSchema = z
     planApproval: z.boolean().default(true),
     /** An MCP server's requests for input (form and URL modes); headless runs turn it off. */
     elicitation: z.boolean().default(true),
+    /**
+     * Added (Phase 5, round 8): also send the events of the subagents (their own sessions) of the
+     * sessions open on this connection, as `@dawg/sdk` turns them into messages. Off by default.
+     */
+    subagentEvents: z.boolean().optional(),
+    /** Added (Phase 5, round 8): stream tool calls' input on `message.delta` (library.ts). */
+    toolInputDeltas: z.boolean().optional(),
   })
   .prefault({});
 export type ClientCapabilities = z.infer<typeof ClientCapabilitiesSchema>;

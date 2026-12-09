@@ -799,6 +799,11 @@ export class SessionRuntime {
         projectDir: init.sidecar?.projectDir ?? cwd,
         contextWindow: init.connection.client.endpoint.contextWindow,
         ...(plugins === null ? {} : { plugins: plugins.skills }),
+        // Round 8: the embedding program's limit on the main conversation's skills.
+        ...(init.subagent === undefined && init.ctx.skillNames !== undefined
+          ? { only: init.ctx.skillNames }
+          : {}),
+        ...(init.ctx.noSkillShell === true ? { noShell: true } : {}),
       }));
     const sessionId = init.writer.sessionId;
     let opened: SessionRuntime | null = null;
@@ -4068,6 +4073,8 @@ export class SessionRuntime {
       probeContext: () => this.#probeContext(),
       canAskPermission: () =>
         this.#role?.canAskPermission() ?? this.#capabilities.permissionPrompts,
+      // Round 8: tool input as the model writes it, for a client that asked (the main session's).
+      toolInputDeltas: this.#role === null && this.#capabilities.toolInputDeltas === true,
       // Round 7: auto mode's judge, asked only about calls auto mode leaves to it.
       autoMode: this.#autoModeJudge(),
       // A subagent's prompts are raised in its parent, labelled with it.
