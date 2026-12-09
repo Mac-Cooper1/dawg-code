@@ -154,7 +154,7 @@ import {
   withSkillsReattached,
 } from "../skills/index.ts";
 import { type StatusLineRunner, startStatusLine } from "../status-line/session.ts";
-import type { OutputTurn, StructuredOutput } from "../structured-output/index.ts";
+import { type OutputTurn, plainPrefix, type StructuredOutput } from "../structured-output/index.ts";
 import {
   type BackgroundTaskInfo,
   ENV_FILES_STATE_KEY,
@@ -4025,7 +4025,17 @@ export class SessionRuntime {
     if (profile.chatTemplateKwargs !== null) {
       options.extraBody = { chat_template_kwargs: profile.chatTemplateKwargs };
     }
-    return { client: this.#client, options };
+    // Round 8: structured output forces the call when its turn asked again, and its client
+    // sends the plain form if the server refuses that or the schema (../structured-output).
+    const output = this.#output;
+    if (output === null) return { client: this.#client, options };
+    const choice = output.toolChoice(this.#outputTurn, endpoint);
+    if (choice !== undefined) options.toolChoice = choice;
+    const client = output.guard(this.#client, (notice) => {
+      this.#prefix = plainPrefix(this.#prefix);
+      this.notice(notice);
+    });
+    return { client, options };
   }
 
   #recordUsage(reply: ModelReply, malformed: number, requestViewLength: number): void {

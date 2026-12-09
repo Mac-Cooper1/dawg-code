@@ -4,7 +4,8 @@
  *
  * A session opened with an `outputFormat` offers the model a `StructuredOutput` tool, and each of
  * its turns ends once the model calls it with an answer that matches the schema (JSON Schema
- * draft-07). `turn.finished` then carries the answer.
+ * draft-07, or since round 8 the draft its `$schema` names). `turn.finished` then carries the
+ * answer.
  */
 import { z } from "zod";
 
@@ -12,7 +13,8 @@ import { z } from "zod";
 export const OutputFormatSchema = z.object({
   type: z.literal("json_schema"),
   /**
-   * A JSON Schema, checked with draft-07; a `$schema` naming another draft is refused. Its root
+   * A JSON Schema, checked with draft-07, or (round 8) with the draft its `$schema` names:
+   * 2019-09, 2020-12 or draft-06; a `$schema` naming any other draft is refused. Its root
    * describes an object (the answer is a tool call's input). `format` is not enforced. A schema
    * that does not compile, is over 100,000 characters as JSON or nests over 100 levels is
    * InvalidParams.

@@ -288,7 +288,7 @@ export class Engine {
     // Added (round 4): `--agents`, read whole before anything is written.
     const sessionAgents = sessionAgentsOf(options.agents);
     // Added (round 7 follow-up): so is the output schema.
-    const output = structuredOutputOf(options.outputFormat);
+    const output = await structuredOutputOf(options.outputFormat);
     // A worktree session belongs to its main project: personal settings come from there.
     const projectDir = options.projectDir === undefined ? cwd : path.resolve(options.projectDir);
     if (projectDir !== cwd) await assertDirectory(projectDir);
@@ -759,7 +759,7 @@ export class Engine {
     // Added (round 4): `--agents` with `--resume`, read whole before the session opens.
     const sessionAgents = sessionAgentsOf(options.agents);
     // Added (round 7 follow-up): the output schema for this opening, likewise.
-    const output = structuredOutputOf(options.outputFormat);
+    const output = await structuredOutputOf(options.outputFormat);
     const writer = await this.#withStoreErrors(() => this.store.open(cwd, sessionId));
     try {
       const paths = await this.store.paths(cwd, sessionId);
@@ -1129,9 +1129,11 @@ function storedStatus(sidecar: Sidecar | null, failed: boolean): SessionStatus {
  * the command line's `--agents`), read whole: a value with any problem is refused, naming each.
  */
 /** Added (round 7 follow-up): `outputFormat`, compiled before anything is written. */
-function structuredOutputOf(format: OutputFormat | undefined): StructuredOutput | undefined {
+async function structuredOutputOf(
+  format: OutputFormat | undefined,
+): Promise<StructuredOutput | undefined> {
   if (format === undefined) return undefined;
-  const output = StructuredOutput.from(format);
+  const output = await StructuredOutput.from(format);
   if (output instanceof StructuredOutput) return output;
   throw new RuntimeError(
     "InvalidParams",
