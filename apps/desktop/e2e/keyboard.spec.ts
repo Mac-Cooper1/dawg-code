@@ -6,7 +6,7 @@
  * the composer's menus, and checks the window follows Increase contrast, forced colours and
  * Reduce motion. A few regions are checked against ARIA snapshots, as VoiceOver would read them.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -36,6 +36,9 @@ test.beforeAll(async () => {
   }
   delete env.ELECTRON_RENDERER_URL;
   env.DAWG_HOME = dawgHome;
+  // A temporary home too, so the person's own ~/.dawg and ~/.claude files are never read.
+  env.HOME = path.join(dawgHome, "home");
+  await mkdir(env.HOME, { recursive: true });
   env.DAWG_ENGINE = "mock";
   // Instant playback: the recorded sessions settle at once, so the sidebar's order holds still.
   env.DAWG_MOCK_SPEED = "Infinity";
