@@ -18,12 +18,18 @@
  *   person asked for (`checking`). A poll that finds the same answer sends nothing.
  *
  * Lookups run one at a time per session; a request while one runs shares it.
+ *
+ * Round 8: GitLab merge requests through glab (./gitlab.ts), with the same polling; `glab mr`
+ * commands that change a merge request count as a push. The tracker also keeps the linked
+ * worktree's name git gave, for the status line's `workspace.git_worktree`.
  */
 import path from "node:path";
 import type { PullRequestLog, PullRequestStatus, Repository } from "@dawg/protocol";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import { quietEnv, readGitState } from "./git.ts";
+import type { GitLabLogRef } from "./gitlab.ts";
+import { fetchJobLog } from "./gitlab-log.ts";
 import { findProgram, searchDirs } from "./locate.ts";
 import { fetchFailedLog } from "./log.ts";
 import { type LogRef, type LookupResult, lookUpPullRequest } from "./lookup.ts";
@@ -43,8 +49,11 @@ export const REPO_FRESH_MS = 60_000;
 export interface PullRequestOptions {
   /** Runs gh and git. Default: a child process (./run.ts). */
   run?: ProcessRunner;
-  /** Finds gh or git. Default: the PATH and the usual install folders, outside the session's. */
-  find?: (name: "gh" | "git", exclude: readonly string[]) => Promise<string | null>;
+  /**
+   * Finds gh, git or glab (round 8). Default: the PATH and the usual install folders, outside the
+   * session's.
+   */
+  find?: (name: "gh" | "git" | "glab", exclude: readonly string[]) => Promise<string | null>;
   /** The folders gh and git are found in and get as their PATH. Default: ./locate.ts's. */
   dirs?: (env: NodeJS.ProcessEnv, exclude: readonly string[]) => Promise<string[]>;
   /** The environment gh and git run in. Default: the engine's own (never a settings file's). */
@@ -63,9 +72,12 @@ export interface PullRequestTrackerInit extends PullRequestOptions {
   now(): number;
 }
 
-/** A Bash command that pushes (or opens a pull request, which pushes first). */
+/**
+ * A Bash command that pushes (or opens a pull request, which pushes first), or (round 8) a
+ * `glab mr` command that changes a merge request, as Claude Code documents for its badge.
+ */
 const PUSHES =
-  /(?:^|[;&|(\s])git\s+(?:-[A-Za-z]\s+\S+\s+|--?[\w-]+(?:=\S+)?\s+)*push\b|(?:^|[;&|(\s])gh\s+pr\s+(?:create|ready|reopen)\b/;
+  /(?:^|[;&|(\s])git\s+(?:-[A-Za-z]\s+\S+\s+|--?[\w-]+(?:=\S+)?\s+)*push\b|(?:^|[;&|(\s])gh\s+pr\s+(?:create|ready|reopen)\b|(?:^|[;&|(\s])glab\s+mr\s+(?:create|new|merge|accept|update|reopen|close|approve|revoke|unapprove|rebase)\b/;
 
 export function pushesCommand(command: string): boolean {
   return PUSHES.test(command);
@@ -92,7 +104,11 @@ export class PullRequestTracker {
     checkedAt: null,
     checking: false,
   };
-  #logs = new Map<string, LogRef>();
+  #logs = new Map<string, LogRef | GitLabLogRef>();
+  /** Round 8: hosts glab said it does not know, until the person refreshes (../lookup.ts). */
+  readonly #notGitLab = new Set<string>();
+  /** Round 8: the linked worktree's name from the last read of git, or null. */
+  #worktree: string | null = null;
   readonly #watchers = new Set<unknown>();
   #timer: ReturnType<typeof setTimeout> | null = null;
   #interval = BASE_INTERVAL_MS;
@@ -117,6 +133,11 @@ export class PullRequestTracker {
   /** What is known now. */
   status(): PullRequestStatus {
     return this.#status;
+  }
+
+  /** Added (round 8): the status line's `workspace.git_worktree`; null in the main checkout. */
+  get gitWorktree(): string | null {
+    return this.#worktree;
   }
 
   get watched(): boolean {
@@ -146,6 +167,8 @@ export class PullRequestTracker {
   refresh(): Promise<PullRequestStatus> {
     if (this.#closed) return Promise.resolve(this.#status);
     this.#interval = BASE_INTERVAL_MS;
+    // glab may have been signed in to another host since.
+    this.#notGitLab.clear();
     return this.#lookUp(true);
   }
 
@@ -169,7 +192,10 @@ export class PullRequestTracker {
           run: this.#run,
         });
         this.#repoReadAt = this.#o.now();
-        if (state.problem === null) this.#setRepo(state.repo, state.branch);
+        if (state.problem === null) {
+          this.#worktree = state.worktree;
+          this.#setRepo(state.repo, state.branch);
+        }
       } finally {
         this.#repoRead = null;
       }
@@ -188,12 +214,34 @@ export class PullRequestTracker {
       return Promise.reject(
         new RuntimeError(
           "InvalidParams",
-          "That check is not a failing GitHub Actions job in the latest status. Refresh and try again.",
+          "That check has no log to fetch in the latest status (a failing GitHub Actions job, or a failed or running GitLab job). Refresh and try again.",
         ),
       );
     }
     const job = (async (): Promise<PullRequestLog> => {
       const programs = await this.#programs();
+      if ("projectId" in ref) {
+        // Round 8: a GitLab job of the merge request's own project (./gitlab-log.ts).
+        const glab = await programs.find("glab");
+        if (glab === null) {
+          throw new RuntimeError("InvalidState", "The GitLab CLI (glab) is not installed.");
+        }
+        const log = await fetchJobLog(ref, {
+          glab,
+          cwd: this.#o.cwd,
+          env: programs.env,
+          run: this.#run,
+        });
+        return {
+          checkName: check.name,
+          workflow: check.workflow,
+          number: pullRequest.number,
+          url: check.url,
+          ...log,
+          kind: "mr",
+          ...(ref.partial ? { partial: true } : {}),
+        };
+      }
       const gh = await programs.find("gh");
       if (gh === null) {
         throw new RuntimeError("InvalidState", "The GitHub CLI (gh) is not installed.");
@@ -232,7 +280,7 @@ export class PullRequestTracker {
    */
   async #programs(): Promise<{
     env: NodeJS.ProcessEnv;
-    find: (name: "gh" | "git") => Promise<string | null>;
+    find: (name: "gh" | "git" | "glab") => Promise<string | null>;
   }> {
     const base = (this.#o.env ?? (() => process.env))();
     const exclude = [this.#o.cwd, this.#o.projectDir, ...(this.#o.additionalDirectories?.() ?? [])];
@@ -250,7 +298,9 @@ export class PullRequestTracker {
       return;
     }
     // What was found was for another branch (or repository): none of it holds now.
-    const next: PullRequestStatus = { ...previous, repo, branch, pullRequest: null, problem: null };
+    // The host may have changed too: the next lookup says again whether it is GitLab's.
+    const { kind: _, ...rest } = previous;
+    const next: PullRequestStatus = { ...rest, repo, branch, pullRequest: null, problem: null };
     this.#logs = new Map();
     if (previous.checkedAt === null) {
       this.#status = next;
@@ -330,6 +380,7 @@ export class PullRequestTracker {
           env: programs.env,
           run: this.#run,
           find: programs.find,
+          notGitLab: this.#notGitLab,
           signal: controller.signal,
         });
       } catch (error) {
@@ -338,6 +389,7 @@ export class PullRequestTracker {
           repo: this.#status.repo,
           pullRequest: null,
           logs: new Map(),
+          worktree: this.#worktree,
           problem: {
             kind: "failed",
             message: `The pull request could not be looked up: ${error instanceof Error ? error.message : String(error)}`,
@@ -358,8 +410,10 @@ export class PullRequestTracker {
         problem: result.problem,
         checkedAt: this.#o.now(),
         checking: false,
+        ...(result.kind === undefined ? {} : { kind: result.kind }),
       };
       this.#logs = result.logs;
+      this.#worktree = result.worktree;
       this.#repoReadAt = next.checkedAt;
       const changed = shownKey(previous) !== shownKey(next);
       if (changed || previous.checking) this.#publish(next);

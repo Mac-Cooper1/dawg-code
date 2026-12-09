@@ -156,9 +156,11 @@ Two sessions can sit side by side in one window. Choose **Open beside** in a ses
 
 ### Pull requests and CI
 
-When a session's branch has a pull request on GitHub, its number, checks and review show in the session's header. Click it to see each check, open the pull request on GitHub, or refresh. On a failing GitHub Actions check of the pull request's own repository, **Send log to agent** puts the failed steps' log in your message, with the keys and tokens dawg recognises taken out. Click the log in the composer to read it before you send; nothing is sent until you send it.
+When a session's branch has a pull request on GitHub, or a merge request on GitLab, its number, checks and review show in the session's header. Click it to see each check, open the pull request on GitHub, or refresh. On a failing GitHub Actions check of the pull request's own repository, **Send log to agent** puts the failed steps' log in your message, with the keys and tokens dawg recognises taken out. Click the log in the composer to read it before you send; nothing is sent until you send it.
 
-dawg reads this with the GitHub command-line tool, `gh`, while the session is in front, less often while nothing changes. If gh is missing or signed out, the header says so, with the fix. dawg never pushes, merges, re-runs or comments.
+dawg reads this with the GitHub command-line tool, `gh`, while the session is in front, less often while nothing changes. If gh is missing or signed out, the header says so, with the fix.
+
+On GitLab, install `glab` and run `glab auth login`: the header shows the merge request (`!12`), its pipeline's jobs, and **Send log to agent** on a failed job of the merge request's own project, or **Send log so far** on one still running. A self-managed GitLab works when glab is signed in to it. dawg uses glab's own sign-in only, not `GITLAB_TOKEN` or similar variables. dawg never pushes, merges, re-runs or comments.
 
 ### Rewind
 
