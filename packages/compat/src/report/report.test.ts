@@ -140,6 +140,35 @@ describe("buildCompatReport", () => {
       "agent a user/claude loaded",
     ]);
   });
+
+  it("reads dawg's installed plugins from the store root it is given, not ~/.dawg", async () => {
+    // As dawg records an install: `<store>/plugins/installed_plugins.json`, naming its folder.
+    const install = async (store: string, name: string) => {
+      const dir = join(store, "plugins", "cache", "market", name, "1.0.0");
+      await put(join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name }));
+      await put(
+        join(store, "plugins", "installed_plugins.json"),
+        JSON.stringify({
+          version: 2,
+          plugins: { [`${name}@market`]: [{ scope: "user", installPath: dir }] },
+        }),
+      );
+    };
+    const store = join(root, "data");
+    await install(store, "chosen");
+    await install(join(home, ".dawg"), "decoy");
+    const plugins = (items: readonly CompatItem[]) =>
+      items.map((item) => item.name).filter((name) => name.startsWith("Plugin: "));
+    expect(
+      plugins(
+        (await buildCompatReport({ homeDir: home, projectDir: null, storeRoot: store })).items,
+      ),
+    ).toEqual(["Plugin: chosen@market"]);
+    // Without one, the default is still `~/.dawg`.
+    expect(plugins((await buildCompatReport({ homeDir: home, projectDir: null })).items)).toEqual([
+      "Plugin: decoy@market",
+    ]);
+  });
 });
 
 describe("files", () => {
