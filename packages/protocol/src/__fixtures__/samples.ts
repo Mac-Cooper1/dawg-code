@@ -892,6 +892,88 @@ export const methodSamples: MethodSamples = {
     badParams: { projectDir: "/Users/me/tally", hash: "", approved: true },
     badResult: { approved: "yes" },
   },
+  // Round 8: auto mode's rules for Settings → Permissions.
+  "autoMode.inspect": {
+    params: { projectDir: "/Users/me/tally" },
+    result: {
+      projectDir: "/Users/me/tally",
+      lists: {
+        allow: {
+          rules: [
+            {
+              text: "Deploying to staging.example.com is fine.",
+              from: "own",
+              path: "/Users/me/.dawg/settings.json",
+              cut: false,
+            },
+            { text: "Reading the project: any file in it.", from: "default", path: null, cut: false },
+          ],
+          defaults: "spliced",
+          splicedAt: 1,
+          setBy: ["/Users/me/.dawg/settings.json"],
+          omitted: 0,
+        },
+        soft_deny: { rules: [], defaults: "replaced", splicedAt: null, setBy: [], omitted: 0 },
+        hard_deny: { rules: [], defaults: "kept", splicedAt: null, setBy: [], omitted: 0 },
+        environment: { rules: [], defaults: "kept", splicedAt: null, setBy: [], omitted: 0 },
+      },
+      defaults: {
+        allow: ["Reading the project: any file in it."],
+        soft_deny: [],
+        hard_deny: [],
+        environment: [],
+      },
+      files: [
+        {
+          path: "/Users/me/.dawg/settings.json",
+          origin: "dawg",
+          exists: true,
+          sets: ["allow"],
+          problems: [],
+        },
+        {
+          path: "/Users/me/.claude/settings.json",
+          origin: "claude",
+          exists: false,
+          sets: null,
+          problems: [],
+        },
+      ],
+      ignored: [
+        {
+          path: "/Users/me/tally/.claude/settings.json",
+          reason: "A project cannot change what auto mode allows.",
+        },
+      ],
+      classifyAllShell: false,
+      disabled: false,
+    },
+    badParams: { projectDir: "" },
+    badResult: {
+      projectDir: null,
+      lists: {},
+      defaults: {},
+      files: [],
+      ignored: [],
+      classifyAllShell: "no",
+      disabled: false,
+    },
+  },
+  "autoMode.critique": {
+    params: {},
+    result: {
+      kind: "reviewed",
+      text: "Entry allow 1 is clear.",
+      model: "qwen3-4b",
+      sent: 1,
+      cut: 0,
+      leftOut: 0,
+      truncated: false,
+      notes: [],
+    },
+    badParams: null,
+    badResult: { kind: "maybe" },
+  },
   "hooks.list": {
     params: { projectDir: "/Users/me/tally" },
     result: { projectDir: "/Users/me/tally", hooks: [hookInfo, httpHookInfo], disabledBy: null },

@@ -639,7 +639,14 @@ function registerIpc(): void {
     terminals,
     notifications,
     // The same home the engine host is given as HOME, so the page edits the files sessions read.
-    permissions: createPermissionSettingsService({ homeDir }),
+    permissions: createPermissionSettingsService({
+      homeDir,
+      // Round 8: "Open settings file" under auto mode's rules.
+      openFile: async (file) => {
+        const failure = await shell.openPath(file);
+        if (failure !== "") throw new Error(failure);
+      },
+    }),
     ownerOf: (sender) => String(sender.id),
     windowIdFor: () => "main",
     settingsChanged: (value) => {
