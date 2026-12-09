@@ -248,6 +248,12 @@ export const SessionDeleteParamsSchema = z.object({
 export const SessionPromptParamsSchema = z.object({
   sessionId: SessionIdSchema,
   prompt: PromptSchema,
+  /**
+   * Added (round 8): true when the person typed the prompt themselves (the app's composer, the
+   * interactive CLI). Only such a prompt may ask for a workflow with the `ultracode` keyword;
+   * `-p`, scheduled prompts and SDK input leave it out.
+   */
+  typed: z.boolean().optional(),
 });
 
 export const SessionPromptResultSchema = z.object({
@@ -508,6 +514,10 @@ export const methods = {
   },
   "subagent.send": subagents.SubagentSendMethod,
   "workflow.cancel": workflows.WorkflowCancelMethod,
+  "workflow.pause": workflows.WorkflowPauseMethod,
+  "workflow.resume": workflows.WorkflowResumeMethod,
+  "workflow.restartAgent": workflows.WorkflowRestartAgentMethod,
+  "workflow.save": workflows.WorkflowSaveMethod,
   "project.inspect": { params: ProjectInspectParamsSchema, result: CompatReportSchema },
   "project.trust": { params: ProjectTrustParamsSchema, result: ProjectTrustResultSchema },
   "hooks.list": { params: HooksListParamsSchema, result: HooksListResultSchema },

@@ -11,11 +11,14 @@ import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   addPermissionRules,
+  CONSENT_FILE,
   claudePluginsDir,
+  INSTALLED_FILE,
   type InstructionFile,
   type InstructionSet,
   loadInstructions,
   localSettingsPath,
+  MARKETPLACES_FILE,
   type OutputStyleFolder,
   type PermissionRule,
   type PluginComponents,
@@ -166,10 +169,17 @@ import { fileTracker } from "../tools/files/index.ts";
 import { NoOneToAskError, RequestDismissedError } from "../tools/interactive/index.ts";
 import { LSP_TOOL_NAME } from "../tools/lsp/index.ts";
 import { getMonitorHub, monitorCaution, monitorOutputText } from "../tools/monitor/hub.ts";
-import { workflowCommandNote } from "../workflows/commands.ts";
+import { workflowCommandInfos, workflowCommandNote } from "../workflows/commands.ts";
+import type { PluginWorkflowSource } from "../workflows/manager.ts";
+import { filesSignature } from "../workflows/refresh.ts";
 import { WORKFLOW_RUNS_STATE_KEY } from "../workflows/runs.ts";
-import { workflowsOff, workflowsOffByEnvironment } from "../workflows/settings.ts";
+import {
+  workflowPreferences,
+  workflowsOff,
+  workflowsOffByEnvironment,
+} from "../workflows/settings.ts";
 import { WORKFLOW_TOOL_NAME } from "../workflows/tool.ts";
+import { personWords } from "../workflows/ultracode.ts";
 import { backgroundFromEvents, toBackgroundTask } from "./background.ts";
 import type { EngineContext } from "./context.ts";
 import { RuntimeError } from "./errors.ts";
@@ -700,6 +710,13 @@ export class SessionRuntime {
         const offered = agents.tools.filter((t) => off === null || t.name !== WORKFLOW_TOOL_NAME);
         this.#tools = [...this.#tools, ...offered];
         this.#toolMap = new Map([...this.#toolMap, ...offered.map((t) => [t.name, t] as const)]);
+        // Round 8: workflows saved or added while it is open reach its clients' command lists.
+        agents.workflows.onChange(() => {
+          if (!this.#toolMap.has(WORKFLOW_TOOL_NAME) || this.#closed) return;
+          this.#emit("workflowCommands.updated", {
+            commands: workflowCommandInfos(agents.workflows),
+          });
+        });
       }
     }
     // Round 7 follow-up: the main conversation answers through StructuredOutput; it comes last,
@@ -1350,6 +1367,19 @@ export class SessionRuntime {
   // Events
   // -------------------------------------------------------------------------------------------
 
+  /**
+   * Round 8: told when the session's model requests go out and when any part of a reply arrives,
+   * a tool call's arguments included (no event carries those). For a workflow's stall watchdog.
+   */
+  watchStream(watcher: (kind: "request" | "output" | "ended") => void): () => void {
+    this.#streamWatchers.add(watcher);
+    return () => {
+      this.#streamWatchers.delete(watcher);
+    };
+  }
+
+  readonly #streamWatchers = new Set<(kind: "request" | "output" | "ended") => void>();
+
   /** Live events from now on. Returns a function that stops them. */
   subscribe(listener: (event: LoggedEvent) => void): () => void {
     return this.#log.subscribe(listener);
@@ -1385,6 +1415,8 @@ export class SessionRuntime {
       originNote?: string;
       wake?: boolean;
       workflowCall?: WorkflowCommandCall;
+      /** Round 8: the person typed it (the app's composer, the interactive CLI). */
+      typed?: boolean;
     } = {},
   ): Promise<{ turnId: string }> {
     this.#assertOpen();
@@ -1411,6 +1443,9 @@ export class SessionRuntime {
       // Servers approved since the last turn start now; the first turn decides the MCP tools.
       await this.#mcp.refresh();
       await this.#settleMcp();
+      // Round 8: saved and plugin workflows added since the last turn run from this one, and the
+      // model hears of them, of the size guideline and of ultracode with the prompt.
+      const workflowNotes = await this.#workflowNotes(prompt, options);
       // UserPromptSubmit hooks see the prompt first and may refuse it (it is then never written).
       const promptNotes = await this.#promptHooks(prompt, options, controller.signal);
       // The start of a turn is a safe point for notes: they go before the prompt.
@@ -1437,6 +1472,9 @@ export class SessionRuntime {
       if (options.workflowCall !== undefined) {
         await this.#appendNote({ type: "text", text: workflowCommandNote(options.workflowCall) });
       }
+      for (const text of workflowNotes.notes) await this.#appendNote({ type: "text", text });
+      // Review (round 8): told only now the prompt is accepted and the notes are written.
+      workflowNotes.told();
       // The person's message ends the last skill's grants; a skill they ran grants its own.
       this.#skills.startTurn(promptText(prompt.content) ?? "", options.invocation ?? null);
     } catch (error) {
@@ -2953,6 +2991,59 @@ export class SessionRuntime {
     return { ...prefix.parts, messages };
   }
 
+  /**
+   * Round 8: at a turn's start, reads the saved and plugin workflows again when they changed
+   * (../workflows/refresh.ts), and gives the notes about workflows that go with the prompt. A
+   * turn the engine started to wake the session gets none.
+   */
+  async #workflowNotes(
+    prompt: PromptInput,
+    options: { wake?: boolean; typed?: boolean },
+  ): Promise<{ notes: string[]; told: () => void }> {
+    const none = { notes: [], told: () => {} };
+    const workflows = this.#agents?.workflows;
+    if (workflows === undefined || this.#role !== null) return none;
+    try {
+      await workflows.refresh(this.#workflowPlugins());
+      if (options.wake === true) return none;
+      // Review (round 8): the keyword counts only in the person's own words, never in a failing
+      // check's log or content attached to the prompt.
+      return workflows.turnNotes({
+        text: personWords(prompt),
+        typed: options.typed === true,
+        offered: this.#toolMap.has(WORKFLOW_TOOL_NAME),
+      });
+    } catch {
+      return none;
+    }
+  }
+
+  /** Round 8: where the session's plugin workflows come from, to read them again on a change. */
+  #workflowPlugins(): PluginWorkflowSource {
+    const ctx = this.#ctx;
+    const store = pluginStoreDir(ctx.storeRoot);
+    const claude = claudePluginsDir(ctx.homeDir);
+    return {
+      signature: () =>
+        filesSignature([
+          path.join(store, INSTALLED_FILE),
+          path.join(store, MARKETPLACES_FILE),
+          path.join(store, CONSENT_FILE),
+          path.join(claude, INSTALLED_FILE),
+          // `enabledPlugins` lives in the settings files.
+          ...this.#settings.files.map((file) => file.path),
+        ]),
+      load: async () => {
+        const parts = await ctx.plugins.components(this.cwd, this.projectDir).catch(() => null);
+        if (parts === null) return null;
+        return {
+          workflows: parts.workflows,
+          folders: [store, claude, ...parts.plugins.map((plugin) => plugin.read.root)],
+        };
+      },
+    };
+  }
+
   #emitUpdated(changed: string[]): void {
     this.#emit("session.updated", {
       title: this.#title,
@@ -4119,6 +4210,10 @@ export class SessionRuntime {
       onStop: (turn) =>
         this.#role !== null ? this.#subagentStopHooks(this.#role, turn) : this.#stopHooks(turn),
       hookStopRequested: () => this.#hookStop,
+      // Round 8: a workflow's stall watchdog hears of every part of a reply (watchStream).
+      streamed: (kind) => {
+        for (const watcher of this.#streamWatchers) watcher(kind);
+      },
       ...(this.#outputTurn === null ? {} : { structuredOutput: this.#outputTurn }),
       // A subagent's changes go to its parent's checkpoint (../agents/role.ts).
       fileChanges:
@@ -4331,6 +4426,12 @@ export class SessionRuntime {
         ctx.trust.allowsDefinition?.(source, id, this.projectDir) ??
         ctx.trust.allows(source, this.projectDir),
       workflowsOff: () => workflowsOff(this.#settings.files),
+      // Round 8: the size guideline, ultracode and the keyword trigger, and consent for a
+      // workflow the person saved into the project themselves.
+      workflowPreferences: () => workflowPreferences(this.#settings.files),
+      approveDefinition: async (source, id) => {
+        await ctx.trust.approveDefinition?.(source, id, this.projectDir);
+      },
       scheduler: () =>
         this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
       // Round 7 follow-up: a fork keeps the prefix whole (its cache), but cannot run

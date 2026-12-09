@@ -275,8 +275,9 @@ describe("a run", () => {
 
   it("notes an option it accepts but cannot apply", async () => {
     const fake = fakeLauncher();
+    // Round 8: stallMs is honoured; only one below a second is noted, as raised to a second.
     const { run, start } = runner(
-      `${META()}return await agent('x', { stallMs: 1000, model: 'haiku' });`,
+      `${META()}return await agent('x', { stallMs: 10, model: 'haiku' });`,
       {
         launcher: fake.launcher,
       },
@@ -284,7 +285,7 @@ describe("a run", () => {
     await start();
     expect(run.status).toBe("completed");
     const notes = run.snapshot().notes.join("\n");
-    expect(notes).toContain("stallMs");
+    expect(notes).toContain("stallMs is at least a second");
     expect(notes).toContain("model");
   });
 

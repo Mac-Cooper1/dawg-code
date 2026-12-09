@@ -20,6 +20,17 @@
  *   differs from the earlier run's runs, and so does every call after it.
  * - `workflow.updated` carries the run whole; changes are gathered and sent at most every
  *   `UPDATE_MS`, so a wide fan-out stays a few events a second.
+ * - Round 8: an agent that stalls (./stall.ts), or whose reply the model stops sending, starts
+ *   over from the same task as a new subagent, and so does one the person restarts; at most six
+ *   attempts in all. Each new attempt is recorded as started, so a relaunch starts it over too.
+ *   When the last attempt ends the same way, `agent()` throws, and the start of its message says
+ *   why, in the documented words.
+ * - Round 8: a paused run starts no agent and hands the script nothing, so the script computes
+ *   nothing and its compute budget holds; agents already at work carry on, and what they bring
+ *   back waits for the resume.
+ * - Round 8: the large-workflow warning, once the run schedules more agents than the size
+ *   guideline's count (25 unless the person chose a guideline) or its tokens are on course to
+ *   pass 1.5 million. Advisory only, and not given while ultracode is on.
  */
 import os from "node:os";
 import type {
@@ -27,18 +38,32 @@ import type {
   WorkflowAgentState,
   WorkflowPhase,
   WorkflowPlan,
+  WorkflowRetryReason,
   WorkflowRun,
   WorkflowRunStatus,
+  WorkflowSizeGuideline,
 } from "@dawg/protocol";
+import { createWorkflowSandbox } from "./interpreter.ts";
 import { type CallRecord, callKey, type RunWriter, type StoredRun } from "./records.ts";
-import {
-  type AgentDelivery,
-  type SandboxHost,
-  type SandboxLimits,
-  type SandboxOutcome,
-  ScriptSandbox,
+import type {
+  AgentDelivery,
+  SandboxFactory,
+  SandboxHost,
+  SandboxLimits,
+  SandboxOutcome,
+  WorkflowSandbox,
 } from "./sandbox.ts";
 import type { ParsedScript } from "./script.ts";
+import {
+  type AgentPulse,
+  clampWindow,
+  DEFAULT_STALL_MS,
+  MAX_ATTEMPTS,
+  realClock,
+  STALL_VARIABLE,
+  type StallClock,
+  StallWatch,
+} from "./stall.ts";
 
 /** The documented most `agent()` calls in one run. */
 export const MAX_AGENT_CALLS = 1_000;
@@ -54,6 +79,17 @@ const MAX_PHASES = 100;
 const MAX_LOGS = 50;
 const MAX_LOG_SHOWN = 500;
 const MAX_RESULT_SHOWN = 2_000;
+/** The documented agent count past which a run is flagged as large, unless a guideline says. */
+export const LARGE_AGENT_COUNT = 25;
+/** The documented projected token total past which a run is flagged as large. */
+export const LARGE_TOKEN_TOTAL = 1_500_000;
+/** The agent count each size guideline aims under; null for none. */
+export const GUIDELINE_AGENTS: Record<WorkflowSizeGuideline, number | null> = {
+  unrestricted: null,
+  small: 5,
+  medium: 10,
+  large: 50,
+};
 
 /** The cap in force: the variable when it is set to 1 to 256, else 16 or the machine's CPUs, if fewer. */
 export function concurrencyCap(env: Record<string, string | undefined>): {
@@ -83,11 +119,19 @@ export interface AgentProgress {
   sessionId?: string;
   queuePosition?: number | null;
   activity?: string | null;
+  /** Round 8: what its session is doing, for the stall watchdog (./stall.ts). */
+  pulse?: AgentPulse;
+  /** Round 8: tokens its session has used so far, prompt and reply, every task of it included. */
+  tokens?: number;
 }
 
 export type AgentOutcome =
   | { kind: "completed"; text: string }
-  | { kind: "failed"; message: string }
+  /**
+   * `lostReply` (round 8): the model stopped sending its reply and dawg gave up waiting on it;
+   * the agent starts over, as a stalled one does.
+   */
+  | { kind: "failed"; message: string; lostReply?: boolean }
   /** Stopped: by the run ending, or by the person stopping that agent alone. */
   | { kind: "stopped" }
   /** It could not be started (an unknown agent type, say): `agent()` throws this. */
@@ -134,8 +178,18 @@ export interface WorkflowRunOptions {
   concurrency: number;
   maxAgents?: number;
   limits?: Partial<SandboxLimits>;
+  /** Round 8: sets up the script's interpreter; ./interpreter.ts's choice when absent. */
+  sandbox?: SandboxFactory;
   /** Notes for the run from before it started, such as an ignored variable. */
   notes?: string[];
+  /** Round 8: the stall window of agents whose call gives no `stallMs`; ten minutes when absent. */
+  stallMs?: number;
+  /** Round 8: the stall watchdog's clock; the real one when absent. */
+  clock?: StallClock;
+  /** Round 8: the size guideline in force when the run started, and whether the person chose it. */
+  sizeGuideline?: { value: WorkflowSizeGuideline; chosen: boolean };
+  /** Round 8: whether ultracode is on now, which turns the large-workflow warning off. */
+  ultracode?: () => boolean;
   now(): number;
   /** The run changed; coalesced. */
   onUpdate(run: WorkflowRun): void;
@@ -160,6 +214,16 @@ interface Call {
   controller: AbortController | null;
   /** A replayed call's task and options, kept until its record is written. */
   inputs: { prompt: string; options: string } | null;
+  /** Round 8: its own task, for a new attempt; null for a replayed call. */
+  task: { prompt: string; optionsJson: string; options: Options } | null;
+  /** Round 8: the attempt it is on, from 1. */
+  attempt: number;
+  /** Round 8: why the latest attempt began; null on the first. */
+  retryReason: WorkflowRetryReason | null;
+  /** Round 8: how each attempt that was given up on ended, in order. */
+  endings: WorkflowRetryReason[];
+  /** Round 8: set to end the current attempt and start another. */
+  restart: WorkflowRetryReason | null;
 }
 
 interface Options {
@@ -196,6 +260,27 @@ function oneLine(value: string, max: number): string {
 
 function count(n: number): string {
   return n.toLocaleString("en-US");
+}
+
+const ENDING_WORDS: Record<WorkflowRetryReason, string> = {
+  stalled: "stalled",
+  lost_reply: "lost its reply",
+  restarted: "restarted by the person",
+};
+
+/**
+ * Why `agent()` throws once its last attempt ended as the others did. The start of each is the
+ * documented one, so a script can tell them apart; the rest is dawg's.
+ */
+export function abandonedMessage(endings: readonly WorkflowRetryReason[]): string {
+  const n = endings.length;
+  if (endings.every((e) => e === "stalled")) {
+    return `agent stalled on all ${n} attempts: nothing came from it for its whole stall window each time. If its work keeps it quiet that long, give it a longer stallMs or set ${STALL_VARIABLE}.`;
+  }
+  if (endings.every((e) => e === "lost_reply")) {
+    return `agent lost its reply on all ${n} attempts: the model stopped sending its reply each time and dawg gave up waiting. A longer stall window does not help; look at the model server.`;
+  }
+  return `agent abandoned after ${n} attempts: ${endings.map((e) => ENDING_WORDS[e]).join(", ")}.`;
 }
 
 /** The documented `agent()` options, the only ones that cross from the script. */
@@ -282,7 +367,7 @@ export class WorkflowRunner {
   readonly runId: string;
   readonly #o: WorkflowRunOptions;
   readonly #maxAgents: number;
-  #sandbox: ScriptSandbox | null = null;
+  #sandbox: WorkflowSandbox | null = null;
   readonly #calls: Call[] = [];
   readonly #phases = new Map<string | null, { declared: boolean; calls: Call[] }>();
   #currentPhase: string | null = null;
@@ -309,6 +394,20 @@ export class WorkflowRunner {
   #stopping = false;
   #limitHit: string | null = null;
   readonly #noted = new Set<string>();
+  /** Round 8: the person paused the run. */
+  #paused = false;
+  /** Round 8: answers for the script, and new attempts, waiting for the resume. */
+  readonly #waiting: Array<() => void> = [];
+  /**
+   * Review (round 8): replies that came while the run was paused and the script has not taken
+   * yet, by call, in the order they came. Recorded if the run ends first, so a relaunch replays
+   * them rather than running their agents again.
+   */
+  readonly #untaken = new Map<number, string>();
+  /** Round 8: tokens each of the run's subagents has used, by agent id, with its call. */
+  readonly #tokens = new Map<string, { index: number; tokens: number }>();
+  /** Round 8: the large-workflow warning, once given; it stays. */
+  #warning: string | null = null;
 
   #timer: ReturnType<typeof setTimeout> | null = null;
   #ended: Promise<void> | null = null;
@@ -353,7 +452,7 @@ export class WorkflowRunner {
    */
   async prepare(): Promise<string | null> {
     try {
-      this.#sandbox = await ScriptSandbox.create({
+      this.#sandbox = await (this.#o.sandbox ?? createWorkflowSandbox)({
         host: this.#host(),
         meta: this.#o.parsed.meta,
         args: this.#o.args,
@@ -362,7 +461,16 @@ export class WorkflowRunner {
     } catch (error) {
       return `The workflow interpreter could not start: ${error instanceof Error ? error.message : String(error)}`;
     }
-    return this.#sandbox.compile(this.#o.parsed.body);
+    // Review (round 8): whatever stops the script from running drops its interpreter (and the
+    // worker thread it runs on), which nothing else would do for a run that never starts.
+    let problem: string | null;
+    try {
+      problem = await this.#sandbox.compile(this.#o.parsed.body);
+    } catch (error) {
+      problem = `The workflow interpreter failed: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    if (problem !== null) this.#sandbox.stop(problem);
+    return problem;
   }
 
   /** Runs the prepared script to its end; resolves once every agent of it has stopped. */
@@ -392,9 +500,128 @@ export class WorkflowRunner {
       this.#stopping = true;
       this.#ending = reason;
       if (this.#sandbox !== null) this.#sandbox.stop(reason);
+      this.#unpause();
     }
     await this.run();
     return true;
+  }
+
+  get paused(): boolean {
+    return this.#paused;
+  }
+
+  /**
+   * Round 8: pauses the run. No agent starts and the script is handed nothing until the resume,
+   * so it computes nothing; agents already working carry on.
+   */
+  pause(): { paused: boolean; reason: string | null } {
+    if (this.#status !== "running" || this.#ending !== null) {
+      return { paused: false, reason: "That workflow has already ended." };
+    }
+    if (!this.#paused) {
+      this.#paused = true;
+      this.#flush();
+    }
+    return { paused: true, reason: null };
+  }
+
+  /** Round 8: resumes a paused run: what waited goes on, in the order it came. */
+  resume(): { resumed: boolean; reason: string | null } {
+    if (this.#status !== "running" || this.#ending !== null) {
+      return { resumed: false, reason: "That workflow has already ended." };
+    }
+    if (this.#paused) {
+      this.#unpause();
+      this.#flush();
+      this.#dispatch();
+      this.#releaseSoon();
+    }
+    return { resumed: true, reason: null };
+  }
+
+  #unpause(): void {
+    // Ending while paused: the script takes nothing more, so what came meanwhile is recorded.
+    if (this.#ending !== null) this.#recordUntaken();
+    this.#paused = false;
+    for (const go of this.#waiting.splice(0)) go();
+  }
+
+  /**
+   * Records each reply that came while paused and was never handed to the script, as completed,
+   * after every reply the script took. A call with a schema is left out: its reply has not been
+   * checked against the schema yet, so it starts over on a relaunch, as one still running does.
+   */
+  #recordUntaken(): void {
+    for (const [index, text] of this.#untaken) {
+      const call = this.#calls[index];
+      if (call === undefined || this.#schemas.has(index)) continue;
+      this.#o.writer.call({
+        index,
+        key: call.key,
+        status: "completed",
+        text,
+        rank: this.#nextRank,
+        agentId: call.agentId,
+        ...(call.attempt > 1 ? { attempt: call.attempt } : {}),
+      });
+      this.#nextRank += 1;
+    }
+    this.#untaken.clear();
+  }
+
+  /** Resolves at once, or at the resume (or the run's end) while the run is paused. */
+  #unpaused(): Promise<void> {
+    if (!this.#paused) return Promise.resolve();
+    return new Promise<void>((resolve) => this.#waiting.push(resolve));
+  }
+
+  /** Hands the script an answer now, or at the resume while the run is paused. */
+  #answer(resolve: (delivery: AgentDelivery) => void, delivery: AgentDelivery): void {
+    if (!this.#paused) {
+      resolve(delivery);
+      return;
+    }
+    const reply = "text" in delivery && delivery.text !== null ? delivery : null;
+    if (reply !== null) this.#untaken.set(reply.call, reply.text as string);
+    this.#waiting.push(() => {
+      if (reply !== null) this.#untaken.delete(reply.call);
+      resolve(delivery);
+    });
+  }
+
+  /** An answer to a call the script just made: it waits for the resume too. */
+  #answerNow(delivery: AgentDelivery): Promise<AgentDelivery> {
+    return new Promise<AgentDelivery>((resolve) => this.#answer(resolve, delivery));
+  }
+
+  /**
+   * Round 8: stops one running agent and starts it again on the same task, as one of its
+   * attempts (the person's Restart, `/workflows restart`).
+   */
+  restartAgent(index: number): { restarted: boolean; reason: string | null } {
+    if (this.#status !== "running" || this.#ending !== null) {
+      return { restarted: false, reason: "That workflow has already ended." };
+    }
+    const call = this.#calls[index];
+    if (call === undefined) {
+      return { restarted: false, reason: `That workflow has no agent ${index + 1}.` };
+    }
+    if (call.restart !== null) return { restarted: true, reason: null };
+    if (call.state !== "running" || call.controller === null || call.task === null) {
+      return {
+        restarted: false,
+        reason: `Only a running agent can be restarted, and "${oneLine(call.label, 60)}" is ${call.state}.`,
+      };
+    }
+    if (call.attempt >= MAX_ATTEMPTS) {
+      return {
+        restarted: false,
+        reason: `"${oneLine(call.label, 60)}" is on its last attempt (${MAX_ATTEMPTS} of ${MAX_ATTEMPTS}), so it cannot start over again.`,
+      };
+    }
+    call.restart = "restarted";
+    call.controller.abort();
+    return { restarted: true, reason: null };
   }
 
   // -------------------------------------------------------------------------------------------
@@ -419,7 +646,7 @@ export class WorkflowRunner {
       limits !== undefined &&
       (prompt.length > limits.maxPromptChars || optionsJson.length > limits.maxOptionsChars)
     ) {
-      return Promise.resolve({
+      return this.#answerNow({
         error: "agent() was given more than a workflow may pass to an agent.",
       });
     }
@@ -431,10 +658,10 @@ export class WorkflowRunner {
           ? (parsed as Record<string, unknown>)
           : {};
     } catch {
-      return Promise.resolve({ error: "agent()'s options could not be read." });
+      return this.#answerNow({ error: "agent()'s options could not be read." });
     }
     const options = readOptions(raw);
-    if ("problem" in options) return Promise.resolve({ error: options.problem });
+    if ("problem" in options) return this.#answerNow({ error: options.problem });
     if (this.#calls.length >= this.#maxAgents) {
       const message = `The script called agent() more than ${count(this.#maxAgents)} times; a workflow run may start at most ${count(this.#maxAgents)} agents, so the run was ended.`;
       this.#breakLimit(message);
@@ -459,15 +686,22 @@ export class WorkflowRunner {
       endedAt: null,
       controller: null,
       inputs: null,
+      task: { prompt, optionsJson, options },
+      attempt: 1,
+      retryReason: null,
+      endings: [],
+      restart: null,
     };
     this.#calls.push(call);
     this.#phases.get(call.phase)?.calls.push(call);
+    this.#checkLarge();
     this.#touch();
 
     const record = this.#takeRecord(index, call.key);
     if (record !== null && record.status === "completed" && typeof record.text === "string") {
       const text = record.text;
       call.inputs = { prompt, options: optionsJson };
+      call.task = null;
       return new Promise<AgentDelivery>((resolve) => {
         this.#held.push({
           rank: record.rank ?? Number.MAX_SAFE_INTEGER,
@@ -528,11 +762,11 @@ export class WorkflowRunner {
   #retry(index: number, feedback: string): Promise<AgentDelivery> {
     const call = this.#calls[index];
     if (call === undefined)
-      return Promise.resolve({ error: "A retry was asked for an unknown call." });
+      return this.#answerNow({ error: "A retry was asked for an unknown call." });
     if (this.#ending !== null) return Promise.resolve({ error: this.#ending });
     if (call.agentId === null) {
       // A recorded reply that no longer matches: there is no agent to ask again.
-      return Promise.resolve({ call: index, text: null });
+      return this.#answerNow({ call: index, text: null });
     }
     const schema = this.#schemaText(index);
     const message = [
@@ -638,10 +872,10 @@ export class WorkflowRunner {
         "agent()'s model is mapped to the session's model, as for any subagent: every agent of the run uses the model the session runs.",
       );
     }
-    if (options.stallMs !== null) {
+    if (options.stallMs !== null && options.stallMs < 1_000) {
       once(
         "stallMs",
-        "agent()'s stallMs is accepted, but dawg does not restart an agent that stalls: it waits for the agent to finish or be stopped.",
+        "agent()'s stallMs is at least a second in dawg, so a shorter one was raised to a second.",
       );
     }
   }
@@ -653,6 +887,7 @@ export class WorkflowRunner {
   #dispatch(): void {
     while (
       this.#ending === null &&
+      !this.#paused &&
       this.#active < this.#o.concurrency &&
       this.#pending.length > 0
     ) {
@@ -669,14 +904,135 @@ export class WorkflowRunner {
 
   async #launch(job: Job): Promise<void> {
     const { call } = job;
+    let kind = job.kind;
+    let prompt = job.prompt;
+    if (job.kind === "start" && job.options.schema !== null) {
+      this.#schemas.set(call.index, JSON.stringify(job.options.schema, null, 2).slice(0, 20_000));
+    }
+    const record = (status: CallRecord["status"]) =>
+      this.#o.writer.call({
+        index: call.index,
+        key: call.key,
+        status,
+        text: null,
+        rank: null,
+        agentId: call.agentId,
+        ...(call.attempt > 1 ? { attempt: call.attempt } : {}),
+      });
+    // Round 8: one pass per attempt; a stalled, lost or restarted attempt goes round again.
+    while (true) {
+      const outcome = await this.#attempt(call, kind, prompt, job.options);
+      call.controller = null;
+      call.queuePosition = null;
+      call.activity = null;
+      call.endedAt = this.#o.now();
+      // A reply that came in after all wins over a restart asked for at the same moment.
+      const again: WorkflowRetryReason | null =
+        this.#ending !== null || outcome.kind === "completed" || outcome.kind === "refused"
+          ? null
+          : call.restart !== null
+            ? call.restart
+            : outcome.kind === "failed" && outcome.lostReply === true
+              ? "lost_reply"
+              : null;
+      call.restart = null;
+      if (again !== null) {
+        call.endings.push(again);
+        if (call.attempt >= MAX_ATTEMPTS || call.task === null) {
+          const message = abandonedMessage(call.endings);
+          call.state = "failed";
+          call.error = oneLine(message, 300);
+          record("failed");
+          this.#touch();
+          this.#answer(job.resolve, { error: message });
+          return;
+        }
+        // A new subagent on the call's own task: a follow-up's agent is gone with its attempt.
+        call.attempt += 1;
+        call.retryReason = again;
+        call.state = "pending";
+        call.agentId = null;
+        call.sessionId = null;
+        call.startedAt = null;
+        call.endedAt = null;
+        kind = "start";
+        prompt = call.task.prompt;
+        this.#o.writer.call({
+          index: call.index,
+          key: call.key,
+          status: "started",
+          text: null,
+          rank: null,
+          label: call.label,
+          prompt: call.task.prompt,
+          options: call.task.optionsJson,
+          attempt: call.attempt,
+        });
+        this.#touch();
+        // Paused: the new attempt waits for the resume, as any agent does.
+        await this.#unpaused();
+        if (this.#ending !== null) {
+          call.state = "stopped";
+          call.endedAt = this.#o.now();
+          record("stopped");
+          this.#touch();
+          job.resolve({ call: call.index, text: null });
+          return;
+        }
+        continue;
+      }
+      switch (outcome.kind) {
+        case "completed":
+          call.state = "completed";
+          call.text = outcome.text;
+          this.#touch();
+          this.#answer(job.resolve, { call: call.index, text: outcome.text });
+          return;
+        case "failed":
+          call.state = "failed";
+          call.error = oneLine(outcome.message, 300);
+          record("failed");
+          this.#log(`Agent "${call.label}" failed, so agent() gave null: ${call.error}`);
+          this.#answer(job.resolve, { call: call.index, text: null });
+          return;
+        case "stopped":
+          call.state = "stopped";
+          // Stopped with the whole run, it starts over on a relaunch; stopped alone, it failed.
+          record(this.#ending !== null ? "stopped" : "failed");
+          if (this.#ending === null)
+            this.#log(`Agent "${call.label}" was stopped, so agent() gave null.`);
+          this.#touch();
+          this.#answer(job.resolve, { call: call.index, text: null });
+          return;
+        case "refused":
+          call.state = "failed";
+          call.error = oneLine(outcome.message, 300);
+          record("failed");
+          this.#touch();
+          this.#answer(job.resolve, { error: outcome.message });
+          return;
+      }
+    }
+  }
+
+  /** One attempt of a call: its subagent's task, under a stall watchdog. */
+  async #attempt(
+    call: Call,
+    kind: Job["kind"],
+    prompt: string,
+    options: Options,
+  ): Promise<AgentOutcome> {
     const controller = new AbortController();
     call.controller = controller;
     call.startedAt ??= this.#o.now();
     call.endedAt = null;
     call.error = null;
-    if (job.kind === "start" && job.options.schema !== null) {
-      this.#schemas.set(call.index, JSON.stringify(job.options.schema, null, 2).slice(0, 20_000));
-    }
+    const windowMs = clampWindow(options.stallMs ?? this.#o.stallMs ?? DEFAULT_STALL_MS);
+    const watch = new StallWatch(windowMs, this.#o.clock ?? realClock, () => {
+      if (call.restart !== null || controller.signal.aborted) return;
+      call.restart = "stalled";
+      controller.abort();
+    });
     const progress = (update: AgentProgress) => {
       // Only a change of state is sent at once: an agent's activity and place in line reach
       // clients through its own `subagent.updated`, and ride along with the next change here.
@@ -690,79 +1046,36 @@ export class WorkflowRunner {
         call.state = update.state;
         changed = true;
       }
+      if (update.state !== undefined) watch.running(update.state === "running");
       if (update.queuePosition !== undefined) call.queuePosition = update.queuePosition;
       if (update.activity !== undefined) call.activity = update.activity;
+      if (update.pulse !== undefined) watch.pulse(update.pulse);
+      if (update.tokens !== undefined && call.agentId !== null) {
+        this.#tokens.set(call.agentId, { index: call.index, tokens: update.tokens });
+        this.#checkLarge();
+      }
       if (changed) this.#touch();
     };
-    let outcome: AgentOutcome;
     try {
-      outcome =
-        job.kind === "start"
-          ? await this.#o.launcher.start({
-              runId: this.runId,
-              index: call.index,
-              label: call.label,
-              prompt: job.prompt,
-              agentType: job.options.agentType,
-              model: job.options.model,
-              effort: job.options.effort,
-              isolation: job.options.isolation,
-              turnId: this.#o.turnId,
-              signal: controller.signal,
-              progress,
-            })
-          : await this.#o.launcher.followUp(
-              call.agentId ?? "",
-              job.prompt,
-              controller.signal,
-              progress,
-            );
+      return kind === "start"
+        ? await this.#o.launcher.start({
+            runId: this.runId,
+            index: call.index,
+            label: call.label,
+            prompt,
+            agentType: options.agentType,
+            model: options.model,
+            effort: options.effort,
+            isolation: options.isolation,
+            turnId: this.#o.turnId,
+            signal: controller.signal,
+            progress,
+          })
+        : await this.#o.launcher.followUp(call.agentId ?? "", prompt, controller.signal, progress);
     } catch (error) {
-      outcome = { kind: "failed", message: error instanceof Error ? error.message : String(error) };
-    }
-    call.controller = null;
-    call.queuePosition = null;
-    call.activity = null;
-    call.endedAt = this.#o.now();
-    const record = (status: CallRecord["status"]) =>
-      this.#o.writer.call({
-        index: call.index,
-        key: call.key,
-        status,
-        text: null,
-        rank: null,
-        agentId: call.agentId,
-      });
-    switch (outcome.kind) {
-      case "completed":
-        call.state = "completed";
-        call.text = outcome.text;
-        this.#touch();
-        job.resolve({ call: call.index, text: outcome.text });
-        return;
-      case "failed":
-        call.state = "failed";
-        call.error = oneLine(outcome.message, 300);
-        record("failed");
-        this.#log(`Agent "${call.label}" failed, so agent() gave null: ${call.error}`);
-        job.resolve({ call: call.index, text: null });
-        return;
-      case "stopped":
-        call.state = "stopped";
-        // Stopped with the whole run, it starts over on a relaunch; stopped alone, it failed.
-        record(this.#ending !== null ? "stopped" : "failed");
-        if (this.#ending === null)
-          this.#log(`Agent "${call.label}" was stopped, so agent() gave null.`);
-        this.#touch();
-        job.resolve({ call: call.index, text: null });
-        return;
-      case "refused":
-        call.state = "failed";
-        call.error = oneLine(outcome.message, 300);
-        record("failed");
-        this.#touch();
-        job.resolve({ error: outcome.message });
-        return;
+      return { kind: "failed", message: error instanceof Error ? error.message : String(error) };
+    } finally {
+      watch.stop();
     }
   }
 
@@ -774,7 +1087,8 @@ export class WorkflowRunner {
     // it was going to make before its next reply.
     setImmediate(() => {
       this.#releaseScheduled = false;
-      if (this.#ending !== null || this.#held.length === 0) return;
+      // Paused: recorded replies wait too; the resume releases them.
+      if (this.#ending !== null || this.#paused || this.#held.length === 0) return;
       let best = 0;
       for (let i = 1; i < this.#held.length; i += 1) {
         const a = this.#held[i] as Held;
@@ -800,6 +1114,8 @@ export class WorkflowRunner {
 
   async #finish(outcome: SandboxOutcome): Promise<void> {
     if (this.#ending === null) this.#ending = outcome.ok ? "The run has ended." : outcome.message;
+    // Nothing waits for a resume any more.
+    this.#unpause();
     // Calls that never started, and recorded replies not handed back, end with the run.
     const now = this.#o.now();
     for (const job of this.#pending.splice(0)) {
@@ -903,7 +1219,64 @@ export class WorkflowRunner {
       scriptPath: this.#o.writer.scriptPath,
       resumedFrom: this.#o.plan.resumeFrom,
       notes: [...this.#notes],
+      ...(this.#paused && this.#status === "running" ? { paused: true } : {}),
+      ...(this.#warning === null || this.#o.ultracode?.() === true
+        ? {}
+        : { warning: this.#warning }),
+      ...(this.#o.sizeGuideline === undefined
+        ? {}
+        : { sizeGuideline: this.#o.sizeGuideline.value }),
+      ...(this.#tokens.size === 0 ? {} : { tokens: this.tokens }),
     };
+  }
+
+  /** Round 8: tokens the run's agents have used so far, every attempt included. */
+  get tokens(): number {
+    let total = 0;
+    for (const { tokens } of this.#tokens.values()) total += tokens;
+    return total;
+  }
+
+  /**
+   * Round 8: the tokens the run is on course to use: what it has used, and for each call not
+   * finished yet, what a finished call has used on average. Null until a call has finished.
+   */
+  projectedTokens(): number | null {
+    const byCall = new Map<number, number>();
+    for (const { index, tokens } of this.#tokens.values()) {
+      byCall.set(index, (byCall.get(index) ?? 0) + tokens);
+    }
+    let finished = 0;
+    let finishedTokens = 0;
+    let unfinished = 0;
+    for (const call of this.#calls) {
+      if (call.replayed) continue;
+      if (call.state === "completed" || call.state === "failed") {
+        finished += 1;
+        finishedTokens += byCall.get(call.index) ?? 0;
+      } else if (call.state !== "stopped") {
+        unfinished += 1;
+      }
+    }
+    if (finished === 0) return null;
+    return this.tokens + Math.round((finishedTokens / finished) * unfinished);
+  }
+
+  /** Round 8: gives the large-workflow warning once the run passes either documented mark. */
+  #checkLarge(): void {
+    if (this.#warning !== null) return;
+    const guideline = this.#o.sizeGuideline;
+    const chosen = guideline?.chosen ? GUIDELINE_AGENTS[guideline.value] : null;
+    const most = chosen ?? LARGE_AGENT_COUNT;
+    const stop = `It carries on; stop it from the Tasks pane or with /workflows stop ${this.runId} if that is more than you meant.`;
+    if (this.#calls.length > most) {
+      this.#warning = `Large workflow: it has scheduled ${count(this.#calls.length)} agents, more than the ${most} ${chosen === null ? "dawg flags runs at" : `of the ${guideline?.value} size guideline`}. ${stop}`;
+    } else {
+      const projected = this.projectedTokens();
+      if (projected === null || projected <= LARGE_TOKEN_TOTAL) return;
+      this.#warning = `Large workflow: it is on course to use about ${(projected / 1_000_000).toFixed(1)} million tokens, more than 1.5 million. ${stop}`;
+    }
+    this.#touch();
   }
 
   #phaseView(title: string | null, phase: { declared: boolean; calls: Call[] }): WorkflowPhase {
@@ -948,6 +1321,8 @@ export class WorkflowRunner {
       error: call.error,
       startedAt: call.startedAt,
       endedAt: call.endedAt,
+      ...(call.attempt > 1 ? { attempt: call.attempt } : {}),
+      ...(call.retryReason === null ? {} : { retryReason: call.retryReason }),
     };
   }
 }

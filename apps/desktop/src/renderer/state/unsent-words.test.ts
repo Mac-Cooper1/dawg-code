@@ -263,6 +263,39 @@ describe("in the store", () => {
     expect(harness.store.getState().ui.queues.s1?.map((m) => m.text)).toEqual(["and this"]);
   });
 
+  it("keeps a review comment's parts, so it goes as it would have, file and quote attached (round 8 review)", async () => {
+    const parts = [
+      { text: "A comment on the changes:\n\nsrc/ultracode.ts:3\n> ultracode()", attached: true },
+      { text: "Rename this.", attached: false },
+    ];
+    const text = "A comment on the changes:\n\nsrc/ultracode.ts:3\n> ultracode()\nRename this.";
+    const saved = composersOf({
+      drafts: {},
+      mentionPaths: {},
+      attachments: {},
+      draftImagesNotKept: {},
+      queues: { s1: [{ id: "q1", state: "queued", text, parts }] },
+    });
+    expect(saved.s1?.queue).toEqual([{ text, mentions: [], imagesNotKept: 0, parts }]);
+
+    const engine = new FakeEngine();
+    running(engine, "s1");
+    const harness = await launch(engine, { s1: saved.s1 ?? {} });
+    finish(engine, "s1", "t1");
+    await vi.waitFor(() => expect(harness.store.getState().sessions.s1?.activeTurnId).toBeNull());
+    const held = harness.store.getState().ui.queues.s1?.[0];
+    await harness.store.getState().actions.sendQueuedNow("s1", held?.id ?? "");
+    expect(engine.callsOf("session.prompt")).toEqual([
+      expect.objectContaining({
+        prompt: {
+          content: parts.map((part) => ({ type: "text", text: part.text })),
+          mentions: [],
+          attachedParts: [0],
+        },
+      }),
+    ]);
+  });
+
   it("clears the line about images once the restored draft is sent", async () => {
     const engine = new FakeEngine();
     engine.addSession("s1");

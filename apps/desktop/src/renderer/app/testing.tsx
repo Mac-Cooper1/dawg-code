@@ -209,6 +209,19 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     cancelSchedule: vi.fn(async () => true),
     // Round 7: a workflow run's Stop.
     cancelWorkflow: vi.fn(async () => true),
+    // Round 8: Pause, Resume, Restart and Save.
+    pauseWorkflow: vi.fn(async () => true),
+    resumeWorkflow: vi.fn(async () => true),
+    restartWorkflowAgent: vi.fn(async () => true),
+    saveWorkflow: vi.fn(
+      async (_sessionId: SessionId, _runId: string, options: { name: string }) => ({
+        saved: true,
+        path: `/Users/you/code/tally/.dawg/workflows/${options.name}.js`,
+        name: options.name,
+        exists: false,
+        reason: null,
+      }),
+    ),
     // Round 6: the header's pull request (state/pull-requests.ts).
     watchPullRequest: vi.fn(),
     refreshPullRequest: vi.fn(done),

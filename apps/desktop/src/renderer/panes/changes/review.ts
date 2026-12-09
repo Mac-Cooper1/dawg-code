@@ -8,6 +8,7 @@ import type { SessionId } from "@dawg/protocol";
 import { createStore, useStore } from "zustand";
 import type { DiffSide } from "../../code/types.ts";
 import { displayPath } from "../../lib/format.ts";
+import type { MessagePart } from "../../state/types.ts";
 
 export interface ReviewComment {
   id: string;
@@ -113,6 +114,20 @@ export function lineLabel(comment: Pick<ReviewComment, "startLine" | "endLine">)
 /** How many quoted lines a comment carries before "…". */
 const QUOTE_LINES = 6;
 
+/** A comment's `path:line` heading and the lines it quotes. */
+function commentContext(comment: ReviewComment, cwd: string, homeDir: string): string {
+  const where = `${displayPath(comment.path, cwd, homeDir)}:${lineLabel(comment)}`;
+  const heading =
+    comment.side === "original" ? `${where} (the lines as they were before the change)` : where;
+  const quoted = comment.quote.slice(0, QUOTE_LINES).map((line) => `> ${line}`);
+  if (comment.quote.length > QUOTE_LINES) quoted.push("> …");
+  return [heading, ...quoted].join("\n");
+}
+
+function introOf(comments: readonly ReviewComment[]): string {
+  return comments.length === 1 ? "A comment on the changes:" : "Comments on the changes:";
+}
+
 /**
  * The comments as one message for dawg: each as `path:line` (relative to the session's folder),
  * the lines it is about, quoted, and the comment.
@@ -122,14 +137,29 @@ export function reviewMessage(
   cwd: string,
   homeDir: string,
 ): string {
-  const blocks = comments.map((comment) => {
-    const where = `${displayPath(comment.path, cwd, homeDir)}:${lineLabel(comment)}`;
-    const heading =
-      comment.side === "original" ? `${where} (the lines as they were before the change)` : where;
-    const quoted = comment.quote.slice(0, QUOTE_LINES).map((line) => `> ${line}`);
-    if (comment.quote.length > QUOTE_LINES) quoted.push("> …");
-    return [heading, ...quoted, comment.text.trim()].join("\n");
+  const blocks = comments.map((comment) =>
+    [commentContext(comment, cwd, homeDir), comment.text.trim()].join("\n"),
+  );
+  return [introOf(comments), ...blocks].join("\n\n");
+}
+
+/**
+ * Round 8 review: the same message in parts, as it is sent: each comment's heading and quoted
+ * lines as an attached part (the file's words, not the person's: a file named ultracode.ts or a
+ * quoted line that says it never asks for a workflow), then the comment itself.
+ */
+export function reviewParts(
+  comments: readonly ReviewComment[],
+  cwd: string,
+  homeDir: string,
+): MessagePart[] {
+  const parts: MessagePart[] = [];
+  comments.forEach((comment, index) => {
+    const context = commentContext(comment, cwd, homeDir);
+    const text = index === 0 ? `${introOf(comments)}\n\n${context}` : context;
+    parts.push({ text, attached: true });
+    const words = comment.text.trim();
+    if (words !== "") parts.push({ text: words, attached: false });
   });
-  const intro = comments.length === 1 ? "A comment on the changes:" : "Comments on the changes:";
-  return [intro, ...blocks].join("\n\n");
+  return parts;
 }

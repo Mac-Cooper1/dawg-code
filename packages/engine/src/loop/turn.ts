@@ -82,6 +82,13 @@ export interface TurnHost extends ExecutorHost {
    * (../structured-output). Absent: the turn ends when the model stops calling tools.
    */
   readonly structuredOutput?: StructuredTurn;
+  /**
+   * Added (round 8): told when a request goes out ("request"), when any part of the reply arrives
+   * ("output"), a tool call's arguments included, which no event carries, and when the reply is
+   * over however it ended ("ended"). A workflow's stall watchdog (../workflows/stall.ts) uses it
+   * to tell a model still writing from a stalled one, and never times what comes between replies.
+   */
+  streamed?(kind: "request" | "output" | "ended"): void;
 }
 
 /**
@@ -422,7 +429,10 @@ async function requestWithRetries(
     };
     let reply: ModelReply | null = null;
     try {
+      host.streamed?.("request");
       for await (const event of client.stream(request)) {
+        if (event.type !== "prompt_progress" && event.type !== "finished")
+          host.streamed?.("output");
         switch (event.type) {
           case "prompt_progress":
             host.emit("prompt.progress", {
@@ -451,7 +461,9 @@ async function requestWithRetries(
             break;
         }
       }
+      host.streamed?.("ended");
     } catch (error) {
+      host.streamed?.("ended");
       if (signal.aborted || (error instanceof ModelError && error.kind === "aborted")) {
         return { kind: "interrupted", partial };
       }

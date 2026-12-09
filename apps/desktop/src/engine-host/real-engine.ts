@@ -131,6 +131,14 @@ export function createRealEngine(config: RealEngineConfig): RealHostedEngine {
   };
 }
 
+/**
+ * Round 8: the workflow interpreter's thread, built beside the engine host from the engine's
+ * `workflows/worker.ts` (a second entry of the main build), as the watchdog is.
+ */
+export function appWorkflowWorker(mainDir: string): string {
+  return path.join(mainDir, "workflow-worker.js");
+}
+
 /** The bundled ripgrep in the app's resources folder: `bin/<platform>-<arch>/rg`. */
 export function bundledRipgrepPath(resourcesDir: string): string {
   return path.join(resourcesDir, "bin", `${process.platform}-${process.arch}`, "rg");

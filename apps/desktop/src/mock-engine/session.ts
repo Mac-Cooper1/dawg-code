@@ -423,7 +423,8 @@ export class MockSession {
       usage: this.state.usage,
       pending: [...this.state.pending.values()],
       activeTurnId: this.state.turn?.turnId ?? null,
-      commands: COMMANDS.map((c) => ({ ...c })),
+      // Round 8: and the saved workflows it can run (workflows.ts).
+      commands: [...COMMANDS, ...this.state.workflowCommands].map((c) => ({ ...c })),
       background: [...this.state.background.values()].map((task) =>
         withOutput(task, this.backgroundOutput.get(task.taskId)),
       ),

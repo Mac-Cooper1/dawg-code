@@ -40,6 +40,7 @@ import type {
   ToolDisplay,
   WorkflowPlan,
 } from "@dawg/protocol";
+import { scriptLines, visibleText } from "@dawg/protocol";
 import { plain } from "../elicitation.ts";
 import type { ModelChoice } from "../models.ts";
 import { describeInput, permissionLines, sandboxLine } from "../render.ts";
@@ -708,21 +709,33 @@ function denyChoice(): Choice<PermissionResponse> {
   };
 }
 
-/** A workflow run's plan as text: name, description, phases, where it comes from, the script. */
+/**
+ * A workflow run's plan as text: name, description, phases, where it comes from, the script.
+ * Review (round 8): written out as the app and the terminal show it (@dawg/protocol's
+ * `visibleText` and `scriptLines`), since an editor's Markdown view breaks lines only at line
+ * feeds and carriage returns and shows hidden characters as nothing: the script's lines break
+ * where the interpreter breaks them, each unusual break written out, before it is fenced.
+ */
 function workflowText(plan: WorkflowPlan, whole: boolean): string {
-  const lines = [`Workflow: ${label(plan.name, 200)}`];
-  if (plan.description.trim() !== "") lines.push(label(plan.description, 500));
-  if (plan.resumeFrom !== null) lines.push(`Resumes run ${label(plan.resumeFrom, 100)}.`);
+  const shown = (text: string, max: number) => label(visibleText(text), max);
+  const lines = [`Workflow: ${shown(plan.name, 200)}`];
+  if (plan.description.trim() !== "") lines.push(shown(plan.description, 500));
+  if (plan.resumeFrom !== null) lines.push(`Resumes run ${shown(plan.resumeFrom, 100)}.`);
   if (plan.phases.length > 0) {
     lines.push("Phases:");
     for (const phase of plan.phases.slice(0, 50)) {
-      const about = phase.description === null ? "" : `: ${label(phase.description, 200)}`;
-      lines.push(`- ${label(phase.title, 200)}${about}`);
+      const about = phase.description === null ? "" : `: ${shown(phase.description, 200)}`;
+      lines.push(`- ${shown(phase.title, 200)}${about}`);
     }
   }
-  lines.push(`Script (${plan.source}${plan.path === null ? "" : `, ${plan.path}`}):`);
-  lines.push(fenced(whole ? plan.script : bounded(plan.script)));
-  if (plan.args !== null) lines.push(`Arguments: ${whole ? plan.args : bounded(plan.args, 2_000)}`);
+  const where = plan.path === null ? "" : `, ${shown(plan.path, 500)}`;
+  lines.push(`Script (${plan.source}${where}):`);
+  const script = scriptLines(plan.script).join("\n");
+  lines.push(fenced(whole ? script : bounded(script)));
+  if (plan.args !== null) {
+    const args = visibleText(plan.args);
+    lines.push(`Arguments: ${whole ? args : bounded(args, 2_000)}`);
+  }
   return lines.join("\n");
 }
 

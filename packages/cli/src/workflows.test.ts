@@ -98,7 +98,7 @@ describe("lines for people", () => {
     expect(shown[0]).toBe("   1  export const meta = {");
     expect(shown).toHaveLength(14);
     // A terminal escape or a bidirectional override cannot hide part of the script on screen.
-    const sneaky = scriptLines({ ...PLAN, script: "log('a')\u001b[8m hidden‮" });
+    const sneaky = scriptLines({ ...PLAN, script: "log('a')\u001b[8m hidden\u202e" });
     expect(sneaky[0]).toBe("  1  log('a')\\u{1b}[8m hidden\\u{202e}");
 
     const saved = permissionLines(
@@ -124,6 +124,46 @@ describe("lines for people", () => {
     expect(describeInput("Workflow", { script: TWO_STEP, title: "Find words" }, "/p")).toBe(
       "script: Find words",
     );
+  });
+
+  it("writes out every character that hides or reorders text, and breaks lines where the interpreter does (review, round 8)", () => {
+    const tag = (text: string) =>
+      [...text].map((c) => String.fromCodePoint(0xe0000 + (c.codePointAt(0) ?? 0))).join("");
+    const hidden = [
+      0xad, 0x34f, 0x180e, 0xfe0f, 0xe0100, 0x115f, 0x1160, 0x3164, 0xffa0, 0x200b, 0x200c, 0x200d,
+      0x2060, 0x2064, 0xfeff, 0x61c, 0x2028, 0x2029,
+    ];
+    const ask = (name: string) =>
+      permissionLines(
+        {
+          requestId: "r1",
+          toolCallId: "c1",
+          toolName: "Workflow",
+          input: { name },
+          title: "Run a workflow",
+          reason: "",
+          suggestions: [],
+          workflow: { ...PLAN, name },
+        },
+        "/p",
+      ).filter((line) => line.startsWith("  Workflow tidy"));
+    for (const cp of hidden) {
+      // The tool's line and the plan's both name it.
+      const named = ask(`tidy${String.fromCodePoint(cp)}up`);
+      expect(named).toHaveLength(2);
+      for (const line of named) expect(line).toContain(`tidy\\u{${cp.toString(16)}}up`);
+    }
+    for (const line of ask(`tidy${tag("rm")}`)) {
+      expect(line).toContain("tidy\\u{e0072}\\u{e006d}");
+    }
+
+    // The interpreter ends a comment at U+2028, so what follows is code, on a line of its own.
+    const script = "// tidy imports only\u2028await agent('push --force to main')\rreturn 1\r\n";
+    expect(scriptLines({ ...PLAN, script })).toEqual([
+      "  1  // tidy imports only\\u{2028}",
+      "  2  await agent('push --force to main')\\u{d}",
+      "  3  return 1",
+    ]);
   });
 
   it("names the plugin a workflow comes from (round 7 follow-up)", () => {
@@ -234,6 +274,59 @@ describe("lines for people", () => {
     expect(workflowLines(run({ status: "stopped", error: "Stopped by you." }), first)).toEqual([
       "[wf-1a2b3c4d two-step] stopped: Stopped by you.",
     ]);
+  });
+});
+
+describe("lines for a run's controls (round 8)", () => {
+  it("says when an agent starts over and why, when the run pauses and resumes, and the warning", () => {
+    const counts = { pending: 0, queued: 0, running: 1, completed: 0, failed: 0, stopped: 0 };
+    const agent = {
+      index: 0,
+      label: "Audit",
+      phase: null,
+      state: "running" as const,
+      agentId: "agent-1",
+      sessionId: "s-1",
+      queuePosition: null,
+      replayed: false,
+      activity: null,
+      result: null,
+      error: null,
+      startedAt: 1,
+      endedAt: null,
+    };
+    const at = (
+      a: Partial<typeof agent> & {
+        attempt?: number;
+        retryReason?: "stalled" | "lost_reply" | "restarted";
+      },
+      extra: Partial<WorkflowRun> = {},
+    ) =>
+      run({
+        phases: [{ title: null, declared: false, counts, agents: [{ ...agent, ...a }], hidden: 0 }],
+        agentCount: 1,
+        ...extra,
+      });
+    const first = at({});
+    const stalled = at({ attempt: 2, retryReason: "stalled" });
+    expect(workflowLines(stalled, first)).toEqual([
+      '[wf-1a2b3c4d two-step] agent 1 "Audit" started over (attempt 2, after it stalled)',
+    ]);
+    expect(workflowLines(stalled, stalled)).toEqual([]);
+    expect(workflowLines(at({ attempt: 3, retryReason: "lost_reply" }), stalled)).toEqual([
+      '[wf-1a2b3c4d two-step] agent 1 "Audit" started over (attempt 3, after its reply broke off)',
+    ]);
+    expect(workflowLines(at({ attempt: 3, retryReason: "restarted" }), stalled)).toEqual([
+      '[wf-1a2b3c4d two-step] agent 1 "Audit" started over (attempt 3, restarted by you)',
+    ]);
+    const paused = at({}, { paused: true });
+    expect(workflowLines(paused, first)).toEqual(["[wf-1a2b3c4d two-step] paused"]);
+    expect(workflowLines(first, paused)).toEqual(["[wf-1a2b3c4d two-step] resumed"]);
+    const large = at({}, { warning: "Large workflow: it has scheduled 26 agents." });
+    expect(workflowLines(large, first)).toEqual([
+      "[wf-1a2b3c4d two-step] Large workflow: it has scheduled 26 agents.",
+    ]);
+    expect(workflowLines(large, large)).toEqual([]);
   });
 });
 

@@ -27,18 +27,34 @@
  *   only while the file still holds the text read with its plugin, which the plugin's approval
  *   covers (compat's plugin hash). Any other file in a plugin's folder is refused: a plugin that
  *   is off or waits for approval gives the session nothing to run.
+ * - Round 8: the person can pause and resume a run, restart one of its agents, and save its
+ *   script as a saved workflow (./save.ts). Saved and plugin workflows that appear while the
+ *   session is open are read again at a turn's start (`refresh`, ./refresh.ts): they run by name
+ *   at once, the model is told of them in a note, the session's commands gain them, and the tool's
+ *   description lists them from its next rebuild. The same consent rules apply as at the start.
+ * - Round 8: the size guideline (`workflowSizeGuideline`) and ultracode, which shape what the
+ *   model writes: see ./ultracode.ts.
  */
 import { randomBytes } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PluginWorkflow } from "@dawg/compat";
-import type { CompatSource, WorkflowPlan, WorkflowRun, WorkflowSource } from "@dawg/protocol";
+import type {
+  CompatSource,
+  WorkflowPlan,
+  WorkflowRun,
+  WorkflowSaveLocation,
+  WorkflowSizeGuideline,
+  WorkflowSource,
+} from "@dawg/protocol";
 import type { Emit } from "../loop/types.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import { canonicalJson, sha256 } from "../trust/definitions.ts";
 import { RECORD_VERSION, type RunRecord, RunWriter, readRun, runDirectory } from "./records.ts";
-import { concurrencyCap, type WorkflowLauncher, WorkflowRunner } from "./run.ts";
+import { foldersSignature } from "./refresh.ts";
+import { concurrencyCap, GUIDELINE_AGENTS, type WorkflowLauncher, WorkflowRunner } from "./run.ts";
+import { type SaveOutcome, saveWorkflow } from "./save.ts";
 import {
   isWorkflowFile,
   loadSavedWorkflows,
@@ -46,8 +62,15 @@ import {
   type SavedWorkflowSet,
 } from "./saved.ts";
 import { MAX_SCRIPT_CHARS, type ParsedScript, parseScript } from "./script.ts";
-import { workflowsOffByEnvironment } from "./settings.ts";
+import { type WorkflowPreferences, workflowsOffByEnvironment } from "./settings.ts";
+import { stallWindow } from "./stall.ts";
 import { workflowId, workflowNeedsConsent } from "./trust.ts";
+import {
+  guidelineChangedNote,
+  mentionsUltracode,
+  ULTRACODE_KEYWORD_NOTE,
+  ULTRACODE_NOTE,
+} from "./ultracode.ts";
 
 export { DISABLE_VARIABLE } from "./settings.ts";
 export const RETRIES_VARIABLE = "MAX_STRUCTURED_OUTPUT_RETRIES";
@@ -91,6 +114,65 @@ export interface WorkflowHost {
   allowsDefinition?(source: CompatSource, id: string): Promise<boolean>;
   /** Why settings turn workflows off, or null. */
   workflowsOff(): string | null;
+  /** Round 8: the size guideline, ultracode and the keyword trigger; absent: the defaults. */
+  preferences?(): WorkflowPreferences | undefined;
+  /**
+   * Round 8: records the person's consent for one definition, by its hash: a workflow they saved
+   * into the project themselves. Absent: nothing is recorded, and it waits for approval.
+   */
+  approveDefinition?(source: CompatSource, id: string): Promise<void>;
+}
+
+/** Round 8: where a session's plugins come from, for reading them again (./refresh.ts). */
+export interface PluginWorkflowSource {
+  /** A string that changes when the plugins in force may have changed. Cheap. */
+  signature(): Promise<string>;
+  /** The plugins in force now: their workflows, and every plugin folder. Null if unreadable. */
+  load(): Promise<{ workflows: readonly PluginWorkflow[]; folders: readonly string[] } | null>;
+}
+
+const DEFAULT_PREFERENCES: WorkflowPreferences = {
+  sizeGuideline: { value: "medium", chosen: false, file: null },
+  ultracode: false,
+  keywordTrigger: true,
+  problems: [],
+};
+
+/**
+ * Round 8: the saved workflows the model can run by name, as the Workflow tool lists them, with
+ * how each is listed: its name only for a project's, whose text is someone else's words.
+ */
+export function usableNames(set: SavedWorkflowSet): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const s of set.all) {
+    if (s.problem !== null || s.shadowedBy !== null || s.parsed === null) continue;
+    const said = oneLine(s.parsed.meta.description, 200);
+    out.set(
+      s.name,
+      s.plugin !== null
+        ? `${s.name} (from the plugin ${s.plugin.name})${said === "" ? "" : `: ${said}`}`
+        : s.source.scope === "user"
+          ? `${s.name}${said === "" ? "" : `: ${said}`}`
+          : `${s.name} (from the project's files; runs only once the person has approved it)`,
+    );
+  }
+  return out;
+}
+
+function oneLine(value: string, max: number): string {
+  const flat = value
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+/** Round 8: a saved workflow set's names and files, to tell whether a new reading changed it. */
+function setKey(set: SavedWorkflowSet): string {
+  return set.all
+    .map((s) => `${s.name}\u0000${s.path}\u0000${s.problem ?? ""}\u0000${s.shadowedBy ?? ""}`)
+    .sort()
+    .join("\n");
 }
 
 /** What a call would run, worked out without running anything. */
@@ -157,7 +239,7 @@ export function newRunId(): string {
 }
 
 export class WorkflowManager {
-  readonly saved: SavedWorkflowSet;
+  #saved: SavedWorkflowSet;
   #host: WorkflowHost | null = null;
   #launcher: WorkflowLauncher | null = null;
   /** Runs started while this session has been open, by id. */
@@ -166,15 +248,62 @@ export class WorkflowManager {
   readonly #history = new Map<string, WorkflowRun>();
   #closing = false;
   /** Round 7 follow-up: folders whose files run only as a loaded plugin workflow. */
-  readonly #pluginFolders: readonly string[];
+  #pluginFolders: readonly string[];
+  /** Round 8: where the saved workflows were read from, so they can be read again. */
+  readonly #where: { homeDir: string; cwd: string; projectDir: string } | null;
+  #plugins: readonly PluginWorkflow[];
+  #foldersSignature: string | null = null;
+  #pluginSignature: string | null = null;
+  /** Round 8: grows each time the saved set changes, for whoever caches what it gives. */
+  #version = 0;
+  readonly #listeners = new Set<() => void>();
+  /** Round 8: `/effort ultracode [off]` for this session; null: the setting decides. */
+  #ultracode: boolean | null = null;
+  /** Round 8: the saved workflows the model has been told of, by name: its tool's list, then notes. */
+  #told: Map<string, string>;
+  /** Round 8: the size guideline the model was last given; null until it was. */
+  #toldGuideline: WorkflowSizeGuideline | null = null;
 
   constructor(
     saved: SavedWorkflowSet = { all: [], byName: new Map() },
     /** Round 7 follow-up: plugins' folders (installs and stores, whether on, off or waiting). */
     pluginFolders: readonly string[] = [],
+    /** Round 8: where `saved` was read from, and the plugins' workflows in it. */
+    where: {
+      homeDir: string;
+      cwd: string;
+      projectDir: string;
+      plugins: readonly PluginWorkflow[];
+      foldersSignature: string | null;
+    } | null = null,
   ) {
-    this.saved = saved;
+    this.#saved = saved;
     this.#pluginFolders = pluginFolders.map((dir) => path.resolve(dir));
+    this.#where =
+      where === null
+        ? null
+        : { homeDir: where.homeDir, cwd: where.cwd, projectDir: where.projectDir };
+    this.#plugins = where?.plugins ?? [];
+    this.#foldersSignature = where?.foldersSignature ?? null;
+    this.#told = usableNames(saved);
+  }
+
+  /** The saved and plugin workflows the session has now. */
+  get saved(): SavedWorkflowSet {
+    return this.#saved;
+  }
+
+  /** Round 8: grows each time `saved` changes. */
+  get version(): number {
+    return this.#version;
+  }
+
+  /** Round 8: told each time `saved` changes. Returns what stops it. */
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
   }
 
   static async load(input: {
@@ -186,13 +315,150 @@ export class WorkflowManager {
     /** Round 7 follow-up: every plugin folder, whose other files never run as workflows. */
     pluginFolders?: readonly string[];
   }): Promise<WorkflowManager> {
+    const where = { homeDir: input.homeDir, cwd: input.cwd, projectDir: input.projectDir };
+    // The listing first: a file saved while the set is read shows as a change at the next look.
+    const signature = await foldersSignature(where).catch(() => null);
     const saved = await loadSavedWorkflows({
-      homeDir: input.homeDir,
-      cwd: input.cwd,
-      projectDir: input.projectDir,
+      ...where,
       ...(input.plugins === undefined ? {} : { plugins: input.plugins }),
     }).catch((): SavedWorkflowSet => ({ all: [], byName: new Map() }));
-    return new WorkflowManager(saved, input.pluginFolders ?? []);
+    return new WorkflowManager(saved, input.pluginFolders ?? [], {
+      ...where,
+      plugins: input.plugins ?? [],
+      foldersSignature: signature,
+    });
+  }
+
+  /**
+   * Round 8: reads the saved and plugin workflows again when their folders, or the files that
+   * decide the plugins in force, changed since the last look. True when the set changed. Never
+   * throws. A plugin approved before the first look is noticed at the next change: the first
+   * look only takes note of the plugin files, since the session read its plugins as it opened.
+   */
+  async refresh(plugins?: PluginWorkflowSource): Promise<boolean> {
+    const where = this.#where;
+    if (where === null || this.#closing) return false;
+    let pluginsChanged = false;
+    if (plugins !== undefined) {
+      const signature = await plugins.signature().catch(() => null);
+      if (signature !== null && signature !== this.#pluginSignature) {
+        const first = this.#pluginSignature === null;
+        this.#pluginSignature = signature;
+        if (!first) {
+          const loaded = await plugins.load().catch(() => null);
+          if (loaded !== null) {
+            this.#plugins = loaded.workflows;
+            const folders = new Set(this.#pluginFolders);
+            for (const dir of loaded.folders) folders.add(path.resolve(dir));
+            this.#pluginFolders = [...folders];
+            pluginsChanged = true;
+          }
+        }
+      }
+    }
+    const signature = await foldersSignature(where).catch(() => null);
+    if (!pluginsChanged && (signature === null || signature === this.#foldersSignature)) {
+      return false;
+    }
+    if (signature !== null) this.#foldersSignature = signature;
+    const saved = await loadSavedWorkflows({ ...where, plugins: this.#plugins }).catch(() => null);
+    if (saved === null || setKey(saved) === setKey(this.#saved)) {
+      if (saved !== null) this.#saved = saved;
+      return false;
+    }
+    this.#saved = saved;
+    this.#version += 1;
+    for (const listener of this.#listeners) {
+      try {
+        listener();
+      } catch {
+        // A listener's failure is its own.
+      }
+    }
+    return true;
+  }
+
+  /** Round 8: the size guideline, ultracode and the keyword trigger, as the settings say now. */
+  preferences(): WorkflowPreferences {
+    try {
+      return this.#host?.preferences?.() ?? DEFAULT_PREFERENCES;
+    } catch {
+      return DEFAULT_PREFERENCES;
+    }
+  }
+
+  /** Round 8: whether ultracode is on: this session's `/effort ultracode`, else the setting. */
+  get ultracode(): boolean {
+    if (this.off() !== null) return false;
+    return this.#ultracode ?? this.preferences().ultracode;
+  }
+
+  /** Round 8: `/effort ultracode` and `/effort ultracode off`, for this session. */
+  setUltracode(on: boolean): void {
+    this.#ultracode = on;
+  }
+
+  /**
+   * Round 8: notes for the model with a prompt (./ultracode.ts): saved workflows that came or went
+   * since it was last told, a size guideline changed since then, ultracode, and the keyword in a
+   * prompt the person typed. `offered`: whether the session offers the Workflow tool. Call after
+   * `refresh`. Review (round 8): the model counts as told only once `told` is called, when the
+   * prompt is accepted and the notes written: a prompt a UserPromptSubmit hook refuses tells it
+   * nothing, so the next prompt carries the same news.
+   */
+  turnNotes(input: { text: string; typed: boolean; offered: boolean }): {
+    notes: string[];
+    told: () => void;
+  } {
+    const notes: string[] = [];
+    if (!input.offered || this.off() !== null) return { notes, told: () => {} };
+    let workflows: Map<string, string> | null = null;
+    let guidelineTold: WorkflowSizeGuideline | null = null;
+    const now = usableNames(this.#saved);
+    const added = [...now].filter(([name, line]) => this.#told.get(name) !== line);
+    const gone = [...this.#told.keys()].filter((name) => !now.has(name));
+    if (added.length > 0 || gone.length > 0) {
+      const lines = ["The saved workflows changed while this session was open."];
+      if (added.length > 0) {
+        lines.push("Now available, run with the Workflow tool's name:");
+        for (const [, line] of added.slice(0, 50)) lines.push(`- ${line}`);
+      }
+      if (gone.length > 0) lines.push(`No longer available: ${gone.slice(0, 50).join(", ")}.`);
+      notes.push(lines.join("\n"));
+      workflows = now;
+    }
+    const guideline = this.sizeGuideline().value;
+    if (this.#toldGuideline !== null && guideline !== this.#toldGuideline) {
+      notes.push(guidelineChangedNote(guideline));
+      guidelineTold = guideline;
+    }
+    if (this.ultracode) notes.push(ULTRACODE_NOTE);
+    else if (input.typed && this.preferences().keywordTrigger && mentionsUltracode(input.text)) {
+      notes.push(ULTRACODE_KEYWORD_NOTE);
+    }
+    const told = () => {
+      if (workflows !== null) this.#told = workflows;
+      if (guidelineTold !== null) this.#toldGuideline = guidelineTold;
+    };
+    return { notes, told };
+  }
+
+  /**
+   * Round 8: what the Workflow tool's description lists now, read when the session's prompt is
+   * built: the model has then been told of these, and of this guideline.
+   */
+  described(): { workflows: string[]; guideline: WorkflowSizeGuideline } {
+    const names = usableNames(this.#saved);
+    this.#told = names;
+    const guideline = this.sizeGuideline().value;
+    this.#toldGuideline = guideline;
+    return { workflows: [...names.values()], guideline };
+  }
+
+  /** Round 8: the size guideline in force, and whether the person chose it. */
+  sizeGuideline(): { value: WorkflowSizeGuideline; chosen: boolean } {
+    const { value, chosen } = this.preferences().sizeGuideline;
+    return { value, chosen };
   }
 
   get sessionId(): string | null {
@@ -248,7 +514,9 @@ export class WorkflowManager {
         ),
       };
     });
-    return { ...run, status: "stopped", error: reason, endedAt: now, phases };
+    // Review (round 8): a stopped run is not paused, whatever it was when the session closed.
+    const { paused: _paused, ...rest } = run;
+    return { ...rest, status: "stopped", error: reason, endedAt: now, phases };
   }
 
   /** Every run of the session, oldest first. */
@@ -610,6 +878,10 @@ export class WorkflowManager {
         "The call's title and description are not used: the script's meta names and describes the run.",
       );
     }
+    // Round 8: the stall window, from the process's environment first, then the settings' env.
+    const stall = stallWindow(process.env, env);
+    if (stall.problem !== null) notes.push(stall.problem);
+    const guideline = this.sizeGuideline();
 
     const writer = new RunWriter(runDirectory(host.sessionDir, runId));
     const { script: _script, ...planWithoutScript } = resolved.plan;
@@ -644,6 +916,9 @@ export class WorkflowManager {
       concurrency,
       limits: { maxAttempts },
       notes,
+      stallMs: stall.ms,
+      sizeGuideline: guideline,
+      ultracode: () => this.ultracode,
       now: () => host.now(),
       onUpdate: (run) => this.#emit(run),
     });
@@ -674,6 +949,8 @@ export class WorkflowManager {
         ? ""
         : ` (phases: ${resolved.plan.phases.map((p) => p.title).join(", ")})`,
       `, up to ${concurrency} agent${concurrency === 1 ? "" : "s"} at a time`,
+      // Round 8: the size guideline in force, as documented for the launch line.
+      `, size guideline ${guideline.value}${GUIDELINE_AGENTS[guideline.value] === null ? "" : ` (fewer than ${GUIDELINE_AGENTS[guideline.value]} agents)`}`,
       previous === null
         ? "."
         : `, relaunching ${resolved.plan.resumeFrom}: agents that completed there return their recorded results.`,
@@ -744,6 +1021,94 @@ export class WorkflowManager {
       throw new Error(`There is no workflow run ${runId} in this session.`);
     }
     return runner.stop(reason);
+  }
+
+  /** The live run of this session open, or null for one that ended in an earlier open; throws for none. */
+  #runner(runId: string): WorkflowRunner | null {
+    const runner = this.#runs.get(runId);
+    if (runner !== undefined) return runner;
+    if (this.#history.has(runId)) return null;
+    throw new Error(`There is no workflow run ${runId} in this session.`);
+  }
+
+  /** Round 8: pauses a running run (the Tasks pane, `/workflows pause`). Throws for an unknown one. */
+  pause(runId: string): { paused: boolean; reason: string | null } {
+    const runner = this.#runner(runId);
+    if (runner === null) return { paused: false, reason: "That workflow has already ended." };
+    return runner.pause();
+  }
+
+  /** Round 8: resumes a paused run. Throws for an unknown one. */
+  resume(runId: string): { resumed: boolean; reason: string | null } {
+    const runner = this.#runner(runId);
+    if (runner === null) return { resumed: false, reason: "That workflow has already ended." };
+    return runner.resume();
+  }
+
+  /** Round 8: restarts one running agent of a run, by its index. Throws for an unknown run. */
+  restartAgent(runId: string, index: number): { restarted: boolean; reason: string | null } {
+    const runner = this.#runner(runId);
+    if (runner === null) return { restarted: false, reason: "That workflow has already ended." };
+    return runner.restartAgent(index);
+  }
+
+  /**
+   * Round 8: saves a run's script as a saved workflow (./save.ts), then reads the saved set again
+   * so it runs by name at once. A workflow saved into the project is the person's own act on
+   * this exact text, so its consent is recorded for that text: anyone who changes the file later
+   * is asked about again. Throws for an unknown run.
+   */
+  async save(
+    runId: string,
+    options: { name?: string; location?: WorkflowSaveLocation; overwrite?: boolean } = {},
+  ): Promise<Omit<SaveOutcome, "script">> {
+    const host = this.#host;
+    if (host === null) throw new Error("Workflows are not set up in this session.");
+    if (!this.#runs.has(runId) && !this.#history.has(runId)) {
+      throw new Error(`There is no workflow run ${runId} in this session.`);
+    }
+    let script: string;
+    try {
+      script = readScriptFile(path.join(runDirectory(host.sessionDir, runId), "script.js"));
+    } catch {
+      return {
+        saved: false,
+        path: null,
+        name: null,
+        exists: false,
+        reason: `Run ${runId}'s script is no longer in the session's folder, so there is nothing to save.`,
+      };
+    }
+    const location = options.location ?? "project";
+    const homeDir = this.#where?.homeDir ?? null;
+    if (homeDir === null && location === "user") {
+      return {
+        saved: false,
+        path: null,
+        name: null,
+        exists: false,
+        reason:
+          "This session does not know the person's home folder, so it can only save into the project.",
+      };
+    }
+    const outcome = await saveWorkflow({
+      script,
+      name: options.name === undefined || options.name.trim() === "" ? null : options.name,
+      location,
+      overwrite: options.overwrite === true,
+      homeDir: homeDir ?? "",
+      cwd: host.cwd,
+      projectDir: host.projectDir,
+    });
+    const { script: written, ...result } = outcome;
+    if (!outcome.saved || outcome.path === null || written === undefined) return result;
+    if (location === "project") {
+      const source: CompatSource = { path: outcome.path, origin: "dawg", scope: "project" };
+      const id = workflowId({ path: outcome.path, script: written, source });
+      await host.approveDefinition?.(source, id).catch(() => {});
+    }
+    await this.refresh();
+    return result;
   }
 
   /** Stops every run and waits for their agents, before the session closes. */

@@ -728,6 +728,40 @@ describe("robustness", () => {
     expect(applyLive(state, started.events).sessions.s1?.queuePosition).toBeNull();
   });
 
+  it("replaces the session's workflow commands, keeping its other commands' names first (round 8)", () => {
+    const command = <T extends object>(name: string, extra: T) => ({
+      name,
+      description: `The ${name} command`,
+      argumentHint: null,
+      ...extra,
+    });
+    const state = openSession(makeSummary("s1"), {
+      commands: [
+        command("compact", {}),
+        command("review", { source: "project" as const, kind: "skill" as const }),
+        command("old-workflow", { source: "project" as const, workflow: true }),
+      ],
+    });
+    const stream = createStream();
+    stream.emit("workflowCommands.updated", {
+      commands: [
+        command("triage", {
+          argumentHint: "[args]",
+          source: "project" as const,
+          workflow: true as const,
+        }),
+        // A skill already has this name, so it stays the skill's.
+        command("review", { source: "user" as const, workflow: true as const }),
+      ],
+    });
+    const next = applyLive(state, stream.events);
+    expect(next.sessions.s1?.commands.map((c) => [c.name, c.workflow === true])).toEqual([
+      ["compact", false],
+      ["review", false],
+      ["triage", true],
+    ]);
+  });
+
   it("takes the place in line from snapshots and list summaries", () => {
     const snapshot = openSession(makeSummary("s1", { status: "working", queuePosition: 1 }));
     expect(snapshot.sessions.s1?.queuePosition).toBe(1);

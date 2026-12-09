@@ -22,11 +22,11 @@
  */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolveDawgHome } from "@dawg/engine";
+import { resolveDawgHome, setWorkflowWorkerEntry } from "@dawg/engine";
 import { parseLongSession } from "../mock-engine/long-session.ts";
 import { createHostedEngine, type EngineConfig, parseEngineKind, parseSpeed } from "./engine.ts";
 import { startEngineHost } from "./host.ts";
-import { bundledRipgrepPath } from "./real-engine.ts";
+import { appWorkflowWorker, bundledRipgrepPath } from "./real-engine.ts";
 
 /**
  * How long closing the engine may take before the process exits anyway. Main's `kill()` gives a
@@ -78,6 +78,8 @@ function engineConfig(): EngineConfig {
       log(`No ripgrep at ${ripgrepPath}; Grep and Glob will look for one elsewhere.`);
     }
   }
+  // Round 8: workflow scripts run on a thread of their own, from out/main/workflow-worker.js.
+  setWorkflowWorkerEntry(appWorkflowWorker(import.meta.dirname));
   return {
     kind: "real",
     homeDir,
