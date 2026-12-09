@@ -7,7 +7,7 @@
  * Items are chosen through Electron's menus (`MenuItem.click()`), as macOS does for a click. The
  * folder picker and the browser are stubbed in main, so nothing leaves the test.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -49,6 +49,9 @@ test.beforeAll(async () => {
   }
   delete env.ELECTRON_RENDERER_URL;
   env.DAWG_HOME = dawgHome;
+  // A temporary home too, so the person's own ~/.dawg and ~/.claude files are never read.
+  env.HOME = path.join(dawgHome, "home");
+  await mkdir(env.HOME, { recursive: true });
   env.DAWG_ENGINE = "mock";
   env.DAWG_MOCK_SPEED = "Infinity";
   app = await electron.launch({ args: [appDir], cwd: appDir, env, timeout: 30_000 });
