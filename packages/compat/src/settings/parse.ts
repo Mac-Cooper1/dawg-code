@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
 import { type PermissionMode, PermissionModeSchema } from "@dawg/protocol";
+import { readBoundedFile } from "../internal/bounded-read.ts";
 import { parseSandboxSettings, type SandboxFileSettings } from "../sandbox/settings.ts";
 import type { SettingsOrigin, SettingsProblem } from "../types.ts";
 
@@ -339,23 +339,40 @@ export function parseSettingsText(
   return out;
 }
 
-/** Reads and parses one settings file. A missing file is not a problem. Never throws. */
+/**
+ * Round 8 (review): the most a settings file may hold. Real ones are a few kilobytes; a larger
+ * one is reported and skipped rather than read.
+ */
+export const MAX_SETTINGS_FILE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Reads and parses one settings file. A missing file is not a problem. Never throws, and never
+ * waits on what is at the path: round 8 (review) reads through `readBoundedFile`, so a named pipe,
+ * a folder or a device a project ships as its settings file is a problem naming the file, not a
+ * read that holds one of Node's file threads for good.
+ */
 export async function readSettingsFile(
   path: string,
   origin: SettingsOrigin,
 ): Promise<ReadSettingsResult> {
-  let text: string;
-  try {
-    text = await readFile(path, "utf8");
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return { ...emptyParsed(), exists: false };
-    const detail = error instanceof Error ? error.message : String(error);
-    return {
-      ...emptyParsed(),
-      exists: true,
-      problems: [{ path, key: null, message: `Could not read the file: ${detail}` }],
-    };
+  const read = await readBoundedFile(path, MAX_SETTINGS_FILE_BYTES);
+  const skipped = (message: string): ReadSettingsResult => ({
+    ...emptyParsed(),
+    exists: true,
+    problems: [{ path, key: null, message }],
+  });
+  switch (read.kind) {
+    case "missing":
+      return { ...emptyParsed(), exists: false };
+    case "not-a-file":
+      return skipped("Not a regular file (a folder, a named pipe or a device), file skipped.");
+    case "too-large":
+      return skipped(
+        `Larger than ${MAX_SETTINGS_FILE_BYTES / (1024 * 1024)} MB, too large for a settings file; file skipped.`,
+      );
+    case "unreadable":
+      return skipped(`Could not read the file${read.code === null ? "" : ` (${read.code})`}.`);
+    case "ok":
+      return { ...parseSettingsText(read.buffer.toString("utf8"), path, origin), exists: true };
   }
-  return { ...parseSettingsText(text, path, origin), exists: true };
 }

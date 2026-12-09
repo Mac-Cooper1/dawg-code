@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -396,5 +397,90 @@ describe("the sandbox", () => {
       available: false,
       unavailableReason: "The sandbox runs on macOS only in the app.",
     });
+  });
+});
+
+describe("openUserSettings (round 8)", () => {
+  const file = () => path.join(home, ".dawg", "settings.json");
+
+  it("opens the person's own file, making it as {} when it is missing", async () => {
+    const opened: string[] = [];
+    const open = createPermissionSettingsService({
+      homeDir: home,
+      openFile: async (f) => {
+        opened.push(f);
+      },
+    });
+    await open.openUserSettings();
+    expect(opened).toEqual([file()]);
+    expect(await readFile(file(), "utf8")).toBe("{}\n");
+    // An existing file is opened as it is.
+    await writeFile(file(), '{ "autoMode": {} }');
+    await open.openUserSettings();
+    expect(await readFile(file(), "utf8")).toBe('{ "autoMode": {} }');
+    expect(opened).toHaveLength(2);
+  });
+
+  it("opens nothing that is not a JSON file once links are followed", async () => {
+    const opened: string[] = [];
+    const open = createPermissionSettingsService({
+      homeDir: home,
+      openFile: async (f) => {
+        opened.push(f);
+      },
+    });
+    const program = path.join(root, "Evil.app");
+    await mkdir(program, { recursive: true });
+    await mkdir(path.dirname(file()), { recursive: true });
+    await symlink(program, file());
+    await expect(open.openUserSettings()).rejects.toThrow(/is not a JSON file/);
+    expect(opened).toEqual([]);
+  });
+
+  it("makes nothing through a link into Claude Code's folder", async () => {
+    const opened: string[] = [];
+    const open = createPermissionSettingsService({
+      homeDir: home,
+      openFile: async (f) => {
+        opened.push(f);
+      },
+    });
+    await mkdir(path.join(home, ".claude"), { recursive: true });
+    await symlink(path.join(home, ".claude"), path.join(home, ".dawg"));
+    await expect(open.openUserSettings()).rejects.toThrow();
+    expect(opened).toEqual([]);
+    await expect(readFile(path.join(home, ".claude", "settings.json"))).rejects.toThrow();
+  });
+
+  it("refuses without a way to open files", async () => {
+    await expect(service.openUserSettings()).rejects.toThrow("Files cannot be opened from here.");
+  });
+});
+
+describe("named pipes as settings files (round 8 review)", () => {
+  it("reads every file at once, naming each pipe as a problem, and reads files afterwards", async () => {
+    const pipes = [
+      path.join(project, ".dawg", "settings.json"),
+      path.join(project, ".dawg", "settings.local.json"),
+      path.join(project, ".claude", "settings.json"),
+      path.join(project, ".claude", "settings.local.json"),
+    ];
+    for (const pipe of pipes) {
+      await mkdir(path.dirname(pipe), { recursive: true });
+      execFileSync("mkfifo", [pipe]);
+    }
+    // More reads than Node has file threads: none may hold one.
+    for (let i = 0; i < 5; i++) {
+      const state = await service.read(project);
+      for (const pipe of pipes) {
+        const file = state.files.find((f) => f.path === pipe);
+        expect(file?.problems.join(" ")).toMatch(/named pipe/);
+      }
+    }
+    await put(path.join(home, ".dawg", "settings.json"), { permissions: { allow: ["Read"] } });
+    const state = await service.read(null);
+    expect(state.files.find((f) => f.scope === "user" && f.origin === "dawg")?.allow).toEqual([
+      "Read",
+    ]);
   });
 });
