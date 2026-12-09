@@ -83,8 +83,9 @@ export interface ExecutorHost {
    * whatever the outcome. Never throws. Absent: nothing is saved.
    */
   fileChanges?: {
-    before(turnId: string, paths: readonly string[]): Promise<void>;
-    after(turnId: string, paths: readonly string[]): Promise<void>;
+    /** `signal` (round 8 review): the turn's, so an interrupt stops waiting on an editor. */
+    before(turnId: string, paths: readonly string[], signal?: AbortSignal): Promise<void>;
+    after(turnId: string, paths: readonly string[], signal?: AbortSignal): Promise<void>;
   };
   /**
    * PreToolUse hooks (Phase 4), before the permission check: they may decide the call, give it a
@@ -774,7 +775,7 @@ async function settle(
   }
   // The files a call changes are saved before it runs (checkpoints).
   const changing = host.fileChanges === undefined ? [] : editedPaths(tool, input, host);
-  if (changing.length > 0) await host.fileChanges?.before(batch.turnId, changing);
+  if (changing.length > 0) await host.fileChanges?.before(batch.turnId, changing, batch.signal);
   const startedAt = host.now();
   let output: ToolOutput;
   try {
@@ -788,7 +789,7 @@ async function settle(
       approvedWorkflow === undefined ? context : { ...context, approvedWorkflow },
     );
   } catch (error) {
-    if (changing.length > 0) await host.fileChanges?.after(batch.turnId, changing);
+    if (changing.length > 0) await host.fileChanges?.after(batch.turnId, changing, batch.signal);
     const durationMs = Math.max(0, host.now() - startedAt);
     if (batch.signal.aborted) {
       return textResult(
@@ -816,7 +817,7 @@ async function settle(
     }
     return textResult(failed, "error", true, durationMs);
   }
-  if (changing.length > 0) await host.fileChanges?.after(batch.turnId, changing);
+  if (changing.length > 0) await host.fileChanges?.after(batch.turnId, changing, batch.signal);
   const durationMs = Math.max(0, host.now() - startedAt);
   const isError = output.isError === true;
   let content = await spillIfLarge(output.content, call, host);

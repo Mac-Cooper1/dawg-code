@@ -62,9 +62,15 @@ import {
 } from "../agents/index.ts";
 import type { MainAgent } from "../agents/main-agent.ts";
 import { mapEffort } from "../agents/manager.ts";
-import { CheckpointStore, type Present, type RestoreOutcome } from "../checkpoints/index.ts";
+import {
+  CheckpointStore,
+  type Present,
+  PutBackFailed,
+  type RestoreOutcome,
+} from "../checkpoints/index.ts";
 import type { WorkflowCommandCall } from "../commands/types.ts";
 import { partialSummaryNote } from "../context/summary.ts";
+import type { ClientAccess } from "../contracts/client-access.ts";
 import type { Message } from "../contracts/messages.ts";
 import type { ModelClient, ModelReply, ModelRequest } from "../contracts/model.ts";
 import type { PermissionState } from "../contracts/permissions.ts";
@@ -528,6 +534,8 @@ export class SessionRuntime {
   #lsp: SessionLanguageServers | null = null;
   /** Added (round 6): a main session's pull request and checks (../pull-request); else null. */
   #pullRequest: PullRequestTracker | null = null;
+  /** Added (round 8): where the file tools and Bash work when not here (`setClientAccess`). */
+  #clientAccess: ClientAccess | null = null;
 
   /** What the model was last told, read back from the view (see known.ts). */
   #knownMode: PermissionMode;
@@ -722,6 +730,8 @@ export class SessionRuntime {
     }
     // Always given by `start`, which opens it from the session's folder.
     this.#checkpoints = init.checkpoints as CheckpointStore;
+    // Round 8 review: a rewind is not led out of the session's folders by a link.
+    this.#checkpoints.setRoots(() => [this.cwd, ...this.#dirs]);
     this.#mcp = SessionMcp.none({ sessionId: this.id, cwd: this.cwd, projectDir: this.projectDir });
     this.#style = init.outputStyle ?? DEFAULT_SESSION_STYLE;
     this.#styleFolders = init.pluginParts?.outputStyleFolders ?? [];
@@ -1198,7 +1208,9 @@ export class SessionRuntime {
     limit: number,
   ): Promise<{ text: string; nextOffset: number; totalBytes: number; done: boolean }> {
     const live = getBackgroundTasks(this.#bag).get(taskId);
-    const file = live?.outputPath ?? this.#backgroundPaths.get(taskId);
+    // Review fix (round 8): a group a foreground command left running has no output file ("").
+    const own = live?.outputPath === "" ? undefined : live?.outputPath;
+    const file = own ?? this.#backgroundPaths.get(taskId);
     const known = live !== undefined || this.#background.has(taskId);
     if (!known) throw this.#unknownTask(taskId);
     // The state comes first: once a task has ended its file is complete.
@@ -1777,6 +1789,18 @@ export class SessionRuntime {
     this.#capabilities = { ...this.#capabilities, ...capabilities };
   }
 
+  /**
+   * Added (round 8): where this session's file tools read and write text files, and where Bash
+   * runs a foreground command, from the next call on: an ACP editor's buffers and terminals
+   * (`dawg acp`, ../contracts/client-access.ts). Checkpoints read and restore through the same
+   * files. Null puts both back here. Permission rules, hooks and limits are unchanged, and the
+   * session's subagents keep working here.
+   */
+  setClientAccess(access: ClientAccess | null): void {
+    this.#clientAccess = access;
+    this.#checkpoints.setFileAccess(access?.files ?? null);
+  }
+
   // -------------------------------------------------------------------------------------------
   // Answers
   // -------------------------------------------------------------------------------------------
@@ -2072,7 +2096,11 @@ export class SessionRuntime {
   async restoreFiles(checkpointId: string, overwrite: boolean): Promise<RestoreOutcome> {
     this.assertRewindable();
     const turn = this.checkpoint(checkpointId);
-    const outcome = await this.#checkpoints.restore(turn.turnId, { overwrite });
+    const outcome = await this.#checkpoints.restore(turn.turnId, { overwrite }).catch((error) => {
+      // Review fix (round 8): the helper that writes the files failed; say so in a sentence.
+      if (error instanceof PutBackFailed) throw new RuntimeError("InvalidState", error.message);
+      throw error;
+    });
     const changed = [...outcome.restored, ...outcome.deleted];
     if (outcome.outcome === "done" && changed.length > 0) {
       const start = turn.prompt.length > 200 ? `${turn.prompt.slice(0, 199)}…` : turn.prompt;
@@ -2131,6 +2159,7 @@ export class SessionRuntime {
    * Rewinding waits for the session to be still: no turn (`SessionBusy`), and no subagent left
    * working in the background (`InvalidState`), since its changes count in the checkpoints and it
    * would go on changing files after the rewind. The person stops it, or lets it finish, first.
+   * Review fix (round 8): no background command or monitor running either (`InvalidState`).
    */
   assertRewindable(): void {
     this.#assertOpen();
@@ -2145,6 +2174,31 @@ export class SessionRuntime {
       throw new RuntimeError(
         "InvalidState",
         `${working.length === 1 ? "A subagent is" : "Subagents are"} still working in the background: ${names}. Stop ${working.length === 1 ? "it" : "them"} or let ${working.length === 1 ? "it" : "them"} finish, then rewind.`,
+      );
+    }
+    // Review fix (round 8): nor a background command or monitor, the session's or a subagent's,
+    // which could change files (or put a link in their place) while they are put back.
+    const commands = [
+      ...this.backgroundTasks(),
+      ...(this.#agents?.list() ?? []).flatMap(
+        (a) => this.#agents?.runtimeOf(a.sessionId)?.backgroundTasks() ?? [],
+      ),
+    ].filter((t) => t.status === "running");
+    if (commands.length > 0) {
+      const one = commands.length === 1;
+      const short = (text: string) => {
+        const line = text.replace(/\s+/g, " ").trim();
+        return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+      };
+      const names = commands
+        .map((t) => {
+          const what = short(t.description ?? t.command);
+          return `${t.id} (${t.monitor === undefined ? what : `monitor: ${what}`})`;
+        })
+        .join(", ");
+      throw new RuntimeError(
+        "InvalidState",
+        `${one ? "A background command is" : "Background commands are"} still running: ${names}. Stop ${one ? "it" : "them"} first (${one ? "it" : "they"} could change files while dawg puts them back), then rewind.`,
       );
     }
   }
@@ -3949,6 +4003,11 @@ export class SessionRuntime {
       services: this.#ctx.services(),
       utility: this.#utilityModel(),
       ...(this.#lsp === null ? {} : { lsp: this.#lsp }),
+      // Round 8: an editor's buffers and terminal, when a client lends them.
+      ...(this.#clientAccess?.files === undefined ? {} : { files: this.#clientAccess.files }),
+      ...(this.#clientAccess?.terminal === undefined
+        ? {}
+        : { terminal: this.#clientAccess.terminal }),
       // Round 6: the LSP tool shows another file's code only where Read would not ask.
       readDecision: (file: string) =>
         this.#ctx.permissions.decide(
@@ -4124,8 +4183,10 @@ export class SessionRuntime {
       fileChanges:
         this.#role?.fileChanges === undefined
           ? {
-              before: (turnId, paths) => this.#checkpoints.beforeChange(turnId, paths),
-              after: (_turnId, paths) => this.#checkpoints.afterChange(paths),
+              before: (turnId, paths, signal) =>
+                this.#checkpoints.beforeChange(turnId, paths, null, signal),
+              after: (_turnId, paths, signal) =>
+                this.#checkpoints.afterChange(paths, signal === undefined ? {} : { signal }),
             }
           : {
               before: (_turnId, paths) =>
@@ -4352,7 +4413,8 @@ export class SessionRuntime {
       note: (text) => ctx.assembler.note({ type: "text", text }),
       fileChanges: (turnId, agent) => ({
         before: (paths) => this.#checkpoints.beforeChange(turnId, paths, agent),
-        after: (paths) => this.#checkpoints.afterChange(paths),
+        // Round 8: a subagent's change is on the disk, whatever the session's editor holds.
+        after: (paths) => this.#checkpoints.afterChange(paths, { local: true }),
       }),
       open: (input) =>
         openChildRuntime({

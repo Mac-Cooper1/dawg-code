@@ -1,3 +1,4 @@
+export { PutBackFailed } from "./put-back.ts";
 export {
   type AgentMark,
   type CheckpointFiles,

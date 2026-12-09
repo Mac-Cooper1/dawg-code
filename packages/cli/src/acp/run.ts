@@ -101,6 +101,12 @@ export async function runAcp(options: CliOptions, io: Io): Promise<number> {
           await runtime.close();
         },
         answering: (sessionId, on) => engine.get(sessionId)?.setCapabilities(on),
+        // Round 8: the editor's files and terminals, for the session's own tools.
+        clientAccess: (sessionId, access) => engine.get(sessionId)?.setClientAccess(access),
+        roots: (sessionId) => {
+          const runtime = engine.get(sessionId);
+          return runtime === undefined ? [] : [runtime.cwd, ...runtime.additionalDirectories];
+        },
         // `--approve-project-code` approves for this process only: the editor picks the folders.
         approveForNow: async (projectDir) => {
           const { approval } = await client.request("project.inspect", { projectDir });

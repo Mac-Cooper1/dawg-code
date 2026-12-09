@@ -49,6 +49,7 @@ import {
   nextCommandCwd,
   sessionEnvFiles,
 } from "./shell.ts";
+import { addedEnvironment, type RunningCommand, startInTerminal } from "./terminal-run.ts";
 
 export interface BashInput {
   command: string;
@@ -275,25 +276,37 @@ async function runInForeground(
       }
       script = wrapped.command;
     }
-    const handle = spawnInGroup(run.shell, ["-c", script], {
-      cwd: runCwd,
-      env: run.env,
-      onOutput: (stream, text) => {
-        const clean = strippers[stream].push(text);
-        if (!clean) return;
-        collector.push(clean);
-        if (progressChars < PROGRESS_MAX_CHARS) {
-          progressChars += clean.length;
-          ctx.progress({ kind: "output", stream, text: clean });
-        } else if (!progressCapped) {
-          progressCapped = true;
-          ctx.progress({
-            kind: "status",
-            message: "Live output is no longer shown; it is still being collected.",
-          });
-        }
-      },
-    });
+    const onOutput = (stream: OutputStream, text: string) => {
+      const clean = strippers[stream].push(text);
+      if (!clean) return;
+      collector.push(clean);
+      if (progressChars < PROGRESS_MAX_CHARS) {
+        progressChars += clean.length;
+        ctx.progress({ kind: "output", stream, text: clean });
+      } else if (!progressCapped) {
+        progressCapped = true;
+        ctx.progress({
+          kind: "status",
+          message: "Live output is no longer shown; it is still being collected.",
+        });
+      }
+    };
+    // Round 8: in the terminal a client lends (an ACP editor's), the same argv, else here.
+    const handle: RunningCommand =
+      ctx.terminal === undefined
+        ? spawnInGroup(run.shell, ["-c", script], { cwd: runCwd, env: run.env, onOutput })
+        : startInTerminal(
+            ctx.terminal,
+            {
+              toolCallId: ctx.toolCallId,
+              file: run.shell,
+              args: ["-c", script],
+              cwd: runCwd,
+              env: addedEnvironment(run.env, process.env),
+            },
+            onOutput,
+            ctx.signal,
+          );
     stopNow = () => void handle.terminate(run.killGraceMs);
     pause = () => handle.pauseOutput();
     resume = () => handle.resumeOutput();
@@ -320,7 +333,12 @@ async function runInForeground(
     }
     if (exit.error) {
       await collector.finish();
-      return errorOutput(`Could not start the shell (${run.shell}): ${exit.error.message}`);
+      // A client's terminal says in its own words what went wrong.
+      return errorOutput(
+        ctx.terminal === undefined
+          ? `Could not start the shell (${run.shell}): ${exit.error.message}`
+          : exit.error.message,
+      );
     }
 
     const stopped = timedOut || interrupted || outputLimited;
@@ -346,7 +364,16 @@ async function runInForeground(
       await handle.terminate(run.killGraceMs);
     } else if (handle.pid !== undefined && groupAlive(handle.pid)) {
       // Detached from the output (nohup and the like): left running, stopped with the session.
-      getBackgroundTasks(ctx.state).adoptLeftoverGroup(handle.pid, run.killGraceMs);
+      // Review fix (round 8): listed as a background command, so it can be seen and stopped.
+      const left = getBackgroundTasks(ctx.state).adoptLeftoverGroup(handle.pid, run.killGraceMs, {
+        command: input.command,
+        cwd: runCwd,
+      });
+      if (left !== undefined) {
+        run.notes.push(
+          `The command left processes running. They are listed as background task ${left.id}, stopped with the session; stop them sooner with TaskStop.`,
+        );
+      }
     }
     strippers.stdout.flush();
     strippers.stderr.flush();

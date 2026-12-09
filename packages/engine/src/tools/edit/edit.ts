@@ -1,9 +1,8 @@
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { ToolContext, ToolDefinition, ToolOutput } from "../../contracts/index.ts";
 import { withDiagnostics } from "../../lsp/after-edit.ts";
 import {
-  atomicWriteFile,
   buildDiffDisplay,
   countLines,
   decodeText,
@@ -19,8 +18,10 @@ import {
   listNumbers,
   plural,
   probePath,
+  readWholeFile,
   resolveToolPath,
   splitModelLines,
+  writeWholeFile,
 } from "../files/index.ts";
 import { directoryMessage, errorResult, missingFileMessage, textParts } from "../files/messages.ts";
 import { describeRegionDifferences, findClosestRegion } from "./closest.ts";
@@ -124,7 +125,7 @@ async function editPath(filePath: string, input: EditInput, ctx: ToolContext): P
     );
   }
 
-  const bytes = await readFile(filePath, { signal: ctx.signal });
+  const bytes = await readWholeFile(ctx, filePath);
   const decoded = decodeText(bytes);
   if (decoded.kind === "binary") {
     return errorResult(`${filePath} is a binary file, so Edit cannot change it.`);
@@ -195,14 +196,15 @@ async function editPath(filePath: string, input: EditInput, ctx: ToolContext): P
 
   ctx.signal.throwIfAborted();
   const newBytes = encodeText(plan.newText, decoded.encoding, decoded.bom);
-  await atomicWriteFile(filePath, newBytes, { mode: probe.stats.mode & 0o7777 });
-  const after = await stat(filePath);
+  const writtenAt = await writeWholeFile(ctx, filePath, newBytes, {
+    mode: probe.stats.mode & 0o7777,
+  });
   tracker.recordWrite(
     filePath,
     {
       hash: hashBytes(newBytes),
       size: newBytes.length,
-      mtimeMs: after.mtimeMs,
+      mtimeMs: writtenAt,
       totalLines: countLines(plan.newText),
     },
     "edit",
@@ -236,12 +238,11 @@ async function createFile(
   }
   ctx.signal.throwIfAborted();
   const bytes = encodeText(content, "utf8", false);
-  await atomicWriteFile(filePath, bytes);
-  const after = await stat(filePath);
+  const writtenAt = await writeWholeFile(ctx, filePath, bytes);
   const totalLines = countLines(content);
   fileTracker(ctx.state).recordWrite(
     filePath,
-    { hash: hashBytes(bytes), size: bytes.length, mtimeMs: after.mtimeMs, totalLines },
+    { hash: hashBytes(bytes), size: bytes.length, mtimeMs: writtenAt, totalLines },
     "write",
     true,
   );
