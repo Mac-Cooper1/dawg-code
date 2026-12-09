@@ -73,7 +73,15 @@ describe.skipIf(!onMac)("the sandbox in a session", () => {
     const [first, second] = finished(h, session.id);
     const display = first?.display as CommandDisplay | undefined;
     expect(display?.sandbox?.placement).toBe("inside");
-    expect(display?.sandbox?.blocked).toContain(`Writing ${target}`);
+    // The system's sandbox log names the write. When it misses it (a busy machine), the shell's
+    // own "Operation not permitted" stands in. The log may name the path through the data volume.
+    const blocked = display?.sandbox?.blocked ?? [];
+    const named = blocked.filter(
+      (line) =>
+        (line.startsWith("Writing ") || line.startsWith("Not permitted: ")) &&
+        line.endsWith(target),
+    );
+    expect(named, JSON.stringify(blocked)).not.toHaveLength(0);
     expect(existsSync(target)).toBe(false);
 
     // The retry outside is a normal prompt that says where it would run.
