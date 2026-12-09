@@ -40,6 +40,20 @@ async function promptText(options: CliOptions, io: Io): Promise<string> {
   return text;
 }
 
+/**
+ * Added (round 8): the result's `subtype`, as code.claude.com/docs/en/headless and the Agent SDK
+ * name it (the SDK's result message has the same, packages/sdk/src/query.ts).
+ */
+function subtypeFor(
+  stopReason: TurnFinished["stopReason"],
+  answer: TurnFinished["structuredOutput"],
+): string {
+  if (stopReason === "completed") return "success";
+  if (stopReason === "turn_limit") return "error_max_turns";
+  if (answer?.limitReached === true) return "error_max_structured_output_retries";
+  return "error_during_execution";
+}
+
 function exitFor(stopReason: TurnFinished["stopReason"]): number {
   switch (stopReason) {
     case "completed":
@@ -76,7 +90,7 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
     // Round 7 follow-up: a schema dawg cannot use is refused before anything starts. The engine
     // compiles it again when the session opens; this is only to fail early and plainly.
     if (options.jsonSchema !== null) {
-      const compiled = compileOutputSchema(options.jsonSchema);
+      const compiled = await compileOutputSchema(options.jsonSchema);
       if (!compiled.ok) {
         throw new RunError(
           EXIT.usage,
@@ -284,6 +298,9 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
       io.stdout.write(
         `${JSON.stringify({
           type: "result",
+          // Round 8: success, error_max_turns, error_max_structured_output_retries or
+          // error_during_execution.
+          subtype: subtypeFor(stopReason, end?.structuredOutput),
           result,
           stopReason,
           isError: stopReason !== "completed",

@@ -13,6 +13,12 @@ export interface ToolSchema {
   name: string;
   description: string;
   parameters: JsonSchema;
+  /**
+   * Added (round 8): the parameters sent in their place to an endpoint whose grammar holds a
+   * call's arguments to them (the bundled runtime): structured output's schema, when the
+   * runtime can take it (../structured-output/decoding.ts). Absent for every other tool.
+   */
+  requestParameters?: JsonSchema;
 }
 
 /** Sampler settings, normally taken from the model's profile. Unset fields use server defaults. */

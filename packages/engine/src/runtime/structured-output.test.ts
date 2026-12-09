@@ -212,8 +212,9 @@ describe("structured output", () => {
     expect(historyProblems(session.view)).toEqual([]);
   });
 
-  it("checks one answer per reply, so many slow calls in one reply hold the engine a second", async () => {
+  it("checks one answer per reply, in the checker's thread, so slow calls never hold the engine", async () => {
     // Review fix: each call was checked, a second each, holding the engine's thread for N seconds.
+    // Round 8: the one check runs in the checker's worker, so the thread is not held at all.
     const slow = `${"a".repeat(40)}!`;
     h = await startHarness({
       script: [
@@ -248,7 +249,7 @@ describe("structured output", () => {
 
     // Eight seconds before; one check of a second now (with room for a loaded machine).
     expect(took).toBeLessThan(4_000);
-    expect(longestStall).toBeLessThan(2_500);
+    expect(longestStall).toBeLessThan(600);
     expect(outcome.stopReason).toBe("error");
     expect(outcome.structuredOutput).toEqual({ rejected: 8, limitReached: true });
     const results = h
@@ -275,11 +276,14 @@ describe("structured output", () => {
         /^The output schema \(outputFormat\) cannot be used: schema is invalid: data\/properties\/a\/type must be equal to one of the allowed values/,
       ),
     });
+    // Round 8: 2019-09 and 2020-12 are taken; draft-04 is not.
     await expect(
-      open({ $schema: "https://json-schema.org/draft/2020-12/schema", type: "object" }),
+      open({ $schema: "http://json-schema.org/draft-04/schema#", type: "object" }),
     ).rejects.toMatchObject({
       code: "InvalidParams",
-      message: expect.stringContaining("draft-07"),
+      message: expect.stringContaining(
+        '$schema names "http://json-schema.org/draft-04/schema#", which is not a draft answers can be checked with',
+      ),
     });
     await expect(open({ type: "object", $async: true })).rejects.toMatchObject({
       code: "InvalidParams",
