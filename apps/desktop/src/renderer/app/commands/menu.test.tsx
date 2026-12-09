@@ -221,6 +221,50 @@ describe("the menu model", () => {
     expect(item(model, "settings.open").accelerator).toBe("CmdOrCtrl+,");
   });
 
+  // Round 8: an action whose only keys are a chord sends it for main to show after the label.
+  it("sends a chord when the action has no single key in the menu", () => {
+    const { store } = sessionsStore();
+    const stroke = (key: string) => ({ key, ctrl: true, alt: false, shift: false, cmd: false });
+    const bound = (keys: string, chord: ReturnType<typeof stroke>[], target: unknown) => ({
+      context: "Global",
+      keys,
+      chord,
+      action: null,
+      origin: "dawg" as const,
+      path: "/Users/you/.dawg/keybindings.json",
+      target: target as { kind: "unbind" },
+      reason: null,
+    });
+    const comma = { key: ",", ctrl: false, alt: false, shift: false, cmd: true };
+    store.setState({
+      keybindings: {
+        files: [],
+        bindings: [
+          bound("cmd+,", [comma], { kind: "unbind" }),
+          bound("ctrl+k ctrl+s", [stroke("k"), stroke("s")], {
+            kind: "action",
+            id: "settings.open",
+          }),
+          bound("ctrl+k ctrl+p", [stroke("k"), stroke("p")], {
+            kind: "action",
+            id: "palette.toggle",
+          }),
+        ],
+        overridden: [],
+        problems: [],
+      },
+    });
+    const model = buildMenuModel(store.getState());
+    expect(MenuModelSchema.parse(model)).toEqual(model);
+    expect(item(model, "settings.open")).toMatchObject({ chord: ["Ctrl+K", "Ctrl+S"] });
+    expect(item(model, "settings.open").accelerator).toBeUndefined();
+    // Its own key still shows, so its chord does not.
+    expect(item(model, "palette.toggle").accelerator).toBe("CmdOrCtrl+K");
+    expect(item(model, "palette.toggle").chord).toBeUndefined();
+    expect(menuAccelerator({ key: "F5" })).toBe("F5");
+    expect(menuAccelerator({ key: "Delete", mod: true })).toBe("CmdOrCtrl+Delete");
+  });
+
   it("converts shortcuts to Electron's accelerators", () => {
     expect(menuAccelerator(SHORTCUTS.palette)).toBe("CmdOrCtrl+K");
     expect(menuAccelerator(SHORTCUTS.settings)).toBe("CmdOrCtrl+,");

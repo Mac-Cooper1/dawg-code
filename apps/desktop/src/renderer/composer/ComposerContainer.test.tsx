@@ -2,6 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DawgBridge, FindFilesInput, ResolvedTheme } from "../../shared/bridge.ts";
+import type { KeybindingsState } from "../../shared/keybindings.ts";
 import {
   createTestStore,
   renderWithStore,
@@ -49,10 +50,17 @@ const READY: ConnectionState = { phase: "ready", engine: { name: "mock", version
 
 function setup(
   theme: ResolvedTheme,
-  options: { view?: Partial<ComposerView>; connection?: ConnectionState } = {},
+  options: {
+    view?: Partial<ComposerView>;
+    connection?: ConnectionState;
+    keybindings?: KeybindingsState;
+  } = {},
 ) {
   resetTestViews({ composer: { fix: sampleComposer(options.view) } });
-  const test = createTestStore(() => ({ connection: options.connection ?? READY }));
+  const test = createTestStore(() => ({
+    connection: options.connection ?? READY,
+    ...(options.keybindings ? { keybindings: options.keybindings } : {}),
+  }));
   renderWithStore(<ComposerContainer sessionId="fix" />, { theme, store: test.store });
   return { ...test, user: userEvent.setup({ pointerEventsCheck: 0 }) };
 }
@@ -112,6 +120,35 @@ describe.each(THEMES)("ComposerContainer (%s)", (theme) => {
     await user.click(screen.getByRole("button", { name: /^Context used/ }));
     await user.click(screen.getByRole("button", { name: /Compact now/ }));
     expect(actions.compact).toHaveBeenCalledWith("fix");
+  });
+
+  // Round 8 (review): a null for the message field takes ⇧Tab from the mode, and only that.
+  it("leaves Shift+Tab to focus when the keybindings files took it from the mode", async () => {
+    const shiftTab = { key: "tab", ctrl: false, alt: false, shift: true, cmd: false };
+    const { user, actions } = setup(theme, {
+      keybindings: {
+        files: [],
+        bindings: [
+          {
+            context: "Chat",
+            keys: "shift+tab",
+            chord: [shiftTab],
+            action: null,
+            origin: "dawg",
+            path: "/Users/you/.dawg/keybindings.json",
+            target: { kind: "unbind" },
+            reason: null,
+          },
+        ],
+        overridden: [],
+        problems: [],
+      },
+    });
+    const textbox = screen.getByRole("textbox", { name: "Message to dawg" });
+    await user.click(textbox);
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(actions.cycleMode).not.toHaveBeenCalled();
+    expect(textbox).not.toHaveFocus();
   });
 
   it("opens Settings → Models from the model menu", async () => {

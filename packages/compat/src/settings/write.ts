@@ -282,6 +282,20 @@ async function writeAtomic(
   }
 }
 
+/**
+ * Added (round 8, keybindings): rewrites another of dawg's own JSON files at `real`, which the
+ * caller has already checked, through the same per-file queue, lock and atomic replace as the
+ * settings files. `change` answers what to make of the file's text (null: no file), as
+ * `rewrite` describes, and may run more than once.
+ */
+export function rewriteDawgJsonFile<T>(
+  path: string,
+  real: string,
+  change: (text: string | null) => { result: T; data?: unknown; mode?: number },
+): Promise<T> {
+  return enqueue(real, () => rewrite(path, real, change));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Editing a whole file's permissions (Settings → Permissions)
 // ---------------------------------------------------------------------------------------------

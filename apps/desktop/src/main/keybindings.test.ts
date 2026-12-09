@@ -3,12 +3,19 @@
  * window told when either file changes, and `/keybindings` making dawg's file and never
  * touching Claude Code's. A temporary home; the watcher is a fake the test fires.
  */
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { APP_ACTION_COMMANDS, formatKeystroke, RESERVED_KEYSTROKES } from "@dawg/compat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC } from "../shared/bridge.ts";
-import type { KeybindingsState } from "../shared/keybindings.ts";
+import {
+  APP_ACTIONS,
+  type KeybindingsState,
+  type KeybindingsWriteResult,
+  keystrokeText,
+  RESERVED_KEYS,
+} from "../shared/keybindings.ts";
 import {
   createKeybindingsInvokeHandlers,
   createKeybindingsService,
@@ -144,5 +151,132 @@ describe("opening dawg's file", () => {
     const state = (await handlers[IPC.keybindingsGet]?.(null, [])) as KeybindingsState;
     expect(state.files[0]).toMatchObject({ origin: "dawg", status: "loaded" });
     service.close();
+  });
+});
+
+describe("changing dawg's file from Settings (round 8)", () => {
+  function setup() {
+    const seen: KeybindingsState[] = [];
+    const service = createKeybindingsService({
+      homeDir: home,
+      openFile: async () => {},
+      watch: () => () => {},
+    });
+    service.onChanged((state) => seen.push(state));
+    const handlers = createKeybindingsInvokeHandlers<null>(service);
+    const write = async (input: unknown) =>
+      (await handlers[IPC.keybindingsWrite]?.(null, [input])) as KeybindingsWriteResult;
+    return { service, seen, write };
+  }
+
+  it("writes dawg's file only, tells every window, and leaves Claude Code's alone", async () => {
+    await put(claudeFile(), {
+      bindings: [{ context: "Global", bindings: { "ctrl+t": "app:toggleTodos" } }],
+    });
+    const before = await readFile(claudeFile(), "utf8");
+    const { service, seen, write } = setup();
+    const result = await write({
+      edits: [
+        { context: "Global", keys: "cmd+j", action: "dawg:palette.toggle" },
+        { context: "Global", keys: "ctrl+t", action: null },
+      ],
+    });
+    expect(result.saved).toBe(true);
+    expect(result.message).toBeNull();
+    expect(JSON.parse(await readFile(dawgFile(), "utf8")).bindings).toEqual([
+      { context: "Global", bindings: { "cmd+j": "dawg:palette.toggle", "ctrl+t": null } },
+    ]);
+    expect(await readFile(claudeFile(), "utf8")).toBe(before);
+    expect(result.state.bindings.map((b) => [b.keys, b.origin, b.target])).toEqual([
+      ["cmd+j", "dawg", { kind: "action", id: "palette.toggle" }],
+      ["ctrl+t", "dawg", { kind: "unbind" }],
+    ]);
+    expect(result.state.overridden.map((b) => b.keys)).toEqual(["ctrl+t"]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEqual(result.state);
+    service.close();
+  });
+
+  it("says why it refused, and writes nothing", async () => {
+    await put(dawgFile(), "{ not json");
+    const { service, seen, write } = setup();
+    const state = await service.get();
+    expect(state.files[0]?.writeProblem).toMatch(/not valid JSON/);
+    const result = await write({
+      edits: [{ context: "Global", keys: "cmd+j", action: "dawg:palette.toggle" }],
+    });
+    expect(result).toMatchObject({
+      saved: false,
+      message: expect.stringMatching(/not valid JSON/),
+    });
+    expect(await readFile(dawgFile(), "utf8")).toBe("{ not json");
+    expect(seen).toEqual([]);
+    service.close();
+  });
+
+  it("refuses a dawg file that is a link to Claude Code's", async () => {
+    await put(claudeFile(), { bindings: [] });
+    await mkdir(dirname(dawgFile()), { recursive: true });
+    await symlink(claudeFile(), dawgFile());
+    const { service, write } = setup();
+    const result = await write({
+      edits: [{ context: "Global", keys: "cmd+j", action: "dawg:palette.toggle" }],
+    });
+    expect(result.saved).toBe(false);
+    expect(await readFile(claudeFile(), "utf8")).toBe('{"bindings":[]}');
+    service.close();
+  });
+
+  it("checks what the window sends before anything is read", async () => {
+    const { service, write } = setup();
+    const bad = [
+      undefined,
+      { edits: [] },
+      { edits: [{ context: "Select", keys: "ctrl+q", action: "select:cancel" }] },
+      { edits: [{ context: "Global", keys: "cmd+j", action: "chat:submit" }] },
+      { edits: [{ context: "Global", keys: "cmd+j\nx", action: "dawg:palette.toggle" }] },
+      { edits: [{ context: "Global", keys: "cmd+j", action: "dawg:palette.toggle", extra: 1 }] },
+      { edits: [{ context: "Global", keys: "cmd+j", remove: false }] },
+      {
+        edits: Array.from({ length: 65 }, () => ({
+          context: "Global",
+          keys: "cmd+j",
+          remove: true,
+        })),
+      },
+    ];
+    for (const input of bad) await expect(write(input)).rejects.toThrow();
+    await expect(stat(dawgFile())).rejects.toThrow();
+    service.close();
+  });
+});
+
+describe("the keybindings IPC", () => {
+  it("has a handler for every invoke channel", () => {
+    const handlers = createKeybindingsInvokeHandlers<null>({
+      get: async () => {
+        throw new Error("unused");
+      },
+      open: async () => {
+        throw new Error("unused");
+      },
+      write: async () => {
+        throw new Error("unused");
+      },
+    });
+    const channels = Object.entries(IPC)
+      .filter(([name]) => name.startsWith("keybindings") && !name.endsWith("Changed"))
+      .map(([, channel]) => channel);
+    expect(channels).toContain(IPC.keybindingsWrite);
+    for (const channel of channels) expect(handlers[channel]).toBeTypeOf("function");
+  });
+});
+
+describe("the window's copies of @dawg/compat's tables", () => {
+  it("match them", () => {
+    expect(APP_ACTIONS).toEqual(APP_ACTION_COMMANDS);
+    expect(RESERVED_KEYS).toEqual(RESERVED_KEYSTROKES);
+    const stroke = { key: "k", ctrl: true, alt: true, shift: true, cmd: true };
+    expect(keystrokeText(stroke)).toBe(formatKeystroke(stroke));
   });
 });

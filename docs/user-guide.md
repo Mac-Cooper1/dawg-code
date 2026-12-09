@@ -61,6 +61,7 @@ A check fetches one small file from GitHub. It carries no identifiers; like any 
 
 - ⌘K opens the command palette, which lists every action and session.
 - ⌘, opens Settings. ⌘/ shows the keyboard shortcuts, as does Settings → Shortcuts.
+- To change a shortcut, open Settings → Shortcuts and use the menu beside an action: change its keys, add another, remove them or reset them. Press the keys you want, or two in a row for a chord; dawg lists anything they would clash with before you save. Your changes go in `~/.dawg/keybindings.json`.
 - Every action can be reached from the keyboard, and controls carry VoiceOver labels.
 
 ## Models
