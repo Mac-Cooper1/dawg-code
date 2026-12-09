@@ -40,6 +40,7 @@ import {
 import type { MainToHost } from "../shared/engine-host-messages.ts";
 import { appLocation, appUrl, describeRefusedSender, isTrustedSender } from "./app-url.ts";
 import { checkConfigFile } from "./config-files.ts";
+import { compatReportSource } from "./diagnostics/compat-report.ts";
 import { startLocalCrashReports } from "./diagnostics/crash.ts";
 import { createDiagnosticsService, llamaServerVersion } from "./diagnostics/export.ts";
 import { createDiagnosticsInvokeHandlers } from "./diagnostics/ipc.ts";
@@ -165,8 +166,7 @@ const diagnostics = createDiagnosticsService({
       return null;
     }
   },
-  compatReport: async (projectDir) =>
-    (await import("@dawg/compat")).buildCompatReport({ projectDir, homeDir }),
+  compatReport: compatReportSource({ homeDir, dataRoot }),
   transcriptFile: async (projectDir, sessionId) => {
     const engine = await import("@dawg/engine");
     const folder = await engine.resolveProjectDir(dataRoot, projectDir, { create: false });

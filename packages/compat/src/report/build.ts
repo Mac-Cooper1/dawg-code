@@ -75,9 +75,12 @@ async function run(provide: ReportProvider, context: ReportContext): Promise<Com
 
 export async function buildCompatReport(context: ReportContext): Promise<CompatItemsReport> {
   // One context object for every provider, so they can share work done for it (walk.ts).
+  // `storeRoot` is kept: without it the plugins provider falls back to `~/.dawg`, which is not
+  // dawg's data root when DAWG_HOME points elsewhere.
   const normalised: ReportContext = {
     projectDir: context.projectDir === null ? null : resolve(context.projectDir),
     homeDir: resolve(context.homeDir),
+    ...(context.storeRoot === undefined ? {} : { storeRoot: resolve(context.storeRoot) }),
   };
   const parts = await Promise.all(REPORT_PROVIDERS.map((provide) => run(provide, normalised)));
   const byIdentity = new Map<string, CompatItem>();
