@@ -860,6 +860,13 @@ export const methodSamples: MethodSamples = {
     badParams: { sessionId: "s1", id: "" },
     badResult: { cancelled: "yes" },
   },
+  // Added in review (round 8).
+  "schedules.hold": {
+    params: { sessionId: "s1", held: true },
+    result: { held: true },
+    badParams: { sessionId: "s1", held: "yes" },
+    badResult: { held: 1 },
+  },
   // Added (Phase 5, round 7): stopping a workflow run and its agents.
   "workflow.cancel": {
     params: { sessionId: "s1", runId: "wf-1a2b3c4d" },
@@ -1505,6 +1512,22 @@ export const eventSamples: EventSamples = {
           fireCount: 0,
           expiresAt: 1_702_592_000_000,
           reason: null,
+        },
+        // Round 8: a durable task, kept for the folder across sessions and restarts.
+        {
+          id: "e5f6a7b8",
+          cron: "3 9 * * 1-5",
+          humanSchedule: "at 09:03 on weekdays",
+          prompt: "summarise last night's CI runs",
+          recurring: true,
+          loop: null,
+          createdAt: 1_700_000_000_000,
+          nextFireAt: 1_700_040_000_000,
+          lastFiredAt: null,
+          fireCount: 0,
+          expiresAt: 1_702_592_000_000,
+          reason: null,
+          durable: true,
         },
       ],
       active: true,

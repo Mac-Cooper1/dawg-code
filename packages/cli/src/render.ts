@@ -201,8 +201,12 @@ export function permissionLines(request: PermissionRequest, cwd: string): string
       ? ""
       : ` (${request.agent.agentId}, ${request.agent.agentType} agent: ${oneLine(request.agent.description, 60)})`;
   const lines = [`Permission needed${who}: ${request.title}`];
-  const what = describeInput(request.toolName, request.input, cwd);
-  lines.push(`  ${request.toolName}${what === "" ? "" : ` ${what}`}`);
+  const scheduled = scheduledPromptLines(request);
+  if (scheduled !== null) lines.push(...scheduled);
+  else {
+    const what = describeInput(request.toolName, request.input, cwd);
+    lines.push(`  ${request.toolName}${what === "" ? "" : ` ${what}`}`);
+  }
   if (request.reason !== "") lines.push(`  ${request.reason}`);
   const outside = outsideReason(request);
   if (outside !== null) lines.push(`  ${outside}`);
@@ -275,6 +279,40 @@ function visible(text: string): string {
     /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
     (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`,
   );
+}
+
+/**
+ * Review (round 8): a durable scheduled prompt as its permission prompt prints it: control
+ * characters (C0 but tab, DEL, C1), direction-changing ones, and the ones that take no space or
+ * look like nothing (zero-width, line and paragraph separators, word joiners, the byte order
+ * mark, soft hyphen, variation selectors, Hangul fillers, tag characters) written out as
+ * `\u{...}`, so nothing in it hides from the person.
+ */
+export function visiblePrompt(text: string): string {
+  return text.replace(
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: these are what it finds
+    // biome-ignore lint/suspicious/noMisleadingCharacterClass: with u, each code point is matched alone
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u115f\u1160\u180e\u200b-\u200f\u2028-\u202f\u2060-\u2064\u2066-\u2069\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e007f}]/gu,
+    (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`,
+  );
+}
+
+/**
+ * Review (round 8): a durable CronCreate's prompt runs later with no one asked first, so its
+ * permission prompt shows the schedule and the whole prompt, line by line, with any character
+ * that could hide something written out (`visiblePrompt`). Null for other tools.
+ */
+export function scheduledPromptLines(request: PermissionRequest): string[] | null {
+  const { cron, prompt } = request.input;
+  if (request.toolName !== "CronCreate" || typeof cron !== "string" || typeof prompt !== "string") {
+    return null;
+  }
+  const repeats = request.input.recurring === false ? "once" : "repeats";
+  return [
+    `  CronCreate, schedule ${visiblePrompt(cron)} (${repeats})`,
+    "  Prompt it will send:",
+    ...prompt.split(/\r?\n/).map((line) => `    ${visiblePrompt(line)}`),
+  ];
 }
 
 /**

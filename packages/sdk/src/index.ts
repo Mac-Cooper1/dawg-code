@@ -31,6 +31,7 @@ export type {
   PreModelSwitchHookInput,
   PreSkillShellCommandHookInput,
   PreToolUseHookInput,
+  SessionCronSummary,
   SessionEndHookInput,
   SessionStartHookInput,
   StopFailureHookInput,

@@ -624,6 +624,8 @@ export class SessionRuntime {
       ...(init.pluginParts === undefined ? {} : { pluginHooks: init.pluginParts.hooks }),
       // Added (round 7 follow-up): the embedding program's own callbacks.
       ...(ctx.callbackHooks === undefined ? {} : { callbackHooks: ctx.callbackHooks }),
+      // Added (round 8): Stop's and SubagentStop's `session_crons`, a main session's schedules.
+      sessionCrons: () => this.#schedules?.sessionCrons() ?? null,
     });
     // Round 5: Bash sources what SessionStart, CwdChanged and FileChanged hooks wrote.
     this.#bag.get(ENV_FILES_STATE_KEY, () => () => this.#hooks.envFiles());
@@ -1470,7 +1472,11 @@ export class SessionRuntime {
       ...(options.origin === undefined ? {} : { origin: options.origin }),
       ...(options.wake === true ? { wake: true } : {}),
     });
-    this.#schedules?.turnStarted(options.origin ?? null, command?.name ?? null);
+    this.#schedules?.turnStarted(
+      options.origin ?? null,
+      command?.name ?? null,
+      options.wake === true,
+    );
     // Round 7 follow-up: the turn starts with the workflow's `Workflow` call, made for the person,
     // which takes the tool's own path: hooks, the permission check with the plan, the run's checks.
     const call = options.workflowCall;
@@ -4084,6 +4090,8 @@ export class SessionRuntime {
           ...(restored.ask.request.workflow === undefined
             ? {}
             : { workflow: restored.ask.request.workflow }),
+          // Review (round 8): an "always" answer to it counts as once.
+          ...(restored.ask.request.onceOnly === true ? { onceOnly: true } : {}),
           wait: (signal) => this.#awaitRestored<PermissionResponse>(restored, signal),
         };
       },
@@ -4237,6 +4245,10 @@ export class SessionRuntime {
       monitors: getMonitorHub(this.#bag),
       tickMs: this.#ctx.limits.scheduleTickMs,
       idleGraceMs: this.#ctx.limits.scheduleIdleGraceMs,
+      // Round 8: durable tasks belong to the folder the session works in (../schedule/durable.ts).
+      ...(this.#ctx.durable === undefined
+        ? {}
+        : { durable: { hub: this.#ctx.durable, sessionId: this.id, folder: this.cwd } }),
       host: {
         now: () => this.#ctx.clock(),
         idle: () => this.#busy === null && !this.#closed && this.#closing === null && !this.#frozen,
@@ -4263,6 +4275,9 @@ export class SessionRuntime {
           ),
         loopPrompt: async () => (await readLoopPrompt(this.cwd, this.#ctx.homeDir)).text,
         modelSkill: (name) => this.#skills.find(name)?.modelInvocable === true,
+        // Review (round 8): durable tasks keep the mode they were made in and run only in it or
+        // a stricter one.
+        mode: () => this.#mode,
       },
     });
     this.#schedules = runner;

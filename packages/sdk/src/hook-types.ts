@@ -161,6 +161,18 @@ export interface StopHookInput extends BaseHookInput {
   hook_event_name: "Stop";
   stop_hook_active: boolean;
   last_assistant_message?: string;
+  /** Round 8: what can wake the session: its scheduled tasks, loops and durable tasks. */
+  session_crons?: SessionCronSummary[];
+}
+
+/** Round 8: one entry of Stop's and SubagentStop's `session_crons`. */
+export interface SessionCronSummary {
+  id: string;
+  /** A cron expression; a loop's one-shot wakeup gets the one of its time. */
+  schedule: string;
+  recurring: boolean;
+  /** At most 1,000 characters, then `… [+N chars]`. */
+  prompt: string;
 }
 
 export interface StopFailureHookInput extends BaseHookInput {
@@ -184,6 +196,8 @@ export interface SubagentStopHookInput extends BaseHookInput {
   agent_transcript_path: string;
   agent_type: string;
   last_assistant_message?: string;
+  /** Round 8: the parent session's, as for Stop. */
+  session_crons?: SessionCronSummary[];
 }
 
 export interface PreCompactHookInput extends BaseHookInput {

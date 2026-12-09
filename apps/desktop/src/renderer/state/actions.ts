@@ -2111,6 +2111,14 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       );
       return result !== null;
     },
+    // Review (round 8): the composer's draft holds the turns the session would start itself.
+    async holdScheduledTurns(sessionId, held) {
+      try {
+        await connection.request("schedules.hold", { sessionId, held });
+      } catch {
+        // Quiet: an engine without the method, or a session closed meanwhile, holds nothing.
+      }
+    },
     // Round 7: stops a workflow run and the agents in it.
     async cancelWorkflow(sessionId, runId) {
       const result = await request("Could not stop the workflow", () =>

@@ -67,7 +67,7 @@ import { expandHome } from "./paths.ts";
 import { Player, type Step, scaledDelay } from "./player.ts";
 import { MockPlugins } from "./plugins.ts";
 import { MockPullRequests } from "./pull-requests.ts";
-import { asksForMonitor, MockSchedules } from "./schedules.ts";
+import { asksForDurable, asksForMonitor, MockSchedules } from "./schedules.ts";
 import {
   MockSession,
   type RecordedContext,
@@ -511,6 +511,10 @@ class Engine implements MockEngine {
         const session = this.#openHere(connection, params.sessionId);
         return { cancelled: this.#schedules.cancel(session, params.id) };
       },
+      // Review (round 8): the composer's draft holds the session's own turns.
+      "schedules.hold": (params) => ({
+        held: this.#schedules.hold(this.#openHere(connection, params.sessionId), params.held),
+      }),
       // Round 7 (workflows.ts).
       "workflow.cancel": (params) => {
         const session = this.#openHere(connection, params.sessionId);
@@ -785,6 +789,12 @@ class Engine implements MockEngine {
     if (asksForMonitor(text)) {
       // Round 6: a scripted Monitor call; its lines start a turn of their own (schedules.ts).
       const { turnId, steps } = this.#schedules.monitorTurn(session, text);
+      this.#play(session, steps);
+      return { turnId };
+    }
+    if (asksForDurable(text)) {
+      // Round 8: a scripted CronCreate call with `durable: true` (schedules.ts).
+      const { turnId, steps } = this.#schedules.durableTurn(session, text);
       this.#play(session, steps);
       return { turnId };
     }

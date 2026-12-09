@@ -10,9 +10,10 @@
  *   stays on, and the keep-alive comes only from the person's own files;
  * - a `loop.md`, the prompt `/loop` runs when given none (project `.dawg/` or `.claude/`, then
  *   the same in the home folder; the first 25,000 bytes);
- * - `.claude/scheduled_tasks.json`, where Claude Code keeps durable tasks, which dawg does not
- *   have: a session's scheduled prompts are kept with the session and come back on resume.
+ * - `.claude/scheduled_tasks.json`, where Claude Code keeps durable tasks (and round 8: a
+ *   `.dawg/` one): project-supplied, never run or imported (see `durableTasks`).
  */
+import { lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { CompatItem, CompatSource } from "@dawg/protocol";
 import { displayPath, readText } from "../report/files.ts";
@@ -117,21 +118,36 @@ async function loopItems(context: ReportContext): Promise<CompatItem[]> {
   return items;
 }
 
+/**
+ * A task file the repository ships (`.claude/scheduled_tasks.json`, where Claude Code keeps
+ * durable tasks, or a `.dawg/` one) is project-supplied: dawg lists it and never runs it, and never
+ * reads it to do so. Round 8: dawg keeps its own durable tasks in its data folder, per folder.
+ * Claude Code's docs do not describe the file's fields, so nothing is imported from it either.
+ * Only whether it is there is looked at (a link is not followed).
+ */
 async function durableTasks(context: ReportContext): Promise<CompatItem[]> {
   if (context.projectDir === null) return [];
-  const path = join(resolve(context.projectDir), ".claude", "scheduled_tasks.json");
-  if ((await readText(path)).kind === "missing") return [];
-  return [
-    {
+  const project = resolve(context.projectDir);
+  const files: CompatSource[] = [
+    { path: join(project, ".claude", "scheduled_tasks.json"), origin: "claude", scope: "project" },
+    { path: join(project, ".dawg", "scheduled_tasks.json"), origin: "dawg", scope: "project" },
+  ];
+  const items: CompatItem[] = [];
+  for (const source of files) {
+    const info = await lstat(source.path).catch(() => null);
+    if (info === null) continue;
+    items.push({
       kind: "other",
-      name: `Durable scheduled tasks: ${displayPath(path, context)}`,
-      source: { path, origin: "claude", scope: "project" },
+      name: `Durable scheduled tasks: ${displayPath(source.path, context)}`,
+      source,
       status: "not-supported",
       notes: [
-        "dawg does not read Claude Code's durable tasks. Its scheduled prompts belong to a session, come back when the session is resumed, and run only while dawg is open.",
+        "Not run: a task file in the repository is project-supplied, so dawg never runs it or reads it. dawg keeps the durable tasks you ask for in its own data folder, for this folder, and lists them in the Tasks pane and CronList.",
+        "Not imported: Claude Code's documentation does not describe this file's fields.",
       ],
-    },
-  ];
+    });
+  }
+  return items;
 }
 
 export async function scheduleReportItems(context: ReportContext): Promise<CompatItem[]> {

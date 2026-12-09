@@ -7,6 +7,7 @@ import type { PermissionRequest, PermissionResponse } from "@dawg/protocol";
 import { Fragment, memo, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { agentTitle } from "../lib/agents.ts";
 import { displayPath } from "../lib/format.ts";
+import { visiblePromptText } from "../lib/schedules.ts";
 import { TextWithCode } from "../markdown/index.ts";
 import type { PermissionItem } from "../state/types.ts";
 import { AutoModePermissionLine } from "../transcript/AutoMode.tsx";
@@ -49,10 +50,37 @@ function cardLabel(prefix: string, request: PermissionRequest): string {
   return `${prefix}${who}: ${request.title}`;
 }
 
+/**
+ * Review (round 8): a durable scheduled prompt runs later with no one asked first, so the person
+ * reads its schedule and the whole prompt, with anything hidden in it shown rather than obeyed.
+ */
+function ScheduledPromptPreview({ cron, prompt }: { cron: string; prompt: string }) {
+  const lines = prompt.split(/\r?\n/).map(visiblePromptText).join("\n");
+  return (
+    <div className={styles.change}>
+      <div className={styles.changePath}>
+        <span>Schedule: {visiblePromptText(cron)}</span>
+      </div>
+      {/* A labelled region, so a long prompt can be reached and scrolled from the keyboard. */}
+      <section
+        aria-label="Prompt it will send"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: the prompt scrolls; keyboard users need to reach it
+        tabIndex={0}
+      >
+        <pre className={styles.command}>{lines}</pre>
+      </section>
+    </div>
+  );
+}
+
 /** What will run or change: the command, the diff, or the call's input. */
 function Preview({ request, env }: { request: PermissionRequest; env: TranscriptEnv }) {
   // Round 7: a workflow's plan and script, so the person reads what will run.
   if (request.workflow) return <WorkflowPlanView plan={request.workflow} env={env} />;
+  const { cron, prompt } = request.input;
+  if (request.toolName === "CronCreate" && typeof cron === "string" && typeof prompt === "string") {
+    return <ScheduledPromptPreview cron={cron} prompt={prompt} />;
+  }
   const command = request.input.command;
   if (request.toolName === "Bash" && typeof command === "string") {
     return <pre className={styles.command}>{command}</pre>;
@@ -198,9 +226,11 @@ function PendingPermission({
     respond(message ? { behavior: "deny", message } : { behavior: "deny" });
   };
 
+  // Review (round 8): a call allowed one at a time (a durable scheduled prompt) has no "always".
+  const onceOnly = request.onceOnly === true;
   const shortcuts =
     mode === "main"
-      ? { primary: allowOnce, secondary: allowAlways, escape: openDeny }
+      ? { primary: allowOnce, secondary: onceOnly ? null : allowAlways, escape: openDeny }
       : { primary: null, secondary: deny, escape: back };
 
   return (
@@ -236,9 +266,11 @@ function PendingPermission({
             >
               Allow once
             </Button>
-            <Button kbd="⌘⏎" aria-keyshortcuts="Meta+Enter" disabled={sent} onClick={allowAlways}>
-              Always allow
-            </Button>
+            {!onceOnly && (
+              <Button kbd="⌘⏎" aria-keyshortcuts="Meta+Enter" disabled={sent} onClick={allowAlways}>
+                Always allow
+              </Button>
+            )}
             <Button
               ref={denyRef}
               variant="danger"
@@ -250,15 +282,19 @@ function PendingPermission({
               Deny…
             </Button>
           </div>
-          <RuleLine
-            suggestions={request.suggestions}
-            editing={editing}
-            rules={rules}
-            onEdit={() => setEditing(true)}
-            onChange={(index, value) =>
-              setRules((current) => current.map((rule, i) => (i === index ? value : rule)))
-            }
-          />
+          {onceOnly ? (
+            <p className={styles.hint}>This is allowed one at a time, so it asks every time.</p>
+          ) : (
+            <RuleLine
+              suggestions={request.suggestions}
+              editing={editing}
+              rules={rules}
+              onEdit={() => setEditing(true)}
+              onChange={(index, value) =>
+                setRules((current) => current.map((rule, i) => (i === index ? value : rule)))
+              }
+            />
+          )}
         </div>
       ) : (
         <div className={styles.stack}>

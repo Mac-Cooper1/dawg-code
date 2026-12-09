@@ -502,6 +502,8 @@ export const methods = {
   },
   "background.stop": { params: BackgroundStopParamsSchema, result: BackgroundStopResultSchema },
   "schedules.cancel": schedules.SchedulesCancelMethod,
+  // Added in review (round 8): the composer's draft holds the turns the engine starts by itself.
+  "schedules.hold": schedules.SchedulesHoldMethod,
   "subagent.stop": {
     params: subagents.SubagentStopParamsSchema,
     result: subagents.SubagentStopResultSchema,
