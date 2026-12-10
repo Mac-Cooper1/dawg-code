@@ -22,11 +22,11 @@
  */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolveDawgHome, setWorkflowWorkerEntry } from "@dawg/engine";
+import { resolveDawgHome, setOutputCheckWorker, setWorkflowWorkerEntry } from "@dawg/engine";
 import { parseLongSession } from "../mock-engine/long-session.ts";
 import { createHostedEngine, type EngineConfig, parseEngineKind, parseSpeed } from "./engine.ts";
 import { startEngineHost } from "./host.ts";
-import { appWorkflowWorker, bundledRipgrepPath } from "./real-engine.ts";
+import { appWorkflowWorker, bundledRipgrepPath, outputCheckWorkerPath } from "./real-engine.ts";
 
 /**
  * How long closing the engine may take before the process exits anyway. Main's `kill()` gives a
@@ -57,6 +57,10 @@ process.on("unhandledRejection", (reason) => {
     `Unhandled rejection: ${reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)}`,
   );
 });
+
+// Round 8: structured output's checker runs this file as a worker thread (inside app.asar when
+// packaged, which Electron's worker threads read as they do the host's own files).
+setOutputCheckWorker(outputCheckWorkerPath(import.meta.dirname));
 
 const env = process.env;
 const homeDir = env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir();

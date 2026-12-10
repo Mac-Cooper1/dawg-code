@@ -856,6 +856,20 @@ export class FakeEngine {
             : `${params.projectDir}/.dawg/settings.local.json`,
         selected: { value: params.name, name: params.name, source: null, unknown: false },
       }),
+      // Round 8: auto mode's rules, dawg's defaults only; nothing of the person's to review.
+      "autoMode.inspect": (params) => {
+        const kept = { rules: [], defaults: "kept" as const, splicedAt: null, setBy: [], omitted: 0 };
+        return {
+          projectDir: params.projectDir,
+          lists: { allow: kept, soft_deny: kept, hard_deny: kept, environment: kept },
+          defaults: { allow: [], soft_deny: [], hard_deny: [], environment: [] },
+          files: [],
+          ignored: [],
+          classifyAllShell: false,
+          disabled: false,
+        };
+      },
+      "autoMode.critique": () => ({ kind: "nothing" as const, notes: [] }),
       // Round 5: one plugin installed and one marketplace; each call answers as it would.
       "plugins.list": (params) => ({
         projectDir: params.projectDir,

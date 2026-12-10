@@ -507,7 +507,8 @@ const lookup = (
     cwd,
     env: env(mode, extra),
     run: runProcess,
-    find: async (name) => (name === "gh" ? gh : git),
+    // No glab here: ./gitlab.test.ts has its own.
+    find: async (name) => (name === "gh" ? gh : name === "glab" ? null : git),
   });
 
 async function recorded(file: string): Promise<string | null> {
@@ -754,7 +755,8 @@ describe("lookUpPullRequest with a fake gh", () => {
     const repo = await repository("gitlab", "main", "git@gitlab.com:group/sub/project.git");
     const result = await lookup(repo, "no-remote");
     expect(result.repo).toEqual({ host: "gitlab.com", owner: "group/sub", name: "project" });
-    expect(result.problem?.kind).toBe("no-github-remote");
+    // Round 8: a gitlab.com remote is glab's to answer, and glab is not installed here.
+    expect(result).toMatchObject({ kind: "mr", problem: { kind: "gh-missing" } });
   });
 });
 
@@ -1206,9 +1208,7 @@ describe("PullRequestTracker", () => {
     const id = (name: string) =>
       status.pullRequest?.checks.find((check) => check.name === name)?.id ?? "";
     await expect(t.tracker.failedLog(id("lint"))).rejects.toBeInstanceOf(RuntimeError);
-    await expect(t.tracker.failedLog(id("ci/other"))).rejects.toThrow(
-      "not a failing GitHub Actions job",
-    );
+    await expect(t.tracker.failedLog(id("ci/other"))).rejects.toThrow("has no log to fetch");
     await expect(t.tracker.failedLog("job:456")).rejects.toBeInstanceOf(RuntimeError);
     const log = await t.tracker.failedLog(id("test"));
     expect(log).toEqual({
@@ -1306,12 +1306,13 @@ describe("PullRequestTracker", () => {
     expect(t.tracker.status().branch).toBe("fix-split");
     expect(t.sent).toEqual([]);
     expect(prCalls(t)).toBe(0);
-    expect(t.gh.gitCalls).toBe(2);
+    // The branch, the remote, and (round 8) the worktree.
+    expect(t.gh.gitCalls).toBe(3);
     await t.tracker.ensureRepo();
-    expect(t.gh.gitCalls).toBe(2);
+    expect(t.gh.gitCalls).toBe(3);
     await vi.advanceTimersByTimeAsync(61_000);
     await t.tracker.ensureRepo();
-    expect(t.gh.gitCalls).toBe(4);
+    expect(t.gh.gitCalls).toBe(6);
     t.tracker.close();
   });
 

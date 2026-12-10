@@ -328,6 +328,9 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
         PermissionRuleTextSchema,
         "rule",
       ),
+      openUserSettings: async () => {
+        await ipc.invoke(IPC.permissionsOpenUserSettings);
+      },
     },
     web: {
       read: async () => (await ipc.invoke(IPC.webRead)) as WebSettingsState,

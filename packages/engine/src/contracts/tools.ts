@@ -216,6 +216,12 @@ export interface ToolDefinition<Input> {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: JsonSchema;
+  /**
+   * Added (round 8): what an endpoint that holds a call's arguments to the tool's parameters
+   * (the bundled runtime) is sent in place of `inputSchema`; input is still validated against
+   * `inputSchema`. Only structured output's tool has one (../structured-output/decoding.ts).
+   */
+  readonly requestSchema?: JsonSchema | undefined;
   /** True when a call can change nothing. Such calls may run at the same time as each other. */
   readonly readOnly: boolean;
   /**

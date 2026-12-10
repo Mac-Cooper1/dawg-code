@@ -3,7 +3,8 @@
  * (`-p`, `--output-format`, `--allowedTools`, `--continue`...). No library: rule lists and
  * `--add-dir` take several values after one flag, which `node:util`'s parser cannot express.
  */
-import { statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "node:fs";
+import path from "node:path";
 import { parseRuleList } from "@dawg/compat";
 import { type PermissionMode, PermissionModeSchema } from "@dawg/protocol";
 
@@ -115,7 +116,7 @@ const FLAGS: Record<string, Spec> = {
   "--strict-mcp-config": { type: "boolean", key: "strictMcpConfig" },
   "--agents": { type: "value", key: "agents", metavar: "JSON" },
   "--agent": { type: "value", key: "agent", metavar: "name" },
-  "--json-schema": { type: "value", key: "jsonSchema", metavar: "JSON" },
+  "--json-schema": { type: "value", key: "jsonSchema", metavar: "JSON or @file" },
   "--json": { type: "boolean", key: "json" },
   "-h": { type: "boolean", key: "help" },
   "--help": { type: "boolean", key: "help" },
@@ -420,14 +421,21 @@ function compatOptions(
 /**
  * `--json-schema`'s value read as JSON: an object, or bad usage. Whether it is a schema dawg can
  * use is the engine's to say (headless.ts asks before the run starts).
+ *
+ * Round 8: `@<path>` reads it from a file instead, relative to the working directory, once, here
+ * (JSON never starts with "@", so no value that parsed before means anything else now).
  */
 function jsonSchema(value: string): Record<string, unknown> {
+  const fromFile = value.startsWith("@");
+  const text = fromFile ? schemaFile(value.slice(1)) : value;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(value);
+    parsed = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
-    throw new UsageError(`--json-schema is not a valid JSON Schema: it is not JSON (${why}).`);
+    throw new UsageError(
+      `--json-schema is not a valid JSON Schema: ${fromFile ? `${value.slice(1)} is` : "it is"} not JSON (${why}).`,
+    );
   }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new UsageError(
@@ -435,6 +443,56 @@ function jsonSchema(value: string): Record<string, unknown> {
     );
   }
   return parsed as Record<string, unknown>;
+}
+
+/**
+ * The most `--json-schema @<path>` reads, in bytes. The engine's own limit (100,000 characters as
+ * compact JSON) applies after; this one only keeps a wrong path (a log, an image) from being read
+ * whole.
+ */
+export const MAX_SCHEMA_FILE_BYTES = 1_000_000;
+
+/** The text of `--json-schema @<path>`'s file, read at most MAX_SCHEMA_FILE_BYTES. */
+function schemaFile(given: string): string {
+  if (given === "") {
+    throw new UsageError("--json-schema @<path> needs the file's path after the @.");
+  }
+  const file = path.resolve(given);
+  let fd: number;
+  try {
+    // Without waiting (round 8 review fix): opening a named pipe for reading blocks until something
+    // writes to it, and the path could become one after any check made before opening. So the
+    // check is of what was opened. A link to a file is followed, as before.
+    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch (error) {
+    throw new UsageError(
+      (error as NodeJS.ErrnoException).code === "ENOENT"
+        ? `--json-schema: there is no file ${given}.`
+        : `--json-schema: could not read ${given} (${(error as Error).message}).`,
+    );
+  }
+  try {
+    if (!fstatSync(fd).isFile()) throw new UsageError(`--json-schema: ${given} is not a file.`);
+    // One byte more than the limit says whether there is more, whatever the file grew to.
+    const buffer = Buffer.alloc(MAX_SCHEMA_FILE_BYTES + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = readSync(fd, buffer, length, buffer.length - length, null);
+      if (read === 0) break;
+      length += read;
+    }
+    if (length > MAX_SCHEMA_FILE_BYTES) {
+      throw new UsageError(
+        `--json-schema: ${given} is over the limit of ${MAX_SCHEMA_FILE_BYTES.toLocaleString("en-US")} bytes.`,
+      );
+    }
+    return buffer.toString("utf8", 0, length);
+  } catch (error) {
+    if (error instanceof UsageError) throw error;
+    throw new UsageError(`--json-schema: could not read ${given} (${(error as Error).message}).`);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** An agent's name, as `--agent` gives it: whether one has it is the engine's to say. */
@@ -489,10 +547,11 @@ Output (with -p):
   --output-format <format>         text (default): the final message
                                    json: one object with the result, usage and session id
                                    stream-json: every protocol event, one JSON object per line
-  --json-schema <JSON>             Structured output: the answer must be a JSON object that
-                                   follows this JSON Schema (draft-07). Printed as JSON with
-                                   text, in "structured_output" with json, and on turn.finished
-                                   with stream-json
+  --json-schema <JSON|@file>       Structured output: the answer must be a JSON object that
+                                   follows this JSON Schema (draft-07 unless $schema names
+                                   2019-09 or 2020-12), given inline or read from a file with
+                                   @path. Printed as JSON with text, in "structured_output" with
+                                   json, and on turn.finished with stream-json
 
 Permissions:
   --permission-mode <mode>         default, acceptEdits, plan, dontAsk, bypassPermissions or

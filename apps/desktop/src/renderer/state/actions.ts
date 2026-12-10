@@ -31,6 +31,7 @@ import type {
 } from "../../shared/bridge.ts";
 import { basename, displayPath } from "../lib/format.ts";
 import { nextMode } from "../lib/modes.ts";
+import { autoModeRuleActions } from "./auto-mode-rules.ts";
 import type { FrameScheduler } from "./batcher.ts";
 import { createEngineConnection, type EngineConnection, type SyncInfo } from "./connection.ts";
 import { followUps } from "./follow-ups.ts";
@@ -1394,6 +1395,8 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     ...pluginActions((method, params) => connection.request(method, params), sentence),
     // Settings → General's output style (round 5): each answers `{ error }` instead of a notice.
     ...outputStyleActions((method, params) => connection.request(method, params), sentence),
+    // Round 8: auto mode's rules on Settings → Permissions; each answers `{ error }`.
+    ...autoModeRuleActions((method, params) => connection.request(method, params), sentence),
     // Round 6: the header's pull request and checks, and a failing check's log in the composer.
     ...pullRequestActions({
       request: (method, params) => connection.request(method, params),

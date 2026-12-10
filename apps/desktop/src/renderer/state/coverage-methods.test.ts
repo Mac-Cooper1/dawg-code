@@ -307,6 +307,28 @@ const REACH: Record<MethodName, Reach> = {
     ],
     components: [{ file: "trust/TrustDialog.tsx", action: "answerTrustReview" }],
   },
+  "autoMode.inspect": {
+    wire: [{ action: "inspectAutoMode", call: (a) => a.inspectAutoMode(PROJECT) }],
+    // Settings → Permissions shows auto mode's rules for the project the person picks (round 8).
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "inspectAutoMode",
+        uses: "inspectAutoMode=\\{actions\\.inspectAutoMode\\}",
+      },
+    ],
+  },
+  "autoMode.critique": {
+    wire: [{ action: "critiqueAutoMode", call: (a) => a.critiqueAutoMode() }],
+    // "Review my rules" under auto mode's rules on Settings → Permissions (round 8).
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "critiqueAutoMode",
+        uses: "critiqueAutoMode=\\{actions\\.critiqueAutoMode\\}",
+      },
+    ],
+  },
   "hooks.list": {
     wire: [{ action: "listHooks", call: (a) => a.listHooks(PROJECT) }],
     components: [

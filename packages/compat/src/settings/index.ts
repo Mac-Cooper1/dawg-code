@@ -14,9 +14,11 @@ export {
   settingsFilePaths,
 } from "./load.ts";
 export {
+  MAX_SETTINGS_FILE_BYTES,
   type PermissionListName,
   parsePermissionMode,
   parseSettingsText,
+  readSettingsFile,
 } from "./parse.ts";
 export {
   type AddPermissionRulesOptions,

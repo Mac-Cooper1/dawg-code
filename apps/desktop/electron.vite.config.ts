@@ -58,6 +58,12 @@ export default defineConfig({
           watchdog: resolve(root, "../../packages/models/src/runtime/watchdog.ts"),
           // Round 8: the workflow interpreter's thread; the engine host names it (src/engine-host).
           "workflow-worker": resolve(root, "../../packages/engine/src/workflows/worker.ts"),
+          // Round 8: structured output's checker, a worker thread of the engine host's: it runs
+          // out/main/structured-output-worker.js (src/engine-host/index.ts names it).
+          "structured-output-worker": resolve(
+            root,
+            "../../packages/engine/src/structured-output/check-worker.ts",
+          ),
         },
       },
     },

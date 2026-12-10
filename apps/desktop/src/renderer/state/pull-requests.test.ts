@@ -10,10 +10,13 @@ import { FakeEngine } from "./__fixtures__/fake-engine.ts";
 import {
   CHECK_LOG_DRAFT,
   type CheckLogAttachment,
+  checkLogDraft,
   checkLogPart,
   checksInWords,
   describePullRequest,
+  JOB_LOG_DRAFT,
   pullRequestView,
+  RUNNING_JOB_LOG_DRAFT,
   readCheckLogPart,
 } from "./pull-requests.ts";
 import { type AppStoreApi, createAppStore } from "./store.ts";
@@ -259,6 +262,19 @@ describe("the log's part in a prompt", () => {
     expect(readCheckLogPart("CI log (failed steps): typed by hand")).toBeNull();
     expect(readCheckLogPart("Fix the split")).toBeNull();
   });
+
+  it("heads a GitLab job's log by what it holds, and reads it back (round 8)", () => {
+    const job = checkLogPart({ ...log, omittedLines: 0, kind: "mr" });
+    expect(job.startsWith("CI log (job): build on merge request !3\n")).toBe(true);
+    expect(readCheckLogPart(job)).toEqual({ title: "build on merge request !3", lines: 3 });
+    const soFar = checkLogPart({ ...log, omittedLines: 0, kind: "mr", partial: true });
+    expect(soFar.startsWith("CI log (job so far): build on merge request !3\n")).toBe(true);
+    expect(soFar).toContain("The job is still running: this is its log so far.");
+    expect(readCheckLogPart(soFar)?.title).toBe("build on merge request !3");
+    expect(checkLogDraft({ kind: "mr" })).toBe(JOB_LOG_DRAFT);
+    expect(checkLogDraft({ kind: "mr", partial: true })).toBe(RUNNING_JOB_LOG_DRAFT);
+    expect(checkLogDraft({})).toBe(CHECK_LOG_DRAFT);
+  });
 });
 
 describe("the header's view", () => {
@@ -284,6 +300,14 @@ describe("the header's view", () => {
       "Pull request #12, open, checks 1 failing, 1 pending, approved",
     );
     expect(checksInWords({ failing: 0, pending: 0, passing: 3, other: 0 })).toBe("all 3 passing");
+    // Round 8: a merge request, GitLab's way.
+    const mr = { ...view.pullRequest, kind: "mr" as const, reviewDecision: null, mergeable: true };
+    expect(describePullRequest(mr, view.checks)).toBe(
+      "Merge request !12, open, checks 1 failing, 1 pending, mergeable",
+    );
+    expect(describePullRequest({ ...mr, mergeable: false }, view.checks)).toBe(
+      "Merge request !12, open, checks 1 failing, 1 pending",
+    );
     expect(checksInWords({ failing: 0, pending: 0, passing: 0, other: 0 })).toBe("no checks");
   });
 });

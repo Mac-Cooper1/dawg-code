@@ -31,6 +31,8 @@ export const fakeAssembler: PromptAssembler = {
         name: t.name,
         description: t.description,
         parameters: t.inputSchema,
+        // Round 8: as the real assembler carries structured output's schema.
+        ...(t.requestSchema === undefined ? {} : { requestParameters: t.requestSchema }),
       })),
     };
   },

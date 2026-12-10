@@ -9,6 +9,9 @@
  * attachment the person sends), "Open on GitHub" and "Refresh". When gh is missing, signed out,
  * or the branch has no pull request, it says so in one line, with the fix where there is one.
  * Nothing is pushed, merged, re-run or commented: the engine only reads (engine/src/pull-request).
+ *
+ * Round 8: a GitLab merge request reads "!12 · 1 failing · mergeable", with "Open on GitLab";
+ * a failed job, or one still running ("Send log so far"), offers its log the same way.
  */
 import type { PullRequestCheck, PullRequestProblem, SessionId } from "@dawg/protocol";
 import { Popover } from "radix-ui";
@@ -21,8 +24,9 @@ import {
   checksInWords,
   describePullRequest,
   type PullRequestView,
+  pullRequestRef,
   pullRequestView,
-  reviewInWords,
+  reviewOf,
 } from "../state/pull-requests.ts";
 import { useActions, useAppStore } from "../state/store.ts";
 import { findMessageField } from "../ui/focus.ts";
@@ -74,6 +78,16 @@ const PROBLEM_LINES: Record<PullRequestProblem["kind"], string> = {
   "no-github-remote": "No GitHub remote",
   "no-branch": "No branch",
   failed: "PR status unavailable",
+};
+
+/** Round 8: the same lines when the repository is on GitLab, about glab. */
+const MR_PROBLEM_LINES: Record<PullRequestProblem["kind"], string> = {
+  "gh-missing": "glab not installed",
+  "signed-out": "glab signed out",
+  "not-a-repository": "Not a repository",
+  "no-github-remote": "No GitLab remote",
+  "no-branch": "No branch",
+  failed: "MR status unavailable",
 };
 
 const CHECK_ICONS: Record<PullRequestCheck["status"], IconName> = {
@@ -161,28 +175,28 @@ function PullRequestButton({
       face = (
         <>
           <Icon name="alert" size={12} />
-          {PROBLEM_LINES[view.problem.kind]}
+          {(view.mr ? MR_PROBLEM_LINES : PROBLEM_LINES)[view.problem.kind]}
         </>
       );
-      name = `Pull request status: ${view.problem.message}`;
+      name = `${view.mr ? "Merge request" : "Pull request"} status: ${view.problem.message}`;
       break;
     case "none":
       face = (
         <>
           <Icon name="branch" size={12} />
-          No pull request
+          {view.mr ? "No merge request" : "No pull request"}
         </>
       );
-      name = `No pull request for ${view.branch}`;
+      name = `No ${view.mr ? "merge request" : "pull request"} for ${view.branch}`;
       break;
     case "pull-request": {
       const pr = view.pullRequest;
-      const review = reviewInWords(pr.reviewDecision);
+      const review = reviewOf(pr);
       quiet = false;
       face = (
         <>
           <Icon name="branch" size={12} />
-          <span className={styles.number}>{`#${pr.number}`}</span>
+          <span className={styles.number}>{pullRequestRef(pr)}</span>
           {pr.state !== "open" && <span className={styles.state}>{pr.state}</span>}
           <ChecksSummary counts={view.checks} />
           {review !== null && pr.state === "open" && (
@@ -285,7 +299,7 @@ function Details({
             run(actions.openExternal(view.pullRequest.url));
           }}
         >
-          Open on GitHub
+          {view.pullRequest.kind === "mr" ? "Open on GitLab" : "Open on GitHub"}
         </Button>
       )}
       <Button
@@ -314,19 +328,19 @@ function Details({
     return (
       <>
         <p id={headingId} className={styles.message}>
-          {`No pull request is open for ${view.branch}.`}
+          {`No ${view.mr ? "merge request" : "pull request"} is open for ${view.branch}.`}
         </p>
         {footer}
       </>
     );
   }
   const pr = view.pullRequest;
-  const review = reviewInWords(pr.reviewDecision);
+  const review = reviewOf(pr);
   return (
     <>
       <div className={styles.heading}>
         <h2 id={headingId} className={styles.title}>
-          <span className={styles.number}>{`#${pr.number}`}</span> {pr.title}
+          <span className={styles.number}>{pullRequestRef(pr)}</span> {pr.title}
         </h2>
         <p className={styles.meta}>
           {[
@@ -360,11 +374,16 @@ function Details({
                   size="sm"
                   variant={fetching === check.id ? "ghost" : "default"}
                   disabled={fetching !== null}
-                  aria-label={`Send log to agent: ${check.name}`}
+                  aria-label={`${check.logPartial === true ? "Send log so far to agent" : "Send log to agent"}: ${check.name}`}
+                  title={
+                    check.logPartial === true
+                      ? "The job is still running: what it printed so far"
+                      : undefined
+                  }
                   onClick={() => run(sendLog(check))}
                 >
                   {fetching === check.id ? <Spinner size={11} /> : null}
-                  Send log to agent
+                  {check.logPartial === true ? "Send log so far" : "Send log to agent"}
                 </Button>
               )}
             </li>

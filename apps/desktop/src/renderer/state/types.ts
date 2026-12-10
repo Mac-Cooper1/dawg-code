@@ -84,6 +84,7 @@ import type {
   WorkspaceInfo,
 } from "../../shared/bridge.ts";
 import type { KeybindingsState } from "../../shared/keybindings.ts";
+import type { AutoModeRuleActions } from "./auto-mode-rules.ts";
 import type { SessionInternals } from "./internals.ts";
 import type { OutputStyleActions } from "./output-styles.ts";
 import type { PluginActions } from "./plugins.ts";
@@ -1081,7 +1082,11 @@ export interface AppChromeView {
 // Actions
 // =============================================================================================
 
-export interface AppActions extends PluginActions, OutputStyleActions, PullRequestActions {
+export interface AppActions
+  extends PluginActions,
+    OutputStyleActions,
+    PullRequestActions,
+    AutoModeRuleActions {
   // --- Lifecycle -----------------------------------------------------------------------------
   /**
    * Loads settings, window state and models through the bridge, connects to the engine

@@ -34,6 +34,7 @@ import { withLanguageServers } from "../lsp/report.ts";
 import { mcpHandlers, withMcpPrompts } from "../mcp/host-handlers.ts";
 import { memoryHandlers, withClaudeMemory } from "../memory/host-handlers.ts";
 import { outputStyleHandlers } from "../output-styles/host-handlers.ts";
+import { autoModeHandlers } from "../permissions/auto/host-handlers.ts";
 import { pluginHandlers } from "../plugins/host-handlers.ts";
 import { pullRequestHandlers } from "../pull-request/host-handlers.ts";
 import type { Engine } from "../runtime/engine.ts";
@@ -659,6 +660,9 @@ export function createEngineHost(
 
     "subagent.create": async (params) =>
       createSubagent({ homeDir, storeRoot: engine.storeRoot, trust: engine.trust }, params),
+
+    // Round 8: auto mode's rules for Settings → Permissions (../permissions/auto/host-handlers.ts).
+    ...autoModeHandlers(engine, homeDir),
 
     // Settings → MCP servers, the import of Claude Code's, and the composer's (../mcp).
     ...mcpHandlers(engine, requireOpen, () => capabilities),

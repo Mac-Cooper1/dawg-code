@@ -5,12 +5,24 @@
  * the branch's name nor anything else from the repository is ever an argument gh could read as a
  * flag. gh's exit codes (`gh help exit-codes`: 4 means it needs signing in) and its messages
  * sort the answers that are not a pull request into one quiet line each.
+ *
+ * Round 8: when `origin` is on gitlab.com, glab is asked for the branch's merge request instead;
+ * on another host gh still goes first, and glab only when gh does not know the host (./gitlab.ts).
  */
-import { createHash } from "node:crypto";
 import type { PullRequest, PullRequestCheck, PullRequestProblem, Repository } from "@dawg/protocol";
 import { z } from "zod";
 import { quietEnv, readGitState } from "./git.ts";
+import {
+  type GitLabLogRef,
+  glabMissing,
+  glabProjectIsOrigin,
+  glabSignedOut,
+  lookUpMergeRequest,
+} from "./gitlab.ts";
 import type { ProcessRun, ProcessRunner } from "./run.ts";
+import { CHECK_ORDER, checkId, clip, firstLine, httpsUrl } from "./shared.ts";
+
+export { firstLine, httpsUrl };
 
 /** What gh is asked for: the pull request and the latest run of each check. */
 export const PR_FIELDS = [
@@ -47,8 +59,12 @@ export interface LookupResult {
   repo: Repository | null;
   pullRequest: PullRequest | null;
   problem: PullRequestProblem | null;
-  /** The failing checks whose logs can be fetched, by check id. */
-  logs: Map<string, LogRef>;
+  /** The checks whose logs can be fetched, by check id. */
+  logs: Map<string, LogRef | GitLabLogRef>;
+  /** Added (round 8): "mr" when glab answered (a GitLab host). */
+  kind?: "mr";
+  /** Added (round 8): the linked worktree's name (./git.ts), or null. */
+  worktree: string | null;
 }
 
 export interface LookupDeps {
@@ -56,12 +72,21 @@ export interface LookupDeps {
   env: NodeJS.ProcessEnv;
   run: ProcessRunner;
   /** Finds a program outside the project (./locate.ts); null when it is not installed. */
-  find(name: "gh" | "git"): Promise<string | null>;
+  find(name: "gh" | "git" | "glab"): Promise<string | null>;
+  /**
+   * Added (round 8): hosts other than gitlab.com that glab said it does not know, so it is not
+   * asked about them again. The tracker keeps it until the person refreshes.
+   */
+  notGitLab?: Set<string>;
   signal?: AbortSignal;
 }
 
 export async function lookUpPullRequest(deps: LookupDeps): Promise<LookupResult> {
-  const empty = { pullRequest: null, logs: new Map<string, LogRef>() };
+  const empty = {
+    pullRequest: null,
+    logs: new Map<string, LogRef | GitLabLogRef>(),
+    worktree: null,
+  };
   const git = (await deps.find("git")) ?? "git";
   const state = await readGitState({ git, cwd: deps.cwd, env: deps.env, run: deps.run });
   if (state.problem !== null) {
@@ -75,7 +100,7 @@ export async function lookUpPullRequest(deps: LookupDeps): Promise<LookupResult>
       problem: problem("not-a-repository", "This folder is not in a git repository."),
     };
   }
-  const base = { ...empty, branch: state.branch, repo: state.repo };
+  const base = { ...empty, branch: state.branch, repo: state.repo, worktree: state.worktree };
   if (state.branch === null) {
     return {
       ...base,
@@ -85,10 +110,30 @@ export async function lookUpPullRequest(deps: LookupDeps): Promise<LookupResult>
       ),
     };
   }
+  const repo = state.repo;
+  const ssh = state.originSsh === true;
+  // Round 8: gitlab.com is glab's alone (./gitlab.ts).
+  if (repo?.host === "gitlab.com") {
+    return { ...base, ...(await gitlabOnly(deps, repo, ssh)), kind: "mr" };
+  }
+  const github = await lookUpGitHub(deps, repo);
+  // Any other host: gh first, exactly as before round 8; glab only when gh does not know it.
+  if (repo === null || repo.host === "github.com" || !ghDoesNotKnow(github.problem)) {
+    return { ...base, ...github };
+  }
+  const gitlab = await gitlabFallback(deps, repo, ssh);
+  return gitlab === null ? { ...base, ...github } : { ...base, ...gitlab, kind: "mr" };
+}
+
+type Answer = Pick<LookupResult, "pullRequest" | "problem" | "logs">;
+
+/** `gh pr view` in the folder: the pull request, none, or the problem in one line. */
+async function lookUpGitHub(deps: LookupDeps, repo: Repository | null): Promise<Answer> {
+  const empty = { pullRequest: null, logs: new Map<string, LogRef>() };
   const gh = await deps.find("gh");
   if (gh === null) {
     return {
-      ...base,
+      ...empty,
       problem: problem(
         "gh-missing",
         "The GitHub CLI (gh) is not installed, so pull request status cannot be shown.",
@@ -106,12 +151,95 @@ export async function lookUpPullRequest(deps: LookupDeps): Promise<LookupResult>
   if (run.exitCode === 0) {
     const parsed = parsePullRequest(run.stdout);
     if (parsed === null) {
-      return { ...base, problem: problem("failed", "gh's answer could not be read.") };
+      return { ...empty, problem: problem("failed", "gh's answer could not be read.") };
     }
-    return { ...base, ...parsed, problem: null };
+    return { ...parsed, problem: null };
   }
-  const answer = classify(run, state.repo);
-  return { ...base, pullRequest: null, problem: answer };
+  return { ...empty, problem: classify(run, repo) };
+}
+
+/**
+ * gh's answers that say it does not know the host: not installed, no remote on a host it knows
+ * (its own local check), or not signed in at all. Only then may glab be asked.
+ */
+function ghDoesNotKnow(found: PullRequestProblem | null): boolean {
+  return (
+    found !== null &&
+    (found.kind === "gh-missing" ||
+      found.kind === "no-github-remote" ||
+      found.kind === "signed-out")
+  );
+}
+
+function glabDeps(deps: LookupDeps, glab: string, repo: Repository, originSsh: boolean) {
+  return {
+    glab,
+    cwd: deps.cwd,
+    env: deps.env,
+    run: deps.run,
+    repo,
+    originSsh,
+    ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+  };
+}
+
+const noMergeRequest = () => ({ pullRequest: null, logs: new Map<string, GitLabLogRef>() });
+
+/** Round 8: `origin` on gitlab.com: glab's answer, whatever it is. */
+async function gitlabOnly(deps: LookupDeps, repo: Repository, ssh: boolean): Promise<Answer> {
+  const glab = await deps.find("glab");
+  if (glab === null) return { ...noMergeRequest(), problem: glabMissing() };
+  const answer = await lookUpMergeRequest(glabDeps(deps, glab, repo, ssh));
+  switch (answer.kind) {
+    case "merge-request":
+      return { pullRequest: answer.pullRequest, logs: answer.logs, problem: null };
+    case "none":
+      return { ...noMergeRequest(), problem: null };
+    case "problem":
+      return { ...noMergeRequest(), problem: answer.problem };
+    case "unknown-host":
+      // gitlab.com is GitLab's whatever glab knows: glab is not signed in there.
+      return { ...noMergeRequest(), problem: glabSignedOut(repo.host) };
+    case "other-project":
+      return {
+        ...noMergeRequest(),
+        problem: problem(
+          "failed",
+          "glab answered for a merge request of another project than origin's, so it is not shown.",
+        ),
+      };
+  }
+}
+
+/**
+ * Round 8: another host gh does not know: glab's answer when it is about `origin`'s project,
+ * otherwise null (and gh's problem stands). glab is not asked again about a host it said it does
+ * not know, until the person refreshes.
+ */
+async function gitlabFallback(
+  deps: LookupDeps,
+  repo: Repository,
+  ssh: boolean,
+): Promise<Answer | null> {
+  if (deps.notGitLab?.has(repo.host) === true) return null;
+  const glab = await deps.find("glab");
+  if (glab === null) return null;
+  const answer = await lookUpMergeRequest(glabDeps(deps, glab, repo, ssh));
+  switch (answer.kind) {
+    case "merge-request":
+      return { pullRequest: answer.pullRequest, logs: answer.logs, problem: null };
+    case "none":
+      // "No merge request" counts only once glab's repository is shown to be origin's.
+      return (await glabProjectIsOrigin(glabDeps(deps, glab, repo, ssh)))
+        ? { ...noMergeRequest(), problem: null }
+        : null;
+    case "unknown-host":
+      deps.notGitLab?.add(repo.host);
+      return null;
+    case "other-project":
+    case "problem":
+      return null;
+  }
 }
 
 function problem(
@@ -120,22 +248,6 @@ function problem(
   fix: string | null = null,
 ): PullRequestProblem {
   return { kind, message, fix };
-}
-
-// biome-ignore lint/suspicious/noControlCharactersInRegex: matching escape sequences is the point.
-const ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
-// biome-ignore lint/suspicious/noControlCharactersInRegex: removing them is the point.
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
-
-/** gh's words, cut to one plain line a person can read: no control characters, no flood. */
-export function firstLine(text: string, max = 200): string {
-  const line =
-    text
-      .replace(ESCAPE, "")
-      .split(/\r?\n/)
-      .map((part) => part.replace(CONTROL, " ").trim())
-      .find((part) => part !== "" && !/^warning:/i.test(part)) ?? "";
-  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
 /** A failed `gh pr view`: no pull request (null), or the problem in one line. */
@@ -203,14 +315,6 @@ export function classify(run: ProcessRun, repo: Repository | null): PullRequestP
 // Reading gh's answer
 // ---------------------------------------------------------------------------------------------
 
-const MAX_TEXT = 300;
-
-/** Text from gh's answer, shown as plain text: no escape sequences or control characters. */
-function clip(text: string, max = MAX_TEXT): string {
-  const plain = text.replace(ESCAPE, "").replace(CONTROL, " ").trim();
-  return plain.length > max ? `${plain.slice(0, max - 1)}…` : plain;
-}
-
 const PullRequestJson = z.object({
   number: z.number().int().positive(),
   title: z.string().catch(""),
@@ -237,19 +341,6 @@ const CheckJson = z.object({
   targetUrl: z.string().nullable().optional().catch(undefined),
   startedAt: z.string().nullable().optional().catch(undefined),
 });
-
-/** An https address, or null: gh's answer is shown and opened, so nothing else is kept. */
-export function httpsUrl(value: string | null | undefined): string | null {
-  if (typeof value !== "string" || value === "") return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && url.username === "" && url.password === ""
-      ? url.href
-      : null;
-  } catch {
-    return null;
-  }
-}
 
 const HOST = "([A-Za-z0-9](?:[A-Za-z0-9.-]{0,252}[A-Za-z0-9])?)";
 const PART = "([A-Za-z0-9_.][A-Za-z0-9_.-]{0,99})";
@@ -334,14 +425,6 @@ export function checkStatus(check: z.infer<typeof CheckJson>): PullRequestCheck[
   }
 }
 
-const ORDER: Record<PullRequestCheck["status"], number> = {
-  failing: 0,
-  pending: 1,
-  cancelled: 2,
-  passing: 3,
-  skipped: 4,
-};
-
 function pullRequestState(state: string, draft: boolean): PullRequest["state"] {
   switch (state.toUpperCase()) {
     case "MERGED":
@@ -415,7 +498,7 @@ export function parsePullRequest(
           : null;
       return {
         // The same check keeps its id from one lookup to the next, and no two share one.
-        id: `check:${createHash("sha256").update(key).digest("hex").slice(0, 16)}`,
+        id: checkId(key),
         name: clip(check.name ?? check.context ?? "", 200),
         workflow: check.workflowName ? clip(check.workflowName, 200) : null,
         status,
@@ -425,7 +508,7 @@ export function parsePullRequest(
     })
     .sort(
       (a, b) =>
-        ORDER[a.status] - ORDER[b.status] ||
+        CHECK_ORDER[a.status] - CHECK_ORDER[b.status] ||
         a.name.localeCompare(b.name) ||
         (a.workflow ?? "").localeCompare(b.workflow ?? ""),
     )

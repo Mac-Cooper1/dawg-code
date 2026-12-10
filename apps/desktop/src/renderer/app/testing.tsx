@@ -131,6 +131,9 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
       files: { local: null, user: "/Users/me/.dawg/settings.json" },
     })),
     selectOutputStyle: vi.fn(async () => ({ error: "Not in this test." })),
+    // Settings → Permissions' auto mode rules (round 8): not in these tests.
+    inspectAutoMode: vi.fn(async () => ({ error: "Not in this test." })),
+    critiqueAutoMode: vi.fn(async () => ({ error: "Not in this test." })),
     // Settings → Plugins (round 5): nothing installed, and every change refused.
     listPlugins: vi.fn(async (projectDir) => ({
       projectDir,
