@@ -53,6 +53,54 @@ const STATUS: Status = {
   checking: false,
 };
 
+/** Round 8: a GitLab merge request, found with glab. */
+const MR_STATUS: Status = {
+  branch: "fix-ledger",
+  repo: { host: "gitlab.com", owner: "group/sub", name: "ledger" },
+  pullRequest: {
+    number: 7,
+    title: "Fix the ledger",
+    url: "https://gitlab.com/group/sub/ledger/-/merge_requests/7",
+    state: "open",
+    reviewDecision: null,
+    headBranch: "fix-ledger",
+    baseBranch: "main",
+    kind: "mr",
+    mergeable: true,
+    checks: [
+      {
+        id: "check:test",
+        name: "test",
+        workflow: "test",
+        status: "failing",
+        url: "https://gitlab.com/group/sub/ledger/-/jobs/12",
+        logAvailable: true,
+      },
+      {
+        id: "check:lint",
+        name: "lint",
+        workflow: "test",
+        status: "pending",
+        url: "https://gitlab.com/group/sub/ledger/-/jobs/13",
+        logAvailable: true,
+        logPartial: true,
+      },
+      {
+        id: "check:build",
+        name: "build",
+        workflow: "build",
+        status: "passing",
+        url: null,
+        logAvailable: false,
+      },
+    ],
+  },
+  problem: null,
+  checkedAt: Date.now(),
+  checking: false,
+  kind: "mr",
+};
+
 let focused = true;
 beforeEach(() => {
   focused = true;
@@ -158,6 +206,55 @@ describe.each(THEMES)("PullRequestStatus (%s)", (theme) => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("shows a GitLab merge request as !7, mergeable, with Open on GitLab (round 8)", async () => {
+    const test = setup(theme, MR_STATUS);
+    const button = screen.getByRole("button", {
+      name: "Merge request !7, open, checks 1 failing, 1 pending, mergeable",
+    });
+    expect(button).toHaveTextContent("!7");
+    expect(button).toHaveTextContent("1 failing");
+    expect(button).toHaveTextContent("mergeable");
+    await userEvent.click(button);
+    const dialog = screen.getByRole("dialog", { name: /Fix the ledger/ });
+    expect(within(dialog).getByRole("heading")).toHaveTextContent("!7 Fix the ledger");
+    expect(dialog).toHaveTextContent("open · mergeable · fix-ledger → main");
+    // A failed job offers its log; a running one, what it printed so far.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Send log to agent: test" }));
+    expect(test.actions.attachCheckLog).toHaveBeenLastCalledWith(ID, "check:test");
+    await userEvent.click(screen.getByRole("button", { name: /^Merge request !7/ }));
+    const again = screen.getByRole("dialog", { name: /Fix the ledger/ });
+    const soFar = within(again).getByRole("button", { name: "Send log so far to agent: lint" });
+    expect(soFar).toHaveTextContent("Send log so far");
+    await userEvent.click(soFar);
+    expect(test.actions.attachCheckLog).toHaveBeenLastCalledWith(ID, "check:lint");
+    await userEvent.click(screen.getByRole("button", { name: /^Merge request !7/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Open on GitLab" }));
+    expect(test.actions.openExternal).toHaveBeenCalledWith(
+      "https://gitlab.com/group/sub/ledger/-/merge_requests/7",
+    );
+  });
+
+  it("says glab's problems and a missing merge request in GitLab's words (round 8)", async () => {
+    setup(theme, {
+      ...MR_STATUS,
+      pullRequest: null,
+      problem: {
+        kind: "gh-missing",
+        message: "The GitLab CLI (glab) is not installed, so merge request status cannot be shown.",
+        fix: "Install it with Homebrew (brew install glab), then run glab auth login.",
+      },
+    });
+    const button = screen.getByRole("button", {
+      name: /^Merge request status: The GitLab CLI \(glab\) is not installed/,
+    });
+    expect(button).toHaveTextContent("glab not installed");
+  });
+
+  it("says when the branch has no merge request (round 8)", () => {
+    setup(theme, { ...MR_STATUS, pullRequest: null });
+    expect(screen.getByRole("button", { name: "No merge request for fix-ledger" })).toBeVisible();
+  });
+
   it("watches while the window has focus, and stops when it loses it", async () => {
     const test = setup(theme, null);
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
@@ -201,6 +298,20 @@ describe.each(THEMES)("CheckLogAttachments (%s)", (theme) => {
       screen.getByRole("button", { name: "Remove the CI log of test (CI) on pull request #12" }),
     );
     expect(test.actions.removeCheckLog).toHaveBeenCalledWith(ID, "l1");
+  });
+
+  it("names a GitLab job's log by its merge request (round 8)", () => {
+    const test = createTestStore();
+    renderWithStore(
+      <CheckLogAttachments
+        sessionId={ID}
+        logs={[{ ...log, workflow: "test", number: 7, kind: "mr", partial: true }]}
+      />,
+      { theme, store: test.store },
+    );
+    expect(screen.getByRole("list", { name: "Attached CI logs" })).toHaveTextContent(
+      "CI log · test (test) on merge request !7",
+    );
   });
 
   // Round 6 review: not every kind of key is known, so the person can read the log first.

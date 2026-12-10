@@ -6,6 +6,9 @@
  * A failing check's log goes into the composer as an attachment: fetched (`pullRequest.failedLog`,
  * already short and redacted by the engine), shown as a chip above the message, and sent only
  * when the person sends the message. Nothing reaches the agent by itself.
+ *
+ * Round 8: a GitLab merge request (`kind: "mr"`, found with glab) reads as "!12" and "merge
+ * request", its jobs as checks, and a running job's log is offered as what it printed so far.
  */
 import type {
   MethodName,
@@ -60,6 +63,16 @@ export interface PullRequestDeps {
 
 /** What an empty message says when a log is attached; the person may change it before sending. */
 export const CHECK_LOG_DRAFT = "This check failed on the pull request. Find the cause and fix it.";
+/** Round 8: the same for a GitLab job that failed, and for one still running. */
+export const JOB_LOG_DRAFT = "This job failed on the merge request. Find the cause and fix it.";
+export const RUNNING_JOB_LOG_DRAFT =
+  "This job is still running on the merge request. Check its log so far for problems.";
+
+/** The first line an empty message gets for a log. */
+export function checkLogDraft(log: Pick<PullRequestLog, "kind" | "partial">): string {
+  if (log.partial === true) return RUNNING_JOB_LOG_DRAFT;
+  return log.kind === "mr" ? JOB_LOG_DRAFT : CHECK_LOG_DRAFT;
+}
 
 export function pullRequestActions(deps: PullRequestDeps): PullRequestActions {
   const watchers = new Map<SessionId, number>();
@@ -98,7 +111,8 @@ export function pullRequestActions(deps: PullRequestDeps): PullRequestActions {
         return {
           ...ui,
           checkLogs: { ...ui.checkLogs, [sessionId]: [...others, attachment] },
-          drafts: draft.trim() === "" ? { ...ui.drafts, [sessionId]: CHECK_LOG_DRAFT } : ui.drafts,
+          drafts:
+            draft.trim() === "" ? { ...ui.drafts, [sessionId]: checkLogDraft(log) } : ui.drafts,
         };
       });
       return true;
@@ -129,15 +143,34 @@ export function detachCheckLogs(
 // The log in a prompt
 // ---------------------------------------------------------------------------------------------
 
-/** The first line of a log's part in a prompt; the transcript knows the part by it. */
-const LOG_HEADING = /^CI log \(failed steps\): (.+)\n/;
+/**
+ * The first line of a log's part in a prompt; the transcript knows the part by it. Round 8: a
+ * GitLab job's log is the job's ("job"), or what a running one printed so far ("job so far").
+ */
+const LOG_HEADING = /^CI log \((?:failed steps|job|job so far)\): (.+)\n/;
 
-/** A name for the log: "test (CI) on pull request #12". */
+/** What the log holds, for its heading. */
+function logContents(log: Pick<PullRequestLog, "kind" | "partial">): string {
+  if (log.partial === true) return "job so far";
+  return log.kind === "mr" ? "job" : "failed steps";
+}
+
+/** "#12", or "!12" for a GitLab merge request, GitLab's own way of writing it. */
+export function pullRequestRef(pullRequest: { number: number; kind?: "mr" }): string {
+  return pullRequest.kind === "mr" ? `!${pullRequest.number}` : `#${pullRequest.number}`;
+}
+
+/** "pull request", or "merge request". */
+export function pullRequestNoun(pullRequest: { kind?: "mr" } | null | undefined): string {
+  return pullRequest?.kind === "mr" ? "merge request" : "pull request";
+}
+
+/** A name for the log: "test (CI) on pull request #12", "test (build) on merge request !12". */
 export function checkLogTitle(
-  log: Pick<PullRequestLog, "checkName" | "workflow" | "number">,
+  log: Pick<PullRequestLog, "checkName" | "workflow" | "number" | "kind">,
 ): string {
   const check = log.workflow === null ? log.checkName : `${log.checkName} (${log.workflow})`;
-  return `${check} on pull request #${log.number}`;
+  return `${check} on ${pullRequestNoun(log)} ${pullRequestRef(log)}`;
 }
 
 /** A fence that the log's text cannot close early. */
@@ -158,10 +191,11 @@ export function checkLogPart(log: CheckLogAttachment): string {
     log.omittedLines > 0
       ? `The first ${log.omittedLines} lines were left out; these are the last ${log.lines}.`
       : null,
+    log.partial === true ? "The job is still running: this is its log so far." : null,
     "Keys and tokens of the kinds dawg recognises were taken out.",
   ].filter((line): line is string => line !== null);
   return [
-    `CI log (failed steps): ${checkLogTitle(log)}`,
+    `CI log (${logContents(log)}): ${checkLogTitle(log)}`,
     ...notes,
     `${fence}text`,
     log.text,
@@ -187,10 +221,19 @@ export function readCheckLogPart(text: string): { title: string; lines: number }
 export type PullRequestView =
   /** Nothing to show: not looked up yet, not a repository, or no branch checked out. */
   | { kind: "hidden"; checking: boolean }
-  /** One quiet line: gh missing or signed out, no GitHub remote, or a lookup that failed. */
-  | { kind: "problem"; problem: PullRequestProblem; checking: boolean; checkedAt: number | null }
-  /** The branch has no pull request: one quiet line. */
-  | { kind: "none"; branch: string; checking: boolean; checkedAt: number | null }
+  /**
+   * One quiet line: gh (or glab, `mr`) missing or signed out, no GitHub remote, or a lookup that
+   * failed.
+   */
+  | {
+      kind: "problem";
+      problem: PullRequestProblem;
+      mr: boolean;
+      checking: boolean;
+      checkedAt: number | null;
+    }
+  /** The branch has no pull request (or merge request, `mr`): one quiet line. */
+  | { kind: "none"; branch: string; mr: boolean; checking: boolean; checkedAt: number | null }
   | {
       kind: "pull-request";
       pullRequest: PullRequest;
@@ -222,6 +265,7 @@ export function checkCounts(checks: readonly PullRequestCheck[]): CheckCounts {
 export function pullRequestView(status: PullRequestStatus | null): PullRequestView {
   if (status === null) return { kind: "hidden", checking: false };
   const { checking, checkedAt } = status;
+  const mr = status.kind === "mr";
   if (status.pullRequest !== null) {
     return {
       kind: "pull-request",
@@ -235,10 +279,10 @@ export function pullRequestView(status: PullRequestStatus | null): PullRequestVi
   const problem = status.problem;
   // Outside a repository, or on a detached HEAD, a pull request means nothing: say nothing.
   if (problem !== null && problem.kind !== "not-a-repository" && problem.kind !== "no-branch") {
-    return { kind: "problem", problem, checking, checkedAt };
+    return { kind: "problem", problem, mr, checking, checkedAt };
   }
   if (problem === null && checkedAt !== null && status.branch !== null) {
-    return { kind: "none", branch: status.branch, checking, checkedAt };
+    return { kind: "none", branch: status.branch, mr, checking, checkedAt };
   }
   return { kind: "hidden", checking };
 }
@@ -273,10 +317,10 @@ export function checksInWords(counts: CheckCounts): string {
 
 /** The pull request in one sentence, for its button's accessible name. */
 export function describePullRequest(pullRequest: PullRequest, counts: CheckCounts): string {
-  const review =
-    pullRequest.reviewDecision === null ? null : REVIEW_WORDS[pullRequest.reviewDecision];
+  const review = reviewOf(pullRequest);
+  const noun = pullRequestNoun(pullRequest);
   return [
-    `Pull request #${pullRequest.number}, ${STATE_WORDS[pullRequest.state]}`,
+    `${noun[0]?.toUpperCase()}${noun.slice(1)} ${pullRequestRef(pullRequest)}, ${STATE_WORDS[pullRequest.state]}`,
     `checks ${checksInWords(counts)}`,
     review,
   ]
@@ -286,6 +330,17 @@ export function describePullRequest(pullRequest: PullRequest, counts: CheckCount
 
 export function reviewInWords(decision: PullRequest["reviewDecision"]): string | null {
   return decision === null ? null : REVIEW_WORDS[decision];
+}
+
+/**
+ * The review in words: GitHub's review decision, or (round 8) "mergeable" for an open GitLab
+ * merge request GitLab reports mergeable, which has no review decision.
+ */
+export function reviewOf(pullRequest: PullRequest): string | null {
+  if (pullRequest.kind === "mr") {
+    return pullRequest.mergeable === true && pullRequest.state === "open" ? "mergeable" : null;
+  }
+  return reviewInWords(pullRequest.reviewDecision);
 }
 
 /** The header's view of a session's pull request, from the store. */

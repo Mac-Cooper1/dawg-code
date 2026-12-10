@@ -8,12 +8,13 @@ import {
   statSync,
   writeSync,
 } from "node:fs";
-import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { type PermissionMode, PermissionModeSchema } from "@dawg/protocol";
+import { readBoundedFile } from "../internal/bounded-read.ts";
 import { isWithin, realpathLoose } from "../internal/paths.ts";
-import { PERMISSION_LISTS, type PermissionListName } from "./parse.ts";
+import { MAX_SETTINGS_FILE_BYTES, PERMISSION_LISTS, type PermissionListName } from "./parse.ts";
 
 export interface AddPermissionRulesOptions {
   /** The project's root directory (absolute). */
@@ -436,13 +437,28 @@ async function writeTarget(path: string, homeDir: string | undefined): Promise<s
   return real;
 }
 
+/**
+ * Round 8 (review): read through `readBoundedFile`, so a named pipe, a folder or a device at the
+ * path is refused at once instead of holding one of Node's file threads while it waits, and so is
+ * a file too large to be settings.
+ */
 async function readIfPresent(real: string, path: string): Promise<string | null> {
-  try {
-    return await readFile(real, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new SettingsWriteError(`Could not read ${path}: ${detail}`);
+  const read = await readBoundedFile(real, MAX_SETTINGS_FILE_BYTES);
+  switch (read.kind) {
+    case "missing":
+      return null;
+    case "ok":
+      return read.buffer.toString("utf8");
+    case "not-a-file":
+      throw new SettingsWriteError(`${path} is not a regular file, so dawg does not change it.`);
+    case "too-large":
+      throw new SettingsWriteError(
+        `${path} is too large for a settings file, so dawg does not change it.`,
+      );
+    case "unreadable":
+      throw new SettingsWriteError(
+        `Could not read ${path}${read.code === null ? "" : ` (${read.code})`}.`,
+      );
   }
 }
 

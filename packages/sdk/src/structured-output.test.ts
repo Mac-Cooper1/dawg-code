@@ -74,14 +74,14 @@ describe("outputFormat", () => {
     h = await startHarness({ script: [text("never sent")] });
     const format: OutputFormat = {
       type: "json_schema",
-      schema: { $schema: "https://json-schema.org/draft/2020-12/schema", type: "object" },
+      schema: { $schema: "http://json-schema.org/draft-04/schema#", type: "object" },
     };
     const { messages, error } = await collect(
       query({ prompt: "Hi", options: h.options({ outputFormat: format }) }),
     );
     expect(messages.filter((m) => m.type === "result")).toEqual([]);
     expect(String(error)).toContain(
-      'The output schema (outputFormat) cannot be used: $schema names "https://json-schema.org/draft/2020-12/schema"',
+      'The output schema (outputFormat) cannot be used: $schema names "http://json-schema.org/draft-04/schema#"',
     );
     expect(h.mock.chatRequests).toHaveLength(0);
   });

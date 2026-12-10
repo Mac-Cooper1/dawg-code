@@ -9,6 +9,9 @@
  * It looks only while a client watches the session (the app: while its window is focused and the
  * session shown), backing off while nothing changes, and soon after the agent's Bash runs
  * `git push`. Nothing here pushes, merges, re-runs or comments.
+ *
+ * Round 8, additive: GitLab merge requests through the GitLab CLI (glab) when `origin` is on a
+ * GitLab host, told apart by new optional `kind: "mr"` fields rather than new enum values.
  */
 import { z } from "zod";
 import { SessionIdSchema, TimestampSchema } from "./common.ts";
@@ -44,8 +47,17 @@ export const PullRequestCheckSchema = z.object({
   /**
    * True for a failing GitHub Actions job, whose failed steps' log `pullRequest.failedLog` can
    * fetch; other checks keep their logs elsewhere.
+   *
+   * Round 8, a deliberate widening: also true for a failed GitLab job, and for one still running
+   * (`logPartial`), of the merge request's own project. dawg's app, CLI and engine ship together,
+   * and the button's words follow `logPartial`.
    */
   logAvailable: z.boolean(),
+  /**
+   * Added (round 8): true when the log on offer is of a job still running, so it is what the job
+   * has printed so far (a GitLab job). Absent otherwise.
+   */
+  logPartial: z.literal(true).optional(),
 });
 export type PullRequestCheck = z.infer<typeof PullRequestCheckSchema>;
 
@@ -62,9 +74,20 @@ export const PullRequestSchema = z.object({
   baseBranch: z.string(),
   /**
    * The latest run of each check: failing, pending, cancelled, passing, then skipped, each group
-   * by name.
+   * by name. For a GitLab merge request, the jobs of its head pipeline, `workflow` their stage.
    */
   checks: z.array(PullRequestCheckSchema),
+  /**
+   * Added (round 8): "mr" when this is a GitLab merge request (found with glab), as the status
+   * line's `pr.kind` says; absent for a GitHub pull request. `number` is then the merge request's
+   * number in its project (GitLab's `!N`), and `reviewDecision` is null.
+   */
+  kind: z.literal("mr").optional(),
+  /**
+   * Added (round 8), merge requests only: whether GitLab reports it mergeable now (its detailed
+   * merge status: approvals, pipeline and conflicts allowing). Absent for a pull request.
+   */
+  mergeable: z.boolean().optional(),
 });
 export type PullRequest = z.infer<typeof PullRequestSchema>;
 
@@ -106,6 +129,17 @@ export const PullRequestStatusSchema = z.object({
   checkedAt: TimestampSchema.nullable(),
   /** A lookup is running now. */
   checking: z.boolean(),
+  /**
+   * Added (round 8): "mr" when the last lookup was GitLab's (`origin` on a GitLab host, asked
+   * with glab), so `pullRequest` is a merge request and a `problem` is about glab: `gh-missing`
+   * then means glab is missing, `signed-out` that glab is signed out, `no-github-remote` that glab
+   * knows no GitLab host among the remotes. Absent for GitHub.
+   *
+   * Reusing the problem kinds is deliberate (a new enum value would break older clients): dawg's
+   * app, CLI and engine ship together, and a problem's `message` and `fix`, which name glab, come
+   * from the engine.
+   */
+  kind: z.literal("mr").optional(),
 });
 export type PullRequestStatus = z.infer<typeof PullRequestStatusSchema>;
 
@@ -118,7 +152,8 @@ export const PullRequestLogSchema = z.object({
   /** The check's page (https only), or null. */
   url: z.string().nullable(),
   /**
-   * The failed steps' output, a heading per step, without timestamps or colour, with the keys
+   * The failed steps' output (a GitLab job's: its log, a heading per section), a heading per
+   * step, without timestamps or colour, with the keys
    * and tokens the engine recognises taken out (not every shape: a client lets the person read
    * it before sending), cut to its last lines when long.
    */
@@ -130,6 +165,13 @@ export const PullRequestLogSchema = z.object({
    * is read, at least this many.
    */
   omittedLines: z.number().int().nonnegative(),
+  /** Added (round 8): "mr" when it is a GitLab job's log; `number` is the merge request's. */
+  kind: z.literal("mr").optional(),
+  /**
+   * Added (round 8): true for a job still running: what it printed so far, the whole of it
+   * rather than the failed steps. Absent otherwise.
+   */
+  partial: z.literal(true).optional(),
 });
 export type PullRequestLog = z.infer<typeof PullRequestLogSchema>;
 
@@ -165,7 +207,10 @@ export const PullRequestWatchMethod = {
 
 export const PullRequestFailedLogParamsSchema = z.object({
   sessionId: SessionIdSchema,
-  /** A check's `id` from the session's latest status. */
+  /**
+   * A check's `id` from the session's latest status: one whose `logAvailable` is true (a failing
+   * GitHub Actions job; a failed or running GitLab job of the merge request's own project).
+   */
   checkId: z.string().min(1),
 });
 export const PullRequestFailedLogResultSchema = z.object({ log: PullRequestLogSchema });

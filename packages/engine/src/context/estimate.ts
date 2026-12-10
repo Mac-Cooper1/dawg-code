@@ -162,7 +162,9 @@ function toolJson(tool: ToolSchema): string {
     return JSON.stringify({
       name: tool.name,
       description: tool.description,
-      parameters: tool.parameters,
+      // Round 8: structured output's schema goes in their place to the bundled runtime; counted
+      // for every endpoint, which errs on the safe side.
+      parameters: tool.requestParameters ?? tool.parameters,
     });
   } catch {
     return `${tool.name} ${tool.description} ${"word ".repeat(500)}`;

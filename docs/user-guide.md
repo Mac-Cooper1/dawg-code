@@ -157,9 +157,11 @@ Two sessions can sit side by side in one window. Choose **Open beside** in a ses
 
 ### Pull requests and CI
 
-When a session's branch has a pull request on GitHub, its number, checks and review show in the session's header. Click it to see each check, open the pull request on GitHub, or refresh. On a failing GitHub Actions check of the pull request's own repository, **Send log to agent** puts the failed steps' log in your message, with the keys and tokens dawg recognises taken out. Click the log in the composer to read it before you send; nothing is sent until you send it.
+When a session's branch has a pull request on GitHub, or a merge request on GitLab, its number, checks and review show in the session's header. Click it to see each check, open the pull request on GitHub, or refresh. On a failing GitHub Actions check of the pull request's own repository, **Send log to agent** puts the failed steps' log in your message, with the keys and tokens dawg recognises taken out. Click the log in the composer to read it before you send; nothing is sent until you send it.
 
-dawg reads this with the GitHub command-line tool, `gh`, while the session is in front, less often while nothing changes. If gh is missing or signed out, the header says so, with the fix. dawg never pushes, merges, re-runs or comments.
+dawg reads this with the GitHub command-line tool, `gh`, while the session is in front, less often while nothing changes. If gh is missing or signed out, the header says so, with the fix.
+
+On GitLab, install `glab` and run `glab auth login`: the header shows the merge request (`!12`), its pipeline's jobs, and **Send log to agent** on a failed job of the merge request's own project, or **Send log so far** on one still running. A self-managed GitLab works when glab is signed in to it. dawg uses glab's own sign-in only, not `GITLAB_TOKEN` or similar variables. dawg never pushes, merges, re-runs or comments.
 
 ### Rewind
 
@@ -238,6 +240,7 @@ A local page's scripts, images and requests can still reach other sites, as in a
 - Whatever the mode, except Bypass, dawg always asks before writing to `.git/`, to settings files under `.dawg/` or `.claude/`, to credentials (`.ssh`, `.aws`, `.gnupg`, `.kube`, `.azure`, gh's and gcloud's settings, Docker's `config.json`, Keychains, `.netrc` and the like), to folders whose programs start by themselves (`LaunchAgents`, `LaunchDaemons`, `StartupItems`), or outside the working folders.
 - **Auto mode (experimental):** a safety check on your model lets through calls it judges you asked for and asks you whenever it is unsure; it never refuses a call itself. It needs the sandbox on, and `--permission-mode auto` turns it on. Rules, protected paths and the sandbox still decide first, but allow rules from a project's own files are set aside, edits go unchecked only in the folder you opened and folders you added, and CI, package and build files and git hooks are always checked. The check sees your messages and the agent's recent calls, never file contents or tool results. Shift+Tab cycles Ask first → Accept edits → Plan → Auto, in the app and in `dawg`. `autoMode` settings count only from your own settings files. Its accuracy on a real model has not been measured yet.
 - **`dawg auto-mode`:** `defaults` prints the built-in rules, `config` prints them with your `autoMode` applied, `critique` has your model review your entries, and `reset` removes `autoMode` from `~/.dawg/settings.json` after asking. Claude Code's files are never changed.
+- **Auto mode's rules in the app:** Settings → Permissions → Auto mode's rules shows the rules the safety check uses, dawg's defaults and your own entries from `~/.dawg/settings.json` and `~/.claude/settings.json`, each marked with where it comes from, with any problems in those files and the project's settings that were not used. **dawg's defaults** shows the built-in rules alone, **Open settings file** opens yours to edit, and **Review my rules** has your model look over your own entries, sent only when you click.
 - In Bypass, deny rules still apply, ask rules still ask, and so do commands dawg cannot parse and removing the filesystem root, your home folder or a working folder. A project's own settings cannot turn Bypass on, and `permissions.disableBypassPermissionsMode` turns it off entirely.
 
 ### Rules
@@ -320,7 +323,7 @@ It needs a model: `--endpoint <url>` for any OpenAI-compatible server, or `--mod
 
 `-p` runs one turn with nobody to ask: a permission request is refused unless a rule or the mode allows it. `--output-format` chooses `text`, `json` (one object with the result, usage and session id) or `stream-json` (every engine event, one per line). Other common options: `--permission-mode`, `--allowedTools`, `--disallowedTools`, `--max-turns`, `--continue`, `--resume <id>`, `--effort`, `--sandbox`. A `-p` run never runs project code you have not approved. `--approve-project-code` approves what the project defines now; use it only in projects you trust.
 
-`--json-schema '<schema>'` makes the answer a JSON object that follows the schema: printed as JSON, or in `structured_output` with `--output-format json`. dawg checks each answer and sends the model back what doesn't match; after five misses (`MAX_STRUCTURED_OUTPUT_RETRIES`) the run ends with an error.
+`--json-schema '<schema>'` makes the answer a JSON object that follows the schema: printed as JSON, or in `structured_output` with `--output-format json`. dawg checks each answer and sends the model back what doesn't match; after five misses (`MAX_STRUCTURED_OUTPUT_RETRIES`) the run ends with an error. `--json-schema @schema.json` reads the schema from a file. A schema's `$schema` may name draft-07 (the default), draft-06, 2019-09 or 2020-12. With `--output-format json`, `subtype` says how the run ended: `success`, `error_max_turns`, `error_max_structured_output_retries` or `error_during_execution`.
 
 ```sh
 pnpm dawg -p "fix the failing test" --endpoint http://127.0.0.1:8080/v1 \
