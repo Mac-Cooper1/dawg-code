@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import type { WorkflowRun } from "@dawg/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { inThreadSandbox } from "./interpreter.ts";
 import { RunWriter, readRun, runDirectory } from "./records.ts";
 import {
   type AgentOutcome,
@@ -15,6 +16,7 @@ import {
   type WorkflowLauncher,
   WorkflowRunner,
 } from "./run.ts";
+import type { SandboxFactory, SandboxHost } from "./sandbox.ts";
 import { parseScript } from "./script.ts";
 
 let dir: string;
@@ -95,6 +97,7 @@ function runner(
     previous?: Awaited<ReturnType<typeof readRun>>;
     args?: unknown;
     updates?: WorkflowRun[];
+    sandbox?: SandboxFactory;
   },
 ) {
   const runId = options.runId ?? "wf-test0001";
@@ -121,6 +124,7 @@ function runner(
     launcher: options.launcher,
     concurrency: options.concurrency ?? 4,
     ...(options.maxAgents === undefined ? {} : { maxAgents: options.maxAgents }),
+    ...(options.sandbox === undefined ? {} : { sandbox: options.sandbox }),
     now: () => Date.now(),
     onUpdate: (snapshot) => options.updates?.push(snapshot),
   });
@@ -343,6 +347,41 @@ describe("a run", () => {
   });
 });
 
+/**
+ * The interpreter on the engine's thread, with each agent() call reaching the run a turn of the
+ * loop after the one before it, as a worker thread's messages can on a busy machine. It has
+ * settled once the interpreter has and every call has arrived.
+ */
+const lateCalls: SandboxFactory = async (input) => {
+  let travelling = 0;
+  const arrived: (() => void)[] = [];
+  let line: Promise<void> = Promise.resolve();
+  const host: SandboxHost = {
+    ...input.host,
+    agent: (prompt, options) => {
+      travelling += 1;
+      line = line.then(() => new Promise<void>((resolve) => setImmediate(resolve)));
+      return line.then(() => {
+        travelling -= 1;
+        const answer = input.host.agent(prompt, options);
+        if (travelling === 0) for (const resolve of arrived.splice(0)) resolve();
+        return answer;
+      });
+    },
+  };
+  const real = await inThreadSandbox({ ...input, host });
+  return {
+    limits: real.limits,
+    compile: (body) => real.compile(body),
+    run: () => real.run(),
+    stop: (reason) => real.stop(reason),
+    settled: async () => {
+      await real.settled();
+      if (travelling > 0) await new Promise<void>((resolve) => arrived.push(resolve));
+    },
+  };
+};
+
 describe("relaunching from the records", () => {
   const FAN = `${META()}return await parallel([() => agent('a'), () => agent('b'), () => agent('c'), () => agent('d')]);`;
 
@@ -454,6 +493,40 @@ describe("relaunching from the records", () => {
     await two.start();
     expect(second.started).toEqual([]);
     expect(two.run.status).toBe("completed");
+  });
+
+  it("hands a recorded reply back only once every call the script made before it has arrived", async () => {
+    // CI (round 8): replies went back one turn of the loop after a call arrived, so a script on
+    // a worker thread, whose calls came in over several turns, got "find a" before it had asked
+    // for "find c", and every later call started again. Here the calls always arrive late.
+    const delays: Record<string, number> = { "find a": 30, "find b": 50, "find c": 5 };
+    const script = `${META()}return await pipeline(['a', 'b', 'c'], (x) => agent('find ' + x), (found) => agent('check ' + found));`;
+    const first = fakeLauncher({ delay: (p) => delays[p] ?? 1 });
+    await runner(script, {
+      launcher: first.launcher,
+      runId: "wf-first006",
+      sandbox: inThreadSandbox,
+    }).start();
+    expect(first.started.slice(3)).toEqual([
+      "check done: find c",
+      "check done: find a",
+      "check done: find b",
+    ]);
+    const second = fakeLauncher();
+    const two = runner(script, {
+      launcher: second.launcher,
+      runId: "wf-second06",
+      previous: await readRun(runDirectory(dir, "wf-first006")),
+      sandbox: lateCalls,
+    });
+    await two.start();
+    expect(second.started).toEqual([]);
+    expect(two.run.status).toBe("completed");
+    expect(JSON.parse(two.run.fullResult ?? "null")).toEqual([
+      "done: check done: find a",
+      "done: check done: find b",
+      "done: check done: find c",
+    ]);
   });
 
   it("does not replay a call whose options changed", async () => {

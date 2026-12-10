@@ -281,6 +281,34 @@ describe("the engine's backstops", () => {
     return sandbox;
   }
 
+  it("has settled only once the thread says it is idle, however many turns its calls take to arrive", async () => {
+    // CI (round 8): a relaunch handed back a recorded reply before the script's later calls had
+    // arrived from its thread. Here they come 30 ms apart, and then the thread says it is idle.
+    const entry = await standIn(
+      "late-calls",
+      `let n = 0;
+       const ask = () => { n += 1; post({ t: "agent", id: n, prompt: "p" + n, options: "{}" }); };
+       ask();
+       setTimeout(() => { ask(); setTimeout(() => { ask(); post({ t: "idle", handled: 2 }); }, 30); }, 30);`,
+    );
+    const { host, seen } = fakeHost(() => new Promise<never>(() => {}));
+    const sandbox = await WorkerSandbox.create(
+      { host, meta: META, args: undefined },
+      { entry, graceMs: 100 },
+    );
+    expect(await sandbox.compile("return 1;")).toBeNull();
+    void sandbox.run();
+    const deadline = Date.now() + 5_000;
+    while (seen.prompts.length === 0) {
+      if (Date.now() > deadline) throw new Error("no call arrived");
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    const arrived = await sandbox.settled().then(() => seen.prompts.length);
+    expect(arrived).toBe(3);
+    sandbox.stop("Stopped by you.");
+    await sandbox.settled();
+  });
+
   it("ends a thread that computes without a word for too long, and the thread stops", async () => {
     const heartbeat = path.join(dir, "beat.txt");
     const entry = await standIn(

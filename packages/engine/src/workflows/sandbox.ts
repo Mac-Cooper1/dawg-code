@@ -104,6 +104,12 @@ export interface WorkflowSandbox {
   run(): Promise<SandboxOutcome>;
   /** Ends the run: the script gets no more answers and its interpreter is dropped. */
   stop(reason: string): void;
+  /**
+   * Resolves once the interpreter has run all it can with what it was given, so every call the
+   * script makes before its next answer has reached the host. A relaunch hands back its next
+   * recorded reply only then (./run.ts). Resolves at once after the run's end.
+   */
+  settled(): Promise<void>;
 }
 
 /** Round 8: sets up one run's interpreter. */
@@ -530,6 +536,14 @@ export class ScriptSandbox implements WorkflowSandbox {
   stop(reason: string): void {
     this.#kill(reason, false);
     this.#end({ ok: false, message: reason, limit: false });
+  }
+
+  /**
+   * On the engine's thread the script computes only in promise jobs, which have all run by the
+   * next immediate.
+   */
+  settled(): Promise<void> {
+    return new Promise<void>((resolve) => setImmediate(resolve));
   }
 
   #end(outcome: SandboxOutcome): void {

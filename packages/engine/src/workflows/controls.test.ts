@@ -161,6 +161,7 @@ describe("a script that does not compile", () => {
           stops.push(reason);
           real.stop(reason);
         },
+        settled: () => real.settled(),
       };
     };
     const bad = `export const meta = { name: 'bad', description: 'Does not compile.' }

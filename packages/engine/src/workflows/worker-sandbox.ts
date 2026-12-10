@@ -166,6 +166,8 @@ export class WorkerSandbox implements WorkflowSandbox {
   /** The thread's latest message. */
   #lastWord = 0;
   #timer: NodeJS.Timeout | null = null;
+  /** Waiting for the thread to say it is idle with nothing left to handle (`settled()`). */
+  readonly #settling: (() => void)[] = [];
 
   private constructor(worker: Worker, host: SandboxHost, limits: SandboxLimits, graceMs: number) {
     this.#worker = worker;
@@ -312,6 +314,25 @@ export class WorkerSandbox implements WorkflowSandbox {
 
   stop(reason: string): void {
     this.#end({ ok: false, message: reason, limit: false });
+  }
+
+  /**
+   * Resolves once the thread has said it is idle after every message sent to it. The calls the
+   * script made meanwhile have all arrived by then, since a thread's messages keep their order,
+   * though they can take several turns of the engine's loop to do so. Checked after the current
+   * promise jobs, so an answer on its way to the thread counts as sent.
+   */
+  settled(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      setImmediate(() => {
+        if (this.#outcome !== null || this.#handled === this.#sent) resolve();
+        else this.#settling.push(resolve);
+      });
+    });
+  }
+
+  #wake(): void {
+    for (const resolve of this.#settling.splice(0)) resolve();
   }
 
   /** Every message to the thread can make the interpreter compute: the stretch starts here. */
@@ -468,6 +489,7 @@ export class WorkerSandbox implements WorkflowSandbox {
       this.#busySince = null;
       this.#disarm();
       this.#worker.unref();
+      this.#wake();
     } else {
       // More was sent while it computed: a new stretch starts now.
       this.#busySince = now;
@@ -543,6 +565,7 @@ export class WorkerSandbox implements WorkflowSandbox {
     const finish = this.#finish;
     this.#finish = null;
     finish?.(outcome);
+    this.#wake();
   }
 }
 

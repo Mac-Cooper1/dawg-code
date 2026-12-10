@@ -1083,9 +1083,13 @@ export class WorkflowRunner {
   #releaseSoon(): void {
     if (this.#releaseScheduled) return;
     this.#releaseScheduled = true;
-    // After every queued promise job: the interpreter has run all it can, and made every call
-    // it was going to make before its next reply.
-    setImmediate(() => {
+    // Once the interpreter has run all it can, and every call it makes before its next reply
+    // has arrived. An immediate alone is not enough on a worker thread: its calls can take
+    // several turns of the loop to arrive, so on a busy machine a later reply went back before
+    // an earlier call was made, and the calls after it no longer matched the records.
+    const settled =
+      this.#sandbox?.settled() ?? new Promise<void>((resolve) => setImmediate(resolve));
+    void settled.then(() => {
       this.#releaseScheduled = false;
       // Paused: recorded replies wait too; the resume releases them.
       if (this.#ending !== null || this.#paused || this.#held.length === 0) return;
