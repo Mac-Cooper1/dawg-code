@@ -130,6 +130,8 @@ export class Engine {
       },
       settingsFlags: options.settingsFlags,
       ...(options.callbackHooks === undefined ? {} : { callbackHooks: options.callbackHooks }),
+      ...(options.skillNames === undefined ? {} : { skillNames: options.skillNames }),
+      ...(options.noSkillShell === true ? { noSkillShell: true } : {}),
       externalImports: options.externalImports ?? "block",
       ripgrepPath: options.ripgrepPath ?? null,
       generateTitles: options.generateTitles ?? true,

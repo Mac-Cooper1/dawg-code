@@ -46,6 +46,10 @@ export interface EngineContext {
   settingsFlags: SettingsFlags | undefined;
   /** Added (round 7 follow-up): the embedding program's hook callbacks (../hooks/callback.ts). */
   callbackHooks?: readonly CallbackHook[];
+  /** Added (round 8): the only skills main sessions have (`@dawg/sdk`'s `skills`). */
+  skillNames?: readonly string[];
+  /** Added (round 8): skills' `!` commands do not run, in any session. */
+  noSkillShell?: boolean;
   externalImports: "allow" | "block";
   ripgrepPath: string | null;
   generateTitles: boolean;

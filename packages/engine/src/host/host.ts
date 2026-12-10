@@ -701,10 +701,18 @@ export function createEngineHost(
 
   // One subscription for the whole engine; only sessions open here are forwarded. Events reach
   // this listener synchronously as they are emitted, so they go out in `seq` order.
+  // Round 8: the sessions of subagents of sessions forwarded here, for a client that asked for
+  // their events (`capabilities.subagentEvents`). Requests on them still find nothing open.
+  const children = new Set<string>();
   const stopEvents = engine.subscribe((event) => {
     const sessionId = event.payload.sessionId;
-    if (!open.has(sessionId)) return;
-    if (event.event === "session.deleted") {
+    const child = children.has(sessionId) && !open.has(sessionId);
+    if (!open.has(sessionId) && !child) return;
+    if (event.event === "subagent.updated" && capabilities.subagentEvents === true) {
+      const agent = event.payload.agent as { sessionId?: unknown } | undefined;
+      if (typeof agent?.sessionId === "string") children.add(agent.sessionId);
+    }
+    if (event.event === "session.deleted" && !child) {
       // The session's last event: it is no longer open here, and requests on it find nothing.
       open.delete(sessionId);
       attachments.detach(sessionId, holder);

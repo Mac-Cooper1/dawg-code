@@ -6,7 +6,8 @@
  *   else; diagnostics go to standard error, which the caller sees only through `stderr`.
  * - File descriptor 3 is a side channel to the library: it receives the run's settings as one
  *   JSON line (so nothing secret is in the arguments or inherited by tools), and sends back
- *   `ready` (or `failed`) and, for each session opened, the names of its tools.
+ *   `ready` (or `failed`) and, for each session opened, the names of its tools. After the
+ *   settings it takes requests (`listModels`), one JSON line each.
  * - As `dawg -p` does, it makes no titles, runs no status line and schedules nothing.
  * - The query's hook callbacks (`options.hooks`) become the engine's callback hooks, reached on
  *   the query's loopback server and nowhere else (hooks.ts, `engineCallbacks`).
@@ -30,11 +31,13 @@ import {
   createEngineHost,
   createPromptAssembler,
   type Engine,
+  FIXED_MCP_TOOLS,
   type PromptAssembler,
   type SessionRuntime,
+  STRUCTURED_OUTPUT_TOOL,
 } from "@dawg/engine";
 import { createNdjsonTransport, DEFAULT_MAX_LINE_LENGTH } from "@dawg/protocol";
-import type { EngineSettings, SideMessage } from "./engine-process.ts";
+import type { EngineSettings, SideMessage, SideRequest } from "./engine-process.ts";
 import { engineCallbacks } from "./hooks.ts";
 
 /** The text between dawg's instructions and an appended system prompt. */
@@ -55,22 +58,45 @@ const log = (line: string) => process.stderr.write(`${line}\n`);
 process.stdout.on("error", () => {});
 process.stderr.on("error", () => {});
 
+/** Added (round 8): answers the library's requests that follow the settings. */
+let answer: ((request: SideRequest) => void) | null = null;
+const waiting: SideRequest[] = [];
+
 function readSettings(): Promise<EngineSettings> {
   return new Promise((resolve, reject) => {
     let buffer = "";
+    let settled = false;
     const onData = (chunk: Buffer) => {
       buffer += chunk.toString("utf8");
-      const newline = buffer.indexOf("\n");
-      if (newline === -1) {
-        if (buffer.length > 16 * 1024 * 1024) reject(new Error("The settings line is too long."));
+      let newline = buffer.indexOf("\n");
+      if (newline === -1 && buffer.length > 16 * 1024 * 1024) {
+        side.off("data", onData);
+        if (!settled) reject(new Error("The settings line is too long."));
+        settled = true;
         return;
       }
-      side.off("data", onData);
-      side.off("end", onEnd);
-      try {
-        resolve(JSON.parse(buffer.slice(0, newline)) as EngineSettings);
-      } catch (error) {
-        reject(error);
+      while (newline !== -1) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf("\n");
+        if (!settled) {
+          settled = true;
+          side.off("end", onEnd);
+          try {
+            resolve(JSON.parse(line) as EngineSettings);
+          } catch (error) {
+            reject(error);
+          }
+          continue;
+        }
+        let request: SideRequest;
+        try {
+          request = JSON.parse(line) as SideRequest;
+        } catch {
+          continue;
+        }
+        if (answer === null) waiting.push(request);
+        else answer(request);
       }
     };
     const onEnd = () => reject(new Error("The library closed before sending the settings."));
@@ -79,15 +105,42 @@ function readSettings(): Promise<EngineSettings> {
   });
 }
 
-/** `systemPrompt`: a replacement for dawg's instructions, or text after them. */
+/**
+ * `systemPrompt`: a replacement for dawg's instructions, or text after them. Added (round 8):
+ * `tools`, the built-in tools every session offers (MCP tools and the structured answer's tool
+ * are not built in, and stay).
+ */
 function assemblerFor(settings: EngineSettings): PromptAssembler | undefined {
   const replace = settings.systemPrompt?.replace;
   const append = settings.systemPrompt?.append;
-  if (replace === undefined && append === undefined) return undefined;
+  const only = settings.tools === undefined ? null : new Set(settings.tools);
+  if (replace === undefined && append === undefined && only === null) return undefined;
   const base = createPromptAssembler();
+  const unknown = new Set<string>();
+  // MCP tools stay, with the tools that come with MCP servers (search, the dispatcher, the
+  // resource tools: the engine offers those only when the session has servers), and the
+  // structured answer's tool.
+  const offered = (name: string) =>
+    only === null ||
+    only.has(name) ||
+    name.startsWith("mcp__") ||
+    FIXED_MCP_TOOLS.has(name) ||
+    name === STRUCTURED_OUTPUT_TOOL;
   return {
     ...base,
-    prefix(input) {
+    prefix(full) {
+      let input = full;
+      if (only !== null) {
+        input = { ...full, tools: full.tools.filter((tool) => offered(tool.name)) };
+        // Names no session has are said once, so a typo is not mistaken for a tool turned off.
+        const known = new Set(full.tools.map((tool) => tool.name));
+        for (const name of only) {
+          if (known.has(name) || unknown.has(name)) continue;
+          unknown.add(name);
+          log(`The tools option names ${name}, which this session does not have.`);
+        }
+      }
+      if (replace === undefined && append === undefined) return base.prefix(input);
       // Subagents keep their own instructions; only the main conversation's change.
       if (input.agent !== undefined && input.agent !== "") return base.prefix(input);
       if (replace !== undefined) return base.prefix({ ...input, agent: replace });
@@ -163,6 +216,8 @@ async function main(): Promise<number> {
   const settingsFlags: SettingsFlags = {
     ...settingsFlagsFrom(options),
     ...(settings.bypassDisabled === true ? { bypassDisabled: true } : {}),
+    // Round 8: the `settings` option's env, at the flag settings level.
+    ...(settings.settingsEnv === undefined ? {} : { env: settings.settingsEnv }),
   };
   const io: Io = {
     stdin: process.stdin,
@@ -204,7 +259,37 @@ async function main(): Promise<number> {
         settingsFlags,
         ...(assembler === undefined ? {} : { assembler }),
         ...(callbacks.length === 0 ? {} : { callbackHooks: callbacks }),
+        ...(settings.skills === undefined ? {} : { skillNames: settings.skills }),
+        // Without Bash among the tools, skills' `!` commands do not run either.
+        ...(settings.tools !== undefined && !settings.tools.includes("Bash")
+          ? { noSkillShell: true }
+          : {}),
       });
+      // Round 8: the models the endpoint offers, for `supportedModels()`.
+      answer = (request) => {
+        if (request.kind !== "listModels") return;
+        const list = models.available?.() ?? Promise.resolve([]);
+        void list.then(
+          (found) =>
+            tell({
+              kind: "models",
+              id: request.id,
+              models: found.map((m) => ({
+                id: m.id,
+                contextWindow: m.contextWindow,
+                vision: m.vision,
+              })),
+            }),
+          (error: unknown) =>
+            tell({
+              kind: "models",
+              id: request.id,
+              models: null,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+        );
+      };
+      for (const request of waiting.splice(0)) answer(request);
       const forked = settings.fork === undefined ? null : await forkFirst(engine, settings.fork);
       reportTools(engine);
       const host = createEngineHost(

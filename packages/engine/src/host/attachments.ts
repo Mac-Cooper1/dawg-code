@@ -48,6 +48,8 @@ export class Attachments {
       questions: all.some((c) => c.questions),
       planApproval: all.some((c) => c.planApproval),
       elicitation: all.some((c) => c.elicitation),
+      // Added (round 8): asked for by `@dawg/sdk` alone; left out when no holder asked.
+      ...(all.some((c) => c.toolInputDeltas === true) ? { toolInputDeltas: true } : {}),
     };
   }
 

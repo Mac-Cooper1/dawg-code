@@ -182,8 +182,11 @@ aborted and the documented outcome follows: the PreToolUse call is refused, the 
 UserPromptExpansion prompt is blocked, PostToolUse keeps the result, and other events go on
 (PreCompact is blocked with `onFailure: "block"`). An interrupt or the end of the query aborts the
 signal too. A callback that throws, returns nothing, or returns something that is not hook output
-is skipped with a line on `stderr`, and the action goes on; with `onFailure: "block"` the action is
-blocked, and the model is told the hook failed but never sees your error. `{ async: true }` lets
+is skipped with a line on `stderr` and an informational message (`hook_callback_failed`), and the
+action goes on; with `onFailure: "block"` the action is blocked, and the model is told the hook
+failed but never sees your error (nor does the message: it stays on `stderr`). With
+`includeHookEvents: true`, each hook that runs is also a `hook_started` and `hook_response`
+message. `{ async: true }` lets
 the action go on at once and changes nothing; with `asyncTimeout`, the signal then stays live for
 that many milliseconds, or until the query ends (without it, nothing aborts the signal after the
 answer).
@@ -275,8 +278,46 @@ own commands and skills (`.dawg/commands`, `.dawg/skills`, `~/.dawg/...`, MCP pr
 built-in command (`/mode`, `/model`, `/add-dir`, `/export`, `/permissions` and the rest) is not
 run: the prompt gets an error result saying so, and its options or methods do the same jobs.
 `supportedCommands()` lists what a prompt can run. Steering while it runs: `interrupt()`,
-`setPermissionMode()`, `setModel()` (from the next turn during one), `supportedCommands()`,
-`mcpServerStatus()` and `close()`.
+`setPermissionMode()`, `setModel()` (from the next turn during one), `setMaxThinkingTokens()`,
+`stopTask()` (a background command's, subagent's or workflow's id from `includeEvents`),
+`reconnectMcpServer()`, `supportedCommands()`, `supportedModels()`, `supportedAgents()`,
+`mcpServerStatus()`, `initializationResult()`, `accountInfo()` (always `{}`) and `close()`.
+
+## Rewinding files
+
+```ts
+import { query, type Options } from "@dawg/sdk";
+
+const options: Options = {
+  enableFileCheckpointing: true,
+  permissionMode: "acceptEdits",
+  extraArgs: { "replay-user-messages": null },
+};
+let sessionId = "";
+let promptId = "";
+for await (const message of query({ prompt: "Rename the helper in src/util.ts", options })) {
+  if (message.type === "user" && message.isReplay === true) promptId = message.uuid ?? "";
+  if (message.type === "result") sessionId = message.session_id;
+}
+
+const again = query({ prompt: "", options: { ...options, resume: sessionId } });
+for await (const _message of again) {
+  const result = await again.rewindFiles(promptId);
+  console.log(result.canRewind ? result.filesChanged : result.error);
+  break;
+}
+```
+
+dawg keeps a checkpoint of the files each prompt changes. With `extraArgs: { "replay-user-messages":
+null }`, each prompt comes back as a user message with `isReplay: true` whose `uuid` names its
+checkpoint (the turn's id, not a `uuid` you gave the message). `rewindFiles(id)` puts the files
+back as they were before that prompt and leaves the conversation as it is; `{ dryRun: true }` lists
+them first. It writes nothing, and answers `canRewind: false` with an `error` naming the files,
+when one of them was changed since by something other than dawg's file tools, is no longer a plain
+file (a symbolic link, say), or sits in a folder that is now a link; put them back as they were,
+or restore them by hand. It also answers `canRewind: false` when `enableFileCheckpointing` is off,
+the id is unknown, the checkpoint's saved files are gone, or a turn is running. A prompt of `""` opens a session to resume and yields only its init message, so
+methods can be called on it; an empty prompt without `resume` or `continue` is refused.
 
 ## Ending a query
 
@@ -325,12 +366,22 @@ that changes later needs approving again. Use it only for projects you control.
 | `cache_creation_input_tokens`, `maxOutputTokens` | 0: endpoints do not report them. |
 | `ThinkingBlock.signature` | `""`: local models sign nothing. |
 | Assistant messages | One for a reply's text and reasoning, then one per tool call as it starts (same `message.id`). |
-| `stream_event` | Text and thinking blocks only; tool calls are not streamed (`input_json_delta`). |
-| Subagents' messages (`parent_tool_use_id`) | Not yielded; `parent_tool_use_id` is always null. See them with `includeEvents`. |
+| `stream_event` | Text, thinking and tool-input blocks (`input_json_delta`, as the model writes the arguments). A tool block's `id` is the model's own call id. |
+| Subagents' messages (`parent_tool_use_id`) | A user message with the prompt (not for a fork), then each tool call and result, with `parent_tool_use_id` and `agent_id`. Their text and reasoning only with `forwardSubagentText: true`, or for background agents. A workflow's agents are tied to the `Workflow` call that started them; a message whose parent is not known is skipped. `dawg_event` messages stay the main session's. |
 | `permissionMode: "bypassPermissions"` | Needs `allowDangerouslySkipPermissions: true`, as documented; `permissions.disableBypassPermissionsMode` still wins. Without the switch nothing in the query runs in that mode: an `agents` entry asking for it is refused, an agent file's or your settings' bypass mode is ignored, and a session saved in it resumes in default mode. |
 | `PermissionUpdate` | `addRules` (allow) and `setMode` apply; other kinds are ignored. Saved rules go to `.dawg/settings.local.json` whatever the destination; "session" rules are not saved. |
 | `hooks` events | Those dawg does not run (`PermissionDenied`, `Setup`, `TeammateIdle`, `TaskCreated`, `TaskCompleted`, `MessageDisplay`) are refused. `PreSkillShellCommand`, dawg's own, can be used. |
-| A hook callback that fails | Reported with a line on `stderr`, not an `SDKInformationalMessage`. |
+| A hook callback that fails | An `SDKInformationalMessage` (`hook_callback_failed`, level `warning`) in dawg's words, after the init message, and a line on `stderr`. What the callback threw or returned is only on `stderr`. |
+| `includeHookEvents` | `hook_started` and `hook_response` for the main session's hooks, both sent once the hook has run; no `hook_progress`. `stdout` is `""` and `output` is dawg's account of the outcome. SessionStart's are always sent; Notification, SessionEnd, PreCompact and PostCompact are not. The hook server's address and token never appear. |
+| `settings` | An object, a JSON string, or a file path (read, never written) at the flag level. Applied: `permissions.allow`, `deny`, `defaultMode` (a resumed session's too, unless `permissionMode` is given), `additionalDirectories`, `disableBypassPermissionsMode`, `env`, `model` and `effortLevel`. Refused with an error: hooks, MCP server, plugin, credential-helper, status line, sandbox, auto mode and login keys, and other `permissions` keys. Any other key is noted on `stderr` and has no effect. |
+| `tools` | Only the named built-in tools are offered, to every session, subagents too; MCP tools, the tools that come with MCP servers (`ToolSearch`, `CallMcpTool`, `ListMcpResourcesTool`, `ReadMcpResourceTool`) and `StructuredOutput` stay. A name the session does not have is noted on `stderr`. Without `Bash`, skills' `!` commands do not run either: a note takes each one's place in the skill's text. |
+| `skills` | Only the named skills are offered to the main session; subagents keep their own. |
+| `effort`, `thinking`, `maxThinkingTokens` | Become one of the model's effort levels (that level, or the nearest below it, or else its lowest); a budget maps to a level (up to 4,096 tokens low, 16,384 medium, 32,768 high, 65,536 xhigh, beyond that max), `disabled` to the lowest. A model with no levels ignores them, with a line on `stderr`. |
+| `onElicitation` | Gets each MCP server's request for input (at most 64 fields, 256 options a field); the answer is checked against the request, and one that does not fit, or a callback that throws, declines with a line on `stderr`. Without it, requests are declined. |
+| `supportedModels()` | The endpoint's models; effort levels are known for the session's model only. |
+| `reconnectMcpServer()` | Restarts a server from settings or files; the query's own `mcpServers` cannot be restarted. |
+| `toggleMcpServer()`, `setMcpServers()` | Refused with an error: dawg's switch for a server is the person's and lasts beyond the query, and a session's own servers are set when it opens. |
+| `extraArgs` | Only `"replay-user-messages"`; anything else is refused. |
 | PreToolUse `permissionDecision: "defer"` | Taken as `deny`: dawg does not hand a call back to decide later. |
 | A hook callback's `toolUseID` | The call's id for tool events; `undefined` for others, PermissionRequest included. |
 | `updatedToolOutput` "must match the tool's output shape" | dawg's tools have results of their own, so any value replaces the output: a string, content blocks, a command's `stdout` (with `stderr`), a file's `content`; anything else as JSON. It is never ignored for not fitting. |
@@ -340,13 +391,13 @@ that changes later needs approving again. Use it only for projects you control.
 | `mcpServers` keys | Two keys that make the same tool names (`a.b` and `a_b` both give `mcp__a_b__*`) are refused. |
 | `outputFormat` | The schema's root must describe an object (the answer is a tool call's input), at most 100,000 characters; the answer at most 500,000. `MAX_STRUCTURED_OUTPUT_RETRIES` counts attempts, replies without the call included. |
 
-Not supported yet: `tools`, `settings` and `managedSettings`, `skills`, `toolAliases`, `permissionPrompts`,
-`persistSession: false` (sessions are always saved), `maxBudgetUsd`, `maxThinkingTokens` and
-`setMaxThinkingTokens()`, `fallbackModel`, `plugins`, `rewindFiles()`, `onElicitation` (MCP
-elicitation requests are declined), session stores, `streamInput()`, `supportedModels()`,
-`supportedAgents()`, `accountInfo()`, and the remaining control methods. `tools`,
-`sandbox` (use `dawg.sandbox`), `settings`, `managedSettings`, `skills`,
-`toolAliases`, `permissionPrompts`, `persistSession: false`, `permissionPromptToolName`,
-`extraArgs` and the options for running Claude Code's executable are refused with an error, since
-running without them could let through what they were meant to stop or keep what they were meant
-not to; any other option dawg does not know is reported on `stderr` and has no effect.
+Not supported yet: `managedSettings`, `toolAliases`, `permissionPrompts`, `persistSession: false`
+(sessions are always saved), `maxBudgetUsd`, `fallbackModel`, `plugins`, session stores
+(`sessionStore`), `streamInput()`, `toggleMcpServer()` and `setMcpServers()`. `sandbox` (use
+`dawg.sandbox`), `managedSettings`, `toolAliases` (dawg cannot route built-in tools to MCP tools
+yet), `plugins` (dawg loads the plugins installed and turned on in settings, not a folder for one
+query), `fallbackModel`, `sessionStore`, `permissionPrompts`, `persistSession: false`,
+`permissionPromptToolName`, the settings keys above and the options for running Claude Code's
+executable are refused with an error naming the reason, since running without them could let
+through what they were meant to stop or keep what they were meant not to; any other option dawg
+does not know is reported on `stderr` and has no effect.

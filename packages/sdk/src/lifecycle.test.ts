@@ -161,6 +161,7 @@ describe("ending a query", () => {
 });
 
 describe("sessions", () => {
+  // Four queries, each starting an engine: on a busy machine that takes longer than one does.
   it("resume and continue reopen a session with its history; forkSession copies it", async () => {
     h = await startHarness({
       script: [text("First answer."), text("Second."), text("Third."), text("Fourth.")],
@@ -186,7 +187,7 @@ describe("sessions", () => {
     expect(forked.error).toBeNull();
     expect(forked.result?.session_id).not.toBe(id);
     expect(JSON.stringify(h.mock.messages(3))).toContain("And again?");
-  });
+  }, 90_000);
 
   it("streaming input runs one turn per message, and the mode can change between them", async () => {
     h = await startHarness({
