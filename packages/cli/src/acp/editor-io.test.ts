@@ -34,6 +34,12 @@ afterEach(async () => {
 
 /** Everything dawg sent the model, as one string. */
 const sent = (harness: Harness) => JSON.stringify(harness.mock.chatRequests.map((r) => r.body));
+/**
+ * The conversation's latest request to the model. A title is asked for on a lane of its own, and
+ * on a slow machine that request can come after the turn's last one.
+ */
+const lastTurn = (harness: Harness) =>
+  harness.mock.chatRequests.filter((r) => r.lane === "main").at(-1);
 
 describe("dawg acp: the editor's files", () => {
   it("reads the editor's unsaved text, and an edit lands in the editor, not on the disk", async () => {
@@ -231,7 +237,7 @@ describe("dawg acp: the editor's terminals", () => {
     );
     expect(shown.map((u) => u.status)).toEqual(["in_progress", "failed"]);
     // The model got the output and the exit code, and no more than Bash ever gives it.
-    const body = h.mock.chatRequests.at(-1)?.body as {
+    const body = lastTurn(h)?.body as {
       messages: { role: string; content: unknown }[];
     };
     const results = body.messages.filter((m) => m.role === "tool");
@@ -392,7 +398,7 @@ describe("dawg acp: unstable session methods (round 8)", () => {
       sessionId: forked.sessionId,
       prompt: [{ type: "text", text: "which word?" }],
     });
-    expect(JSON.stringify(h.mock.chatRequests.at(-1)?.body)).toContain("otter");
+    expect(JSON.stringify(lastTurn(h)?.body)).toContain("otter");
     // With the editor's MCP servers: the fork is opened again with them, and stays open here.
     const withServers = await ed.agent.request("session/fork", {
       sessionId,
