@@ -10,8 +10,9 @@ One spec per roadmap phase in [PLAN.md](../../PLAN.md) section 9. Each says what
 | 3     | [Desktop app](phase-3-desktop-app.md)                     | The full app UI: sidebar, transcript, panes                              |
 | 4     | [Compatibility](phase-4-compatibility.md)                 | Hooks, skills, commands, subagents, MCP, checkpoints, sandbox, web tools |
 | 5     | [Long tail and release](phase-5-long-tail-and-release.md) | Remaining features, signing, notarization, auto-update                   |
+| 6     | [Dawgs](phase-6-dawgs.md)                                 | A second tab of long-lived helpers. Beyond Claude Code parity            |
 
-**Order.** 0 → 1 → 2 → 4 → 5. Phase 3 runs alongside Phase 2: it needs the app shell from Phase 1 and the protocol from Phase 2, and can be built against a mock engine until the real one is ready.
+**Order.** 0 → 1 → 2 → 4 → 5 → 6. Phase 3 runs alongside Phase 2: it needs the app shell from Phase 1 and the protocol from Phase 2, and can be built against a mock engine until the real one is ready. Phase 6 needs Phase 5's scheduled tasks, workflow scripts and auto mode, not its release work.
 
 **Every spec has the same sections:** Outcome, Scope, Depends on, Design, Work breakdown, Testing, Done when, Open questions.
 
@@ -28,6 +29,10 @@ These apply to every phase. A spec only repeats them where it adds something.
 | Config directories          | `.dawg/` in a project, `~/.dawg/` for the user |
 | Environment variable prefix | `DAWG_`                                        |
 | npm scope for packages      | `@dawg/*`                                      |
+| The second tab (Phase 6)    | Dawgs                                          |
+| One helper in that tab      | a dawg, called by its own name                 |
+
+Nothing a person sees calls a dawg a bot or an agent. "Subagent" keeps its meaning on the coding side. In the Dawgs tab the app is "dawg-code", so that "dawg" is never unclear.
 
 ### Repo and toolchain
 
@@ -43,6 +48,7 @@ These apply to every phase. A spec only repeats them where it adds something.
 | Main          | Electron main: windows, menus, terminals, updater, model manager | Thin; no agent logic                                               |
 | Renderer      | The React UI                                                     | Sandboxed, no Node access                                          |
 | Engine host   | `packages/engine`, hosting every open session                    | An Electron utility process in the app; the CLI runs it in-process |
+|               | From Phase 6, also the work dawgs do with no window open         | One process at a time, the holder of `dawgs/host.lock`             |
 | Runtime       | `llama-server`                                                   | One child process, owned by the model manager                      |
 | Tool children | Shell commands, hooks, MCP servers                               | Spawned by the engine host                                         |
 
@@ -70,6 +76,12 @@ Phase 2 owns the full definition. Phase 3 consumes it.
     file-history/<id>/          checkpoints
     memory/                     auto memory
   runtime/slots/              saved prompt caches
+  dawgs/                      Phase 6: one folder per dawg, named by its id
+    <id>/dawg.json              its record, with INSTRUCTIONS.md beside it
+    <id>/memory/                its memory and work log
+    <id>/home/                  its workspace
+    <id>/chats/, runs/          sessions, in the same format as under projects/
+    <id>/jobs.json, inbox/      schedules and triggers; messages waiting to run
   plans/                      plan-mode documents
   logs/
 ~/.cache/huggingface/hub/     model files, in the standard shared layout
@@ -88,6 +100,7 @@ Anything under `.claude/` or `~/.claude/` is read, never written.
 - No remote code or remote pages in the main window. Rendered markdown is sanitized.
 - Secrets (OAuth tokens, API keys) go in the macOS Keychain, never in settings files or logs.
 - No telemetry by default.
+- A dawg's commands always run in the sandbox. They write only in its own folder, the temp folder and folders the person granted. No setting turns that off (Phase 6).
 
 ### Testing baseline
 
