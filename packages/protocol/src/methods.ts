@@ -5,6 +5,7 @@
  * accepted; the turn's progress and end arrive as events carrying its `turnId`.
  */
 import { z } from "zod";
+import * as autoModeRules from "./auto-mode-rules.ts";
 import * as checkpoints from "./checkpoints.ts";
 import {
   BackgroundTaskSchema,
@@ -517,6 +518,9 @@ export const methods = {
   "workflow.cancel": workflows.WorkflowCancelMethod,
   "project.inspect": { params: ProjectInspectParamsSchema, result: CompatReportSchema },
   "project.trust": { params: ProjectTrustParamsSchema, result: ProjectTrustResultSchema },
+  // Round 8: auto mode's rules for Settings → Permissions, as `dawg auto-mode` shows them.
+  "autoMode.inspect": autoModeRules.AutoModeInspectMethod,
+  "autoMode.critique": autoModeRules.AutoModeCritiqueMethod,
   "hooks.list": { params: HooksListParamsSchema, result: HooksListResultSchema },
   "hooks.setEnabled": {
     params: HooksSetEnabledParamsSchema,

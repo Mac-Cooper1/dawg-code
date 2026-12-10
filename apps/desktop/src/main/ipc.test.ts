@@ -151,6 +151,9 @@ function services(): MainServices<string> & {
         panes.calls.push(["checkRule", rule]);
         return null;
       },
+      openUserSettings: async () => {
+        panes.calls.push(["openUserSettings"]);
+      },
     },
     ownerOf: (sender) => `owner:${sender}`,
     models: recordingModels(),

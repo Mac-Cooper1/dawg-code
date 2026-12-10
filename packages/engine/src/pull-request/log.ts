@@ -17,8 +17,9 @@
 import { redactPrivateKeys, redactSecrets } from "@dawg/models";
 import { RuntimeError } from "../runtime/errors.ts";
 import { quietEnv } from "./git.ts";
-import { firstLine, type LogRef } from "./lookup.ts";
+import type { LogRef } from "./lookup.ts";
 import type { ProcessRunner } from "./run.ts";
+import { firstLine } from "./shared.ts";
 
 export const LOG_TIMEOUT_MS = 60_000;
 /** The tail kept of gh's output while it prints. */
@@ -92,7 +93,7 @@ export async function fetchFailedLog(ref: LogRef, deps: FailedLogDeps): Promise<
 }
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching escape sequences is the point.
-const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+export const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: removing them is the point.
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 /** `2024-05-01T12:00:00.1234567Z ` at the start of a log line. */
@@ -102,7 +103,7 @@ const TIMESTAMP = /^\uFEFF?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
  * A line as it is sent: secrets out, then cut at `MAX_LINE_CHARS`. What is redacted runs a little
  * past the cut, so a key that straddles it goes whole rather than leaving its start.
  */
-function shownLine(line: string): string {
+export function shownLine(line: string): string {
   const scanned = redactSecrets(line.slice(0, MAX_LINE_CHARS + 512));
   if (line.length <= MAX_LINE_CHARS && scanned.length <= MAX_LINE_CHARS) return scanned;
   return `${scanned.slice(0, MAX_LINE_CHARS)} … [cut at ${MAX_LINE_CHARS} characters]`;
@@ -137,6 +138,16 @@ export function formatLog(raw: string, cut = false): FormattedLog {
       out.push(line.replace(/^##\[group\]/, "").trimEnd());
     }
   }
+  return keepTail(out, cut);
+}
+
+/**
+ * The last lines of a log that fit, each shown as it will be sent (redacted, cut), with a heading
+ * (`== step ==`) for the part the kept lines start in when the cut fell inside it. Shared with
+ * GitLab's job logs (./gitlab-log.ts).
+ */
+export function keepTail(lines: readonly string[], cut: boolean): FormattedLog {
+  const out = [...lines];
   while (out.length > 0 && (out.at(-1) ?? "") === "") out.pop();
 
   // The last lines that fit, counted as they will read once redacted.

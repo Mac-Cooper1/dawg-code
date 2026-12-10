@@ -76,6 +76,8 @@ export interface PermissionSettingsService {
   read(projectDir: string | null): Promise<PermissionSettingsState>;
   write(input: z.output<typeof PermissionsWriteInputSchema>): Promise<PermissionSettingsState>;
   checkRule(rule: string): Promise<string | null>;
+  /** Round 8: opens `~/.dawg/settings.json`, made as `{}` when missing. Takes no input. */
+  openUserSettings(): Promise<void>;
 }
 
 export interface MainServices<Sender> {
@@ -196,6 +198,7 @@ export function createInvokeHandlers<Sender>(
       permissions.write(validateInput(PermissionsWriteInputSchema, input, "permission settings")),
     [IPC.permissionsCheckRule]: async (_sender, [rule]): Promise<string | null> =>
       permissions.checkRule(validateInput(PermissionRuleTextSchema, rule, "rule")),
+    [IPC.permissionsOpenUserSettings]: async (): Promise<void> => permissions.openUserSettings(),
     [IPC.chooseFolder]: async (sender, [options]): Promise<string | null> =>
       services.chooseFolder(
         sender,

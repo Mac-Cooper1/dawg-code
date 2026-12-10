@@ -38,6 +38,9 @@ test.beforeAll(async () => {
   }
   delete env.ELECTRON_RENDERER_URL; // Always the built page, even when run from a dev shell.
   env.DAWG_HOME = dawgHome;
+  // A temporary home too, so the person's own ~/.dawg and ~/.claude files are never read.
+  env.HOME = path.join(dawgHome, "home");
+  await mkdir(env.HOME, { recursive: true });
   env.DAWG_ENGINE = "mock"; // The recorded sessions; real-engine.spec.ts runs the real one.
   env.DAWG_MOCK_SPEED = "Infinity";
 

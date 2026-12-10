@@ -4,6 +4,7 @@
  * read-only questions, with optional locks off, as the session's environment asks them
  * (../runtime/environment.ts).
  */
+import path from "node:path";
 import type { Repository } from "@dawg/protocol";
 import type { ProcessRunner } from "./run.ts";
 
@@ -13,6 +14,17 @@ export interface GitState {
   /** The branch checked out; null on a detached HEAD or outside a repository. */
   branch: string | null;
   repo: Repository | null;
+  /**
+   * Added (round 8): the name git gives the linked worktree the folder is in (`git worktree add`),
+   * the status line's `workspace.git_worktree`; null in the main working tree, outside a
+   * repository, or when git could not say.
+   */
+  worktree: string | null;
+  /**
+   * Added (round 8 review): `origin` is an SSH address (`user@host:path` or `ssh://`), where a
+   * host may be an alias (`gitlab.com-work`), so a GitLab page on another host may still be its.
+   */
+  originSsh?: boolean;
   /** Why git could not run at all, or null. */
   problem: string | null;
 }
@@ -48,18 +60,24 @@ export async function readGitState(input: {
   run: ProcessRunner;
 }): Promise<GitState> {
   const options = { cwd: input.cwd, env: quietEnv(input.env), timeoutMs: GIT_TIMEOUT_MS };
-  const [head, origin] = await Promise.all([
+  const [head, origin, dirs] = await Promise.all([
     input.run(input.git, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
       ...options,
       maxBytes: 4096,
     }),
     input.run(input.git, ["remote", "get-url", "origin"], { ...options, maxBytes: 16 * 1024 }),
+    // Round 8: the repository's own folder and the one its worktrees share (`linkedWorktree` below).
+    input.run(input.git, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], {
+      ...options,
+      maxBytes: 16 * 1024,
+    }),
   ]);
   if (head.startError !== null) {
     return {
       inRepository: false,
       branch: null,
       repo: null,
+      worktree: null,
       problem: `git could not run (${head.startError}).`,
     };
   }
@@ -68,16 +86,51 @@ export async function readGitState(input: {
       inRepository: false,
       branch: null,
       repo: null,
+      worktree: null,
       problem: "git did not answer in time.",
     };
   }
   // 0: a branch; 1: a detached HEAD; anything else (128): not a repository.
   if (head.exitCode !== 0 && head.exitCode !== 1) {
-    return { inRepository: false, branch: null, repo: null, problem: null };
+    return { inRepository: false, branch: null, repo: null, worktree: null, problem: null };
   }
   const branch = head.exitCode === 0 ? head.stdout.trim() || null : null;
   const repo = origin.exitCode === 0 ? parseRemoteUrl(origin.stdout.trim()) : null;
-  return { inRepository: true, branch, repo, problem: null };
+  const worktree = dirs.exitCode === 0 ? linkedWorktree(dirs.stdout) : null;
+  return {
+    inRepository: true,
+    branch,
+    repo,
+    worktree,
+    ...(repo !== null && isSshRemote(origin.stdout.trim()) ? { originSsh: true } : {}),
+    problem: null,
+  };
+}
+
+/** An SSH remote: git's `user@host:path` form, or an `ssh://` (or `git+ssh://`) URL. */
+export function isSshRemote(url: string): boolean {
+  const scheme = SCHEME.exec(url);
+  if (scheme !== null) return /^(?:ssh|git\+ssh|ssh\+git)$/i.test(scheme[1] ?? "");
+  return SCP_LIKE.test(url);
+}
+
+/**
+ * The linked worktree's name from `git rev-parse --git-dir --git-common-dir`: in a worktree made
+ * with `git worktree add`, git keeps its own folder at `<common>/worktrees/<name>`, and that
+ * name is what `git worktree` commands call it. In the main working tree (and in a submodule) the
+ * two folders are the same, so there is none. Anything else in the answer gives null.
+ */
+export function linkedWorktree(stdout: string): string | null {
+  const lines = stdout.split("\n").filter((line) => line !== "");
+  if (lines.length !== 2) return null;
+  const [gitDir = "", commonDir = ""] = lines;
+  if (!path.isAbsolute(gitDir) || !path.isAbsolute(commonDir)) return null;
+  const own = path.resolve(gitDir);
+  const common = path.resolve(commonDir);
+  if (own === common || path.dirname(own) !== path.join(common, "worktrees")) return null;
+  const name = path.basename(own);
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: a name with them is not shown.
+  return name === "" || /[\u0000-\u001f\u007f]/.test(name) ? null : name;
 }
 
 const SCHEME = /^([a-z][a-z0-9+.-]*):\/\//i;

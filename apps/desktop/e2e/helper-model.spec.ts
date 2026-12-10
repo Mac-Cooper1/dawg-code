@@ -3,7 +3,7 @@
  * answers side requests (titles, page summaries) shows with its state, and its switch is reached
  * with the keyboard and read out with its name, in both themes.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -34,6 +34,9 @@ test.beforeAll(async () => {
   }
   delete env.ELECTRON_RENDERER_URL;
   env.DAWG_HOME = dawgHome;
+  // A temporary home too, so the person's own ~/.dawg and ~/.claude files are never read.
+  env.HOME = path.join(dawgHome, "home");
+  await mkdir(env.HOME, { recursive: true });
   env.DAWG_ENGINE = "mock";
   env.DAWG_MOCK_SPEED = "Infinity";
   app = await electron.launch({ args: [appDir], cwd: appDir, env, timeout: 30_000 });

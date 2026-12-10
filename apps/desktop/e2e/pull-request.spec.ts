@@ -7,6 +7,10 @@
  * The header shows the number and the failing check; "Send log to agent" puts the log into the
  * composer as an attachment, nothing goes until the person sends, and what the model gets has
  * the token in the log taken out.
+ *
+ * Round 8: a second project with a gitlab.com `origin`, answered by a fake `glab` beside the fake
+ * gh: the header shows its merge request as "!7", its pipeline's jobs as checks, and a failed
+ * job's log goes into the composer the same way, in both themes.
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -20,6 +24,7 @@ import {
   type Page,
   test,
 } from "@playwright/test";
+import type { PreloadApi } from "../src/shared/bridge.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const repoRoot = path.resolve(appDir, "..", "..");
@@ -94,6 +99,59 @@ case "$1 $2" in
 esac
 `;
 
+/** Round 8: the merge request, as `glab mr view --output json` prints GitLab's object. */
+const MERGE_REQUEST = {
+  iid: 7,
+  project_id: 42,
+  title: "Fix the ledger totals",
+  web_url: "https://gitlab.com/group/ledger/-/merge_requests/7",
+  state: "opened",
+  draft: false,
+  source_branch: "fix-ledger",
+  target_branch: "main",
+  detailed_merge_status: "mergeable",
+  head_pipeline: {
+    id: 900,
+    project_id: 42,
+    status: "failed",
+    web_url: "https://gitlab.com/group/ledger/-/pipelines/900",
+  },
+};
+
+/** The pipeline's jobs, as `glab api projects/42/pipelines/900/jobs` prints them. */
+const JOBS = [
+  { id: 11, name: "build", stage: "build", status: "success", web_url: null },
+  { id: 12, name: "unit", stage: "test", status: "failed", web_url: null },
+  { id: 13, name: "lint", stage: "test", status: "running", web_url: null },
+];
+
+/** Made up, in the shape a real one has; joined here so no key-shaped text sits in the file. */
+const GITLAB_TOKEN = ["glpat-", "E2EFAKETOKEN0123456789"].join("");
+const JOB_FAILURE = "Expected 120, got 12";
+
+/** The failed job's log, as GitLab's trace endpoint gives it: sections, colour and all. */
+const TRACE = [
+  "\u001b[0KRunning with gitlab-runner 17.0.0",
+  'section_start:1700000000:step_script\r\u001b[0K\u001b[36;1mExecuting "step_script" stage of the job script\u001b[0;m',
+  "$ pnpm test",
+  `export GITLAB_TOKEN=${GITLAB_TOKEN}`,
+  JOB_FAILURE,
+  "section_end:1700000001:step_script\r\u001b[0K",
+  "\u001b[31;1mERROR: Job failed: exit code 1\u001b[0;m",
+].join("\n");
+
+/** Records each call's arguments, like the fake gh, and answers by them. */
+const FAKE_GLAB = `#!/bin/sh
+for arg in "$@"; do printf '%s\\n' "$arg" >> "$FAKE_GLAB_DIR/calls"; done
+echo >> "$FAKE_GLAB_DIR/calls"
+case "$1 $2" in
+  "mr view") cat "$FAKE_GLAB_DIR/mr.json" ;;
+  "api projects/42/pipelines/900/jobs?per_page=100") cat "$FAKE_GLAB_DIR/jobs.json" ;;
+  "api projects/42/jobs/12/trace") cat "$FAKE_GLAB_DIR/trace.txt" ;;
+  *) echo "fake glab: unexpected call" >&2; exit 1 ;;
+esac
+`;
+
 /** Title first; then a reply that says whether the token reached the model, or the log did. */
 const SCRIPT = {
   server: { model: "e2e-model", contextWindow: 32_768 },
@@ -108,6 +166,8 @@ const SCRIPT = {
 let root: string;
 let project: string;
 let ghDir: string;
+let glabDir: string;
+let ledger: string;
 let mock: ChildProcess | null = null;
 let app: ElectronApplication | null = null;
 let page: Page;
@@ -141,8 +201,8 @@ async function startMockServer(scriptFile: string): Promise<string> {
 }
 
 /** gh's calls so far, each as its list of arguments. */
-async function ghCalls(): Promise<string[][]> {
-  const text = await readFile(path.join(ghDir, "calls"), "utf8").catch(() => "");
+async function ghCalls(dir = ghDir): Promise<string[][]> {
+  const text = await readFile(path.join(dir, "calls"), "utf8").catch(() => "");
   return text
     .split("\n\n")
     .filter((call) => call.trim() !== "")
@@ -155,8 +215,16 @@ test.beforeAll(async () => {
   const home = path.join(root, "home");
   const bin = path.join(root, "bin");
   ghDir = path.join(root, "gh");
-  await Promise.all([mkdir(project), mkdir(home), mkdir(bin), mkdir(ghDir)]);
+  glabDir = path.join(root, "glab");
+  ledger = path.join(root, "ledger");
+  await Promise.all([mkdir(project), mkdir(home), mkdir(bin), mkdir(ghDir), mkdir(glabDir)]);
+  await mkdir(ledger);
   await writeFile(path.join(bin, "gh"), FAKE_GH, { mode: 0o755 });
+  await writeFile(path.join(bin, "glab"), FAKE_GLAB, { mode: 0o755 });
+  await writeFile(path.join(glabDir, "mr.json"), JSON.stringify(MERGE_REQUEST));
+  await writeFile(path.join(glabDir, "jobs.json"), JSON.stringify(JOBS));
+  await writeFile(path.join(glabDir, "trace.txt"), `${TRACE}\n`);
+  await writeFile(path.join(ledger, "README.md"), "# ledger\n");
   await writeFile(path.join(ghDir, "pr.json"), JSON.stringify(PULL_REQUEST));
   await writeFile(path.join(ghDir, "log.txt"), `${LOG}\n`);
   await writeFile(path.join(project, "README.md"), "# tally\n");
@@ -167,6 +235,11 @@ test.beforeAll(async () => {
   git("-c", "init.defaultBranch=main", "init", "-q");
   git("checkout", "-q", "-b", "fix-split");
   git("remote", "add", "origin", "https://github.com/me/tally.git");
+  // Round 8: a second repository, its origin on gitlab.com.
+  const inLedger = (...args: string[]) => execFileSync("git", args, { cwd: ledger, env: gitEnv });
+  inLedger("-c", "init.defaultBranch=main", "init", "-q");
+  inLedger("checkout", "-q", "-b", "fix-ledger");
+  inLedger("remote", "add", "origin", "https://gitlab.com/group/ledger.git");
 
   const scriptFile = path.join(root, "script.json");
   await writeFile(scriptFile, JSON.stringify(SCRIPT));
@@ -174,7 +247,7 @@ test.beforeAll(async () => {
 
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !/^(GH_|GITHUB_)/.test(key)) env[key] = value;
+    if (value !== undefined && !/^(GH_|GITHUB_|GITLAB_|GLAB_)/.test(key)) env[key] = value;
   }
   delete env.ELECTRON_RENDERER_URL; // Always the built page, even when run from a dev shell.
   delete env.DAWG_ENGINE; // The real engine.
@@ -185,6 +258,7 @@ test.beforeAll(async () => {
   // The fake gh comes before any real one.
   env.PATH = `${bin}${path.delimiter}${process.env.PATH ?? ""}`;
   env.FAKE_GH_DIR = ghDir;
+  env.FAKE_GLAB_DIR = glabDir;
   env.DAWG_TEST_SERVER_URL = serverUrl;
 
   app = await electron.launch({ args: [appDir], cwd: appDir, env, timeout: 30_000 });
@@ -283,3 +357,121 @@ test("a failing check's log goes into the composer, and to the model only when s
   await expect(transcript().getByText(LEAKED)).toHaveCount(0);
   await expect(attached).toHaveCount(0);
 });
+
+// ---------------------------------------------------------------------------------------------
+// Round 8: a GitLab merge request
+// ---------------------------------------------------------------------------------------------
+
+const mrHeader = () => page.getByRole("button", { name: /^Merge request !7/ });
+
+test("a GitLab project's header shows its merge request and the pipeline's jobs", async () => {
+  await app?.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = (() =>
+      Promise.resolve({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
+  }, ledger);
+  await page
+    .getByRole("button", { name: /^New session/ })
+    .first()
+    .click();
+  const start = page.getByRole("dialog", { name: "New session in ledger" });
+  await start.getByRole("button", { name: /^Start session/ }).click();
+  await expect(mrHeader()).toBeVisible();
+  await expect(mrHeader()).toHaveAccessibleName(
+    "Merge request !7, open, checks 1 failing, 1 pending, mergeable",
+  );
+  await expect(mrHeader()).toContainText("!7");
+
+  // glab ran with its own words and numeric ids only; gh was never asked about this project.
+  const calls = await ghCalls(glabDir);
+  expect(calls[0]).toEqual(["mr", "view", "--output", "json"]);
+  expect(calls).toContainEqual([
+    "api",
+    "projects/42/pipelines/900/jobs?per_page=100",
+    "--hostname=gitlab.com",
+  ]);
+  // gh was asked only for tally's pull request: its lookups and its job's log.
+  for (const call of await ghCalls())
+    expect([
+      ["pr", "view"],
+      ["run", "view"],
+    ]).toContainEqual(call.slice(0, 2));
+});
+
+test("a failed job's log goes into the composer, with the token out", async () => {
+  await mrHeader().click();
+  const popover = page.getByRole("dialog", { name: /Fix the ledger totals/ });
+  await expect(popover.getByRole("list", { name: "Checks" }).getByRole("listitem")).toHaveCount(3);
+  await expect(popover.getByRole("button", { name: "Open on GitLab" })).toBeVisible();
+  // The running job offers what it printed so far.
+  await expect(
+    popover.getByRole("button", { name: "Send log so far to agent: lint" }),
+  ).toBeVisible();
+  await popover.getByRole("button", { name: "Send log to agent: unit" }).click();
+
+  const attached = page
+    .getByRole("region", { name: "Composer" })
+    .getByRole("list", { name: "Attached CI logs" });
+  await expect(attached).toContainText("CI log · unit (test) on merge request !7");
+  await expect(composer()).toHaveValue(
+    "This job failed on the merge request. Find the cause and fix it.",
+  );
+  expect((await ghCalls(glabDir)).at(-1)).toEqual([
+    "api",
+    "projects/42/jobs/12/trace",
+    "--hostname=gitlab.com",
+  ]);
+  await page
+    .getByRole("button", { name: "Show the CI log of unit (test) on merge request !7" })
+    .click();
+  const preview = page.getByRole("region", { name: "CI log of unit (test) on merge request !7" });
+  await expect(preview).toContainText(JOB_FAILURE);
+  await expect(preview).toContainText('== Executing "step_script" stage of the job script ==');
+  await expect(preview).toContainText("GITLAB_TOKEN=[redacted]");
+  await expect(preview).not.toContainText(GITLAB_TOKEN);
+  await expect(transcript().getByText(JOB_FAILURE)).toHaveCount(0);
+  // Take it off again: nothing is sent in this spec.
+  await page
+    .getByRole("button", { name: "Remove the CI log of unit (test) on merge request !7" })
+    .click();
+  await expect(attached).toHaveCount(0);
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`the merge request's header and popover in ${theme}`, async () => {
+    await page.evaluate(
+      (appearance) =>
+        (window as Window & { dawgPreload?: PreloadApi }).dawgPreload?.settings.update({
+          appearance,
+        }),
+      theme,
+    );
+    // As app.spec.ts: should the shell not follow at once, set the theme the setting names.
+    const followed = await page
+      .waitForFunction((value) => document.documentElement.dataset.theme === value, theme, {
+        timeout: 3_000,
+      })
+      .then(() => true)
+      .catch(() => false);
+    if (!followed) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+    }
+    await expect(mrHeader()).toBeVisible();
+    await mrHeader().click();
+    const popover = page.getByRole("dialog", { name: /Fix the ledger totals/ });
+    await expect(popover).toBeVisible();
+    // The text reads against its own background in this theme.
+    const colours = await popover.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { text: style.color, background: style.backgroundColor };
+    });
+    expect(colours.text).not.toBe(colours.background);
+    await test.info().attach(`merge-request-${theme}`, {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+    await page.keyboard.press("Escape");
+    await expect(popover).toHaveCount(0);
+  });
+}

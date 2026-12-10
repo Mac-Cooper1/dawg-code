@@ -131,6 +131,15 @@ export function createRealEngine(config: RealEngineConfig): RealHostedEngine {
   };
 }
 
+/**
+ * Round 8: structured output's checker worker, built beside the engine host
+ * (electron.vite.config.ts's "structured-output-worker" entry), since the engine's own code is in
+ * a shared chunk where the worker's file is not.
+ */
+export function outputCheckWorkerPath(mainDir: string): string {
+  return path.join(mainDir, "structured-output-worker.js");
+}
+
 /** The bundled ripgrep in the app's resources folder: `bin/<platform>-<arch>/rg`. */
 export function bundledRipgrepPath(resourcesDir: string): string {
   return path.join(resourcesDir, "bin", `${process.platform}-${process.arch}`, "rg");

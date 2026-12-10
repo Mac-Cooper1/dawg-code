@@ -227,7 +227,7 @@ const Exports = z.object({ functions: z.array(z.string()) });
 for await (const message of query({
   prompt: "List the exported functions in src/index.ts",
   options: {
-    outputFormat: { type: "json_schema", schema: z.toJSONSchema(Exports, { target: "draft-07" }) },
+    outputFormat: { type: "json_schema", schema: z.toJSONSchema(Exports) },
   },
 })) {
   if (message.type === "result" && message.subtype === "success") {
@@ -239,12 +239,12 @@ for await (const message of query({
 With `outputFormat`, each prompt's answer is a JSON object that follows the schema, in the
 success result's `structured_output`. The session gets one more tool, `StructuredOutput` (listed in
 the init message's `tools`), whose description holds the schema; the model calls it with the
-answer once its work is done. The answer is checked with JSON Schema draft-07 (`format` is an
-annotation, not checked): a mismatch goes back to the model as the call's error, listing what is
+answer once its work is done. The answer is checked with the JSON Schema draft its `$schema` names:
+draft-07 (the default), draft-06, 2019-09 or 2020-12 (`format` is an annotation, not checked): a mismatch goes back to the model as the call's error, listing what is
 wrong, and a reply that ends without the call is told the answer is still owed. After
 `MAX_STRUCTURED_OUTPUT_RETRIES` misses (from `env` or settings, 1 to 20, default 5) the result is
-`error_max_structured_output_retries`. A schema that names another draft (zod's default is
-2020-12, hence `target: "draft-07"`), does not compile, or whose root is not an object is refused
+`error_max_structured_output_retries`. A schema that names another draft (draft-04 or any
+other `$schema`), does not compile, or whose root is not an object is refused
 before the prompt is sent, naming the problem (so is `$async`). Limits: the schema at most 100,000
 characters and 10 seconds to compile, the answer at most 500,000 characters and 64 levels deep, one
 second to check it. One answer is checked per reply (another call in it is a miss), and a prompt

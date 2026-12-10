@@ -18,6 +18,11 @@ export interface StatusLineState {
   /** When the session was opened in this process, for `cost.total_duration_ms`. */
   openedAt: number;
   now: number;
+  /**
+   * Added (round 8): the linked git worktree's name (`workspace.git_worktree`), read with the
+   * pull request's git state (../pull-request/git.ts); null or absent in the main checkout.
+   */
+  gitWorktree?: string | null;
 }
 
 /** The documented threshold of `exceeds_200k_tokens`, whatever the window. */
@@ -38,14 +43,24 @@ export function repoField(
 /**
  * Added (round 6): `pr`, the open pull request of the branch checked out, from the same lookup.
  * Absent until one is found and once it is merged or closed. `review_state` is left out when
- * GitHub has no review decision for it. `kind` is documented for GitLab merge requests only, and
- * dawg looks up GitHub's, so it is never sent.
+ * GitHub has no review decision for it.
+ *
+ * Round 8: a GitLab merge request fills it too, with `kind: "mr"`, and `review_state` as the docs
+ * set it: `draft` for a draft, `approved` when GitLab reports it mergeable, `pending` otherwise.
  */
 export function prField(
   status: PullRequestStatus | null | undefined,
-): { number: number; url: string; review_state?: string } | undefined {
+): { number: number; url: string; review_state?: string; kind?: "mr" } | undefined {
   const pr = status?.pullRequest ?? null;
   if (pr === null || (pr.state !== "open" && pr.state !== "draft")) return undefined;
+  if (pr.kind === "mr") {
+    return {
+      number: pr.number,
+      url: pr.url,
+      review_state: pr.state === "draft" ? "draft" : pr.mergeable === true ? "approved" : "pending",
+      kind: "mr",
+    };
+  }
   const review =
     pr.state === "draft"
       ? "draft"
@@ -94,6 +109,8 @@ export function statusLineInput(state: StatusLineState): Record<string, unknown>
       current_dir: summary.cwd,
       project_dir: summary.projectDir,
       added_dirs: [...snapshot.additionalDirectories],
+      // Round 8: only inside a linked worktree, as documented.
+      ...(state.gitWorktree == null ? {} : { git_worktree: state.gitWorktree }),
       ...(repo === undefined ? {} : { repo }),
     },
     version: state.version,

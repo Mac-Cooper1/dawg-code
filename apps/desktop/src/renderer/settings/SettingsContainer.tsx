@@ -38,6 +38,7 @@ function PermissionsPageContainer() {
       ? null
       : (store.sessions[store.layout.selectedSessionId]?.summary.projectDir ?? null),
   );
+  const actions = useActions();
   const projects = useMemo(() => permissionProjects(sessions, names), [sessions, names]);
   return (
     <PermissionsPage
@@ -45,6 +46,9 @@ function PermissionsPageContainer() {
       projects={projects}
       initialProject={selected ?? projects[0]?.dir ?? null}
       homeDir={homeDir}
+      // Round 8: auto mode's rules, and the review sent only when the person asks.
+      inspectAutoMode={actions.inspectAutoMode}
+      critiqueAutoMode={actions.critiqueAutoMode}
     />
   );
 }

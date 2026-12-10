@@ -237,10 +237,14 @@ describe("downloads", () => {
     await h.manager.download("small-q4");
     const call = await vi.waitFor(() => h.downloads[0] ?? Promise.reject(new Error("none")));
     updates = 0;
+    const started = Date.now();
     for (let i = 1; i <= 30; i += 1) await call.progress(i * 10);
     await new Promise((resolve) => setTimeout(resolve, 100));
+    const elapsed = Date.now() - started;
     expect(updates).toBeGreaterThan(0);
-    expect(updates).toBeLessThanOrEqual(4);
+    // One update per 250 ms interval, plus one already waiting and the first: a busy machine may
+    // take seconds over the 30 changes, so the bound follows the time they took.
+    expect(updates).toBeLessThanOrEqual(Math.ceil(elapsed / 250) + 2);
     expect((await h.manager.state()).downloads[0]?.bytesDone).toBe(300);
   });
 

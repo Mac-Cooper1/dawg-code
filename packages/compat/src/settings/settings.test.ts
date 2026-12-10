@@ -1,11 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { parseRuleList } from "./flags.ts";
 import { FLAGS_PROBLEM_PATH, loadSettings } from "./load.ts";
-import { parsePermissionMode } from "./parse.ts";
-import { addPermissionRules, SettingsWriteError } from "./write.ts";
+import { MAX_SETTINGS_FILE_BYTES, parsePermissionMode } from "./parse.ts";
+import { addPermissionRules, SettingsWriteError, settingsWriteProblem } from "./write.ts";
 
 let root: string;
 let home: string;
@@ -511,5 +512,57 @@ describe("the bypassDisabled flag (Phase 5, round 7: @dawg/sdk)", () => {
     expect(s.permissions.bypassDisabled).toBe(true);
     expect(s.permissions.defaultMode).toBeNull();
     expect(s.problems.map((pr) => pr.key)).toEqual(["permissions.defaultMode"]);
+  });
+});
+
+describe("what is at a settings path (round 8 review)", () => {
+  /** A named pipe: reading it would wait for a writer for ever. */
+  const fifo = async (path: string) => {
+    await mkdir(dirname(path), { recursive: true });
+    execFileSync("mkfifo", [path]);
+  };
+
+  test("a named pipe as every settings file is a problem, never a read that waits", async () => {
+    const paths = Object.values(p).map((f) => f());
+    for (const path of paths) await fifo(path);
+    // More reads than Node has file threads: none of them may hold one.
+    for (let i = 0; i < 3; i++) {
+      const s = await load();
+      expect(s.problems.map((pr) => pr.path).sort()).toEqual([...paths].sort());
+      for (const problem of s.problems) {
+        expect(problem).toMatchObject({ key: null, message: expect.stringMatching(/named pipe/) });
+      }
+      expect(s.permissions.allow).toEqual([]);
+    }
+    // File reads still go through afterwards.
+    await put(join(root, "plain.txt"), "hello");
+    expect(await readFile(join(root, "plain.txt"), "utf8")).toBe("hello");
+  });
+
+  test("dawg's writer refuses a named pipe at once instead of waiting on it", async () => {
+    await fifo(p.dawgLocal());
+    for (let i = 0; i < 5; i++) {
+      expect(await settingsWriteProblem(p.dawgLocal(), { homeDir: home })).toMatch(
+        /is not a regular file, so dawg does not change it/,
+      );
+    }
+    await expect(
+      addPermissionRules({ projectDir: project, list: "allow", rules: ["Read"] }),
+    ).rejects.toThrow(SettingsWriteError);
+  });
+
+  test("a folder is a problem, a missing file is not, and an oversized file is skipped", async () => {
+    await mkdir(p.dawgProject(), { recursive: true });
+    await put(p.claudeProject(), " ".repeat(MAX_SETTINGS_FILE_BYTES + 1));
+    await put(p.dawgUser(), { permissions: { allow: ["Read"] } });
+    const s = await load();
+    expect(s.problems).toEqual([
+      expect.objectContaining({ path: p.dawgProject(), message: expect.stringMatching(/folder/) }),
+      expect.objectContaining({
+        path: p.claudeProject(),
+        message: expect.stringMatching(/too large for a settings file/),
+      }),
+    ]);
+    expect(s.permissions.allow.map((r) => r.rule)).toEqual(["Read"]);
   });
 });

@@ -60,7 +60,7 @@ family (`qwen3.8`, `qwen3.6`, `laguna-xs-2.1`, `gpt-oss`), else the default prof
 | --- | --- |
 | `-p`, `--print` | Run one turn unattended and exit. The prompt is the arguments, or standard input when there are none (up to 10 MB). A prompt that starts with a known slash command (`/init`, `/status`, ...) runs that command. |
 | `--output-format text\|json\|stream-json` | With `-p`. See below. |
-| `--json-schema <JSON>` | With `-p` only: structured output. The turn's answer must be a JSON object that follows this JSON Schema (draft-07). A schema dawg cannot use exits 2 with `Error: --json-schema is not a valid JSON Schema: ` and why. See "Structured output" below. |
+| `--json-schema <JSON or @file>` | With `-p` only: structured output. The turn's answer must be a JSON object that follows this JSON Schema (draft-07, or the draft its `$schema` names: 2019-09, 2020-12, draft-06), given inline or, with `@path`, read from a file relative to the working directory. A schema dawg cannot use exits 2 with `Error: --json-schema is not a valid JSON Schema: ` and why. See "Structured output" below. |
 | `--endpoint <url>`, `--model <id>`, `--model-file <path>`, `--context-size <n>` | See above. When the model's context window is under 32,768 tokens, a warning on standard error says how little room is left once dawg's own instructions and tools are in it. |
 | `--effort <level>` | Reasoning effort for the session, from the levels the model's chat template offers (for example `low`, `medium`, `xhigh`). A level the model lacks exits 2 and names the ones it has. With `--continue` or `--resume` it replaces the session's stored effort. Lower effort is the biggest speed lever on slow hardware. |
 | `--permission-mode <mode>` | `default`, `acceptEdits`, `plan`, `dontAsk`, `bypassPermissions` (`manual` means `default`). Refused (exit 2) when settings turn bypass off. |
@@ -91,12 +91,15 @@ Standard output holds the result and nothing else; everything else goes to stand
 - `json`: one line, one object:
 
   ```json
-  { "type": "result", "result": "Fixed the rounding.", "stopReason": "completed", "isError": false,
-    "error": null, "sessionId": "...", "turnId": "turn-4", "numRequests": 5, "durationMs": 8123,
+  { "type": "result", "subtype": "success", "result": "Fixed the rounding.", "stopReason": "completed",
+    "isError": false, "error": null, "sessionId": "...", "turnId": "turn-4", "numRequests": 5,
+    "durationMs": 8123,
     "usage": { "contextWindow": 32768, "contextUsed": 9120, "last": { ... }, "totals": { ... },
                "compactAt": 21299, "breakdown": { "systemPrompt": ..., "instructions": ..., ... } } }
   ```
 
+  `subtype` is `success`, `error_max_turns`, `error_max_structured_output_retries` or
+  `error_during_execution`, as Claude Code's and the Agent SDK's results have it (round 8).
   `stopReason` is `completed`, `turn_limit`, `interrupted` or `error`; `error` is the protocol's
   `ErrorInfo` when it is `error`. `numRequests` counts this run's model requests; `usage` is the
   session's (totals include earlier runs of a resumed session), in the protocol's `Usage` shape.
@@ -116,9 +119,13 @@ dawg -p "List the exported functions in src/index.ts" --output-format json \
   | jq .structured_output
 ```
 
+`--json-schema @schemas/exports.json` reads the same from a file (at most 1,000,000 bytes, read
+once at the start; a missing file, one too large or one that is not JSON exits 2).
+
 The session gets one more tool, `StructuredOutput`, whose description holds the schema. The model
 works as usual, then calls it with the answer as the call's input. dawg checks the answer against
-the schema (JSON Schema draft-07; `format` is an annotation, not checked): an answer that matches
+the schema (JSON Schema draft-07 unless `$schema` names 2019-09, 2020-12 or draft-06; draft-04 and
+others are refused; `format` is an annotation, not checked): an answer that matches
 ends the turn; one that does not goes back to the model as the call's error, listing what is
 wrong, and the model tries again. A reply that ends without the call is told the answer is still
 owed. Each miss counts: after `MAX_STRUCTURED_OUTPUT_RETRIES` of them (an environment or settings
@@ -127,17 +134,25 @@ kind `invalid_model_output`).
 
 - `text`: the answer, as one line of JSON, and nothing else (nothing when there is none).
 - `json`: the answer in `structured_output`, the name Claude Code's docs use, absent when there is
-  none; `result` is still the final message.
+  none; `result` is still the final message, and `subtype` is `error_max_structured_output_retries`
+  when the attempts ran out.
 - `stream-json`: `turn.finished` carries `structuredOutput: {output?, rejected, limitReached}`.
 
 Limits, since the answer is the model's: the schema at most 100,000 characters and 100 levels
 deep, its root an object (the answer is a tool call's input), and at most 10 seconds to compile;
 the answer at most 500,000 characters and 64 levels deep; one second to check it (a `pattern` that
-backtracks without end is stopped); at most 20 problems listed back to the model. One answer is
+backtracks without end is stopped); at most 20 problems listed back to the model. Compiling and
+checking run in a worker thread with its own time and memory limits, so neither holds the run nor
+grows its memory. One answer is
 checked per reply: another `StructuredOutput` call in the same reply is a miss, not checked. A
 turn has one second of checking per attempt in all; once that is used, answers are misses without
 a check. Subagents never get the tool. The interactive `dawg`, `dawg serve` and `dawg acp` refuse
 the flag.
+
+With the bundled runtime, a schema simple enough for its grammar (no `pattern`, `allOf`,
+`prefixItems` and the like) is also sent as the tool's parameters, so the model's answer is held to
+it as it is written, and the request after a reply without the answer forces a tool call. If the
+runtime refuses either, the run says so once and goes on without them. Other servers get neither.
 
 Two behaviours of the checker to know: OpenAPI's `nullable: true` is honoured next to `type` (null
 is allowed too; without `type` the schema is refused), as Ajv, the checker, always does; and

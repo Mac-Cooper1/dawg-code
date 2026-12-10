@@ -167,10 +167,18 @@ export function toChatMessages(
   return out;
 }
 
-export function toChatTools(tools: readonly ToolSchema[]) {
+/**
+ * `constrained` (round 8): the endpoint's grammar holds a call's arguments to its parameters (the
+ * bundled runtime), so a tool's `requestParameters` go in their place.
+ */
+export function toChatTools(tools: readonly ToolSchema[], constrained = false) {
   return tools.map((tool) => ({
     type: "function" as const,
-    function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+    function: {
+      name: tool.name,
+      description: tool.description,
+      parameters: (constrained ? tool.requestParameters : undefined) ?? tool.parameters,
+    },
   }));
 }
 
@@ -219,7 +227,7 @@ export function buildChatBody(
   };
   const hasTools = request.tools.length > 0;
   if (hasTools) {
-    body.tools = toChatTools(request.tools);
+    body.tools = toChatTools(request.tools, endpoint.kind === "bundled");
     if (request.toolChoice !== undefined) body.tool_choice = request.toolChoice;
   }
   body.stream = true;
@@ -264,6 +272,8 @@ export function buildCountBody(
     model: endpoint.model,
     messages: toChatMessages(request.messages, options),
   };
-  if (request.tools.length > 0) body.tools = toChatTools(request.tools);
+  if (request.tools.length > 0) {
+    body.tools = toChatTools(request.tools, endpoint.kind === "bundled");
+  }
   return body;
 }
