@@ -37,6 +37,7 @@ import { autoModeRefusal, type ClassifierTarget } from "../permissions/auto/inde
 import { createPermissionEngine } from "../permissions/index.ts";
 import { PluginManager } from "../plugins/manager.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
+import { DurableSchedules } from "../schedule/durable.ts";
 import {
   type SessionRecord,
   SessionStore,
@@ -141,6 +142,12 @@ export class Engine {
       autoMemory: options.autoMemory ?? false,
       statusLine: options.statusLine ?? true,
       scheduling: options.scheduling ?? true,
+      // Round 8: durable tasks, one store per data root (../schedule/durable.ts).
+      durable: new DurableSchedules({
+        storeRoot: options.storeRoot,
+        now: clock,
+        tickMs: options.limits?.scheduleTickMs ?? DEFAULT_RUNTIME_LIMITS.scheduleTickMs,
+      }),
       sandbox: new SandboxHost(
         options.sandboxAvailability === undefined
           ? {}
@@ -673,6 +680,8 @@ export class Engine {
       }
       throw error;
     }
+    // Round 8: the durable tasks the session made go with it (../schedule/durable.ts).
+    await this.#ctx.durable?.removeSession(cwd, sessionId).catch(() => 0);
     // Plans are saved as <storeRoot>/plans/<session id>-<request id>.md. Forks never name them.
     const plans = path.join(this.#ctx.storeRoot, "plans");
     const names = await readdir(plans).catch(() => [] as string[]);
@@ -740,6 +749,8 @@ export class Engine {
   /** Closes every open session. */
   async close(): Promise<void> {
     await Promise.all([...this.#open.values()].map((s) => s.close()));
+    // Runs claimed for the sessions just closed go back to their files first (review, round 8).
+    await this.#ctx.durable?.close();
     await this.#ctx.mcp.close();
     await this.#ctx.lsp?.close();
     // The sandbox's proxy stops once no engine in the process uses it.

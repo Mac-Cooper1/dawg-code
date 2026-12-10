@@ -5,7 +5,9 @@
  * (session-marks.ts) and asks main for a notification on live transitions only:
  * - into "Needs you" (a permission, question or plan waits), or on to a newer decision;
  * - into "Finished": a turn completed (the sidebar's "Done, unread" case);
- * - into "The turn failed": a turn ended in error, or the session went into error.
+ * - into "The turn failed": a turn ended in error, or the session went into error;
+ * - round 8: a scheduled prompt or loop started a run while this window is hidden (minimised,
+ *   or covered). Only then: while the window shows, the sidebar's line says it.
  * A stopped turn is the person's own doing and says nothing; neither does a finished one with a
  * queued message about to go.
  *
@@ -26,13 +28,15 @@
 import type { SessionId } from "@dawg/protocol";
 import type { StoreApi } from "zustand";
 import type { AttentionReason, DawgBridge, NotifyInput } from "../../shared/bridge.ts";
-import { sessionMark } from "./session-marks.ts";
+import { originLabel } from "../lib/schedules.ts";
+import { scheduledOrigin, sessionMark } from "./session-marks.ts";
 import { visibleSessionIds } from "./split.ts";
 import type { AppStore, PendingRef, SessionView, TranscriptItem } from "./types.ts";
 
 export const ATTENTION_BODY = {
   finished: "Finished",
   failed: "The turn failed",
+  scheduled: "Scheduled run started",
 } as const;
 
 /** The title main is given when a session has none yet, as the sidebar shows it. */
@@ -40,6 +44,8 @@ export const UNTITLED = "New session";
 
 /** Longest title `NotifyInputSchema` takes. */
 const MAX_TITLE = 200;
+/** Longest body `NotifyInputSchema` takes. */
+const MAX_BODY = 500;
 
 /** A session waiting on the person before the request itself has arrived. */
 const WAITING = "waiting";
@@ -54,6 +60,11 @@ export interface AttentionWatcherDeps {
   notifications: DawgBridge["notifications"];
   /** True while this window has focus (`document.hasFocus()`). */
   isWindowFocused(): boolean;
+  /**
+   * Round 8: true while this window is hidden (`document.visibilityState`): minimised, or covered
+   * by other windows. A scheduled run's start is told only then. Default: never hidden.
+   */
+  isWindowHidden?(): boolean;
   /** How long a changed badge count waits before it is sent. Default 250 ms. */
   badgeDelayMs?: number;
 }
@@ -143,6 +154,13 @@ export function createAttentionWatcher(deps: AttentionWatcherDeps): AttentionWat
     if (ended?.stopReason === "error") return "failed";
     const reported = turn !== null && turn.turnId === now.failedTurn;
     if (now.error && !before.error && !reported) return "failed";
+    // Round 8: a scheduled prompt or loop started a turn in this batch.
+    const started = now.session.activeTurnId;
+    if (started !== null && started !== before.session.activeTurnId) {
+      const items = state.transcripts[now.session.id] ?? EMPTY_ITEMS;
+      const scheduled = scheduledOrigin(now.session, items);
+      if (scheduled !== null && (deps.isWindowHidden?.() ?? false)) return "scheduled";
+    }
     if (ended === null || (ended.stopReason !== "completed" && ended.stopReason !== "turn_limit")) {
       return null;
     }
@@ -153,6 +171,16 @@ export function createAttentionWatcher(deps: AttentionWatcherDeps): AttentionWat
   }
 
   function bodyFor(state: AppStore, reason: AttentionReason, session: SessionView): string {
+    if (reason === "scheduled") {
+      // The schedule's own words, never its prompt: the notification can show on a locked screen.
+      const origin = scheduledOrigin(session, state.transcripts[session.id] ?? EMPTY_ITEMS);
+      return origin === null
+        ? ATTENTION_BODY.scheduled
+        : `${ATTENTION_BODY.scheduled}: ${originLabel(origin)}, ${origin.humanSchedule}`.slice(
+            0,
+            MAX_BODY,
+          );
+    }
     if (reason !== "needs-you") return ATTENTION_BODY[reason];
     const { subtitle } = sessionMark({
       session,

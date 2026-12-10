@@ -570,6 +570,11 @@ export class FakeEngine {
         });
         return { stopped: true };
       },
+      // Review (round 8): the composer's draft holds the session's own turns.
+      "schedules.hold": (params) => {
+        known(params.sessionId);
+        return { held: params.held };
+      },
       // Round 6: cancels a scheduled prompt or loop the snapshot lists.
       "schedules.cancel": (params) => {
         const state = known(params.sessionId).snapshot.schedules;
