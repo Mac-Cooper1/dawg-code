@@ -246,6 +246,40 @@ describe("buildChatBody", () => {
     expect(body.stream_options).toEqual({ include_usage: true });
   });
 
+  test("a tool's requestParameters go to the bundled runtime only (round 8)", () => {
+    const answer = { type: "object", properties: { name: { type: "string" } } };
+    const constrained = request({
+      tools: [
+        {
+          name: "StructuredOutput",
+          description: "Gives the answer.",
+          parameters: { type: "object", additionalProperties: true },
+          requestParameters: answer,
+        },
+      ],
+    });
+    const parameters = (kind: Endpoint["kind"]) =>
+      (
+        buildChatBody(endpoint(kind), constrained, send).tools as {
+          function: { parameters: unknown };
+        }[]
+      )[0]?.function.parameters;
+    expect(parameters("bundled")).toEqual(answer);
+    for (const kind of ["ollama", "lmstudio", "remote"] as const) {
+      expect(parameters(kind)).toEqual({ type: "object", additionalProperties: true });
+    }
+    expect(buildCountBody(endpoint("bundled"), constrained, send).tools).toEqual([
+      {
+        type: "function",
+        function: {
+          name: "StructuredOutput",
+          description: "Gives the answer.",
+          parameters: answer,
+        },
+      },
+    ]);
+  });
+
   test("optional fields are sent only when set", () => {
     const bare = buildChatBody(endpoint(), request(), { ...send, includeUsage: false });
     for (const field of [

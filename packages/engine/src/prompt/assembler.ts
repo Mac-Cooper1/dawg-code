@@ -43,11 +43,15 @@ export const CORE_INSTRUCTIONS_VERSION = `core-${sha256(
 ).slice(0, 16)}`;
 
 export function toToolSchema(tool: AnyTool): ToolSchema {
-  return {
+  const schema: ToolSchema = {
     name: tool.name,
     description: tool.description,
     parameters: canonicalizeSchema(tool.inputSchema),
   };
+  // Round 8: structured output's schema, for endpoints that constrain arguments to it.
+  const request = tool.requestSchema;
+  if (request !== undefined) schema.requestParameters = canonicalizeSchema(request);
+  return schema;
 }
 
 /** The core instructions' section on working on code, which a custom style may leave out. */
@@ -111,6 +115,9 @@ export function promptPrefixKey(prefix: PromptPrefix): string {
     name: t.name,
     description: t.description,
     parameters: canonicalizeSchema(t.parameters),
+    ...(t.requestParameters === undefined
+      ? {}
+      : { requestParameters: canonicalizeSchema(t.requestParameters) }),
   }));
   return sha256(JSON.stringify({ system: prefix.system.content, tools }));
 }

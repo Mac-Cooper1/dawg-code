@@ -408,6 +408,60 @@ describe("the JSON it reads", () => {
     expect(read({ repo: null, pullRequest: null }).workspace).not.toHaveProperty("repo");
   });
 
+  it("fills pr with kind mr for a GitLab merge request, and git_worktree (round 8)", () => {
+    const base = snapshot();
+    const mergeRequest: PullRequest = {
+      number: 7,
+      title: "Fix it",
+      url: "https://gitlab.com/group/sub/tally/-/merge_requests/7",
+      state: "open",
+      reviewDecision: null,
+      headBranch: "fix",
+      baseBranch: "main",
+      checks: [],
+      kind: "mr",
+      mergeable: false,
+    };
+    const read = (over: Partial<PullRequest>, gitWorktree: string | null = null) =>
+      statusLineInput({
+        snapshot: {
+          ...base,
+          pullRequest: {
+            branch: "fix",
+            repo: { host: "gitlab.com", owner: "group/sub", name: "tally" },
+            pullRequest: { ...mergeRequest, ...over },
+            problem: null,
+            checkedAt: 1,
+            checking: false,
+            kind: "mr",
+          },
+        },
+        transcriptPath: "/t.jsonl",
+        version: "1",
+        outputStyle: "default",
+        openedAt: 0,
+        now: 0,
+        gitWorktree,
+      });
+    // As documented: approved when GitLab reports it mergeable, pending otherwise, draft for one.
+    expect(read({}).pr).toEqual({
+      number: 7,
+      url: "https://gitlab.com/group/sub/tally/-/merge_requests/7",
+      review_state: "pending",
+      kind: "mr",
+    });
+    expect((read({ mergeable: true }).pr as { review_state?: string }).review_state).toBe(
+      "approved",
+    );
+    expect(
+      (read({ state: "draft", mergeable: true }).pr as { review_state?: string }).review_state,
+    ).toBe("draft");
+    expect(read({ state: "merged" })).not.toHaveProperty("pr");
+    // Only inside a linked worktree.
+    expect(read({}).workspace).not.toHaveProperty("git_worktree");
+    expect(read({}, "feature-xyz").workspace).toMatchObject({ git_worktree: "feature-xyz" });
+  });
+
   it("counts the context from the last reply", () => {
     const base = snapshot({ title: "Fix it", agent: "reviewer" });
     const input = statusLineInput({

@@ -26,6 +26,7 @@ import { AUTO_MODE_NOTE, MODE_INFO, MODE_ORDER, type ModeTone } from "../lib/mod
 import { sidebarOrder } from "../state/sidebar-order.ts";
 import type { AppState } from "../state/types.ts";
 import { Button, Icon, IconButton, Tag, type TagTone } from "../ui/index.ts";
+import { AutoModeRules, type AutoModeRulesProps } from "./AutoModeRules.tsx";
 import styles from "./PermissionsPage.module.css";
 import { SandboxSection } from "./SandboxSection.tsx";
 import settingsStyles from "./Settings.module.css";
@@ -95,6 +96,10 @@ export interface PermissionsPageProps {
   homeDir: string;
   /** How long "Saved" shows after a change, in milliseconds. */
   savedForMs?: number;
+  /** Round 8: auto mode's rules from the engine (`autoMode.inspect`); left out, not shown. */
+  inspectAutoMode?: AutoModeRulesProps["inspect"];
+  /** Round 8: "Review my rules" (`autoMode.critique`); left out, no button. */
+  critiqueAutoMode?: AutoModeRulesProps["critique"];
 }
 
 /** The sidebar's projects, newest activity first, for the picker. */
@@ -330,6 +335,23 @@ export function PermissionsPage(props: PermissionsPageProps) {
           })}
 
           <SandboxSection state={state} homeDir={homeDir} save={save} />
+
+          {props.inspectAutoMode && (
+            <AutoModeRules
+              projectDir={projectDir}
+              homeDir={homeDir}
+              refreshKey={state}
+              inspect={props.inspectAutoMode}
+              {...(props.critiqueAutoMode ? { critique: props.critiqueAutoMode } : {})}
+              onOpenSettings={() => {
+                api.openUserSettings().then(
+                  () => undefined,
+                  (error: unknown) =>
+                    setNotice(`Could not open your settings file: ${errorText(error)}`),
+                );
+              }}
+            />
+          )}
         </>
       )}
     </div>

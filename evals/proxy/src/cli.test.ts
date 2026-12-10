@@ -105,7 +105,14 @@ describe("cli", { timeout: 30_000 }, () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: "m", stream: true, messages: [] }),
     });
-    await new Promise((r) => setTimeout(r, 100));
+    // Signal only once the request is in flight, when the upstream has it and is answering slowly.
+    // A fixed wait could signal before the proxy had read the request on a busy runner, and the
+    // proxy then closed the connection as idle (ECONNRESET).
+    const deadline = Date.now() + 10_000;
+    while (upstream.requests.length < 2 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(upstream.requests).toHaveLength(2);
     const exited = once(child, "exit");
     child.kill("SIGTERM");
     const streamed = await inFlight;

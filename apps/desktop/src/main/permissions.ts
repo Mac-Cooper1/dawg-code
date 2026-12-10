@@ -7,6 +7,8 @@
  * the start of each one.
  */
 import { existsSync } from "node:fs";
+import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
+import { dirname, extname } from "node:path";
 import {
   dawgSettingsPath,
   type PermissionListName,
@@ -15,6 +17,7 @@ import {
   type SettingsFilesState,
   type SettingsProblem,
   SettingsWriteError,
+  settingsWriteProblem,
   updatePermissionSettings,
   updateSandboxSettings,
 } from "@dawg/compat";
@@ -33,6 +36,11 @@ export interface PermissionSettingsServiceOptions {
    * the page edits the files sessions read.
    */
   homeDir: string;
+  /**
+   * Round 8: opens a file in the app macOS opens it with (`shell.openPath`), for "Open settings
+   * file" under auto mode's rules. Without it the page's button rejects.
+   */
+  openFile?: (file: string) => Promise<void>;
 }
 
 const LISTS: readonly PermissionListName[] = ["allow", "ask", "deny"];
@@ -175,6 +183,38 @@ function toState(checks: RuleChecks, state: SettingsFilesState): PermissionSetti
   };
 }
 
+/**
+ * Round 8: "Open settings file" under auto mode's rules, which are edited by hand, as Claude
+ * Code's docs have it. Only the person's own `~/.dawg/settings.json`, whose path main works out
+ * itself: the window names nothing. A missing file is made as `{}` where compat's writer would
+ * write it (never through a link into Claude Code's folder). Opening a file with the system can
+ * start a program, so it must be a regular `.json` file once links are followed.
+ */
+export async function openUserSettings(
+  homeDir: string,
+  openFile: ((file: string) => Promise<void>) | undefined,
+): Promise<void> {
+  if (openFile === undefined) throw new Error("Files cannot be opened from here.");
+  const file = dawgSettingsPath("user", { projectDir: null, homeDir });
+  if (!existsSync(file)) {
+    const problem = await settingsWriteProblem(file, { homeDir });
+    if (problem !== null) throw new Error(problem);
+    await mkdir(dirname(file), { recursive: true });
+    try {
+      await writeFile(file, "{}\n", { flag: "wx" });
+    } catch (error) {
+      // Made a moment ago by someone else: open theirs.
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+  const real = await realpath(file);
+  const info = await stat(real);
+  if (!info.isFile() || extname(real).toLowerCase() !== ".json") {
+    throw new Error(`${file} is not a JSON file, so it is not opened.`);
+  }
+  await openFile(file);
+}
+
 export function createPermissionSettingsService(
   options: PermissionSettingsServiceOptions,
 ): PermissionSettingsService {
@@ -259,5 +299,6 @@ export function createPermissionSettingsService(
     write,
     // A rule's own syntax, whichever list it goes to; the list's own checks run when it is added.
     checkRule: async (rule) => ruleError(await loadRuleChecks(), rule, "deny"),
+    openUserSettings: () => openUserSettings(homeDir, options.openFile),
   };
 }

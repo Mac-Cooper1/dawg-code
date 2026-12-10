@@ -1,0 +1,132 @@
+/* Settings → Permissions → Auto mode's rules. Colours come only from tokens.css, so both themes
+   follow. */
+
+.sources {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.file {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fileLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.warning,
+.error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--amber);
+}
+
+.error {
+  color: var(--red);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.views {
+  display: inline-flex;
+  gap: 2px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.key {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.list[data-auto-list="hard_deny"] h3 {
+  color: var(--red);
+}
+
+.list[data-auto-list="soft_deny"] h3 {
+  color: var(--amber);
+}
+
+.list[data-auto-list="allow"] h3 {
+  color: var(--green);
+}
+
+.rules {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 6px 0 0;
+  padding: 0 0 0 22px;
+}
+
+.rule {
+  padding: 3px 4px;
+  border-radius: var(--radius-sm);
+}
+
+.rule::marker {
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+}
+
+.rule:hover {
+  background: var(--hover);
+}
+
+.ruleText {
+  margin-right: 8px;
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.review p {
+  margin: 0;
+}
+
+.reviewText {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

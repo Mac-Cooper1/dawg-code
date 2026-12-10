@@ -406,7 +406,9 @@ describe("Bash output size", () => {
     expect(full.split("\n").filter(Boolean)).toHaveLength(50000);
   });
 
-  it("keeps memory bounded for very large output", async () => {
+  // 80 MB through a pipe, with a collection every 20 ms: 3 to 4 s on CI, but a starved runner took
+  // over 30 s, so this one has more time than the suite's default.
+  it("keeps memory bounded for very large output", { timeout: 120_000 }, async () => {
     // What the tool keeps, not garbage the collector has yet to reach: with the whole suite
     // running at once, collection lags and the peak measured the machine's load instead. The
     // config's --expose-gc provides `gc`; without it, this is the looser check it was.

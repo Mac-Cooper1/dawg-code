@@ -9,6 +9,10 @@
  *   the turn.
  * - Settings → Permissions says what auto mode does, that it needs the sandbox, and that its
  *   accuracy is not measured yet.
+ * - Round 8: Settings → Permissions shows auto mode's rules (the mock engine's answer to
+ *   `autoMode.inspect`, src/mock-engine/auto-mode-rules.ts): the lists in use with each rule's
+ *   source, a project's unused autoMode, dawg's defaults alone, and the review, all from the
+ *   keyboard.
  *
  * HOME and DAWG_HOME are temporary folders; the mock engine reads no files and runs nothing.
  */
@@ -123,5 +127,52 @@ test("Settings → Permissions says what auto mode does and what it needs", asyn
   await expect(note).toContainText("It needs the sandbox on.");
   await expect(note).toContainText("Its accuracy is not measured yet.");
   await expect(select).toHaveAccessibleDescription(/Auto mode: .*It needs the sandbox on\./);
+  expect(pageErrors).toEqual([]);
+});
+
+/** Presses Tab (or `key`) until `target` has focus, within `limit` presses. */
+async function tabTo(target: ReturnType<Page["locator"]>, key = "Tab", limit = 60): Promise<void> {
+  for (let i = 0; i < limit; i++) {
+    if (await target.evaluate((element) => element === document.activeElement)) return;
+    await page.keyboard.press(key);
+  }
+  await expect(target).toBeFocused();
+}
+
+test("Settings → Permissions shows auto mode's rules, and the review, from the keyboard", async () => {
+  const rules = page.getByRole("region", { name: "Auto mode’s rules" });
+  await expect(rules).toBeVisible();
+  const allow = rules.getByRole("list", { name: /^Allow/ });
+  await expect(allow.getByRole("listitem")).toHaveCount(3);
+  await expect(allow.getByRole("listitem").first()).toContainText("Restarting the dev server");
+  await expect(allow.getByRole("listitem").first()).toContainText("Yours, ~/.dawg/settings.json");
+  await expect(allow.getByRole("listitem").nth(1)).toContainText("dawg’s default");
+  await expect(rules.getByRole("list", { name: "Your settings files" })).toContainText(
+    "autoMode.colour is not an autoMode setting; ignored.",
+  );
+  await expect(rules.getByRole("list", { name: "Not used" })).toContainText(
+    "~/code/tally/.claude/settings.json",
+  );
+
+  // dawg's defaults alone, then the lists in use again.
+  const defaults = rules.getByRole("button", { name: "dawg’s defaults" });
+  await tabTo(defaults);
+  await page.keyboard.press("Enter");
+  await expect(defaults).toHaveAttribute("aria-pressed", "true");
+  await expect(allow.getByRole("listitem")).toHaveCount(2);
+  await expect(rules.getByText("dawg’s default", { exact: true })).toHaveCount(0);
+  const inUse = rules.getByRole("button", { name: "In use" });
+  await tabTo(inUse, "Shift+Tab");
+  await page.keyboard.press("Space");
+  await expect(allow.getByRole("listitem")).toHaveCount(3);
+
+  // The review is sent only on the person's word.
+  const review = rules.getByRole("button", { name: "Review my rules" });
+  await tabTo(review);
+  await page.keyboard.press("Enter");
+  const answer = rules.getByRole("region", { name: "Review" });
+  await expect(answer).toContainText("mock-helper reviewed 2 entries.");
+  await expect(answer).toContainText("is clear and narrow");
+  await expect(rules.getByRole("button", { name: "Review again" })).toBeFocused();
   expect(pageErrors).toEqual([]);
 });

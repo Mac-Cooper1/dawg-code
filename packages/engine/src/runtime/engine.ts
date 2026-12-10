@@ -32,8 +32,8 @@ import { DEFAULT_LOOP_LIMITS, type IdKind } from "../loop/types.ts";
 import { DEFAULT_LSP_OPTIONS, LspManager } from "../lsp/manager.ts";
 import { McpManager } from "../mcp/manager.ts";
 import { autoMemoryEnabled } from "../memory/index.ts";
-import { type SlotPool, SlotScheduler } from "../model/slots.ts";
-import { autoModeRefusal } from "../permissions/auto/index.ts";
+import { type SlotPool, SlotScheduler, scheduledClient } from "../model/slots.ts";
+import { autoModeRefusal, type ClassifierTarget } from "../permissions/auto/index.ts";
 import { createPermissionEngine } from "../permissions/index.ts";
 import { PluginManager } from "../plugins/manager.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
@@ -227,6 +227,30 @@ export class Engine {
     return this.#ctx.lsp ?? null;
   }
 
+  /**
+   * Added (round 8): where one side request outside any session goes (Settings → Permissions'
+   * review of auto mode's rules, ../permissions/auto/host-handlers.ts): the configured model's
+   * side client, the helper when there is one, through its pool's scheduler as a session's side
+   * requests go, at the model's lowest effort with its profile's template options.
+   */
+  async sideTarget(): Promise<ClassifierTarget> {
+    const connection = await this.#ctx.models.connect(null);
+    const side = connection.utility ?? { client: connection.client };
+    const client =
+      side.pool === undefined
+        ? side.client
+        : scheduledClient(side.client, this.#ctx.slots(side.pool), { owner: "settings" });
+    const endpoint = side.client.endpoint;
+    const weakest = endpoint.template?.reasoningEffortLevels?.[0];
+    const kwargs = this.#ctx.profileFor(endpoint).chatTemplateKwargs;
+    return {
+      client,
+      ...(side.pool === undefined && side.slot !== undefined ? { slot: side.slot } : {}),
+      ...(weakest === undefined ? {} : { reasoningEffort: weakest }),
+      ...(kwargs === null ? {} : { chatTemplateKwargs: kwargs }),
+    };
+  }
+
   #worktreeHooks: AppWorktreeHooks | null = null;
 
   /** Added (round 5): WorktreeCreate and WorktreeRemove for the app's worktree sessions. */
@@ -264,7 +288,7 @@ export class Engine {
     // Added (round 4): `--agents`, read whole before anything is written.
     const sessionAgents = sessionAgentsOf(options.agents);
     // Added (round 7 follow-up): so is the output schema.
-    const output = structuredOutputOf(options.outputFormat);
+    const output = await structuredOutputOf(options.outputFormat);
     // A worktree session belongs to its main project: personal settings come from there.
     const projectDir = options.projectDir === undefined ? cwd : path.resolve(options.projectDir);
     if (projectDir !== cwd) await assertDirectory(projectDir);
@@ -735,7 +759,7 @@ export class Engine {
     // Added (round 4): `--agents` with `--resume`, read whole before the session opens.
     const sessionAgents = sessionAgentsOf(options.agents);
     // Added (round 7 follow-up): the output schema for this opening, likewise.
-    const output = structuredOutputOf(options.outputFormat);
+    const output = await structuredOutputOf(options.outputFormat);
     const writer = await this.#withStoreErrors(() => this.store.open(cwd, sessionId));
     try {
       const paths = await this.store.paths(cwd, sessionId);
@@ -1105,9 +1129,11 @@ function storedStatus(sidecar: Sidecar | null, failed: boolean): SessionStatus {
  * the command line's `--agents`), read whole: a value with any problem is refused, naming each.
  */
 /** Added (round 7 follow-up): `outputFormat`, compiled before anything is written. */
-function structuredOutputOf(format: OutputFormat | undefined): StructuredOutput | undefined {
+async function structuredOutputOf(
+  format: OutputFormat | undefined,
+): Promise<StructuredOutput | undefined> {
   if (format === undefined) return undefined;
-  const output = StructuredOutput.from(format);
+  const output = await StructuredOutput.from(format);
   if (output instanceof StructuredOutput) return output;
   throw new RuntimeError(
     "InvalidParams",

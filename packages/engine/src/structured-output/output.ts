@@ -17,13 +17,17 @@
  *   1 to 20) the turn ends in error, and `turn.finished` says the limit was reached. Checks
  *   share a second per attempt; once that time is used, answers are misses without a check.
  *
- * The tool's parameters take any object and the schema is in its description, so a schema the
- * model server's grammar converter cannot handle never breaks a request, and the bounded draft-07
- * check here is the only judge of an answer. Only the main conversation can give the answer:
+ * The schema is in the tool's description, and its parameters take any object, except that the
+ * bundled runtime is sent the schema as the parameters when its grammar can take it, and the
+ * call is forced when the turn asks again (round 8, ./decoding.ts); a server that refuses either
+ * is sent the plain form for the rest of the session. The bounded check (./schema.ts) is the only
+ * judge of an answer either way. Only the main conversation can give the answer:
  * subagents never get the tool, and a fork keeps it in its list only because it reuses the
  * parent's prompt prefix (its cache); calling it there is answered "not available".
  */
+import type { Endpoint } from "@dawg/models";
 import type { ErrorInfo, OutputFormat, TurnStructuredOutput } from "@dawg/protocol";
+import type { JsonSchema, ModelClient } from "../contracts/model.ts";
 import type { PermissionSubject } from "../contracts/permissions.ts";
 import type { SystemNote } from "../contracts/prompt.ts";
 import type { ToolContext, ToolDefinition, ToolOutput } from "../contracts/tools.ts";
@@ -31,10 +35,13 @@ import { errorInfo } from "../loop/errors.ts";
 import type { ExecutedCall } from "../loop/executor.ts";
 import type { StructuredTurn } from "../loop/turn.ts";
 import { RETRIES_VARIABLE } from "../workflows/manager.ts";
+import { constrains, OutputDecoding } from "./decoding.ts";
+import { constrainedParameters } from "./grammar.ts";
 import {
   type AnswerCheck,
   CHECK_TIME_MS,
   compileOutputSchema,
+  type Draft,
   type OutputSchema,
 } from "./schema.ts";
 
@@ -46,14 +53,14 @@ const MAX_OUTPUT_ATTEMPTS = 20;
 /** What the model is told when it ends a reply without an accepted answer. */
 const ASK_AGAIN = `This turn is not finished: its answer has to come as a ${STRUCTURED_OUTPUT_TOOL} call. Call ${STRUCTURED_OUTPUT_TOOL} now, with the answer object that follows its schema as the call's input.`;
 
-function describeTool(schemaText: string): string {
+function describeTool(schemaText: string, draft: Draft): string {
   return `Gives the answer to the current request as structured data. This session needs every request answered with a JSON object that follows the schema below.
 
 - Do the work first, with any other tools you need. Then call ${STRUCTURED_OUTPUT_TOOL} once, as your last step, with the answer object itself as the input: its fields are the schema's fields, with no wrapper around them.
 - An answer that matches the schema is recorded and ends your turn. One that does not comes back as an error listing what is wrong: correct those points and call ${STRUCTURED_OUTPUT_TOOL} again with the whole answer.
 - Writing the answer as text does not count: only this call does.
 
-Schema (JSON Schema draft-07):
+Schema (JSON Schema ${draft}):
 ${schemaText}`;
 }
 
@@ -63,15 +70,17 @@ export class StructuredOutput {
   readonly format: OutputFormat;
   readonly tool: ToolDefinition<Record<string, unknown>>;
   readonly #schema: OutputSchema;
+  /** Round 8: whether the model server is still sent the constrained form (./decoding.ts). */
+  readonly #decoding = new OutputDecoding();
   /** The running turn, which checks and keeps the answers. */
   #turn: OutputTurn | null = null;
 
   /** Compiles the schema; `problem` says why it cannot be used. */
-  static from(format: OutputFormat): StructuredOutput | { problem: string } {
+  static async from(format: OutputFormat): Promise<StructuredOutput | { problem: string }> {
     if (format?.type !== "json_schema") {
       return { problem: 'the type must be "json_schema".' };
     }
-    const compiled = compileOutputSchema(format.schema);
+    const compiled = await compileOutputSchema(format.schema);
     if (!compiled.ok) return { problem: compiled.problem };
     return new StructuredOutput(format, compiled.schema);
   }
@@ -80,14 +89,20 @@ export class StructuredOutput {
     this.format = format;
     this.#schema = schema;
     const turnOf = () => this.#turn;
+    const decoding = this.#decoding;
+    const constrained = constrainedParameters(schema.schema);
     this.tool = {
       name: STRUCTURED_OUTPUT_TOOL,
-      description: describeTool(schema.text),
+      description: describeTool(schema.text, schema.draft),
       // Any object: the schema above is the judge (see the file's notes).
       inputSchema: {
         type: "object",
         description: "The answer: an object that follows the schema in the tool's description.",
         additionalProperties: true,
+      },
+      // Round 8: the schema itself, for the bundled runtime's grammar, until it is refused.
+      get requestSchema(): JsonSchema | undefined {
+        return constrained === null || decoding.fellBack ? undefined : constrained;
       },
       readOnly: true,
       permission(): PermissionSubject {
@@ -96,9 +111,26 @@ export class StructuredOutput {
       async execute(input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutput> {
         const turn = turnOf();
         if (turn === null) return refusal("No answer is expected now.");
-        return turn.answer(input, ctx.toolCallId);
+        return await turn.answer(input, ctx.toolCallId);
       },
     };
+  }
+
+  /**
+   * Round 8: the `tool_choice` for a turn's next request: "required" when the turn asked again
+   * for the answer, to an endpoint known to force a call with it (./decoding.ts).
+   */
+  toolChoice(turn: OutputTurn | null, endpoint: Endpoint): "required" | undefined {
+    if (turn === null || !turn.forcing || this.#decoding.fellBack) return undefined;
+    return constrains(endpoint) ? "required" : undefined;
+  }
+
+  /**
+   * Round 8: the session's client, sending the plain form again when the server refuses the
+   * constrained one; `onFallback` drops it from the session's prefix and writes the notice.
+   */
+  guard(client: ModelClient, onFallback: (notice: string) => void): ModelClient {
+    return this.#decoding.guard(client, onFallback);
   }
 
   /**
@@ -119,11 +151,11 @@ export class StructuredOutput {
  * One turn's answers: the tool's checks, what the loop asks (./loop/turn.ts) and what
  * `turn.finished` says.
  *
- * Review fix: a check holds the engine's thread (it is synchronous, under a time limit of up to
- * a second), so a turn bounds them: one answer is checked per reply (any other call in that reply
- * is a miss, answered without a check), and the turn has CHECK_TIME_MS per attempt allowed to
- * spend on checks in all. A reply therefore holds the thread about a second at most, and the
- * attempts bound the whole turn's checking.
+ * Review fix (round 7): a turn bounds its checks: one answer is checked per reply (any other
+ * call in that reply is a miss, answered without a check), and the turn has CHECK_TIME_MS per
+ * attempt allowed to spend on checks in all, so the attempts bound the whole turn's checking.
+ * (Round 8: checks run in the checker's worker, so they no longer hold the engine's thread; the
+ * bounds stay, for the time a turn can spend on them.)
  */
 export class OutputTurn implements StructuredTurn {
   readonly #limit: number;
@@ -140,6 +172,8 @@ export class OutputTurn implements StructuredTurn {
   #ended = false;
   /** What was wrong with the last rejected answer, for the error. */
   #lastProblem: string | null = null;
+  /** Round 8: the turn asked again for the answer, and no reply has called a tool since. */
+  #forcing = false;
 
   constructor(limit: number, schema: OutputSchema) {
     this.#limit = limit;
@@ -147,8 +181,13 @@ export class OutputTurn implements StructuredTurn {
     this.#timeLeft = limit * CHECK_TIME_MS;
   }
 
+  /** Round 8: whether the next request should force a call (the turn asked again). */
+  get forcing(): boolean {
+    return this.#forcing && !this.#ended;
+  }
+
   /** The tool's work: checks one answer, or says why it was not checked. */
-  answer(input: Record<string, unknown>, toolCallId: string): ToolOutput {
+  async answer(input: Record<string, unknown>, toolCallId: string): Promise<ToolOutput> {
     if (this.#ended) return refusal("No answer is expected now.");
     if (this.#checkedThisReply) {
       this.#answers.set(toolCallId, { kind: "extra" });
@@ -156,10 +195,12 @@ export class OutputTurn implements StructuredTurn {
         `Only one ${STRUCTURED_OUTPUT_TOOL} call is checked per reply, and this reply's was checked already, so this one was not. Give one answer per reply.`,
       );
     }
+    // Set before the check is awaited, so another call of the same reply is the extra one.
     this.#checkedThisReply = true;
-    const started = performance.now();
-    const checked = this.#schema.check(input, this.#timeLeft);
-    this.#timeLeft -= performance.now() - started;
+    const checked = await this.#schema.check(input, this.#timeLeft);
+    // The checker's working time, not time spent waiting behind another session's job.
+    this.#timeLeft -= checked.ms ?? 0;
+    if (this.#ended) return refusal("No answer is expected now.");
     this.#answers.set(toolCallId, { kind: "checked", checked });
     if (!checked.ok) {
       const lines = checked.problems.map((p) => `- ${p}`).join("\n");
@@ -178,8 +219,9 @@ export class OutputTurn implements StructuredTurn {
   }
 
   afterBatch(executed: readonly ExecutedCall[]): { error: ErrorInfo | null } | null {
-    // The next reply gets its own check.
+    // The next reply gets its own check, and the model is free to call what it needs.
     this.#checkedThisReply = false;
+    this.#forcing = false;
     let answer: Record<string, unknown> | undefined;
     for (const e of executed) {
       if (e.call.name !== STRUCTURED_OUTPUT_TOOL) continue;
@@ -217,6 +259,7 @@ export class OutputTurn implements StructuredTurn {
     this.#rejected += 1;
     this.#lastProblem = "The reply ended without calling it.";
     if (this.#rejected >= this.#limit) return { error: this.#failed() };
+    this.#forcing = true;
     return { note: { type: "text", text: ASK_AGAIN } };
   }
 

@@ -49,6 +49,8 @@ export interface FakePermissions {
   readonly writes: PermissionsWriteInput[];
   /** Makes the next write fail with `message`, as a full disk or a locked file would. */
   failNextWrite(message: string): void;
+  /** Round 8: the files "Open settings file" opened, in order. */
+  readonly opened: string[];
 }
 
 interface Spec {
@@ -110,6 +112,7 @@ export function createFakePermissions(options: FakePermissionsOptions): FakePerm
     Object.entries(options.files ?? {}).map(([path, file]) => [path, structuredClone(file)]),
   );
   const writes: PermissionsWriteInput[] = [];
+  const opened: string[] = [];
   let nextFailure: string | null = null;
 
   function fileState(spec: Spec, bypassDisabled: boolean): PermissionSettingsFile {
@@ -242,9 +245,13 @@ export function createFakePermissions(options: FakePermissionsOptions): FakePerm
       read: async (projectDir) => read(projectDir),
       write,
       checkRule: async (rule) => fakeRuleError(rule),
+      openUserSettings: async () => {
+        opened.push(`${homeDir}/.dawg/settings.json`);
+      },
     },
     files,
     writes,
+    opened,
     failNextWrite(message) {
       nextFailure = message;
     },

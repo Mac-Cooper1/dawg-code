@@ -29,6 +29,7 @@ import {
 import { findMockModel, MOCK_DEFAULT_MODEL_ID } from "../shared/mock-models.ts";
 import type { MockClock, MockConnection, MockEngine, MockEngineOptions } from "./api.ts";
 import { asksForAutoMode, autoModeTurn } from "./auto-mode.ts";
+import { MockAutoModeRules } from "./auto-mode-rules.ts";
 import { byteLength, outputPage } from "./background.ts";
 import {
   memoryText,
@@ -134,6 +135,7 @@ class Engine implements MockEngine {
   readonly #memory: MockMemory;
   readonly #plugins: MockPlugins;
   readonly #outputStyles: MockOutputStyles;
+  readonly #autoModeRules: MockAutoModeRules;
   /** Round 6: scheduled prompts, loops and monitors (schedules.ts). */
   readonly #schedules: MockSchedules;
   /** Round 7: workflow runs (workflows.ts). */
@@ -156,6 +158,7 @@ class Engine implements MockEngine {
     this.#memory = new MockMemory(options.homeDir, () => this.#clock.now());
     this.#plugins = new MockPlugins(options.homeDir);
     this.#outputStyles = new MockOutputStyles(options.homeDir);
+    this.#autoModeRules = new MockAutoModeRules(options.homeDir);
     this.#agents = new MockAgents({
       clock: this.#clock,
       speed: this.#speed,
@@ -617,6 +620,9 @@ class Engine implements MockEngine {
       // Output styles (output-styles.ts), round 5.
       "outputStyles.list": (params) => this.#outputStyles.list(params),
       "outputStyles.select": (params) => this.#outputStyles.select(params),
+      // Auto mode's rules for Settings → Permissions (auto-mode-rules.ts), round 8.
+      "autoMode.inspect": (params) => this.#autoModeRules.inspect(params.projectDir),
+      "autoMode.critique": () => this.#autoModeRules.critique(),
       "permission.respond": (params) =>
         this.#respond(connection, params, { kind: "permission", response: params.response }),
       "question.respond": (params) =>

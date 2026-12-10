@@ -1255,6 +1255,11 @@ export interface DawgBridge {
     write(input: PermissionsWriteInput): Promise<PermissionSettingsState>;
     /** Null when `rule` parses, else a sentence saying what is wrong, for checking as it is typed. */
     checkRule(rule: string): Promise<string | null>;
+    /**
+     * Round 8: opens the person's own `~/.dawg/settings.json` in the app macOS opens JSON with,
+     * creating it as `{}` when it is missing, for editing auto mode's rules by hand.
+     */
+    openUserSettings(): Promise<void>;
   };
 
   /** Settings → Web: the search service WebSearch uses. */
@@ -1441,6 +1446,7 @@ export const IPC = {
   permissionsRead: "dawg:permissions:read",
   permissionsWrite: "dawg:permissions:write",
   permissionsCheckRule: "dawg:permissions:check-rule",
+  permissionsOpenUserSettings: "dawg:permissions:open-user-settings",
   webRead: "dawg:web:read",
   webWrite: "dawg:web:write",
   webRemoveKey: "dawg:web:remove-key",
