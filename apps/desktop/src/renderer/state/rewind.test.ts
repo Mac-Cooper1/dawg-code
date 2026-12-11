@@ -4,7 +4,7 @@
  * files changed outside dawg, `/rewind` and `/memory` typed in the composer, and the memory folder
  * shown in the Files pane.
  */
-import type { CommandInfo } from "@dawg/protocol";
+import { type CommandInfo, ErrorCodes, RpcError } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeMemoryDirectory } from "../bridge/fake-workspace.ts";
 import { createFakeBridge, type FakeBridge } from "./__fixtures__/fake-bridge.ts";
@@ -187,6 +187,18 @@ describe("the rewind dialog", () => {
     await store.getState().actions.openRewind(ID);
     await store.getState().actions.rewind("turn-2", "conversation");
     expect(store.getState().rewind).toMatchObject({ phase: "ready", error: "A turn is running." });
+  });
+
+  it("shows the engine's refusal while a background command runs, the dialog still open", async () => {
+    const { store, engine } = await started();
+    const refusal =
+      "A background command is still running: bash-1 (Watch the files). Stop it first (it could change files while dawg puts them back), then rewind.";
+    engine.overrides["session.rewind"] = () => {
+      throw new RpcError(ErrorCodes.InvalidState, refusal);
+    };
+    await store.getState().actions.openRewind(ID);
+    await store.getState().actions.rewind("turn-2", "files");
+    expect(store.getState().rewind).toMatchObject({ phase: "ready", error: refusal });
   });
 });
 

@@ -5,6 +5,7 @@
  * error → done, unread → idle. A queued session is "working" with a `queuePosition`; the engine's
  * status message is its own wording and is not read.
  */
+import { scheduledSubtitle, scheduledWorking } from "../lib/schedules.ts";
 import { permissionNeed, toolActivity } from "../lib/tools.ts";
 import { indexOfId, itemIds } from "./transcript-events.ts";
 import type { PendingRef, SessionView, SidebarMark, TranscriptItem } from "./types.ts";
@@ -29,6 +30,8 @@ export interface MarkInput {
   selected: boolean;
   /** Sessions waiting for the model, this one included. Above 1, a queued row shows its place. */
   queuedCount?: number;
+  /** Round 8: the time, for an idle session's next scheduled run; without it the line is left out. */
+  now?: number;
 }
 
 export interface MarkInfo {
@@ -126,6 +129,18 @@ function lastErrorMessage(session: SessionView, items: readonly TranscriptItem[]
   return session.statusMessage;
 }
 
+/** Round 8: what started the current turn, when a scheduled prompt or loop did. */
+export function scheduledOrigin(session: SessionView, items: readonly TranscriptItem[]) {
+  const turnId = session.activeTurnId;
+  if (turnId === null) return null;
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (item?.kind !== "user" || item.turnId !== turnId) continue;
+    return item.origin?.kind === "schedule" ? item.origin : null;
+  }
+  return null;
+}
+
 /** A turn finished after the person last looked (or the session is marked by hand). */
 export function isUnread(input: MarkInput): boolean {
   if (input.selected) return false;
@@ -149,9 +164,13 @@ export function sessionMark(input: MarkInput): MarkInfo {
   }
   if (isWorking(session)) {
     const tool = runningTool(session, items);
+    // Round 8: a loop's run says so while no tool runs, so the row shows the loop at work.
+    const origin = tool ? null : scheduledOrigin(session, items);
     const subtitle = tool
       ? `Working: ${toolActivity(tool.toolName, tool.input)}`
-      : (session.statusMessage ?? "Working");
+      : origin
+        ? scheduledWorking(origin)
+        : (session.statusMessage ?? "Working");
     return { mark: "working", subtitle };
   }
   if (session.status === "error") {
@@ -162,5 +181,9 @@ export function sessionMark(input: MarkInput): MarkInfo {
     };
   }
   if (isUnread(input)) return { mark: "unread", subtitle: "Done, not opened yet" };
-  return { mark: "idle", subtitle: input.stoppedByUser ? "Stopped by you" : null };
+  if (input.stoppedByUser) return { mark: "idle", subtitle: "Stopped by you" };
+  // Round 8: an idle session with loops or scheduled prompts says when the next one runs.
+  const scheduled =
+    input.now === undefined ? null : scheduledSubtitle(session.schedules, input.now);
+  return { mark: "idle", subtitle: scheduled };
 }

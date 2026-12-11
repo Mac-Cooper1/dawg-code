@@ -232,6 +232,17 @@ describe.each(THEMES)("RewindDialog (%s)", (theme) => {
     expect(test.actions.openRewind).toHaveBeenCalledWith("fix");
   });
 
+  it("shows a refused rewind as a message beside the actions", async () => {
+    const user = userEvent.setup();
+    const test = setup(theme);
+    await user.keyboard("{Enter}");
+    const refusal =
+      "A background command is still running: bash-1 (Watch the files). Stop it first (it could change files while dawg puts them back), then rewind.";
+    test.store.setState({ rewind: dialog({ error: refusal }) });
+    expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
+    expect(screen.getByRole("list", { name: "What to restore" })).toBeInTheDocument();
+  });
+
   it("disables the actions while it rewinds", async () => {
     const user = userEvent.setup();
     const test = setup(theme);

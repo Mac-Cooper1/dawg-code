@@ -10,9 +10,11 @@ import { basename, formatRelativeTime, shortenPath } from "../../lib/format.ts";
 import { selectComposer } from "../../state/selectors.ts";
 import { isQueuedForModel, MARK_LABELS, sessionMark } from "../../state/session-marks.ts";
 import type { AppStore, SidebarMark } from "../../state/types.ts";
+import { commandHint } from "../commands/keymap-state.ts";
 import type { Shortcut } from "../commands/keys.ts";
 import { availability, COMMANDS, dynamicCommands } from "../commands/registry.ts";
 import { COMMAND_GROUPS, type Command } from "../commands/types.ts";
+import type { PlatformOs } from "../platform.tsx";
 import { matchScore, type Prepared, prepare, queryWords } from "./fuzzy.ts";
 
 /** Sessions listed with no query. */
@@ -41,6 +43,8 @@ export interface CommandRow extends RowBase {
   /** The option in effect (the current mode). */
   checked: boolean;
   shortcut: Shortcut | null;
+  /** Round 8: a chord the keybindings files give it, shown when it has no single key. */
+  chord?: readonly Shortcut[];
 }
 
 export interface SessionRow extends RowBase {
@@ -78,11 +82,17 @@ function paletteCommands(state: AppStore): Command[] {
   );
 }
 
-export function buildSource(state: AppStore, now: number): PaletteSource {
+export function buildSource(
+  state: AppStore,
+  now: number,
+  os: PlatformOs = "darwin",
+): PaletteSource {
   const commands: Entry<CommandRow>[] = [];
   for (const command of paletteCommands(state)) {
     const can = availability(command, state);
     if (can === false) continue;
+    // Round 8: the keys it has after the keybindings files.
+    const hint = commandHint(command, state, os);
     const row: CommandRow = {
       kind: "command",
       key: `command-${command.id}`,
@@ -91,7 +101,8 @@ export function buildSource(state: AppStore, now: number): PaletteSource {
       command,
       disabled: typeof can === "string" ? can : null,
       checked: command.checked?.(state) ?? false,
-      shortcut: command.shortcut?.keys[0] ?? null,
+      shortcut: hint !== null && "shortcut" in hint ? hint.shortcut : null,
+      ...(hint !== null && "chord" in hint ? { chord: hint.chord } : {}),
     };
     commands.push({
       row,

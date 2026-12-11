@@ -31,11 +31,13 @@ import {
   UsageSchema,
 } from "./common.ts";
 import * as elicitation from "./elicitation.ts";
+import * as library from "./library.ts";
 import * as presentation from "./presentation.ts";
 import * as pullRequests from "./pull-requests.ts";
 import * as schedules from "./schedules.ts";
 import * as structured from "./structured-output.ts";
 import * as subagents from "./subagents.ts";
+import * as workflowCommands from "./workflow-commands.ts";
 import * as workflows from "./workflows.ts";
 
 const IdSchema = z.string().min(1);
@@ -175,6 +177,8 @@ export const MessageDeltaEventSchema = EventBaseSchema.extend({
   messageId: IdSchema,
   /** Text to append to the message. */
   text: z.string(),
+  /** Added (Phase 5, round 8): a piece of a tool call's input, when the client asked (library.ts). */
+  toolInput: library.ToolInputDeltaSchema.optional(),
 });
 
 export const MessageFinishedEventSchema = EventBaseSchema.extend({
@@ -415,6 +419,7 @@ export const events = {
   "schedules.updated": schedules.SchedulesUpdatedEventSchema,
   "subagent.updated": subagents.SubagentUpdatedEventSchema,
   "workflow.updated": workflows.WorkflowUpdatedEventSchema,
+  "workflowCommands.updated": workflowCommands.WorkflowCommandsUpdatedEventSchema,
   "hook.ran": HookRanEventSchema,
   "hook.skipped": HookSkippedEventSchema,
   "usage.updated": UsageUpdatedEventSchema,

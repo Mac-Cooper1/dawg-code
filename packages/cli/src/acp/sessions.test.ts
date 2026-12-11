@@ -14,7 +14,7 @@ import type {
   ClientCapabilities,
   ContentBlock,
   SessionConfigOption,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import { type MockModel, stalled, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -204,6 +204,10 @@ describe("dawg acp: closing and deleting sessions", () => {
         resume: {},
         close: {},
         delete: {},
+        fork: {},
+        archive: {},
+        status: {},
+        title: {},
       });
       expect((await closeEditor(ed)).code).toBe(EXIT.ok);
       expectPureStdout(ed.child);

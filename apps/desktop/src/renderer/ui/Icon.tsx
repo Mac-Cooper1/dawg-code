@@ -86,6 +86,13 @@ const ICONS = {
     </>
   ),
   stop: <rect x="3.5" y="3.5" width="9" height="9" rx="2" fill="currentColor" stroke="none" />,
+  // Round 8: a paused workflow run.
+  pause: (
+    <>
+      <rect x="4" y="3.5" width="2.75" height="9" rx="1" fill="currentColor" stroke="none" />
+      <rect x="9.25" y="3.5" width="2.75" height="9" rx="1" fill="currentColor" stroke="none" />
+    </>
+  ),
   send: <path d="M8 13V3M4 7l4-4 4 4" />,
   clock: (
     <>

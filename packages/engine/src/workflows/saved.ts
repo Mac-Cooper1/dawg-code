@@ -55,7 +55,7 @@ export interface SavedWorkflowSet {
 /** The most saved workflow files read from one folder. */
 const MAX_FILES_PER_FOLDER = 200;
 
-interface Root {
+export interface Root {
   dir: string;
   origin: "claude" | "dawg";
   scope: "user" | "project";
@@ -92,7 +92,7 @@ async function hasWorkflowsFolder(base: string): Promise<boolean> {
 }
 
 /** Roots in rising precedence: the person's, then the project's from the top down to `cwd`. */
-async function roots(options: {
+export async function roots(options: {
   homeDir: string;
   cwd: string | null;
   projectDir: string | null;

@@ -12,7 +12,9 @@
  * app ignores. It checks that the window opens on the real engine; that a session's agent
  * searches with the bundled ripgrep and runs a command in the sandbox (the engine host and the
  * sandbox runtime work from inside app.asar); that a terminal spawns through node-pty's bundled
- * build; that llama-server runs from the bundle with its libraries, started as main starts it
+ * build; that a rewind puts a turn's files back (round 8: the engine host runs the restore's
+ * helper, Electron as Node with its source passed by `-e`, from the hardened app); that
+ * llama-server runs from the bundle with its libraries, started as main starts it
  * (through the watchdog, Electron running as Node from app.asar); that the app menu opens the
  * third-party notices; and that nothing is left in the person's real home. The one thing a run
  * writes there, the app's macOS preferences, is checked and taken away again (preferencesFile).
@@ -52,6 +54,9 @@ const executable = path.join(packagedApp, "Contents", "MacOS", "dawg-code");
 
 const MARKER = "packaged-needle-4217";
 const ANSWER = "The bundled programs all answered.";
+const README = "# A packaged-app test\n";
+const EDIT_PROMPT = "Edit the readme and make a file.";
+const EDITED = "The readme is edited and a file is made.";
 
 let root: string;
 let project: string;
@@ -228,12 +233,17 @@ test.beforeAll(async () => {
   await mkdir(home, { recursive: true });
   await mkdir(outside, { recursive: true });
   await mkdir(path.join(root, "tmp"), { recursive: true });
-  await put(path.join(project, "README.md"), "# A packaged-app test\n");
+  await put(path.join(project, "README.md"), README);
   await put(path.join(project, "src", "marker.ts"), `export const marker = "${MARKER}";\n`);
   // The project's personal file turns the sandbox on, with sandboxed commands allowed.
   await put(
     path.join(project, ".dawg", "settings.local.json"),
     JSON.stringify({ sandbox: { enabled: true, autoAllowBashIfSandboxed: true } }),
+  );
+  // Edits run without a card, so the rewind test is about putting them back (as rewind.spec.ts).
+  await put(
+    path.join(project, ".dawg", "settings.json"),
+    JSON.stringify({ permissions: { defaultMode: "acceptEdits" } }),
   );
   const script = {
     server: { model: "e2e-model", contextWindow: 32_768 },
@@ -260,6 +270,39 @@ test.beforeAll(async () => {
         ],
       },
       { text: ANSWER },
+      // The rewind test's turn: edit the readme, make a file.
+      {
+        toolCalls: [
+          {
+            id: "call_read",
+            name: "Read",
+            arguments: { file_path: path.join(project, "README.md") },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            id: "call_edit",
+            name: "Edit",
+            arguments: {
+              file_path: path.join(project, "README.md"),
+              old_string: "A packaged-app test",
+              new_string: "Edited in the packaged app",
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            id: "call_write",
+            name: "Write",
+            arguments: { file_path: path.join(project, "src", "made.ts"), content: "export {};\n" },
+          },
+        ],
+      },
+      { text: EDITED },
     ],
     lanes: { title: { match: { system: "short title" }, replies: [{ text: "Packaged" }] } },
   };
@@ -361,6 +404,37 @@ test("the agent searches with the bundled ripgrep and runs a command in the sand
     transcript().getByRole("button", { name: /sandbox blocked 1 action/ }),
   ).toBeVisible();
   expect(existsSync(path.join(outside, "escaped.txt"))).toBe(false);
+});
+
+test("a rewind puts the turn's files back, through the restore's helper", async () => {
+  // Round 8: the engine host (a utilityProcess) runs the restore's helper as Electron run as
+  // Node; if that failed in the packaged, hardened app, every rewind would.
+  const readme = path.join(project, "README.md");
+  const made = path.join(project, "src", "made.ts");
+  await composer().fill(EDIT_PROMPT);
+  await composer().press("Enter");
+  await expect(transcript().getByText(EDITED)).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByRole("button", { name: /^Stop/ })).toHaveCount(0);
+  expect(await readFile(readme, "utf8")).toBe("# Edited in the packaged app\n");
+  expect(await readFile(made, "utf8")).toBe("export {};\n");
+
+  await composer().focus();
+  await composer().press("Escape");
+  await composer().press("Escape");
+  const dialog = page.getByRole("dialog", { name: "Rewind" });
+  await expect(dialog).toBeVisible();
+  // Newest first: the checkpoint just before the edit turn's message.
+  const list = dialog.getByRole("listbox", { name: "Your messages, newest first" });
+  await expect(list).toBeFocused();
+  await expect(list.getByRole("option").first()).toContainText(EDIT_PROMPT);
+  await expect(list.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await dialog.getByRole("button", { name: /Restore files$/ }).click();
+  // A failed restore keeps the dialog open with its sentence; a done one closes it.
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => readFile(readme, "utf8")).toBe(README);
+  expect(existsSync(made)).toBe(false);
+  expect(appOutput).not.toContain("The process that puts files back failed");
 });
 
 test("a terminal spawns through the bundled node-pty", async () => {

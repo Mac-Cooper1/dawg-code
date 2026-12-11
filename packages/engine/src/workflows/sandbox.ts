@@ -84,11 +84,42 @@ export type SandboxOutcome =
       limit: boolean;
     };
 
+/** Round 8: what a run gives its interpreter when it sets one up. */
+export interface SandboxInput {
+  host: SandboxHost;
+  meta: unknown;
+  args: unknown;
+  limits?: Partial<SandboxLimits>;
+}
+
+/**
+ * Round 8: what a run needs of its interpreter, whether it runs on the engine's own thread
+ * (`ScriptSandbox`) or in a worker thread (./worker-sandbox.ts).
+ */
+export interface WorkflowSandbox {
+  readonly limits: SandboxLimits;
+  /** Null when the body compiles; otherwise why not (a syntax error, with its line), in a sentence. */
+  compile(body: string): string | null | Promise<string | null>;
+  /** Runs the compiled body; resolves when it returns, throws, or a limit ends it. */
+  run(): Promise<SandboxOutcome>;
+  /** Ends the run: the script gets no more answers and its interpreter is dropped. */
+  stop(reason: string): void;
+  /**
+   * Resolves once the interpreter has run all it can with what it was given, so every call the
+   * script makes before its next answer has reached the host. A relaunch hands back its next
+   * recorded reply only then (./run.ts). Resolves at once after the run's end.
+   */
+  settled(): Promise<void>;
+}
+
+/** Round 8: sets up one run's interpreter. */
+export type SandboxFactory = (input: SandboxInput) => Promise<WorkflowSandbox>;
+
 const TIME_LIMIT = (ms: number) =>
   `The script computed for more than ${Math.round(ms / 1000)} seconds without waiting on an agent, so the run was ended.`;
 
 /** One run's interpreter. */
-export class ScriptSandbox {
+export class ScriptSandbox implements WorkflowSandbox {
   readonly limits: SandboxLimits;
   readonly #runtime: QuickJSRuntime;
   readonly #context: QuickJSContext;
@@ -123,12 +154,7 @@ export class ScriptSandbox {
   }
 
   /** A fresh module, runtime and context with the prelude in place. */
-  static async create(input: {
-    host: SandboxHost;
-    meta: unknown;
-    args: unknown;
-    limits?: Partial<SandboxLimits>;
-  }): Promise<ScriptSandbox> {
+  static async create(input: SandboxInput): Promise<ScriptSandbox> {
     const limits = { ...DEFAULT_SANDBOX_LIMITS, ...(input.limits ?? {}) };
     const module = await newQuickJSWASMModuleFromVariant(variant);
     const runtime = module.newRuntime();
@@ -510,6 +536,14 @@ export class ScriptSandbox {
   stop(reason: string): void {
     this.#kill(reason, false);
     this.#end({ ok: false, message: reason, limit: false });
+  }
+
+  /**
+   * On the engine's thread the script computes only in promise jobs, which have all run by the
+   * next immediate.
+   */
+  settled(): Promise<void> {
+    return new Promise<void>((resolve) => setImmediate(resolve));
   }
 
   #end(outcome: SandboxOutcome): void {

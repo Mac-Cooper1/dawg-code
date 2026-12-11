@@ -196,3 +196,21 @@ describe("a whole turn", () => {
     expect(attempts).toBe(2);
   });
 });
+
+describe("what a workflow's stall watchdog hears (round 8 review)", () => {
+  it("hears each reply begin, arrive and end, so nothing after the last one is timed", async () => {
+    h = await startHarness({
+      files: { "notes.txt": "hello\n" },
+      script: [toolCall("Read", { file_path: "notes.txt" }), text("It says hello.")],
+    });
+    const session = await h.engine.createSession({ cwd: h.project });
+    const heard: string[] = [];
+    session.watchStream((kind) => {
+      if (heard.at(-1) !== kind) heard.push(kind);
+    });
+    const outcome = await session.run({ content: [{ type: "text", text: "What does it say?" }] });
+    expect(outcome.finalText).toBe("It says hello.");
+    // The Stop hooks and the rest of the turn's end come after the last "ended".
+    expect(heard).toEqual(["request", "output", "ended", "request", "output", "ended"]);
+  });
+});

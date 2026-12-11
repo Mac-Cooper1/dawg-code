@@ -296,3 +296,125 @@ describe("subagents' changes", () => {
     expect(store.filesOf("turn-2").files.map((f) => f.change)).toEqual(["created"]);
   });
 });
+
+describe("restoring through symbolic links (round 8 review)", () => {
+  it("refuses to write through a link that now leads out of the session's folders, and says why", async () => {
+    const { symlink, rm: remove } = await import("node:fs/promises");
+    const outside = path.join(root, "outside.txt");
+    await writeFile(outside, "outside\n");
+    await writeFile(file("config.txt"), "original\n");
+    await writeFile(file("other.txt"), "other\n");
+    const store = await open();
+    store.setRoots(() => [project]);
+    await store.open("turn-1");
+    await edit(store, "turn-1", "config.txt", "edited\n");
+    await edit(store, "turn-1", "other.txt", "edited too\n");
+    // Since then: one path became a link out of the project, the other a link inside it.
+    await remove(file("config.txt"));
+    await symlink(outside, file("config.txt"));
+    await writeFile(file("target.txt"), "target\n");
+    await remove(file("other.txt"));
+    await symlink(file("target.txt"), file("other.txt"));
+    const done = await store.restore("turn-1", { overwrite: true });
+    expect(done.skipped).toEqual([
+      { path: file("config.txt"), reason: expect.stringContaining("symbolic link") },
+    ]);
+    expect(done.restored).toEqual([file("other.txt")]);
+    expect(await readFile(outside, "utf8")).toBe("outside\n");
+    expect(await read("target.txt")).toBe("other\n");
+  });
+
+  it("refuses a folder link out of them too, and restores a plain file outside them as before", async () => {
+    const { symlink } = await import("node:fs/promises");
+    const elsewhere = path.join(root, "elsewhere");
+    await mkdir(elsewhere);
+    const away = path.join(root, "away.txt");
+    await writeFile(away, "away\n");
+    await mkdir(file("sub"));
+    await writeFile(file("sub/a.txt"), "a\n");
+    const store = await open();
+    store.setRoots(() => [project]);
+    await store.open("turn-1");
+    await edit(store, "turn-1", "sub/a.txt", "changed\n");
+    await store.beforeChange("turn-1", [away]);
+    await writeFile(away, "changed away\n");
+    await store.afterChange([away]);
+    await rm(file("sub"), { recursive: true });
+    await symlink(elsewhere, file("sub"));
+    const done = await store.restore("turn-1", { overwrite: true });
+    expect(done.skipped.map((s) => s.path)).toEqual([file("sub/a.txt")]);
+    expect(await readdir(elsewhere)).toEqual([]);
+    expect(done.restored).toEqual([away]);
+    expect(await readFile(away, "utf8")).toBe("away\n");
+  });
+});
+
+describe("restoring through symbolic links (round 8 re-check)", () => {
+  it("checks where it writes after waiting on the editor, so a link put in meanwhile is refused", async () => {
+    const { symlink } = await import("node:fs/promises");
+    const outside = path.join(root, "outside.txt");
+    await writeFile(outside, "outside\n");
+    await writeFile(file("config.txt"), "before\n");
+    let swapOn = 0;
+    const store = await open();
+    store.setRoots(() => [project]);
+    store.setFileAccess({
+      readText: async (f) => {
+        const text = await readFile(f, "utf8");
+        // The read a restore makes just before writing: another program swaps in a link.
+        if (swapOn > 0 && --swapOn === 0) {
+          await rm(f);
+          await symlink(outside, f);
+        }
+        return text;
+      },
+      writeText: async () => false,
+    });
+    await store.open("turn-1");
+    await edit(store, "turn-1", "config.txt", "after\n");
+    swapOn = 2; // the plan's read, then the restore's own
+    const done = await store.restore("turn-1", { overwrite: true });
+    expect(done.restored).toEqual([]);
+    expect(done.skipped).toEqual([
+      { path: file("config.txt"), reason: expect.stringContaining("symbolic link") },
+    ]);
+    expect(await readFile(outside, "utf8")).toBe("outside\n");
+  });
+
+  it("restores into a deleted folder of a project reached through a link", async () => {
+    const { symlink } = await import("node:fs/promises");
+    const via = path.join(root, "via");
+    await symlink(project, via);
+    const inside = path.join(via, "sub", "a.txt");
+    await mkdir(path.dirname(inside));
+    await writeFile(inside, "before\n");
+    const store = await open();
+    store.setRoots(() => [via]);
+    await store.open("turn-1");
+    await store.beforeChange("turn-1", [inside]);
+    await writeFile(inside, "after\n");
+    await store.afterChange([inside]);
+    await rm(path.join(via, "sub"), { recursive: true });
+    const done = await store.restore("turn-1", { overwrite: true });
+    expect(done).toMatchObject({ restored: [inside], skipped: [] });
+    expect(await read("sub/a.txt")).toBe("before\n");
+  });
+
+  it("does not delete through a folder link out of the session's folders either", async () => {
+    const { symlink } = await import("node:fs/promises");
+    const elsewhere = path.join(root, "elsewhere");
+    await mkdir(elsewhere);
+    await writeFile(path.join(elsewhere, "made.txt"), "someone else's\n");
+    await mkdir(file("sub"));
+    const store = await open();
+    store.setRoots(() => [project]);
+    await store.open("turn-1");
+    await edit(store, "turn-1", "sub/made.txt", "made by the model\n");
+    await rm(file("sub"), { recursive: true });
+    await symlink(elsewhere, file("sub"));
+    const done = await store.restore("turn-1", { overwrite: true });
+    expect(done.deleted).toEqual([]);
+    expect(done.skipped.map((s) => s.path)).toEqual([file("sub/made.txt")]);
+    expect(await readFile(path.join(elsewhere, "made.txt"), "utf8")).toBe("someone else's\n");
+  });
+});

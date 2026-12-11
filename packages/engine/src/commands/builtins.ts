@@ -24,7 +24,7 @@ import { RuntimeError } from "../runtime/errors.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { loopCommand, tasksCommand } from "../schedule/commands.ts";
 import { statusLineCommand } from "../status-line/command.ts";
-import { workflowsCommand } from "../workflows/commands.ts";
+import { ultracodeCommand, workflowsCommand } from "../workflows/commands.ts";
 import { chooseInstructionFile, initPrompt } from "./init.ts";
 import { memoryCommand } from "./memory.ts";
 import { splitArguments } from "./registry.ts";
@@ -441,15 +441,19 @@ const model: SlashCommand = {
 const effort: SlashCommand = {
   name: "effort",
   description: "Show or set the reasoning effort",
-  argumentHint: "[level|auto]",
+  argumentHint: "[level|auto|ultracode [off]]",
   run(ctx) {
     const s = ctx.session;
+    // Round 8: `/effort ultracode [off]` turns ultracode on or off for this session (../workflows).
+    if (/^ultracode(\s|$)/i.test(ctx.args)) return output(ultracodeCommand(s, ctx.args));
     const levels = s.modelInfo().effortLevels;
     const word = ctx.args.toLowerCase();
     if (word === "" || word === "status") {
-      if (levels.length === 0) return output("This model has no effort levels.");
+      // Round 8: ultracode is not a level, but /effort is where it is turned on.
+      const ultra = s.agents?.workflows.ultracode === true ? " Ultracode is on." : "";
+      if (levels.length === 0) return output(`This model has no effort levels.${ultra}`);
       return output(
-        `Effort: ${s.effort ?? "model default"}. Levels, weakest first: ${levels.join(", ")}. Use /effort auto for the model default.`,
+        `Effort: ${s.effort ?? "model default"}. Levels, weakest first: ${levels.join(", ")}. Use /effort auto for the model default.${ultra}`,
       );
     }
     if (word === "auto" || word === "default") {

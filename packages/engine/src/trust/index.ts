@@ -42,6 +42,12 @@ export interface CodeTrust {
    */
   allowsDefinition?(source: CompatSource, id: string, projectDir: string | null): Promise<boolean>;
   /**
+   * Round 8: records the person's consent for one definition, by its hash, when they made it
+   * themselves: a workflow they saved into the project from a run (../workflows/save.ts). Only
+   * the engine calls it, for that act. Absent in stores that keep no hashes.
+   */
+  approveDefinition?(source: CompatSource, id: string, projectDir: string | null): Promise<void>;
+  /**
    * The person's switches for single hooks (Settings → Hooks), kept with consent. Absent: every
    * hook is on and none can be turned off.
    */

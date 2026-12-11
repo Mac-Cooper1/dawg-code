@@ -12,9 +12,11 @@ import type {
 import {
   buildKeymap,
   CHORD_TIMEOUT_MS,
+  chatKeyTaken,
   effectiveKeys,
   KeymapMatcher,
   type PressPlace,
+  pressUnbound,
   strokeShortcut,
 } from "./keymap.ts";
 import type { KeyPress } from "./keys.ts";
@@ -174,10 +176,18 @@ describe("matching key presses", () => {
     });
   });
 
-  it("matches an unbound key, so nothing in the window acts on it", () => {
+  // Round 8 (review): a null takes the key only from the action it was bound to.
+  it("does not match an unbound key, so the press goes on to the window's other handlers", () => {
     const matcher = new KeymapMatcher(() => keymap, "darwin");
-    const result = matcher.feed(press("Escape"), ANYWHERE);
-    expect(result.kind === "match" && result.entry.target).toEqual({ kind: "unbind" });
+    expect(matcher.feed(press("Escape"), ANYWHERE)).toEqual({ kind: "none" });
+    expect(matcher.pending).toBe(false);
+  });
+
+  it("knows which keys a message-field binding takes, and which press a null decides", () => {
+    expect(chatKeyTaken(keymap, { key: "x", ctrl: true })).toBe(true);
+    expect(chatKeyTaken(keymap, { key: "Tab", shift: true })).toBe(false);
+    expect(pressUnbound(keymap, press("Escape"), ANYWHERE, "darwin")).toBe(true);
+    expect(pressUnbound(keymap, press("x", { ctrlKey: true }), IN_CHAT, "darwin")).toBe(false);
   });
 
   it("leaves an unbound chord's first key free (the docs' reclaiming of ⌃X)", () => {

@@ -10,7 +10,7 @@
  * left out (with a line on standard error), and writes wait for the pipe to drain.
  */
 import type { Readable, Writable } from "node:stream";
-import type { AnyMessage, Stream } from "@agentclientprotocol/sdk";
+import type { AnyMessage, Stream } from "@agentclientprotocol/sdk/unstable";
 
 /** Longest input line, in characters: prompts can carry base64 images. As `dawg serve`. */
 export const MAX_INPUT_LINE = 64 * 1024 * 1024;

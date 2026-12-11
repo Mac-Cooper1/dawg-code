@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -5,7 +6,12 @@ import { getModelProfile, type ModelClient, type ModelReply } from "@dawg/engine
 import { type Client, createClient, createMemoryTransportPair, RpcError } from "@dawg/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostToMain } from "../shared/engine-host-messages.ts";
-import { bundledRipgrepPath, createRealEngine, type RealHostedEngine } from "./real-engine.ts";
+import {
+  appWorkflowWorker,
+  bundledRipgrepPath,
+  createRealEngine,
+  type RealHostedEngine,
+} from "./real-engine.ts";
 
 type Request = Extract<HostToMain, { type: "model-request" }>;
 
@@ -273,5 +279,20 @@ describe("the real engine in the engine host", () => {
     expect(bundledRipgrepPath("/Applications/dawg.app/Contents/Resources")).toBe(
       `/Applications/dawg.app/Contents/Resources/bin/${process.platform}-${process.arch}/rg`,
     );
+  });
+
+  // Round 8: the workflow interpreter's thread is a second entry of the main build, beside it.
+  it("finds the workflow worker beside the engine host, built from the engine's worker", async () => {
+    const mainDir = "/Applications/dawg.app/Contents/Resources/app.asar/out/main";
+    expect(appWorkflowWorker(mainDir)).toBe(`${mainDir}/workflow-worker.js`);
+    const { default: config } = await import("../../electron.vite.config.ts");
+    const input = (config as { main?: { build?: { rolldownOptions?: { input?: unknown } } } }).main
+      ?.build?.rolldownOptions?.input as Record<string, string>;
+    // The entry is named so it is written as workflow-worker.js, and is the engine's own file.
+    const entry = input["workflow-worker"];
+    expect(entry).toBe(
+      path.resolve(import.meta.dirname, "../../../../packages/engine/src/workflows/worker.ts"),
+    );
+    expect(existsSync(entry as string)).toBe(true);
   });
 });

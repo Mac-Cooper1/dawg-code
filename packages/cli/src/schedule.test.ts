@@ -15,6 +15,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type Harness, startHarness, until } from "./__fixtures__/harness.ts";
 import { closeTerminals, terminal } from "./__fixtures__/terminal.ts";
 import { EXIT } from "./exit-codes.ts";
+import { permissionAnswer, permissionQuestion } from "./interactive.ts";
+import { permissionLines, visiblePrompt } from "./render.ts";
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -89,7 +91,7 @@ describe("scheduling in interactive dawg", () => {
     await new Promise((r) => setTimeout(r, 300));
     child.process.kill("SIGINT");
     await until(
-      () => child.stderr().includes("Cancelled the self-paced loop"),
+      () => child.stderr().includes("Pending wakeup cancelled: the self-paced loop"),
       "the cancel notice",
     );
     expect(child.process.exitCode).toBeNull();
@@ -217,5 +219,68 @@ describe("dawg -p", () => {
     expect(result.code).toBe(EXIT.ok);
     expect(result.stdout).toBe("I cannot schedule from a one-off run.\n");
     expect(JSON.stringify(h.mock.chatRequests[1]?.body)).toContain("dawg -p run");
+  });
+});
+
+// Review (round 8): a durable CronCreate asks, and its prompt shows what it will send later.
+describe("the permission prompt for a durable scheduled prompt", () => {
+  it("shows the schedule and the whole prompt, hidden characters made visible", () => {
+    const prompt = `Refresh the cert\u001b[2J now\r\nthen ${"y".repeat(300)}\u202e done`;
+    const lines = permissionLines(
+      {
+        requestId: "r1",
+        toolCallId: "c1",
+        toolName: "CronCreate",
+        input: { cron: "0 * * * *", prompt, durable: true },
+        title: "Keep a scheduled prompt for this folder",
+        reason:
+          "No rule allows CronCreate. It runs by itself, with no one asked first, in later sessions of this folder.",
+        suggestions: [],
+        onceOnly: true,
+      },
+      "/p",
+    );
+    expect(lines).toEqual([
+      "Permission needed: Keep a scheduled prompt for this folder",
+      "  CronCreate, schedule 0 * * * * (repeats)",
+      "  Prompt it will send:",
+      "    Refresh the cert\\u{1b}[2J now",
+      `    then ${"y".repeat(300)}\\u{202e} done`,
+      "  No rule allows CronCreate. It runs by itself, with no one asked first, in later sessions of this folder.",
+    ]);
+    for (const line of lines) {
+      for (const hidden of ["\u001b", "\u202e", "\r"]) expect(line).not.toContain(hidden);
+    }
+  });
+
+  // Re-check (round 8): characters that take no space or look like nothing are written out too.
+  it("writes out zero-width, separator, filler and tag characters", () => {
+    const codes = [
+      0x200b, 0x2028, 0x2029, 0x2060, 0xfeff, 0xad, 0x34f, 0x180e, 0xfe0f, 0x115f, 0x3164, 0xffa0,
+      0xe0041,
+    ];
+    const text = codes.map((code) => `a${String.fromCodePoint(code)}`).join("");
+    expect(visiblePrompt(text)).toBe(codes.map((code) => `a\\u{${code.toString(16)}}`).join(""));
+    expect(visiblePrompt("tab\tand ascii stay")).toBe("tab\tand ascii stay");
+  });
+
+  // Re-check (round 8): the ask is what tells the person a durable task exists.
+  it("offers allow once and deny only, and does not take a as an answer", () => {
+    const request = {
+      requestId: "r1",
+      toolCallId: "c1",
+      toolName: "CronCreate",
+      input: { cron: "0 * * * *", prompt: "check", durable: true },
+      title: "Keep a scheduled prompt for this folder",
+      reason: "",
+      suggestions: [],
+      onceOnly: true,
+    };
+    expect(permissionQuestion(request)).toBe("Allow? y = once, n = deny (n <reason> to say why): ");
+    expect(permissionAnswer("a", request)).toBeNull();
+    expect(permissionAnswer("always", request)).toBeNull();
+    expect(permissionAnswer("y", request)).toEqual({ behavior: "allow", scope: "once" });
+    const usual = { ...request, onceOnly: undefined, suggestions: ["CronCreate"] };
+    expect(permissionAnswer("a", usual)).toEqual({ behavior: "allow", scope: "always" });
   });
 });

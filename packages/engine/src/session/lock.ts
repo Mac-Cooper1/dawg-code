@@ -10,9 +10,15 @@
  *
  * Known limit: if the owner died and its pid has since been reused by an unrelated process, the
  * lock looks live. The error names the lock file so a person can remove it.
+ *
+ * Review (round 8): a lock path that holds anything but a regular file (a FIFO, a link, a
+ * folder) is refused with an error naming it, never read through or waited on: reading a FIFO
+ * would wait for a writer for good. A regular file is read without following links or blocking,
+ * at most `MAX_LOCK_BYTES` of it; beyond that it is unreadable, so stale, as before.
  */
 import { randomBytes } from "node:crypto";
-import { readFile, stat, unlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, stat, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { type LockHolder, SessionStoreError } from "./errors.ts";
@@ -33,16 +39,43 @@ export interface LockHandle {
 type LockRead =
   | { kind: "missing" }
   | { kind: "unreadable" }
+  /** Review (round 8): something other than a regular file is at the lock's path. */
+  | { kind: "not-a-file" }
   | { kind: "held"; info: LockFileContents };
 
-export async function readLockFile(file: string): Promise<LockRead> {
-  let text: string;
+/** A lock file holds one short line; anything longer is not one of ours. */
+const MAX_LOCK_BYTES = 4096;
+
+/** The lock file's text; null when something other than a regular file is there. */
+async function readLockText(file: string): Promise<string | null> {
+  const info = await lstat(file);
+  if (!info.isFile()) return null;
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    text = await readFile(file, "utf8");
+    // No link followed, and nothing swapped in since the lstat waited on.
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    if (!(await handle.stat()).isFile()) return null;
+    const buffer = Buffer.alloc(MAX_LOCK_BYTES + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    // Too long to be a lock: unreadable, so stale, as a lock that does not parse.
+    return bytesRead > MAX_LOCK_BYTES ? "" : buffer.subarray(0, bytesRead).toString("utf8");
+  } catch (error) {
+    if (isErrno(error, "ELOOP")) return null;
+    throw error;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+export async function readLockFile(file: string): Promise<LockRead> {
+  let text: string | null;
+  try {
+    text = await readLockText(file);
   } catch (error) {
     if (isErrno(error, "ENOENT")) return { kind: "missing" };
     throw error;
   }
+  if (text === null) return { kind: "not-a-file" };
   try {
     const parsed = JSON.parse(text) as Partial<LockFileContents>;
     if (
@@ -104,6 +137,13 @@ export async function acquireLock(file: string, what: string): Promise<LockHandl
 
     const current = await readLockFile(file);
     if (current.kind === "missing") continue;
+    if (current.kind === "not-a-file") {
+      throw new SessionStoreError(
+        "corrupt",
+        `${what} cannot be locked: ${file} is not a regular file, so dawg does not use it. If no dawg process made it, delete it.`,
+        { lockFile: file },
+      );
+    }
     if (current.kind === "held" && isHolderLive(current.info)) {
       const { token: _token, ...holder } = current.info;
       throw new SessionStoreError(
@@ -139,7 +179,12 @@ async function clearStale(file: string, staleToken: string | null): Promise<void
   try {
     const current = await readLockFile(file);
     const currentToken = current.kind === "held" ? current.info.token : null;
-    if (current.kind !== "missing" && currentToken === staleToken) {
+    // Only a regular file is removed: whatever else is there is left for a person to see.
+    if (
+      current.kind !== "missing" &&
+      current.kind !== "not-a-file" &&
+      currentToken === staleToken
+    ) {
       await unlink(file).catch(() => {});
     }
   } finally {

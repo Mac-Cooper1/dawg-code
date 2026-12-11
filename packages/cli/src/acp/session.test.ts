@@ -21,6 +21,9 @@ interface Options {
   /** The engine's refusal of a request, if any. */
   refuse?: (method: string) => Error | null;
   allowedModes?: string[];
+  /** Round 8: the editor takes `plan_update` and `compaction_update`. */
+  plans?: boolean;
+  compaction?: boolean;
 }
 
 /** `startTurn` answers session.prompt: the turn's id, or a SessionBusy error to throw. */
@@ -69,6 +72,8 @@ function setup(
       client: client as never,
       acp: editor as never,
       notices: false,
+      plans: options.plans ?? false,
+      compaction: options.compaction ?? false,
       images: false,
       elicitation: options.elicitation ?? { form: false, url: false },
       answering: (_id: string, on: { questions: boolean; elicitation: boolean }) => {
@@ -609,5 +614,181 @@ describe("pages, subagents' forms and config options (round 7 follow-up review)"
     await ok;
     await tick();
     expect(configUpdates()).toHaveLength(1);
+  });
+});
+
+describe("plans, compactions and terminals (round 8)", () => {
+  const updates = (t: ReturnType<typeof setup>) =>
+    t.notified
+      .filter((n) => n.method === "session/update")
+      .map((n) => n.params.update as Record<string, unknown>);
+  const tasks = [
+    { content: "Read the code", status: "completed" },
+    { content: "Fix the bug", status: "in_progress", activeForm: "Fixing the bug" },
+  ];
+
+  it("sends the task list as `plan` to an editor that does not take plans by id", async () => {
+    const t = setup(async () => "turn-1");
+    t.event("tasks.updated", { tasks });
+    await tick(5);
+    expect(updates(t)).toEqual([
+      {
+        sessionUpdate: "plan",
+        entries: [
+          { content: "Read the code", priority: "medium", status: "completed" },
+          { content: "Fixing the bug", priority: "medium", status: "in_progress" },
+        ],
+      },
+    ]);
+  });
+
+  it("sends it as `plan_update` (and `plan_removed` once empty) to one that does", async () => {
+    const t = setup(async () => "turn-1", { plans: true });
+    t.event("tasks.updated", { tasks });
+    t.event("tasks.updated", { tasks: [] });
+    await tick(5);
+    expect(updates(t)).toEqual([
+      {
+        sessionUpdate: "plan_update",
+        plan: {
+          type: "items",
+          planId: "tasks",
+          entries: [
+            { content: "Read the code", priority: "medium", status: "completed" },
+            { content: "Fixing the bug", priority: "medium", status: "in_progress" },
+          ],
+        },
+      },
+      { sessionUpdate: "plan_removed", planId: "tasks" },
+    ]);
+  });
+
+  const started = {
+    compactionId: "c1",
+    turnId: null,
+    contextUsed: 900,
+    contextWindow: 1000,
+    focus: null,
+  };
+  const finished = {
+    compactionId: "c1",
+    outcome: "completed",
+    summary: "We fixed the bug.",
+    contextBefore: 9000,
+    contextAfter: 1200,
+    error: null,
+  };
+
+  it("tells an editor that takes compactions how one went, under its id", async () => {
+    const t = setup(async () => "turn-1", { compaction: true });
+    t.event("compaction.started", { ...started, trigger: "manual" });
+    t.event("compaction.finished", finished);
+    t.event("compaction.started", { ...started, compactionId: "c2", trigger: "auto" });
+    t.event("compaction.finished", {
+      ...finished,
+      compactionId: "c2",
+      outcome: "failed",
+      summary: null,
+      contextAfter: null,
+      error: { code: "model_error", message: "The model did not answer." },
+    });
+    t.event("compaction.started", { ...started, compactionId: "c3", trigger: "manual" });
+    t.event("compaction.finished", {
+      ...finished,
+      compactionId: "c3",
+      outcome: "interrupted",
+      summary: null,
+      contextAfter: null,
+    });
+    await tick(5);
+    expect(updates(t)).toEqual([
+      { sessionUpdate: "compaction_update", compactionId: "c1", status: "in_progress" },
+      {
+        sessionUpdate: "compaction_update",
+        compactionId: "c1",
+        status: "completed",
+        summary: [{ type: "text", text: "We fixed the bug." }],
+      },
+      { sessionUpdate: "compaction_update", compactionId: "c2", status: "in_progress" },
+      {
+        sessionUpdate: "compaction_update",
+        compactionId: "c2",
+        status: "failed",
+        error: "The model did not answer.",
+      },
+      { sessionUpdate: "compaction_update", compactionId: "c3", status: "in_progress" },
+      { sessionUpdate: "compaction_update", compactionId: "c3", status: "cancelled" },
+    ]);
+  });
+
+  it("tells any other editor in lines of dawg's own, never as a tool call", async () => {
+    const t = setup(async () => "turn-1");
+    t.event("compaction.started", { ...started, trigger: "auto" });
+    t.event("compaction.finished", finished);
+    await tick(5);
+    expect(updates(t)).toEqual([
+      {
+        sessionUpdate: "agent_message_chunk",
+        messageId: "compaction-c1-started",
+        content: {
+          type: "text",
+          text: "Compacting the conversation (the context is nearly full)...",
+        },
+      },
+      {
+        sessionUpdate: "agent_message_chunk",
+        messageId: "compaction-c1-finished",
+        content: {
+          type: "text",
+          text: "Compacted the conversation: its context went from 9,000 tokens to 1,200 tokens.",
+        },
+      },
+    ]);
+  });
+
+  it("shows a command's terminal in its call while it runs and once it ended", async () => {
+    const t = setup(async () => "turn-1");
+    t.event("tool.started", {
+      turnId: "turn-1",
+      toolCallId: "call-1",
+      toolName: "Bash",
+      input: { command: "npm test" },
+      title: "npm test",
+    });
+    t.session.showTerminal("call-1", "term-1");
+    t.event("tool.finished", {
+      turnId: "turn-1",
+      toolCallId: "call-1",
+      outcome: "success",
+      content: [{ type: "text", text: "ok" }],
+      display: {
+        kind: "command",
+        command: "npm test",
+        cwd: "/p",
+        exitCode: 1,
+        durationMs: 5,
+        timedOut: false,
+        interrupted: false,
+        backgroundTaskId: null,
+        outputPath: null,
+        output: "1 failed",
+        notes: [],
+      },
+      durationMs: 5,
+    });
+    await tick(5);
+    const [, running, done] = updates(t);
+    expect(running).toEqual({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-1",
+      status: "in_progress",
+      content: [{ type: "terminal", terminalId: "term-1" }],
+    });
+    expect(done?.content).toEqual([
+      { type: "terminal", terminalId: "term-1" },
+      expect.objectContaining({ type: "content" }),
+    ]);
+    // dawg's notes come after the terminal, without the output the terminal already shows.
+    expect(JSON.stringify(done?.content)).not.toContain("```");
   });
 });

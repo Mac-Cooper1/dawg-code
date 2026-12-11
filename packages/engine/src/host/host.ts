@@ -92,6 +92,25 @@ export interface EngineHost {
   readonly done: Promise<void>;
 }
 
+/**
+ * Added in review (round 8): which connections hold each session's own turns (`schedules.hold`).
+ * A session is held while any of its windows has a draft. Kept per runtime, not per session id:
+ * a session closed underneath a window (`/clear`, another window, deletion) takes its holds with
+ * it, and a reopened one starts with none, whatever a window that went away had set.
+ */
+const scheduleHolds = new WeakMap<SessionRuntime, Set<symbol>>();
+
+function setScheduleHold(runtime: SessionRuntime, holder: symbol, held: boolean): boolean {
+  const holders = scheduleHolds.get(runtime) ?? new Set<symbol>();
+  if (held) holders.add(holder);
+  else holders.delete(holder);
+  if (holders.size === 0) scheduleHolds.delete(runtime);
+  else scheduleHolds.set(runtime, holders);
+  const now = holders.size > 0;
+  if (!runtime.closed) runtime.holdScheduledTurns(now);
+  return now;
+}
+
 const ALL_ANSWERABLE: ClientCapabilities = {
   permissionPrompts: true,
   questions: true,
@@ -133,9 +152,16 @@ export function createEngineHost(
     return roots;
   }
 
-  /** Each session's commands: dawg's own, then its skills and custom commands (../skills). */
-  const sessionCommands = new WeakMap<SessionRuntime, CommandRegistry>();
-  const registryVersions = new WeakMap<SessionRuntime, number>();
+  /**
+   * Each session's commands: dawg's own, then its skills and custom commands (../skills). Round 8:
+   * with the version of its saved workflows they were made with, so a workflow saved or added
+   * while it is open becomes a command. Round 9: and the version of its skills, which
+   * `/reload-plugins` changes.
+   */
+  const sessionCommands = new WeakMap<
+    SessionRuntime,
+    { registry: CommandRegistry; version: number; skills: number }
+  >();
   /**
    * Round 7 follow-up: the saved and plugin workflows a session can run as commands, only where it
    * offers the Workflow tool (a main session whose settings leave workflows on when it opens).
@@ -148,15 +174,20 @@ export function createEngineHost(
   }
 
   function commandsOf(runtime: SessionRuntime): CommandRegistry {
-    let registry = sessionCommands.get(runtime);
-    // Round 9: built again when `/reload-plugins` gave the session other skills.
-    if (registry === undefined || registryVersions.get(runtime) !== runtime.skills.version) {
-      registry = sessionCommandRegistry(commands, runtime.skills, workflowCommandsOf(runtime));
-      sessionCommands.set(runtime, registry);
-      registryVersions.set(runtime, runtime.skills.version);
+    const version = runtime.agents?.workflows.version ?? 0;
+    const skills = runtime.skills.version;
+    let cached = sessionCommands.get(runtime);
+    if (cached === undefined || cached.version !== version || cached.skills !== skills) {
+      const registry = sessionCommandRegistry(
+        commands,
+        runtime.skills,
+        workflowCommandsOf(runtime),
+      );
+      cached = { registry, version, skills };
+      sessionCommands.set(runtime, cached);
     }
     // The prompts of its MCP servers, which may connect after it opened (../mcp).
-    return withMcpPrompts(registry, runtime);
+    return withMcpPrompts(cached.registry, runtime);
   }
 
   function snapshotOf(runtime: SessionRuntime): SessionSnapshot {
@@ -289,6 +320,16 @@ export function createEngineHost(
     });
   }
 
+  /** Round 8: the workflows of an open session that has this run, or the protocol's error. */
+  async function workflowsFor(sessionId: string, runId: string) {
+    const runtime = await requireOpen(sessionId);
+    const workflows = runtime.agents?.workflows ?? null;
+    if (workflows === null || !workflows.list().some((run) => run.runId === runId)) {
+      throw new RuntimeError("InvalidParams", `There is no workflow run ${runId} in this session.`);
+    }
+    return workflows;
+  }
+
   // -------------------------------------------------------------------------------------------
   // Handlers
   // -------------------------------------------------------------------------------------------
@@ -393,7 +434,8 @@ export function createEngineHost(
         const first = await firstTurn(runtime, params.prompt);
         if (first !== null) return first;
       }
-      return runtime.prompt(params.prompt);
+      // Round 8: a prompt the person typed may ask for a workflow with the `ultracode` keyword.
+      return runtime.prompt(params.prompt, params.typed === true ? { typed: true } : {});
     },
 
     "session.interrupt": async (params) => {
@@ -418,6 +460,8 @@ export function createEngineHost(
 
     "session.command": async (params) => {
       const runtime = await requireOpen(params.sessionId);
+      // Round 8: a workflow saved by hand since the last turn runs as a command at once.
+      await runtime.agents?.workflows.refresh();
       return runSessionCommand(runtime, params.name, params.args);
     },
 
@@ -471,6 +515,12 @@ export function createEngineHost(
       return { cancelled: runtime.cancelSchedule(params.id) };
     },
 
+    // Added in review (round 8): the composer's draft holds the turns the session starts itself.
+    "schedules.hold": async (params) => {
+      const runtime = await requireOpen(params.sessionId);
+      return { held: setScheduleHold(runtime, holder, params.held) };
+    },
+
     // Round 7: the person stops a workflow run and its agents (../workflows).
     "workflow.cancel": async (params) => {
       const runtime = await requireOpen(params.sessionId);
@@ -483,6 +533,20 @@ export function createEngineHost(
       }
       return { stopped: await workflows.stop(params.runId) };
     },
+
+    // Round 8: pausing, resuming, restarting one agent and saving a run (../workflows).
+    "workflow.pause": async (params) =>
+      (await workflowsFor(params.sessionId, params.runId)).pause(params.runId),
+    "workflow.resume": async (params) =>
+      (await workflowsFor(params.sessionId, params.runId)).resume(params.runId),
+    "workflow.restartAgent": async (params) =>
+      (await workflowsFor(params.sessionId, params.runId)).restartAgent(params.runId, params.index),
+    "workflow.save": async (params) =>
+      (await workflowsFor(params.sessionId, params.runId)).save(params.runId, {
+        ...(params.name === undefined ? {} : { name: params.name }),
+        ...(params.location === undefined ? {} : { location: params.location }),
+        ...(params.overwrite === undefined ? {} : { overwrite: params.overwrite }),
+      }),
 
     "subagent.stop": async (params) => {
       const runtime = await requireOpen(params.sessionId);
@@ -704,10 +768,18 @@ export function createEngineHost(
 
   // One subscription for the whole engine; only sessions open here are forwarded. Events reach
   // this listener synchronously as they are emitted, so they go out in `seq` order.
+  // Round 8: the sessions of subagents of sessions forwarded here, for a client that asked for
+  // their events (`capabilities.subagentEvents`). Requests on them still find nothing open.
+  const children = new Set<string>();
   const stopEvents = engine.subscribe((event) => {
     const sessionId = event.payload.sessionId;
-    if (!open.has(sessionId)) return;
-    if (event.event === "session.deleted") {
+    const child = children.has(sessionId) && !open.has(sessionId);
+    if (!open.has(sessionId) && !child) return;
+    if (event.event === "subagent.updated" && capabilities.subagentEvents === true) {
+      const agent = event.payload.agent as { sessionId?: unknown } | undefined;
+      if (typeof agent?.sessionId === "string") children.add(agent.sessionId);
+    }
+    if (event.event === "session.deleted" && !child) {
       // The session's last event: it is no longer open here, and requests on it find nothing.
       open.delete(sessionId);
       attachments.detach(sessionId, holder);
@@ -730,6 +802,8 @@ export function createEngineHost(
   async function release(sessionId: string): Promise<void> {
     const remaining = attachments.detach(sessionId, holder);
     const runtime = engine.get(sessionId);
+    // Review (round 8): a draft in a window that went away holds nothing any more.
+    if (runtime !== undefined) setScheduleHold(runtime, holder, false);
     if (runtime === undefined || runtime.closed) return;
     // Round 6: this connection no longer shows the session's pull request.
     runtime.pullRequest?.watch(holder, false);

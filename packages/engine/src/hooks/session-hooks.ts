@@ -46,6 +46,7 @@ import {
 } from "@dawg/protocol";
 import type { UtilityModel } from "../contracts/web.ts";
 import type { Emit } from "../loop/types.ts";
+import type { SessionCron } from "../schedule/runner.ts";
 import { canonicalJson, definitionsIn, hookId, needsConsent } from "../trust/definitions.ts";
 import type { CodeTrust } from "../trust/index.ts";
 import { type HookAgents, runAgentHook } from "./agent.ts";
@@ -176,6 +177,13 @@ export interface SessionHooksOptions {
    * to them.
    */
   callbackHooks?: readonly CallbackHook[];
+  /**
+   * Added (Phase 5, round 8): what can wake the session (`session_crons` in Stop's and
+   * SubagentStop's input, hooks reference "Stop input"): its scheduled tasks, loops' wakeups and
+   * its folder's durable tasks. Null, or absent, where it keeps none (a subagent's own session):
+   * the field is then left out, as documented when the registry is not reachable.
+   */
+  sessionCrons?: () => readonly SessionCron[] | null;
 }
 
 /** What hooks ask of the session, beyond the decision their event takes. */
@@ -530,6 +538,12 @@ export class SessionHooks {
     );
   }
 
+  /** Round 8: `session_crons` for Stop and SubagentStop, or nothing where there are none. */
+  #sessionCrons(): { session_crons?: SessionCron[] } {
+    const crons = this.#o.sessionCrons?.() ?? null;
+    return crons === null ? {} : { session_crons: crons.map((c) => ({ ...c })) };
+  }
+
   /** A new turn: `stop_hook_active` starts false again. */
   turnStarted(): void {
     this.#stopActive = false;
@@ -796,6 +810,7 @@ export class SessionHooks {
       fields: {
         stop_hook_active: this.#stopActive,
         last_assistant_message: turn.lastMessage ?? "",
+        ...this.#sessionCrons(),
       },
       turnId: turn.turnId,
       toolCallId: null,
@@ -925,6 +940,8 @@ export class SessionHooks {
         agent_transcript_path: agent.transcriptPath,
         stop_hook_active: agent.stopHookActive,
         last_assistant_message: agent.lastMessage ?? "",
+        // Round 8: the parent session's, as documented.
+        ...this.#sessionCrons(),
       },
       turnId: agent.turnId,
       toolCallId: null,

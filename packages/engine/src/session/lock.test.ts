@@ -1,5 +1,5 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,6 +114,14 @@ describe("one writer per session", () => {
     await writeFile(lockFile, "{garbage");
     const lock = await acquireLock(lockFile, "x");
     await lock.release();
+  });
+
+  // Added in review (round 8): a FIFO there once made the read block for good.
+  it("refuses a lock path that is not a regular file, at once, and leaves it alone", async () => {
+    const lockFile = path.join(t.root, "fifo.lock");
+    execFileSync("mkfifo", [lockFile]);
+    await expect(acquireLock(lockFile, "x")).rejects.toThrow(/is not a regular file/);
+    expect((await stat(lockFile)).isFIFO()).toBe(true);
   });
 
   it("does not let two racing takeovers of a stale lock both win", async () => {

@@ -67,6 +67,13 @@ export const ClientCapabilitiesSchema = z
     planApproval: z.boolean().default(true),
     /** An MCP server's requests for input (form and URL modes); headless runs turn it off. */
     elicitation: z.boolean().default(true),
+    /**
+     * Added (Phase 5, round 8): also send the events of the subagents (their own sessions) of the
+     * sessions open on this connection, as `@dawg/sdk` turns them into messages. Off by default.
+     */
+    subagentEvents: z.boolean().optional(),
+    /** Added (Phase 5, round 8): stream tool calls' input on `message.delta` (library.ts). */
+    toolInputDeltas: z.boolean().optional(),
   })
   .prefault({});
 export type ClientCapabilities = z.infer<typeof ClientCapabilitiesSchema>;
@@ -250,6 +257,12 @@ export const SessionDeleteParamsSchema = z.object({
 export const SessionPromptParamsSchema = z.object({
   sessionId: SessionIdSchema,
   prompt: PromptSchema,
+  /**
+   * Added (round 8): true when the person typed the prompt themselves (the app's composer, the
+   * interactive CLI). Only such a prompt may ask for a workflow with the `ultracode` keyword;
+   * `-p`, scheduled prompts and SDK input leave it out.
+   */
+  typed: z.boolean().optional(),
 });
 
 export const SessionPromptResultSchema = z.object({
@@ -504,12 +517,18 @@ export const methods = {
   },
   "background.stop": { params: BackgroundStopParamsSchema, result: BackgroundStopResultSchema },
   "schedules.cancel": schedules.SchedulesCancelMethod,
+  // Added in review (round 8): the composer's draft holds the turns the engine starts by itself.
+  "schedules.hold": schedules.SchedulesHoldMethod,
   "subagent.stop": {
     params: subagents.SubagentStopParamsSchema,
     result: subagents.SubagentStopResultSchema,
   },
   "subagent.send": subagents.SubagentSendMethod,
   "workflow.cancel": workflows.WorkflowCancelMethod,
+  "workflow.pause": workflows.WorkflowPauseMethod,
+  "workflow.resume": workflows.WorkflowResumeMethod,
+  "workflow.restartAgent": workflows.WorkflowRestartAgentMethod,
+  "workflow.save": workflows.WorkflowSaveMethod,
   "project.inspect": { params: ProjectInspectParamsSchema, result: CompatReportSchema },
   "project.trust": { params: ProjectTrustParamsSchema, result: ProjectTrustResultSchema },
   // Round 8: auto mode's rules for Settings → Permissions, as `dawg auto-mode` shows them.

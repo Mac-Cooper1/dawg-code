@@ -23,6 +23,7 @@ import {
   type Server,
   type SessionSnapshot,
   type SessionSummary,
+  type WorkflowRun,
 } from "@dawg/protocol";
 import { makeEvent, makeSnapshot, makeSummary, T0 } from "./streams.ts";
 
@@ -136,6 +137,8 @@ export class FakeEngine {
   private readonly options: FakeEngineOptions;
   private time = T0;
   private counter = 0;
+  /** Round 8: the files `workflow.save` wrote, by path. */
+  readonly savedWorkflows = new Set<string>();
 
   constructor(options: FakeEngineOptions = {}) {
     this.options = options;
@@ -247,6 +250,15 @@ export class FakeEngine {
       case "schedules.updated": {
         const { tasks, active, inactiveReason } = event.payload;
         session.snapshot = { ...session.snapshot, schedules: { tasks, active, inactiveReason } };
+        break;
+      }
+      // Round 8: and the workflow commands it now has.
+      case "workflowCommands.updated": {
+        const others = session.snapshot.commands.filter((command) => command.workflow !== true);
+        session.snapshot = {
+          ...session.snapshot,
+          commands: [...others, ...event.payload.commands],
+        };
         break;
       }
       // Round 7: and the latest state of each workflow run.
@@ -570,6 +582,11 @@ export class FakeEngine {
         });
         return { stopped: true };
       },
+      // Review (round 8): the composer's draft holds the session's own turns.
+      "schedules.hold": (params) => {
+        known(params.sessionId);
+        return { held: params.held };
+      },
       // Round 6: cancels a scheduled prompt or loop the snapshot lists.
       "schedules.cancel": (params) => {
         const state = known(params.sessionId).snapshot.schedules;
@@ -609,6 +626,83 @@ export class FakeEngine {
           },
         });
         return { stopped: true };
+      },
+      // Round 8: pauses and resumes a running run the snapshot lists.
+      "workflow.pause": (params) => {
+        const run = this.workflowRun(params.sessionId, params.runId);
+        if (run.status !== "running") {
+          return { paused: false, reason: "That workflow has already ended." };
+        }
+        if (run.paused !== true) {
+          this.emit(params.sessionId, "workflow.updated", { run: { ...run, paused: true } });
+        }
+        return { paused: true, reason: null };
+      },
+      "workflow.resume": (params) => {
+        const run = this.workflowRun(params.sessionId, params.runId);
+        if (run.status !== "running") {
+          return { resumed: false, reason: "That workflow has already ended." };
+        }
+        if (run.paused === true) {
+          this.emit(params.sessionId, "workflow.updated", { run: { ...run, paused: false } });
+        }
+        return { resumed: true, reason: null };
+      },
+      // Round 8: a running agent starts over on its next attempt.
+      "workflow.restartAgent": (params) => {
+        const run = this.workflowRun(params.sessionId, params.runId);
+        const agent = run.phases
+          .flatMap((phase) => phase.agents)
+          .find((candidate) => candidate.index === params.index);
+        if (run.status !== "running" || agent?.state !== "running") {
+          return { restarted: false, reason: "Only a running agent can be restarted." };
+        }
+        const restarted = {
+          ...agent,
+          attempt: (agent.attempt ?? 1) + 1,
+          retryReason: "restarted" as const,
+          activity: null,
+          startedAt: this.time + 100,
+        };
+        this.emit(params.sessionId, "workflow.updated", {
+          run: {
+            ...run,
+            phases: run.phases.map((phase) => ({
+              ...phase,
+              agents: phase.agents.map((a) => (a.index === params.index ? restarted : a)),
+            })),
+          },
+        });
+        return { restarted: true, reason: null };
+      },
+      // Round 8: saves the script; a name already saved needs `overwrite`.
+      "workflow.save": (params) => {
+        const run = this.workflowRun(params.sessionId, params.runId);
+        const name = params.name ?? run.name;
+        const dir =
+          params.location === "user"
+            ? "/Users/you/.dawg/workflows"
+            : `${known(params.sessionId).summary.cwd}/.dawg/workflows`;
+        const path = `${dir}/${name}.js`;
+        if (this.savedWorkflows.has(path) && params.overwrite !== true) {
+          return {
+            saved: false,
+            path,
+            name,
+            exists: true,
+            reason: `A saved workflow called ${name} is already there.`,
+          };
+        }
+        this.savedWorkflows.add(path);
+        const commands = [...this.savedWorkflows].map((saved) => ({
+          name: saved.slice(saved.lastIndexOf("/") + 1, -".js".length),
+          description: "A saved workflow",
+          argumentHint: "[args]",
+          source: saved.startsWith("/Users/you/.dawg/") ? ("user" as const) : ("project" as const),
+          workflow: true as const,
+        }));
+        this.emit(params.sessionId, "workflowCommands.updated", { commands });
+        return { saved: true, path, name, exists: false, reason: null };
       },
       // Round 6: the pull request the snapshot holds; a failing Actions job's log is canned.
       "pullRequest.status": (params) => ({
@@ -910,6 +1004,15 @@ export class FakeEngine {
     const task = session.snapshot.background.find((candidate) => candidate.taskId === taskId);
     if (!task) throw new RpcError(ErrorCodes.InvalidParams, `No background command ${taskId}`);
     return task;
+  }
+
+  /** Round 8: a workflow run the session's snapshot lists. */
+  private workflowRun(sessionId: string, runId: string): WorkflowRun {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new RpcError(ErrorCodes.SessionNotFound, `No session ${sessionId}`);
+    const run = (session.snapshot.workflows ?? []).find((candidate) => candidate.runId === runId);
+    if (!run) throw new RpcError(ErrorCodes.InvalidParams, `No workflow run ${runId}`);
+    return run;
   }
 
   private answer(sessionId: string, requestId: string): Record<string, never> {

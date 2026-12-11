@@ -170,7 +170,8 @@ const settingsPage = (name: string) =>
   page
     .getByRole("navigation", { name: "Settings pages" })
     .getByRole("button", { name, exact: true });
-const backToSessions = () => page.getByRole("button", { name: "Back to sessions" });
+// Exact: on Settings → Shortcuts, "Edit the shortcut for Back to sessions" is a button too.
+const backToSessions = () => page.getByRole("button", { name: "Back to sessions", exact: true });
 const allowOnce = () => page.getByRole("button", { name: /^Allow once/, disabled: false });
 const dockBadge = () => app?.evaluate(({ app: electronApp }) => electronApp.dock?.getBadge() ?? "");
 
