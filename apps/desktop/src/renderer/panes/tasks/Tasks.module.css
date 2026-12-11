@@ -337,6 +337,30 @@
   font-weight: 600;
 }
 
+/* Round 8: a paused run, and the large-workflow warning. */
+
+.mark[data-status="paused"] {
+  color: var(--ink-2);
+}
+
+.workflowWarning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  background: var(--amber-bg);
+  color: var(--amber);
+  font-size: var(--text-sm);
+  line-height: var(--leading);
+  overflow-wrap: anywhere;
+}
+
+.workflowWarning svg {
+  margin-top: 2px;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

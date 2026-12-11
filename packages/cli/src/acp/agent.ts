@@ -9,6 +9,13 @@
  * `session/list`, `session/resume`, `session/close` and `session/delete`. Sessions carry config
  * options (model, effort, mode). No authentication: everything is local.
  *
+ * Round 8, from ACP's unstable methods (the library's `/unstable` entry, used throughout):
+ * `session/fork` (of a whole session: dawg announces no cursors), `session/set_title`,
+ * `session/status`, and `session/archive` and `session/unarchive` with the `archived` filter of
+ * `session/list`. The rest (providers, quota, `mcp/message`, `session/options`, cursors, prompt
+ * suggestions) is not offered. An editor that offers its file system or terminals gets the
+ * session's file tools and foreground commands (./files.ts, ./terminals.ts).
+ *
  * - `session/close` cancels the session's work as `session/cancel` does, then releases it here
  *   as the end of the connection would: its turn ends, and what it started is stopped. It can be
  *   loaded or resumed again. A session that is not open here is already closed (`{}`).
@@ -30,8 +37,9 @@ import {
   PROTOCOL_VERSION,
   RequestError,
   type Stream,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import { loadSettings } from "@dawg/compat";
+import type { ClientAccess } from "@dawg/engine";
 import {
   type Client,
   type CompatItem,
@@ -47,8 +55,10 @@ import { settingsFlagsFrom } from "../engine.ts";
 import type { ModelChoice } from "../models.ts";
 import { contextWindowWarning } from "../session.ts";
 import { approvalLines } from "../trust.ts";
+import { editorFiles } from "./files.ts";
 import { AcpSession, acpError } from "./session.ts";
-import { bounded, mcpServersFrom } from "./translate.ts";
+import { editorTerminal } from "./terminals.ts";
+import { bounded, label, mcpServersFrom } from "./translate.ts";
 
 export interface AcpAgentDeps {
   /** dawg's protocol client, on the in-process engine. */
@@ -68,6 +78,13 @@ export interface AcpAgentDeps {
   /** Whether the engine may put questions and MCP forms to this client, for one session. */
   answering: (sessionId: string, on: { questions: boolean; elicitation: boolean }) => void;
   /**
+   * Round 8: where one session's file tools and Bash work, the editor's files and terminals;
+   * null puts them back on this Mac.
+   */
+  clientAccess: (sessionId: string, access: ClientAccess | null) => void;
+  /** Round 8: one session's folders now, its working directory and added directories. */
+  roots: (sessionId: string) => readonly string[];
+  /**
    * `--approve-project-code`: approves what the project defines now, for this process only.
    * The items it approved; null when nothing waited.
    */
@@ -82,6 +99,12 @@ export interface AcpAgent {
   closed: Promise<void>;
   close(): void;
 }
+
+/** How many of the engine's pages (100 sessions each) one `session/list` reads at most. */
+const LIST_PAGES = 50;
+
+/** The longest title dawg keeps (as the engine's `session.rename`). */
+const MAX_TITLE = 200;
 
 /** How long the list of models is kept before the endpoint is asked again. */
 const MODEL_LIST_MS = 30_000;
@@ -229,6 +252,17 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
     return null;
   };
 
+  /** A stored session, archived or not, or -32002 for one there is not (round 8). */
+  const known = async (sessionId: string): Promise<SessionSummary> => {
+    const found = await listed(sessionId, true).catch((error: unknown) => {
+      throw acpError(error);
+    });
+    if (found === null) {
+      throw new RequestError(-32002, `There is no session ${sessionId}.`, { sessionId });
+    }
+    return found;
+  };
+
   /** A stored session's folder, or null when it is not listed. */
   const storedFolder = async (sessionId: string): Promise<string | null> =>
     (await listed(sessionId, true))?.cwd ?? null;
@@ -245,6 +279,8 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
       client,
       acp: connection.client,
       notices: capabilities.session?.notices != null,
+      plans: capabilities.plan != null,
+      compaction: capabilities.session?.compaction != null,
       images,
       // ACP: a mode is advertised only by its own non-null field; `{}` advertises none.
       elicitation: {
@@ -276,10 +312,41 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
           sessions.delete(session.id);
           closing.delete(session.id);
           session.close();
+          deps.clientAccess(session.id, null);
         });
       closing.set(session.id, done);
     }
     return done;
+  };
+
+  /**
+   * Round 8: the editor's files and terminals for one session, as far as the editor offers them
+   * (`fs.readTextFile`, `fs.writeTextFile`, `terminal`), or null for none.
+   */
+  const editorAccess = (session: AcpSession): ClientAccess | null => {
+    if (connection === null) return null;
+    const acp = connection.client;
+    const read = capabilities.fs?.readTextFile === true;
+    const write = capabilities.fs?.writeTextFile === true;
+    const access: ClientAccess = {};
+    if (read || write) {
+      access.files = editorFiles({
+        acp,
+        sessionId: session.id,
+        read,
+        write,
+        roots: () => deps.roots(session.id),
+      });
+    }
+    if (capabilities.terminal === true) {
+      access.terminal = editorTerminal({
+        acp,
+        sessionId: session.id,
+        show: (toolCallId, terminalId) => session.showTerminal(toolCallId, terminalId),
+        log: verbose,
+      });
+    }
+    return access.files === undefined && access.terminal === undefined ? null : access;
   };
 
   /** Makes the `AcpSession` for an opened dawg session, and registers it. */
@@ -292,6 +359,8 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
     session.setModelChoices(await models());
     if (hold) session.holdLiveEvents();
     sessions.set(session.id, session);
+    const access = editorAccess(session);
+    if (access !== null) deps.clientAccess(session.id, access);
     for (const event of early.get(session.id) ?? []) session.handle(event);
     early.delete(session.id);
     if (approved !== null) session.addNotice("Project code approved for this run", approved);
@@ -351,7 +420,17 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
           loadSession: true,
           promptCapabilities: { image: images, audio: false, embeddedContext: true },
           mcpCapabilities: { http: true, sse: true },
-          sessionCapabilities: { list: {}, resume: {}, close: {}, delete: {} },
+          sessionCapabilities: {
+            list: {},
+            resume: {},
+            close: {},
+            delete: {},
+            // Round 8, unstable.
+            fork: {},
+            archive: {},
+            status: {},
+            title: {},
+          },
         },
         authMethods: [],
         agentInfo: { name: "dawg", title: "dawg", version: deps.version },
@@ -397,9 +476,10 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
     })
     .onRequest("session/delete", async ({ params }) => {
       const { sessionId } = params;
-      // Only what `session/list` shows this editor (archived sessions are not listed). An id it
-      // does not show is an error, under the code ACP clients take as "already gone".
-      const found = await listed(sessionId, false).catch((error: unknown) => {
+      // Only what `session/list` can show this editor (archived sessions too, since round 8's
+      // `archived` filter). An id it cannot show is an error, under the code ACP clients take as
+      // "already gone".
+      const found = await listed(sessionId, true).catch((error: unknown) => {
         throw acpError(error);
       });
       if (found === null) {
@@ -423,17 +503,118 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
         list.projectDir = params.cwd;
       }
       if (params.cursor != null) list.cursor = params.cursor;
-      const result = await client.request("session.list", list).catch((error: unknown) => {
-        throw acpError(error);
-      });
+      // Round 8 (unstable): archived sessions are left out unless the editor asks for them.
+      const filter = params.archived ?? "exclude";
+      if (filter !== "exclude" && filter !== "include" && filter !== "only") {
+        throw new RequestError(-32602, `"archived" is exclude, include or only, not "${filter}".`);
+      }
+      if (filter !== "exclude") list.includeArchived = true;
+      // "only" filters before paging (review fix): the engine's pages are read until 100
+      // archived sessions are found or there are no more (at most `LIST_PAGES` pages), so no
+      // page is short but the last.
+      const found: SessionSummary[] = [];
+      let nextCursor: string | null = null;
+      for (let page = 0; page < LIST_PAGES; page++) {
+        const result = await client.request("session.list", list).catch((error: unknown) => {
+          throw acpError(error);
+        });
+        found.push(...result.sessions.filter((s) => filter !== "only" || s.archived));
+        nextCursor = result.nextCursor;
+        if (filter !== "only" || found.length >= 100 || nextCursor === null) break;
+        list.cursor = nextCursor;
+      }
       return {
-        sessions: result.sessions.map((s) => ({
+        sessions: found.map((s) => ({
           sessionId: s.id,
           cwd: s.cwd,
           title: s.title,
           updatedAt: new Date(s.lastActivityAt).toISOString(),
+          archived: s.archived,
         })),
-        nextCursor: result.nextCursor,
+        nextCursor,
+      };
+    })
+    .onRequest("session/status", async ({ params }) => {
+      // Open here (in memory), or stored; it opens nothing.
+      if (sessions.has(params.sessionId)) return { status: "open" };
+      await known(params.sessionId);
+      return { status: "saved" };
+    })
+    .onRequest("session/set_title", async ({ params }) => {
+      await known(params.sessionId);
+      const title = label(params.title.trim(), MAX_TITLE);
+      if (title === "") throw new RequestError(-32602, "A title needs at least one character.");
+      const { session } = await client
+        .request("session.rename", { sessionId: params.sessionId, title })
+        .catch((error: unknown) => {
+          throw acpError(error);
+        });
+      return { title: session.title ?? title };
+    })
+    .onRequest("session/archive", async ({ params }) => {
+      await known(params.sessionId);
+      // As `session/close` first: its work is cancelled and it is no longer open here.
+      const open = sessions.get(params.sessionId);
+      if (open !== undefined) await closeHere(open);
+      else await closing.get(params.sessionId);
+      await client
+        .request("session.archive", { sessionId: params.sessionId, archived: true })
+        .catch((error: unknown) => {
+          throw acpError(error);
+        });
+      return {};
+    })
+    .onRequest("session/unarchive", async ({ params }) => {
+      await known(params.sessionId);
+      await client
+        .request("session.archive", { sessionId: params.sessionId, archived: false })
+        .catch((error: unknown) => {
+          throw acpError(error);
+        });
+      return {};
+    })
+    .onRequest("session/fork", async ({ params }) => {
+      absolute(params.cwd, "cwd");
+      // dawg announces no cursors, so any cursor is one it did not announce.
+      if (params.cursorId != null) {
+        throw new RequestError(-32602, `There is no cursor "${params.cursorId}" to fork at.`);
+      }
+      if ((params.additionalDirectories ?? []).length > 0) {
+        throw new RequestError(-32602, "dawg acp does not take additional directories.");
+      }
+      // As for `session/load`: a stored session forks only from its own folder, into it.
+      const source = await listed(params.sessionId, true).catch((error: unknown) => {
+        throw acpError(error);
+      });
+      if (source === null) {
+        throw new RequestError(-32002, `There is no session ${params.sessionId} to fork.`, {
+          sessionId: params.sessionId,
+        });
+      }
+      if (!(await sameFolder(source.cwd, params.cwd))) throw notFromHere(source.id, source.cwd);
+      const approved = await approveForRun(source.projectDir);
+      const fork: MethodParams<"session.fork"> = { sessionId: params.sessionId, cwd: source.cwd };
+      let snapshot = await client.request("session.fork", fork).catch((error: unknown) => {
+        throw acpError(error);
+      });
+      // The editor's MCP servers for the new session, as `session/new` takes them: the engine
+      // forks without them, so the fork is opened again with them, before the editor has it.
+      const servers = mcpServersFrom(params.mcpServers ?? []);
+      if (servers !== null) {
+        const id = snapshot.session.id;
+        await deps.closeSession(id);
+        snapshot = await client
+          .request("session.resume", { sessionId: id, mcpServers: servers })
+          .catch((error: unknown) => {
+            throw acpError(error);
+          });
+      }
+      const session = await adopt(snapshot, false, approved);
+      setTimeout(() => session.announce(), 0);
+      return {
+        sessionId: session.id,
+        modes: session.modeState(),
+        configOptions: session.configOptions(),
       };
     })
     .onRequest("session/prompt", ({ params }) =>
@@ -457,7 +638,10 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
   const opened = connection;
   const closed = opened.closed.then(() => {
     stopEvents();
-    for (const session of sessions.values()) session.close();
+    for (const session of sessions.values()) {
+      session.close();
+      deps.clientAccess(session.id, null);
+    }
   });
   return {
     connection: opened,

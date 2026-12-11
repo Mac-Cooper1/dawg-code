@@ -500,7 +500,12 @@ describe("submit", () => {
     actions(harness).setDraft("s1", "Fix it");
     await actions(harness).submit("s1", "Fix it");
     expect(engine.callsOf("session.prompt")).toEqual([
-      { sessionId: "s1", prompt: { content: [{ type: "text", text: "Fix it" }], mentions: [] } },
+      {
+        sessionId: "s1",
+        prompt: { content: [{ type: "text", text: "Fix it" }], mentions: [] },
+        // Round 8: typed in the composer, so the `ultracode` keyword counts.
+        typed: true,
+      },
     ]);
     expect(state(harness).ui.drafts.s1).toBeUndefined();
 

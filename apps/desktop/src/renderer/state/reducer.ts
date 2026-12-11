@@ -10,6 +10,7 @@
  */
 import type {
   BackgroundTask,
+  CommandInfo,
   EngineEvent,
   PendingRequest,
   SessionId,
@@ -425,6 +426,10 @@ function applyEvent(draft: Draft, event: EngineEvent, live: boolean): void {
     case "workflow.updated":
       session.workflows = withWorkflow(session.workflows ?? [], event.payload.run);
       return;
+    // Round 8: a saved or plugin workflow appeared (or went) while the session was open.
+    case "workflowCommands.updated":
+      session.commands = withWorkflowCommands(session.commands, event.payload.commands);
+      return;
     case "compaction.started":
       session.compactionId = event.payload.compactionId;
       touch(session, event.payload.time);
@@ -464,6 +469,19 @@ function withWorkflow(list: WorkflowRun[], run: WorkflowRun): WorkflowRun[] {
   const index = list.findIndex((candidate) => candidate.runId === run.runId);
   if (index === -1) return [...list, run];
   return list.map((candidate, i) => (i === index ? run : candidate));
+}
+
+/**
+ * Round 8: the commands with their workflow ones replaced by `workflows`. The others keep their
+ * names first, as in the engine: a workflow whose name one of them has gets no command.
+ */
+function withWorkflowCommands(
+  list: CommandInfo[],
+  workflows: readonly CommandInfo[],
+): CommandInfo[] {
+  const others = list.filter((command) => command.workflow !== true);
+  const taken = new Set(others.map((command) => command.name));
+  return [...others, ...workflows.filter((command) => !taken.has(command.name))];
 }
 
 function withSubagent(list: SubagentInfo[], agent: SubagentInfo): SubagentInfo[] {

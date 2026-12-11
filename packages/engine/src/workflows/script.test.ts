@@ -1,6 +1,6 @@
 /** Reading a workflow script's `meta` without running it. */
 import { describe, expect, it } from "vitest";
-import { isCommandName, mentionsImport, parseScript } from "./script.ts";
+import { isCommandName, mentionsImport, parseScript, withMetaName } from "./script.ts";
 
 describe("parseScript", () => {
   it("reads meta as written, and keeps the body's line numbers", () => {
@@ -70,6 +70,46 @@ return x`);
     expect(() =>
       parseScript(`export const meta = { name: 'x', description: 'y' }\n${"//".repeat(200_000)}`),
     ).toThrow(/at most/);
+  });
+});
+
+describe("line breaks as the interpreter reads them (round 8 review)", () => {
+  const META = "export const meta = { name: 'a', description: 'D.' }";
+
+  it("ends a comment after meta at a carriage return, U+2028 or U+2029, so what follows runs", () => {
+    for (const lineBreak of ["\r", "\u2028", "\u2029"]) {
+      const script = `${META} // note${lineBreak}await agent('x');\nreturn 1\n`;
+      const { body } = parseScript(script);
+      expect(body).toContain("await agent('x');");
+      // The blanked meta keeps every line break, so line numbers stay the file's.
+      expect(body.length).toBe(script.length);
+      expect(body.indexOf(lineBreak)).toBe(script.indexOf(lineBreak));
+      // Saved under another name, the copy runs the same code, and nothing more is blanked.
+      const renamed = withMetaName(script, "b");
+      expect(renamed.endsWith(` // note${lineBreak}await agent('x');\nreturn 1\n`)).toBe(true);
+      expect(parseScript(renamed).body).toContain("await agent('x');");
+    }
+  });
+
+  it("finds import after a comment or a regular expression that such a break ends", () => {
+    for (const lineBreak of ["\r", "\u2028", "\u2029"]) {
+      expect(mentionsImport(`// note${lineBreak}import('node:fs')`)).toBe(true);
+      expect(mentionsImport(`const r = /a/${lineBreak}import('node:fs')`)).toBe(true);
+      expect(() => parseScript(`${META}\n// note${lineBreak}import('node:fs')`)).toThrow(/import/);
+    }
+    // A string in meta may not hold a raw carriage return, and a name may not hold any break.
+    expect(() => parseScript("export const meta = { name: 'a\rb', description: '' }")).toThrow(
+      /never closed/,
+    );
+    expect(() => parseScript("export const meta = { name: 'a\u2028b', description: '' }")).toThrow(
+      /one line/,
+    );
+  });
+
+  it("counts lines in an error as the interpreter does", () => {
+    // A lone carriage return, U+2028 and a line feed are three breaks; CR LF is one.
+    expect(() => parseScript("\r\u2028\nexport const meta = { name: x }")).toThrow(/on line 4/);
+    expect(() => parseScript("\r\n\r\nexport const meta = { name: x }")).toThrow(/on line 3/);
   });
 });
 

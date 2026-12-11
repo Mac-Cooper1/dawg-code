@@ -11,6 +11,18 @@ export {
   wallTime,
   type Zone,
 } from "./cron.ts";
+export {
+  type DurableFiring,
+  type DurableMember,
+  DurableSchedules,
+  MISSED_RUN_WINDOW_MS,
+} from "./durable.ts";
+export {
+  DURABLE_DIR,
+  DurableTaskStore,
+  MAX_DURABLE_PER_FOLDER,
+  MAX_DURABLE_TASKS,
+} from "./durable-store.ts";
 export { intervalToCron, type LoopArguments, parseLoopArguments } from "./interval.ts";
 export {
   FIVE_MINUTE_LEAD_MS,
@@ -32,6 +44,7 @@ export {
   NON_INTERACTIVE_REASON,
   type ScheduleHost,
   ScheduleRunner,
+  type SessionCron,
   scheduleRunnerOf,
   schedulesFromEvents,
 } from "./runner.ts";

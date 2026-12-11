@@ -371,7 +371,16 @@ describe("Bash leftover processes", () => {
     const { text } = await s.call({
       command: `nohup sleep ${MARK} >/dev/null 2>&1 & echo $! > s.pid`,
     });
-    expect(text).toBe("(no output)");
+    // Review fix (round 8): listed as a background command, which the model is told.
+    expect(text).toBe(
+      "The command left processes running. They are listed as background task bash-1, stopped with the session; stop them sooner with TaskStop.",
+    );
+    expect(getBackgroundTasks(s.state).running()).toMatchObject([
+      {
+        id: "bash-1",
+        description: `Left running by: nohup sleep ${MARK} >/dev/null 2>&1 & echo $! > s.pid`,
+      },
+    ]);
     const pid = await readPid(path.join(root, "s.pid"));
     expect(processAlive(pid)).toBe(true);
     await getBackgroundTasks(s.state).stopAll();

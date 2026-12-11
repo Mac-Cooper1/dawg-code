@@ -253,49 +253,12 @@ export class SessionSchedules {
 
   /** Plans a new or restored task's first run after `now`. False when it never fires. */
   #planFirst(entry: Entry, now: number): boolean {
-    const cron = entry.cron as Cron;
-    const slot = nextFire(cron, now, this.#zone);
-    if (slot === null) return false;
-    if (!entry.recurring) {
-      entry.slot = slot;
-      entry.nextFireAt = Math.max(slot - oneShotLead(slot, entry.id, this.#zone), now);
-    } else if (isEveryFiveMinutes(cron)) {
-      entry.slot = null;
-      const early = slot - FIVE_MINUTE_LEAD_MS;
-      entry.nextFireAt = early > now ? early : slot;
-    } else {
-      entry.slot = slot;
-      entry.nextFireAt = slot + recurringDelay(cron, slot, entry.id, this.#zone);
-    }
-    entry.humanSchedule = describeCron(cron, entry.recurring, entry.slot ?? slot, this.#zone);
-    return true;
+    return planFirstRun(entry, now, this.#zone);
   }
 
   /** Plans a recurring task's next run after one at `now`, skipping runs already missed. */
   #planNext(entry: Entry, now: number): boolean {
-    const cron = entry.cron as Cron;
-    if (isEveryFiveMinutes(cron)) {
-      entry.nextFireAt = now + FIVE_MINUTE_RUN_GAP_MS;
-      return true;
-    }
-    let slot = entry.slot ?? now;
-    for (let i = 0; i < MAX_SKIPPED_RUNS; i++) {
-      const next = nextFire(cron, slot, this.#zone);
-      if (next === null) return false;
-      slot = next;
-      const at = slot + recurringDelay(cron, slot, entry.id, this.#zone);
-      if (at > now) {
-        entry.slot = slot;
-        entry.nextFireAt = at;
-        return true;
-      }
-    }
-    // Asleep for very long: start again from now.
-    const next = nextFire(cron, now, this.#zone);
-    if (next === null) return false;
-    entry.slot = next;
-    entry.nextFireAt = next + recurringDelay(cron, next, entry.id, this.#zone);
-    return true;
+    return planNextRun(entry, now, this.#zone);
   }
 
   /** Cancels a task (a self-paced loop's wakeup ends the loop). False when there was none. */
@@ -635,8 +598,69 @@ export class SessionSchedules {
 }
 
 /** Whether a task's next run would come after its 30-day limit. */
-function pastExpiry(entry: Entry): boolean {
+export function pastExpiry(entry: { expiresAt: number | null; nextFireAt: number }): boolean {
   return entry.expiresAt !== null && entry.nextFireAt > entry.expiresAt;
+}
+
+/**
+ * What planning a cron task's runs reads and sets. Shared with durable tasks (./durable.ts),
+ * which keep the same fields on disk (round 8).
+ */
+export interface PlannedRun {
+  id: string;
+  cron: Cron | null;
+  recurring: boolean;
+  /** The run it is planned for, before jitter. */
+  slot: number | null;
+  nextFireAt: number;
+  humanSchedule: string;
+}
+
+/** Plans a new or restored task's first run after `now`. False when it never fires. */
+export function planFirstRun(entry: PlannedRun, now: number, zone: Zone): boolean {
+  const cron = entry.cron as Cron;
+  const slot = nextFire(cron, now, zone);
+  if (slot === null) return false;
+  if (!entry.recurring) {
+    entry.slot = slot;
+    entry.nextFireAt = Math.max(slot - oneShotLead(slot, entry.id, zone), now);
+  } else if (isEveryFiveMinutes(cron)) {
+    entry.slot = null;
+    const early = slot - FIVE_MINUTE_LEAD_MS;
+    entry.nextFireAt = early > now ? early : slot;
+  } else {
+    entry.slot = slot;
+    entry.nextFireAt = slot + recurringDelay(cron, slot, entry.id, zone);
+  }
+  entry.humanSchedule = describeCron(cron, entry.recurring, entry.slot ?? slot, zone);
+  return true;
+}
+
+/** Plans a recurring task's next run after one at `now`, skipping runs already missed. */
+export function planNextRun(entry: PlannedRun, now: number, zone: Zone): boolean {
+  const cron = entry.cron as Cron;
+  if (isEveryFiveMinutes(cron)) {
+    entry.nextFireAt = now + FIVE_MINUTE_RUN_GAP_MS;
+    return true;
+  }
+  let slot = entry.slot ?? now;
+  for (let i = 0; i < MAX_SKIPPED_RUNS; i++) {
+    const next = nextFire(cron, slot, zone);
+    if (next === null) return false;
+    slot = next;
+    const at = slot + recurringDelay(cron, slot, entry.id, zone);
+    if (at > now) {
+      entry.slot = slot;
+      entry.nextFireAt = at;
+      return true;
+    }
+  }
+  // Asleep for very long: start again from now.
+  const next = nextFire(cron, now, zone);
+  if (next === null) return false;
+  entry.slot = next;
+  entry.nextFireAt = next + recurringDelay(cron, next, entry.id, zone);
+  return true;
 }
 
 /** "5 minutes", "1 hour", "90 seconds". */
