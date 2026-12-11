@@ -10,7 +10,7 @@ One spec per roadmap phase in [PLAN.md](../../PLAN.md) section 9. Each says what
 | 3     | [Desktop app](phase-3-desktop-app.md)                     | The full app UI: sidebar, transcript, panes                              |
 | 4     | [Compatibility](phase-4-compatibility.md)                 | Hooks, skills, commands, subagents, MCP, checkpoints, sandbox, web tools |
 | 5     | [Long tail and release](phase-5-long-tail-and-release.md) | Remaining features, signing, notarization, auto-update                   |
-| 6     | [Dawgs](phase-6-dawgs.md)                                 | A second tab of long-lived helpers. Beyond Claude Code parity            |
+| 6     | [Dawgs](phase-6-dawgs.md)                                 | A second tab of long-lived helpers with roles. Beyond Claude Code parity |
 
 **Order.** 0 → 1 → 2 → 4 → 5 → 6. Phase 3 runs alongside Phase 2: it needs the app shell from Phase 1 and the protocol from Phase 2, and can be built against a mock engine until the real one is ready. Phase 6 needs Phase 5's scheduled tasks, workflow scripts and auto mode, not its release work.
 
@@ -77,11 +77,12 @@ Phase 2 owns the full definition. Phase 3 consumes it.
     memory/                     auto memory
   runtime/slots/              saved prompt caches
   dawgs/                      Phase 6: one folder per dawg, named by its id
-    <id>/dawg.json              its record, with INSTRUCTIONS.md beside it
+    <id>/dawg.json              its record (name, role), with INSTRUCTIONS.md beside it
     <id>/memory/                its memory and work log
     <id>/home/                  its workspace
     <id>/chats/, runs/          sessions, in the same format as under projects/
     <id>/jobs.json, inbox/      schedules and triggers; messages waiting to run
+    groups/<id>/                a group chat: its record and its transcript
   plans/                      plan-mode documents
   logs/
 ~/.cache/huggingface/hub/     model files, in the standard shared layout

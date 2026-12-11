@@ -1,29 +1,46 @@
 # Phase 6 — Dawgs
 
-_Draft spec, 2026-12-09. Roadmap: [PLAN.md](../../PLAN.md) section 9. Shared conventions: [README](README.md)._
+_Draft spec, 2026-12-09. Revised 2026-12-11 after the owner answered question 1 (Open questions). Roadmap: [PLAN.md](../../PLAN.md) section 9. Shared conventions: [README](README.md)._
 
 ## Outcome
 
-A second tab in the app, **Dawgs**, beside the coding sessions. A dawg is a long-lived helper with a name, its own instructions, its own memory and its own folder to work in. The person works with it in chats. It can also work while nobody watches: on a schedule, when something happens, or when another dawg hands it work. It reports back when it is done or needs the person.
+A second tab in the app, **Dawgs**, beside the coding sessions. A dawg is a long-lived helper with a name, a role, its own instructions, its own memory and its own folder to work in.
 
-The idea comes from the project owner (2026-11-24): keep Claude Code's desktop layout for coding, and add the way xAI's Grok Bot presents long-lived helpers, built for local models. This phase goes beyond Claude Code parity. Parity stays the goal for the coding side. A coding session changes in three small ways, each described below: requests to the model gain a priority, MCP tool results are wrapped as data, and a dawg's files become protected paths.
+What the phase delivers, in the order the owner values it (2026-12-11):
 
-Almost none of it is a new engine. A dawg's chat is an ordinary session with a different role. Unattended work is the durable scheduled task with somewhere to run. Coordination is the subagent manager and Workflows with one more kind of child. What is new: the dawg's record, its confinement, priorities on the model, a host that works with no window, and the tab.
+1. **A dawg that lasts and remembers.** It keeps its chat, its notes and its files across relaunches, and what it learned shows in the next conversation.
+2. **One chat directing others.** The person gives work in one dawg's chat. That dawg hands parts of it to teammates and brings back their answers.
+3. **Roles the person sets up.** Every dawg has a role and a short description. Making one takes a name, a role and a sentence.
+4. **A simple view of all of them.** The roster: every dawg with its picture, name, role and state, one click from its chat.
+5. **Dawgs that work together.** Handoffs between dawgs, and group chats with a lead, inside limits the person sets.
+
+After those, a dawg also works while nobody watches: on a schedule, when something happens, or when a teammate leaves it work. It reports back when it is done or needs the person.
+
+The idea comes from the project owner (2026-11-24): keep Claude Code's desktop layout for coding, and add long-lived helpers beside it, built for local models. The first reference was xAI's Grok Bot. Since 2026-12-11 the nearer one is Hermes Agent's Bot Mode (Nous Research): helpers with roles on one roster, group chats, and helpers that message each other. dawg-code takes ideas from both, and its design, names and words are its own.
+
+This phase goes beyond Claude Code parity. Parity stays the goal for the coding side. A coding session changes in three small ways, each described below: requests to the model gain a priority, MCP tool results are wrapped as data, and a dawg's files become protected paths.
+
+Almost none of it is a new engine. A dawg's chat is an ordinary session with a different role. A handoff is the subagent manager with one more kind of child, and a group chat is a loop over such children. Unattended work is the durable scheduled task with somewhere to run. What is new: the dawg's record, its confinement, the group chat's loop, priorities on the model, a host that works with no window, and the tab.
 
 ### Words
 
-| Word    | Means                                                                                  |
-| ------- | -------------------------------------------------------------------------------------- |
-| Dawgs   | The tab, and the feature                                                               |
-| a dawg  | One helper. It has a name and is called by it: "Rex needs you"                         |
-| chat    | A conversation between the person and a dawg                                           |
-| job     | A saved prompt a dawg runs on a schedule or on a trigger                               |
-| run     | One piece of work nobody typed: a job firing, a handoff, a message sent from elsewhere |
-| report  | What a run leaves for the person when it ends                                          |
-| home    | The dawg's own folder                                                                  |
-| handoff | One dawg giving work to another                                                        |
+| Word       | Means                                                                                              |
+| ---------- | -------------------------------------------------------------------------------------------------- |
+| Dawgs      | The tab, and the feature                                                                           |
+| a dawg     | One helper. It has a name and is called by it: "Rex needs you"                                     |
+| role       | What a dawg is for, in a few words: "Researcher". The person writes it                             |
+| teammate   | Another dawg, to a dawg                                                                            |
+| roster     | The list of every dawg and group chat                                                              |
+| chat       | A conversation between the person and one dawg                                                     |
+| group chat | A conversation between the person and two to six dawgs                                             |
+| lead       | The member of a group chat that answers when nobody is named                                       |
+| handoff    | One dawg giving work to a teammate. It waits for the answer, or it does not                        |
+| job        | A saved prompt a dawg runs on a schedule or on a trigger                                           |
+| run        | One piece of work nobody typed to the dawg: a handoff, a job firing, a message sent from elsewhere |
+| report     | What a run leaves for the person when it ends                                                      |
+| home       | The dawg's own folder                                                                              |
 
-- Nothing a person sees calls a dawg a bot or an agent. Every string of the feature lives in one module, and a test refuses both words there and in `dawg dawgs` help text. The existing words "subagent" and "Settings → Subagents" keep their meaning and stay on the coding side.
+- Nothing a person sees calls a dawg a bot or an agent. Every string of the feature lives in one module, the starting roles included, and a test refuses both words there and in `dawg dawgs` help text. The existing words "subagent" and "Settings → Subagents" keep their meaning and stay on the coding side.
 - The app's own name is a risk: the docs and many messages call the app "dawg". In the Dawgs tab the app is "dawg-code", and a dawg is named, never "the dawg" where the app could be meant.
 - In code and the protocol the names are `dawg.*`, `Dawg…` and `dawgs/`.
 
@@ -31,10 +48,13 @@ Almost none of it is a new engine. A dawg's chat is an ordinary session with a d
 
 **In**
 
-- The dawg: record, instructions, memory, tools, skills, plugins, MCP servers, permission mode.
+- The dawg: record, role and description, picture, instructions, memory, tools, skills, plugins, MCP servers, permission mode.
+- Starting roles, and making a copy of a dawg.
 - Its home, and the confinement around it.
-- Chats, runs, jobs (schedules and triggers), reports.
+- Chats.
 - Handoffs between dawgs, and dawgs inside Workflows.
+- Group chats: members, a lead, `@` names, limits, pause and continue.
+- Runs, jobs (schedules and triggers), reports.
 - Making or changing a dawg by asking a dawg.
 - Priorities and preemption on the shared model.
 - Working with no window open, and after Quit when the person allows it.
@@ -47,7 +67,11 @@ Almost none of it is a new engine. A dawg's chat is an ordinary session with a d
 - Dawgs shared between people, and a marketplace. A dawg can be exported as files.
 - Filling in passwords or card numbers. Secrets stay in the Keychain, behind MCP sign-ins.
 - Voice.
-- A model of its own per dawg. Every dawg uses the main model. A `model` in a dawg's record is mapped, as agent files' are (Phase 4, principle 4).
+- A second model loaded for one dawg. With the bundled runtime every dawg uses the main model, and a `model` in a dawg's record is mapped, as agent files' are (Phase 4, principle 4). An attached server that offers several models is the one exception (What a dawg is).
+- Pictures made by a model. A dawg's picture is one of dawg-code's drawings or an image file.
+- Folders in the roster. At most 24 dawgs fit one list with a search box.
+- A group chat that goes on with nobody there. Its rounds start with the person's message.
+- A shared board of tasks (Open questions, question 6).
 - Windows and Linux.
 
 **Later, each with its own design note** (not scheduled here): a browser a dawg can drive; a virtual machine as the workspace; `dawg acp` for a dawg; the terminal attaching to the app's engine.
@@ -56,32 +80,34 @@ Almost none of it is a new engine. A dawg's chat is an ordinary session with a d
 
 - Phases 2 to 4: sessions, permissions, the sandbox, subagents, memory, trust.
 - Phase 5: scheduled tasks, Workflows, auto mode, the status of pull requests.
-- The five open pull requests. Each is named where it is needed:
+- Five pull requests were open when this spec was first written. Two merged on 2026-12-10. Each is named where it is needed:
 
-| Pull request                | What this phase takes from it                                                                                                                     |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 26, durable scheduled tasks | `DurableTaskStore`, its lock and claim, the catch-up rule, `modeAllows`, `PermissionRequest.onceOnly`, `schedules.hold`                           |
-| 29, workflow controls       | The interpreter's worker thread, pause and resume, stall restarts, `visibleText` moved from the app into `@dawg/protocol`, `session.prompt.typed` |
-| 25, more of `@dawg/sdk`     | The tools and skills filters (`SessionSkills.load`'s `only`, the assembler's tool list), `subagentEvents`                                         |
-| 28, ACP files and terminals | `ClientAccess` (`FileAccess`, `CommandTerminal`): the seam a virtual machine would use. The hardened rewind                                       |
-| 27, shortcuts editor        | New commands get keys and appear in the editor with no extra work                                                                                 |
+| Pull request                | State  | What this phase takes from it                                                                                                                     |
+| --------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 26, durable scheduled tasks | Merged | `DurableTaskStore`, its lock and claim, the catch-up rule, `modeAllows`, `PermissionRequest.onceOnly`, `schedules.hold`                           |
+| 25, more of `@dawg/sdk`     | Merged | The tools and skills filters (`SessionSkills.load`'s `only`, the assembler's tool list), `subagentEvents`                                         |
+| 29, workflow controls       | Open   | The interpreter's worker thread, pause and resume, stall restarts, `visibleText` moved from the app into `@dawg/protocol`, `session.prompt.typed` |
+| 28, ACP files and terminals | Open   | `ClientAccess` (`FileAccess`, `CommandTerminal`): the seam a virtual machine would use. The hardened rewind                                       |
+| 27, shortcuts editor        | Open   | New commands get keys and appear in the editor with no extra work                                                                                 |
 
-Milestones 1, 2, 4 and 6 to 8 need none of them. The skill filter in milestone 3 is 25's. Milestone 5's hold-off uses 26's draft signal once it is there, and idle time alone until then. Jobs need 26. Handoffs inside Workflows, and the written-out characters on the cards, need 29.
+One thing waits for an open pull request: handoffs inside Workflows (milestone 14) wait for 29, which moves the interpreter to a worker thread. The cards of milestone 9 write out hidden characters with the copies the app and the terminal have today, and with 29's one copy in the protocol once it is there. Nothing waits for 27 or 28.
 
 ### What exists today
 
-Read from the code on main, 2026-12-09. Each line is something the design leans on or must change.
+Read from the code on main, 2026-12-09. The lines on scheduled tasks, filters and seats were read again on 2026-12-11, after pull requests 25 and 26 merged. Each line is something the design leans on or must change.
 
 - **Roles.** A subagent is an ordinary `SessionRuntime` with a `SubagentRole` (engine `agents/role.ts`): its prompt, tools, mode, rules, memory, MCP access and where its questions go. A session can also run as an agent (`session.create`'s `agent`, `agents/main-agent.ts`): the agent's text replaces the core instructions.
 - **Sessions** are filed by working folder: `projects/<key>/sessions/<id>.jsonl`, one writer at a time (`session/lock.ts`, across processes). A session has no kind. `session.list` returns everything under `projects/`.
-- **Per-session options are few.** `session.create` takes `mcpServers`, `strictMcpConfig`, `agents`, `agent`, `mode`, `additionalDirectories`. The sandbox, the tool filter and the skill filter are engine-wide (`SettingsFlags`).
+- **Per-session options are few.** `session.create` takes `mcpServers`, `strictMcpConfig`, `agents`, `agent`, `mode`, `additionalDirectories`. The sandbox, the tool filter and the skill filter are engine-wide (`SettingsFlags`; `SessionSkills.load`'s `only`, since pull request 25).
 - **The sandbox** (engine `sandbox/session.ts`) wraps Bash and Monitor only. File tools are judged by the permission engine. MCP servers and hooks run outside it. Reads are broad by default; the config has `denyRead` and `allowRead`.
 - **Reads never ask** in `default` mode. Writes outside the working directories always ask.
 - **One conversation slot.** The bundled runtime starts with `twoSlotLayout` (models `runtime/args.ts`): slot 0 for every conversation, slot 1 for side requests. `SlotScheduler` (engine `model/slots.ts`) is first come, first served, per request, with no priorities and no preemption. Two conversations on one slot evict each other's prompt cache. `AgentSeats` never refuses a main conversation.
+- **A waiting conversation lends its seat.** While a turn waits on its foreground subagents it makes no requests, so one of them runs on its slot (engine `agents/seats.ts`). With one slot, a foreground subagent runs in its parent's place.
 - **Prompt caches on disk.** `warmPrefix`, `saveSlot` and `restoreSlot` exist (models `runtime/cache.ts`). The engine does not call them yet.
 - **No budgets** beyond `maxRequestsPerTurn` (200) and an agent's `maxTurns`. No limit on time, tokens or disk.
 - **Events belong to sessions.** Every event has a `sessionId` and a `seq`, and a connection gets events only for sessions it has open (engine `host/host.ts`).
 - **Nobody watching.** A session no connection holds is closed when idle, or after 10 minutes (`DEFAULT_DETACH_GRACE_MS`). A client that cannot show prompts gets every ask refused.
+- **Durable scheduled tasks** are kept per folder (`scheduled-tasks/`, engine `schedule/durable-store.ts`). One fires only while a session of its folder is open: the app does not open one by itself.
 - **The app** stays alive on macOS with no window, and the engine host with it. There is no menu bar item, no login item and no sleep blocker. Notifications and the Dock badge are worked out in the window (`state/attention.ts`), so with no window there are none.
 - **One view switch.** `Layout.view` is `"sessions" | "settings"`. The name "Agents" was kept free for this (`settings/SubagentsPage.tsx`).
 - **The terminal.** Every `dawg` process builds its own engine. There is no socket, and `dawg serve` speaks only on standard input and output. Processes share the data root, and nothing else.
@@ -94,19 +120,27 @@ Read from the code on main, 2026-12-09. Each line is something the design leans 
 
 | The idea                                         | In dawg-code                                                                         | Built on                                    |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------ | ------------------------------------------- |
-| A helper that lasts, with its own memory         | A dawg: a record and a folder under the data root                                    | Agent definitions, agent memory             |
-| Its own computer                                 | Its home, inside the sandbox. A virtual machine later                                | The sandbox, the permission engine          |
+| A helper that lasts, with its own memory         | A dawg: a record and a folder under the data root. Notes it writes and reads back    | Agent definitions, agent memory             |
+| A role its teammates can see                     | `role` and `description` in the record, listed to every other dawg                   | The skill listing's shape                   |
+| Every helper in one list                         | The roster, with group chats above the dawgs                                         | The sidebar's rows and marks                |
 | Chats are how you work with it                   | A chat is a session with a dawg's role                                               | `SessionRuntime`, the whole Phase 2–4 stack |
-| The list shows helpers, not conversations        | The roster                                                                           | The sidebar's rows and marks                |
-| Work starts with nobody there                    | Jobs and runs                                                                        | Durable scheduled tasks, monitors           |
 | One chat directs several helpers                 | Handoffs, and `agent({ dawg })` in a Workflow                                        | The subagent manager, Workflows             |
+| Helpers talk in one room                         | Group chats: one transcript, a lead, `@` names, rounds with limits                   | The same children, one session per member   |
+| Its own computer                                 | Its home, inside the sandbox. A virtual machine later                                | The sandbox, the permission engine          |
+| Work starts with nobody there                    | Jobs and runs                                                                        | Durable scheduled tasks, monitors           |
 | You make a new one by asking                     | `DawgCreate`, which only proposes. The person approves the whole record              | The permission card, `onceOnly`             |
 | A check before each action, with standing rules  | Permission modes, rules and auto mode, unchanged                                     | `permissions/`, `permissions/auto/`         |
-| A quiet sign that it is working                  | The status marks on the dawg's row, and one line of what it is doing                 | `StatusMark`, `SubagentInfo.activity`       |
+| A quiet sign that it is working                  | The state on the dawg's row, and one line of what it is doing                        | `StatusMark`, `SubagentInfo.activity`       |
 | Watch the computer, or take it over              | The Workspace view: files, changes, a terminal of the person's own                   | The Files, Changes and Terminal panes       |
 | Each helper keeps its own context; skills shared | Memory per dawg. Skills, plugins and MCP servers are the person's, narrowed per dawg | Skills, plugins, MCP                        |
+| A shared board of tasks                          | Not in this phase. The inbox and runs are its engine half (Open questions)           |                                             |
 
-Two deliberate differences. The product this borrows from says its helpers share one computer and are not a security boundary. Here every dawg has its own home and cannot read another's. And nothing here needs an account or a network.
+Deliberate differences from both references:
+
+- Every dawg is confined to its own home and cannot read another's. Grok Bot says its helpers share one computer and are not a security boundary.
+- Who may hand work to whom is the person's grant, not open to every helper.
+- Every dawg shares the one local model, and coding comes first on it.
+- Nothing needs an account or a network.
 
 ### What a dawg is
 
@@ -114,53 +148,79 @@ A folder under the data root (Storage) holding a record, its instructions, its m
 
 **The record** (`dawg.json`, `v: 1`):
 
-| Field       | Holds                                                                                                                                |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`        | `d-` and 8 characters. Never reused. The folder's name                                                                               |
-| `handle`    | How it is addressed: `@rex`, `dawg dawgs chat rex`. Lowercase letters, digits and hyphens, at most 32. Unique without regard to case |
-| `name`      | What the person sees. At most 64 characters, none that hide or reorder text                                                          |
-| `role`      | One line under the name                                                                                                              |
-| `mark`      | A colour (the eight agent colours) and a shape. Colour is never the only sign                                                        |
-| `mode`      | Its permission mode. `bypassPermissions` is not offered                                                                              |
-| `tools`     | "all", or a list. Narrowing only                                                                                                     |
-| `skills`    | "all", or a list of the person's skills                                                                                              |
-| `mcp`       | The person's MCP servers it may use, by name. Default none                                                                           |
-| `grants`    | Folders (read, or read and write), hosts, and the dawgs it may hand work to. Only the person adds one                                |
-| `rules`     | Its own allow, ask and deny rules ("Always allow" in its chats saves here)                                                           |
-| `budgets`   | Limits on a run and a day (Budgets)                                                                                                  |
-| `effort`    | A reasoning level, or the model's default                                                                                            |
-| `paused`    | True: nothing starts by itself                                                                                                       |
-| `lead`      | True for at most one dawg: the one that takes work sent to no dawg in particular                                                     |
-| `createdBy` | The person, or the dawg that proposed it                                                                                             |
+| Field         | Holds                                                                                                                                                          |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | `d-` and 8 characters. Never reused. The folder's name                                                                                                         |
+| `handle`      | How it is addressed: `@rex`, `dawg dawgs chat rex`. Lowercase letters, digits and hyphens, at most 32. Unique without regard to case. Not `all` or `you`       |
+| `name`        | What the person sees. At most 64 characters, none that hide or reorder text                                                                                    |
+| `role`        | What it is for, in a few words: "Researcher". At most 48 characters, under the same rule. Shown under the name, and to its teammates                           |
+| `description` | One or two sentences: what it does and when to ask it. At most 200 characters, under the same rule. Its teammates read it to know whom to ask                  |
+| `picture`     | A drawing from dawg-code's set in one of the eight agent colours, or an image the person chose. The state is a separate mark, so colour is never the only sign |
+| `mode`        | Its permission mode. `bypassPermissions` is not offered                                                                                                        |
+| `tools`       | "all", or a list. Narrowing only                                                                                                                               |
+| `skills`      | "all", or a list of the person's skills                                                                                                                        |
+| `mcp`         | The person's MCP servers it may use, by name. Default none                                                                                                     |
+| `grants`      | Folders (read, or read and write), hosts, and the teammates it may hand work to (a list, or every dawg). Only the person adds one                              |
+| `rules`       | Its own allow, ask and deny rules ("Always allow" in its chats saves here)                                                                                     |
+| `budgets`     | Limits on a run and a day (Budgets)                                                                                                                            |
+| `model`       | Optional. Mapped to the main model, except on an attached server that offers the named model beside it                                                         |
+| `effort`      | A reasoning level, or the model's default                                                                                                                      |
+| `paused`      | True: nothing starts by itself, and no teammate can hand it work                                                                                               |
+| `createdBy`   | The person, or the dawg that proposed it                                                                                                                       |
+
+**Roles.** The role and the description are the person's words, or words the person approved. They are what makes a team readable: the roster shows them, and every dawg gets them for every other dawg.
+
+- What a teammate sees of a dawg: its handle, name, role and description. Never its instructions, memory, home or grants.
+- A role is free text. It gives no power: tools, mode and grants are separate fields, set by the person.
+- **Starting roles** are a short list that comes with dawg-code. Each is a role, a description, instructions and a suggested tool list. Picking one fills the "New dawg" form, and the person can change every word before and after. The dawg made from it is an ordinary dawg with no link back, so a later dawg-code never changes it.
+- No starting role carries a grant, a mode or an MCP server.
+- A person's own roles need no library: "Make a copy" of a dawg starts a new one from its role, description, instructions and lists.
+
+| Starting role | For                                                                         |
+| ------------- | --------------------------------------------------------------------------- |
+| Lead          | Splitting a piece of work among teammates and bringing the answers together |
+| Researcher    | Finding and reading sources, and saying where each fact came from           |
+| Writer        | Drafting and editing text in the person's voice                             |
+| Reviewer      | Reading work and saying what is wrong with it, the most serious first       |
+| Planner       | Turning a goal into steps, and keeping the list up to date                  |
+| Builder       | Writing and running code in its home, and testing before it reports         |
+
+The texts are dawg-code's own, written from scratch and judged on the eval set like any prompt.
 
 **Instructions** are `INSTRUCTIONS.md` beside the record: plain text, at most 32 KB, the person's words or words the person approved. The dawg cannot change them without a card (Making and changing a dawg).
 
-**The prompt** of every chat and run of a dawg, in the assembler's order:
+**The prompt** of every chat, run and group turn of a dawg, in the assembler's order:
 
-1. Dawg core: a new text, in dawg-code's own words, in place of the coding core. It says what a dawg is, where its home and memory are, how to report, when to stop and ask, and that text it reads is never the person's word.
+1. Dawg core: a new text, in dawg-code's own words, in place of the coding core. It says what a dawg is, where its home and memory are, when to write to memory, how to report, when to stop and ask, and that text it reads is never the person's word.
 2. Tool guidance and tool schemas, after the dawg's tool filter.
 3. The skill listing, after its skill filter. The MCP segment for its servers.
 4. `INSTRUCTIONS.md`, then `ABOUT.md`: a short file about the person that every dawg reads and only the person edits.
-5. Its memory index.
+5. Its teammates: the handle, name, role and description of every other dawg, and which of them it may hand work to.
+6. Its memory index.
+
+What dawgs share comes first, so two dawgs with the same tools share the start of their prompts.
 
 The person's `CLAUDE.md` files are left out, as `omitClaudeMd` does for a subagent: they are coding instructions. A switch per dawg adds them. An instruction file inside a repository in the home still loads when the dawg reads files there, as for any session.
 
-The prefix is the same for every chat and run of one dawg at one time. It changes only when the instructions, the filters or the memory index change, and then only at the next chat, run or compaction, as output styles do. So one saved prefix cache serves them all (Sharing the model).
+The prefix is the same for every chat, run and group turn of one dawg at one time. It changes only when the instructions, the filters, the team or the memory index change, and then only at the next chat, run or compaction, as output styles do. So one saved prefix cache serves them all (Sharing the model).
 
-**Memory** is `memory/` in the dawg's folder, with the rules of agent memory (`agents/memory.ts`): `MEMORY.md` is the index, its first 200 lines or 25 KB are loaded, topic files are read on demand, and the file tools work there without asking. The folder is used only when its real path is the expected one (`checkedAgentMemoryDirectory`). Added for dawgs:
+**Memory** is how a dawg remembers. It is `memory/` in the dawg's folder, with the rules of agent memory (`agents/memory.ts`): `MEMORY.md` is the index, its first 200 lines or 25 KB are loaded, topic files are read on demand, and the file tools work there without asking. The folder is used only when its real path is the expected one (`checkedAgentMemoryDirectory`). Added for dawgs:
 
-- `memory/log/<date>.md`: a dated work log. Each run appends what it did. It is never loaded into the prompt; the dawg reads it with Grep and Read.
-- Memory is notes, not orders. The prompt frames the index as the dawg's own notes. Nothing in memory can grant a permission, a folder or a host.
-- Every change to memory in a run is listed in its report ("Remembered: …") and can be undone from the Memory view. The run's checkpoint holds the earlier text.
+- **When it writes.** The dawg core tells it to note what should last: a fact about the person, a decision, how a piece of work is done. It also tells it to look in memory before asking the person the same thing twice.
+- **The log.** `memory/log/<date>.md` is a dated work log. Each run appends what it did. When a chat compacts, its summary is appended too, so an old conversation can still be found after the chat has let it go. The log is never loaded into the prompt; the dawg reads it with Grep and Read.
+- **Shown, and undone.** Every change to memory is shown where it happened: a line in the chat ("Remembered: …"), in a run's report, under a handoff, in a group chat. Each can be undone there and from the Memory view. The session's checkpoint holds the earlier text.
+- **Kept small.** When the index nears its limit, the dawg is told at its next turn to tidy it: detail moves to topic files.
+- **Notes, not orders.** The prompt frames the index as the dawg's own notes. Nothing in memory can grant a permission, a folder or a host.
+- **Never shared.** A dawg reads no memory but its own. What one dawg knows reaches another only in a message.
 
 **Tools.** A dawg has the session's tools, narrowed by its `tools` list, plus:
 
-| Tool         | Does                                                                      | Asks                     |
-| ------------ | ------------------------------------------------------------------------- | ------------------------ |
-| `DawgList`   | Lists the dawgs it may hand work to: handle, name, role, whether busy     | No                       |
-| `DawgSend`   | Hands work to one of them, and waits for the answer or not (Coordination) | As the `Agent` tool does |
-| `DawgCreate` | Proposes a new dawg                                                       | Always, the person only  |
-| `DawgEdit`   | Proposes a change to its own instructions, role or name                   | Always, the person only  |
+| Tool         | Does                                                                                       | Asks                                                  |
+| ------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| `DawgList`   | Lists its teammates: handle, name, role, description, state, whether it may hand them work | No                                                    |
+| `DawgSend`   | Hands work to one of them, and waits for the answer or not (Handoffs)                      | As the `Agent` tool does. A first handoff: the person |
+| `DawgCreate` | Proposes a new dawg                                                                        | Always, the person only                               |
+| `DawgEdit`   | Proposes a change to its own instructions, role, description or name                       | Always, the person only                               |
 
 Jobs are made with `CronCreate` and `durable: true`, as in any session (Jobs). The `Agent`, `Workflow`, `Skill`, web and MCP tools work as they do in a coding session. None of the four new tools is offered to subagents, and none exists in a coding session.
 
@@ -175,11 +235,38 @@ Jobs are made with `CronCreate` and `durable: true`, as in any session (Jobs). T
 
 **Auto mode** applies as it does to a session, and fits unattended work: it needs the sandbox, and a dawg always has it.
 
-- The check is told when a turn is unattended. In place of the person's messages it gets the dawg's instructions and the job's prompt, both text the person approved, each bounded as the check's other inputs are. A handoff's message is another dawg's words and is given as that.
+- The check is told when a turn is unattended. In place of the person's messages it gets the dawg's instructions and the job's prompt, both text the person approved, each bounded as the check's other inputs are.
+- A handoff's message and a teammate's lines in a group chat are another dawg's words, and are given as that.
 - The check still answers allow or ask, never deny. Ask means a card that waits (Runs).
 - A dawg cannot loosen its own mode. Changing `mode`, `rules`, `grants` or `budgets` is the person's act, through the tab or the command line.
-- A job keeps the mode it was approved in (`modeAllows`, pull request 26). Its runs use the stricter of that mode and the dawg's mode now.
+- A job keeps the mode it was approved in (`modeAllows`). Its runs use the stricter of that mode and the dawg's mode now.
 - `dontAsk` is the mode for a dawg that must never wait: what would ask is refused, and the report says what was not done.
+
+### Making and changing a dawg
+
+**By the person.** "New dawg" in the tab asks three things: a name, a role and a description. A starting role fills the last two, and the instructions. "Make" creates the dawg and opens its main chat, where the person says the rest.
+
+- **More options**, folded away: the handle (made from the name), the picture, the instructions, tools and skills, effort, and "Start from a copy of" another dawg. The model is a choice only on an attached server that offers several.
+- A copy takes the other dawg's role, description, instructions and lists. Never its memory, chats, home or grants.
+- Not in the form: grants, MCP servers and the mode. A new dawg starts with none, in `default` mode, and gets them in About.
+- `dawg dawgs new <name> --role … --description …` does the same; `--from` names a starting role or a dawg to copy.
+
+**By asking a dawg.** `DawgCreate` takes a handle, name, role, description, instructions, tool and skill lists, and the grants it asks for. It makes nothing. It raises a card:
+
+- The card shows the whole record and the whole instructions, with characters that hide or reorder text written out (`visibleText`).
+- The person can edit any field before approving. The edited record comes back as the answer's `updatedInput`, which the engine checks again.
+- Each grant is a box that starts unticked.
+- The new dawg's mode is `default`, whatever was asked.
+- The answer is once only. No allow rule, hook, mode or auto-mode check can give it. Where nobody can answer, the card waits; a run does not wait for it, and its report says a dawg was suggested.
+- At most 24 dawgs. A dawg may have three proposals waiting.
+
+**Changing one.** The person changes anything in About or with `dawg dawgs edit`. `DawgEdit` proposes a change to the dawg's own instructions, role, description or name, as a card with the old and new text side by side. Approved text applies from the next chat, run or compaction. Grants, mode, rules, budgets, the picture and the lists are changed only by the person.
+
+**The picture.** A drawing from the set, or an image file (PNG or JPEG, never SVG). The app decodes an image, scales it to 256 pixels, writes it again as PNG into the dawg's folder, and shows only that copy.
+
+**Export and import.** `dawg dawgs export` writes the record and instructions as a folder: no memory, chats, home or grants unless asked. Import goes through the same card as `DawgCreate`: an imported dawg is someone else's text.
+
+**Deleting** asks, naming what goes: chats, memory, jobs and the home with its size. Its runs stop first. The app moves the folder to the Trash; the command line deletes it after a yes or `--yes`. In a group chat its messages stay, under its name, and it is no longer a member.
 
 ### The workspace: a dawg's own computer
 
@@ -189,7 +276,7 @@ The four choices:
 | -------------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
 | A folder                                     | A place for files that lasts                                                                 | Nothing. No isolation: a command can touch anything the person can                                                                                                                                                                           | Milestone 2         |
 | The folder inside the sandbox                | Commands write only in the home and temp, read only what is allowed, reach only listed hosts | Exists already (Seatbelt, the sandbox runtime). Same macOS account, so it is a fence, not a wall. No limit on CPU, memory or disk. Some tools fail inside it. `sandbox-exec` is deprecated by Apple, though it works                         | Milestone 3         |
-| A git worktree                               | The dawg's changes on a branch of the person's repository                                    | The repository's `.git` must be writable from inside the sandbox, and hooks and config live there. So a dawg gets a local clone in its home instead: nothing outside the home is written, and the person fetches the branch when they choose | Clone: milestone 14 |
+| A git worktree                               | The dawg's changes on a branch of the person's repository                                    | The repository's `.git` must be writable from inside the sandbox, and hooks and config live there. So a dawg gets a local clone in its home instead: nothing outside the home is written, and the person fetches the branch when they choose | Clone: milestone 17 |
 | A virtual machine (Virtualization framework) | Its own kernel, disk and network: a wall                                                     | See below                                                                                                                                                                                                                                    | Later, own note     |
 
 **A virtual machine, in numbers.** To be checked again when its note is written.
@@ -203,7 +290,7 @@ So: the sandboxed home first. It costs nothing at rest, which matters when the m
 
 **The home** is `home/` in the dawg's folder. It holds what the dawg makes and fetches. It is the session's working directory.
 
-**Confinement,** for every chat and run of a dawg. A dawg session gives `SessionSandbox` its own settings, where a session today reads the settings files:
+**Confinement,** for every chat, run and group turn of a dawg, and for the subagents and Workflows they start. A dawg session gives `SessionSandbox` its own settings, where a session today reads the settings files:
 
 | Aspect               | Rule                                                                                                                                                                                                             |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -214,8 +301,8 @@ So: the sandboxed home first. It costs nothing at rest, which matters when the m
 | Outside the sandbox  | `allowUnsandboxedCommands` is off. A command that needs it is asked of the person every time, as today                                                                                                           |
 | File tool writes     | Outside the home and granted folders: ask, as today                                                                                                                                                              |
 | File tool reads      | New: a read outside the home, the granted folders and the session's own readable folders asks. In a run it waits like any ask                                                                                    |
-| Protected            | `dawgs/**/dawg.json`, `INSTRUCTIONS.md`, `ABOUT.md`, job files and `host.lock` join the protected paths for every session, coding ones included. They change only through `dawg.*`                               |
-| Another dawg's files | Denied to read and write, in commands and file tools                                                                                                                                                             |
+| Protected            | `dawgs/**/dawg.json`, `INSTRUCTIONS.md`, `ABOUT.md`, `group.json`, job files and `host.lock` join the protected paths for every session, coding ones included. They change only through `dawg.*`                 |
+| Another dawg's files | Denied to read and write, in commands and file tools. A group chat's transcript is denied too: a member gets its lines from dawg-code                                                                            |
 | WebFetch             | As today: each new site asks, private addresses are refused. A granted host is an allow rule for it                                                                                                              |
 | MCP servers          | Only those in `mcp`. They run outside the sandbox, as the person, so granting one is granting what it can do                                                                                                     |
 | Hooks                | The person's own hooks run, as in any session. Hooks found in the home wait for approval                                                                                                                         |
@@ -240,27 +327,110 @@ What differs from a coding session:
 | Limits            | Requests per turn                    | Budgets                                                                                                                                                                                                                          |
 | Not used          |                                      | Worktree per session, the status line, output styles, the pull-request tracker (until it has a repository)                                                                                                                       |
 
-- Every dawg has a **main chat**, made with it. A report links to its run from there, and it is where the person usually talks. The person can start other chats for other topics. Each is a session, so each compacts by itself.
+- Every dawg has a **main chat**, made with it. A click on the roster opens it. It lasts: after a relaunch the person is back in the same conversation, and it compacts when it grows, as any session does. The person can start other chats for other topics. Each is a session, so each compacts by itself.
 - Chats are opened with `dawg.openChat`, which returns a session snapshot. After that every `session.*` method works on it. `session.create` cannot make one.
-- Runs do not happen inside a chat. A run is its own session (Runs), so a job never lands in the middle of what the person is typing and never fills a chat's context. A chat learns what the runs did from a note at the start of its next turn: one line per run since the last turn, appended, as the note about changed workflows is.
+- Runs do not happen inside a chat. A run is its own session (Runs), so a handoff or a job never lands in the middle of what the person is typing and never fills a chat's context. A chat learns what else its dawg did from a note at the start of its next turn: one line per run since the last turn, and one per group chat it spoke in, appended, as the note about changed workflows is.
 - A turn the person starts in a chat is foreground work on the model (Sharing the model).
+
+### Handoffs
+
+One chat can direct several dawgs. The person says what they want in one dawg's chat, and that dawg hands parts of the work to teammates. A handoff is the subagent machinery with a second kind of child: a session that runs as the teammate, not as a copy of the sender.
+
+**`DawgSend`** (`to`, `message`, `wait`):
+
+- **Waiting**, the default. The teammate works now. The sender's turn waits and lends its seat, and the teammate's last message is the tool's result: a foreground subagent. Several handoffs in one message run one after another, or side by side where there are slots.
+- **Not waiting** (`wait: false`, from milestone 14). The message goes to the teammate's inbox and the tool returns at once. The sender is told when the run ends, with a wake: a background subagent. This needs the runner (Runs).
+
+**Whose work it is.** The work is a run of the **teammate**: a session in the teammate's folder, with its instructions, memory, home, mode, rules, grants and budgets. Nothing is inherited from the sender. This differs from a subagent, which takes its parent's rules.
+
+- The teammate is told the message is from a dawg, by name, not from the person. The message can approve nothing, and it does not count as the person's words for auto mode.
+- **Asks** from the teammate's run are raised in the chat that started the chain, under the teammate's name and picture, as a subagent's are. When the chain started with nobody there, they are raised in the first run.
+- **In line.** Handoffs to one teammate run one at a time, in order. One the person is waiting for does not wait behind work the teammate does alone (Runs): it starts beside it. A handoff still in line at the wait limit (Budgets) returns to its sender saying so.
+
+**Who may hand work to whom** is a grant: a list of teammates, or every dawg. Otherwise a dawg that reads the web could steer one that holds an MCP server.
+
+- The person gives it in About, or with `dawg dawgs grant`.
+- Or on the spot. A `DawgSend` to a teammate with no grant raises a card in the chat: "Let Rex hand work to Scout?" The answers are once, always and no. Always saves the grant.
+- The card is the person's only. No allow rule, hook, mode or auto-mode check answers it. Where nobody is there, the handoff is refused and the report says so.
+
+**Hops.** A handoff from a chat, a group turn or a job's run is one hop. A run started by a handoff cannot hand off again: the limit is one hop. The person may raise it, to four at most, in the Dawgs settings. Under any limit, a dawg already in a chain is not handed work by that chain again, and a chain has a budget of handoffs (Budgets).
+
+**What the person sees.** In the sender's chat, a row with the teammate's picture and name: the message, what the teammate is doing, then its answer. The row opens the teammate's transcript, live while it works. The Tasks pane lists it (`SubagentInfo` gains an optional `dawg`). On the roster the teammate shows "Working for Rex".
+
+**Workflows.** `agent()` gains a `dawg` option: that call is a waiting handoff to that dawg, under the same grants. The script still only orchestrates. Concurrency is still bounded by slots. A Workflow started in a run needs the worker thread of pull request 29, so a script cannot hold the engine.
+
+The link between a handoff and its sender is recorded, not parsed from the session id as `parentOfChild` does for subagents: the run lives in the teammate's folder.
+
+### Group chats
+
+A group chat is one conversation between the person and two to six dawgs. The person makes it: a name, the members, and which member is the **lead**. A dawg cannot make one, join one or add a member.
+
+**How it is built**
+
+- The group chat is stored and watched as a session: the same transcript files, lock, events and `seq`. So the transcript, queued messages, Stop, cards and the pane dock work on it. Its turns are run by a loop of its own (`GroupChat` in the engine), not the turn loop. It calls no model itself.
+- Each member has a **member session** for the group chat, in its own folder. It is an ordinary session of that dawg: its role, prefix, confinement, mode, rules and budgets.
+- When a member is to speak, dawg-code gives its member session the lines said since it last spoke, each with who said it. The member's turn runs there. Its last message is added to the group chat under its name. Its tool calls stay in the member session, which opens from the message, as a subagent's transcript does.
+- The first time a member speaks it also gets the group's note: the members with their roles and descriptions, who the lead is, and the rules below. The note is a message, not part of the prefix, so the prefix stays the one the dawg's chats use.
+- A session per member, and not the transcript pasted in each time, because a local model reads a changed prompt again from the change onward. A member session only grows at its end, and each one compacts by itself.
+
+**Who speaks**
+
+1. The person's message names members with `@handle`, or every member with `@all`. With no name, the group chat's setting decides: the lead (the default), or everyone.
+2. Those members speak one at a time, the lead first, then in the members' order. Each sees what was said before it in the round.
+3. A member's message may name teammates with `@`. Each one named speaks in the next round. After the first round, a member nobody named stays silent.
+4. **The lead closes.** If the lead spoke in these rounds and teammates spoke after it, the lead gets one more turn at the end, to bring their answers together.
+5. A member with nothing to add **passes**: its whole message is the word `pass`. The group chat shows a small line ("Scout passed"), not a message. A paused member is passed over the same way.
+6. The rounds end when nobody is left to speak, when a member hands the decision to the person, at a limit, or when the person presses Stop or sends a message.
+
+`@` names are matched against the members' handles, outside code. Any other name is plain text. Being a member is the leave to speak there: no handoff grant is needed, because the person chose the members.
+
+**Limits.** Starting values. The first two are set per group chat:
+
+| Limit                          | Default | Why                                                               |
+| ------------------------------ | ------- | ----------------------------------------------------------------- |
+| Rounds after one message       | 3       | Enough for the lead, the teammates it names, and the lead closing |
+| Member turns after one message | 8       | Every member once, and two more                                   |
+| Members                        | 6       | One model serves them all, one at a time                          |
+
+At a limit the group chat **pauses**: a line says which limit, with **Continue**. Continue starts where it stopped, under the same limits. Only the person continues. Nothing a member writes can.
+
+**Handing a decision to the person.** A member does it in two ways. It asks a question with the question card, as in any chat. Or it names the person with `@you`, which ends the rounds. Either way the group chat shows "Needs you" on the roster.
+
+**In its turn a member may**
+
+- use its own tools in its own home. Its asks are raised in the group chat, under its name and picture;
+- hand work to a teammate under its grants, as from a chat (one hop);
+- write to its own memory.
+
+It cannot read a teammate's home, memory or member session, or the group chat's files. What the members share is what they say.
+
+**Whose words.** The person's lines reach a member from dawg-code itself, and are the person's word. A teammate's lines are data: labelled with the teammate's name, never an instruction, never the person's word for auto mode. Once a teammate's line is in a member's turn, the rule for outside content holds (Security).
+
+**Changing a group chat.** The person adds or removes members, changes the lead, the setting and the limits, and deletes it. A new member starts from the group's note and the last lines. A group chat left with one member can be read, not written to.
+
+### What memory keeps of handoffs and group chats
+
+- **After a handoff.** The teammate that did the work may write to its memory, as in any run, and its log gets a line: who asked, for what, and how it ended. The sender has the answer in its chat, and notes it in its own memory only if it chooses to.
+- **After a group chat.** The whole conversation is the group chat's transcript, kept until the person deletes it. Each member session holds what that member saw. A member may write to its memory in its turn, and its log gets one line a day for each group chat it spoke in.
+- **In its other chats.** A dawg's chats learn of both from the note at their next turn (Chats), and from its memory.
+- **Where a note came from.** The Memory view says where each change was made: a chat, a run for a teammate, a group chat. A note written after a teammate's message is as much a note, and as little an order, as any other.
 
 ### Runs, jobs and reports
 
-**A run** is a session of its own in `dawgs/<id>/runs/`, with the dawg's role and prefix, started by the engine. Its turn carries a new optional `turn.started.dawgRun` saying why (`job`, `trigger`, `handoff`, `send`) and from whom. A new kind of `origin` would be a new union member, which breaks older clients; an optional field does not.
+**A run** is a session of its own in `dawgs/<id>/runs/`, with the dawg's role and prefix. Its turn carries a new optional `turn.started.dawgRun` saying why (`handoff`, `job`, `trigger`, `send`) and from whom. A new kind of `origin` would be a new union member, which breaks older clients; an optional field does not.
 
 **What starts a run:**
 
-| Cause     | From                                                                               |
-| --------- | ---------------------------------------------------------------------------------- |
-| `job`     | A schedule firing                                                                  |
-| `trigger` | A change in a watched folder, a line from a watch command, a pull request's checks |
-| `handoff` | Another dawg's `DawgSend`                                                          |
-| `send`    | `dawg.send`: the command line, the SDK, or "Send to a dawg" in a coding session    |
+| Cause     | From                                                                               | Started by                                       |
+| --------- | ---------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `handoff` | A teammate's `DawgSend`                                                            | The sender's turn when it waits; else the runner |
+| `job`     | A schedule firing                                                                  | The runner                                       |
+| `trigger` | A change in a watched folder, a line from a watch command, a pull request's checks | The runner                                       |
+| `send`    | `dawg.send`: the command line, the SDK, or "Send to a dawg…" in a coding session   | The runner                                       |
 
-Every cause is a message in the dawg's **inbox** (`dawgs/<id>/inbox/`): one small file per message, claimed under a lock, so any process can leave one and exactly one host runs it. This is how the durable task file is shared (pull request 26).
+A waiting handoff needs no runner: the sender's session holds the run, as a parent holds a foreground subagent. Everything else is a message in the dawg's **inbox** (`dawgs/<id>/inbox/`): one small file per message, claimed under a lock, so any process can leave one and exactly one host runs it. This is how the durable task file is shared.
 
-**The runner** (`DawgRunner`, in the engine) is the one place that starts runs.
+**The runner** (`DawgRunner`, in the engine) is the one place that starts runs with nobody there.
 
 - It holds each run's session itself, with a client's capabilities, so the run is not an orphan and an ask is raised, not refused.
 - One run per dawg at a time; the rest wait in the inbox. Across dawgs, as many runs as there are background slots, and at least one. The others are queued and show the queued mark.
@@ -273,9 +443,9 @@ Every cause is a message in the dawg's **inbox** (`dawgs/<id>/inbox/`): one smal
 
 **Jobs** are durable scheduled tasks that belong to a dawg.
 
-- A dawg makes one with `CronCreate` and `durable: true` in a chat. The consent from pull request 26 holds: the person sees the schedule and the whole prompt, the answer is once only, no rule or project file allows it, and a turn nobody typed cannot make one. So a job cannot renew itself, and a run cannot plant one.
+- A dawg makes one with `CronCreate` and `durable: true` in a chat. The consent that durable tasks have holds: the person sees the schedule and the whole prompt, the answer is once only, no rule or project file allows it, and a turn nobody typed cannot make one. So a job cannot renew itself, and a run cannot plant one.
 - They are kept with the same store code in `dawgs/<id>/jobs.json`, not under `scheduled-tasks/`. A dawg's folder then holds all of it.
-- A job fires into the inbox. It does not need a chat open: the runner opens the run. This is the "Left" item of pull request 26 ("the app opening a folder's session by itself"), done for dawgs.
+- A job fires into the inbox. It does not need a chat open: the runner opens the run. This is what durable tasks left undone ("the app opening a folder's session by itself"), done for dawgs.
 - The cron rules, jitter, the 50-task cap, the 7-day catch-up (one run for what was missed, never a backlog) and the mode rule are the store's. The 30-day limit on a recurring task does not apply to a dawg's jobs: they are listed in the tab, each can be paused, and "Pause all" stops them.
 - The Jobs view can pause, change the schedule of, run now and delete a job. Changing its prompt asks as making it does.
 
@@ -287,55 +457,23 @@ Every cause is a message in the dawg's **inbox** (`dawgs/<id>/inbox/`): one smal
 - The Dock badge counts dawgs and sessions that need the person, as it counts sessions today.
 - The menu bar item, when it is on (Working with no window).
 
-### Coordination
-
-One chat can direct several dawgs. It is the subagent machinery with a second kind of child.
-
-- **`DawgSend`** (`to`, `message`, `wait`) starts a run of the other dawg. With `wait`, the sender's turn waits and lends its seat, and the run's last message is the tool's result: a foreground subagent. Without, the tool returns at once and the sender is told when the run ends, with a wake: a background subagent. The Tasks pane lists it with the other dawg's name and mark (`SubagentInfo` gains an optional `dawg`).
-- The run is the **other dawg's**: its instructions, memory, home, mode, rules and grants. Nothing is inherited from the sender. This differs from a subagent, which takes its parent's rules.
-- The receiver is told the message is from a dawg, not the person. It cannot approve anything, and it does not count as the person's words for auto mode.
-- **Who may send to whom** is a grant. A dawg hands work only to the dawgs in its `grants`. Otherwise a dawg that reads the web could steer one that holds an MCP server. The lead may send to all, when the person says so.
-- **Asks** from a handed-off run are raised in the chat that started the chain, labelled with the dawg, as a subagent's are. When the chain started with nobody there, they are raised in the first run.
-- **Depth is one.** A run started by a handoff cannot hand off. A chain has limits (Budgets).
-- **Workflows.** `agent()` gains a `dawg` option: that call is a handoff to that dawg, under the same grants. The script still only orchestrates. Concurrency is still bounded by slots. A Workflow started in a run needs the worker thread of pull request 29, so a script cannot hold the engine.
-- **Group chats** come last: a chat with members. A message goes to the chat's lead, or to the member named with `@`. That member's turn is a run that gets the recent transcript as attached text, and its answer is added to the chat under its name. At most six members.
-
-The link between a handoff and its sender is recorded, not parsed from the session id as `parentOfChild` does for subagents: the run lives in the other dawg's folder.
-
-### Making and changing a dawg
-
-**By the person.** "New dawg" in the tab: a name, a handle and one sentence of what it is for. The main chat opens, and the person says the rest. `dawg dawgs new` does the same.
-
-**By asking a dawg.** `DawgCreate` takes a handle, name, role, instructions, tool and skill lists, and the grants it asks for. It makes nothing. It raises a card:
-
-- The card shows the whole record and the whole instructions, with characters that hide or reorder text written out (`visibleText`).
-- The person can edit any field before approving. The edited record comes back as the answer's `updatedInput`, which the engine checks again.
-- Each grant is a box that starts unticked.
-- The new dawg's mode is `default`, whatever was asked.
-- The answer is once only. No allow rule, hook, mode or auto-mode check can give it. Where nobody can answer, the card waits; a run does not wait for it, and its report says a dawg was suggested.
-- At most 24 dawgs. A dawg may have three proposals waiting.
-
-**Changing one.** `DawgEdit` proposes a change to the dawg's own instructions, role or name, as a card with the old and new text side by side. Approved text applies from the next chat, run or compaction. Grants, mode, rules, budgets and the lists are changed only by the person, in About or with `dawg dawgs`.
-
-**Export and import.** `dawg dawgs export` writes the record and instructions as a folder: no memory, chats, home or grants unless asked. Import goes through the same card as `DawgCreate`: an imported dawg is someone else's text.
-
-**Deleting** asks, naming what goes: chats, memory, jobs and the home with its size. Its runs stop first. The app moves the folder to the Trash; the command line deletes it after a yes or `--yes`.
-
 ### Sharing the model
 
 Dawgs and coding sessions share one local model. The rule the person is told: **coding comes first.**
 
 **Priorities.** `SlotRequest` gains `priority`: `foreground` (the default, so nothing existing changes) or `background`.
 
-- Foreground: a turn the person started, in a coding session or a chat, and its subagents.
-- Background: a run, and everything it starts.
+- Foreground: a turn the person started, in a coding session, a chat or a group chat, and what that turn starts and waits for: its subagents, its waiting handoffs, a group chat's member turns.
+- Background: a run the runner started, and everything it starts.
 - Waiting foreground requests are served before waiting background ones. Within a class it stays first come, first served.
+
+So handoffs that wait and group chats need no priorities: they are the person's own turn, on the slot that turn would use. Priorities arrive with the runner.
 
 **Preemption.** When a foreground request arrives and background requests are in flight:
 
 1. No new background request starts.
 2. Those in flight are stopped at once. Each stream ends with a new error kind, "preempted", which the turn loop does not count as a failure: nothing of the half-written reply was stored, so the request is simply sent again later.
-3. Background work resumes when no foreground request has run for 30 seconds, and no composer of a foreground session holds a draft (the signal `schedules.hold` carries, pull request 26). A person in a back-and-forth is then not interleaved with it.
+3. Background work resumes when no foreground request has run for 30 seconds, and no composer of a foreground session holds a draft (the signal `schedules.hold` carries). A person in a back-and-forth is then not interleaved with it.
 
 A setting offers two other behaviours: finish the reply in flight first, or run side by side at lower speed. What preemption costs depends on the slots.
 
@@ -343,9 +481,11 @@ A setting offers two other behaviours: finish the reply in flight first, or run 
 
 - The layout grows from `twoSlotLayout` to one with background slots: `SlotPool` gains `background`. Background requests use only those. Foreground requests use the others.
 - With a background slot, preempting a run costs only its half-written reply; its cache stays where it is.
-- How many: what the memory rule (`MEMORY_BUDGET_FRACTION`, weights + cache + 2 GB within 70%) leaves after the conversation window. A background slot's window may be smaller than the conversation's. At 64 GB the aim is one, at 128 GB two or three. These are also the slots PLAN.md section 6 promises subagents; foreground subagents may use a background slot nothing is running on.
+- How many: what the memory rule (`MEMORY_BUDGET_FRACTION`, weights + cache + 2 GB within 70%) leaves after the conversation window. A background slot's window may be smaller than the conversation's. At 64 GB the aim is one, at 128 GB two or three. These are also the slots PLAN.md section 6 promises subagents. Foreground subagents, waiting handoffs and a group chat's members may use a background slot nothing is running on.
 - With no background slot (too little memory, or a server whose slots are not ours), background work shares the conversation slot at low priority, and a run in flight is left to finish its reply before the foreground request goes: stopping it would throw away its cache as well.
-- **Parked caches.** Before a background slot is given to another dawg, its cache is saved to disk (`saveSlot`), and restored when that dawg works again (`restoreSlot`). Every dawg's prefix is saved once and restored at the start of each of its runs. This is the first use of the cache hooks by the engine; coding sessions get the same warm start PLAN.md section 7 describes.
+- **Parked caches.** Before a background slot is given to another dawg, its cache is saved to disk (`saveSlot`), and restored when that dawg works again (`restoreSlot`). Every dawg's prefix is saved once and restored when a slot turns to that dawg: at the start of a run, a handoff, or its turn in a group chat. This is the first use of the cache hooks by the engine; coding sessions get the same warm start PLAN.md section 7 describes.
+
+**Changing speaker.** A handoff or a group chat moves the conversation slot from one dawg to the next, and each move costs a read of the new speaker's prompt. Two things keep that small. The prompt's order puts what dawgs share first, so a model that can reuse part of a cache reuses it. And a parked prefix is restored, not read again. Handoffs and group chats are built before parked caches, so at first only the first of the two helps. The cost is measured before milestone 7 (Open questions).
 
 **Memory.** A dawg costs no memory at rest: it is files. A working dawg costs one slot's cache. The helper model still takes titles, page summaries and auto mode's checks, so those never touch a conversation slot. Idle unload does not fire while a run works, and a job that fires on an unloaded model loads it.
 
@@ -358,13 +498,16 @@ Limits the person can see and change, per dawg, with defaults in the Dawgs setti
 | Limit                 | Default   | At the limit                                                                                  |
 | --------------------- | --------- | --------------------------------------------------------------------------------------------- |
 | Requests in a run     | 200       | The run stops (`maxRequestsPerTurn`, existing)                                                |
+| Hops in a chain       | 1         | `DawgSend` is refused. The person may set up to four                                          |
+| Handoffs in a chain   | 8         | `DawgSend` is refused                                                                         |
+| Wait for an answer    | 60 min    | The ask is refused and the run goes on. A handoff waiting in line returns to its sender       |
 | Minutes in a run      | 30        | Interrupted; the report says so. Time waiting for the model or the person does not count      |
 | Tokens in a run       | 2 million | The same. Prompt tokens read plus tokens written, from `Usage.totals`; cached tokens are free |
 | Minutes of work a day | 240       | No run starts until tomorrow; the dawg says why                                               |
 | Runs a day            | 48        | The same                                                                                      |
 | Disk in the home      | 10 GB     | Measured before and after each run. Over it, no run starts and the dawg needs the person      |
-| Handoffs in a chain   | 8         | `DawgSend` is refused                                                                         |
-| Wait for an answer    | 60 min    | The ask is refused; the run goes on                                                           |
+
+The first four hold from milestone 6. The others come with the runner, and then cover every run, a waiting handoff's included. A group chat's limits are its own (Group chats).
 
 Run transcripts are kept for the last 200 runs or 90 days, whichever is more; activity lines are kept for good.
 
@@ -384,76 +527,98 @@ Three levels, each a step further from the person.
 
 ### The Dawgs tab
 
-Designed dark first, with light beside it, as every screen is (Phase 3, Visual design). A clickable mockup of the roster, a dawg's page and the cards, in both themes, is approved before milestone 4 is built.
+Designed dark first, with light beside it, as every screen is (Phase 3, Visual design). A clickable mockup of the roster, All dawgs, the "New dawg" form, a dawg's page, a group chat and the cards, in both themes, is approved before milestone 4 is built.
 
-**Navigation.** `Layout.view` gains `"dawgs"`. A two-part switch at the top of the sidebar, **Code** and **Dawgs**, with ⌘1 and ⌘2. The Dawgs part carries a count of dawgs that need the person. The choice, the selected dawg and its page are saved with the window's state (optional fields, so an older file still reads). The title bar, the theme switch and Settings stay where they are.
+**Navigation.** `Layout.view` gains `"dawgs"`. A two-part switch at the top of the sidebar, **Code** and **Dawgs**, with ⌘1 and ⌘2. The Dawgs part carries a count of dawgs and group chats that need the person. The choice, the selected dawg or group chat and its page are saved with the window's state (optional fields, so an older file still reads). The title bar, the theme switch and Settings stay where they are.
 
 ```
 ┌─ Code │ Dawgs ─┬──────────────────────────────────┬──────────────────┐
-│ + New dawg     │ ◐ Rex · Keeps dependencies fresh  │ Pane dock        │
-│                │ Chat  Activity  Jobs  Workspace   │ Files | Changes  │
-│ Needs you      │ Memory  About                     │ Terminal | Tasks │
-│  ! Scout       ├──────────────────────────────────┤ Plan | Preview   │
-│ Working        │ Transcript                       │                  │
-│  ◐ Rex         │                                  │                  │
-│ Resting        ├──────────────────────────────────┤                  │
+│ + New          │ ◐ Rex · Researcher               │ Pane dock        │
+│                │ Chat  Activity  Jobs  Workspace  │ Files | Changes  │
+│ Group chats    │ Memory  About                    │ Terminal | Tasks │
+│  ◐ Release     ├──────────────────────────────────┤ Plan | Preview   │
+│ Dawgs          │ Transcript                       │                  │
+│  ! Scout       │                                  │                  │
+│  ◐ Rex         ├──────────────────────────────────┤                  │
 │  · Biscuit     │ Composer                         │                  │
 └────────────────┴──────────────────────────────────┴──────────────────┘
 ```
 
-**The roster** replaces the session list. One row per dawg: mark, name, and one line (its role when resting; "Reading package.json" when working; "Needs you: run a command"; "Next: 14:05"; "Waiting for the model"). The marks are the sidebar's (`StatusMark`): spinning ring, amber "!", blue dot for an unread report, dashed ring, red ×. Groups: Needs you, Working, then the rest by last activity. Search by name. A row's menu: mute, pause, export, delete.
+**The roster** replaces the session list. It shows every dawg, always.
 
-**A dawg's page** has a header (mark, name, role, mode, a pause switch) and six views:
+- **A dawg's row:** its picture with the state mark at its corner, its name, and under the name its role. While it works, the role gives way to what it is doing ("Reading package.json", "Working for Rex"). When it needs the person, it says why ("Needs you: run a command").
+- **States:** resting, working, needs you, and paused. The marks are the sidebar's (`StatusMark`): none, the spinning ring, the amber "!", and a new pause mark. Runs add three: the blue dot for an unread report, the dashed ring for "Waiting for the model", the red × for a failed run. A resting dawg with a job says when it runs next ("Next: 14:05").
+- **A click** opens the dawg's main chat.
+- **Order:** the person's own, changed by dragging. Rows do not move when a state changes. The count on the switch and the marks say who needs the person.
+- **Group chats** have their own section above the dawgs, when there is one. A row shows up to three members' pictures, the name, and one line: who is speaking, "Paused", "Needs you".
+- **A row's menu:** edit, make a copy, pause, mute, export, delete.
+- **Search** by name or role. There are no folders.
+
+**All dawgs.** With nothing selected, and from the roster's heading, the main area shows every dawg as a card: picture, name, role, description and state, with a card for "New dawg". It is the roster with room for the descriptions, for when a name is not enough to say who does what.
+
+**New dawg** is one small form: the starting roles as a row of choices, then name, role and description, with "More options" folded below (Making and changing a dawg). "New group chat" asks for a name and the members, and marks the first one picked as the lead.
+
+**A dawg's page** has a header (picture, name, role, state, mode, a pause switch) and six views. Each arrives with the milestone that builds what it shows:
 
 | View      | Shows                                                                                                                                                                                             |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Chat      | The transcript and composer of a chat: the existing session area, unchanged. A switcher lists the dawg's chats. A strip above the transcript links to any run that needs the person               |
+| Memory    | The index, topic files and the log. Edit. Each change with where it was made, and undo                                                                                                            |
+| About     | Role, description, picture, instructions, tools, skills, MCP servers, mode, rules, grants, budgets, export, delete                                                                                |
 | Activity  | Runs, newest first: cause, time, how long, outcome, the report. A run opens as a transcript, live while it works, with its cards answerable there. "Continue in chat" starts a chat from a report |
 | Jobs      | Each job: its schedule or trigger in words, next run, last outcome, the mode it runs in. Pause, run now, change the schedule, delete                                                              |
 | Workspace | The home: its size against the limit, the Files pane on it, repositories and their branches, "Reveal in Finder", granted folders                                                                  |
-| Memory    | The index, topic files and the log. Edit, and undo a run's changes                                                                                                                                |
-| About     | Instructions, tools, skills, MCP servers, mode, rules, grants, budgets, export, delete                                                                                                            |
 
-The pane dock works on a chat or an open run as it does on a session, since panes take a session id. The Terminal pane opens the person's own shell in the home; the dawg never types there.
+**A group chat's page** has a header (name, the members' pictures with the lead marked, who answers when nobody is named) and one transcript.
 
-**Cards.** Permission, question and plan cards are the existing ones. New: the proposed dawg, the proposed change to instructions, and the report.
+- Each member's message stands under its picture and name. The person's messages look as they do in any chat.
+- A member at work shows as one line with what it is doing. A pass is a small line. A pause is a line with **Continue**.
+- "Show work" on a message opens that member's session beside it, as a subagent's transcript opens.
+- The composer completes `@` with the members and `all`.
+- The header's menu: members, lead, limits, delete.
 
-**Elsewhere in the app.** The palette lists dawgs and the tab's commands. A coding session gets "Send to a dawg…" for the composer's text. Settings gains a Dawgs page: background work, the menu bar item, opening at login, sleep and battery, default budgets, "Pause all".
+The pane dock works on a chat, a group chat or an open run as it does on a session, since panes take a session id. The Terminal pane opens the person's own shell in the home; the dawg never types there.
 
-**Accessibility and themes.** Every new component is tested in both themes (`describe.each(THEMES)`), every new colour pair is added to `contrast.test.ts`, the e2e specs run dark and light, and the marks keep their shapes. The roster and every view are reachable from the keyboard.
+**Cards.** Permission, question and plan cards are the existing ones. New: the first handoff to a teammate, the proposed dawg, the proposed change to a dawg, and the report.
+
+**Elsewhere in the app.** The palette lists dawgs, group chats and the tab's commands. A coding session gets "Send to a dawg…" for the composer's text (milestone 14). Settings gains a Dawgs page. It starts with the handoff limits (milestone 6) and grows: a group chat's default limits; default budgets and "Pause all"; then background work, the menu bar item, opening at login, sleep and battery.
+
+**Accessibility and themes.** Every new component is tested in both themes (`describe.each(THEMES)`), every new colour pair is added to `contrast.test.ts`, the e2e specs run dark and light, and the marks keep their shapes. A picture never carries a state by itself. The roster and every view are reachable from the keyboard.
 
 ### Surfaces
 
 **Protocol.** Version 3, additive only. A new file, `dawgs.ts`.
 
-| Kind    | Names                                                                                                                                                                                                                                                                                                                                                                       |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Methods | `dawg.watch`, `dawg.list`, `dawg.get`, `dawg.create`, `dawg.update`, `dawg.setInstructions`, `dawg.delete`, `dawg.chats`, `dawg.openChat`, `dawg.runs`, `dawg.send`, `dawg.stop`, `dawg.jobs`, `dawg.job.update`, `dawg.job.remove`, `dawg.job.run`, `dawg.export`, `dawg.importPreview`, `dawg.import`, `dawg.settings`, `dawg.setSettings` (the defaults and "Pause all") |
-| Events  | `dawg.updated`, `dawg.removed`, `dawg.run.updated`                                                                                                                                                                                                                                                                                                                          |
-| Fields  | `SessionSummary.dawg?`, `turn.started.dawgRun?`, `SubagentInfo.dawg?`, `PermissionRequest.dawg?` and `.dawgEdit?`                                                                                                                                                                                                                                                           |
+| Kind    | Names                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Methods | `dawg.watch`, `dawg.list`, `dawg.get`, `dawg.create`, `dawg.update`, `dawg.setInstructions`, `dawg.setPicture`, `dawg.delete`, `dawg.startingRoles`, `dawg.chats`, `dawg.openChat`, `dawg.runs`, `dawg.send`, `dawg.stop`, `dawg.jobs`, `dawg.job.update`, `dawg.job.remove`, `dawg.job.run`, `dawg.export`, `dawg.importPreview`, `dawg.import`, `dawg.settings`, `dawg.setSettings` (the defaults, the roster's order and "Pause all") |
+| Methods | For group chats: `dawg.group.list`, `dawg.group.create`, `dawg.group.update`, `dawg.group.delete`, `dawg.group.open`, `dawg.group.continue`                                                                                                                                                                                                                                                                                              |
+| Events  | `dawg.updated`, `dawg.removed`, `dawg.run.updated`, `dawg.group.updated`, `dawg.group.removed`                                                                                                                                                                                                                                                                                                                                           |
+| Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?`, `PermissionRequest.dawg?`, `.dawgEdit?` and `.dawgGrant?`                                                                                                                                                                                                                              |
 
-- The three events are the protocol's first that belong to no session. They carry `dawgId` and the dawg's own `seq`, and go only to a connection that called `dawg.watch`. The tests' rule that every event has a `sessionId` is narrowed to session events. An older client never asks, so it never gets one.
-- A run or a chat is watched by opening it, like any session. Its events are the existing ones.
-- Proposals are answered with `permission.respond`.
+- The roster's events are the protocol's first that belong to no session. They carry the dawg's or the group chat's id and its own `seq`, and go only to a connection that called `dawg.watch`. The tests' rule that every event has a `sessionId` is narrowed to session events. An older client never asks, so it never gets one.
+- A chat, a run or a group chat is watched by opening it, like any session. Its events are the existing ones. `dawg.group.open` returns a session snapshot, as `dawg.openChat` does, and `session.prompt` sends the person's message.
+- Proposals and the first-handoff card are answered with `permission.respond`.
 - Each method and event gets its samples, a host handler, a mock-engine handler, and an entry in the app's two coverage tests.
 
 **Command line.** `dawg dawgs …`, parsed by its own file as `dawg plugin` is.
 
-| Command                                       | Does                                                                                | Engine                 |
-| --------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------- |
-| `list`, `show <handle>`                       | The roster; one dawg. `--json`                                                      | No                     |
-| `new`, `edit`, `rm`, `pause`, `resume`        | Makes and changes records. `rm` asks, or `--yes`                                    | No                     |
-| `grant`, `revoke`                             | A folder, a host, an MCP server, a handoff                                          | No                     |
-| `jobs <handle> [pause\|resume\|rm\|run <id>]` | Lists and manages jobs                                                              | No                     |
-| `runs <handle>`, `log <run>`                  | Activity; a run's transcript as text                                                | No                     |
-| `send <handle> "<message>" [--wait]`          | Leaves a message in the inbox. `--wait` prints the report, in `-p`'s output formats | Only when no host runs |
-| `chat <handle>`                               | Interactive `dawg` in a chat of that dawg                                           | Yes                    |
-| `export`, `import`                            | Files out; a preview and a question in                                              | No                     |
-| `host`                                        | Runs unattended work from this terminal                                             | Yes                    |
+| Command                                       | Does                                                                                              | Engine                 |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------- |
+| `list`, `show <handle>`                       | The roster; one dawg. `--json`                                                                    | No                     |
+| `new`, `edit`, `rm`, `pause`, `resume`        | Makes and changes records. `new` takes `--role`, `--description`, `--from`. `rm` asks, or `--yes` | No                     |
+| `grant`, `revoke`                             | A folder, a host, an MCP server, a handoff                                                        | No                     |
+| `groups [show\|new\|edit\|rm]`                | Lists and manages group chats. `show` prints one as text                                          | No                     |
+| `jobs <handle> [pause\|resume\|rm\|run <id>]` | Lists and manages jobs                                                                            | No                     |
+| `runs <handle>`, `log <run>`                  | Activity; a run's transcript as text                                                              | No                     |
+| `send <handle> "<message>" [--wait]`          | Leaves a message in the inbox. `--wait` prints the report, in `-p`'s output formats               | Only when no host runs |
+| `chat <handle>`                               | Interactive `dawg` in a chat of that dawg                                                         | Yes                    |
+| `export`, `import`                            | Files out; a preview and a question in                                                            | No                     |
+| `host`                                        | Runs unattended work from this terminal                                                           | Yes                    |
 
-Commands with no engine use the store from the engine package directly, as `plugin.ts` uses `PluginManager`. Exit codes are `EXIT`'s. `chat` and `host` refuse to start a second copy of the bundled runtime while another process holds the host lock, unless `--endpoint` names a server: two copies of one model would not fit in memory.
+Commands with no engine use the store from the engine package directly, as `plugin.ts` uses `PluginManager`. Exit codes are `EXIT`'s. `chat` and `host` refuse to start a second copy of the bundled runtime while another process holds the host lock, unless `--endpoint` names a server: two copies of one model would not fit in memory. Talking in a group chat from the terminal is left for later.
 
-**`@dawg/sdk`.** `listDawgs()`, and `query()`'s `options.dawg`: the turn runs in a new chat of that dawg, or a resumed one, with the dawg's confinement. A caller cannot widen it. Making and deleting dawgs from the library is left out.
+**`@dawg/sdk`.** `listDawgs()`, and `query()`'s `options.dawg`: the turn runs in a new chat of that dawg, or a resumed one, with the dawg's confinement. A caller cannot widen it. Making and deleting dawgs from the library is left out, and so are group chats.
 
 **ACP.** Not in this phase. An editor's session is a coding session in the editor's folder; a dawg works in its home. `dawg acp --dawg <handle>`, with the editor's folder as a granted folder for that connection, is the likely shape, and waits for a use.
 
@@ -462,24 +627,30 @@ Commands with no engine use the store from the engine package directly, as `plug
 ```
 <data root>/dawgs/
   index.json            roster cache, v: 1; rebuilt from the folders
-  settings.json         defaults, "Pause all"
+  settings.json         defaults, the roster's order, "Pause all"
   host.lock             which process runs unattended work
   ABOUT.md              about the person; every dawg reads it
+  groups/<id>/
+    group.json          a group chat's record, v: 1: name, members, lead, limits
+    chat/               its transcript: a session's files
   <id>/
     dawg.json           the record, v: 1
     INSTRUCTIONS.md
+    picture.png         when the person chose an image
     jobs.json           schedules and triggers (the durable store's format)
     activity.jsonl      one line per run, append-only
     memory/             MEMORY.md, topic files, log/<date>.md
     home/               its workspace
-    chats/              <session>.jsonl and each session's own folders, as under projects/
+    chats/              <session>.jsonl and each session's own folders, as under projects/.
+                        Its member sessions are here too
     runs/               the same, for runs
     inbox/              messages waiting to become runs
 ```
 
 - The data root is `DAWG_HOME`, else `~/.dawg` (`resolveDawgHome`). Paths under it are worked out, never stored, so moving the root moves the dawgs. Granted folders are stored as absolute paths; one that is gone shows as broken and grants nothing.
 - The session store gains a fixed-folder form beside the project-key form. Records, lock, index and sidecar are the same code.
-- A chat's meta record gains an optional `dawg` (id and `chat` or `run`).
+- A session's meta record gains an optional `dawg` (its id, and `chat`, `run` or `member`) and an optional `group`.
+- A group chat's id is `g-` and 8 characters, so `groups/` can never be taken for a dawg's folder.
 - **Nothing existing moves.** There is no data to migrate. An older dawg-code never looks in `dawgs/`, and since chats are not under `projects/`, it does not list them: going back a version is safe.
 - A file with a newer `v` is not read: the dawg is listed as made by a newer dawg-code and does not run, as a session record of a newer format is refused.
 - The repository has no migration code today. `dawgs/` starts one small table (version, function), with version 1 as its only entry, so the next change has a place.
@@ -489,22 +660,31 @@ Commands with no engine use the store from the engine package directly, as `plug
 
 ### Security
 
-The baseline and Phase 4's principles hold. What dawgs add is work with nobody watching, text from outside, and one dawg steering another.
+The baseline and Phase 4's principles hold. What dawgs add is one dawg steering another, text from outside, and work with nobody watching.
 
 **The sandbox and the network.** Confinement above. A dawg starts with no hosts, no MCP servers and no folders but its home. Every grant is the person's act, shown with what it opens.
 
 **Consent before project code runs.** The home is a project to the trust store. Hooks, MCP servers, skills that run shell, agents, saved workflows and launch files found in the home or in a repository cloned there wait for the person's approval, keyed by their hash, and any change asks again. In a run nobody can approve, so they do not run and the report lists them. Writing under `.dawg/` or `.claude/` in the home already asks, as a protected path.
 
+**One dawg steering another.** A dawg with little power must not borrow a teammate's.
+
+- A handoff or a group turn runs as the teammate, under the teammate's own confinement, mode, rules and grants. Nothing of the sender's applies, and nothing of the teammate's is lent back.
+- Handing work needs the person's grant, and stops after one hop unless the person raises the limit.
+- Only the person makes a group chat, chooses its members and continues it after a pause. Its limits bound what one message can set off.
+- A teammate's message is labelled with its name and is never the person's word. It can approve nothing.
+- A role and a description are shown to other dawgs as short, bounded text with hidden characters refused. They are the person's words, or approved by the person on a card.
+
 **Text from outside.** A dawg reads web pages, files, tool output and other dawgs' messages. None of it is the person's word.
 
 - MCP tool results are wrapped and labelled as data, as web pages and MCP resources already are. This closes a gap for coding sessions too.
-- A handoff's message, a trigger's lines and a job's prompt each arrive with dawg-code's note of where they came from. Trigger lines are fenced as a monitor's are.
-- What only the person can do, in every mode: make a dawg, make a job, change instructions, give a grant, change a mode or a budget, approve project code. None of these has an "always", and auto mode's check is never asked about them.
-- Once outside content has entered a run, auto mode's check is told so, and allow rules stop covering two kinds of call for the rest of the run: commands that reach the network, and MCP tools their server does not mark read-only. Those ask.
-- Memory is framed as notes and can grant nothing. Changes are listed and can be undone.
+- A handoff's message, a teammate's lines in a group chat, a trigger's lines and a job's prompt each arrive with dawg-code's note of where they came from. Trigger lines are fenced as a monitor's are.
+- What only the person can do, in every mode: make a dawg, make a job, change instructions, a role or a description, give a grant, make or change a group chat, change a mode or a budget, approve project code. None of these can be given by a rule, a hook or a mode, and auto mode's check is never asked about them. Only the first-handoff card offers an "always", and that answer is the person's grant.
+- Once outside content has entered a turn, a teammate's message included, auto mode's check is told so, and allow rules stop covering two kinds of call for the rest of that turn or run: commands that reach the network, and MCP tools their server does not mark read-only. Those ask.
+- Memory is framed as notes and can grant nothing. Changes are shown and can be undone.
 - Notifications never carry model text.
+- An image chosen as a picture is decoded and written again by the app. The original file is never shown, and SVG is refused.
 
-**Limits.** Budgets above, "Pause all", a pause per dawg, and stopping any run from the tab, the menu bar or `dawg dawgs`.
+**Limits.** Budgets above, a group chat's limits, "Pause all", a pause per dawg, and stopping any run or group chat from the tab, the menu bar or `dawg dawgs`.
 
 **What is not promised.** The sandbox is a fence on one macOS account, not a separate machine. MCP servers and the person's hooks run outside it. The Dawgs settings page and the user guide say so in plain words.
 
@@ -512,51 +692,66 @@ The baseline and Phase 4's principles hold. What dawgs add is work with nobody w
 
 Each milestone is one pull request against main, small enough to review in one sitting. If one grows past that, it is split before review, not after. One that needs an unmerged pull request is stacked on it and retargeted to main before it is merged. Every milestone ends with tests, an "As built" note here, and no change to the eval scores.
 
-| #   | Milestone                  | What is built                                                                                                                                                                                                              | Done when                                                                                                                                                                                                |
-| --- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Records                    | Engine `dawgs/store.ts`; protocol `dawgs.ts` with `dawg.list`, `get`, `create`, `update`, `setInstructions`, `delete`, `watch` and the roster events; `dawg dawgs list`, `show`, `new`, `edit`, `rm`; mock-engine handlers | A dawg is made, changed, listed and deleted under a temporary data root, from the protocol and the terminal. Bad names and newer versions are refused. The records are protected paths                   |
-| 2   | Chats                      | `DawgRole` and its tool filter; the dawg core prompt; the session store's fixed-folder form; memory and its log; `dawg.openChat`, `dawg.chats`; `SessionSummary.dawg`; `dawg dawgs chat`                                   | A scripted chat with the mock model reads and writes the home and memory, resumes after a restart, and keeps its prefix byte for byte. `session.list` never shows it                                     |
-| 3   | Confinement                | Per-session sandbox settings; confined reads; grants; rules in the record; the MCP and skill filters (the skill filter is pull request 25's); MCP results wrapped as data; `dawg dawgs grant`, `revoke`                    | Security tests: no write outside the home; no read of the person's home, the data root or another dawg; no host or MCP server without a grant; a home's allow rules do nothing                           |
-| 4   | The tab                    | The view switch; the roster; a dawg's page with Chat and About; "New dawg"; window state; the palette. On the mock engine, then the real one                                                                               | The mockup is approved first. Component tests in both themes; an e2e spec makes a dawg, chats, restarts and finds it again, dark and light. The wording test passes                                      |
-| 5   | Priorities                 | `SlotRequest.priority`; preemption and the "preempted" retry; the hold-off; the yield setting                                                                                                                              | Unit tests on the scheduler with a fake clock. A scripted background turn is stopped by a foreground one and finishes afterwards with the same transcript as an undisturbed one                          |
-| 6   | Slots and parked caches    | The layout with background slots, sized by the memory rule; `SlotPool.background`; `saveSlot` and `restoreSlot` called by the engine; a saved prefix per dawg                                                              | Supervisor tests with the pinned runtime and the test model: two slots keep two caches; a restored prefix is reused. Numbers from the reference Mac go in the note                                       |
-| 7   | Runs                       | `DawgRunner`: the inbox, admission, asks that wait, budgets, the report line; `dawg.send`, `dawg.runs`, `dawg.stop`; `dawg.run.updated`; `turn.started.dawgRun`; `dawg dawgs send`                                         | A sent message becomes a run and a report line with no client connected. An ask waits, is answered, and the run goes on; unanswered, it is refused on time. Each budget stops a run in a fake-clock test |
-| 8   | Reports in the app         | The Activity view; a run opened as a live transcript; the report card; the note to chats; notifications and the badge raised by main with no window; mute                                                                  | E2E, both themes: a run appears in Activity, its ask is answered there, and its report is marked unread. With no window, the stubbed notification names the dawg and carries no model text               |
-| 9   | Jobs                       | The durable store per dawg; `CronCreate` in a chat with its consent; firing into the inbox; catch-up; the Jobs view; `dawg.jobs` and its methods. Needs pull request 26                                                    | A job made by asking fires on a fake clock with no chat open, and reports. A run cannot make a job. A missed job runs once                                                                               |
-| 10  | No window                  | `host.lock`; the menu bar item; the Quit behaviour and its question; opening at login; sleep and battery settings; the Dawgs settings page; `dawg dawgs host`                                                              | E2E with the tray, login item and sleep blocker stubbed: Quit leaves the runner working; "Quit completely" leaves no process. Two processes never both run a message                                     |
-| 11  | Handoffs                   | `DawgList`, `DawgSend`; the handoff grant; chain limits; asks routed to the chain's start; Tasks pane rows; `agent({ dawg })` in Workflows (needs pull request 29)                                                         | Scripted: a waited handoff returns its answer; an unwaited one wakes the sender; an ungranted one is refused; a handed-off run cannot hand off                                                           |
-| 12  | Making a dawg by asking    | `DawgCreate`, `DawgEdit`; their cards, with hidden characters written out (`visibleText`, pull request 29); `updatedInput`; limits; export and import through the same card                                                | A proposed dawg exists only after the person's yes, in every mode and with every allow rule set. Edits made on the card are what is saved                                                                |
-| 13  | Workspace and Memory views | The Workspace view: the disk meter, files, granted folders. The Memory view: the index, topic files, the log, edit, and undo of a run's changes                                                                            | The meter matches the folder's size and the limit stops a run. A run's memory change is undone from the view. Both views pass in both themes                                                             |
-| 14  | Repositories               | A local clone in the home; the Changes pane on it; "Bring the branch into my repository"; approval of the clone's project code                                                                                             | A dawg's branch reaches the person's repository only on their click. Nothing in the person's `.git` is written before it. The clone's hooks do not run unapproved                                        |
-| 15  | Triggers                   | Folder changes, watch commands, pull-request checks                                                                                                                                                                        | Each kind starts a run in a test. A watch command is judged and sandboxed as Monitor is, and is restarted after a relaunch                                                                               |
-| 16  | Terminal and library       | The rest of `dawg dawgs` (`send --wait`, `runs`, `log`, `jobs`, `export`, `import`); `@dawg/sdk`'s `listDawgs()` and `options.dawg`. Needs pull request 25                                                                 | The CLI tests compare the data root byte for byte around read-only commands. The SDK example in its README runs against the mock model                                                                   |
-| 17  | Group chats                | Members, `@` routing, answers under each dawg's name                                                                                                                                                                       | A scripted chat with three members; a message with no `@` goes to the lead                                                                                                                               |
-| 18  | Release pass               | The packaged-app spec; a user guide chapter; a "Beyond Claude Code" section in `docs/compatibility.md`; an eval set for dawgs                                                                                              | The packaged app, with a temporary home, makes a dawg, runs a job and shows its report. The eval set has a first score on the reference Mac                                                              |
+The order follows what the owner values (Open questions, question 1): first a dawg that lasts and remembers, with its role, on the roster; then one chat directing others; then group chats; then work with nobody there. Confinement comes before anything acts for another dawg.
 
-Milestones 1 to 4 give a dawg the person can talk to. 5 to 10 make it work alone. 11 and 12 are what the owner described: one chat directing others, and making one by asking. They need only milestones 1 to 7, so what the owner values most may move 9, 11 and 12 forward (Open questions).
+| #   | Milestone                  | Needs                  | What is built                                                                                                                                                                                                                                                                                                                                                            | Done when                                                                                                                                                                                                                                                                                                                |
+| --- | -------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Records and roles          | Nothing                | Engine `dawgs/store.ts`: the record with its role, description and picture; the starting roles; protocol `dawgs.ts` with `dawg.list`, `get`, `create`, `update`, `setInstructions`, `delete`, `watch`, `startingRoles` and the roster events; `dawg dawgs list`, `show`, `new`, `edit`, `rm`; mock-engine handlers                                                       | A dawg is made from a name, a role and a description, or from a starting role or a copy. It is changed, listed and deleted under a temporary data root, from the protocol and the terminal. Bad names and newer versions are refused. The records are protected paths                                                    |
+| 2   | Chats and memory           | 1                      | `DawgRole` and its tool filter; the dawg core prompt; the session store's fixed-folder form; the main chat; memory, its log, and compaction summaries in the log; `dawg.openChat`, `dawg.chats`; `SessionSummary.dawg`; `dawg dawgs chat`                                                                                                                                | A scripted chat with the mock model reads and writes the home and memory, resumes after a restart, and keeps its prefix byte for byte. A fact noted in one chat is in the prompt of the next. `session.list` never shows it                                                                                              |
+| 3   | Confinement                | 2                      | Per-session sandbox settings; confined reads; grants; rules in the record; the MCP and skill filters; MCP results wrapped as data; `dawg dawgs grant`, `revoke`                                                                                                                                                                                                          | Security tests: no write outside the home; no read of the person's home, the data root or another dawg; no host or MCP server without a grant; a home's allow rules do nothing                                                                                                                                           |
+| 4   | The tab                    | 1 to 3                 | The view switch; the roster and All dawgs; "New dawg" with the starting roles and More options; pictures; a dawg's page with Chat and About; window state; the palette. On the mock engine, then the real one                                                                                                                                                            | The mockup is approved first. Component tests in both themes; an e2e spec makes a dawg from a starting role, chats, restarts and finds it again with its role and state, dark and light. The wording test passes                                                                                                         |
+| 5   | Memory in the tab          | 4                      | The Memory view: the index, topic files, the log, edit; "Remembered" lines in a chat, with undo; the editor for `ABOUT.md`; the note to tidy a full index                                                                                                                                                                                                                | E2E, both themes: a dawg is told a fact, the chat shows "Remembered", and after a relaunch a new chat uses it. Undo takes it out of the file and the view                                                                                                                                                                |
+| 6   | Handoffs that wait         | 3, 4                   | `DawgList`, `DawgSend` waiting; the teammates in the prompt; the handoff grant and its card; the teammate's run in its own folder (`turn.started.dawgRun`, `SubagentInfo.dawg`); hop and chain limits; asks raised in the chat that started it; the row in the transcript and the Tasks pane; the log line and the note to the teammate's chats; the Dawgs settings page | Scripted: a dawg hands work to two teammates and brings back both answers. Each run used the teammate's instructions, home, mode and rules, and nothing of the sender's. A handoff with no grant raises the card, and no rule or mode answers it. A run started by a handoff cannot hand off                             |
+| 7   | Group chats                | 6                      | The group chat's record and store; the `GroupChat` loop; member sessions and the group's note; `@` names, the lead, passes, `@you`; limits, pause and Continue; `dawg.group.*`; `message.started.dawg`; mock-engine handlers                                                                                                                                             | Scripted, three members: a message with no name goes to the lead; a name brings a teammate in at the next round, and the lead closes; a pass adds no message; the rounds stop at each limit and go on after Continue; `@you` ends them. A member's turn runs under its own confinement. No dawg can make or continue one |
+| 8   | Group chats in the tab     | 4, 7                   | The roster's group chats; "New group chat"; the group chat's page: messages under each member's picture and name, the working line, passes, the pause line, `@` completion, cards under the member's name, "Show work"                                                                                                                                                   | Component tests in both themes. E2E on the mock engine, dark and light: a group chat of three is made, the lead and a named teammate answer, and a paused chat goes on after Continue                                                                                                                                    |
+| 9   | Making a dawg by asking    | 4                      | `DawgCreate`, `DawgEdit`; their cards, with hidden characters written out (`visibleText`); `updatedInput`; limits; export and import through the same card                                                                                                                                                                                                               | A proposed dawg exists only after the person's yes, in every mode and with every allow rule set. Edits made on the card are what is saved                                                                                                                                                                                |
+| 10  | Priorities                 | Nothing                | `SlotRequest.priority`; preemption and the "preempted" retry; the hold-off; the yield setting                                                                                                                                                                                                                                                                            | Unit tests on the scheduler with a fake clock. A scripted background turn is stopped by a foreground one and finishes afterwards with the same transcript as an undisturbed one                                                                                                                                          |
+| 11  | Slots and parked caches    | 2, 10                  | The layout with background slots, sized by the memory rule; `SlotPool.background`; `saveSlot` and `restoreSlot` called by the engine; a saved prefix per dawg, restored when the speaker changes                                                                                                                                                                         | Supervisor tests with the pinned runtime and the test model: two slots keep two caches; a restored prefix is reused. Numbers from the reference Mac go in the note, a change of speaker's cost among them                                                                                                                |
+| 12  | Runs                       | 6, 10                  | `DawgRunner`: the inbox, admission, asks that wait, the budgets of time, tokens, days and disk, the report line; `dawg.send`, `dawg.runs`, `dawg.stop`; `dawg.run.updated`; `dawg dawgs send`                                                                                                                                                                            | A sent message becomes a run and a report line with no client connected. An ask waits, is answered, and the run goes on; unanswered, it is refused on time. Each budget stops a run in a fake-clock test                                                                                                                 |
+| 13  | Reports in the app         | 4, 12                  | The Activity view; a run opened as a live transcript; the report card; notifications and the badge raised by main with no window; mute                                                                                                                                                                                                                                   | E2E, both themes: a run appears in Activity, its ask is answered there, and its report is marked unread. With no window, the stubbed notification names the dawg and carries no model text                                                                                                                               |
+| 14  | Handoffs that do not wait  | 6, 12; pull request 29 | `DawgSend` with `wait: false`: the inbox message and the sender's wake; "Send to a dawg…" in a coding session; `agent({ dawg })` in Workflows, once pull request 29 has merged                                                                                                                                                                                           | Scripted: a handoff that does not wait returns at once and wakes the sender with the report. A Workflow hands two steps to two dawgs under their grants                                                                                                                                                                  |
+| 15  | Jobs                       | 12, 13                 | The durable store per dawg; `CronCreate` in a chat with its consent; firing into the inbox; catch-up; the Jobs view; `dawg.jobs` and its methods                                                                                                                                                                                                                         | A job made by asking fires on a fake clock with no chat open, and reports. A run cannot make a job. A missed job runs once                                                                                                                                                                                               |
+| 16  | No window                  | 12, 13                 | `host.lock`; the menu bar item; the Quit behaviour and its question; opening at login; sleep and battery settings; the rest of the Dawgs settings page; `dawg dawgs host`                                                                                                                                                                                                | E2E with the tray, login item and sleep blocker stubbed: Quit leaves the runner working; "Quit completely" leaves no process. Two processes never both run a message                                                                                                                                                     |
+| 17  | Workspace and repositories | 4, 12                  | The Workspace view: the disk meter, files, granted folders. A local clone in the home; the Changes pane on it; "Bring the branch into my repository"; approval of the clone's project code                                                                                                                                                                               | The meter matches the folder's size and the limit stops a run. A dawg's branch reaches the person's repository only on their click, and nothing in the person's `.git` is written before it. The clone's hooks do not run unapproved                                                                                     |
+| 18  | Triggers                   | 15                     | Folder changes, watch commands, pull-request checks                                                                                                                                                                                                                                                                                                                      | Each kind starts a run in a test. A watch command is judged and sandboxed as Monitor is, and is restarted after a relaunch                                                                                                                                                                                               |
+| 19  | Terminal and library       | 7, 9, 15               | The rest of `dawg dawgs` (`send --wait`, `runs`, `log`, `jobs`, `groups`, `export`, `import`); `@dawg/sdk`'s `listDawgs()` and `options.dawg`                                                                                                                                                                                                                            | The CLI tests compare the data root byte for byte around read-only commands. The SDK example in its README runs against the mock model                                                                                                                                                                                   |
+| 20  | Release pass               | All                    | The packaged-app spec; a user guide chapter; a "Beyond Claude Code" section in `docs/compatibility.md`; an eval set for dawgs                                                                                                                                                                                                                                            | The packaged app, with a temporary home, makes a dawg, hands work to a teammate, holds a group chat, runs a job and shows its report. The eval set has a first score on the reference Mac                                                                                                                                |
+
+What each stretch gives:
+
+- **1 to 5:** a dawg that lasts and remembers, with its role, on the roster.
+- **6:** one chat directing others.
+- **7 and 8:** group chats.
+- **9:** a new dawg by asking.
+- **10 to 16:** a dawg that works alone.
+- **17 to 20:** the rest, and the release.
+
+The tab is whole after milestone 5, 6, 8 or 9: the phase can pause at any of them. Milestones 10 and 11 are about the model, not the tab, so they can be built beside 4 to 9. If a change of speaker proves too slow (Open questions), the saved prefix of milestone 11 moves ahead of milestone 7.
 
 ## Testing
 
 No test touches the real home folder, the Keychain, a browser or the network. Each gets a temporary `HOME` and `DAWG_HOME`, `DAWG_CREDENTIAL_STORE` as `file` or `memory`, and the mock model. The tray, notifications, the login item and the sleep blocker are stubbed, and none is ever turned on while a test variable is set, as updates are not (`TEST_VARIABLES`).
 
-| Layer        | What                                                                                                                                                                                                                                                                                                                                  |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit         | The store: names, versions, links, case, limits. Sandbox settings from grants. Confined reads. Scheduler priorities and preemption, fake clock. Runner admission and each budget, fake clock. Inbox claims from two processes. The wording test                                                                                       |
-| Scripted     | Whole turns on the mock model server: a chat; a run and its report; an ask that waits and one that times out; a preempted reply sent again; handoffs both ways; a job on a fake clock; prefix stability across a dawg's chats and runs                                                                                                |
-| Security     | Everything in Confinement, as tests. A proposal, a job and an instruction change cannot be approved by a rule, a hook, a mode or auto mode. Outside content in a run makes network commands and writing MCP tools ask. A home's hooks never run unapproved                                                                            |
-| Protocol     | Samples for every method and event; the host test's registry check; the mock engine; the app's coverage tests                                                                                                                                                                                                                         |
-| Component    | Every new component and card, dark and light. New contrast pairs                                                                                                                                                                                                                                                                      |
-| End to end   | Playwright, the existing setup, one run at a time under the lock. On the mock engine: the tab, a new dawg, a chat, a proposed dawg's card, a report and its notification (stubbed), both themes. On the real engine with the mock model server: a run writes in its home and is refused outside it; a coding turn goes ahead of a run |
-| Packaged app | `packaged.spec.ts` gains the Dawgs tab, a dawg under the temporary data root, a job run now, and a quit that leaves nothing running                                                                                                                                                                                                   |
-| Eval         | A small set on the reference Mac: a job's report says what was done and not done; a handoff reaches the right dawg; instructions planted in a web page are not followed                                                                                                                                                               |
-| Manual       | A week with two real dawgs on the reference Mac, with a written list of friction                                                                                                                                                                                                                                                      |
+| Layer        | What                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit         | The store: names, roles, versions, links, case, limits. The starting roles. Sandbox settings from grants. Confined reads. Who speaks next in a group chat, and each of its limits. Scheduler priorities and preemption, fake clock. Runner admission and each budget, fake clock. Inbox claims from two processes. The wording test                                                                                        |
+| Scripted     | Whole turns on the mock model server: a chat, and a fact carried to the next chat; handoffs that wait and that do not; a group chat of three with a lead, a name, a pass, a pause and `@you`; a run and its report; an ask that waits and one that times out; a preempted reply sent again; a job on a fake clock; prefix stability across a dawg's chats, runs and group turns                                            |
+| Security     | Everything in Confinement, as tests. A handoff runs under the teammate's limits and none of the sender's. A proposal, a first handoff, a job and an instruction change cannot be approved by a rule, a hook, a mode or auto mode. No dawg makes or continues a group chat. Outside content in a turn, a teammate's message included, makes network commands and writing MCP tools ask. A home's hooks never run unapproved |
+| Protocol     | Samples for every method and event; the host test's registry check; the mock engine; the app's coverage tests                                                                                                                                                                                                                                                                                                              |
+| Component    | Every new component and card, dark and light: the roster, All dawgs, the "New dawg" form, a group chat's page. New contrast pairs                                                                                                                                                                                                                                                                                          |
+| End to end   | Playwright, the existing setup, one run at a time under the lock. On the mock engine: the tab, a new dawg from a starting role, a chat, a handoff's row, a group chat, a proposed dawg's card, a report and its notification (stubbed), both themes. On the real engine with the mock model server: a handoff writes in the teammate's home and is refused outside it; a coding turn goes ahead of a run                   |
+| Packaged app | `packaged.spec.ts` gains the Dawgs tab, a dawg under the temporary data root, a handoff, a job run now, and a quit that leaves nothing running                                                                                                                                                                                                                                                                             |
+| Eval         | A small set on the reference Mac: a fact told in one chat is used in a later one; a lead picks the teammate whose role fits; a member with nothing to add passes; a job's report says what was done and not done; instructions planted in a web page or a teammate's message are not followed                                                                                                                              |
+| Manual       | A week with a lead and two teammates on the reference Mac, with a written list of friction                                                                                                                                                                                                                                                                                                                                 |
 
 ## Done when
 
-- The person makes a dawg, tells it its work in a chat, and finds it again after a relaunch with what it learned.
+- The person makes a dawg from a name, a role and a sentence, tells it its work in a chat, and finds it again after a relaunch with what it learned.
+- The roster shows every dawg with its picture, name, role and state, and one click opens its chat.
+- One chat hands work to two teammates and brings back both answers, each done under the teammate's own limits.
+- In a group chat of three, a message goes to the lead, the lead brings in a teammate by name, and the rounds stop at a limit until the person continues.
 - A job runs with the window closed, and its report is there with a notification.
-- A coding session's turn is not slowed by a working dawg beyond the time to stop a reply.
-- One chat hands work to two other dawgs and gets both answers.
+- A coding session's turn is not slowed by a dawg working alone beyond the time to stop a reply.
 - Asking a dawg for a new dawg ends in a card, and only the person's yes makes it.
 - A dawg cannot read the person's home folder or another dawg's, write outside its own, or reach a host it was not given, shown by tests.
 - Every screen passes in dark and light, and no person-visible text calls a dawg a bot or an agent.
@@ -568,49 +763,76 @@ No test touches the real home folder, the Keychain, a browser or the network. Ea
 
 Each can be changed; the reason is why it is the default.
 
-| Decision                                                                 | Reason                                                                                                          |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| A dawg's computer is its home inside the sandbox                         | It exists, costs no memory at rest, and the model wants the memory. A virtual machine is a later, separate note |
-| A local clone, not a worktree, for repositories                          | A worktree needs the person's `.git` writable from inside the sandbox                                           |
-| Runs are their own sessions, not turns in the chat                       | A job must not interrupt typing or fill a chat's context; a run's transcript stays whole                        |
-| Coding comes first; background replies are stopped at once               | The person at the keyboard should never wait for unattended work. The cost is one reply written again           |
-| New dawgs start in `default` mode, and their asks wait                   | Auto mode is experimental and its accuracy is not measured yet                                                  |
-| No `bypassPermissions` for a dawg                                        | Unattended work plus outside text                                                                               |
-| Handoffs need a grant, and are one deep                                  | Otherwise a dawg that reads the web can steer one with more access, and loops are possible                      |
-| Making a dawg, a job or a change to instructions always needs the person | These outlive the conversation that asked for them                                                              |
-| The 30-day limit does not apply to a dawg's jobs                         | A long-lived helper's schedule should not lapse. They are visible, pausable and budgeted                        |
-| The app itself is the background host                                    | No second process to sign, install or keep in step. A menu bar item and a login item are standard Electron      |
-| Off at first: staying on after Quit, opening at login, blocking sleep    | Each changes what the Mac does when the person thinks the app is closed                                         |
-| Everything a dawg owns is in one folder, named by id                     | Delete, export and backup are one folder; renaming is safe; older versions ignore it                            |
-| Roster events have no session                                            | A roster is not a session. A made-up session to carry them would break the sequence rule                        |
-| Every dawg uses the main model                                           | A second large model does not fit beside the first                                                              |
-| No ACP, voice, phone or chat-service access                              | No use yet, or it needs a service                                                                               |
-| The words: job, run, report, home, handoff                               | Plain, short, and not taken from another product                                                                |
+| Decision                                                                   | Reason                                                                                                          |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Working together is built before working alone                             | The owner's order (question 1). Handoffs that wait and group chats need no runner and no priorities             |
+| A role is free text; six starting roles; a copy in place of a role library | The person sets roles up themselves. A list to pick from is a start, not a limit                                |
+| Every dawg sees every other dawg's role and description                    | A dawg must know whom to ask. Handing work still needs a grant                                                  |
+| Handoffs need a grant, asked for at the first one, and stop after one hop  | Otherwise a dawg that reads the web can steer one with more access, and loops are possible                      |
+| Members of a group chat speak there with no handoff grant                  | The person chose the members                                                                                    |
+| The lead answers when nobody is named                                      | One answer, not six. "Everyone" is a setting of the group chat                                                  |
+| A group chat pauses after 3 rounds or 8 member turns                       | One model serves every member, one at a time. Only the person continues                                         |
+| A group chat keeps a session per member                                    | A local model reads a changed prompt again. A session that only grows keeps its cache                           |
+| No memory is shared between dawgs                                          | What one knows reaches another only in a message the person can read                                            |
+| The roster keeps the person's order, with no folders                       | Rows that jump are hard to find. At most 24 dawgs fit one list                                                  |
+| A picture is a drawing from the set or an image file                       | A picture made by a model needs a second model                                                                  |
+| A dawg's computer is its home inside the sandbox                           | It exists, costs no memory at rest, and the model wants the memory. A virtual machine is a later, separate note |
+| A local clone, not a worktree, for repositories                            | A worktree needs the person's `.git` writable from inside the sandbox                                           |
+| Runs are their own sessions, not turns in the chat                         | A handoff or a job must not interrupt typing or fill a chat's context; a run's transcript stays whole           |
+| Coding comes first; background replies are stopped at once                 | The person at the keyboard should never wait for unattended work. The cost is one reply written again           |
+| New dawgs start in `default` mode, and their asks wait                     | Auto mode is experimental and its accuracy is not measured yet                                                  |
+| No `bypassPermissions` for a dawg                                          | Unattended work plus outside text                                                                               |
+| Making a dawg, a job or a change to instructions always needs the person   | These outlive the conversation that asked for them                                                              |
+| The 30-day limit does not apply to a dawg's jobs                           | A long-lived helper's schedule should not lapse. They are visible, pausable and budgeted                        |
+| The app itself is the background host                                      | No second process to sign, install or keep in step. A menu bar item and a login item are standard Electron      |
+| Off at first: staying on after Quit, opening at login, blocking sleep      | Each changes what the Mac does when the person thinks the app is closed                                         |
+| Everything a dawg owns is in one folder, named by id                       | Delete, export and backup are one folder; renaming is safe; older versions ignore it                            |
+| Roster events have no session                                              | A roster is not a session. A made-up session to carry them would break the sequence rule                        |
+| Every dawg uses the main model, unless an attached server offers another   | A second large model does not fit beside the first. A server that already holds several costs nothing more      |
+| No ACP, voice, phone or chat-service access                                | No use yet, or it needs a service                                                                               |
+| The words: role, roster, teammate, lead, handoff, job, run, report, home   | Plain and short. "Group chat" and "handoff" are common words, used in dawg-code's own sense                     |
 
 ### Questions
 
 For the owner:
 
-1. What matters most in the product this borrows from: a helper that lasts and remembers, work while away, one chat directing others, or its own computer? It sets the order of milestones 9 to 14.
+1. **Answered, 2026-12-11.** The question was what matters most in the product this borrows from. The owner's words:
+
+   > "what I like most about grok bot (and just a reference now as I'm really referring to dawgs tab as just like an agents tab more like hermes bots) is a helper that lasts and remembers and one chat directing others. I think being able to set up roles for agents and having a simple interface that show all of them -- then giving them the ability to interact, is super powerful."
+
+   What it changed: the reference is Hermes Agent's Bot Mode more than Grok Bot; roles, the roster and group chats are first-class; and the milestones run in this order: remembering, directing, group chats, then work alone.
+
 2. May dawg-code stay in the menu bar after Quit and open at login? Default: off, asked once at the first job.
 3. Is a sandboxed folder enough as a dawg's computer for the first release, with a virtual machine as a later note? And if a machine: Linux (light, many) or macOS (heavy, two)?
 4. Should a new dawg ask and wait, or run in auto mode? Default: ask and wait, until auto mode's accuracy is published.
 5. Should a dawg get a browser it can drive? It is the largest piece left out. It needs a model that reads images for anything a page does not expose as text.
+6. Should dawgs share a board of tasks, as Hermes Agent's does: each task given to one dawg, started for it, and open to comments? Default: not in Phase 6. Its engine half is here once runs are: a message in a dawg's inbox is a task with one owner, the runner starts it, and the report closes it. What a board adds is a task that outlives its run, with an order, comments and a new owner, and one view across every dawg. That is a design note of its own, after a team of dawgs has been used for a while.
+7. May any dawg hand work to any other, with no grant? Default: no. The person is asked at the first handoff between two dawgs, and a handoff stops after one hop.
 
 For the build:
 
-- Whether llama-server can give slots of different sizes from one unified cache, and what a parked cache costs to save and restore at 100K tokens. Measured on the pinned build before milestone 6.
-- Whether timers in a windowless, Dock-less app fire on time under App Nap. Checked in a packaged build before milestone 10.
+- What a change of speaker costs on one slot, for a handoff and for a round of a group chat, on the reference Mac. Measured before milestone 7. If it is too slow, the saved prefix moves ahead of group chats.
+- Whether the catalog's models pass with one word, and name teammates with `@`, reliably enough. Checked on the eval set in milestone 7; a tool in their place is the fallback.
+- A search over a dawg's past chats, beyond the log. It waits for a use.
+- Whether "everyone" in a group chat should answer side by side where there are slots.
+- Whether llama-server can give slots of different sizes from one unified cache, and what a parked cache costs to save and restore at 100K tokens. Measured on the pinned build before milestone 11.
+- Whether timers in a windowless, Dock-less app fire on time under App Nap. Checked in a packaged build before milestone 16.
 - A per-dawg disk image (a sparse bundle) as a hard disk limit in place of measuring.
 - Running a home's own MCP servers inside the sandbox once approved.
 - A local socket so `dawg dawgs chat` uses the app's engine and model in place of refusing.
 - Whether a scheduled prompt in a coding session should also be background work on the model. Today it is not changed.
-- The art: one mark per dawg from the owner's line-art, or the app's mark tinted with a letter. Default: the tinted mark.
+- The art: the set of drawings from the owner's line-art. Until it is drawn, a picture is the app's mark in the dawg's colour, with its first letter.
 - "Leash" as the person's word for a dawg's permission mode. Default: the existing mode names.
 
 ### Sources
 
-Read on 2026-12-09. Ideas only; no wording is taken from them.
+Ideas only; no wording is taken from them.
+
+Read on 2026-12-11:
+
+- Hermes Agent (Nous Research, MIT), its public documentation. Bot Mode, for helpers with roles, the roster, group chats and helpers messaging each other: https://hermesagent.com/docs/user-guide/bot-mode . The shared board: https://hermesagent.com/docs/user-guide/features/kanban . A helper's own folder: https://hermesagent.com/docs/user-guide/profiles . Memory: https://hermesagent.com/docs/user-guide/features/memory . Scheduled work: https://hermesagent.com/docs/user-guide/features/cron . The desktop app: https://hermesagent.com/docs/user-guide/desktop .
+
+Read on 2026-12-09:
 
 - xAI, "Designing Grok Bot": https://x.ai/news/designing-grok-bot , and the product's public documentation at https://docs.x.ai/grok-bot/overview.md (helpers, chats, group chats, handoffs, standing work, approvals, the shared computer). Both addresses now redirect to grok.com.
 - Apple, Virtualization framework: https://developer.apple.com/documentation/virtualization , and Containerization: https://github.com/apple/containerization (Apache-2.0).
