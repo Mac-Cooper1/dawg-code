@@ -120,6 +120,7 @@ import {
   type TurnHost,
 } from "../loop/turn.ts";
 import type { Emit, LoopResult } from "../loop/types.ts";
+import { pluginCode } from "../lsp/plugin-code.ts";
 import { SessionLanguageServers } from "../lsp/session-servers.ts";
 import { MCP_STATE_KEY, type McpDecision, mcpToolName, SessionMcp } from "../mcp/index.ts";
 import {
@@ -548,6 +549,11 @@ export class SessionRuntime {
   #schedules: ScheduleRunner | null = null;
   /** Added (round 6): the session's language servers (../lsp), for the file tools and LSP. */
   #lsp: SessionLanguageServers | null = null;
+  /**
+   * Added (round 9): the LSP tool when this session's own choice of tools keeps it, so consent
+   * given or taken back while it is open adds or removes it (`#offerLsp`); null otherwise.
+   */
+  #lspTool: AnyTool | null = null;
   /** Added (round 6): a main session's pull request and checks (../pull-request); else null. */
   #pullRequest: PullRequestTracker | null = null;
   /** Added (round 8): where the file tools and Bash work when not here (`setClientAccess`). */
@@ -664,6 +670,7 @@ export class SessionRuntime {
     this.#tools = ctx.tools.filter((t) => t.offered === undefined || t.offered(services));
     // Round 6: the language servers (../lsp); LSP is offered only when one of them could run.
     this.#lsp = init.languageServers ?? null;
+    const lspTool = this.#tools.find((t) => t.name === LSP_TOOL_NAME) ?? null;
     if (this.#lsp?.offersTool !== true) {
       this.#tools = this.#tools.filter((t) => t.name !== LSP_TOOL_NAME);
     }
@@ -734,6 +741,12 @@ export class SessionRuntime {
           });
         });
       }
+    }
+    // Round 9: a main session follows consent for its language servers while it is open; a
+    // subagent keeps what it opened with (a server no longer allowed still answers nothing).
+    if (role === null && lspTool !== null && (mainAgent?.tools([lspTool]).length ?? 1) > 0) {
+      this.#lspTool = lspTool;
+      this.#lsp?.onOfferChange((offers) => this.#offerLsp(offers));
     }
     // Round 7 follow-up: the main conversation answers through StructuredOutput; it comes last,
     // so the tools before it keep their order.
@@ -903,6 +916,15 @@ export class SessionRuntime {
             sessionId,
             projectDir: init.sidecar?.projectDir ?? cwd,
             plugins: plugins?.lspServers ?? [],
+            // Review (round 9): a plugin's server starts only while its plugin, as it is now, is
+            // on and approved with the code read here.
+            ...(plugins === null
+              ? {}
+              : {
+                  pluginCode: pluginCode(plugins, () =>
+                    init.ctx.plugins.components(cwd, init.sidecar?.projectDir ?? cwd),
+                  ),
+                }),
           }).catch(() => null);
     const runtime = new SessionRuntime({
       ...init,
@@ -2698,6 +2720,39 @@ export class SessionRuntime {
     this.#tools = [...this.#tools, ...added];
     this.#toolMap = new Map([...this.#toolMap, ...added.map((t) => [t.name, t] as const)]);
     this.#mcpSegment = decision.segment;
+    this.#prefix = ctx.assembler.prefix({
+      tools: this.#tools,
+      instructions: this.#instructionsText,
+      skills: this.#skills.listing,
+      mcp: this.#mcpSegment,
+      memory: this.#memoryPrompt,
+      ...this.#agentPrefix(),
+      ...this.#stylePrefix(),
+    });
+  }
+
+  /**
+   * Added (round 9): adds or removes the LSP tool as consent for the project's language servers
+   * changes, at once: the next request has the new list. The prefix is built again, as it is
+   * once MCP tools are known, so the cached prefix is lost once.
+   */
+  #offerLsp(offers: boolean): void {
+    const tool = this.#lspTool;
+    if (tool === null || this.#closed) return;
+    if (this.#tools.includes(tool) === offers) return;
+    const ctx = this.#ctx;
+    // In the engine's order: after the nearest tool before it that the list has.
+    const place = (list: readonly AnyTool[]): AnyTool[] => {
+      if (!offers) return list.filter((t) => t !== tool);
+      const before = ctx.tools.slice(0, ctx.tools.indexOf(tool)).reverse();
+      const after = before.map((t) => list.indexOf(t)).find((i) => i >= 0) ?? -1;
+      return [...list.slice(0, after + 1), tool, ...list.slice(after + 1)];
+    };
+    this.#tools = place(this.#tools);
+    this.#baseTools = place(this.#baseTools);
+    this.#toolMap = offers
+      ? new Map([...this.#toolMap, [tool.name, tool] as const])
+      : new Map([...this.#toolMap].filter(([name]) => name !== tool.name));
     this.#prefix = ctx.assembler.prefix({
       tools: this.#tools,
       instructions: this.#instructionsText,

@@ -12,6 +12,9 @@
 // --crashes=<n> exits after a didOpen while <file> holds fewer than <n> lines (one per crash);
 // --garbage writes something that is not LSP; --slow=<ms> waits before publishing; --index reads
 // the root folder's .fake files on initialize, as a real server indexes its workspace.
+// Round 9: --notebook declares notebook document sync for Jupyter notebooks' python cells, and
+// keeps each cell as a document of its own (problems are published per cell); --notebook-all
+// takes every cell.
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -151,6 +154,18 @@ function handle(message) {
           documentSymbolProvider: true,
           workspaceSymbolProvider: true,
           callHierarchyProvider: true,
+          ...(args.has("notebook") || args.has("notebook-all")
+            ? {
+                notebookDocumentSync: {
+                  notebookSelector: [
+                    args.has("notebook-all")
+                      ? { notebook: { notebookType: "jupyter-notebook", pattern: "**/*.ipynb" } }
+                      : { notebook: "jupyter-notebook", cells: [{ language: "python" }] },
+                  ],
+                  save: true,
+                },
+              }
+            : {}),
           ...(pull ? { diagnosticProvider: { interFileDependencies: false, workspaceDiagnostics: false } } : {}),
         },
         serverInfo: { name: "fake" },
@@ -184,6 +199,29 @@ function handle(message) {
     }
     case "textDocument/didClose":
       docs.delete(params.textDocument.uri);
+      return;
+    case "notebookDocument/didOpen":
+      for (const cell of params.cellTextDocuments) {
+        docs.set(cell.uri, { text: cell.text, version: cell.version });
+        publish(cell.uri);
+      }
+      return;
+    case "notebookDocument/didChange": {
+      const cells = params.change.cells ?? {};
+      for (const closed of cells.structure?.didClose ?? []) docs.delete(closed.uri);
+      for (const opened of cells.structure?.didOpen ?? []) {
+        docs.set(opened.uri, { text: opened.text, version: opened.version });
+        publish(opened.uri);
+      }
+      for (const change of cells.textContent ?? []) {
+        const text = change.changes.at(-1)?.text ?? "";
+        docs.set(change.document.uri, { text, version: change.document.version });
+        publish(change.document.uri);
+      }
+      return;
+    }
+    case "notebookDocument/didClose":
+      for (const cell of params.cellTextDocuments) docs.delete(cell.uri);
       return;
     case "textDocument/diagnostic": {
       const doc = docs.get(params.textDocument.uri);

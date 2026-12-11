@@ -11,11 +11,16 @@
  * bounded: open files, the problems kept per file and in all, and its last words on stderr.
  *
  * The server never changes files: a request to apply edits is refused.
+ *
+ * Round 9: a server that declares notebook document sync for Jupyter notebooks is sent a
+ * notebook's cells as LSP 3.17 describes (./notebook.ts), each cell a text document of its own
+ * whose problems are kept like a file's. A failed server can be started again by hand (`reset`).
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { clip } from "../pull-request/shared.ts";
 import { groupAlive, signalGroup, trackGroup, untrackGroup } from "../tools/exec/process.ts";
 import {
   FrameError,
@@ -25,6 +30,16 @@ import {
   RpcConnection,
   RpcError,
 } from "./jsonrpc.ts";
+import {
+  type CellIdentity,
+  cellListChange,
+  JUPYTER_NOTEBOOK,
+  MAX_NOTEBOOK_CELLS,
+  type NotebookCellText,
+  type NotebookText,
+  notebookSaveWanted,
+  notebookSyncLanguages,
+} from "./notebook.ts";
 
 /** Files open in one server at once; the one used longest ago is closed for another. */
 const MAX_OPEN_FILES = 64;
@@ -39,6 +54,29 @@ const STDERR_CHARS = 4000;
 const QUIET_MS = 250;
 /** The longest wait before starting again after a crash. */
 const MAX_BACKOFF_MS = 30_000;
+/** Round 9: notebooks open in one server at once; the one used longest ago is closed. */
+const MAX_OPEN_NOTEBOOKS = 8;
+/** Review (round 9): a notebook's cells asked about at once, for problems. */
+const PULL_AT_ONCE = 16;
+
+/** Runs `work` on every item, at most `limit` at a time, keeping the order of the results. */
+async function inBatches<T, R>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      out[index] = await work(items[index] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+  return out;
+}
 
 export interface ServerSpec {
   /** Its name, for people: "gopls", or a plugin's name for its server. */
@@ -63,7 +101,16 @@ export interface ServerSpec {
   maxRestarts: number;
   /** The first wait before starting again after a crash; it doubles each time. */
   restartBackoffMs: number;
+  /**
+   * Review (round 9): asked before every start of the process, a restart after a crash included;
+   * false (or a throw) and it is not started, and waits for the next need as if never started.
+   */
+  mayStart?: () => Promise<boolean>;
 }
+
+/** Review (round 9): why a server whose consent no longer holds was not started. */
+export const NOT_APPROVED =
+  "It was not started: it waits for your approval for this project (its program or its plugin changed since you approved it, or its plugin was turned off).";
 
 /**
  * idle: not started yet, or stopped after idling (starts on the next need); starting; running;
@@ -98,6 +145,34 @@ interface OpenFile {
   hash: string;
   /** The problems the server reported for this text, once it has. */
   diagnostics: LspDiagnostic[] | null;
+}
+
+/** Round 9: one cell of an open notebook, a text document of its own in the server. */
+interface OpenCell extends CellIdentity {
+  label: string;
+  uri: string;
+  version: number;
+  hash: string;
+  diagnostics: LspDiagnostic[] | null;
+}
+
+interface OpenNotebook {
+  uri: string;
+  version: number;
+  cells: OpenCell[];
+}
+
+/** Round 9: the problems a server reported in one cell of a notebook. */
+export interface CellDiagnostics {
+  /**
+   * Review (round 9): the cell as the server has it (its document's URI), the same from one
+   * version of the notebook to the next while the cell is kept; problems are compared by it.
+   */
+  id: string;
+  /** The cell's name in Read and NotebookEdit. */
+  label: string;
+  text: string;
+  items: LspDiagnostic[];
 }
 
 interface Published {
@@ -208,6 +283,10 @@ const CLIENT_CAPABILITIES = {
     documentSymbol: { dynamicRegistration: false, hierarchicalDocumentSymbolSupport: true },
     callHierarchy: { dynamicRegistration: false },
   },
+  // Round 9: notebooks are sent as notebook documents to servers that ask for them.
+  notebookDocument: {
+    synchronization: { dynamicRegistration: false, executionSummarySupport: false },
+  },
 };
 
 export class LanguageServer {
@@ -227,6 +306,11 @@ export class LanguageServer {
   #stderr = "";
   readonly #files = new Map<string, OpenFile>();
   readonly #published = new Map<string, Published>();
+  /** Round 9: open notebooks by URI, and their cells by cell URI. */
+  readonly #notebooks = new Map<string, OpenNotebook>();
+  readonly #cells = new Map<string, OpenCell>();
+  /** Round 9: numbers cell URIs, so a cell sent again is a new document. */
+  #cellCount = 0;
   #seq = 0;
   readonly #listeners = new Set<(uri: string) => void>();
   #lastUsed = Date.now();
@@ -395,6 +479,266 @@ export class LanguageServer {
     return published?.items ?? null;
   }
 
+  /**
+   * Round 9: which of a notebook's cells this server takes as notebook documents: the languages
+   * (null for all), or null when it does not take Jupyter notebooks that way.
+   */
+  notebookSync(filePath: string): { languages: ReadonlySet<string> | null } | null {
+    if (this.#state !== "running") return null;
+    return notebookSyncLanguages(this.#capabilities, filePath);
+  }
+
+  /** The cells of a notebook this server is sent, or null when it takes none of them. */
+  #cellsFor(filePath: string, notebook: NotebookText): NotebookCellText[] | null {
+    const sync = this.notebookSync(filePath);
+    if (sync === null) return null;
+    const cells = notebook.cells.filter(
+      (cell) => sync.languages === null || sync.languages.has(cell.language),
+    );
+    if (cells.length > MAX_NOTEBOOK_CELLS) return null;
+    let chars = 0;
+    for (const cell of cells) chars += cell.text.length;
+    return chars > MAX_SYNCED_CHARS ? null : cells;
+  }
+
+  #cellUri(filePath: string): string {
+    this.#cellCount += 1;
+    // The scheme editors use for notebook cells, which servers that sync notebooks expect.
+    return `${fileUri(filePath).replace(/^file:/, "vscode-notebook-cell:")}#c${this.#cellCount}`;
+  }
+
+  /**
+   * Round 9: opens a notebook in the server as a notebook document, or brings the open one up to
+   * these cells with one `notebookDocument/didChange`. Returns where the server's reports stood
+   * before, the cells now open, and those whose problems are to be asked again. Null when the
+   * server does not take the notebook.
+   */
+  syncNotebook(
+    filePath: string,
+    notebook: NotebookText,
+  ): { seq: number; cells: readonly OpenCell[]; changed: readonly OpenCell[] } | null {
+    const rpc = this.#rpc;
+    const wanted = this.#cellsFor(filePath, notebook);
+    if (rpc === null || wanted === null) return null;
+    this.#lastUsed = this.#now();
+    const uri = fileUri(filePath);
+    const seq = this.#seq;
+    const fresh = (cell: NotebookCellText): OpenCell => ({
+      key: cell.key,
+      kind: cell.kind,
+      language: cell.language,
+      label: cell.label,
+      uri: this.#cellUri(filePath),
+      version: 1,
+      hash: textHash(cell.text),
+      diagnostics: null,
+    });
+    const item = (cell: OpenCell, text: string) => ({
+      uri: cell.uri,
+      languageId: cell.language,
+      version: cell.version,
+      text,
+    });
+    const open = this.#notebooks.get(uri);
+    if (open === undefined) {
+      if (this.#notebooks.size >= MAX_OPEN_NOTEBOOKS) this.#closeOldestNotebook();
+      const cells = wanted.map(fresh);
+      this.#notebooks.set(uri, { uri, version: 1, cells });
+      for (const cell of cells) this.#cells.set(cell.uri, cell);
+      rpc.notify("notebookDocument/didOpen", {
+        notebookDocument: {
+          uri,
+          notebookType: JUPYTER_NOTEBOOK,
+          version: 1,
+          cells: cells.map((cell) => ({ kind: cell.kind, document: cell.uri })),
+        },
+        cellTextDocuments: cells.map((cell, i) => item(cell, wanted[i]?.text ?? "")),
+      });
+      return { seq, cells, changed: cells };
+    }
+    // Most recently used last, so the oldest is first to close.
+    this.#notebooks.delete(uri);
+    this.#notebooks.set(uri, open);
+    const span = cellListChange(open.cells, wanted);
+    const removed = open.cells.slice(span.start, span.start + span.deleteCount);
+    const insertedText = wanted.slice(span.start, span.start + span.insertCount);
+    const inserted = insertedText.map(fresh);
+    const changed: OpenCell[] = [...inserted];
+    const textContent: unknown[] = [];
+    const kept = (cell: OpenCell, now: NotebookCellText | undefined) => {
+      const text = now?.text ?? "";
+      // A cell without an id of its own may have moved (its label) or been edited (its key).
+      if (now !== undefined) {
+        cell.key = now.key;
+        cell.label = now.label;
+      }
+      const hash = textHash(text);
+      if (cell.hash === hash) return;
+      cell.version += 1;
+      cell.hash = hash;
+      cell.diagnostics = null;
+      changed.push(cell);
+      textContent.push({
+        document: { uri: cell.uri, version: cell.version },
+        changes: [{ text }],
+      });
+    };
+    for (let i = 0; i < span.start; i++) {
+      kept(open.cells[i] as OpenCell, wanted[i]);
+    }
+    for (let i = 0; i < span.endKept; i++) {
+      kept(
+        open.cells[open.cells.length - span.endKept + i] as OpenCell,
+        wanted[wanted.length - span.endKept + i],
+      );
+    }
+    const cells = [
+      ...open.cells.slice(0, span.start),
+      ...inserted,
+      ...open.cells.slice(open.cells.length - span.endKept),
+    ];
+    const structural = span.deleteCount > 0 || span.insertCount > 0;
+    if (!structural && textContent.length === 0) return { seq, cells, changed: [] };
+    open.version += 1;
+    open.cells = cells;
+    for (const cell of removed) {
+      this.#cells.delete(cell.uri);
+      this.#published.delete(cell.uri);
+    }
+    for (const cell of inserted) this.#cells.set(cell.uri, cell);
+    rpc.notify("notebookDocument/didChange", {
+      notebookDocument: { uri, version: open.version },
+      change: {
+        cells: {
+          ...(structural
+            ? {
+                structure: {
+                  array: {
+                    start: span.start,
+                    deleteCount: span.deleteCount,
+                    cells: inserted.map((cell) => ({ kind: cell.kind, document: cell.uri })),
+                  },
+                  didOpen: inserted.map((cell, i) => item(cell, insertedText[i]?.text ?? "")),
+                  didClose: removed.map((cell) => ({ uri: cell.uri })),
+                },
+              }
+            : {}),
+          ...(textContent.length > 0 ? { textContent } : {}),
+        },
+      },
+    });
+    return { seq, cells, changed };
+  }
+
+  /**
+   * Round 9: the problems already reported for exactly these cells of an open notebook, or null.
+   * Cells are matched by key and text.
+   */
+  knownNotebook(filePath: string, notebook: NotebookText): CellDiagnostics[] | null {
+    const open = this.#notebooks.get(fileUri(filePath));
+    const wanted = this.#cellsFor(filePath, notebook);
+    if (open === undefined || wanted === null || wanted.length !== open.cells.length) return null;
+    const out: CellDiagnostics[] = [];
+    for (const [i, cell] of open.cells.entries()) {
+      const text = wanted[i] as NotebookCellText;
+      if (cell.key !== text.key || cell.hash !== textHash(text.text)) return null;
+      if (cell.diagnostics === null) return null;
+      out.push({ id: cell.uri, label: cell.label, text: text.text, items: cell.diagnostics });
+    }
+    return out;
+  }
+
+  /**
+   * Round 9: a notebook's problems with these cells: synced, then asked for or waited for until
+   * `deadline`, cell by cell. Null when a changed cell's report did not come in time. A cell the
+   * edit did not change keeps what was reported for it (none, if nothing was).
+   */
+  async notebookDiagnostics(
+    filePath: string,
+    notebook: NotebookText,
+    deadline: number,
+    signal?: AbortSignal,
+    options: { saved?: boolean } = {},
+  ): Promise<CellDiagnostics[] | null> {
+    const synced = this.syncNotebook(filePath, notebook);
+    if (synced === null) return null;
+    const uri = fileUri(filePath);
+    if (
+      synced.changed.length > 0 &&
+      options.saved !== false &&
+      notebookSaveWanted(this.#capabilities)
+    ) {
+      this.#rpc?.notify("notebookDocument/didSave", { notebookDocument: { uri } });
+    }
+    const pull = this.#capabilities.diagnosticProvider !== undefined;
+    // Every cell not reported on yet is waited for: one the edit changed must be reported in
+    // time, while one it did not change and the server has not reported yet counts as clean
+    // once the wait is over.
+    const changed = new Set(synced.changed);
+    const waited = synced.cells.filter((cell) => changed.has(cell) || cell.diagnostics === null);
+    // Review (round 9): at most `PULL_AT_ONCE` cells are asked about at a time, so a long
+    // notebook stays well within the requests a server may have waiting (`MAX_PENDING`).
+    const results = await inBatches(waited, PULL_AT_ONCE, async (cell): Promise<boolean> => {
+      if (cell.diagnostics !== null) return true;
+      if (pull) {
+        try {
+          const result = await this.request(
+            "textDocument/diagnostic",
+            { textDocument: { uri: cell.uri } },
+            { signal, timeoutMs: Math.max(1, deadline - this.#now()) },
+          );
+          if (isObject(result) && result.kind === "full") {
+            cell.diagnostics = readDiagnostics(result.items);
+            return true;
+          }
+        } catch {
+          // Fall back to what the server publishes.
+        }
+      }
+      const published = await this.#waitPublished(
+        cell.uri,
+        synced.seq,
+        cell.version,
+        deadline,
+        signal,
+      );
+      if (published === null) {
+        if (changed.has(cell)) return false;
+        // Review (round 9): an unchanged cell the server said nothing about is taken as
+        // clean, and remembered so, so it is not waited for again.
+        if (cell.diagnostics === null) cell.diagnostics = [];
+        return true;
+      }
+      if (cell.diagnostics === null) cell.diagnostics = published.items;
+      return true;
+    });
+    if (results.includes(false)) return null;
+    const texts = new Map(notebook.cells.map((cell) => [cell.key, cell.text] as const));
+    return synced.cells.map((cell) => ({
+      id: cell.uri,
+      label: cell.label,
+      text: texts.get(cell.key) ?? "",
+      items: cell.diagnostics ?? [],
+    }));
+  }
+
+  /**
+   * Round 9: lets a failed (or crashed) server start again, as if new: its count of crashes and
+   * its last failure are forgotten. It starts on the next need, or now with `ready`. Consent is
+   * the caller's to check first (./manager.ts). False when it is running, starting or stopped
+   * for good.
+   */
+  reset(): boolean {
+    if (this.#state !== "failed" && this.#state !== "crashed" && this.#state !== "idle") {
+      return false;
+    }
+    this.#failures = 0;
+    this.#failure = null;
+    this.#retryAt = 0;
+    this.#state = "idle";
+    return true;
+  }
+
   /** A request to the running server. Rejects with `RpcError` when it is not running. */
   request(
     method: string,
@@ -428,6 +772,8 @@ export class LanguageServer {
     this.#starting = null;
     this.#files.clear();
     this.#published.clear();
+    this.#notebooks.clear();
+    this.#cells.clear();
     if (options.idle === true && this.#state !== "failed" && this.#state !== "stopped") {
       this.#state = "idle";
     } else if (this.#state !== "failed") {
@@ -468,6 +814,17 @@ export class LanguageServer {
     this.#capabilities = {};
     this.#stderr = "";
     const { spec } = this;
+    if (spec.mayStart !== undefined) {
+      const may = await spec.mayStart().catch(() => false);
+      // Stopped, or started anew, while consent was looked at.
+      if (generation !== this.#generation || this.#state !== "starting") return false;
+      if (!may) {
+        this.#state = "idle";
+        this.#starting = null;
+        this.#failure = NOT_APPROVED;
+        return false;
+      }
+    }
     let child: ChildProcess;
     try {
       child = spawn(spec.command, [...spec.args], {
@@ -576,9 +933,13 @@ export class LanguageServer {
     this.#starting = null;
     this.#files.clear();
     this.#published.clear();
+    this.#notebooks.clear();
+    this.#cells.clear();
     this.#failures += 1;
     const tail = this.#stderr.trim().split("\n").slice(-3).join("\n").trim();
-    this.#failure = tail === "" ? why : `${why} It said: ${tail.slice(-600)}`;
+    // Review (round 9): what the server printed is untrusted, and is shown to people and the
+    // model: one plain line, without control, direction or invisible characters.
+    this.#failure = clip(tail === "" ? why : `${why} It said: ${tail.slice(-600)}`, 1000);
     const spec = this.spec;
     if (final || !spec.restartOnCrash || this.#failures > spec.maxRestarts) {
       this.#state = "failed";
@@ -605,6 +966,21 @@ export class LanguageServer {
     this.#rpc?.notify("textDocument/didClose", { textDocument: { uri } });
   }
 
+  #closeOldestNotebook(): void {
+    const oldest = this.#notebooks.values().next();
+    if (oldest.done === true) return;
+    const notebook = oldest.value;
+    this.#notebooks.delete(notebook.uri);
+    for (const cell of notebook.cells) {
+      this.#cells.delete(cell.uri);
+      this.#published.delete(cell.uri);
+    }
+    this.#rpc?.notify("notebookDocument/didClose", {
+      notebookDocument: { uri: notebook.uri },
+      cellTextDocuments: notebook.cells.map((cell) => ({ uri: cell.uri })),
+    });
+  }
+
   #notification(method: string, params: unknown): void {
     if (method !== "textDocument/publishDiagnostics" || !isObject(params)) return;
     const { uri } = params;
@@ -618,7 +994,7 @@ export class LanguageServer {
       const first = this.#published.keys().next();
       if (first.done !== true) this.#published.delete(first.value);
     }
-    const open = this.#files.get(uri);
+    const open = this.#files.get(uri) ?? this.#cells.get(uri);
     if (open !== undefined && (version === null || version === open.version)) {
       open.diagnostics = items;
     }

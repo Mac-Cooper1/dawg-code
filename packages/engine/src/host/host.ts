@@ -30,6 +30,7 @@ import { type CommandRegistry, createCommandRegistry } from "../commands/index.t
 import { parseSlashCommand } from "../commands/registry.ts";
 import type { EndpointDescription } from "../commands/types.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
+import { lspHandlers } from "../lsp/host-handlers.ts";
 import { withLanguageServers } from "../lsp/report.ts";
 import { mcpHandlers, withMcpPrompts } from "../mcp/host-handlers.ts";
 import { memoryHandlers, withClaudeMemory } from "../memory/host-handlers.ts";
@@ -619,8 +620,11 @@ export function createEngineHost(
       // Round 6: language servers say whether they wait, run or failed (../lsp/report.ts).
       const lsp = engine.lsp;
       const dir = params.projectDir;
+      // Round 9: with the file types another server handles first.
       const shown =
-        lsp === null || dir === null ? approved : withLanguageServers(approved, lsp.states(dir));
+        lsp === null || dir === null
+          ? approved
+          : withLanguageServers(approved, lsp.states(dir), lsp.notUsed(dir));
       return { ...report, items: shown, approval };
     },
 
@@ -630,6 +634,8 @@ export function createEngineHost(
         const approved = await engine.trust.decide(params.projectDir, params.hash, params.approved);
         // The project's MCP servers start (or stop) in its open sessions now.
         await engine.mcp.refresh(params.projectDir);
+        // Round 9: so do its language servers, and its sessions' LSP tool (../lsp).
+        await engine.lsp?.refresh(params.projectDir);
         return { approved };
       } catch (error) {
         throw new RuntimeError(
@@ -691,6 +697,9 @@ export function createEngineHost(
 
     // Settings → MCP servers, the import of Claude Code's, and the composer's (../mcp).
     ...mcpHandlers(engine, requireOpen, () => capabilities),
+
+    // Round 9: restarting a failed language server from Settings (../lsp/host-handlers.ts).
+    ...lspHandlers(engine),
 
     // Round 4: importing Claude Code's auto memory for a project (../memory/import.ts).
     ...memoryHandlers(engine, homeDir),
