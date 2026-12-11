@@ -68,19 +68,28 @@ export const PullRequestSchema = z.object({
   /** Its page on the web (https only). */
   url: z.string(),
   state: z.enum(["open", "draft", "merged", "closed"]),
-  /** GitHub's review decision; null when the repository requires no review. */
+  /**
+   * GitHub's review decision; null when the repository requires no review.
+   *
+   * Round 9: for a GitLab merge request, its approvals as a review decision: changes-requested
+   * when a reviewer asked for changes, approved when its approval rules are met (or, with no
+   * rules, someone approved it), review-required while approvals are missing, and null when
+   * GitLab asks for none and nobody approved.
+   */
   reviewDecision: z.enum(["approved", "changes-requested", "review-required"]).nullable(),
   headBranch: z.string(),
   baseBranch: z.string(),
   /**
    * The latest run of each check: failing, pending, cancelled, passing, then skipped, each group
    * by name. For a GitLab merge request, the jobs of its head pipeline, `workflow` their stage.
+   * Round 9: also its trigger jobs, and the jobs of the pipelines they started (child and
+   * multi-project), `workflow` then naming the trigger job and the stage ("deploy › test").
    */
   checks: z.array(PullRequestCheckSchema),
   /**
    * Added (round 8): "mr" when this is a GitLab merge request (found with glab), as the status
    * line's `pr.kind` says; absent for a GitHub pull request. `number` is then the merge request's
-   * number in its project (GitLab's `!N`), and `reviewDecision` is null.
+   * number in its project (GitLab's `!N`), and (round 9) `reviewDecision` its approvals.
    */
   kind: z.literal("mr").optional(),
   /**
@@ -140,6 +149,14 @@ export const PullRequestStatusSchema = z.object({
    * from the engine.
    */
   kind: z.literal("mr").optional(),
+  /**
+   * Added (round 9): true when the lookups are off because
+   * `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set (in the environment or a settings file's
+   * `env`), as Claude Code documents for its PR and MR badge. gh and glab are then not run:
+   * `pullRequest` and `problem` are null, while `branch` and `repo`, which git reads locally,
+   * are still filled. A client shows nothing. Absent otherwise.
+   */
+  disabled: z.literal(true).optional(),
 });
 export type PullRequestStatus = z.infer<typeof PullRequestStatusSchema>;
 

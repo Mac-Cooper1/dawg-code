@@ -6,11 +6,14 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { StatusLineConfig } from "@dawg/compat";
+import { text, toolCall } from "@dawg/mock-model";
 import type { PullRequest, PullRequestStatus, SessionSnapshot, StatusLine } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CommandRun, CommandSpec } from "../hooks/command.ts";
+import { createPromptAssembler } from "../prompt/index.ts";
 import { type Harness, startHarness } from "../runtime/__fixtures__/harness.ts";
-import { isStreamingEvent } from "../runtime/event-log.ts";
+import { isStreamingEvent, type LoggedEvent } from "../runtime/event-log.ts";
+import { SessionWork } from "../runtime/work.ts";
 import { statusLineInput } from "./input.ts";
 import {
   outputLines,
@@ -511,6 +514,63 @@ describe("the JSON it reads", () => {
       },
     });
   });
+
+  it("fills the API duration and the lines the edits changed (round 9), and no rate_limits", () => {
+    const input = statusLineInput({
+      snapshot: snapshot(),
+      transcriptPath: "/t",
+      version: "1",
+      outputStyle: "default",
+      openedAt: 0,
+      now: 9000,
+      apiDurationMs: 2310.6,
+      linesAdded: 156,
+      linesRemoved: 23,
+    });
+    expect(input.cost).toEqual({
+      total_cost_usd: 0,
+      total_duration_ms: 9000,
+      total_api_duration_ms: 2311,
+      total_lines_added: 156,
+      total_lines_removed: 23,
+    });
+    expect(input).not.toHaveProperty("rate_limits");
+    // Nonsense never reaches the command.
+    const odd = statusLineInput({
+      snapshot: snapshot(),
+      transcriptPath: "/t",
+      version: "1",
+      outputStyle: "default",
+      openedAt: 0,
+      now: 0,
+      apiDurationMs: Number.NaN,
+      linesAdded: -4,
+    });
+    expect(odd.cost).toMatchObject({
+      total_api_duration_ms: 0,
+      total_lines_added: 0,
+      total_lines_removed: 0,
+    });
+  });
+
+  it("counts an edit's added and removed lines from its diff, and nothing else (round 9)", () => {
+    const parent = new SessionWork();
+    const counts = new SessionWork(parent);
+    const finished = (display: unknown): LoggedEvent =>
+      ({ event: "tool.finished", payload: { display } }) as unknown as LoggedEvent;
+    counts.countEdit(finished({ kind: "diff", additions: 3, deletions: 1 }));
+    counts.countEdit(finished({ kind: "diff", additions: 2, deletions: 0 }));
+    counts.countEdit(finished({ kind: "command", additions: 50 }));
+    counts.countEdit(finished({ kind: "diff", additions: "9", deletions: -1 }));
+    counts.countEdit(finished(null));
+    counts.countEdit({
+      event: "tool.started",
+      payload: { display: { kind: "diff", additions: 7 } },
+    } as unknown as LoggedEvent);
+    expect([counts.linesAdded, counts.linesRemoved]).toEqual([5, 1]);
+    // A subagent's work is the session's too (round 9 review).
+    expect([parent.linesAdded, parent.linesRemoved]).toEqual([5, 1]);
+  });
 });
 
 describe("consent", () => {
@@ -579,6 +639,110 @@ describe("consent", () => {
     // Not stored on disk, as streaming events are not.
     expect(isStreamingEvent("statusLine.updated")).toBe(true);
     expect(h.problems).toEqual([]);
+  });
+
+  it("runs as soon as a settings file is saved, without waiting for a turn (round 9)", async () => {
+    h = await startHarness();
+    const script = path.join(h.home, ".dawg", "line.sh");
+    await mkdir(path.dirname(script), { recursive: true });
+    await writeFile(script, "#!/bin/sh\necho first\n", { mode: 0o755 });
+    const session = await h.engine.createSession({ cwd: h.project });
+    const settings = path.join(h.home, ".dawg", "settings.json");
+    // Saves the file, then waits for a status line event after the save that `wanted` accepts.
+    // A watcher only just started may miss a save on a busy machine, so the save is made again
+    // (still no turn) if nothing came within 3 s.
+    const saveAndSee = async (value: unknown, wanted: (line: StatusLine | null) => boolean) => {
+      const harness = h;
+      if (harness === null) throw new Error("no harness");
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const from = harness.events.length;
+        await put(settings, value);
+        const until = Date.now() + 3000;
+        while (Date.now() < until) {
+          const seen = harness.events
+            .slice(from)
+            .some(
+              (e) =>
+                e.event === "statusLine.updated" &&
+                e.payload.sessionId === session.id &&
+                wanted(e.payload.statusLine as StatusLine | null),
+            );
+          if (seen) return;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+      }
+      throw new Error("the saved settings never ran the status line");
+    };
+    // No status line yet; saving one runs it at once.
+    await saveAndSee(
+      { statusLine: { type: "command", command: script } },
+      (line) => line?.lines[0] === "first",
+    );
+    // A new command runs at once too, skipping the debounce.
+    const second = path.join(h.home, ".dawg", "second.sh");
+    await writeFile(second, "#!/bin/sh\necho second\n", { mode: 0o755 });
+    await saveAndSee(
+      { statusLine: { type: "command", command: second } },
+      (line) => line?.lines[0] === "second",
+    );
+    // Taken out of the file: the line goes.
+    await saveAndSee({}, (line) => line === null);
+    expect(h.ofType(session.id, "turn.started")).toEqual([]);
+    expect(h.problems).toEqual([]);
+  });
+
+  it("gives the command the session's request time and lines, its agents' included, from a server without timings (round 9)", async () => {
+    h = await startHarness({
+      // An OpenAI-compatible server (Ollama, LM Studio): no llama.cpp `timings` at all.
+      mock: { flavor: "openai", contextWindow: 200_000 },
+      engine: { subagents: true, assembler: createPromptAssembler() },
+      script: {
+        lanes: {
+          agent: {
+            match: { system: "You are a general-purpose agent" },
+            replies: [
+              toolCall("Write", { file_path: "agent.txt", content: "a\nb\n" }),
+              text("Wrote agent.txt."),
+            ],
+          },
+          after: { match: { bodyIncludes: "Wrote agent.txt" }, replies: [text("Done.")] },
+          parent: {
+            match: { lastUser: "write notes" },
+            replies: [
+              toolCall("Write", { file_path: "notes.txt", content: "one\ntwo\nthree\n" }),
+              toolCall("Agent", { description: "Write agent.txt", prompt: "Write agent.txt." }),
+            ],
+          },
+        },
+      },
+    });
+    const seen = path.join(h.root, "seen.json");
+    const script = path.join(h.home, ".dawg", "line.sh");
+    await mkdir(path.dirname(script), { recursive: true });
+    await writeFile(script, `#!/bin/sh\ncat > '${seen}'\necho ok\n`, { mode: 0o755 });
+    await put(path.join(h.home, ".dawg", "settings.json"), {
+      statusLine: { type: "command", command: script },
+    });
+    const session = await h.engine.createSession({ cwd: h.project, mode: "bypassPermissions" });
+    const outcome = await session.run({ content: [{ type: "text", text: "write notes" }] });
+    expect(outcome.finalText).toBe("Done.");
+    // The run after the reply (300 ms debounce) sees the parent's edit and its agent's.
+    const until = Date.now() + 10_000;
+    let cost: Record<string, number> = {};
+    while (Date.now() < until) {
+      const text = await readFile(seen, "utf8").catch(() => "");
+      try {
+        cost = (JSON.parse(text) as { cost: Record<string, number> }).cost;
+      } catch {
+        cost = {};
+      }
+      if ((cost.total_lines_added ?? 0) >= 5) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(cost.total_lines_added).toBe(5);
+    expect(cost.total_lines_removed).toBe(0);
+    expect(cost.total_api_duration_ms).toBeGreaterThan(0);
+    expect(cost.total_cost_usd).toBe(0);
   });
 
   it("never starts the command on an engine without a status line (dawg -p)", async () => {

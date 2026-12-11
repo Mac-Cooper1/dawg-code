@@ -112,7 +112,8 @@ const mergeRequestStatus: PullRequestStatus = {
     title: "Fix the ledger",
     url: "https://gitlab.com/group/sub/ledger/-/merge_requests/7",
     state: "open",
-    reviewDecision: null,
+    // Round 9: the merge request's approvals as its review decision.
+    reviewDecision: "review-required",
     headBranch: "fix-ledger",
     baseBranch: "main",
     checks: [

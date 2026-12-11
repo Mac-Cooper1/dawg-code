@@ -3,9 +3,13 @@
  * from the session, and runs on the documented triggers (code.claude.com/docs/en/statusline,
  * "When the status line updates"): when the session opens, after each reply, when a compaction
  * finishes, and when the permission mode or the model changes. Each run re-reads the setting.
+ *
+ * Round 9: also as soon as a settings file is saved, and with the lines the session's edits
+ * added and removed.
  */
-import { readStatusLineSetting } from "@dawg/compat";
+import { readStatusLineSetting, settingsFilePaths } from "@dawg/compat";
 import type { StatusLine } from "@dawg/protocol";
+import { FileWatcher, type WatchFolder } from "../hooks/file-watch.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { CodeTrust } from "../trust/index.ts";
 import { prField, repoField, type StatusLineState, statusLineInput } from "./input.ts";
@@ -29,6 +33,11 @@ export interface StatusLineSession {
    * client watching the pull request (../pull-request/tracker.ts, `ensureRepo`).
    */
   prepare?(): Promise<void>;
+  /**
+   * Added (round 9): how a settings file's folder is watched; default Node's watcher
+   * (../hooks/file-watch.ts). Tests give a fake.
+   */
+  watch?: WatchFolder;
 }
 
 /** dawg's version for `version`, when the host passes it (DAWG_VERSION); "0.0.0" otherwise. */
@@ -67,7 +76,11 @@ export function startStatusLine(session: StatusLineSession): StatusLineRunner {
       if (allowed) await session.prepare?.().catch(() => {});
       return { config, allowed };
     },
-    input: () => statusLineInput({ ...session.state(), version: dawgVersion() }),
+    input: () =>
+      statusLineInput({
+        ...session.state(),
+        version: dawgVersion(),
+      }),
     cwd: () => session.cwd,
     env: session.env,
     emit: session.emit,
@@ -88,9 +101,22 @@ export function startStatusLine(session: StatusLineSession): StatusLineRunner {
     }
     if (TRIGGERS.has(event.event)) runner.trigger();
   });
+  // Round 9: as documented, a saved settings file runs the line at once ("Claude Code reloads
+  // settings automatically and runs your script as soon as you save the file"): a new command
+  // skips the debounce, any other change waits for it (the runner's `refresh`). The files are
+  // the ones the setting is read from, each followed through its folder, never recursively, with
+  // the hooks' file watcher.
+  const watcher = new FileWatcher({
+    onChange: () => void runner.refresh(),
+    ...(session.watch === undefined ? {} : { watch: session.watch }),
+  });
+  watcher.setFixed(
+    settingsFilePaths(session.cwd, session.homeDir, session.projectDir).map((file) => file.path),
+  );
   const close = runner.close.bind(runner);
   runner.close = () => {
     stop();
+    watcher.close();
     close();
   };
   void runner.runNow();

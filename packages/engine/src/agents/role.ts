@@ -15,6 +15,7 @@ import type {
 import type { PermissionState } from "../contracts/permissions.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool, ElicitationRequest } from "../contracts/tools.ts";
+import type { SessionWork } from "../runtime/work.ts";
 import type { AgentMcpAccess } from "./mcp.ts";
 import type { AgentMemory } from "./memory.ts";
 
@@ -50,6 +51,11 @@ export interface SubagentRole {
    * prompt is a task the parent wrote). Absent: its own events.
    */
   personEvents?(): readonly { event: string; payload: Record<string, unknown> }[];
+  /**
+   * Added (round 9, review): the parent session's totals (../runtime/work.ts), which this one's
+   * request time and edits add to. Absent: its own only.
+   */
+  work?: SessionWork;
   /** Raises its permission request in the parent session, labelled with it. */
   askPermission(
     request: PermissionRequest,
