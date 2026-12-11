@@ -95,9 +95,34 @@ describe("the bindings at the prompt", () => {
     press(e, "n", { ctrl: true });
     press(e, "x", { ctrl: true });
     press(e, "k", { ctrl: true });
-    expect(e.got).toEqual(["a", "up", "down", "ctrl+e", "ctrl+u"]);
+    // The null takes ⌃G from Claude Code's binding; the editor gets the key as usual.
+    expect(e.got).toEqual(["a", "up", "ctrl+g", "down", "ctrl+e", "ctrl+u"]);
     expect(ran).toEqual(["compact"]);
     expect(notices).toEqual([]);
+    keys.close();
+  });
+
+  // Round 8 (review): a null takes a key only from the action it was bound to.
+  it("keeps an unbound Esc the editor's, and takes an unbound Return from submitting", async () => {
+    await bindings("dawg", {
+      bindings: [
+        { context: "Global", bindings: { escape: null } },
+        { context: "Chat", bindings: { enter: null, up: null } },
+      ],
+    });
+    const keys = new CliKeybindings({
+      homeDir: home,
+      runCommand: () => {},
+      notice: () => {},
+      watch: () => ({ close: () => {} }),
+    });
+    const e = editor();
+    await keys.attach(e);
+    press(e, "escape", { sequence: "\u001b" });
+    press(e, "return", { sequence: "\r" });
+    press(e, "up", { sequence: "\u001b[A" });
+    press(e, "b");
+    expect(e.got).toEqual(["escape", "b"]);
     keys.close();
   });
 

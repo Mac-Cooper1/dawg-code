@@ -138,3 +138,181 @@
   gap: 8px;
   margin-top: 12px;
 }
+
+/* Round 8: editing. The filter shares a row with "Show actions without shortcuts". */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 16px;
+}
+
+.toolbar .filter {
+  flex: 1 1 240px;
+  margin-top: 0;
+}
+
+.showAll {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.editCell {
+  width: 32px;
+  padding: 4px 0 4px 8px;
+  text-align: right;
+  vertical-align: top;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 720px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--hover);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+.notice > span {
+  flex: 1;
+}
+
+/* The dialog. */
+.editor {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.now {
+  margin: 0 0 12px;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.fieldLabel {
+  padding: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.textInput {
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: var(--text);
+}
+
+.textInput:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: 1px;
+}
+
+.where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+}
+
+.where legend {
+  margin-bottom: 4px;
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+
+/* The shortcut field: a well the keys appear in, marked while it records. */
+.recorder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius);
+  background: var(--hover);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.recorder:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: 1px;
+}
+
+.recorder[data-recording] {
+  border-style: solid;
+  border-color: var(--focus);
+}
+
+.placeholder {
+  color: var(--ink-3);
+}
+
+.recorder[data-recording] .placeholder {
+  color: var(--ink-2);
+}
+
+.hint {
+  margin: 0 0 10px;
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+  line-height: var(--leading);
+}
+
+.conflicts {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--hover);
+}
+
+.conflicts .h3 {
+  margin-top: 0;
+}
+
+.error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+.error > span {
+  flex: 1;
+}
+
+@media (forced-colors: active) {
+  .recorder[data-recording] {
+    border-color: Highlight;
+  }
+}

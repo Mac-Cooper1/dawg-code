@@ -74,6 +74,11 @@ export interface ComposerProps {
   onSetMode(mode: PermissionMode): void;
   /** Shift+Tab in the textarea. */
   onCycleMode(): void;
+  /**
+   * Round 8 (review): false when the keybindings files took ⇧Tab from the mode in the message
+   * field (a null included); ⇧Tab then moves focus back, as anywhere else.
+   */
+  cyclesMode?: boolean;
   onSetModel(id: string): void;
   onSetEffort(effort: string | null): void;
   onCompact(): void;
@@ -379,7 +384,7 @@ export function Composer(props: ComposerProps) {
       lastEscape.current = null;
     }
 
-    if (event.key === "Tab" && event.shiftKey && plain) {
+    if (event.key === "Tab" && event.shiftKey && plain && props.cyclesMode !== false) {
       event.preventDefault();
       props.onCycleMode();
       return;
