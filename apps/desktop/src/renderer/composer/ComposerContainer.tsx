@@ -40,6 +40,12 @@ export function ComposerContainer(props: { sessionId: SessionId }) {
   // Round 8 (review): a message-field binding (a null included) takes ⇧Tab from the mode.
   const os = usePlatformOs();
   const cyclesMode = useAppStore((state) => !chatKeyTaken(keymapOf(state, os), SHIFT_TAB));
+  // Round 8: a self-paced loop's waiting run, which Esc in the empty composer cancels.
+  const pendingWakeup = useAppStore(
+    (state) =>
+      state.sessions[sessionId]?.schedules?.tasks.find((task) => task.loop === "self-paced")?.id ??
+      null,
+  );
   const actions = useActions();
   // What the session's MCP servers offer: resources for `@`, prompts for `/` (servers connect
   // after the session opened, so this is asked again now and then rather than kept).
@@ -66,6 +72,19 @@ export function ComposerContainer(props: { sessionId: SessionId }) {
     },
     [actions, mcpOffer, sessionId],
   );
+  // Review (round 8): while the draft has text, the session starts no turn by itself (a scheduled
+  // prompt, a durable task's run, a monitor's lines), so none starts under the person's fingers.
+  // Let go once it is sent or cleared, the window shows another session, or it closes; the
+  // engine lets go too when the connection goes, and this holds again once it is back.
+  const drafting = (view?.draft ?? "") !== "";
+  const connected = phase === "ready";
+  useEffect(() => {
+    if (!drafting || !connected) return;
+    void actions.holdScheduledTurns(sessionId, true);
+    return () => {
+      void actions.holdScheduledTurns(sessionId, false);
+    };
+  }, [actions, connected, drafting, sessionId]);
   const [prompts, setPrompts] = useState<readonly CommandInfo[]>(NO_PROMPTS);
   const typingCommand = view?.draft.startsWith("/") ?? false;
   useEffect(() => {
@@ -117,6 +136,8 @@ export function ComposerContainer(props: { sessionId: SessionId }) {
         actions.setView("settings");
       }}
       onRewind={() => run(actions.openRewind(sessionId))}
+      pendingWakeup={pendingWakeup}
+      onCancelWakeup={(id) => actions.cancelSchedule(sessionId, id)}
       logs={
         logs.length === 0 ? undefined : (
           <CheckLogAttachments sessionId={sessionId} logs={logs} disabled={phase === "failed"} />
