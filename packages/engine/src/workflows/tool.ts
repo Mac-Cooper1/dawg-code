@@ -23,15 +23,10 @@
 import path from "node:path";
 import type { AnyTool, ToolContext, ToolOutput, ToolProbeContext } from "../contracts/tools.ts";
 import type { WorkflowInput, WorkflowManager } from "./manager.ts";
-import type { SavedWorkflow } from "./saved.ts";
+import { guidelineAdvice } from "./ultracode.ts";
 
 function text(content: string, isError = false): ToolOutput {
   return { content: [{ type: "text", text: content }], ...(isError ? { isError: true } : {}) };
-}
-
-function oneLine(value: string, max: number): string {
-  const flat = value.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
 function isWithin(child: string, parent: string): boolean {
@@ -40,16 +35,18 @@ function isWithin(child: string, parent: string): boolean {
 }
 
 /**
- * The description lists the saved workflows the session found when it opened, so it stays fixed.
- * A project's are listed by name only: their text is someone else's words, and waits for the
- * person's approval before it reaches the model.
+ * The description lists the saved workflows the session has when its prompt is built (round 8:
+ * read again then, so one saved since reaches it at the next rebuild; notes tell of it before,
+ * ./manager.ts). A project's are listed by name only: their text is someone else's words, and
+ * waits for the person's approval before it reaches the model. Round 8: with the size guideline.
  */
-function description(saved: readonly SavedWorkflow[]): string {
+function description(manager: WorkflowManager): string {
+  const { workflows, guideline } = manager.described();
   const lines = [
     "Runs a workflow: a JavaScript script that starts many subagents and combines their results, in the background. Use one when a task needs more agents than you can coordinate turn by turn (a sweep over many files, a migration, research checked from several sides), or when the person asks for a workflow. The call returns at once with a run id; a note brings the result when the run ends. Do not wait for it or poll it.",
     "",
     "The script starts with `export const meta = { name: 'kebab-name', description: 'one line', phases: ['First', 'Second'] }`: a plain object literal of literal values, with phases optional. The rest is plain JavaScript with top-level await and return, and these functions:",
-    "- agent(task, options?): starts one subagent on the task (a string with everything it needs) and resolves with its final message; with options.schema (a JSON Schema) it resolves with JSON that matches it. Resolves null when the agent is stopped or fails. Other options: label (shown to the person), agentType (a subagent type), model, effort, isolation: 'worktree'.",
+    "- agent(task, options?): starts one subagent on the task (a string with everything it needs) and resolves with its final message; with options.schema (a JSON Schema) it resolves with JSON that matches it. Resolves null when the agent is stopped or fails. Other options: label (shown to the person), agentType (a subagent type), model, effort, isolation: 'worktree', stallMs (how long the agent may go without output before it starts over; ten minutes by default).",
     "- parallel([() => agent(...), ...]): runs tasks at once and resolves with their results in order; a task that throws gives null.",
     "- pipeline(items, item => agent(...), (previous, item) => agent(...)): runs each item through the steps, items side by side; null stops an item.",
     "- phase(title): groups the agents that follow under a title the person sees; give meta.phases the same titles.",
@@ -58,21 +55,11 @@ function description(saved: readonly SavedWorkflow[]): string {
     "",
     "To relaunch a run that failed or was stopped, pass resumeFromRunId with its run id and the script (edited or not); agents that completed are not run again, up to the first call that differs. Every agent works under the session's permissions, so its tool calls may ask the person.",
   ];
-  const usable = saved.filter(
-    (s) => s.problem === null && s.shadowedBy === null && s.parsed !== null,
-  );
-  if (usable.length > 0) {
+  lines.push("", guidelineAdvice(guideline));
+  if (workflows.length > 0) {
     lines.push("", "Saved workflows (run with name):");
-    for (const s of usable) {
-      lines.push(
-        // Round 7 follow-up: a plugin's, which the person installed and approved.
-        s.plugin !== null
-          ? `- ${s.name} (from the plugin ${s.plugin.name}): ${oneLine(s.parsed?.meta.description ?? "", 300)}`
-          : s.source.scope === "user"
-            ? `- ${s.name}: ${oneLine(s.parsed?.meta.description ?? "", 300)}`
-            : `- ${s.name} (from the project's files; runs only once the person has approved it)`,
-      );
-    }
+    // Round 7 follow-up: a plugin's is one the person installed and approved.
+    for (const line of workflows) lines.push(`- ${line}`);
   }
   return lines.join("\n");
 }
@@ -82,7 +69,10 @@ export const WORKFLOW_TOOL_NAME = "Workflow";
 export function makeWorkflowTool(manager: WorkflowManager): AnyTool {
   const tool: AnyTool = {
     name: WORKFLOW_TOOL_NAME,
-    description: description(manager.saved.all),
+    // Round 8: read when the session's prompt is built, so it lists what the session has then.
+    get description() {
+      return description(manager);
+    },
     inputSchema: {
       type: "object",
       properties: {

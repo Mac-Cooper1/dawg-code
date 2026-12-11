@@ -1,5 +1,6 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { MenuEntry, MenuItemModel, MenuModel } from "../shared/bridge.ts";
+import { labelWithChord } from "./menu-chord.ts";
 import { THIRD_PARTY_NOTICES_ACTION } from "./notices.ts";
 
 /**
@@ -84,7 +85,8 @@ function renderItem(item: MenuItemModel, context: RenderContext): MenuItemConstr
     context.platform === null ? undefined : shownAccelerator(item.accelerator, context.platform);
   return {
     id: item.id,
-    label: item.label,
+    // Round 8: a chord shows after the label (menu-chord.ts); the window runs it.
+    label: labelWithChord(item.label, item.chord, context.platform),
     enabled: context.isEnabled(item),
     // A checkbox, not a radio: Electron ticks the first radio of a group when none is ticked,
     // and "none" is right for the panes with the dock closed.

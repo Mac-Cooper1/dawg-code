@@ -42,6 +42,11 @@ export interface CallRecord {
   text: string | null;
   /** The order in which replies reached the script (completed only), from 0. */
   rank: number | null;
+  /**
+   * Round 8: the attempt the record is about, when not the first: a stalled or restarted agent
+   * starts over as a new subagent, recorded as started again, so a relaunch starts it over too.
+   */
+  attempt?: number;
 }
 
 export interface RunRecord {

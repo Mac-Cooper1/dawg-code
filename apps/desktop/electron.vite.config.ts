@@ -56,6 +56,8 @@ export default defineConfig({
           // The runtime supervisor's watchdog, a script of its own: main runs it from
           // out/main/watchdog.js so llama-server never outlives the app (see src/main/models).
           watchdog: resolve(root, "../../packages/models/src/runtime/watchdog.ts"),
+          // Round 8: the workflow interpreter's thread; the engine host names it (src/engine-host).
+          "workflow-worker": resolve(root, "../../packages/engine/src/workflows/worker.ts"),
           // Round 8: structured output's checker, a worker thread of the engine host's: it runs
           // out/main/structured-output-worker.js (src/engine-host/index.ts names it).
           "structured-output-worker": resolve(

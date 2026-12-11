@@ -75,7 +75,12 @@ import {
   DiagnosticsSaveInputSchema,
   type DiagnosticsSaveResult,
 } from "../shared/diagnostics.ts";
-import type { KeybindingsOpenResult, KeybindingsState } from "../shared/keybindings.ts";
+import {
+  type KeybindingsOpenResult,
+  type KeybindingsState,
+  KeybindingsWriteInputSchema,
+  type KeybindingsWriteResult,
+} from "../shared/keybindings.ts";
 import {
   type PreviewActionResult,
   PreviewAgentInputSchema,
@@ -483,6 +488,11 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
     keybindings: {
       get: async () => (await ipc.invoke(IPC.keybindingsGet)) as KeybindingsState,
       open: async () => (await ipc.invoke(IPC.keybindingsOpen)) as KeybindingsOpenResult,
+      write: invokeWith<typeof KeybindingsWriteInputSchema, KeybindingsWriteResult>(
+        IPC.keybindingsWrite,
+        KeybindingsWriteInputSchema,
+        "keybindings change",
+      ),
       onChanged: (listener) => subscribe<KeybindingsState>(IPC.keybindingsChanged, listener),
     },
     dialogs: {

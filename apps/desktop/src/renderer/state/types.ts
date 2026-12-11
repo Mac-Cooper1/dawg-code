@@ -38,6 +38,7 @@ import type {
   McpServerInfo,
   MemoryImportPlan,
   MemoryImportResult,
+  MethodResult,
   ModelInfo,
   PermissionMode,
   PermissionRequest,
@@ -64,6 +65,7 @@ import type {
   TurnOrigin,
   Usage,
   WorkflowRun,
+  WorkflowSaveLocation,
 } from "@dawg/protocol";
 import type {
   AddedModelFile,
@@ -499,12 +501,24 @@ export interface QueuedMessage {
   /** Files its text mentions (`@path`). */
   mentions?: FileMention[];
   /**
+   * Round 8 review: its text in parts, sent in place of `text` when present; the parts marked
+   * `attached` are context the person sent rather than their words (`Prompt.attachedParts`), such
+   * as the file and lines a review comment quotes. Kept across a relaunch.
+   */
+  parts?: MessagePart[];
+  /**
    * Set on a message brought back after dawg-code quit with it unsent: it comes back held, and
    * says why.
    */
   restored?: true;
   /** How many of its images were not kept across the relaunch (images are not saved). */
   imagesNotKept?: number;
+}
+
+/** Round 8 review: part of a message's text; `attached`: context, not the person's words. */
+export interface MessagePart {
+  text: string;
+  attached: boolean;
 }
 
 /** An image attached in the composer, ready to send (downscaled and encoded by the composer). */
@@ -1300,7 +1314,16 @@ export interface AppActions
    * Clears the draft once accepted, and the attached images once they went with a prompt (queued
    * or sent); an answer or a command leaves them attached.
    */
-  submit(sessionId: SessionId, text: string, mentions?: FileMention[]): Promise<void>;
+  submit(
+    sessionId: SessionId,
+    text: string,
+    mentions?: FileMention[],
+    /**
+     * Round 8 review: `text` in parts, some of them context rather than the person's words (a
+     * review comment's file and quoted lines); sent in place of `text` with a prompt.
+     */
+    parts?: MessagePart[],
+  ): Promise<void>;
   /** Attaches images to the session's composer (the composer keeps a message to ten). */
   addAttachments(sessionId: SessionId, images: ImageAttachment[]): void;
   removeAttachment(sessionId: SessionId, imageId: string): void;
@@ -1392,8 +1415,36 @@ export interface AppActions
   stopBackground(sessionId: SessionId, taskId: string): Promise<boolean>;
   /** Round 6: cancels a scheduled prompt or loop (`schedules.cancel`). False when it failed. */
   cancelSchedule(sessionId: SessionId, id: string): Promise<boolean>;
+  /**
+   * Review (round 8): while the composer has a draft, the session starts no turn by itself
+   * (`schedules.hold`). Quiet: an engine that cannot hold simply does not.
+   */
+  holdScheduledTurns(sessionId: SessionId, held: boolean): Promise<void>;
   /** Round 7: stops a workflow run and its agents (`workflow.cancel`). False when it failed. */
   cancelWorkflow(sessionId: SessionId, runId: string): Promise<boolean>;
+  /**
+   * Round 8: pauses a running workflow (`workflow.pause`): no agent starts and its script waits.
+   * False when it failed or was refused (a notice says why).
+   */
+  pauseWorkflow(sessionId: SessionId, runId: string): Promise<boolean>;
+  /** Round 8: resumes a paused workflow (`workflow.resume`). False when it failed (a notice says why). */
+  resumeWorkflow(sessionId: SessionId, runId: string): Promise<boolean>;
+  /**
+   * Round 8: restarts one running agent of a workflow on the same task (`workflow.restartAgent`).
+   * False when it failed or was refused (a notice says why).
+   */
+  restartWorkflowAgent(sessionId: SessionId, runId: string, index: number): Promise<boolean>;
+  /**
+   * Round 8: saves a run's script as a saved workflow (`workflow.save`). The answer comes back
+   * whole for the save dialog: `exists` asks the person whether to replace the file, and `reason`
+   * says why it was not saved. Once saved, a notice names the command. Null when the request
+   * failed (a notice says why).
+   */
+  saveWorkflow(
+    sessionId: SessionId,
+    runId: string,
+    options: { name: string; location: WorkflowSaveLocation; overwrite?: boolean },
+  ): Promise<MethodResult<"workflow.save"> | null>;
 
   // --- Subagents ---------------------------------------------------------------------------------
   /**

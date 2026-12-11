@@ -1,3 +1,12 @@
+export {
+  type ClientAccess,
+  type CommandTerminal,
+  type FileAccess,
+  FileAccessError,
+  type TerminalCommand,
+  type TerminalExit,
+  type TerminalRun,
+} from "./client-access.ts";
 export type {
   AssistantMessage,
   Message,

@@ -83,8 +83,9 @@ export interface ExecutorHost {
    * whatever the outcome. Never throws. Absent: nothing is saved.
    */
   fileChanges?: {
-    before(turnId: string, paths: readonly string[]): Promise<void>;
-    after(turnId: string, paths: readonly string[]): Promise<void>;
+    /** `signal` (round 8 review): the turn's, so an interrupt stops waiting on an editor. */
+    before(turnId: string, paths: readonly string[], signal?: AbortSignal): Promise<void>;
+    after(turnId: string, paths: readonly string[], signal?: AbortSignal): Promise<void>;
   };
   /**
    * PreToolUse hooks (Phase 4), before the permission check: they may decide the call, give it a
@@ -176,6 +177,8 @@ export interface RestoredPermission {
   suggestions: readonly string[];
   /** Added in review (round 7): the workflow plan the card showed, which the answer approves. */
   workflow?: WorkflowPlan;
+  /** Added in review (round 8): the card allowed the call once only (`onceOnly`). */
+  onceOnly?: boolean;
   /** The person's answer. Rejects when `signal` aborts; the host then cancels the request. */
   wait(signal: AbortSignal): Promise<PermissionResponse>;
 }
@@ -409,10 +412,13 @@ async function settle(
   let input = target.input;
   // Review (round 7): the workflow plan the check approved; the Workflow tool runs only that.
   let approvedWorkflow: WorkflowPlan | undefined;
+  // Review (round 8): an "always" answer to a request allowed one at a time counts as once.
+  let onceOnly = false;
   const restored = host.restoredPermission?.(call.id) ?? null;
   if (restored !== null) {
     suggestions = restored.suggestions;
     approvedWorkflow = restored.workflow;
+    onceOnly = restored.onceOnly === true;
     try {
       answer = await restored.wait(batch.signal);
     } catch (error) {
@@ -640,6 +646,10 @@ async function settle(
       if (query.subject.kind === "other" && query.subject.workflow !== undefined) {
         request.workflow = query.subject.workflow;
       }
+      if (query.subject.kind === "other" && query.subject.onceOnly === true) {
+        request.onceOnly = true;
+        onceOnly = true;
+      }
       suggestions = decision.suggestions;
       try {
         answer = await host.askPermission(request, batch.turnId, batch.signal);
@@ -727,6 +737,10 @@ async function settle(
         if (changed.subject.kind === "other" && changed.subject.workflow !== undefined) {
           request.workflow = changed.subject.workflow;
         }
+        if (changed.subject.kind === "other" && changed.subject.onceOnly === true) {
+          request.onceOnly = true;
+          onceOnly = true;
+        }
         let second: PermissionResponse;
         try {
           second = await host.askPermission(request, batch.turnId, batch.signal);
@@ -758,7 +772,7 @@ async function settle(
         suggestions = again.suggestions;
       }
     }
-    if (answer.scope === "always") {
+    if (answer.scope === "always" && !onceOnly) {
       const rules = answer.rules ?? suggestions;
       if (rules.length > 0) await host.allowAlways(rules);
     }
@@ -774,7 +788,7 @@ async function settle(
   }
   // The files a call changes are saved before it runs (checkpoints).
   const changing = host.fileChanges === undefined ? [] : editedPaths(tool, input, host);
-  if (changing.length > 0) await host.fileChanges?.before(batch.turnId, changing);
+  if (changing.length > 0) await host.fileChanges?.before(batch.turnId, changing, batch.signal);
   const startedAt = host.now();
   let output: ToolOutput;
   try {
@@ -788,7 +802,7 @@ async function settle(
       approvedWorkflow === undefined ? context : { ...context, approvedWorkflow },
     );
   } catch (error) {
-    if (changing.length > 0) await host.fileChanges?.after(batch.turnId, changing);
+    if (changing.length > 0) await host.fileChanges?.after(batch.turnId, changing, batch.signal);
     const durationMs = Math.max(0, host.now() - startedAt);
     if (batch.signal.aborted) {
       return textResult(
@@ -816,7 +830,7 @@ async function settle(
     }
     return textResult(failed, "error", true, durationMs);
   }
-  if (changing.length > 0) await host.fileChanges?.after(batch.turnId, changing);
+  if (changing.length > 0) await host.fileChanges?.after(batch.turnId, changing, batch.signal);
   const durationMs = Math.max(0, host.now() - startedAt);
   const isError = output.isError === true;
   let content = await spillIfLarge(output.content, call, host);

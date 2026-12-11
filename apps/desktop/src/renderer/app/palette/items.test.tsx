@@ -145,3 +145,55 @@ describe("the palette's rows", () => {
     expect(titles(sections[0])[0]).toBe("Session about topic 42");
   });
 });
+
+// Round 8: the palette shows the keys after the keybindings files, as the menus do.
+describe("the keys beside an action", () => {
+  it("follow the keybindings files: a new key, an unbound one, a chord", () => {
+    const { store } = sessionsStore();
+    const stroke = (key: string, mods: { ctrl?: boolean; cmd?: boolean }) => ({
+      key,
+      ctrl: mods.ctrl === true,
+      alt: false,
+      shift: false,
+      cmd: mods.cmd === true,
+    });
+    const bound = (keys: string, chord: ReturnType<typeof stroke>[], target: unknown) => ({
+      context: "Global",
+      keys,
+      chord,
+      action: null,
+      origin: "dawg" as const,
+      path: "/Users/you/.dawg/keybindings.json",
+      target: target as { kind: "unbind" },
+      reason: null,
+    });
+    const rowFor = (id: string) =>
+      buildSource(store.getState(), NOW, "darwin").commands.find(
+        (entry) => entry.row.command.id === id,
+      )?.row;
+    expect(rowFor("sidebar.toggle")?.shortcut).toEqual({ key: "b", mod: true });
+    store.setState({
+      keybindings: {
+        files: [],
+        bindings: [
+          bound("cmd+j", [stroke("j", { cmd: true })], { kind: "action", id: "sidebar.toggle" }),
+          bound("cmd+b", [stroke("b", { cmd: true })], { kind: "unbind" }),
+          bound("cmd+,", [stroke(",", { cmd: true })], { kind: "unbind" }),
+          bound("ctrl+k ctrl+s", [stroke("k", { ctrl: true }), stroke("s", { ctrl: true })], {
+            kind: "action",
+            id: "settings.open",
+          }),
+        ],
+        overridden: [],
+        problems: [],
+      },
+    });
+    expect(rowFor("sidebar.toggle")?.shortcut).toEqual({ key: "j", mod: true });
+    const settings = rowFor("settings.open");
+    expect(settings?.shortcut).toBeNull();
+    expect(settings?.chord).toEqual([
+      { key: "k", ctrl: true },
+      { key: "s", ctrl: true },
+    ]);
+  });
+});

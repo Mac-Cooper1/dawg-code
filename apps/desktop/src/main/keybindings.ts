@@ -6,6 +6,10 @@
  *
  * Both files are watched by polling their status, so a file that does not exist yet, a folder
  * made later and an editor that saves by renaming are all noticed.
+ *
+ * Round 8: `write()` saves Settings → Shortcuts' changes into dawg's file with @dawg/compat's
+ * writer (dawg's file only, atomic, never through a link out of `~/.dawg`) and tells every
+ * window at once, without waiting for the watcher.
  */
 import { unwatchFile, watchFile } from "node:fs";
 import {
@@ -14,19 +18,26 @@ import {
   commandActionName,
   createKeybindingsFile,
   dawgActionId,
+  editKeybindingsFile,
   type KeyBinding,
   keybindingsSources,
+  keybindingsWriteProblem,
   loadKeybindings,
+  SettingsWriteError,
 } from "@dawg/compat";
 import { IPC, type Unsubscribe } from "../shared/bridge.ts";
-import type {
-  AppKeybinding,
-  KeybindingOrigin,
-  KeybindingsOpenResult,
-  KeybindingsState,
-  KeybindingTarget,
+import {
+  type AppKeybinding,
+  type KeybindingOrigin,
+  type KeybindingsOpenResult,
+  type KeybindingsState,
+  type KeybindingsWriteInput,
+  KeybindingsWriteInputSchema,
+  type KeybindingsWriteResult,
+  type KeybindingTarget,
 } from "../shared/keybindings.ts";
 import type { InvokeHandler } from "./ipc-handlers.ts";
+import { validateInput } from "./validate.ts";
 
 /** How often the files' status is checked. */
 export const KEYBINDINGS_POLL_MS = 500;
@@ -55,6 +66,8 @@ export interface KeybindingsServiceDeps {
 export interface KeybindingsService {
   get(): Promise<KeybindingsState>;
   open(): Promise<KeybindingsOpenResult>;
+  /** Round 8: saves changes into dawg's file; a refusal comes back as `message`, not thrown. */
+  write(input: KeybindingsWriteInput): Promise<KeybindingsWriteResult>;
   /** Called with the new state after either file changes. */
   onChanged(listener: (state: KeybindingsState) => void): Unsubscribe;
   /** Starts watching both files. */
@@ -96,12 +109,17 @@ function appBinding(binding: KeyBinding): AppKeybinding {
 
 /** Reads both files and says what the app applies. */
 export async function readKeybindingsState(homeDir: string): Promise<KeybindingsState> {
-  const resolved = await loadKeybindings({ homeDir });
+  const [resolved, writeProblem] = await Promise.all([
+    loadKeybindings({ homeDir }),
+    keybindingsWriteProblem(homeDir),
+  ]);
   return {
     files: resolved.files.map((file) => ({
       path: file.path,
       origin: file.source.origin === "claude" ? "claude" : "dawg",
       status: file.status,
+      // Round 8: whether Settings → Shortcuts can change it (dawg's file only).
+      ...(file.source.origin === "claude" ? {} : { writeProblem }),
     })),
     bindings: resolved.bindings.map(appBinding),
     overridden: resolved.overridden.map(appBinding),
@@ -152,6 +170,18 @@ export function createKeybindingsService(deps: KeybindingsServiceDeps): Keybindi
 
   return {
     get: read,
+    async write(input) {
+      try {
+        await editKeybindingsFile({ homeDir: deps.homeDir, edits: input.edits });
+      } catch (error) {
+        if (!(error instanceof SettingsWriteError)) throw error;
+        return { saved: false, message: error.message, state: await read() };
+      }
+      // Every window hears of it now; the watcher then finds nothing new.
+      const state = await read();
+      if (!closed) for (const listener of listeners) listener(state);
+      return { saved: true, message: null, state };
+    },
     async open() {
       const result = await createKeybindingsFile(deps.homeDir);
       await deps.openFile(result.path);
@@ -180,12 +210,14 @@ export function createKeybindingsService(deps: KeybindingsServiceDeps): Keybindi
   };
 }
 
-/** The bridge's calls. Neither takes input, so there is nothing to validate. */
+/** The bridge's calls. Only `write` takes input, checked again here as main checks all IPC. */
 export function createKeybindingsInvokeHandlers<Sender>(
-  service: Pick<KeybindingsService, "get" | "open">,
+  service: Pick<KeybindingsService, "get" | "open" | "write">,
 ): Record<string, InvokeHandler<Sender>> {
   return {
     [IPC.keybindingsGet]: async () => service.get(),
     [IPC.keybindingsOpen]: async () => service.open(),
+    [IPC.keybindingsWrite]: async (_sender, args) =>
+      service.write(validateInput(KeybindingsWriteInputSchema, args[0], "keybindings change")),
   };
 }

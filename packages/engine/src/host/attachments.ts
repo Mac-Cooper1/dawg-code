@@ -50,6 +50,8 @@ export class Attachments {
       elicitation: all.some((c) => c.elicitation),
       // Round 9: so `/clear` in a window with a preview keeps the preview tools.
       ...(all.some((c) => c.preview === true) ? { preview: true } : {}),
+      // Added (round 8): asked for by `@dawg/sdk` alone; left out when no holder asked.
+      ...(all.some((c) => c.toolInputDeltas === true) ? { toolInputDeltas: true } : {}),
     };
   }
 

@@ -11,12 +11,14 @@
  *
  * The keybindings files (commands/keymap.ts) come first: their listener sits on `window` in the
  * capture phase, so a key the person bound does what they bound it to before any part of the
- * window sees it, and a key they unbound reaches no part of the window (its typing still types).
+ * window sees it. A key they unbound (null) is taken only from the action it was bound to: the
+ * window's shortcut for it does not run, and every other part of the window still gets it
+ * (round 8 review: an unbound Esc still goes back in Settings and clears a selection).
  */
 import { useEffect } from "react";
 import { type AppStoreApi, useAppStoreApi } from "../state/store.ts";
 import { commandContext, findWindowCommand, isInOverlay } from "./commands/dispatch.ts";
-import { KeymapMatcher, type KeymapResult, pressPlace } from "./commands/keymap.ts";
+import { KeymapMatcher, type KeymapResult, pressPlace, pressUnbound } from "./commands/keymap.ts";
 import { keymapOf } from "./commands/keymap-state.ts";
 import { isComposing, isTypingTarget } from "./commands/keys.ts";
 import { availability, commandById, currentSessionId } from "./commands/registry.ts";
@@ -39,6 +41,8 @@ function onKeyDown(event: KeyboardEvent, store: AppStoreApi, os: ReturnType<type
     event.preventDefault();
     return;
   }
+  // A null for the message field takes the key from the window's shortcut there too.
+  if (pressUnbound(keymapOf(store.getState(), os), event, pressPlace(event.target), os)) return;
   const command = findWindowCommand(event, event.target, store.getState(), os);
   if (!command?.run) return;
   event.preventDefault();
@@ -53,7 +57,8 @@ function runBinding(
 ): boolean {
   const target = result.entry.target;
   const state = store.getState();
-  if (target.kind === "unbind") return true;
+  // The matcher never matches a null (it passes the press on); kept for the type.
+  if (target.kind === "unbind") return false;
   if (target.kind === "command") {
     const sessionId = currentSessionId(state);
     if (sessionId === null) return false;
@@ -80,8 +85,7 @@ function onBoundKey(
   const result = matcher.feed(event, pressPlace(event.target));
   if (result.kind === "none") return;
   if (result.kind === "match" && !runBinding(result, store, os)) return;
-  // An unbound key still types; no part of the window sees it.
-  if (result.kind !== "match" || result.entry.target.kind !== "unbind") event.preventDefault();
+  event.preventDefault();
   event.stopPropagation();
 }
 

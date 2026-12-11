@@ -17,6 +17,7 @@
  */
 import { DOCUMENTED_EVENTS, isRunningEvent, UNSUPPORTED_EVENT_REASONS } from "@dawg/compat";
 import type { CallbackHook } from "@dawg/engine";
+import type { HookCallbackFailure } from "./hook-messages.ts";
 import type { HookCallback, HookCallbackMatcher, HookEvent } from "./hook-types.ts";
 
 /** Most callbacks a query may register: each is a hook the engine runs on its events. */
@@ -198,14 +199,21 @@ const FIELD_TYPES: Readonly<Record<string, (value: unknown) => boolean>> = {
 export class HookCallbacks {
   readonly #registrations: readonly HookRegistration[];
   readonly #log: (line: string) => void;
+  /** Added (round 8): each failure, for the query's informational message. */
+  readonly #onFailure: ((failure: HookCallbackFailure) => void) | null;
   /** Signals still live: callbacks running, and async ones' background work. */
   readonly #live = new Set<AbortController>();
   readonly #timers = new Set<NodeJS.Timeout>();
   #closed = false;
 
-  constructor(registrations: readonly HookRegistration[], log: (line: string) => void) {
+  constructor(
+    registrations: readonly HookRegistration[],
+    log: (line: string) => void,
+    onFailure: ((failure: HookCallbackFailure) => void) | null = null,
+  ) {
     this.#registrations = registrations;
     this.#log = log;
+    this.#onFailure = onFailure;
   }
 
   get size(): number {
@@ -240,39 +248,36 @@ export class HookCallbacks {
     this.#live.add(controller);
     if (this.#closed || gone.aborted) controller.abort();
     let keep = false;
+    const toolUseID = typeof input.tool_use_id === "string" ? input.tool_use_id : undefined;
+    const failed = (what: string, detail: string | null) =>
+      this.#failed(registration, what, detail, toolUseID ?? null);
     try {
-      const toolUseID = typeof input.tool_use_id === "string" ? input.tool_use_id : undefined;
       let output: unknown;
       try {
         output = await registration.callback(input as never, toolUseID, {
           signal: controller.signal,
         });
       } catch (error) {
-        return this.#failed(
-          registration,
-          "threw an error",
-          error instanceof Error ? error.message : String(error),
-        );
+        return failed("threw an error", error instanceof Error ? error.message : String(error));
       }
       if (output === undefined || output === null) {
-        return this.#failed(registration, "returned nothing", null);
+        return failed("returned nothing", null);
       }
       if (!isPlainObject(output)) {
-        return this.#failed(registration, "returned something that is not hook output", null);
+        return failed("returned something that is not hook output", null);
       }
       // Read once, as plain JSON: getters and the like run here, and only here.
       let answer: Record<string, unknown>;
       try {
         answer = JSON.parse(JSON.stringify(output)) as Record<string, unknown>;
       } catch (error) {
-        return this.#failed(
-          registration,
+        return failed(
           "returned output that cannot be sent as JSON",
           error instanceof Error ? error.message : String(error),
         );
       }
       if (!isPlainObject(answer)) {
-        return this.#failed(registration, "returned something that is not hook output", null);
+        return failed("returned something that is not hook output", null);
       }
       if (answer.async === true) {
         // The action has gone on; the signal stays for the callback's background work.
@@ -284,11 +289,11 @@ export class HookCallbacks {
         return check !== undefined && !check(answer[key]);
       });
       if (wrong !== undefined) {
-        return this.#failed(registration, `returned a ${wrong} that is not hook output`, null);
+        return failed(`returned a ${wrong} that is not hook output`, null);
       }
       const json = JSON.stringify(deferRefused(registration.event, answer));
       if (json.length > MAX_ANSWER_CHARS) {
-        return this.#failed(registration, "returned more than 16 MiB of output", null);
+        return failed("returned more than 16 MiB of output", null);
       }
       return { status: 200, json };
     } finally {
@@ -330,10 +335,27 @@ export class HookCallbacks {
     return true;
   }
 
-  #failed(registration: HookRegistration, what: string, detail: string | null): HookAnswer {
+  #failed(
+    registration: HookRegistration,
+    what: string,
+    detail: string | null,
+    toolUseId: string | null,
+  ): HookAnswer {
     this.#log(
       `The ${registration.event} hook callback ${registration.name} ${what}${detail === null ? "." : `: ${detail}`}`,
     );
+    try {
+      this.#onFailure?.({
+        event: registration.event,
+        name: registration.name,
+        what,
+        detail,
+        toolUseId,
+        blocks: registration.onFailure === "block",
+      });
+    } catch {
+      // Reporting must not change the answer.
+    }
     // The engine (and so the model) gets dawg's words only: never the callback's error text.
     return { status: 500, text: `The hook callback ${what}.` };
   }

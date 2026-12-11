@@ -15,6 +15,7 @@ import type {
   WorkflowPlan,
 } from "@dawg/protocol";
 import type { ToolLanguageServers } from "../lsp/types.ts";
+import type { CommandTerminal, FileAccess } from "./client-access.ts";
 import type { JsonSchema } from "./model.ts";
 import type { PermissionSubject } from "./permissions.ts";
 import type { PreviewAccess } from "./preview.ts";
@@ -187,6 +188,16 @@ export interface ToolContext extends ToolProbeContext {
    * what it would run still has this plan's digest. Absent: none was approved.
    */
   readonly approvedWorkflow?: WorkflowPlan;
+  /**
+   * Added (Phase 5, round 8): where Read, Write, Edit and NotebookEdit read and write text files
+   * when not on the disk (an ACP editor's buffers, ./client-access.ts). Absent: the disk.
+   */
+  readonly files?: FileAccess;
+  /**
+   * Added (Phase 5, round 8): where Bash runs a foreground command when not as a child process
+   * here (an ACP editor's terminal). Absent: here.
+   */
+  readonly terminal?: CommandTerminal;
   /** Reports live progress. Cheap; may be called often. */
   progress(update: ToolProgress): void;
   /**

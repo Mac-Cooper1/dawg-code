@@ -658,6 +658,8 @@ function turnIdOf(event: EngineEvent): string | null {
     case "workflow.updated":
     // Round 9: a request to the window, live only; its tool call says which turn.
     case "preview.requested":
+    // Round 8: the session's workflow commands changed.
+    case "workflowCommands.updated":
       return null;
     case "compaction.started":
     case "error":

@@ -97,6 +97,7 @@ export function selectSidebar(state: AppStore, now: number): SidebarGroup[] {
           stoppedByUser: ui.stoppedByUser[session.id] ?? false,
           selected,
           queuedCount,
+          now,
         });
         const row = stable<SidebarRow>(rowCache.get(session.id), {
           sessionId: session.id,

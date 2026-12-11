@@ -5,6 +5,7 @@
  */
 import type {
   BackgroundTask,
+  CommandInfo,
   EngineEvent,
   PendingRequest,
   SchedulesState,
@@ -54,6 +55,8 @@ export class SessionState {
   schedules: SchedulesState | null = null;
   /** Round 7: each workflow run's latest state, by run id, oldest first. */
   readonly workflows = new Map<string, WorkflowRun>();
+  /** Round 8: its workflow commands, as `workflowCommands.updated` last listed them. */
+  workflowCommands: CommandInfo[] = [];
   /** Oldest first. */
   readonly pending = new Map<string, PendingRequest>();
   turn: OpenTurn | null = null;
@@ -87,6 +90,10 @@ export class SessionState {
       }
       case "workflow.updated":
         this.workflows.set(event.payload.run.runId, event.payload.run);
+        return;
+      // Round 8: the saved workflows it can run as commands.
+      case "workflowCommands.updated":
+        this.workflowCommands = event.payload.commands.map((c) => ({ ...c }));
         return;
       case "usage.updated":
         this.usage = event.payload.usage;

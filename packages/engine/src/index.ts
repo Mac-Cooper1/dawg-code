@@ -25,3 +25,5 @@ export * from "./toolcall/index.ts";
 export * from "./tools/index.ts";
 export * from "./tools/interactive/index.ts";
 export * from "./trust/index.ts";
+// Round 8: where a build that bundles the engine put the workflow interpreter's worker file.
+export { setWorkflowWorkerEntry } from "./workflows/worker-sandbox.ts";

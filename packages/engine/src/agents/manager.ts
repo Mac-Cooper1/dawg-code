@@ -35,11 +35,13 @@ import type {
   SubagentLabel,
 } from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
+import { ModelError } from "../contracts/model.ts";
 import type { PermissionQuery, PermissionState } from "../contracts/permissions.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool, ElicitationRequest, ToolContext, ToolOutput } from "../contracts/tools.ts";
 import type { SessionHooks } from "../hooks/session-hooks.ts";
 import type { WorktreeGuard } from "../hooks/worktree.ts";
+import { errorInfoFrom } from "../loop/errors.ts";
 import type { Emit } from "../loop/types.ts";
 import type { SlotScheduler } from "../model/slots.ts";
 import { decidePermission, describePermissionRequest } from "../permissions/index.ts";
@@ -50,6 +52,7 @@ import type { TurnOutcome } from "../runtime/types.ts";
 import type { SessionSkills } from "../skills/session-skills.ts";
 import { WorkflowManager } from "../workflows/manager.ts";
 import type { AgentOutcome, AgentProgress, WorkflowAgentRequest } from "../workflows/run.ts";
+import type { WorkflowPreferences } from "../workflows/settings.ts";
 import { makeWorkflowTool } from "../workflows/tool.ts";
 import {
   type AgentEnvironment,
@@ -82,6 +85,15 @@ export const AGENTS_STATE_KEY = "agents.session";
 
 /** Documented for Stop hooks, applied to SubagentStop alike: continuations in a row at most. */
 const STOP_HOOK_CAP = 8;
+/**
+ * Round 8: how a task ends when the model stopped sending its reply and the loop gave up waiting
+ * (no data for the client's idle window, or a stream that broke off, twice running). A workflow's
+ * agent so ended starts over, as a stalled one does.
+ */
+const LOST_REPLY: ReadonlySet<string> = new Set([
+  errorInfoFrom(new ModelError("timeout", "")).message,
+  errorInfoFrom(new ModelError("stream_interrupted", "")).message,
+]);
 
 /** What a subagent's child session is opened with. */
 export interface OpenChildInput {
@@ -167,6 +179,10 @@ export interface AgentHost {
   allowsDefinition?(source: CompatSource, id: string): Promise<boolean>;
   /** Added (round 7): why the settings turn workflows off (`disableWorkflows`), or null. */
   workflowsOff?(): string | null;
+  /** Added (round 8): the size guideline, ultracode and the keyword trigger (../workflows). */
+  workflowPreferences?(): WorkflowPreferences;
+  /** Added (round 8): records consent for one definition the person made themselves. */
+  approveDefinition?(source: CompatSource, id: string): Promise<void>;
   /** The scheduler of the parent's conversation slots, or null when they are not ours. */
   scheduler(): SlotScheduler | null;
   /** What a fork copies: the parent's prefix, tools and view now. */
@@ -453,6 +469,14 @@ export class SubagentManager {
                 host.allowsDefinition?.(source, id) ?? Promise.resolve(false),
             }),
         workflowsOff: () => host.workflowsOff?.() ?? null,
+        // Round 8: what shapes the workflows the model writes, and consent for one it saved.
+        preferences: () => host.workflowPreferences?.(),
+        ...(host.approveDefinition === undefined
+          ? {}
+          : {
+              approveDefinition: (source: CompatSource, id: string) =>
+                host.approveDefinition?.(source, id) ?? Promise.resolve(),
+            }),
       },
       {
         start: (request) => this.#startWorkflowAgent(request),
@@ -1298,17 +1322,76 @@ export class SubagentManager {
       });
     };
     progress({ agentId: agent.info.agentId, sessionId: agent.info.sessionId, state: "queued" });
+    // Round 8: what its session does, for the run's stall watchdog, and the tokens it uses.
+    const unwatch = this.#watchWorkflowAgent(agent, progress);
     this.#emit(agent);
-    const result = await this.#launch(agent, prompt, signal).done;
-    agent.watch = undefined;
+    let result: TaskResult;
+    try {
+      result = await this.#launch(agent, prompt, signal).done;
+    } finally {
+      unwatch();
+      agent.watch = undefined;
+    }
     switch (result.kind) {
       case "completed":
         return { kind: "completed", text: result.text };
       case "failed":
-        return { kind: "failed", message: result.error.message };
+        return {
+          kind: "failed",
+          message: result.error.message,
+          ...(LOST_REPLY.has(result.error.message) ? { lostReply: true } : {}),
+        };
       case "stopped":
         return { kind: "stopped" };
     }
+  }
+
+  /**
+   * Round 8: tells a workflow's run what its agent's session is doing: a request going out, a
+   * reply arriving (a tool call's arguments too), its tool calls and compactions starting and
+   * ending (./../workflows/stall.ts), and the tokens it has used. Returns what stops it.
+   */
+  #watchWorkflowAgent(agent: Agent, progress: (update: AgentProgress) => void): () => void {
+    const runtime = agent.runtime;
+    if (runtime === null) return () => {};
+    const unstream = runtime.watchStream((kind) => progress({ pulse: { kind } }));
+    const unsubscribe = runtime.subscribe((event) => {
+      const payload = event.payload as Record<string, unknown>;
+      switch (event.event) {
+        case "tool.started":
+        case "tool.finished":
+          if (typeof payload.toolCallId === "string") {
+            progress({
+              pulse: {
+                kind: "tool",
+                id: payload.toolCallId,
+                running: event.event === "tool.started",
+              },
+            });
+          }
+          break;
+        case "compaction.started":
+        case "compaction.finished":
+          progress({
+            pulse: { kind: "compaction", running: event.event === "compaction.started" },
+          });
+          break;
+        case "usage.updated": {
+          const totals = (payload.usage as { totals?: Record<string, unknown> } | undefined)
+            ?.totals;
+          const prompt = totals?.promptTokens;
+          const completion = totals?.completionTokens;
+          if (typeof prompt === "number" && typeof completion === "number") {
+            progress({ tokens: prompt + completion });
+          }
+          break;
+        }
+      }
+    });
+    return () => {
+      unstream();
+      unsubscribe();
+    };
   }
 
   // -------------------------------------------------------------------------------------------

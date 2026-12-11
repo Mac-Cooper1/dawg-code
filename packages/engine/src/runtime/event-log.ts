@@ -68,6 +68,8 @@ const STREAMING: ReadonlySet<string> = new Set([
   "statusLine.updated",
   // Round 6: a pull request's status, which a snapshot carries too.
   "pullRequest.updated",
+  // Round 8: a session's workflow commands, which a snapshot lists as they are then.
+  "workflowCommands.updated",
 ]);
 
 const RESERVE_BLOCK = 256;

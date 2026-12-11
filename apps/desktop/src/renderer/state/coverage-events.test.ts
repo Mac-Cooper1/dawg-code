@@ -629,6 +629,24 @@ const COVERAGE: Record<EventName, Scenario[]> = {
       event: (s) => s.emit("workflow.updated", { run: makeWorkflowRun() }),
     },
   ],
+  // Round 8: a workflow saved while the session was open joins its commands.
+  "workflowCommands.updated": [
+    {
+      shows: { view: "composer", what: "the saved workflow in the / menu, as /triage" },
+      event: (s) =>
+        s.emit("workflowCommands.updated", {
+          commands: [
+            {
+              name: "triage",
+              description: "Sort the open issues by area",
+              argumentHint: "[args]",
+              source: "project",
+              workflow: true,
+            },
+          ],
+        }),
+    },
+  ],
   "schedules.updated": [
     {
       shows: { view: "tasksPane", what: "the scheduled prompts and loops, each with its next run" },

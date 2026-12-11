@@ -199,6 +199,24 @@ export class TrustStore implements CodeTrust {
   }
 
   /**
+   * Round 8: records consent for one definition the person made themselves (a workflow they saved
+   * into the project), in the scope its file belongs to. Written, as `decide` writes.
+   */
+  async approveDefinition(
+    source: CompatSource,
+    id: string,
+    projectDir: string | null,
+  ): Promise<void> {
+    if (!needsConsent(source)) return;
+    if (source.scope !== "user" && projectDir === null) return;
+    await this.#update((data) => {
+      const scope =
+        source.scope === "user" ? data.user : projectScope(data, path.resolve(projectDir ?? ""));
+      scope.approved = [...new Set([...scope.approved, id])].sort();
+    });
+  }
+
+  /**
    * Round 7: approves what the project defines now (the hash the person was shown, as `decide`
    * checks it) for as long as this process runs, without writing anything: the next run asks
    * again. For `dawg acp --approve-project-code`, where an editor picks the folders.

@@ -190,6 +190,42 @@ describe("the keybindings files (round 5)", () => {
     expect(palette.isOpen).toBe(true);
   });
 
+  // Round 8 (review): removing Stop's Esc took Esc from the whole window.
+  it("takes an unbound Esc from Stop only: other handlers and a selection still get it", () => {
+    const { actions, store } = setup("darwin", { open: { fix: { activeTurnId: "t1" } } });
+    act(() =>
+      store.setState({
+        keybindings: keybindings(binding("Global", "escape", { kind: "unbind" })),
+      }),
+    );
+    const seen: string[] = [];
+    const field = screen.getByRole("textbox", { name: "Message to dawg" });
+    field.addEventListener("keydown", (event) => seen.push(event.key));
+    expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
+    expect(seen).toEqual(["Escape"]);
+    expect(actions.interrupt).not.toHaveBeenCalled();
+    const range = document.createRange();
+    range.selectNodeContents(screen.getByText("Some transcript text"));
+    act(() => window.getSelection()?.addRange(range));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(window.getSelection()?.isCollapsed ?? true).toBe(true);
+    expect(actions.interrupt).not.toHaveBeenCalled();
+  });
+
+  it("takes a key unbound in the message field from the window's shortcut there only", () => {
+    const { palette, store } = setup();
+    act(() =>
+      store.setState({
+        keybindings: keybindings(binding("Chat", "cmd+k", { kind: "unbind" })),
+      }),
+    );
+    const field = screen.getByRole("textbox", { name: "Message to dawg" });
+    expect(fireEvent.keyDown(field, { key: "k", metaKey: true })).toBe(true);
+    expect(palette.isOpen).toBe(false);
+    fireEvent.keyDown(document.body, { key: "k", metaKey: true });
+    expect(palette.isOpen).toBe(true);
+  });
+
   it("sends a slash command from the message field, and waits for the rest of a chord", () => {
     const { actions, store } = setup();
     act(() =>

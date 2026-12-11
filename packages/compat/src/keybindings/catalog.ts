@@ -12,6 +12,8 @@ export const KEYBINDING_CONTEXTS: readonly string[] = [
   "Settings",
   "Confirmation",
   "Tabs",
+  // Added (round 8): documented since; a block for it was skipped as an unknown context.
+  "PermissionPrompt",
   "Help",
   "Transcript",
   "HistorySearch",
@@ -72,6 +74,7 @@ const ACTIONS: Readonly<Record<string, readonly string[]>> = {
   autocomplete: ["accept", "dismiss", "previous", "next"],
   confirm: ["yes", "no", "previous", "next", "nextField", "previousField", "toggle", "cycleMode"],
   permission: ["toggleDebug"],
+  permissionPrompt: ["reportUnwanted"],
   transcript: ["toggleShowAll", "exit"],
   historySearch: ["next", "accept", "cancel", "execute", "cycleScope"],
   task: ["background"],

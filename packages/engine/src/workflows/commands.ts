@@ -17,11 +17,19 @@
  *
  * `/workflows` lists the session's runs with their status, current phase and agent counts, and
  * `/workflows stop <id>` stops one the way Stop in the Tasks pane does. dawg's line-based CLI has
- * no live list, so the keys of the documented one (p, x, r, s) do not apply.
+ * no live list, so the keys of the documented one are words instead (round 8): `/workflows <id>`
+ * shows one run with its agents by number, and `pause`, `resume` (p), `restart <id> <agent>` (r)
+ * and `save <id> [name]` (s) do what the Tasks pane's buttons do. Saving goes to the project's
+ * `.dawg/workflows` (`--user`: `~/.dawg/workflows`) and replaces a file only with `--replace`.
  */
 
 import { commandNameOf } from "@dawg/compat";
-import type { WorkflowRun } from "@dawg/protocol";
+import {
+  type CommandInfo,
+  visibleLine,
+  type WorkflowAgent,
+  type WorkflowRun,
+} from "@dawg/protocol";
 import {
   CommandError,
   type CommandResult,
@@ -29,8 +37,10 @@ import {
   type WorkflowCommandCall,
 } from "../commands/types.ts";
 import { RuntimeError } from "../runtime/errors.ts";
+import type { SessionRuntime } from "../runtime/session.ts";
 import type { WorkflowManager } from "./manager.ts";
 import type { SavedWorkflow } from "./saved.ts";
+import { ultracodeAnswer } from "./ultracode.ts";
 
 /** A description for the `/` menu and `/help`: one line, kept short. */
 const MAX_MENU_DESCRIPTION = 200;
@@ -43,13 +53,13 @@ export const MCP_PROMPT_PREFIX = "mcp__";
 /** The most workflow names `/workflows` lists as kept from the `/` menu. */
 const MAX_LISTED_RESERVED = 20;
 
-/** One line of text from a script or a person, safe to show: no control or invisible characters. */
+/**
+ * One line of text from a script or a person, safe to show. Review (round 8): what could hide or
+ * reorder part of it is written out as `\u{…}`, as every client writes it (@dawg/protocol's
+ * `visibleLine`), default-ignorable characters and lone surrogates included.
+ */
 function oneLine(value: string, max: number): string {
-  const flat = value
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  return visibleLine(value, max);
 }
 
 /** Markdown inline code that a backtick in the text cannot break out of. */
@@ -174,6 +184,25 @@ export function workflowCommands(manager: WorkflowManager): SlashCommand[] {
   return out;
 }
 
+/**
+ * Round 8: the session's workflow commands as a client lists them (`workflowCommands.updated`),
+ * for when they change while it is open. The client keeps its other commands first, as the
+ * session's registry does.
+ */
+export function workflowCommandInfos(
+  manager: WorkflowManager,
+): Array<CommandInfo & { workflow: true }> {
+  return workflowCommands(manager).map((c) => ({
+    name: c.name,
+    description: c.description,
+    argumentHint: c.argumentHint,
+    source: c.source ?? "user",
+    kind: "command" as const,
+    ...(c.plugin === undefined ? {} : { plugin: c.plugin }),
+    workflow: true as const,
+  }));
+}
+
 /** Why a workflow named `mcp__…` has no command, for the report and `/workflows`. */
 const KEPT_FOR_MCP_NOTE = `Not offered as a slash command: command names that start with ${MCP_PROMPT_PREFIX} are kept for MCP servers' prompts. The model still runs it by name.`;
 
@@ -266,6 +295,10 @@ function countsText(run: WorkflowRun): string {
   return parts.join(", ");
 }
 
+function statusWord(run: WorkflowRun): string {
+  return run.status === "running" && run.paused === true ? "paused" : run.status;
+}
+
 function runLine(run: WorkflowRun): string {
   const phase = currentPhase(run);
   const at = phase === null ? "" : `, phase ${code(oneLine(phase, 60))}`;
@@ -275,8 +308,60 @@ function runLine(run: WorkflowRun): string {
         ? ""
         : ` (${oneLine(run.error, 100)})`
       : "";
-  return `- ${code(run.runId)} ${code(oneLine(run.name, 60))}: ${run.status}${why}${at}; ${countsText(run)}.`;
+  const large = run.warning === undefined ? "" : " Large workflow.";
+  return `- ${code(run.runId)} ${code(oneLine(run.name, 60))}: ${statusWord(run)}${why}${at}; ${countsText(run)}.${large}`;
 }
+
+const RETRY_WORDS: Record<NonNullable<WorkflowAgent["retryReason"]>, string> = {
+  stalled: "after it stalled",
+  lost_reply: "after its reply broke off",
+  restarted: "restarted by you",
+};
+
+/** Round 8: one agent of `/workflows <id>`, by the number `/workflows restart` takes. */
+function agentLine(agent: WorkflowAgent): string {
+  const attempt =
+    agent.attempt === undefined
+      ? ""
+      : `, attempt ${agent.attempt}${agent.retryReason === undefined ? "" : ` (${RETRY_WORDS[agent.retryReason]})`}`;
+  const detail =
+    agent.state === "running" && agent.activity !== null
+      ? `: ${oneLine(agent.activity, 100)}`
+      : agent.state === "failed" && agent.error !== null
+        ? `: ${oneLine(agent.error, 160)}`
+        : agent.state === "completed" && agent.result !== null
+          ? `: ${oneLine(agent.result, 100)}`
+          : "";
+  const replayed = agent.replayed ? ", recorded result" : "";
+  return `  - ${agent.index + 1} ${code(oneLine(agent.label, 80))}: ${agent.state}${replayed}${attempt}${detail}`;
+}
+
+/** Round 8: `/workflows <id>`: the run, its phases and the agents each shows. */
+/** `/workflows <id>`: one run in detail, with the numbers `restart` takes. */
+export function runDetail(run: WorkflowRun): string {
+  const lines = [runLine(run)];
+  if (run.warning !== undefined) lines.push("", oneLine(run.warning, 400));
+  if (run.tokens !== undefined) {
+    lines.push("", `Tokens so far: ${run.tokens.toLocaleString("en-US")}.`);
+  }
+  for (const phase of run.phases) {
+    if (phase.agents.length === 0 && phase.hidden === 0) continue;
+    lines.push("", phase.title === null ? "**Agents**" : `**${oneLine(phase.title, 80)}**`);
+    for (const agent of phase.agents) lines.push(agentLine(agent));
+    if (phase.hidden > 0) lines.push(`  - …and ${phase.hidden} more`);
+  }
+  if (run.status === "running") {
+    lines.push(
+      "",
+      `${run.paused === true ? `Resume it with /workflows resume ${run.runId}` : `Pause it with /workflows pause ${run.runId}`}, restart a running agent with /workflows restart ${run.runId} <number>, or stop it with /workflows stop ${run.runId}.`,
+    );
+  }
+  lines.push(`Save its script as a workflow with /workflows save ${run.runId} [name].`);
+  return lines.join("\n");
+}
+
+const USAGE =
+  "Use /workflows to list the runs, /workflows <id> to see one, or /workflows stop|pause|resume <id>, /workflows restart <id> <agent number>, /workflows save <id> [name] [--user] [--replace].";
 
 /** For `/workflows`: the workflows named `mcp__…`, which have no command, and why. */
 function keptForMcpLines(manager: WorkflowManager): string[] {
@@ -292,38 +377,121 @@ function keptForMcpLines(manager: WorkflowManager): string[] {
 
 export const workflowsCommand: SlashCommand = {
   name: "workflows",
-  description: "List this session's workflow runs with their status, phase and agents; stop one",
-  argumentHint: "[stop <id>]",
+  description:
+    "List this session's workflow runs; show, stop, pause, resume or save one, or restart one of its agents",
+  argumentHint: "[<id> | stop|pause|resume <id> | restart <id> <agent> | save <id> [name]]",
   async run(ctx): Promise<CommandResult> {
     const manager = ctx.session.agents?.workflows ?? null;
     if (manager === null) {
       throw new CommandError(ctx.name, "Workflows run only in a main session.");
     }
-    const [verb, id, extra] = ctx.args.split(/\s+/).filter((p) => p !== "");
+    const words = ctx.args.split(/\s+/).filter((p) => p !== "");
+    const [verb, id] = words;
     const runs = manager.list();
-    if (verb !== undefined) {
-      if (verb !== "stop" || id === undefined || extra !== undefined) {
-        throw new CommandError(
-          ctx.name,
-          "Use /workflows to list the runs, or /workflows stop <id>.",
-        );
-      }
-      const run = runs.find((r) => r.runId === id);
+    const find = (runId: string | undefined): WorkflowRun => {
+      if (runId === undefined) throw new CommandError(ctx.name, USAGE);
+      const run = runs.find((r) => r.runId === runId);
       if (run === undefined) {
         throw new CommandError(
           ctx.name,
-          `There is no workflow run ${code(oneLine(id, 40))} in this session.`,
+          `There is no workflow run ${code(oneLine(runId, 40))} in this session.`,
         );
       }
-      if (run.status !== "running") {
-        return { kind: "output", text: `${code(id)} had already ended (${run.status}).` };
+      return run;
+    };
+    const output = (text: string): CommandResult => ({ kind: "output", text });
+    if (verb !== undefined && words.length === 1 && verb !== "stop") {
+      // Round 8: one run in detail, with the numbers `restart` takes.
+      return output(runDetail(find(verb)));
+    }
+    if (verb !== undefined) {
+      switch (verb) {
+        case "stop": {
+          if (words.length !== 2) throw new CommandError(ctx.name, USAGE);
+          const run = find(id);
+          if (run.status !== "running") {
+            return output(`${code(run.runId)} had already ended (${run.status}).`);
+          }
+          // As Stop in the Tasks pane (`workflow.cancel`): the run and every agent it started.
+          const stopped = await manager.stop(run.runId);
+          return output(
+            stopped
+              ? `Stopped ${code(run.runId)} and its agents.`
+              : `${code(run.runId)} had already ended.`,
+          );
+        }
+        case "pause": {
+          if (words.length !== 2) throw new CommandError(ctx.name, USAGE);
+          const run = find(id);
+          const result = manager.pause(run.runId);
+          return output(
+            result.paused
+              ? `Paused ${code(run.runId)}: no agent starts until you resume it with /workflows resume ${run.runId}; agents already working carry on.`
+              : (result.reason ?? "It could not be paused."),
+          );
+        }
+        case "resume": {
+          if (words.length !== 2) throw new CommandError(ctx.name, USAGE);
+          const run = find(id);
+          const result = manager.resume(run.runId);
+          return output(
+            result.resumed
+              ? `Resumed ${code(run.runId)}.`
+              : (result.reason ?? "It could not be resumed."),
+          );
+        }
+        case "restart": {
+          if (words.length !== 3) throw new CommandError(ctx.name, USAGE);
+          const run = find(id);
+          // Numbered from 1, as /workflows <id> and the CLI's lines show them.
+          const which = (words[2] ?? "").replace(/^#/, "");
+          let index = /^[1-9]\d{0,5}$/.test(which) ? Number(which) - 1 : null;
+          if (index === null) {
+            for (const phase of run.phases) {
+              const agent = phase.agents.find((a) => a.agentId === which);
+              if (agent !== undefined) index = agent.index;
+            }
+          }
+          if (index === null) {
+            throw new CommandError(
+              ctx.name,
+              `Name the agent by its number in /workflows ${run.runId}, or by its agent id.`,
+            );
+          }
+          const result = manager.restartAgent(run.runId, index);
+          return output(
+            result.restarted
+              ? `Restarting agent ${index + 1} of ${code(run.runId)}: it starts over on the same task.`
+              : (result.reason ?? "It could not be restarted."),
+          );
+        }
+        case "save": {
+          const run = find(id);
+          const rest = words.slice(2);
+          const flags = new Set(rest.filter((w) => w.startsWith("--")));
+          const names = rest.filter((w) => !w.startsWith("--"));
+          const unknown = [...flags].filter((f) => f !== "--user" && f !== "--replace");
+          if (names.length > 1 || unknown.length > 0) throw new CommandError(ctx.name, USAGE);
+          const result = await manager.save(run.runId, {
+            ...(names[0] === undefined ? {} : { name: names[0] }),
+            location: flags.has("--user") ? "user" : "project",
+            overwrite: flags.has("--replace"),
+          });
+          if (result.saved) {
+            return output(
+              `Saved as ${code(result.path ?? "")}. Run it with /${(result.name ?? "").toLowerCase()}; the file is yours to edit from now on.`,
+            );
+          }
+          if (result.exists) {
+            return output(
+              `${result.reason ?? "A file of that name is already there."} (${code(result.path ?? "")}) Nothing was written. To replace it, run /workflows save ${run.runId} ${result.name ?? ""} ${flags.has("--user") ? "--user " : ""}--replace.`,
+            );
+          }
+          throw new CommandError(ctx.name, result.reason ?? "It could not be saved.");
+        }
+        default:
+          throw new CommandError(ctx.name, USAGE);
       }
-      // As Stop in the Tasks pane (`workflow.cancel`): the run and every agent it started.
-      const stopped = await manager.stop(id);
-      return {
-        kind: "output",
-        text: stopped ? `Stopped ${code(id)} and its agents.` : `${code(id)} had already ended.`,
-      };
     }
     // Workflows turned off still list and stop the runs that started before.
     const off = manager.off();
@@ -340,10 +508,32 @@ export const workflowsCommand: SlashCommand = {
         lines.push(`…and ${newest.length - shown.length} earlier runs.`);
       }
       if (runs.some((r) => r.status === "running")) {
-        lines.push("", "Stop one with /workflows stop <id>.");
+        lines.push(
+          "",
+          "See one with /workflows <id>; stop, pause or resume one with /workflows stop|pause|resume <id>.",
+        );
       }
     }
     lines.push(...keptForMcpLines(manager));
     return { kind: "output", text: lines.join("\n") };
   },
 };
+
+/**
+ * Round 8: `/effort ultracode` and `/effort ultracode off`, for this session; the effort level
+ * stays as it is. Answers with what it did, or why it could not.
+ */
+export function ultracodeCommand(session: SessionRuntime, args: string): string {
+  const rest = args.trim().split(/\s+/).slice(1).join(" ").toLowerCase();
+  if (rest !== "" && rest !== "off" && rest !== "on") {
+    throw new CommandError("effort", "Use /effort ultracode, or /effort ultracode off.");
+  }
+  const manager = session.agents?.workflows ?? null;
+  if (manager === null) {
+    return ultracodeAnswer(false, "workflows run only in a main session.");
+  }
+  const off = manager.off();
+  if (off !== null) return ultracodeAnswer(false, off);
+  manager.setUltracode(rest !== "off");
+  return ultracodeAnswer(rest !== "off", null);
+}

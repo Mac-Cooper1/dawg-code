@@ -26,8 +26,9 @@ export const WORKFLOW_NOTES = {
   // Round 7 follow-up: the engine names the command (`/<meta.name>`), or says why it has none.
   command:
     "Also runs as a slash command named after its meta.name, with the text after the command as its args.",
+  // Round 8: honoured (engine/src/workflows/stall.ts).
   stallMs:
-    "Uses stallMs: accepted, but dawg does not restart a stalled agent yet, so it waits for it.",
+    "Uses stallMs: an agent that writes nothing for that long is stopped and started again; time spent waiting for its model's first token, a tool or a permission prompt does not count.",
 } as const;
 
 function other(
@@ -60,9 +61,7 @@ async function workflows(context: ReportContext): Promise<CompatItem[]> {
       const notes: string[] = [WORKFLOW_NOTES.runs, WORKFLOW_NOTES.command];
       const stall = /\bstallMs\b/.test(text);
       if (stall) notes.push(WORKFLOW_NOTES.stallMs);
-      items.push(
-        other(`Workflow: ${stem(path)}`, source, stall ? "partly-supported" : "loaded", notes),
-      );
+      items.push(other(`Workflow: ${stem(path)}`, source, "loaded", notes));
     }
   }
   return items;

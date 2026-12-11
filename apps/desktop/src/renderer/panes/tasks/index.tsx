@@ -8,6 +8,8 @@
  * monitor (a background command whose lines reach the model) says when it stops.
  *
  * Round 7: the session's workflow runs, each with its phases and agents, and Stop.
+ *
+ * Round 8: a run's Pause and Resume, an agent's Restart, and saving a run's script.
  */
 import type { TaskItem } from "@dawg/protocol";
 import { useCallback, useEffect, useId, useState } from "react";
@@ -19,6 +21,7 @@ import { PaneEmpty } from "../PaneEmpty.tsx";
 import type { PaneProps } from "../types.ts";
 import { AgentRow } from "./AgentRow.tsx";
 import { BackgroundRow } from "./BackgroundRow.tsx";
+import type { SaveWorkflowOptions } from "./SaveWorkflowDialog.tsx";
 import { SchedulesSection } from "./ScheduleRow.tsx";
 import styles from "./Tasks.module.css";
 import { WorkflowRow } from "./WorkflowRow.tsx";
@@ -109,6 +112,23 @@ export function TasksPane({ sessionId }: PaneProps) {
     (runId: string) => run(actions.cancelWorkflow(sessionId, runId)),
     [actions, sessionId],
   );
+  const onPauseWorkflow = useCallback(
+    (runId: string) => run(actions.pauseWorkflow(sessionId, runId)),
+    [actions, sessionId],
+  );
+  const onResumeWorkflow = useCallback(
+    (runId: string) => run(actions.resumeWorkflow(sessionId, runId)),
+    [actions, sessionId],
+  );
+  const onRestartWorkflowAgent = useCallback(
+    (runId: string, index: number) => run(actions.restartWorkflowAgent(sessionId, runId, index)),
+    [actions, sessionId],
+  );
+  const onSaveWorkflow = useCallback(
+    (runId: string, options: SaveWorkflowOptions) =>
+      actions.saveWorkflow(sessionId, runId, options),
+    [actions, sessionId],
+  );
 
   if (
     !view ||
@@ -163,6 +183,10 @@ export function TasksPane({ sessionId }: PaneProps) {
                 run={workflow}
                 onOpenAgent={onOpenAgent}
                 onStop={onStopWorkflow}
+                onPause={onPauseWorkflow}
+                onResume={onResumeWorkflow}
+                onRestartAgent={onRestartWorkflowAgent}
+                onSave={onSaveWorkflow}
               />
             ))}
           </ul>
