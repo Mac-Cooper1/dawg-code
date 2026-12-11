@@ -12,6 +12,7 @@ import {
   removeComment,
   resetReview,
   reviewMessage,
+  reviewParts,
   reviewStore,
 } from "./review.ts";
 import { editedFiles, textBeforeEdits } from "./sessionEdits.ts";
@@ -44,6 +45,38 @@ describe("review comments", () => {
     expect(commentsOf(reviewStore.getState(), "s1")).toEqual([]);
     clearComments("s2");
     expect(commentsOf(reviewStore.getState(), "s2")).toEqual([]);
+  });
+
+  it("go in parts: the files and quoted lines attached, the comments as the person's words (round 8 review)", () => {
+    const comments = [
+      {
+        id: "1",
+        path: `${CWD}/src/ultracode.ts`,
+        side: "modified" as const,
+        startLine: 2,
+        endLine: 2,
+        text: "  Why?  ",
+        quote: ["ultracode()"],
+      },
+      {
+        id: "2",
+        path: `${CWD}/README.md`,
+        side: "original" as const,
+        startLine: 9,
+        endLine: 9,
+        text: "Keep it.",
+        quote: ["x"],
+      },
+    ];
+    expect(reviewParts(comments, CWD, "/Users/me")).toEqual([
+      { text: "Comments on the changes:\n\nsrc/ultracode.ts:2\n> ultracode()", attached: true },
+      { text: "Why?", attached: false },
+      {
+        text: "README.md:9 (the lines as they were before the change)\n> x",
+        attached: true,
+      },
+      { text: "Keep it.", attached: false },
+    ]);
   });
 
   it("become one message with path:line references, quoting the lines", () => {

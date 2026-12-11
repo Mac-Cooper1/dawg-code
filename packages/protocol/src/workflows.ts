@@ -105,6 +105,23 @@ export const WorkflowAgentStateSchema = z.enum([
 ]);
 export type WorkflowAgentState = z.infer<typeof WorkflowAgentStateSchema>;
 
+/**
+ * Added (round 8): why an agent's latest attempt began, when it is not its first
+ * (code.claude.com/docs/en/workflows, "When an agent stalls and restarts"):
+ * - stalled: nothing came from it for its stall window, so it started over from the same task;
+ * - lost_reply: the model stopped sending its reply, and dawg gave up waiting on it;
+ * - restarted: the person restarted it (`workflow.restartAgent`, `/workflows restart`).
+ */
+export const WorkflowRetryReasonSchema = z.enum(["stalled", "lost_reply", "restarted"]);
+export type WorkflowRetryReason = z.infer<typeof WorkflowRetryReasonSchema>;
+
+/**
+ * Added (round 8): the documented size guideline (`workflowSizeGuideline`), the number of agents
+ * the model aims for when it writes a workflow: none, fewer than 5, 10 or 50.
+ */
+export const WorkflowSizeGuidelineSchema = z.enum(["unrestricted", "small", "medium", "large"]);
+export type WorkflowSizeGuideline = z.infer<typeof WorkflowSizeGuidelineSchema>;
+
 export const WorkflowAgentSchema = z.object({
   /** Its place in the order the script started agents, from 0. */
   index: z.number().int().nonnegative(),
@@ -129,6 +146,13 @@ export const WorkflowAgentSchema = z.object({
   error: z.string().nullable(),
   startedAt: TimeSchema.nullable(),
   endedAt: TimeSchema.nullable(),
+  /**
+   * Added (round 8): the attempt it is on, from 1, once it has started over: each attempt is a
+   * new subagent given the same task. Absent on the first attempt.
+   */
+  attempt: z.number().int().positive().optional(),
+  /** Added (round 8): why the latest attempt began; absent on the first attempt. */
+  retryReason: WorkflowRetryReasonSchema.optional(),
 });
 export type WorkflowAgent = z.infer<typeof WorkflowAgentSchema>;
 
@@ -184,6 +208,22 @@ export const WorkflowRunSchema = z.object({
   resumedFrom: z.string().nullable(),
   /** Notes about the script's options dawg accepted but cannot apply here, one sentence each. */
   notes: z.array(z.string()),
+  /**
+   * Added (round 8): true while the person has paused the run (`workflow.pause`): no agent starts
+   * and the script waits, while agents already at work carry on. `status` stays "running".
+   * Absent or false otherwise.
+   */
+  paused: z.boolean().optional(),
+  /**
+   * Added (round 8): the large-workflow warning, in a sentence, once the run schedules more agents
+   * than the size guideline's (25 unless the person chose one) or its projected tokens pass 1.5
+   * million. Advisory: the run carries on. Absent while there is none, and when ultracode is on.
+   */
+  warning: z.string().optional(),
+  /** Added (round 8): the size guideline in force when the run started. */
+  sizeGuideline: WorkflowSizeGuidelineSchema.optional(),
+  /** Added (round 8): tokens its agents have used so far, prompt and reply, every attempt included. */
+  tokens: z.number().int().nonnegative().optional(),
 });
 export type WorkflowRun = z.infer<typeof WorkflowRunSchema>;
 
@@ -212,4 +252,107 @@ export const WorkflowCancelResultSchema = z.object({
 export const WorkflowCancelMethod = {
   params: WorkflowCancelParamsSchema,
   result: WorkflowCancelResultSchema,
+};
+
+/**
+ * Added (round 8): pauses a running workflow of an open session (the Tasks pane's Pause,
+ * `/workflows pause <id>`). No agent starts while it is paused and the script waits, so the
+ * script's compute budget does not run down; agents already at work carry on and their results
+ * wait for the resume. Stop still works on a paused run.
+ */
+export const WorkflowPauseParamsSchema = z.object({
+  sessionId: IdSchema,
+  runId: IdSchema,
+});
+
+export const WorkflowPauseResultSchema = z.object({
+  /** True once the run is paused, also when it already was. */
+  paused: z.boolean(),
+  /** Why it could not be paused (it ended, or no such run), in a sentence; null when it was. */
+  reason: z.string().nullable(),
+});
+
+export const WorkflowPauseMethod = {
+  params: WorkflowPauseParamsSchema,
+  result: WorkflowPauseResultSchema,
+};
+
+/** Added (round 8): resumes a paused workflow (the Tasks pane's Resume, `/workflows resume <id>`). */
+export const WorkflowResumeParamsSchema = z.object({
+  sessionId: IdSchema,
+  runId: IdSchema,
+});
+
+export const WorkflowResumeResultSchema = z.object({
+  /** True once the run is going again, also when it was not paused. */
+  resumed: z.boolean(),
+  /** Why it could not be resumed, in a sentence; null when it was. */
+  reason: z.string().nullable(),
+});
+
+export const WorkflowResumeMethod = {
+  params: WorkflowResumeParamsSchema,
+  result: WorkflowResumeResultSchema,
+};
+
+/**
+ * Added (round 8): restarts one running agent of a running workflow (the Tasks pane's Restart,
+ * `/workflows restart <id> <agent>`): its subagent is stopped and a new one starts on the same
+ * task, counting as one of the agent's attempts. `index` is the agent's `WorkflowAgent.index`.
+ */
+export const WorkflowRestartAgentParamsSchema = z.object({
+  sessionId: IdSchema,
+  runId: IdSchema,
+  index: z.number().int().nonnegative(),
+});
+
+export const WorkflowRestartAgentResultSchema = z.object({
+  restarted: z.boolean(),
+  /** Why it was not restarted (not running, out of attempts, the run ended), in a sentence. */
+  reason: z.string().nullable(),
+});
+
+export const WorkflowRestartAgentMethod = {
+  params: WorkflowRestartAgentParamsSchema,
+  result: WorkflowRestartAgentResultSchema,
+};
+
+/** Added (round 8): where `workflow.save` writes: the project's `.dawg/workflows` or `~/.dawg/workflows`. */
+export const WorkflowSaveLocationSchema = z.enum(["project", "user"]);
+export type WorkflowSaveLocation = z.infer<typeof WorkflowSaveLocationSchema>;
+
+/**
+ * Added (round 8): saves a run's script as a saved workflow, `<name>.js` in a `.dawg/workflows`
+ * folder (never `.claude/`), so it runs again as `/<name>` (the Tasks pane's Save,
+ * `/workflows save <id> [name]`). The file is the person's own from then on.
+ */
+export const WorkflowSaveParamsSchema = z.object({
+  sessionId: IdSchema,
+  runId: IdSchema,
+  /**
+   * The command name; the script's own `meta.name` when absent. A letter, then letters, digits,
+   * `_` and `-`: 64 characters at most.
+   */
+  name: z.string().min(1).max(64).optional(),
+  /** Default "project". */
+  location: WorkflowSaveLocationSchema.optional(),
+  /** Replace a file of that name; without it a clash is answered with `exists: true` and nothing written. */
+  overwrite: z.boolean().optional(),
+});
+
+export const WorkflowSaveResultSchema = z.object({
+  saved: z.boolean(),
+  /** The file written, or the one that is in the way. Null when nothing was decided on. */
+  path: z.string().nullable(),
+  /** The name it was saved (or would be saved) under. */
+  name: z.string().nullable(),
+  /** True when a file of that name is already there and `overwrite` was not given. */
+  exists: z.boolean(),
+  /** Why it was not saved, in a sentence; null when it was. */
+  reason: z.string().nullable(),
+});
+
+export const WorkflowSaveMethod = {
+  params: WorkflowSaveParamsSchema,
+  result: WorkflowSaveResultSchema,
 };

@@ -132,6 +132,14 @@ export function createRealEngine(config: RealEngineConfig): RealHostedEngine {
 }
 
 /**
+ * Round 8: the workflow interpreter's thread, built beside the engine host from the engine's
+ * `workflows/worker.ts` (a second entry of the main build), as the watchdog is.
+ */
+export function appWorkflowWorker(mainDir: string): string {
+  return path.join(mainDir, "workflow-worker.js");
+}
+
+/**
  * Round 8: structured output's checker worker, built beside the engine host
  * (electron.vite.config.ts's "structured-output-worker" entry), since the engine's own code is in
  * a shared chunk where the worker's file is not.

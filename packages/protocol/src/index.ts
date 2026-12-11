@@ -21,5 +21,7 @@ export * from "./structured-output.ts";
 export * from "./subagents.ts";
 export * from "./transport/index.ts";
 export * from "./version.ts";
+export * from "./visible-text.ts";
+export * from "./workflow-commands.ts";
 export * from "./workflows.ts";
 export * from "./worktrees.ts";

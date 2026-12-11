@@ -37,6 +37,7 @@ import * as pullRequests from "./pull-requests.ts";
 import * as schedules from "./schedules.ts";
 import * as structured from "./structured-output.ts";
 import * as subagents from "./subagents.ts";
+import * as workflowCommands from "./workflow-commands.ts";
 import * as workflows from "./workflows.ts";
 
 const IdSchema = z.string().min(1);
@@ -418,6 +419,7 @@ export const events = {
   "schedules.updated": schedules.SchedulesUpdatedEventSchema,
   "subagent.updated": subagents.SubagentUpdatedEventSchema,
   "workflow.updated": workflows.WorkflowUpdatedEventSchema,
+  "workflowCommands.updated": workflowCommands.WorkflowCommandsUpdatedEventSchema,
   "hook.ran": HookRanEventSchema,
   "hook.skipped": HookSkippedEventSchema,
   "usage.updated": UsageUpdatedEventSchema,

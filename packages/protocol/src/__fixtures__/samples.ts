@@ -271,6 +271,8 @@ export const workflowRun: WorkflowRun = {
           error: null,
           startedAt: 1_700_000_030_000,
           endedAt: null,
+          attempt: 2,
+          retryReason: "stalled",
         },
       ],
       hidden: 0,
@@ -286,6 +288,9 @@ export const workflowRun: WorkflowRun = {
   scriptPath: "/Users/me/.dawg/projects/tally/s1/workflows/wf-1a2b3c4d/script.js",
   resumedFrom: null,
   notes: [],
+  paused: false,
+  sizeGuideline: "medium",
+  tokens: 48_210,
 };
 
 /** Added (round 7): a Workflow call's permission request, with the plan it would run. */
@@ -905,6 +910,37 @@ export const methodSamples: MethodSamples = {
     result: { stopped: true },
     badParams: { sessionId: "s1", runId: "" },
     badResult: { stopped: "yes" },
+  },
+  // Added (round 8): pausing, resuming, restarting one agent and saving a workflow run.
+  "workflow.pause": {
+    params: { sessionId: "s1", runId: "wf-1a2b3c4d" },
+    result: { paused: true, reason: null },
+    badParams: { sessionId: "s1" },
+    badResult: { paused: true },
+  },
+  "workflow.resume": {
+    params: { sessionId: "s1", runId: "wf-1a2b3c4d" },
+    result: { resumed: false, reason: "That workflow has already ended." },
+    badParams: { sessionId: "s1", runId: "" },
+    badResult: { resumed: "yes", reason: null },
+  },
+  "workflow.restartAgent": {
+    params: { sessionId: "s1", runId: "wf-1a2b3c4d", index: 2 },
+    result: { restarted: true, reason: null },
+    badParams: { sessionId: "s1", runId: "wf-1a2b3c4d", index: -1 },
+    badResult: { restarted: true },
+  },
+  "workflow.save": {
+    params: { sessionId: "s1", runId: "wf-1a2b3c4d", name: "triage", location: "project" },
+    result: {
+      saved: false,
+      path: "/Users/me/code/app/.dawg/workflows/triage.js",
+      name: "triage",
+      exists: true,
+      reason: "A saved workflow called triage is already there.",
+    },
+    badParams: { sessionId: "s1", runId: "wf-1a2b3c4d", location: "claude" },
+    badResult: { saved: true, path: "/x.js", name: "x", reason: null },
   },
   "subagent.stop": {
     params: { sessionId: "s1", agentId: "agent-1" },
@@ -1652,6 +1688,25 @@ export const eventSamples: EventSamples = {
   "workflow.updated": {
     payload: { ...base, run: workflowRun },
     bad: { ...base, run: { ...workflowRun, status: "paused" } },
+  },
+  // Added (round 8): a workflow saved while the session is open reaches its commands.
+  "workflowCommands.updated": {
+    payload: {
+      ...base,
+      commands: [
+        {
+          name: "triage",
+          description: "Sort the open issues by area",
+          argumentHint: "[args]",
+          source: "project",
+          workflow: true,
+        },
+      ],
+    },
+    bad: {
+      ...base,
+      commands: [{ name: "triage", description: "", argumentHint: null, workflow: false }],
+    },
   },
   "subagent.updated": {
     payload: { ...base, agent: subagentInfo },

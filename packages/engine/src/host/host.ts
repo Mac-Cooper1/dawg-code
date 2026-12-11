@@ -152,8 +152,15 @@ export function createEngineHost(
     return roots;
   }
 
-  /** Each session's commands: dawg's own, then its skills and custom commands (../skills). */
-  const sessionCommands = new WeakMap<SessionRuntime, CommandRegistry>();
+  /**
+   * Each session's commands: dawg's own, then its skills and custom commands (../skills). Round 8:
+   * with the version of its saved workflows they were made with, so a workflow saved or added
+   * while it is open becomes a command.
+   */
+  const sessionCommands = new WeakMap<
+    SessionRuntime,
+    { registry: CommandRegistry; version: number }
+  >();
   /**
    * Round 7 follow-up: the saved and plugin workflows a session can run as commands, only where it
    * offers the Workflow tool (a main session whose settings leave workflows on when it opens).
@@ -166,13 +173,19 @@ export function createEngineHost(
   }
 
   function commandsOf(runtime: SessionRuntime): CommandRegistry {
-    let registry = sessionCommands.get(runtime);
-    if (registry === undefined) {
-      registry = sessionCommandRegistry(commands, runtime.skills, workflowCommandsOf(runtime));
-      sessionCommands.set(runtime, registry);
+    const version = runtime.agents?.workflows.version ?? 0;
+    let cached = sessionCommands.get(runtime);
+    if (cached === undefined || cached.version !== version) {
+      const registry = sessionCommandRegistry(
+        commands,
+        runtime.skills,
+        workflowCommandsOf(runtime),
+      );
+      cached = { registry, version };
+      sessionCommands.set(runtime, cached);
     }
     // The prompts of its MCP servers, which may connect after it opened (../mcp).
-    return withMcpPrompts(registry, runtime);
+    return withMcpPrompts(cached.registry, runtime);
   }
 
   function snapshotOf(runtime: SessionRuntime): SessionSnapshot {
@@ -305,6 +318,16 @@ export function createEngineHost(
     });
   }
 
+  /** Round 8: the workflows of an open session that has this run, or the protocol's error. */
+  async function workflowsFor(sessionId: string, runId: string) {
+    const runtime = await requireOpen(sessionId);
+    const workflows = runtime.agents?.workflows ?? null;
+    if (workflows === null || !workflows.list().some((run) => run.runId === runId)) {
+      throw new RuntimeError("InvalidParams", `There is no workflow run ${runId} in this session.`);
+    }
+    return workflows;
+  }
+
   // -------------------------------------------------------------------------------------------
   // Handlers
   // -------------------------------------------------------------------------------------------
@@ -409,7 +432,8 @@ export function createEngineHost(
         const first = await firstTurn(runtime, params.prompt);
         if (first !== null) return first;
       }
-      return runtime.prompt(params.prompt);
+      // Round 8: a prompt the person typed may ask for a workflow with the `ultracode` keyword.
+      return runtime.prompt(params.prompt, params.typed === true ? { typed: true } : {});
     },
 
     "session.interrupt": async (params) => {
@@ -434,6 +458,8 @@ export function createEngineHost(
 
     "session.command": async (params) => {
       const runtime = await requireOpen(params.sessionId);
+      // Round 8: a workflow saved by hand since the last turn runs as a command at once.
+      await runtime.agents?.workflows.refresh();
       return runSessionCommand(runtime, params.name, params.args);
     },
 
@@ -505,6 +531,20 @@ export function createEngineHost(
       }
       return { stopped: await workflows.stop(params.runId) };
     },
+
+    // Round 8: pausing, resuming, restarting one agent and saving a run (../workflows).
+    "workflow.pause": async (params) =>
+      (await workflowsFor(params.sessionId, params.runId)).pause(params.runId),
+    "workflow.resume": async (params) =>
+      (await workflowsFor(params.sessionId, params.runId)).resume(params.runId),
+    "workflow.restartAgent": async (params) =>
+      (await workflowsFor(params.sessionId, params.runId)).restartAgent(params.runId, params.index),
+    "workflow.save": async (params) =>
+      (await workflowsFor(params.sessionId, params.runId)).save(params.runId, {
+        ...(params.name === undefined ? {} : { name: params.name }),
+        ...(params.location === undefined ? {} : { location: params.location }),
+        ...(params.overwrite === undefined ? {} : { overwrite: params.overwrite }),
+      }),
 
     "subagent.stop": async (params) => {
       const runtime = await requireOpen(params.sessionId);

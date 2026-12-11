@@ -1,5 +1,6 @@
 /** The composer's images and mentions through the store: sending, queueing, holding, clearing. */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { reviewMessage, reviewParts } from "../panes/changes/review.ts";
 import { createFakeBridge, type FakeBridge } from "./__fixtures__/fake-bridge.ts";
 import { FakeEngine } from "./__fixtures__/fake-engine.ts";
 import { fullTurn } from "./__fixtures__/scenarios.ts";
@@ -99,6 +100,7 @@ describe("sending with images and mentions", () => {
           ],
           mentions: [MONEY],
         },
+        typed: true,
       },
     ]);
     const ui = harness.store.getState().ui;
@@ -265,5 +267,45 @@ describe("the fake bridge's file search", () => {
     await expect(
       harness.bridge.workspace.findFiles({ sessionId: "nope", query: "a" }),
     ).rejects.toThrow(/not tracked/);
+  });
+});
+
+describe("a review comment's file and quoted lines (round 8 review)", () => {
+  it("go as attached parts, so only the comment is the person's words", async () => {
+    const engine = new FakeEngine();
+    idle(engine, "s1");
+    const harness = await started(engine);
+    const { actions } = harness.store.getState();
+    await vi.waitFor(() => expect(harness.store.getState().sessions.s1?.loaded).toBe(true));
+    const comments = [
+      {
+        id: "1",
+        path: `${PROJECT}/packages/engine/src/workflows/ultracode.ts`,
+        side: "modified" as const,
+        startLine: 3,
+        endLine: 3,
+        text: "Rename this.",
+        quote: ['  "ultracode": true,'],
+      },
+    ];
+    const message = reviewMessage(comments, PROJECT, "/Users/me");
+    await actions.submit("s1", message, [], reviewParts(comments, PROJECT, "/Users/me"));
+    expect(engine.callsOf("session.prompt")).toEqual([
+      {
+        sessionId: "s1",
+        prompt: {
+          content: [
+            {
+              type: "text",
+              text: 'A comment on the changes:\n\npackages/engine/src/workflows/ultracode.ts:3\n>   "ultracode": true,',
+            },
+            { type: "text", text: "Rename this." },
+          ],
+          mentions: [],
+          attachedParts: [0],
+        },
+        typed: true,
+      },
+    ]);
   });
 });

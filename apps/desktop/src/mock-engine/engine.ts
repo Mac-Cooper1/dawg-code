@@ -523,6 +523,21 @@ class Engine implements MockEngine {
         const session = this.#openHere(connection, params.sessionId);
         return { stopped: this.#workflows.cancel(session, params.runId) };
       },
+      // Round 8 (workflows.ts): pause, resume, restart one agent, save the script.
+      "workflow.pause": (params) =>
+        this.#workflows.pause(this.#openHere(connection, params.sessionId), params.runId),
+      "workflow.resume": (params) =>
+        this.#workflows.resume(this.#openHere(connection, params.sessionId), params.runId),
+      "workflow.restartAgent": (params) =>
+        this.#workflows.restartAgent(
+          this.#openHere(connection, params.sessionId),
+          params.runId,
+          params.index,
+        ),
+      "workflow.save": (params) => {
+        const { sessionId, runId, ...options } = params;
+        return this.#workflows.save(this.#openHere(connection, sessionId), runId, options);
+      },
       // Round 6 (pull-requests.ts).
       "pullRequest.status": (params) => ({
         status: this.#pullRequests.status(

@@ -133,6 +133,12 @@ export const SavedMessageSchema = z.object({
   mentions: z.array(SavedMentionSchema).default([]),
   /** How many images it had: they are not saved, and the message says so when it comes back. */
   imagesNotKept: z.number().int().nonnegative().default(0),
+  /**
+   * Round 8 review: its text in parts when it was sent so (a review comment's file and quoted
+   * lines attached, the comment as the person's words), so it is sent the same way after a
+   * relaunch.
+   */
+  parts: z.array(z.object({ text: z.string(), attached: z.boolean() })).optional(),
 });
 export type SavedMessage = z.infer<typeof SavedMessageSchema>;
 

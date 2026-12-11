@@ -51,6 +51,32 @@ export class ScriptError extends Error {
 // A scanner that knows strings, comments and template literals
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Review (round 8): JavaScript's line terminators. A `//` comment or a regular expression ends at
+ * any of them, so what dawg reads of a script matches what the interpreter runs (and what every
+ * client shows: @dawg/protocol's `scriptLines` breaks at the same characters).
+ */
+function isLineBreak(ch: string): boolean {
+  return ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
+}
+
+/** JavaScript's white space: the line terminators, tabs, the byte order mark and any space. */
+function isSpace(ch: string): boolean {
+  return (
+    isLineBreak(ch) ||
+    ch === "\t" ||
+    ch === "\v" ||
+    ch === "\f" ||
+    ch === "\ufeff" ||
+    /\p{Zs}/u.test(ch)
+  );
+}
+
+/** The number of lines before `index`, as the interpreter counts them (CR LF as one break). */
+function lineAt(text: string, index: number): number {
+  return (text.slice(0, index).match(/\r\n|[\n\r\u2028\u2029]/g)?.length ?? 0) + 1;
+}
+
 function isIdentStart(ch: string): boolean {
   return /[A-Za-z_$]/.test(ch);
 }
@@ -65,12 +91,10 @@ function skipTrivia(text: string, start: number): number {
   for (;;) {
     const ch = text[i];
     if (ch === undefined) return i;
-    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f" || ch === "\v") {
-      i += 1;
-    } else if (ch === " " || ch === "﻿" || ch === " " || ch === " ") {
+    if (isSpace(ch)) {
       i += 1;
     } else if (ch === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") i += 1;
+      while (i < text.length && !isLineBreak(text[i] as string)) i += 1;
     } else if (ch === "/" && text[i + 1] === "*") {
       const end = text.indexOf("*/", i + 2);
       if (end < 0) throw new ScriptError("The script has a comment that is never closed.");
@@ -131,9 +155,9 @@ function skipQuoted(text: string, start: number): number {
   let i = start + 1;
   while (i < text.length) {
     const ch = text[i];
-    if (ch === "\\") i += 2;
+    if (ch === "\\") i += text[i + 1] === "\r" && text[i + 2] === "\n" ? 3 : 2;
     else if (ch === quote) return i + 1;
-    else if (ch === "\n")
+    else if (ch === "\n" || ch === "\r")
       return i; // an unterminated string: let the compiler say so
     else i += 1;
   }
@@ -175,7 +199,7 @@ function skipRegex(text: string, start: number): number {
   while (i < text.length) {
     const ch = text[i];
     if (ch === "\\") i += 2;
-    else if (ch === "\n") return i;
+    else if (isLineBreak(ch as string)) return i;
     else if (inClass) {
       if (ch === "]") inClass = false;
       i += 1;
@@ -211,7 +235,7 @@ class LiteralParser {
   }
 
   #fail(what: string): never {
-    const line = this.#text.slice(0, this.#i).split("\n").length;
+    const line = lineAt(this.#text, this.#i);
     throw new ScriptError(
       `meta must be a plain object literal of literal values (strings, numbers, booleans, null, arrays and objects): ${what} on line ${line}.`,
     );
@@ -337,7 +361,7 @@ class LiteralParser {
         this.#i += 1;
         return out;
       }
-      if (ch === "\n") this.#fail("a string that is never closed");
+      if (ch === "\n" || ch === "\r") this.#fail("a string that is never closed");
       if (ch === "\\") {
         out += this.#escape();
         continue;
@@ -372,8 +396,8 @@ class LiteralParser {
         if (text[this.#i] === "\n") this.#i += 1;
         return "";
       case "\n":
-      case " ":
-      case " ":
+      case "\u2028":
+      case "\u2029":
         return "";
       case "x": {
         const hex = text.slice(this.#i, this.#i + 2);
@@ -410,7 +434,7 @@ function oneLineText(value: unknown, field: string, max: number, allowEmpty: boo
   if (typeof value !== "string") throw new ScriptError(`meta.${field} must be a string.`);
   const text = value.trim();
   if (!allowEmpty && text === "") throw new ScriptError(`meta.${field} must not be empty.`);
-  if (/[\r\n]/.test(text)) throw new ScriptError(`meta.${field} must be one line.`);
+  if (/[\r\n\u2028\u2029]/.test(text)) throw new ScriptError(`meta.${field} must be one line.`);
   if (text.length > max) throw new ScriptError(`meta.${field} is longer than ${max} characters.`);
   return text;
 }
@@ -471,8 +495,9 @@ export function parseScript(script: string): ParsedScript {
     description: oneLineText(meta.description, "description", MAX_DESCRIPTION_CHARS, true),
     phases: readPhases(meta.phases),
   };
-  // The meta statement becomes blank lines, so the body's line numbers are the file's.
-  const blanked = script.slice(0, end).replace(/[^\n]/g, " ");
+  // The meta statement becomes blank lines, so the body's line numbers are the file's: every
+  // line terminator stays, as the interpreter counts them.
+  const blanked = script.slice(0, end).replace(/[^\n\r\u2028\u2029]/g, " ");
   const body = blanked + script.slice(end);
   if (mentionsImport(script.slice(end))) {
     throw new ScriptError(
@@ -489,4 +514,25 @@ export function parseScript(script: string): ParsedScript {
 /** Whether a name may be a saved workflow's name, a rule's specifier and a command's name. */
 export function isCommandName(name: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name);
+}
+
+/**
+ * Round 8: the script with its `meta.name` set to `name`, for saving a run under another name.
+ * The meta statement is written again as plain JSON (comments inside it are not kept); the rest
+ * of the file is kept as it was. Throws a ScriptError as `parseScript` does.
+ */
+export function withMetaName(script: string, name: string): string {
+  parseScript(script);
+  const start = skipTrivia(script, 0);
+  const head = META_HEAD.exec(script.slice(start));
+  if (head === null) throw new ScriptError("The script has no meta to rename.");
+  const parser = new LiteralParser(script, start + head[0].length);
+  const meta = parser.value(0) as { [key: string]: Literal };
+  // Review (round 8): everything after meta's closing brace is kept, a comment on the same line
+  // and the line break included; only a semicolon right after it (spaces between) goes.
+  let end = parser.index;
+  const semicolon = /^[ \t]*;/.exec(script.slice(end));
+  if (semicolon !== null) end += semicolon[0].length;
+  const statement = `export const meta = ${JSON.stringify({ ...meta, name }, null, 2)};`;
+  return script.slice(0, start) + statement + script.slice(end);
 }

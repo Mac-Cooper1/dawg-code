@@ -599,6 +599,9 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
         const { turnId } = await client.request("session.prompt", {
           sessionId,
           prompt: { content: [{ type: "text", text: line }] },
+          // Round 8: typed by the person, so the `ultracode` keyword may ask for a workflow.
+          // Review: only from a terminal; lines piped in are a script's, not the person's typing.
+          ...(io.stdin.isTTY === true ? { typed: true } : {}),
         });
         await follow(sessionId, turnId);
       } catch (error) {

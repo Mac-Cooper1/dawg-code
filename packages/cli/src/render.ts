@@ -1,15 +1,17 @@
 /** Plain-text renderings of tool calls, diffs and requests, for the terminal and for logs. */
 import path from "node:path";
-import type {
-  ContentPart,
-  DiffDisplay,
-  EventPayload,
-  PermissionRequest,
-  SubagentInfo,
-  ToolDisplay,
-  WorkflowPhase,
-  WorkflowPlan,
-  WorkflowRun,
+import {
+  type ContentPart,
+  type DiffDisplay,
+  type EventPayload,
+  type PermissionRequest,
+  type SubagentInfo,
+  type ToolDisplay,
+  scriptLines as visibleScriptLines,
+  visibleText,
+  type WorkflowPhase,
+  type WorkflowPlan,
+  type WorkflowRun,
 } from "@dawg/protocol";
 
 function shortPath(file: string, cwd: string): string {
@@ -73,7 +75,8 @@ export function describeInput(
       const which = str("name") ?? (scriptPath === null ? "script" : shortPath(scriptPath, cwd));
       const title = str("title") ?? str("description");
       const resume = str("resumeFromRunId");
-      return `${oneLine(which, 60)}${title === null ? "" : `: ${oneLine(title, 60)}`}${resume === null ? "" : `, relaunching ${resume}`}`;
+      // Review (round 8): written out as the plan is, since the person approves what this names.
+      return `${shown(which, 60)}${title === null ? "" : `: ${shown(title, 60)}`}${resume === null ? "" : `, relaunching ${shown(resume, 40)}`}`;
     }
     default: {
       const json = JSON.stringify(input);
@@ -270,15 +273,15 @@ export function agentLine(agent: SubagentInfo, options: { colour?: boolean } = {
 // -------------------------------------------------------------------------------------------
 
 /**
- * Control characters and the bidirectional overrides shown as escapes. A script under review is
- * printed as it is, and a raw escape sequence or override could hide part of it on screen.
+ * Text with what could hide or reorder part of it written out as `\u{…}` (review, round 8: the
+ * shared `visibleText` of @dawg/protocol, so every client writes out the same characters). A
+ * script under review is printed as it is, and any of these could hide part of it on screen.
  */
-function visible(text: string): string {
-  return text.replace(
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: these are what it finds
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
-    (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`,
-  );
+const visible = visibleText;
+
+/** One line of a plan's text: written out first, so folding white space cannot hide anything. */
+function shown(text: string, max: number): string {
+  return oneLine(visible(text), max);
 }
 
 /**
@@ -328,16 +331,16 @@ export function workflowPlanLines(plan: WorkflowPlan, cwd: string): string[] {
       : plan.source === "project"
         ? `saved in this project (${file})`
         : plan.plugin !== undefined
-          ? `from the plugin ${visible(oneLine(plan.plugin, 60))} (${file})`
+          ? `from the plugin ${shown(plan.plugin, 60)} (${file})`
           : plan.source === "user"
             ? `one of your saved workflows (${file})`
             : `the script in ${file}`;
-  const lines = [`  Workflow ${visible(oneLine(plan.name, 60))}: ${from}`];
-  if (plan.description.trim() !== "") lines.push(`  ${visible(oneLine(plan.description, 160))}`);
+  const lines = [`  Workflow ${shown(plan.name, 60)}: ${from}`];
+  if (plan.description.trim() !== "") lines.push(`  ${shown(plan.description, 160)}`);
   if (plan.phases.length > 0) {
-    lines.push(`  Phases: ${visible(oneLine(plan.phases.map((p) => p.title).join(", "), 160))}`);
+    lines.push(`  Phases: ${shown(plan.phases.map((p) => p.title).join(", "), 160)}`);
   }
-  if (plan.args !== null) lines.push(`  Arguments: ${visible(oneLine(plan.args, 160))}`);
+  if (plan.args !== null) lines.push(`  Arguments: ${shown(plan.args, 160)}`);
   if (plan.resumeFrom !== null) {
     lines.push(
       `  Relaunches ${plan.resumeFrom}: agents that finished there give their recorded results.`,
@@ -350,12 +353,16 @@ export function workflowPlanLines(plan: WorkflowPlan, cwd: string): string[] {
   return lines;
 }
 
-/** The whole script, with line numbers, for reading before a run is allowed. */
+/**
+ * The whole script, with line numbers, for reading before a run is allowed. Lines break where the
+ * interpreter breaks them (review, round 8, the shared `scriptLines`): a lone carriage return,
+ * U+2028 or U+2029 is written out where it is and breaks the line here too, so code after it
+ * never reads as part of a comment.
+ */
 export function scriptLines(plan: WorkflowPlan): string[] {
-  // A final newline ends the last line rather than starting another.
-  const lines = plan.script.replace(/\r?\n$/, "").split(/\r?\n/);
+  const lines = visibleScriptLines(plan.script);
   const width = String(lines.length).length;
-  return lines.map((line, i) => `  ${String(i + 1).padStart(width)}  ${visible(line)}`);
+  return lines.map((line, i) => `  ${String(i + 1).padStart(width)}  ${line}`);
 }
 
 function total(phase: WorkflowPhase): number {
@@ -404,6 +411,24 @@ export function workflowLines(run: WorkflowRun, previous: WorkflowRun | undefine
     const failedBefore = new Set(
       (was?.agents ?? []).filter((a) => a.state === "failed").map((a) => a.index),
     );
+    // Round 8: an agent that started over (stalled, lost its reply, or restarted by the person).
+    const attemptBefore = new Map((was?.agents ?? []).map((a) => [a.index, a.attempt ?? 1]));
+    for (const agent of phase.agents) {
+      const attempt = agent.attempt ?? 1;
+      if (attempt > 1 && attempt !== (attemptBefore.get(agent.index) ?? 1)) {
+        const why =
+          agent.retryReason === "stalled"
+            ? ", after it stalled"
+            : agent.retryReason === "lost_reply"
+              ? ", after its reply broke off"
+              : agent.retryReason === "restarted"
+                ? ", restarted by you"
+                : "";
+        out.push(
+          `${tag} agent ${agent.index + 1} "${visible(oneLine(agent.label, 40))}" started over (attempt ${attempt}${why})`,
+        );
+      }
+    }
     for (const agent of phase.agents) {
       if (agent.state !== "failed" || failedBefore.has(agent.index)) continue;
       const why = agent.error === null ? "" : `: ${visible(oneLine(agent.error, 120))}`;
@@ -425,6 +450,14 @@ export function workflowLines(run: WorkflowRun, previous: WorkflowRun | undefine
   }
   for (const line of newLogs(previous?.logs ?? [], run.logs)) {
     out.push(`${tag} ${visible(oneLine(line, 200))}`);
+  }
+  // Round 8: pausing and resuming, and the large-workflow warning once it appears.
+  if (run.status === "running" && previous !== undefined) {
+    if (run.paused === true && previous.paused !== true) out.push(`${tag} paused`);
+    if (run.paused !== true && previous.paused === true) out.push(`${tag} resumed`);
+  }
+  if (run.warning !== undefined && previous?.warning === undefined) {
+    out.push(`${tag} ${visible(oneLine(run.warning, 300))}`);
   }
   if (run.status !== "running" && (previous === undefined || previous.status === "running")) {
     const why = run.error === null ? "" : `: ${visible(oneLine(run.error, 200))}`;

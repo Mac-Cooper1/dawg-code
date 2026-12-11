@@ -182,6 +182,11 @@ function runningWorkflow(engine: FakeEngine): void {
   engine.emit(ID, "workflow.updated", { run: makeWorkflowRun() });
 }
 
+/** Round 8: a workflow run the person paused. */
+function pausedWorkflow(engine: FakeEngine): void {
+  engine.emit(ID, "workflow.updated", { run: makeWorkflowRun("wf-1a2b3c4d", { paused: true }) });
+}
+
 /** Round 6: a loop the session runs every 5 minutes. */
 function scheduledLoop(engine: FakeEngine): void {
   engine.emit(ID, "schedules.updated", {
@@ -872,6 +877,47 @@ const REACH: Record<MethodName, Reach> = {
       },
     ],
     components: [{ file: "panes/tasks/index.tsx", action: "cancelWorkflow" }],
+  },
+  // Round 8: Pause, Resume, an agent's Restart and Save on a workflow run's row.
+  "workflow.pause": {
+    wire: [
+      {
+        action: "pauseWorkflow",
+        setup: runningWorkflow,
+        call: (a) => a.pauseWorkflow(ID, "wf-1a2b3c4d"),
+      },
+    ],
+    components: [{ file: "panes/tasks/index.tsx", action: "pauseWorkflow" }],
+  },
+  "workflow.resume": {
+    wire: [
+      {
+        action: "resumeWorkflow",
+        setup: pausedWorkflow,
+        call: (a) => a.resumeWorkflow(ID, "wf-1a2b3c4d"),
+      },
+    ],
+    components: [{ file: "panes/tasks/index.tsx", action: "resumeWorkflow" }],
+  },
+  "workflow.restartAgent": {
+    wire: [
+      {
+        action: "restartWorkflowAgent",
+        setup: runningWorkflow,
+        call: (a) => a.restartWorkflowAgent(ID, "wf-1a2b3c4d", 2),
+      },
+    ],
+    components: [{ file: "panes/tasks/index.tsx", action: "restartWorkflowAgent" }],
+  },
+  "workflow.save": {
+    wire: [
+      {
+        action: "saveWorkflow",
+        setup: runningWorkflow,
+        call: (a) => a.saveWorkflow(ID, "wf-1a2b3c4d", { name: "triage", location: "project" }),
+      },
+    ],
+    components: [{ file: "panes/tasks/index.tsx", action: "saveWorkflow" }],
   },
   "subagent.stop": {
     wire: [
