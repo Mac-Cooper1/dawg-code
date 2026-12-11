@@ -16,7 +16,12 @@ export type MarketplaceSource =
   | { source: "url"; url: string }
   | { source: "directory"; path: string }
   /** A marketplace.json file; its marketplace's root is two folders up. */
-  | { source: "file"; path: string };
+  | { source: "file"; path: string }
+  /**
+   * Round 9: a catalogue written in the settings file itself (`plugins`, each with an object
+   * source), so there is nothing to fetch. `name` must be the marketplace's key.
+   */
+  | { source: "settings"; name: string; plugins: unknown[] };
 
 /** What dawg can do with a marketplace source written in a settings file. */
 export type ReadMarketplaceSource =
@@ -138,12 +143,14 @@ export function readMarketplaceSource(
       const full = path.resolve(baseDir, expandHome(where, homeDir));
       return { ok: true, source: { source: kind, path: full } };
     }
-    case "settings":
-      return {
-        ok: false,
-        what: "settings",
-        reason: "Marketplaces defined inside settings are not supported yet.",
-      };
+    case "settings": {
+      const name = str("name");
+      if (name === undefined) return { ok: false, what: "settings", reason: "It needs name." };
+      if (!Array.isArray(value.plugins)) {
+        return { ok: false, what: "settings", reason: "It needs a plugins list." };
+      }
+      return { ok: true, source: { source: "settings", name, plugins: value.plugins } };
+    }
     case "npm":
       return { ok: false, what: "npm", reason: "dawg does not fetch marketplaces from npm yet." };
     default:
@@ -167,6 +174,8 @@ export function describeMarketplaceSource(source: MarketplaceSource): string {
     case "directory":
     case "file":
       return source.path;
+    case "settings":
+      return `settings: ${source.name}`;
   }
 }
 

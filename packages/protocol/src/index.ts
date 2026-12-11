@@ -11,6 +11,7 @@ export * from "./mcp.ts";
 export * from "./memory.ts";
 export * from "./methods.ts";
 export * from "./peer/index.ts";
+export * from "./plugin-values.ts";
 export * from "./plugins.ts";
 export * from "./presentation.ts";
 export * from "./pull-requests.ts";

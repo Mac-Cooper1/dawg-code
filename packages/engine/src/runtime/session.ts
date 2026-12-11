@@ -160,6 +160,7 @@ import {
   ENV_FILES_STATE_KEY,
   getBackgroundTasks,
   getShellState,
+  PLUGIN_BIN_STATE_KEY,
   readOutputPage,
 } from "../tools/bash/index.ts";
 import { fileTracker } from "../tools/files/index.ts";
@@ -517,6 +518,8 @@ export class SessionRuntime {
    * and the style listing see the styles it opened with.
    */
   readonly #styleFolders: readonly OutputStyleFolder[];
+  /** Round 9: the plugins' bin/ folders the Bash tool's PATH ends with. */
+  #pluginBins: readonly string[] = [];
   /** Added (round 5): a main session's status line (../status-line); null in a subagent. */
   #statusLine: StatusLineRunner | null = null;
   /**
@@ -627,6 +630,9 @@ export class SessionRuntime {
     });
     // Round 5: Bash sources what SessionStart, CwdChanged and FileChanged hooks wrote.
     this.#bag.get(ENV_FILES_STATE_KEY, () => () => this.#hooks.envFiles());
+    // Round 9: and puts the plugins' bin/ folders on the PATH, after the person's own.
+    this.#pluginBins = init.pluginParts?.binDirs ?? [];
+    this.#bag.get(PLUGIN_BIN_STATE_KEY, () => () => this.#pluginBins);
     this.#rules = {
       allow: [...init.settings.permissions.allow],
       ask: [...init.settings.permissions.ask],
@@ -2503,6 +2509,53 @@ export class SessionRuntime {
       out.push({ path: record.path, content: text.slice(0, limits.compactionRecentFileChars) });
     }
     return out;
+  }
+
+  /**
+   * Round 9: `/reload-plugins`. Reads the plugins in force again and gives this session their
+   * skills and commands, hooks and bin/ folders now. Their agents, workflows, output styles, MCP
+   * servers and language servers reach sessions opened afterwards (documented for MCP and LSP
+   * servers in sessions that are not a terminal; dawg's choice for the rest, whose tools and
+   * descriptions are fixed when a session opens).
+   */
+  async reloadPlugins(): Promise<{
+    plugins: number;
+    skills: number;
+    hooks: number;
+    errors: number;
+  }> {
+    const parts = await this.#ctx.plugins.components(this.cwd, this.projectDir);
+    const fresh = await SessionSkills.load({
+      homeDir: this.#ctx.homeDir,
+      cwd: this.cwd,
+      projectDir: this.projectDir,
+      contextWindow: this.#contextWindow(),
+      plugins: parts.skills,
+    });
+    this.#skills.adopt(fresh);
+    this.#hooks.setPluginHooks(parts.hooks);
+    await this.#hooks.reload();
+    this.#pluginBins = parts.binDirs;
+    this.#prefix = this.#ctx.assembler.prefix({
+      tools: this.#tools,
+      instructions: this.#instructionsText,
+      skills: this.#skills.listing,
+      mcp: this.#mcpSegment,
+      memory: this.#memoryPrompt,
+      ...this.#agentPrefix(),
+      ...this.#stylePrefix(),
+    });
+    const running = parts.plugins.filter(
+      (p) => p.enabled && p.read.problems.length === 0 && p.waiting.length === 0,
+    );
+    return {
+      plugins: running.length,
+      skills: parts.skills.filter((def) => def.status !== "invalid").length,
+      hooks: parts.hooks.reduce((n, file) => n + file.hooks.length, 0),
+      errors: parts.plugins.filter(
+        (p) => p.enabled && (p.read.problems.length > 0 || p.waiting.length > 0),
+      ).length,
+    };
   }
 
   async #reloadInstructions(): Promise<void> {

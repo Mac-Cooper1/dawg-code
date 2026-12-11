@@ -36,6 +36,7 @@ import { type SlotPool, SlotScheduler, scheduledClient } from "../model/slots.ts
 import { autoModeRefusal, type ClassifierTarget } from "../permissions/auto/index.ts";
 import { createPermissionEngine } from "../permissions/index.ts";
 import { PluginManager } from "../plugins/manager.ts";
+import { createPluginSecretStore, PluginValues } from "../plugins/values.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
 import {
   type SessionRecord,
@@ -101,6 +102,15 @@ export class Engine {
       homeDir: options.homeDir,
       storeRoot: options.storeRoot,
       ...(options.plugins?.git === undefined ? {} : { git: options.plugins.git }),
+      // Round 9: npm for npm sources, and where plugins' sensitive values are kept.
+      ...(options.plugins?.npm === undefined ? {} : { npm: options.plugins.npm }),
+      values: new PluginValues({
+        storeRoot: options.storeRoot,
+        secrets: createPluginSecretStore({
+          dataRoot: options.storeRoot,
+          ...(options.plugins?.env === undefined ? {} : { env: options.plugins.env }),
+        }),
+      }),
     });
     this.store = new SessionStore({
       root: options.storeRoot,

@@ -127,9 +127,20 @@ function textOf(message: Message): string {
 
 export class SessionSkills {
   /** The skills found when the session opened: the listing and the `/` commands come from these. */
-  readonly initial: readonly SkillDefinition[];
+  get initial(): readonly SkillDefinition[] {
+    return this.#initial;
+  }
   /** The static prompt's skills segment, or "" when no skill is listed. */
-  readonly listing: string;
+  get listing(): string {
+    return this.#listing;
+  }
+  /** Round 9: changes each time `/reload-plugins` gives the session other skills. */
+  get version(): number {
+    return this.#version;
+  }
+  #initial: readonly SkillDefinition[];
+  #listing: string;
+  #version = 0;
   #definitions: SkillDefinition[];
   #host: SkillHost | null = null;
   #grants: { allow: PermissionRule[]; deny: PermissionRule[] } = { allow: [], deny: [] };
@@ -144,9 +155,25 @@ export class SessionSkills {
   #checked = new Set<string>();
 
   constructor(definitions: readonly SkillDefinition[], contextWindow: number | null) {
-    this.initial = [...definitions];
+    this.#initial = [...definitions];
     this.#definitions = [...definitions];
-    this.listing = renderSkillListing(definitions, listingBudgetChars(contextWindow));
+    this.#listing = renderSkillListing(definitions, listingBudgetChars(contextWindow));
+  }
+
+  /**
+   * Round 9 (`/reload-plugins`): takes the skills of `fresh`, loaded again with the plugins in
+   * force now, keeping those found inside the project since the session opened.
+   */
+  adopt(fresh: SessionSkills): void {
+    const known = new Set(this.#initial.map((def) => def.path));
+    const names = new Set(fresh.initial.map((def) => def.name.toLowerCase()));
+    const nested = this.#definitions.filter(
+      (def) => !known.has(def.path) && !names.has(def.name.toLowerCase()),
+    );
+    this.#initial = [...fresh.initial];
+    this.#definitions = [...fresh.initial, ...nested];
+    this.#listing = fresh.listing;
+    this.#version += 1;
   }
 
   /** Loads a session's skills: the person's, then the project's from its root to `cwd`. */

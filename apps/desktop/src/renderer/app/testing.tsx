@@ -152,6 +152,8 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     updateMarketplace: vi.fn(async () => ({ error: "Not in this test." })),
     removeMarketplace: vi.fn(async () => ({ error: "Not in this test." })),
     browseMarketplace: vi.fn(async () => ({ error: "Not in this test." })),
+    pluginConfig: vi.fn(async () => ({ error: "Not in this test." })),
+    configurePlugin: vi.fn(async () => ({ error: "Not in this test." })),
     setHookEnabled: vi.fn(async () => true),
     setDraft: vi.fn((sessionId, text) =>
       set({ ui: { ...get().ui, drafts: { ...get().ui.drafts, [sessionId]: text } } }),

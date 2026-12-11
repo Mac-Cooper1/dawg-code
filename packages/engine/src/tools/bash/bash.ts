@@ -48,6 +48,7 @@ import {
   isInsideAny,
   nextCommandCwd,
   sessionEnvFiles,
+  withPluginBins,
 } from "./shell.ts";
 
 export interface BashInput {
@@ -155,6 +156,8 @@ export function createBashTool(options: BashToolOptions = {}): ToolDefinition<Ba
         state.cwd = ctx.cwd;
       }
       const env = buildShellEnv(process.env, ctx.env, state.cwd);
+      // Round 9: the plugins' bin/ folders, after the person's own.
+      env.PATH = withPluginBins(ctx.state, env.PATH);
       const shell = options.bashPath ?? findBash(env.PATH);
       const plan = planFor(input, ctx, state.cwd);
       if (plan?.run === "refused") return errorOutput(plan.why);

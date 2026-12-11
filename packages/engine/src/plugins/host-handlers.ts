@@ -15,6 +15,8 @@ type PluginMethod =
   | "plugins.remove"
   | "plugins.setEnabled"
   | "plugins.approve"
+  | "plugins.config"
+  | "plugins.configure"
   | "plugins.marketplaceAdd"
   | "plugins.marketplaceUpdate"
   | "plugins.marketplaceRemove"
@@ -31,6 +33,17 @@ export function pluginHandlers(engine: Engine): Pick<Handlers, PluginMethod> {
   const plugins = () => engine.plugins;
   return {
     "plugins.list": async (params) => plugins().list(project(params.projectDir)),
+    // Round 9: the values a plugin asks for; a sensitive one's value never comes back.
+    "plugins.config": async (params) => ({
+      config: await plugins().config(project(params.projectDir), params.id),
+    }),
+    "plugins.configure": async (params) => ({
+      config: await plugins().configure(project(params.projectDir), params.id, {
+        ...(params.server === undefined ? {} : { server: params.server }),
+        values: params.values,
+        ...(params.clear === undefined ? {} : { clear: params.clear }),
+      }),
+    }),
     "plugins.preview": async (params) =>
       plugins().preview(project(params.projectDir), params.entry ?? params.source),
     "plugins.install": async (params) =>

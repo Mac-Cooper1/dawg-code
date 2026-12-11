@@ -819,6 +819,9 @@ export class FakeEngine {
       "plugins.marketplaceUpdate": () => ({ updated: [FAKE_MARKETPLACE] }),
       "plugins.marketplaceRemove": () => ({ removedPlugins: [] }),
       "plugins.marketplaceBrowse": () => ({ marketplace: FAKE_MARKETPLACE, entries: [] }),
+      // Round 9: a plugin's values.
+      "plugins.config": (params) => ({ config: { id: params.id, name: "acme", groups: [] } }),
+      "plugins.configure": (params) => ({ config: { id: params.id, name: "acme", groups: [] } }),
       // A subagent's latest state is its latest `subagent.updated` in the parent's log.
       "subagent.stop": (params) => {
         const updates = known(params.sessionId).log.flatMap((event) =>

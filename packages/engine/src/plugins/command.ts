@@ -3,7 +3,10 @@
  * `/plugin list [--enabled|--disabled]`), install one (`/plugin install <source>` shows what it
  * holds; `/plugin confirm <code>` installs exactly that), enable, disable, update, uninstall and
  * approve one, and manage marketplaces (`/plugin marketplace add|list|update|remove|browse`).
- * The app opens Settings → Plugins for `/plugin` instead.
+ * Round 9: `/plugin configure <plugin>` (alias `config`) lists the values a plugin asks for and
+ * sets those that are not sensitive; a sensitive one is never typed into a session, whose
+ * transcript would keep it. `/reload-plugins` (./reload-command.ts) applies changes to the
+ * session it is typed in. The app opens Settings → Plugins for `/plugin` instead.
  */
 import type {
   MarketplaceInfo,
@@ -58,6 +61,26 @@ export function previewText(preview: PluginPreview): string[] {
   }
   if (!preview.defaultEnabled)
     lines.push("", "Its manifest says to leave it off after installing.");
+  // Round 9: what else installing it means.
+  if (preview.commands !== undefined && preview.commands.length > 0) {
+    lines.push(
+      "",
+      `It adds these commands to the PATH of the Bash tool's commands, after your own folders: ${preview.commands.join(", ")}.`,
+    );
+  }
+  if (preview.config !== undefined) {
+    lines.push(
+      "",
+      `It asks for ${preview.config.options === 1 ? "1 value" : `${preview.config.options} values`}${preview.config.missing.length === 0 ? "" : `; it does not run until these are set: ${preview.config.missing.join(", ")}`}.`,
+    );
+  }
+  for (const dep of preview.dependencies ?? []) {
+    if (dep.satisfied) continue;
+    lines.push(
+      "",
+      `It needs ${dep.id}${dep.version === null ? "" : ` (${dep.version})`}, which ${dep.installed ? (dep.enabled ? "is of another version" : "is off") : "is not installed"}.${dep.installable === true ? ` Install it after this one: /plugin install ${dep.id}` : ""}`,
+    );
+  }
   return lines;
 }
 
@@ -67,7 +90,12 @@ export function pluginLine(plugin: PluginInfo): string {
   const consent = plugin.consent === "needs-approval" ? ", waits for your approval" : "";
   const by = plugin.installedBy === "claude" ? ", installed with Claude Code" : "";
   const version = plugin.version === null ? "" : ` ${plugin.version}`;
-  return `- **${plugin.id}**${version} (${plugin.scope}${by}): ${state}${consent}${plugin.description === null ? "" : `. ${plugin.description}`}`;
+  // Round 9: why one that is on does not run.
+  const waiting =
+    plugin.waiting === undefined || plugin.waiting.length === 0
+      ? ""
+      : `. Waiting: ${plugin.waiting.join(" ")}`;
+  return `- **${plugin.id}**${version} (${plugin.scope}${by}): ${state}${consent}${plugin.description === null ? "" : `. ${plugin.description}`}${waiting}`;
 }
 
 export function marketplaceLine(marketplace: MarketplaceInfo): string {
@@ -118,7 +146,70 @@ function options(words: readonly string[]): {
 }
 
 const USAGE =
-  "Use /plugin, /plugin install <source>, /plugin confirm <code>, /plugin enable|disable|update|uninstall|approve <plugin>, or /plugin marketplace add|list|update|remove|browse.";
+  "Use /plugin, /plugin install <source>, /plugin confirm <code>, /plugin enable|disable|update|uninstall|approve|configure <plugin>, or /plugin marketplace add|list|update|remove|browse.";
+
+/** Round 9: where a sensitive value, or any value a session cannot take, is set. */
+export function configureHint(id: string): string {
+  return `Set them in Settings → Plugins, with \`dawg plugin configure ${id}\`, or here with \`/plugin configure ${id} <key>=<value>\` (not for sensitive values).`;
+}
+
+/** Round 9: `/plugin configure <plugin> [key=value …]`. */
+async function configure(
+  manager: PluginManager,
+  projectDir: string | null,
+  id: string,
+  pairs: readonly string[],
+): Promise<string> {
+  const config = await manager.config(projectDir, id);
+  if (config.groups.length === 0) return `${id} asks for no values.`;
+  if (pairs.length === 0) {
+    const lines = [`Values ${id} asks for:`];
+    for (const group of config.groups) {
+      if (group.server !== null) lines.push("", `${group.title}:`);
+      for (const option of group.options) {
+        const tags = [
+          option.required ? "required" : "optional",
+          ...(option.sensitive ? ["sensitive"] : []),
+          option.set ? "set" : "not set",
+        ];
+        const key = group.server === null ? option.key : `${group.server}.${option.key}`;
+        lines.push(`- \`${key}\` ${option.title} (${tags.join(", ")}): ${option.description}`);
+      }
+    }
+    lines.push("", configureHint(id));
+    return lines.join("\n");
+  }
+  // Grouped by server: "key=value" for the plugin's own, "server.key=value" for a bundle's.
+  const changes = new Map<string | undefined, Record<string, string>>();
+  for (const pair of pairs) {
+    const eq = pair.indexOf("=");
+    if (eq <= 0) throw new CommandError("plugin", `Write each value as key=value: ${pair}`);
+    const name = pair.slice(0, eq);
+    const dot = name.indexOf(".");
+    const server = dot > 0 ? name.slice(0, dot) : undefined;
+    const key = dot > 0 ? name.slice(dot + 1) : name;
+    const group = config.groups.find((g) => (g.server ?? undefined) === server);
+    const option = group?.options.find((o) => o.key === key);
+    if (option === undefined)
+      throw new CommandError("plugin", `${id} asks for no value named ${name}.`);
+    if (option.sensitive) {
+      throw new CommandError(
+        "plugin",
+        `${name} is sensitive, so it is not typed into a session, whose transcript would keep it. Set it in Settings → Plugins or with \`dawg plugin configure ${id}\`.`,
+      );
+    }
+    const values = changes.get(server) ?? {};
+    values[key] = pair.slice(eq + 1);
+    changes.set(server, values);
+  }
+  for (const [server, values] of changes) {
+    await manager.configure(projectDir, id, {
+      ...(server === undefined ? {} : { server }),
+      values,
+    });
+  }
+  return `Saved ${pairs.length === 1 ? "1 value" : `${pairs.length} values`} for ${id}. Run /reload-plugins to use ${pairs.length === 1 ? "it" : "them"} in this session.`;
+}
 
 export const pluginCommand: SlashCommand = {
   name: "plugin",
@@ -179,7 +270,7 @@ export const pluginCommand: SlashCommand = {
             "",
             preview.status === "invalid"
               ? "It cannot be installed."
-              : `To install it, run \`/plugin confirm ${code}${where}\`. Sessions opened afterwards have it.`,
+              : `To install it, run \`/plugin confirm ${code}${where}\`. Sessions opened afterwards have it, and /reload-plugins brings it into this one.`,
           );
           return { kind: "output", text: lines.join("\n") };
         }
@@ -194,20 +285,52 @@ export const pluginCommand: SlashCommand = {
           }
           const result = await manager.install(projectDir, previewId, scope ?? "user");
           pending.delete(target);
+          // Round 9: what it still waits for.
+          const after: string[] = [];
+          const missing = result.plugin.config?.missing ?? [];
+          if (missing.length > 0) {
+            after.push(
+              `It does not run until these values are set: ${missing.join(", ")}. ${configureHint(result.plugin.id)}`,
+            );
+          }
+          for (const dep of result.plugin.dependencies ?? []) {
+            if (!dep.installed) after.push(`It needs ${dep.id}: /plugin install ${dep.id}`);
+          }
           return {
             kind: "output",
-            text: `Installed ${result.plugin.id} (scope: ${result.plugin.scope}). ${result.settingsPath === null ? "It is off until you turn it on." : `Turned on in ${result.settingsPath}.`} Sessions opened from now on have it.`,
+            text: [
+              `Installed ${result.plugin.id} (scope: ${result.plugin.scope}). ${result.settingsPath === null ? "It is off until you turn it on." : `Turned on in ${result.settingsPath}.`} Sessions opened from now on have it; /reload-plugins brings it into this one.`,
+              ...after,
+            ].join("\n\n"),
           };
         }
         case "enable":
         case "disable": {
           need("plugin");
           const id = await resolveId(manager, projectDir, target);
+          // Round 9: a session cannot ask for values (a sensitive one would stay in its
+          // transcript), so one that still needs some is refused, with where to set them.
+          if (verb === "enable") {
+            const listed = await manager.list(projectDir);
+            const missing = listed.plugins.find((p) => p.id === id)?.config?.missing ?? [];
+            if (missing.length > 0) {
+              throw new CommandError(
+                "plugin",
+                `${id} needs values before it can be turned on: ${missing.join(", ")}. ${configureHint(id)}`,
+              );
+            }
+          }
           const result = await manager.setEnabled(projectDir, id, verb === "enable", scope);
           return {
             kind: "output",
-            text: `${id} is ${verb === "enable" ? "on" : "off"} (written to ${result.path}). Sessions opened from now on see the change.`,
+            text: `${id} is ${verb === "enable" ? "on" : "off"} (written to ${result.path}). Sessions opened from now on see the change; /reload-plugins applies it to this one.`,
           };
+        }
+        case "configure":
+        case "config": {
+          need("plugin");
+          const id = await resolveId(manager, projectDir, target);
+          return { kind: "output", text: await configure(manager, projectDir, id, rest.slice(1)) };
         }
         case "update": {
           need("plugin");

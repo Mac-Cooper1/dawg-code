@@ -9,6 +9,8 @@ import type {
   MethodName,
   MethodParams,
   MethodResult,
+  PluginConfig,
+  PluginConfigValue,
   PluginPreview,
   PluginScope,
 } from "@dawg/protocol";
@@ -87,6 +89,17 @@ export interface PluginActions {
     projectDir: string | null,
     name: string,
   ): Promise<MarketplaceBrowseResult | PluginFailure>;
+  /** Round 9: the values a plugin asks for, and which are set (`plugins.config`). */
+  pluginConfig(projectDir: string | null, id: string): Promise<PluginConfig | PluginFailure>;
+  /**
+   * Round 9: saves values a plugin asks for (`plugins.configure`): its own, or a bundled MCP
+   * server's with `server`. A sensitive one goes to the Keychain and is never sent back.
+   */
+  configurePlugin(
+    projectDir: string | null,
+    id: string,
+    change: { server?: string; values: Record<string, PluginConfigValue>; clear?: string[] },
+  ): Promise<PluginConfig | PluginFailure>;
 }
 
 type Request = <M extends MethodName>(
@@ -143,5 +156,20 @@ export function pluginActions(
     removeMarketplace: (name) => attempt(() => request("plugins.marketplaceRemove", { name })),
     browseMarketplace: (projectDir, name) =>
       attempt(() => request("plugins.marketplaceBrowse", { projectDir, name })),
+    pluginConfig: (projectDir, id) =>
+      attempt(async () => (await request("plugins.config", { projectDir, id })).config),
+    configurePlugin: (projectDir, id, change) =>
+      attempt(
+        async () =>
+          (
+            await request("plugins.configure", {
+              projectDir,
+              id,
+              ...(change.server === undefined ? {} : { server: change.server }),
+              values: change.values,
+              ...(change.clear === undefined ? {} : { clear: change.clear }),
+            })
+          ).config,
+      ),
   };
 }

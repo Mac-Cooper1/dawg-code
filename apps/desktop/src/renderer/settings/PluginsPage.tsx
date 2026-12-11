@@ -12,11 +12,17 @@
  * by themselves: what they ask for is offered here, and goes through the same preview.
  *
  * Plugins apply to sessions opened afterwards, as MCP servers imported here do.
+ *
+ * Round 9: the values a plugin asks for (PluginConfigDialog.tsx), asked for when it is turned on
+ * or installed without them and changeable from "Values…"; the commands its `bin/` adds; the
+ * plugins it needs, each installed through its own preview.
  */
 import type {
   MarketplaceEntry,
   MarketplaceInfo,
   PluginComponent,
+  PluginConfig,
+  PluginDependencyInfo,
   PluginInfo,
   PluginOffer,
   PluginPreview,
@@ -49,6 +55,7 @@ import {
   type TagTone,
 } from "../ui/index.ts";
 import type { PermissionsProject } from "./PermissionsPage.tsx";
+import { type PluginConfigChange, PluginConfigDialog } from "./PluginConfigDialog.tsx";
 import styles from "./PluginsPage.module.css";
 import settingsStyles from "./Settings.module.css";
 
@@ -65,6 +72,8 @@ export type PluginsPageProps = Pick<
   | "updateMarketplace"
   | "removeMarketplace"
   | "browseMarketplace"
+  | "pluginConfig"
+  | "configurePlugin"
 > & {
   /** The projects in the sidebar, in its order. */
   projects: readonly PermissionsProject[];
@@ -171,6 +180,13 @@ export function PluginsPage(props: PluginsPageProps) {
   const [marketSource, setMarketSource] = useState("");
   const [removingMarket, setRemovingMarket] = useState<MarketplaceInfo | null>(null);
   const [browsing, setBrowsing] = useState<MarketplaceBrowseResult | null>(null);
+  /** Round 9: the values dialog, and what saving it goes on to do. */
+  const [configuring, setConfiguring] = useState<{
+    plugin: PluginInfo;
+    config: PluginConfig;
+    purpose: "enable" | "install" | "change";
+    where: PluginScope;
+  } | null>(null);
   const shown = useRef<string | null>(projectDir);
   shown.current = projectDir;
   const sourceInput = useRef<HTMLInputElement>(null);
@@ -273,6 +289,19 @@ export function PluginsPage(props: PluginsPageProps) {
     [startPreview],
   );
 
+  /** Round 9: reads what `plugin` asks for and opens the values dialog. */
+  const openValues = useCallback(
+    async (plugin: PluginInfo, purpose: "enable" | "install" | "change", where: PluginScope) => {
+      const dir = shown.current;
+      const config = await act(`values:${plugin.id}`, `Could not read ${plugin.id}’s values`, () =>
+        props.pluginConfig(dir, plugin.id),
+      );
+      if (config === null) return;
+      setConfiguring({ plugin, config, purpose, where });
+    },
+    [act, props.pluginConfig],
+  );
+
   const install = useCallback(async () => {
     const shownPreview = preview;
     if (shownPreview === null) return;
@@ -288,7 +317,11 @@ export function PluginsPage(props: PluginsPageProps) {
         ? `Installed ${result.plugin.id}. It stays off until you turn it on, as its manifest asks.`
         : `Installed ${result.plugin.id} (${SCOPE_WORDS[result.plugin.scope].toLowerCase()}) and turned it on in ${shortenPath(result.settingsPath, homeDir)}. Sessions opened from now on have it.`,
     );
-  }, [act, homeDir, preview, props.installPlugin, scope]);
+    // Round 9: one that is on and still needs values asks for them now.
+    if (result.settingsPath !== null && (result.plugin.config?.missing.length ?? 0) > 0) {
+      void openValues(result.plugin, "install", result.plugin.scope);
+    }
+  }, [act, homeDir, openValues, preview, props.installPlugin, scope]);
 
   const update = useCallback(
     async (plugin: PluginInfo) => {
@@ -328,6 +361,11 @@ export function PluginsPage(props: PluginsPageProps) {
 
   const toggle = useCallback(
     async (plugin: PluginInfo, enabled: boolean, where: PluginScope) => {
+      // Round 9: values it needs come first; it turns on once they are saved.
+      if (enabled && (plugin.config?.missing.length ?? 0) > 0) {
+        void openValues(plugin, "enable", where);
+        return;
+      }
       const dir = shown.current;
       // At once, so the switch follows the hand; the listing says what happened after.
       setListing((current) =>
@@ -348,7 +386,31 @@ export function PluginsPage(props: PluginsPageProps) {
         `Turned ${plugin.id} ${enabled ? "on" : "off"} in ${shortenPath(result.path, homeDir)}. Sessions opened from now on follow it.`,
       );
     },
-    [act, homeDir, props.setPluginEnabled],
+    [act, homeDir, openValues, props.setPluginEnabled],
+  );
+
+  /** Round 9: saves the dialog's values, then turns the plugin on when that is why it opened. */
+  const saveValues = useCallback(
+    async (changes: PluginConfigChange[]): Promise<string | null> => {
+      const open = configuring;
+      if (open === null) return null;
+      const dir = shown.current;
+      for (const change of changes) {
+        const result = await props.configurePlugin(dir, open.plugin.id, change);
+        if (failed(result)) return `Could not save the values: ${result.error}`;
+      }
+      setConfiguring(null);
+      if (open.purpose === "enable") {
+        await toggle({ ...open.plugin, config: undefined }, true, open.where);
+        return null;
+      }
+      setMessage(
+        `Saved ${open.plugin.id}’s values. Sessions opened from now on use them; /reload-plugins brings them into an open one.`,
+      );
+      void load(dir);
+      return null;
+    },
+    [configuring, load, props.configurePlugin, toggle],
   );
 
   const approve = useCallback(async () => {
@@ -561,6 +623,8 @@ export function PluginsPage(props: PluginsPageProps) {
                     onApprove={() => setApproving(plugin)}
                     onUpdate={() => void update(plugin)}
                     onRemove={() => setRemoving(plugin)}
+                    onValues={() => void openValues(plugin, "change", plugin.scope)}
+                    onInstallDependency={previewEntry}
                   />
                 ))}
               </ul>
@@ -582,6 +646,16 @@ export function PluginsPage(props: PluginsPageProps) {
             onInstall={(entry) => previewEntry(entry.id)}
           />
         </>
+      )}
+
+      {configuring !== null && (
+        <PluginConfigDialog
+          key={`${configuring.plugin.id}:${configuring.purpose}`}
+          config={configuring.config}
+          purpose={configuring.purpose}
+          onSave={saveValues}
+          onClose={() => setConfiguring(null)}
+        />
       )}
 
       <ConfirmDialog
@@ -789,6 +863,13 @@ function PreviewPanel(props: {
           Its manifest asks to stay off once installed; turn it on in the list below.
         </p>
       )}
+      <Extras
+        commands={preview.commands}
+        config={preview.config}
+        dependencies={preview.dependencies}
+        name={preview.name}
+        installing
+      />
       <div className={styles.actions}>
         <Button disabled={installing} onClick={props.onCancel}>
           Cancel
@@ -865,8 +946,13 @@ function PluginRow(props: {
   onApprove(): void;
   onUpdate(): void;
   onRemove(): void;
+  /** Round 9: opens the values dialog. */
+  onValues(): void;
+  /** Round 9: previews a plugin it needs, to install it. */
+  onInstallDependency(id: string): void;
 }) {
   const { plugin, homeDir } = props;
+  const needsValues = (plugin.config?.missing.length ?? 0) > 0;
   const nameId = useId();
   const detailId = useId();
   const contentsId = useId();
@@ -894,6 +980,7 @@ function PluginRow(props: {
           {status !== undefined && plugin.status !== "needs-approval" && (
             <Tag tone={status.tone}>{status.label}</Tag>
           )}
+          {needsValues && <Tag tone="amber">Needs values</Tag>}
         </div>
         <div id={detailId} className={styles.rowDetail}>
           {plugin.description !== null && (
@@ -924,6 +1011,14 @@ function PluginRow(props: {
               ))}
             </ul>
           )}
+          <Extras
+            commands={plugin.commands}
+            config={plugin.config}
+            dependencies={plugin.dependencies}
+            name={plugin.name}
+            busy={props.busy !== null}
+            onInstallDependency={props.onInstallDependency}
+          />
         </div>
         <button
           type="button"
@@ -951,6 +1046,17 @@ function PluginRow(props: {
               aria-label={`Review and approve ${plugin.name}’s code`}
             >
               Review and approve…
+            </Button>
+          )}
+          {plugin.config !== undefined && plugin.config.options > 0 && (
+            <Button
+              size="sm"
+              variant={needsValues ? "primary" : "default"}
+              disabled={props.busy !== null}
+              onClick={props.onValues}
+              aria-label={`Values for ${plugin.name}`}
+            >
+              Values…
             </Button>
           )}
           {ours && (
@@ -1011,6 +1117,82 @@ function PluginRow(props: {
         )}
       </div>
     </li>
+  );
+}
+
+/**
+ * Round 9: what else a plugin brings: the commands its `bin/` puts on the PATH, the values it
+ * asks for, and the plugins it needs, each with an install button where one is missing.
+ */
+function Extras(props: {
+  commands: readonly string[] | undefined;
+  config: { options: number; missing: readonly string[] } | undefined;
+  dependencies: readonly PluginDependencyInfo[] | undefined;
+  name: string;
+  /** In the install preview: missing plugins are offered once this one is installed. */
+  installing?: boolean;
+  busy?: boolean;
+  onInstallDependency?(id: string): void;
+}) {
+  const commands = props.commands ?? [];
+  const dependencies = props.dependencies ?? [];
+  return (
+    <>
+      {commands.length > 0 && (
+        <p className={styles.meta}>
+          Adds {commands.length === 1 ? "a command" : "commands"} to the PATH of the Bash tool’s
+          commands, after your own, so none takes the place of one you have:{" "}
+          {commands.map((command, index) => (
+            <span key={command}>
+              {index > 0 && ", "}
+              <code>{command}</code>
+            </span>
+          ))}
+          .
+        </p>
+      )}
+      {props.config !== undefined && props.config.options > 0 && (
+        <p className={props.config.missing.length > 0 ? styles.approves : styles.meta}>
+          Asks for {props.config.options === 1 ? "1 value" : `${props.config.options} values`}
+          {props.config.missing.length > 0
+            ? `; none of its parts run until these are set: ${props.config.missing.join(", ")}.`
+            : "."}
+        </p>
+      )}
+      {dependencies.length > 0 && (
+        <ul className={styles.notes} aria-label={`Plugins ${props.name} needs`}>
+          {dependencies.map((dep) => (
+            <li key={dep.id} className={styles.dependency}>
+              <span>
+                Needs <code>{dep.id}</code>
+                {dep.version === null ? "" : ` (${dep.version})`}:{" "}
+                {dep.satisfied
+                  ? "installed and on."
+                  : !dep.installed
+                    ? props.installing
+                      ? dep.installable === true
+                        ? "not installed; it can be installed from its marketplace afterwards."
+                        : "not installed, and no marketplace dawg knows offers it."
+                      : "not installed."
+                    : !dep.enabled
+                      ? "installed but off; turning this one on turns it on."
+                      : "installed, but not a version it accepts."}
+              </span>
+              {!dep.installed && props.onInstallDependency !== undefined && (
+                <Button
+                  size="sm"
+                  disabled={props.busy === true}
+                  onClick={() => props.onInstallDependency?.(dep.id)}
+                  aria-label={`Install ${dep.id}, which ${props.name} needs`}
+                >
+                  Install…
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 

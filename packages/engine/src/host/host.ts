@@ -135,6 +135,7 @@ export function createEngineHost(
 
   /** Each session's commands: dawg's own, then its skills and custom commands (../skills). */
   const sessionCommands = new WeakMap<SessionRuntime, CommandRegistry>();
+  const registryVersions = new WeakMap<SessionRuntime, number>();
   /**
    * Round 7 follow-up: the saved and plugin workflows a session can run as commands, only where it
    * offers the Workflow tool (a main session whose settings leave workflows on when it opens).
@@ -148,9 +149,11 @@ export function createEngineHost(
 
   function commandsOf(runtime: SessionRuntime): CommandRegistry {
     let registry = sessionCommands.get(runtime);
-    if (registry === undefined) {
+    // Round 9: built again when `/reload-plugins` gave the session other skills.
+    if (registry === undefined || registryVersions.get(runtime) !== runtime.skills.version) {
       registry = sessionCommandRegistry(commands, runtime.skills, workflowCommandsOf(runtime));
       sessionCommands.set(runtime, registry);
+      registryVersions.set(runtime, runtime.skills.version);
     }
     // The prompts of its MCP servers, which may connect after it opened (../mcp).
     return withMcpPrompts(registry, runtime);

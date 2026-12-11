@@ -199,6 +199,8 @@ function setup(theme: "dark" | "light", overrides: Partial<PluginsPageProps> = {
         },
       ],
     })),
+    pluginConfig: vi.fn(async () => ({ error: "Not in this test." })),
+    configurePlugin: vi.fn(async () => ({ error: "Not in this test." })),
     ...overrides,
   };
   renderInTheme(<PluginsPage {...props} />, theme);

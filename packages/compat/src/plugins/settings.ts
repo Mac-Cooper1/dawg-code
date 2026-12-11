@@ -86,24 +86,31 @@ export async function readPluginSettings(options: {
         out.all.push({ id, enabled: value, path: spec.path, origin: spec.origin, scope });
       }
     }
-    const extra = read.data.extraKnownMarketplaces;
-    if (extra !== undefined && !isPlainObject(extra)) {
-      out.problems.push({
-        path: spec.path,
-        message: "extraKnownMarketplaces should map names to sources.",
-      });
-    } else if (extra !== undefined) {
-      // A project's relative folders are read from the project's root.
-      const base = path.dirname(path.dirname(spec.path));
-      for (const [name, value] of Object.entries(extra)) {
-        if (seenMarketplaces.has(name)) continue;
-        seenMarketplaces.add(name);
-        const source = readMarketplaceSource(
-          isPlainObject(value) ? value.source : undefined,
-          base,
-          options.homeDir,
-        );
-        out.marketplaces.push({ name, source, path: spec.path, origin: spec.origin, scope });
+    // Round 9: `additionalMarketplaces` is read as the same key, as documented.
+    for (const key of ["extraKnownMarketplaces", "additionalMarketplaces"]) {
+      const extra = read.data[key];
+      if (extra !== undefined && !isPlainObject(extra)) {
+        out.problems.push({
+          path: spec.path,
+          message: `${key} should map names to sources.`,
+        });
+      } else if (extra !== undefined) {
+        // A project's relative folders are read from the project's root.
+        const base = path.dirname(path.dirname(spec.path));
+        for (const [name, value] of Object.entries(extra)) {
+          if (seenMarketplaces.has(name)) continue;
+          seenMarketplaces.add(name);
+          let source = readMarketplaceSource(
+            isPlainObject(value) ? value.source : undefined,
+            base,
+            options.homeDir,
+          );
+          // Round 9: an inline catalogue's name must be its key, as documented.
+          if (source.ok && source.source.source === "settings" && source.source.name !== name) {
+            source = { ok: false, what: "settings", reason: "Its name must match its key." };
+          }
+          out.marketplaces.push({ name, source, path: spec.path, origin: spec.origin, scope });
+        }
       }
     }
   }

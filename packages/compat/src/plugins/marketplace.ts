@@ -4,8 +4,9 @@
  * the sources a marketplace itself is added from.
  *
  * dawg fetches with the system's git, so it installs plugins whose source is a path inside the
- * marketplace, a GitHub repository, a git URL or a folder of a git repository; npm packages,
- * archives and commands are reported as sources dawg cannot fetch.
+ * marketplace, a GitHub repository, a git URL or a folder of a git repository; round 9 adds npm
+ * packages, fetched with the person's own `npm`. Archives and commands are reported as sources
+ * dawg cannot fetch.
  */
 import path from "node:path";
 import { isWithin } from "../internal/paths.ts";
@@ -51,6 +52,12 @@ export type PluginSource =
   | { kind: "git"; url: string; ref: string | null; sha: string | null }
   /** A folder inside a git repository. */
   | { kind: "git-subdir"; url: string; subdir: string; ref: string | null; sha: string | null }
+  /**
+   * Round 9: an npm package, fetched with the person's own `npm` (never running its scripts or
+   * installing its dependencies). `spec` is what npm is given: "name", "name@version", or an
+   * https link to a tarball.
+   */
+  | { kind: "npm"; spec: string; registry: string | null }
   /** Documented kinds dawg cannot fetch, and anything it does not know. */
   | { kind: "unfetchable"; what: string; reason: string };
 
@@ -74,6 +81,11 @@ export interface MarketplaceRead {
   owner: string | null;
   description: string | null;
   entries: MarketplaceEntryRead[];
+  /**
+   * Round 9: the marketplaces its plugins may depend on besides itself
+   * (`allowCrossMarketplaceDependenciesOn`).
+   */
+  allowCrossMarketplaceDependenciesOn: string[];
   /** Why it cannot be used at all. */
   problems: string[];
   /** Entries left out, and fields ignored. */
@@ -192,11 +204,7 @@ export function readPluginSource(value: unknown, pluginRoot: string): PluginSour
       };
     }
     case "npm":
-      return {
-        kind: "unfetchable",
-        what: `npm: ${text(value.package) ?? "?"}`,
-        reason: "dawg does not install plugins from npm yet.",
-      };
+      return readNpmSource(value);
     case "archive":
       return {
         kind: "unfetchable",
@@ -218,6 +226,79 @@ export function readPluginSource(value: unknown, pluginRoot: string): PluginSour
   }
 }
 
+/** Hosts whose tarball links are refused, as documented: they serve repositories, not packages. */
+const NPM_REFUSED_HOSTS = [
+  "github.com",
+  "gist.github.com",
+  "gitlab.com",
+  "bitbucket.org",
+  "git.sr.ht",
+];
+/** An npm package name: an optional scope, then lower-case letters, digits, "-", ".", "_", "~". */
+const NPM_NAME = /^(?:@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/;
+/** A version, range or dist-tag: no blanks at the ends, never starting with "-". */
+const NPM_VERSION = /^[A-Za-z0-9.^~<>=*|+_][A-Za-z0-9.^~<>=*|+_ -]{0,99}$/;
+
+/**
+ * Round 9: an npm source (code.claude.com/docs/en/plugins/marketplace-reference, "npm"), checked
+ * as documented: a registry name (with `@version` if wanted) or an https tarball link, an https
+ * `registry`; refused are git addresses, folders and `file:` paths, `npm:` aliases, plain http,
+ * tarball links on hosts that serve repositories, and anything with "..". Nothing given to npm
+ * can start with "-", so it is never read as an option.
+ */
+export function readNpmSource(value: Record<string, unknown>): PluginSource {
+  const pkg = text(value.package);
+  const what = `npm: ${pkg ?? "?"}`;
+  const refuse = (reason: string): PluginSource => ({ kind: "unfetchable", what, reason });
+  if (pkg === null) return refuse("An npm source needs package.");
+  if (pkg.includes("..") || pkg.length > 512) return refuse("Its package may not use “..”.");
+  const version = text(value.version);
+  if (version !== null && !NPM_VERSION.test(version)) {
+    return refuse("Its version is not a version, range or tag npm takes.");
+  }
+  const registryText = text(value.registry);
+  let registry: string | null = null;
+  if (registryText !== null) {
+    try {
+      const url = new URL(registryText);
+      if (url.protocol !== "https:" || url.username !== "" || url.password !== "")
+        throw new Error();
+      registry = url.toString();
+    } catch {
+      return refuse("Its registry should be an https address.");
+    }
+  }
+  if (/^https?:\/\//i.test(pkg)) {
+    let url: URL;
+    try {
+      url = new URL(pkg);
+    } catch {
+      return refuse("Its package link cannot be read.");
+    }
+    if (url.protocol !== "https:") return refuse("A tarball link must use https.");
+    const host = url.hostname.toLowerCase();
+    const gitlabApi = host === "gitlab.com" && url.pathname.startsWith("/api/v4/");
+    if (NPM_REFUSED_HOSTS.includes(host) && !gitlabApi) {
+      return refuse(`dawg does not fetch npm tarballs from ${host}: it serves repositories.`);
+    }
+    if (version !== null) return refuse("A tarball link takes no version.");
+    return { kind: "npm", spec: url.toString(), registry };
+  }
+  if (/^(git\+|git:|github:|gitlab:|bitbucket:|gist:|file:|npm:|link:|workspace:)/i.test(pkg)) {
+    return refuse("dawg fetches registry packages and https tarballs only, as documented.");
+  }
+  // "name@version" in package, or name and version apart.
+  const at = pkg.lastIndexOf("@");
+  const name = at > 0 ? pkg.slice(0, at) : pkg;
+  const inline = at > 0 ? pkg.slice(at + 1) : null;
+  if (!NPM_NAME.test(name)) return refuse("Its package is not an npm package name.");
+  if (inline !== null && (version !== null || !NPM_VERSION.test(inline))) {
+    return refuse("Give the version once, as a version, range or tag.");
+  }
+  const spec = `${name}@${inline ?? version ?? "latest"}`;
+  return { kind: "npm", spec, registry };
+}
+
 /** A plugin source in words. */
 export function describePluginSource(source: PluginSource): string {
   switch (source.kind) {
@@ -229,6 +310,8 @@ export function describePluginSource(source: PluginSource): string {
       return `${source.url}${source.ref === null ? "" : `#${source.ref}`}`;
     case "git-subdir":
       return `${source.url} (${source.subdir})${source.ref === null ? "" : `#${source.ref}`}`;
+    case "npm":
+      return `npm: ${source.spec}${source.registry === null ? "" : ` (${source.registry})`}`;
     case "unfetchable":
       return source.what;
   }
@@ -244,6 +327,7 @@ export async function readMarketplace(root: string, file?: string): Promise<Mark
     owner: null,
     description: null,
     entries: [],
+    allowCrossMarketplaceDependenciesOn: [],
     problems: [],
     notes: [],
   };
@@ -260,7 +344,37 @@ export async function readMarketplace(root: string, file?: string): Promise<Mark
     out.problems.push("marketplace.json should hold a JSON object.");
     return out;
   }
-  const data = read.data;
+  readCatalogue(out, read.data, false);
+  return out;
+}
+
+/**
+ * Round 9: a catalogue written in a settings file (`extraKnownMarketplaces.<name>.source`, with
+ * `source: "settings"`). Nothing is fetched: its plugins' sources are objects (GitHub, git, npm),
+ * as documented, since there is no repository for a relative path to point into.
+ */
+export function readSettingsMarketplace(
+  name: string,
+  plugins: unknown[],
+  declaredIn: string,
+): MarketplaceRead {
+  const out: MarketplaceRead = {
+    root: path.dirname(declaredIn),
+    file: declaredIn,
+    name: null,
+    owner: null,
+    description: null,
+    entries: [],
+    allowCrossMarketplaceDependenciesOn: [],
+    problems: [],
+    notes: [],
+  };
+  readCatalogue(out, { name, owner: { name: path.basename(declaredIn) }, plugins }, true);
+  return out;
+}
+
+/** Fills `out` from a catalogue's data; `inline` (a settings catalogue) refuses path sources. */
+function readCatalogue(out: MarketplaceRead, data: Record<string, unknown>, inline: boolean): void {
   out.name = text(data.name);
   if (out.name === null) out.problems.push("marketplace.json needs a name.");
   else {
@@ -282,9 +396,14 @@ export async function readMarketplace(root: string, file?: string): Promise<Mark
       );
     } else pluginRoot = resolved;
   }
+  if (Array.isArray(data.allowCrossMarketplaceDependenciesOn)) {
+    out.allowCrossMarketplaceDependenciesOn = data.allowCrossMarketplaceDependenciesOn.filter(
+      (item): item is string => typeof item === "string" && marketplaceNameProblem(item) === null,
+    );
+  }
   if (!Array.isArray(data.plugins)) {
     out.problems.push("marketplace.json needs a plugins list.");
-    return out;
+    return;
   }
   const seen = new Set<string>();
   for (const [index, value] of data.plugins.entries()) {
@@ -312,6 +431,12 @@ export async function readMarketplace(root: string, file?: string): Promise<Mark
       out.notes.push(`${name} has no source, so it is left out.`);
       continue;
     }
+    if (inline && !isPlainObject(value.source)) {
+      out.notes.push(
+        `${name}'s source should be an object (GitHub, git or npm), so it is left out.`,
+      );
+      continue;
+    }
     // A bare name resolves under `metadata.pluginRoot`; "./x" from the marketplace's root.
     const source = readPluginSource(
       value.source,
@@ -326,5 +451,4 @@ export async function readMarketplace(root: string, file?: string): Promise<Mark
       raw: value,
     });
   }
-  return out;
 }

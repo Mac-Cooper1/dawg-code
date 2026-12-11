@@ -2,7 +2,9 @@
  * `dawg plugin …`, mirroring `claude plugin …` from Claude Code's plugins reference ("CLI
  * commands"): install, uninstall, enable, disable, update, list, validate, and `marketplace add |
  * list | update | remove`. dawg adds `approve`, for the code of plugins Claude Code installed, and
- * `marketplace browse`.
+ * `marketplace browse`. Round 9: `configure` (./plugin-configure.ts) and `install --config`; in a
+ * terminal, installing or turning on a plugin asks for the values it still needs, and each
+ * dependency it needs is offered for install, one question each.
  *
  * The work is the engine's PluginManager (packages/engine/src/plugins), the same one the app and
  * `/plugin` use. Installing shows what the plugin holds first and asks; with nobody to ask
@@ -14,23 +16,39 @@ import { createInterface } from "node:readline";
 import { MARKETPLACE_PATH, pluginNameProblem, readMarketplace, readPlugin } from "@dawg/compat";
 import {
   componentLine,
+  createPluginSecretStore,
   marketplaceLine,
   PluginManager,
+  PluginValues,
   pluginLine,
   previewText,
   RuntimeError,
 } from "@dawg/engine";
-import type { PluginInfo, PluginScope } from "@dawg/protocol";
+import type { PluginDependencyInfo, PluginInfo, PluginScope } from "@dawg/protocol";
 import { resolvePaths } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
-import type { Io } from "./io.ts";
+import { type Io, readAll } from "./io.ts";
+import {
+  type Ask,
+  askForValues,
+  changesFrom,
+  configJson,
+  configLines,
+  pairsToValues,
+  terminalAsk,
+  unsetNames,
+  ValuesInputError,
+} from "./plugin-configure.ts";
 
 export const PLUGIN_HELP = `Usage: dawg plugin <command> [options]
 
 Commands:
-  install <plugin> [-s scope] [-y]  Install from a marketplace (name or name@marketplace), a
-                                    folder, a git URL or a GitHub owner/repo. Shows what it
-                                    holds and asks first; -y (--yes) installs without asking
+  install <plugin> [-s scope] [-y] [--config KEY=VALUE]
+                                    Install from a marketplace (name or name@marketplace), a
+                                    folder, a git URL, a GitHub owner/repo or an npm package.
+                                    Shows what it holds and asks first; -y (--yes) installs
+                                    without asking. --config sets a value it asks for (repeat
+                                    it; server.KEY for a bundled MCP server's)
   uninstall <plugin> [-s scope] [--keep-data]
                                     Remove an installed plugin (also: remove, rm)
   enable <plugin> [-s scope]        Turn a plugin on (written to dawg's settings)
@@ -38,6 +56,10 @@ Commands:
   update <plugin> [-s scope]        Fetch it again; changed code waits for your approval
   approve <plugin> [-y]             Approve a plugin's code (one Claude Code installed, or one
                                     whose update changed it)
+  configure <plugin> [--values-stdin] [--json]
+                                    The values a plugin asks for and which are set; in a
+                                    terminal, asks for them. --values-stdin saves a JSON object
+                                    of strings read from standard input
   list [--json]                     Installed plugins, and what settings ask for
   validate <path>                   Check a plugin or marketplace folder
   marketplace add <source>          Add a marketplace: owner/repo, a git URL, a URL to a
@@ -48,7 +70,8 @@ Commands:
   marketplace browse <name>         The plugins a marketplace lists
 
 Scopes: user (the default; ~/.dawg/settings.json), project (.dawg/settings.json) or local
-(.dawg/settings.local.json). Sessions opened after a change see it.
+(.dawg/settings.local.json). Sessions opened after a change see it; /reload-plugins brings
+it into an open session.
 `;
 
 class UsageError extends Error {}
@@ -57,18 +80,25 @@ interface Parsed {
   words: string[];
   scope: PluginScope | undefined;
   flags: Set<string>;
+  /** Round 9: `--config KEY=VALUE`, in order. */
+  configs: string[];
 }
 
-const FLAGS = new Set(["--yes", "--keep-data", "--json", "--all", "--help"]);
+const FLAGS = new Set(["--yes", "--keep-data", "--json", "--all", "--help", "--values-stdin"]);
 const SHORT: Record<string, string> = { "-y": "--yes", "-a": "--all", "-h": "--help" };
 
 function parse(argv: readonly string[]): Parsed {
   const words: string[] = [];
   const flags = new Set<string>();
+  const configs: string[] = [];
   let scope: PluginScope | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
-    if (arg === "-s" || arg === "--scope" || arg.startsWith("--scope=")) {
+    if (arg === "--config" || arg.startsWith("--config=")) {
+      const value = arg.startsWith("--config=") ? arg.slice("--config=".length) : argv[++i];
+      if (value === undefined) throw new UsageError("--config takes KEY=VALUE.");
+      configs.push(value);
+    } else if (arg === "-s" || arg === "--scope" || arg.startsWith("--scope=")) {
       const value = arg.startsWith("--scope=") ? arg.slice("--scope=".length) : argv[++i];
       if (value !== "user" && value !== "project" && value !== "local") {
         throw new UsageError("--scope takes user, project or local.");
@@ -80,7 +110,7 @@ function parse(argv: readonly string[]): Parsed {
       flags.add(flag);
     } else words.push(arg);
   }
-  return { words, scope, flags };
+  return { words, scope, flags, configs };
 }
 
 /** Markdown from the shared text helpers, as plain text for a terminal. */
@@ -92,6 +122,8 @@ export interface PluginCliDeps {
   manager?: PluginManager;
   /** Asks a yes-or-no question; default reads a line from the terminal. */
   confirm?: (question: string) => Promise<boolean>;
+  /** Round 9: asks for a value; default reads a line from the terminal, unechoed if sensitive. */
+  ask?: Ask;
 }
 
 function terminalConfirm(io: Io): ((question: string) => Promise<boolean>) | null {
@@ -130,7 +162,7 @@ export async function runPlugin(
 ): Promise<number> {
   const out = (text: string) => io.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
   try {
-    const { words, scope, flags } = parse(argv);
+    const { words, scope, flags, configs } = parse(argv);
     const verb = words[0];
     if (verb === undefined || verb === "help" || flags.has("--help")) {
       io.stdout.write(PLUGIN_HELP);
@@ -138,7 +170,16 @@ export async function runPlugin(
     }
     const paths = resolvePaths(io.env);
     const manager =
-      deps.manager ?? new PluginManager({ homeDir: paths.homeDir, storeRoot: paths.dawgHome });
+      deps.manager ??
+      new PluginManager({
+        homeDir: paths.homeDir,
+        storeRoot: paths.dawgHome,
+        // Round 9: sensitive values in the Keychain, shared with the app (DAWG_CREDENTIAL_STORE picks).
+        values: new PluginValues({
+          storeRoot: paths.dawgHome,
+          secrets: createPluginSecretStore({ dataRoot: paths.dawgHome, env: io.env }),
+        }),
+      });
     const projectDir = path.resolve(io.cwd);
     const target = words[1];
     const need = (what: string): string => {
@@ -147,6 +188,7 @@ export async function runPlugin(
       return target;
     };
     const confirm = deps.confirm ?? terminalConfirm(io);
+    const ask = deps.ask ?? terminalAsk(io);
 
     switch (verb) {
       case "install":
@@ -177,6 +219,14 @@ export async function runPlugin(
               : `Turned on in ${result.settingsPath}.`
           }`,
         );
+        await afterInstall(manager, projectDir, result.plugin, {
+          configs,
+          ask,
+          confirm,
+          out,
+          scope,
+          dependencies: preview.dependencies ?? [],
+        });
         return EXIT.ok;
       }
       case "uninstall":
@@ -199,6 +249,23 @@ export async function runPlugin(
           return EXIT.ok;
         }
         const id = await resolveId(manager, projectDir, need("plugin"));
+        // Round 9: values come before turning it on: asked in a terminal, else refused with why.
+        if (verb === "enable") {
+          const config = await manager.config(projectDir, id).catch(() => null);
+          if (config !== null && unsetNames(config).names.length > 0 && ask !== null) {
+            out(`${id} asks for these values before it runs.`);
+            await askForValues(manager, projectDir, config, ask, out, "unset");
+          }
+          const after = config === null ? null : await manager.config(projectDir, id);
+          // A bundled server that misses its own values holds back only that server.
+          const missing =
+            after?.groups.filter((g) => g.server === null).flatMap((g) => g.missing) ?? [];
+          if (missing.length > 0) {
+            throw new UsageError(
+              `${id} needs values before it can be turned on: ${missing.join(", ")}. Set them with dawg plugin configure ${id} in a terminal, or pipe them to dawg plugin configure ${id} --values-stdin.`,
+            );
+          }
+        }
         const result = await manager.setEnabled(projectDir, id, verb === "enable", scope);
         out(`${id} is ${verb === "enable" ? "on" : "off"} (written to ${result.path}).`);
         if (verb === "enable" && result.plugin?.consent === "needs-approval") {
@@ -276,6 +343,11 @@ export async function runPlugin(
         out(plain(lines));
         return EXIT.ok;
       }
+      case "configure":
+      case "config": {
+        const id = await resolveId(manager, projectDir, need("plugin"));
+        return await configure(manager, projectDir, id, flags, ask, io, out);
+      }
       case "validate":
         return await validate(path.resolve(io.cwd, need("path")), paths.dawgHome, io);
       case "marketplace":
@@ -294,6 +366,149 @@ export async function runPlugin(
       return error.code === "InvalidParams" ? EXIT.usage : EXIT.error;
     }
     throw error;
+  }
+}
+
+/** Round 9: `dawg plugin configure <plugin>`. */
+async function configure(
+  manager: PluginManager,
+  projectDir: string,
+  id: string,
+  flags: ReadonlySet<string>,
+  ask: Ask | null,
+  io: Io,
+  out: (text: string) => void,
+): Promise<number> {
+  const config = await manager.config(projectDir, id);
+  const json = flags.has("--json");
+  if (config.groups.length === 0) {
+    out(json ? JSON.stringify({ ...configJson(config) }, null, 2) : `${id} asks for no values.`);
+    return EXIT.ok;
+  }
+  if (flags.has("--values-stdin")) {
+    try {
+      let values: unknown;
+      try {
+        values = JSON.parse(await readAll(io.stdin));
+      } catch {
+        throw new ValuesInputError("Standard input is not a JSON object.");
+      }
+      if (typeof values !== "object" || values === null || Array.isArray(values)) {
+        throw new ValuesInputError("Standard input is not a JSON object.");
+      }
+      const changes = changesFrom(config, values as Record<string, unknown>);
+      const saved = await manager.configureAll(projectDir, id, changes);
+      const names = Object.keys(values as Record<string, unknown>);
+      if (json) {
+        out(JSON.stringify({ saved: names, unconfigured: unsetNames(saved).names }, null, 2));
+      } else {
+        out(
+          "Configuration saved. Sessions opened from now on use it; /reload-plugins brings it into an open one.",
+        );
+      }
+      return EXIT.ok;
+    } catch (error) {
+      if (!(error instanceof ValuesInputError) && !(error instanceof RuntimeError)) throw error;
+      if (json) {
+        const option = error instanceof ValuesInputError ? error.option : null;
+        out(
+          JSON.stringify(
+            { refused: { message: error.message, ...(option === null ? {} : { option }) } },
+            null,
+            2,
+          ),
+        );
+      }
+      io.stderr.write(
+        `dawg plugin: Could not save the values, so none were saved: ${error.message}\n`,
+      );
+      return EXIT.error;
+    }
+  }
+  if (json) {
+    out(JSON.stringify(configJson(config), null, 2));
+    return EXIT.ok;
+  }
+  out(configLines(config).join("\n"));
+  if (ask === null) {
+    out(
+      `\nTo set them, pipe a JSON object of strings to dawg plugin configure ${id} --values-stdin, or run this in a terminal.`,
+    );
+    return EXIT.ok;
+  }
+  out("");
+  await askForValues(manager, projectDir, config, ask, out, "all");
+  const { names, required } = unsetNames(await manager.config(projectDir, id));
+  out(
+    names.length === 0
+      ? "Saved. Sessions opened from now on use the values; /reload-plugins brings them into an open one."
+      : `Saved. Still not set: ${names.join(", ")}${required > 0 ? ` (${required} required)` : ""}.`,
+  );
+  return EXIT.ok;
+}
+
+/**
+ * Round 9, after installing: `--config` values, then (in a terminal) questions for the values it
+ * needs, else a line saying which are not set; then each dependency it needs, offered one at a
+ * time where someone can be asked.
+ */
+async function afterInstall(
+  manager: PluginManager,
+  projectDir: string,
+  plugin: PluginInfo,
+  o: {
+    configs: readonly string[];
+    ask: Ask | null;
+    confirm: ((question: string) => Promise<boolean>) | null;
+    out: (text: string) => void;
+    scope: PluginScope | undefined;
+    /** As the preview showed them: `installable` where a known marketplace may supply one. */
+    dependencies: readonly PluginDependencyInfo[];
+  },
+): Promise<void> {
+  const { id } = plugin;
+  if (plugin.config !== undefined) {
+    let config = await manager.config(projectDir, id);
+    if (o.configs.length > 0) {
+      try {
+        config = await manager.configureAll(
+          projectDir,
+          id,
+          changesFrom(config, pairsToValues(o.configs)),
+        );
+      } catch (error) {
+        if (!(error instanceof ValuesInputError) && !(error instanceof RuntimeError)) throw error;
+        o.out(`Installed, but --config was not applied: ${error.message}`);
+      }
+    }
+    if (o.ask !== null && unsetNames(config).required > 0) {
+      o.out(`${id} needs these values before it runs.`);
+      await askForValues(manager, projectDir, config, o.ask, o.out, "required");
+      config = await manager.config(projectDir, id);
+    }
+    const { names, required } = unsetNames(config);
+    if (names.length > 0) {
+      o.out(
+        `${names.length === 1 ? "1 value" : `${names.length} values`} not yet set${required > 0 ? ` (${required} required)` : ""}: ${names.join(", ")}. Set them with dawg plugin configure ${id}, or pass --config KEY=VALUE when installing.`,
+      );
+    }
+  } else if (o.configs.length > 0) {
+    o.out(`Installed, but --config was not applied: ${id} asks for no values.`);
+  }
+  for (const dep of o.dependencies) {
+    if (dep.installed) continue;
+    if (dep.installable !== true || o.confirm === null) {
+      o.out(`It needs ${dep.id}: dawg plugin install ${dep.id}`);
+      continue;
+    }
+    const preview = await manager.preview(projectDir, dep.id);
+    o.out(plain(["", `It needs ${dep.id}:`, ...previewText(preview)]));
+    if (preview.status === "invalid" || !(await o.confirm(`Install ${dep.id}?`))) {
+      o.out(`Not installed. ${id} does not run until ${dep.id} is.`);
+      continue;
+    }
+    const installed = await manager.install(projectDir, preview.previewId, o.scope ?? "user");
+    o.out(`Installed ${installed.plugin.id} (scope: ${installed.plugin.scope}).`);
   }
 }
 

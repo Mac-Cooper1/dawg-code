@@ -19,7 +19,7 @@ export interface PluginVariables {
 
 const PATTERN = /\$\{(CLAUDE_PLUGIN_ROOT|CLAUDE_PLUGIN_DATA|CLAUDE_PROJECT_DIR)\}/g;
 
-/** `${user_config.KEY}`: values the person sets for a plugin's `userConfig`, not read by dawg yet. */
+/** `${user_config.KEY}`: values the person sets for a plugin's `userConfig` (./user-config.ts). */
 export const USER_CONFIG_PATTERN = /\$\{user_config\.[A-Za-z0-9_-]+\}/;
 
 /** `text` with the plugin variables written in. Unknown variables stay as written. */

@@ -16,7 +16,8 @@
  *   workflows/*.js           `workflows` replaces the folder (files or folders; round 7 follow-up)
  */
 import { createHash } from "node:crypto";
-import { lstat, readdir, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { CompatItemStatus, CompatSource, PluginComponent } from "@dawg/protocol";
 import { defineAgent, emptyAgent, toolGrants } from "../agents/read.ts";
@@ -30,6 +31,8 @@ import { isPlainObject, listFiles, readFrontMatter, readJson, readText } from ".
 import { defineSkill } from "../skills/read.ts";
 import { parseInjections } from "../skills/substitute.ts";
 import type { SkillDefinition } from "../skills/types.ts";
+import { readBundle } from "./bundles.ts";
+import { type PluginDependency, readDependencies } from "./dependencies.ts";
 import { pluginFiles } from "./files.ts";
 import {
   componentPath,
@@ -45,9 +48,21 @@ import {
 } from "./manifest.ts";
 import { splitPluginId } from "./sources.ts";
 import {
+  hideSecrets,
+  type PluginValuesInput,
+  readUserConfigSchema,
+  sensitiveTexts,
+  substituteUserConfig,
+  substituteUserConfigDeep,
+  type UserConfigOption,
+  type UserConfigValues,
+  userConfigEnv,
+  userConfigReferences,
+  valuesInForce,
+} from "./user-config.ts";
+import {
   mentionsPluginData,
   mentionsProjectDir,
-  mentionsUserConfig,
   type PluginVariables,
   pluginDataDir,
   pluginEnv,
@@ -65,6 +80,22 @@ export interface PluginMcpServer {
   raw: unknown;
   /** As written, for consent. */
   written: unknown;
+  /** Round 9: for a server from an MCP bundle, the bundle and where it is unpacked. */
+  bundle?: { file: string; dir: string; digest: string };
+  /** Round 9: sensitive values written into it, hidden wherever its command is shown. */
+  secrets?: string[];
+}
+
+/** Round 9: one MCP bundle a plugin ships, with the values its server asks for. */
+export interface PluginBundle {
+  /** The server's name in the bundle's manifest. */
+  name: string;
+  /** The bundle's path in the plugin's folder, with "/". */
+  rel: string;
+  options: UserConfigOption[];
+  values: UserConfigValues;
+  /** Why its server does not start, or null. */
+  problem: string | null;
 }
 
 /**
@@ -122,6 +153,13 @@ export interface ReadPluginInput {
    * default) it adds to the manifest, or is the manifest when the plugin has none.
    */
   entry?: Readonly<Record<string, unknown>> | null;
+  /**
+   * Round 9: the person's values for its `userConfig` and its bundles' `user_config`. Absent or
+   * null: none are set, so references stay as written and required values are missing.
+   */
+  values?: PluginValuesInput | null;
+  /** Round 9: for a bundle's `${HOME}` and the folders under it; default this Mac's home. */
+  homeDir?: string;
 }
 
 export interface PluginRead {
@@ -160,6 +198,19 @@ export interface PluginRead {
   /** Whether something names `${CLAUDE_PLUGIN_DATA}`: its folder is made before they run. */
   usesData: boolean;
   dataDir: string;
+  /** Round 9: the values it asks for (`userConfig`). */
+  userConfig: UserConfigOption[];
+  /** Round 9: its values in force. A required one missing keeps every part of it from running. */
+  config: UserConfigValues;
+  /** Round 9: its MCP bundles. */
+  bundles: PluginBundle[];
+  /** Round 9: its `bin/` folder (absolute) and the commands in it; null when it has none. */
+  binDir: string | null;
+  commands: string[];
+  /** Round 9: the plugins it needs. */
+  dependencies: PluginDependency[];
+  /** Round 9: the sensitive values written into its parts, so a shown command can hide them. */
+  secrets: string[];
 }
 
 /** Parts a marketplace entry may also give, and how strict mode combines them. */
@@ -306,6 +357,12 @@ class Reader {
   readonly manifest: ManifestRead;
   /** Each skill's and command's `!` commands as written, before the variables: for consent. */
   readonly writtenCommands = new WeakMap<SkillDefinition, string[]>();
+  /** Round 9: the person's values for its `userConfig`, set once the schema is read. */
+  config: UserConfigValues = { values: {}, sensitiveKeys: new Set(), missing: [], set: [] };
+  readonly secrets: string[] = [];
+  readonly bundles: PluginBundle[] = [];
+  binDir: string | null = null;
+  binCommands: string[] = [];
 
   constructor(
     input: ReadPluginInput,
@@ -356,6 +413,21 @@ class Reader {
   withVariables(text: string): string {
     if (mentionsPluginData(text)) this.usesData = true;
     return substitutePluginVariables(text, this.vars);
+  }
+
+  /** Round 9: text the model reads, with the values written in (a sensitive one as a placeholder). */
+  withUserConfig(text: string): string {
+    return substituteUserConfig(text, this.config, "placeholder");
+  }
+
+  /** Round 9: a note for each `${user_config.*}` in `value` with no value to write in. */
+  unsetNotes(value: unknown, values: UserConfigValues = this.config): string[] {
+    const unset = userConfigReferences(value).filter(
+      (key) => values.values[key] === undefined && !values.set.includes(key),
+    );
+    if (unset.length === 0) return [];
+    const names = unset.map((key) => `\${user_config.${key}}`).join(", ");
+    return [`Uses ${names}, which has no value yet: it stays as written.`];
   }
 
   /**
@@ -430,17 +502,28 @@ class Reader {
     if (overrides !== undefined) def = applyCommandOverrides(def, overrides);
     const notes = [...def.notes];
     let status: CompatItemStatus = def.status;
-    if (mentionsUserConfig(def.body)) {
-      notes.push(
-        "Uses ${user_config.*} values, which dawg does not ask for yet: they stay as written.",
-      );
+    const unset = this.unsetNotes(def.body);
+    if (unset.length > 0) {
+      notes.push(...unset);
       if (status === "loaded") status = "partly-supported";
     }
     // The plugin's folders are written in now; the project's folder when the skill is used, after
     // its `!` commands are found. Whether it runs commands is judged on the body as it will be
     // used, so a folder's name cannot add one unseen.
     if (mentionsPluginData(def.body)) this.usesData = true;
-    const body = substitutePluginPaths(def.body, this.vars);
+    let body = substitutePluginPaths(def.body, this.vars);
+    // Round 9: the person's values go into the text, never into a command the skill runs (a
+    // shell would read a value as code): when writing them in would change its commands, the
+    // text keeps its references.
+    const filled = this.withUserConfig(body);
+    if (filled !== body) {
+      if (commandsIn(filled).join("\0") === commandsIn(body).join("\0")) body = filled;
+      else {
+        notes.push(
+          "Its ${user_config.*} values are not written in: one is inside a command it runs, or would add one.",
+        );
+      }
+    }
     const out: SkillDefinition = {
       ...def,
       name: `${this.name}:${def.name}`,
@@ -567,9 +650,9 @@ class Reader {
       mcpServers: [],
       initialPrompt: null,
       // An agent's prompt never runs `!` commands (only skills and commands do), so all three
-      // variables are written in here.
-      prompt: this.withVariables(def.prompt),
-      notes,
+      // variables are written in here, and the person's values (round 9).
+      prompt: this.withUserConfig(this.withVariables(def.prompt)),
+      notes: [...notes, ...this.unsetNotes(def.prompt)],
     };
   }
 
@@ -604,9 +687,20 @@ class Reader {
   /** One hooks object (event to matcher groups) from `file`, as a hook file of the plugin's. */
   hookFile(file: string, value: unknown, where: string): HookFile {
     const parsed = parseHooksValue(value, this.source(file));
-    const env = pluginEnv(this.vars);
-    const hooks: HookDefinition[] = parsed.hooks.map((hook) => {
+    // Round 9: and CLAUDE_PLUGIN_OPTION_<KEY> for each of the person's values, as documented.
+    const env = { ...pluginEnv(this.vars), ...userConfigEnv(this.config) };
+    const hooks: HookDefinition[] = parsed.hooks.flatMap((hook) => {
       const { handler } = hook;
+      // Round 9: documented, a shell command may not name ${user_config.*}: the shell would read
+      // the value as code. The hook does not run, and says why.
+      if (handler.args === null && userConfigReferences(handler.command).length > 0) {
+        this.components.push(
+          other(`Hook: ${hookName(hook)}`, "invalid", [
+            "Its shell command names ${user_config.*}, which dawg never writes into a command a shell reads. Pass the value in args, or read CLAUDE_PLUGIN_OPTION_<KEY> from the environment.",
+          ]),
+        );
+        return [];
+      }
       const sub = (text: string | null) => (text === null ? null : this.withVariables(text));
       const headers: Record<string, string> = {};
       for (const [key, val] of Object.entries(handler.headers))
@@ -624,7 +718,14 @@ class Reader {
         handler: {
           ...handler,
           command: shellForm ? handler.command : sub(handler.command),
-          args: handler.args === null ? null : handler.args.map((arg) => this.withVariables(arg)),
+          // Round 9: a program's arguments get the person's values, as documented: no shell
+          // reads them.
+          args:
+            handler.args === null
+              ? null
+              : handler.args.map((arg) =>
+                  substituteUserConfig(this.withVariables(arg), this.config, "all"),
+                ),
           url: sub(handler.url),
           headers,
           env,
@@ -685,7 +786,17 @@ class Reader {
         return;
       }
       for (const [name, written] of Object.entries(servers)) {
-        let raw = substituteDeep(written, this.vars);
+        // Round 9: documented, headersHelper (a shell command) may not name ${user_config.*}.
+        if (isPlainObject(written) && userConfigReferences(written.headersHelper).length > 0) {
+          found.delete(name);
+          this.components.push(
+            other(`MCP server: plugin:${this.name}:${name}`, "invalid", [
+              "Its headersHelper names ${user_config.*}, which dawg never writes into a command a shell reads.",
+            ]),
+          );
+          continue;
+        }
+        let raw = substituteUserConfigDeep(substituteDeep(written, this.vars), this.config);
         if (mentionsPluginData(written)) this.usesData = true;
         if (isPlainObject(raw) && typeof raw.command === "string" && raw.url === undefined) {
           // Documented: a local server's environment has the plugin variables set.
@@ -697,6 +808,7 @@ class Reader {
           source: this.source(file),
           raw,
           written,
+          secrets: sensitiveTexts(this.config),
         });
       }
     };
@@ -720,12 +832,16 @@ class Reader {
     const entries = Array.isArray(value) ? value : value === undefined ? [] : [value];
     for (const entry of entries) {
       if (typeof entry === "string") {
-        if (/^https?:\/\//i.test(entry) || /\.(mcpb|dxt)$/i.test(entry)) {
+        if (/^https?:\/\//i.test(entry)) {
           this.components.push(
             other(`MCP bundle: ${entry}`, "not-supported", [
-              "MCP bundles (.mcpb, .dxt) are not supported yet.",
+              "dawg does not download MCP bundles from a link: the bundle has to be in the plugin's folder.",
             ]),
           );
+          continue;
+        }
+        if (/\.(mcpb|dxt)$/i.test(entry)) {
+          await this.bundle(entry, found);
           continue;
         }
         const file = await this.resolve(entry, "mcpServers");
@@ -737,6 +853,57 @@ class Reader {
       }
     }
     return [...found.values()];
+  }
+
+  /**
+   * Round 9: one MCP bundle (./bundles.ts): its server, with its own values written in, or a part
+   * saying why it does not start (a required value missing: documented, only that server waits).
+   */
+  async bundle(entry: string, found: Map<string, PluginMcpServer>): Promise<void> {
+    const file = await this.resolve(entry, "mcpServers");
+    if (file === null || !(await this.contained(file))) return;
+    const read = await readBundle(
+      file,
+      this.input.storeRoot,
+      this.input.id,
+      this.input.homeDir ?? os.homedir(),
+    );
+    if (!read.ok) {
+      this.components.push(other(`MCP bundle: ${entry}`, "invalid", [read.problem]));
+      return;
+    }
+    const bundle = read.bundle;
+    const given = this.input.values;
+    const secrets =
+      given === undefined || given === null || given.secrets === null
+        ? null
+        : (given.secrets.mcpServers[bundle.name] ?? {});
+    const values = valuesInForce(bundle.options, given?.saved?.mcpServers[bundle.name], secrets);
+    const rel = path.relative(this.root, file).split(path.sep).join("/");
+    const serverName = `plugin:${this.name}:${bundle.name}`;
+    const problem =
+      values.missing.length > 0
+        ? `Bundled MCP server "${bundle.name}" was not started: it needs configuration.`
+        : null;
+    this.bundles.push({ name: bundle.name, rel, options: bundle.options, values, problem });
+    const hidden = sensitiveTexts(values);
+    this.secrets.push(...hidden);
+    if (problem !== null) {
+      found.delete(bundle.name);
+      this.components.push(other(`MCP server: ${serverName}`, "invalid", [problem]));
+      return;
+    }
+    const config = substituteUserConfigDeep(bundle.config, values) as Record<string, unknown>;
+    const env = isPlainObject(config.env) ? config.env : {};
+    found.set(bundle.name, {
+      name: serverName,
+      source: this.source(file),
+      raw: { command: config.command, args: config.args, env: { ...pluginEnv(this.vars), ...env } },
+      // For consent: the bundle's bytes, by their digest (its file is one of the plugin's too).
+      written: { bundle: rel, digest: bundle.digest },
+      bundle: { file, dir: bundle.dir, digest: bundle.digest },
+      secrets: hidden,
+    });
   }
 
   /**
@@ -760,7 +927,9 @@ class Reader {
         }
         if (mentionsPluginData(written)) this.usesData = true;
         const config = read.config;
-        const sub = (text: string) => substitutePluginVariables(text, this.vars);
+        // Round 9: and the person's values, as documented (the LSP engineer leaves this here).
+        const sub = (text: string) =>
+          substituteUserConfig(substitutePluginVariables(text, this.vars), this.config, "all");
         const env: Record<string, string> = {};
         for (const [key, value] of Object.entries(config.env)) env[key] = sub(value);
         parsed.push({
@@ -774,6 +943,11 @@ class Reader {
             // Documented: the server's environment has the plugin variables set.
             env: { ...pluginEnv(this.vars), ...env },
             workspaceFolder: config.workspaceFolder === null ? null : sub(config.workspaceFolder),
+            initializationOptions: substituteUserConfigDeep(
+              config.initializationOptions,
+              this.config,
+            ),
+            settings: substituteUserConfigDeep(config.settings, this.config),
           },
           written,
         });
@@ -920,14 +1094,63 @@ class Reader {
     return out;
   }
 
+  /**
+   * Round 9: `bin/`. Its executables go on the PATH of the Bash tool's commands while the plugin
+   * is on and approved, after the person's own folders (documented: a plugin cannot shadow `git`
+   * or `ls`). Each command is listed, so approving the plugin names what it adds.
+   */
+  async bin(): Promise<void> {
+    const dir = path.join(this.root, "bin");
+    if (!(await isDir(dir)) || !(await this.contained(dir))) return;
+    const names: string[] = [];
+    const skipped: string[] = [];
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries.sort((a, b) => compareCodeUnits(a.name, b.name))) {
+      const file = path.join(dir, entry.name);
+      // A name a shell can type and people can read: no blanks, control characters or "/".
+      if (!/^[A-Za-z0-9_+][A-Za-z0-9._+-]*$/.test(entry.name) || entry.name.length > 128) {
+        skipped.push(entry.name.slice(0, 40));
+        continue;
+      }
+      const info = await stat(file).catch(() => null);
+      if (info === null || !info.isFile() || (info.mode & 0o111) === 0) continue;
+      if (entry.isSymbolicLink()) {
+        const real = await realpath(file).catch(() => null);
+        if (real === null || !(await insideFolder(real, this.root))) {
+          skipped.push(entry.name);
+          continue;
+        }
+      }
+      names.push(entry.name);
+      if (names.length >= 200) break;
+    }
+    this.binDir = dir;
+    this.binCommands = names;
+    const notes =
+      names.length === 0
+        ? ["It holds no executable files."]
+        : [
+            "While the plugin is on and approved, these are on the PATH of the commands the Bash tool runs, after your own folders: a command you already have keeps its meaning.",
+          ];
+    if (skipped.length > 0) {
+      notes.push(
+        `Not added (a name dawg does not use, or a link outside the plugin): ${skipped.join(", ")}.`,
+      );
+    }
+    this.components.push({
+      kind: "other",
+      name: "Commands in bin/",
+      detail: names.join(", "),
+      status: "loaded",
+      notes,
+      code: names.length > 0,
+    });
+  }
+
   /** Folders and files dawg does not run, listed so nothing is dropped silently. */
   async others(): Promise<void> {
+    await this.bin();
     const checks: [string, string, string][] = [
-      [
-        "bin",
-        "Executables in bin/",
-        "dawg does not add a plugin's bin/ folder to the Bash tool's PATH yet.",
-      ],
       ["themes", "Themes", "Themes are not supported: dawg has its own appearance settings."],
       ["monitors", "Monitors", "Monitors are not supported yet."],
       [
@@ -1046,6 +1269,19 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
     const problem = pluginNameProblem(name);
     if (problem !== null) reader.problems.push(`${problem}.`);
   }
+  // Round 9: the values it asks for (a schema that cannot be read refuses it, as documented),
+  // the person's values, and the plugins it needs.
+  const schema = readUserConfigSchema(data.userConfig, "userConfig", true);
+  reader.problems.push(...schema.problems);
+  const given = input.values;
+  reader.config = valuesInForce(
+    schema.options,
+    given?.saved,
+    given === undefined || given === null || given.secrets === null ? null : given.secrets.options,
+  );
+  reader.secrets.push(...sensitiveTexts(reader.config));
+  const dependencies = readDependencies(data.dependencies);
+  reader.problems.push(...dependencies.problems);
   const text = manifestText(data);
   const result: PluginRead = {
     id: input.id,
@@ -1069,6 +1305,13 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
     codeHash: null,
     usesData: false,
     dataDir: reader.vars.data,
+    userConfig: schema.options,
+    config: reader.config,
+    bundles: reader.bundles,
+    binDir: null,
+    commands: [],
+    dependencies: dependencies.dependencies,
+    secrets: reader.secrets,
   };
   if (!(await isDir(root))) {
     reader.problems.push(`The plugin's folder is missing: ${root}`);
@@ -1160,25 +1403,32 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
     for (const problem of file.problems) reader.notes.push(`${problem.key}: ${problem.message}`);
   }
   for (const server of servers) {
+    const unset = reader.unsetNotes(server.written);
     parts.push({
       kind: "mcp-server",
       name: server.name,
-      detail: oneLine(serverTarget(server.written)),
-      status: "loaded",
-      notes: [],
+      detail: oneLine(
+        server.bundle === undefined
+          ? serverTarget(server.written)
+          : `MCP bundle ${(server.written as { bundle: string }).bundle}`,
+      ),
+      status: unset.length > 0 ? "partly-supported" : "loaded",
+      notes: unset,
       code: true,
     });
   }
   for (const server of lspServers) {
-    const userConfig = mentionsUserConfig(server.written);
+    const unset = reader.unsetNotes(server.written);
     // Round 6 review: a command that names the project's folder runs the project's own files.
     const written = isPlainObject(server.written) ? server.written : {};
     const runsProject = mentionsProjectDir([written.command, written.args]);
     parts.push({
       kind: "other",
       name: `Language server: ${server.name}`,
-      detail: oneLine(commandLine(server.config.command, server.config.args)),
-      status: userConfig ? "partly-supported" : "loaded",
+      detail: oneLine(
+        hideSecrets(commandLine(server.config.command, server.config.args), reader.secrets),
+      ),
+      status: unset.length > 0 ? "partly-supported" : "loaded",
       notes: [
         `For ${Object.keys(server.config.extensionToLanguage).join(", ")} files. It starts when one is read or edited.`,
         ...(runsProject
@@ -1187,9 +1437,7 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
             ]
           : []),
         "A language server may run the project's own code and fetch its dependencies over the network.",
-        ...(userConfig
-          ? ["Uses ${user_config.*} values, which dawg does not ask for yet: they stay as written."]
-          : []),
+        ...unset,
         ...(server.config.transport === "socket"
           ? ['Its transport is "socket"; dawg runs it over stdio, as Claude Code does.']
           : []),
@@ -1246,7 +1494,14 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
             script: w.script === null ? null : sha256(w.script),
           })),
         };
+  // Round 9: the commands its bin/ adds to the PATH are code too. Named only when it has some, so
+  // other plugins' hashes stay (one with a bin/ is asked again: its commands now run).
+  const codeWithBin =
+    reader.binCommands.length === 0
+      ? codeWithWorkflows
+      : { ...codeWithWorkflows, bin: reader.binCommands };
   const hasCode =
+    reader.binCommands.length > 0 ||
     code.hooks.length > 0 ||
     servers.length > 0 ||
     lspServers.length > 0 ||
@@ -1275,9 +1530,9 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
   result.lspServers = lspServers;
   result.outputStyleDirs = styleDirs;
   result.workflows = workflows;
-  result.codeHash = hasCode
-    ? sha256(JSON.stringify(sortKeys({ ...codeWithWorkflows, files })))
-    : null;
+  result.codeHash = hasCode ? sha256(JSON.stringify(sortKeys({ ...codeWithBin, files }))) : null;
   result.usesData = reader.usesData;
+  result.binDir = reader.binDir;
+  result.commands = reader.binCommands;
   return result;
 }

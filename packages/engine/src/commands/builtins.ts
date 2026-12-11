@@ -19,6 +19,7 @@ import { keybindingsCommand } from "../keybindings/command.ts";
 import { mcpCommand } from "../mcp/command.ts";
 import { outputStyleCommand } from "../output-styles/command.ts";
 import { pluginCommand } from "../plugins/command.ts";
+import { reloadPluginsCommand } from "../plugins/reload-command.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { loopCommand, tasksCommand } from "../schedule/commands.ts";
@@ -702,6 +703,8 @@ export const BUILTIN_COMMANDS: readonly SlashCommand[] = [
   keybindingsCommand,
   // Round 5: plugins and marketplaces (../plugins).
   pluginCommand,
+  // Round 9: applies plugin changes to the session it is typed in.
+  reloadPluginsCommand,
   // Round 6: loops, and what runs besides the turns (../schedule).
   loopCommand,
   tasksCommand,

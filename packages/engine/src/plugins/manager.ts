@@ -28,10 +28,14 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import {
+  checkUserConfigValue,
   claudePluginsDir,
+  configSummary,
   type DawgSettingsScope,
   DIRECT_MARKETPLACE,
   dawgSettingsPath,
+  dependencyId,
+  dependencyInfo,
   describeMarketplaceSource,
   describePluginSource,
   editDawgSettingsFile,
@@ -51,26 +55,39 @@ import {
   pluginDataName,
   pluginInfo,
   pluginNameProblem,
+  type ResolvedPlugin,
   readInstalledPlugins,
   readKnownMarketplaces,
   readMarketplace,
   readPlugin,
+  readPluginSettings,
+  readSettingsMarketplace,
   resolvePlugins,
   SettingsWriteError,
   safeNameFrom,
   shownName,
   splitPluginId,
+  type UserConfigOption,
 } from "@dawg/compat";
 import type {
   MarketplaceEntry,
   MarketplaceInfo,
+  PluginConfig,
+  PluginDependencyInfo,
   PluginInfo,
   PluginPreview,
   PluginScope,
 } from "@dawg/protocol";
 import { RuntimeError } from "../runtime/errors.ts";
+import { ensureBundle, fetchNpmPackage, type NpmOptions } from "./fetch-archives.ts";
 import { cloneRepository, type GitOptions } from "./git.ts";
 import { PluginStore } from "./store.ts";
+import {
+  createPluginSecretStore,
+  PluginValueError,
+  PluginValues,
+  type ValuesChange,
+} from "./values.ts";
 
 export interface PluginManagerOptions {
   homeDir: string;
@@ -80,6 +97,12 @@ export interface PluginManagerOptions {
   now?: () => number;
   /** For marketplaces added from a URL to their marketplace.json. Default the global `fetch`. */
   fetch?: typeof fetch;
+  /** Round 9: for npm sources: the program and its environment (tests give a fake `npm`). */
+  npm?: NpmOptions;
+  /** Round 9: where plugins' values are kept; default dawg's data root and credential store. */
+  values?: PluginValues;
+  /** Round 9: the PATH a plugin's `bin/` commands are compared with. Default `process.env.PATH`. */
+  pathValue?: string;
 }
 
 /** A plugin fetched and read, waiting for the person to confirm. */
@@ -220,12 +243,20 @@ const SCOPE_RANK: Record<PluginScope, number> = { local: 3, project: 2, user: 1 
 
 export class PluginManager {
   readonly store: PluginStore;
+  /** Round 9: the values plugins ask for. */
+  readonly values: PluginValues;
   readonly #o: PluginManagerOptions;
   readonly #previews = new Map<string, Staged & { createdAt: number }>();
 
   constructor(options: PluginManagerOptions) {
     this.#o = options;
     this.store = new PluginStore(options.storeRoot);
+    this.values =
+      options.values ??
+      new PluginValues({
+        storeRoot: options.storeRoot,
+        secrets: createPluginSecretStore({ dataRoot: options.storeRoot }),
+      });
   }
 
   get homeDir(): string {
@@ -250,9 +281,59 @@ export class PluginManager {
       storeRoot: this.#o.storeRoot,
       projectDir,
       ...(localDir === undefined ? {} : { localDir }),
+      // Round 9: the sensitive values go into the parts that run, never anywhere they are shown.
+      secrets: (id) => this.values.secrets.get(id),
     });
     for (const dir of found.dataDirs) await mkdir(dir, { recursive: true }).catch(() => {});
+    // Round 9: MCP bundles are unpacked before their servers start; one that cannot be is left
+    // out (its plugin's other parts still run), as a server that fails to start would be.
+    const ready = [];
+    for (const server of found.mcpServers) {
+      if (server.bundle === undefined) {
+        ready.push(server);
+        continue;
+      }
+      const id = server.source.plugin ?? "";
+      try {
+        await ensureBundle(this.#o.storeRoot, id, server.bundle);
+        ready.push(server);
+      } catch {
+        // Settings → Plugins shows the bundle's part; the session goes on without its server.
+      }
+    }
+    found.mcpServers = ready;
     return found;
+  }
+
+  /** Round 9: every plugin that applies here, read with the values saved for it. */
+  async #resolve(projectDir: string | null): Promise<PluginComponents> {
+    return resolvePlugins({
+      homeDir: this.#o.homeDir,
+      storeRoot: this.#o.storeRoot,
+      projectDir,
+    });
+  }
+
+  /** Round 9: for people, the commands of `read`'s `bin/`, noting those already on the PATH. */
+  async #commandNotes(read: PluginRead): Promise<string[]> {
+    if (read.commands.length === 0) return [];
+    const dirs = (this.#o.pathValue ?? process.env.PATH ?? "")
+      .split(path.delimiter)
+      .filter((dir) => path.isAbsolute(dir));
+    const taken: string[] = [];
+    for (const name of read.commands) {
+      for (const dir of dirs) {
+        if ((await stat(path.join(dir, name)).catch(() => null))?.isFile()) {
+          taken.push(name);
+          break;
+        }
+      }
+    }
+    return taken.length === 0
+      ? []
+      : [
+          `You already have ${taken.join(", ")}: yours stay in use, since a plugin's commands come after your own folders on the PATH.`,
+        ];
   }
 
   // -------------------------------------------------------------------------------------------
@@ -280,9 +361,24 @@ export class PluginManager {
       if (!dawgNames.has(known.name))
         marketplaces.push(await this.#marketplaceInfo(known, "claude"));
     }
+    // Round 9: settings catalogues are read in place, as dawg's.
+    for (const known of (await this.#known(projectDir)).settings) {
+      if (
+        !dawgNames.has(known.name) &&
+        !found.claudeMarketplaces.some((m) => m.name === known.name)
+      ) {
+        marketplaces.push(await this.#marketplaceInfo(known, "dawg"));
+      }
+    }
+    const plugins: PluginInfo[] = [];
+    for (const plugin of found.plugins) {
+      const info = pluginInfo(plugin, found.plugins);
+      const notes = await this.#commandNotes(plugin.read);
+      plugins.push(notes.length === 0 ? info : { ...info, notes: [...info.notes, ...notes] });
+    }
     return {
       projectDir,
-      plugins: found.plugins.map(pluginInfo),
+      plugins,
       marketplaces: marketplaces.sort((a, b) => (a.name < b.name ? -1 : 1)),
       offers: found.offers,
       storeDir: this.store.dir,
@@ -298,26 +394,54 @@ export class PluginManager {
   // Marketplaces
   // -------------------------------------------------------------------------------------------
 
-  async #known(): Promise<{ dawg: KnownMarketplace[]; claude: KnownMarketplace[] }> {
-    const [dawg, claude] = await Promise.all([
+  async #known(projectDir: string | null = null): Promise<{
+    dawg: KnownMarketplace[];
+    claude: KnownMarketplace[];
+    settings: KnownMarketplace[];
+  }> {
+    const [dawg, claude, settings] = await Promise.all([
       readKnownMarketplaces(this.store.marketplacesFile),
       readKnownMarketplaces(path.join(claudePluginsDir(this.#o.homeDir), MARKETPLACES_FILE)),
+      readPluginSettings({ projectDir, homeDir: this.#o.homeDir, localDir: projectDir }),
     ]);
-    return { dawg: dawg.marketplaces, claude: claude.marketplaces };
+    // Round 9: catalogues written in settings (`source: "settings"`), read in place: nothing is
+    // fetched, and installing from one still shows the plugin first.
+    const inline: KnownMarketplace[] = [];
+    for (const declared of settings.marketplaces) {
+      if (declared.source.ok && declared.source.source.source === "settings") {
+        inline.push({
+          name: declared.name,
+          source: declared.source.source,
+          installLocation: declared.path,
+          lastUpdated: null,
+        } as KnownMarketplace);
+      }
+    }
+    return { dawg: dawg.marketplaces, claude: claude.marketplaces, settings: inline };
   }
 
-  /** A marketplace by name, dawg's before Claude Code's. */
+  /** A marketplace by name, dawg's before Claude Code's, then those written in settings. */
   async #findMarketplace(
     name: string,
+    projectDir: string | null = null,
   ): Promise<{ known: KnownMarketplace; by: "dawg" | "claude" } | null> {
-    const known = await this.#known();
+    const known = await this.#known(projectDir);
     const dawg = known.dawg.find((m) => m.name === name);
     if (dawg !== undefined) return { known: dawg, by: "dawg" };
     const claude = known.claude.find((m) => m.name === name);
-    return claude === undefined ? null : { known: claude, by: "claude" };
+    if (claude !== undefined) return { known: claude, by: "claude" };
+    const inline = known.settings.find((m) => m.name === name);
+    return inline === undefined ? null : { known: inline, by: "dawg" };
   }
 
   async #catalogue(known: KnownMarketplace): Promise<MarketplaceRead | null> {
+    if (known.source?.source === "settings") {
+      return readSettingsMarketplace(
+        known.name,
+        known.source.plugins,
+        known.installLocation ?? "settings",
+      );
+    }
     if (known.installLocation === null) return null;
     if (known.source?.source === "file") {
       return readMarketplace(known.installLocation, known.source.path);
@@ -377,6 +501,7 @@ export class PluginManager {
       }
       case "directory":
       case "file":
+      case "settings":
         throw new Error("A local marketplace is read in place.");
     }
   }
@@ -575,7 +700,10 @@ export class PluginManager {
       let entry: Record<string, unknown> | null = null;
       let entryName: string | null = null;
       // Set inside fromGit below; an object so the type checker does not narrow it to null.
-      const fetched: { commit: string | null } = { commit: null };
+      const fetched: { commit: string | null; npmVersion: string | null } = {
+        commit: null,
+        npmVersion: null,
+      };
       let sourceText: string;
       const fromGit = async (
         url: string,
@@ -613,7 +741,7 @@ export class PluginManager {
           sourceText = `${input.url}${input.ref === undefined ? "" : `#${input.ref}`}`;
           break;
         case "marketplace": {
-          const found = await this.#findMarketplace(input.marketplace);
+          const found = await this.#findMarketplace(input.marketplace, projectDir);
           if (found === null) throw invalid(`No marketplace is named ${input.marketplace}.`);
           const read = await this.#catalogue(found.known);
           const name = typeof input.entry.name === "string" ? input.entry.name : "";
@@ -650,6 +778,19 @@ export class PluginManager {
             case "git-subdir":
               await fromGit(source.url, source.ref, source.sha, source.subdir);
               break;
+            case "npm":
+              // Round 9: with the person's own npm; nothing in the package runs.
+              try {
+                fetched.npmVersion = await fetchNpmPackage(
+                  source.spec,
+                  source.registry,
+                  plugin,
+                  this.#o.npm,
+                );
+              } catch (error) {
+                throw refused(`Could not fetch ${source.spec}: ${messageOf(error)}`);
+              }
+              break;
             case "unfetchable":
               throw invalid(`dawg cannot fetch ${name}: ${source.reason}`);
           }
@@ -685,6 +826,7 @@ export class PluginManager {
       const version =
         read.version ??
         (typeof entry?.version === "string" ? entry.version : null) ??
+        fetched.npmVersion ??
         (sha === null ? "unknown" : sha.slice(0, 12));
       return {
         dir,
@@ -719,11 +861,11 @@ export class PluginManager {
       return { kind: "marketplace", marketplace: parsed.marketplace, entry: { name: parsed.name } };
     }
     // A bare name: the one marketplace that lists it.
-    const known = await this.#known();
-    const names = new Set([...known.dawg, ...known.claude].map((m) => m.name));
+    const known = await this.#known(projectDir);
+    const names = new Set([...known.dawg, ...known.claude, ...known.settings].map((m) => m.name));
     const having: string[] = [];
     for (const name of names) {
-      const found = await this.#findMarketplace(name);
+      const found = await this.#findMarketplace(name, projectDir);
       const read = found === null ? null : await this.#catalogue(found.known);
       if (read?.entries.some((entry) => entry.name === parsed.name)) having.push(name);
     }
@@ -773,8 +915,14 @@ export class PluginManager {
       )
       .map((r) => r.scope);
     const read = staged.read;
-    const notes = [...read.problems, ...read.notes];
+    const notes = [...read.problems, ...read.notes, ...(await this.#commandNotes(read))];
     const partial = read.components.some((part) => part.status !== "loaded");
+    // Round 9: the values it will ask for, the commands it adds, the plugins it needs.
+    const config = configSummary(read);
+    const dependencies =
+      read.dependencies.length === 0
+        ? null
+        : await this.#dependencyOffers(projectDir, staged.id, read);
     return {
       previewId,
       id: staged.id,
@@ -794,7 +942,155 @@ export class PluginManager {
       codeHash: read.codeHash,
       installedIn,
       defaultEnabled: read.defaultEnabled,
+      ...(config === undefined ? {} : { config }),
+      ...(read.commands.length === 0 ? {} : { commands: read.commands }),
+      ...(dependencies === null ? {} : { dependencies }),
     };
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Round 9: dependencies
+  // -------------------------------------------------------------------------------------------
+
+  /**
+   * `read`'s dependencies as they stand here, each marked `installable` when a marketplace dawg
+   * knows lists it and may be depended on: the declaring plugin's own, or one its marketplace
+   * names in `allowCrossMarketplaceDependenciesOn`, as documented. Installing one is always the
+   * person's own choice, through its own preview.
+   */
+  async #dependencyOffers(
+    projectDir: string | null,
+    id: string,
+    read: PluginRead,
+  ): Promise<PluginDependencyInfo[]> {
+    const found = await this.#resolve(projectDir);
+    const own = splitPluginId(id)?.marketplace ?? DIRECT_MARKETPLACE;
+    const ownCatalogue = await this.#findMarketplace(own, projectDir).then((m) =>
+      m === null ? null : this.#catalogue(m.known),
+    );
+    const allowed = new Set([own, ...(ownCatalogue?.allowCrossMarketplaceDependenciesOn ?? [])]);
+    const out: PluginDependencyInfo[] = [];
+    for (const info of dependencyInfo(read, id, found.plugins)) {
+      let installable = false;
+      const split = splitPluginId(info.id);
+      if (!info.installed && split !== null && allowed.has(split.marketplace)) {
+        const market = await this.#findMarketplace(split.marketplace, projectDir);
+        const catalogue = market === null ? null : await this.#catalogue(market.known);
+        installable = catalogue?.entries.some((entry) => entry.name === split.name) === true;
+      }
+      out.push({ ...info, installable });
+    }
+    return out;
+  }
+
+  /** The plugins that are on here and need `id`. */
+  #dependents(plugins: readonly ResolvedPlugin[], id: string): string[] {
+    return plugins
+      .filter((p) => p.enabled && p.id !== id)
+      .filter((p) => {
+        const own = splitPluginId(p.id)?.marketplace ?? DIRECT_MARKETPLACE;
+        return p.read.dependencies.some((dep) => dependencyId(dep, own) === id);
+      })
+      .map((p) => p.id);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Round 9: values
+  // -------------------------------------------------------------------------------------------
+
+  /** The values `id` asks for, with which are set (never a sensitive one's value). */
+  async config(projectDir: string | null, id: string): Promise<PluginConfig> {
+    const found = await this.#resolve(projectDir);
+    const plugin = found.plugins.find((p) => p.id === id);
+    if (plugin === undefined) throw invalid(`No installed plugin has the id “${shownName(id)}”.`);
+    const { read } = plugin;
+    const group = (
+      server: string | null,
+      title: string,
+      options: PluginRead["userConfig"],
+      values: PluginRead["config"],
+    ): PluginConfig["groups"][number] => ({
+      server,
+      title,
+      options: options.map((option) => ({
+        key: option.key,
+        type: option.type,
+        title: option.title,
+        description: option.description,
+        required: option.required,
+        sensitive: option.sensitive,
+        multiple: option.multiple,
+        choices: option.options,
+        min: option.min,
+        max: option.max,
+        default: option.sensitive ? null : option.default,
+        set: values.set.includes(option.key),
+        value:
+          option.sensitive || !values.set.includes(option.key)
+            ? null
+            : (values.values[option.key] ?? null),
+      })),
+      missing: values.missing,
+    });
+    const groups: PluginConfig["groups"] = [];
+    if (read.userConfig.length > 0) {
+      groups.push(group(null, read.name, read.userConfig, read.config));
+    }
+    for (const bundle of read.bundles) {
+      if (bundle.options.length === 0) continue;
+      groups.push(group(bundle.name, `MCP server ${bundle.name}`, bundle.options, bundle.values));
+    }
+    return { id, name: read.name, groups };
+  }
+
+  /**
+   * Sets values of `id` (its own, or a bundle's with `server`), checked against what it asks
+   * for. Sessions opened afterwards, and `/reload-plugins`, use them.
+   */
+  async configure(
+    projectDir: string | null,
+    id: string,
+    change: ValuesChange,
+  ): Promise<PluginConfig> {
+    return this.configureAll(projectDir, id, [change]);
+  }
+
+  /**
+   * Several groups at once (`dawg plugin configure --values-stdin`, `install --config`): every
+   * value is checked before any is saved, so a refused one leaves all of them as they were.
+   */
+  async configureAll(
+    projectDir: string | null,
+    id: string,
+    changes: readonly ValuesChange[],
+  ): Promise<PluginConfig> {
+    const found = await this.#resolve(projectDir);
+    const plugin = found.plugins.find((p) => p.id === id);
+    if (plugin === undefined) throw invalid(`No installed plugin has the id “${shownName(id)}”.`);
+    const planned: [readonly UserConfigOption[], ValuesChange][] = [];
+    for (const change of changes) {
+      const options =
+        change.server === undefined
+          ? plugin.read.userConfig
+          : plugin.read.bundles.find((b) => b.name === change.server)?.options;
+      if (options === undefined) throw invalid(`${id} has no MCP bundle named ${change.server}.`);
+      if (options.length === 0) throw invalid(`${id} asks for no values.`);
+      const where = change.server === undefined ? "" : `${change.server}.`;
+      for (const [key, value] of Object.entries(change.values)) {
+        const option = options.find((o) => o.key === key);
+        if (option === undefined) throw invalid(`${id} asks for no value named ${where}${key}.`);
+        const checked = checkUserConfigValue(option, value);
+        if (!checked.ok) throw invalid(`${where}${key}: ${checked.problem}`);
+      }
+      planned.push([options, change]);
+    }
+    try {
+      for (const [options, change] of planned) await this.values.set(id, options, change);
+    } catch (error) {
+      if (error instanceof PluginValueError) throw invalid(error.message);
+      throw refused(`Could not save the values: ${messageOf(error)}`);
+    }
+    return this.config(projectDir, id);
   }
 
   /**
@@ -1065,6 +1361,12 @@ export class PluginManager {
       await this.store.setApproval(id, null);
       if (!keepData) {
         await rm(pluginDataDir(this.#o.storeRoot, id), { recursive: true, force: true });
+        // Round 9: its values and its unpacked bundles go with its data.
+        await this.values.remove(id).catch(() => {});
+        await rm(path.join(this.store.dir, "mcpb", pluginDataName(id)), {
+          recursive: true,
+          force: true,
+        });
       }
     }
   }
@@ -1123,6 +1425,41 @@ export class PluginManager {
       scope ?? (decided?.origin === "dawg" ? decided.scope : plugin.record.scope);
     if (where !== "user" && projectDir === null) {
       throw invalid("Choose a project to change its settings.");
+    }
+    // Round 9, as documented: a plugin another one that is on needs stays on, and turning one
+    // on turns on what it needs (each installed already; a missing one is named).
+    if (!enabled) {
+      const needing = this.#dependents(found.plugins, id);
+      if (needing.length > 0) {
+        throw refused(
+          `${needing.join(", ")} ${needing.length === 1 ? "needs" : "need"} ${id}: turn ${needing.length === 1 ? "it" : "them"} off first.`,
+        );
+      }
+    } else {
+      const own = splitPluginId(id)?.marketplace ?? DIRECT_MARKETPLACE;
+      const missing: string[] = [];
+      const toEnable: string[] = [];
+      const visit = (p: ResolvedPlugin, seen: Set<string>) => {
+        const market = splitPluginId(p.id)?.marketplace ?? own;
+        for (const dep of p.read.dependencies) {
+          const depId = dependencyId(dep, market);
+          if (seen.has(depId)) continue;
+          seen.add(depId);
+          const other = found.plugins.find((q) => q.id === depId);
+          if (other === undefined) missing.push(depId);
+          else {
+            if (!other.enabled) toEnable.push(depId);
+            visit(other, seen);
+          }
+        }
+      };
+      visit(plugin, new Set([id]));
+      if (missing.length > 0) {
+        throw refused(
+          `${id} needs ${missing.join(", ")}, which ${missing.length === 1 ? "is" : "are"} not installed. Install ${missing.length === 1 ? "it" : "them"} first: /plugin install ${missing[0]}`,
+        );
+      }
+      for (const depId of toEnable) await this.#writeEnabled(where, projectDir, depId, true);
     }
     const written = await this.#writeEnabled(where, projectDir, id, enabled);
     return { path: written, plugin: await this.#info(projectDir, id) };

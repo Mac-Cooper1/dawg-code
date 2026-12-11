@@ -617,6 +617,9 @@ class Engine implements MockEngine {
       "plugins.marketplaceUpdate": (params) => this.#plugins.marketplaceUpdate(params),
       "plugins.marketplaceRemove": (params) => this.#plugins.marketplaceRemove(params),
       "plugins.marketplaceBrowse": (params) => this.#plugins.marketplaceBrowse(params),
+      // Round 9: a plugin's values.
+      "plugins.config": (params) => this.#plugins.config(params),
+      "plugins.configure": (params) => this.#plugins.configure(params),
       // Output styles (output-styles.ts), round 5.
       "outputStyles.list": (params) => this.#outputStyles.list(params),
       "outputStyles.select": (params) => this.#outputStyles.select(params),

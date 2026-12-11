@@ -37,7 +37,7 @@ export const pluginsReportProvider: ReportProvider = async (context) => {
   });
   const items: CompatItem[] = [];
   for (const plugin of found.plugins) {
-    const info = pluginInfo(plugin);
+    const info = pluginInfo(plugin, found.plugins);
     const source: CompatSource = {
       path: plugin.read.manifestPath ?? plugin.record.installPath,
       origin: plugin.installedBy,

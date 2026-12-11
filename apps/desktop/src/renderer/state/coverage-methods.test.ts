@@ -645,6 +645,33 @@ const REACH: Record<MethodName, Reach> = {
       },
     ],
   },
+  "plugins.config": {
+    wire: [{ action: "pluginConfig", call: (a) => a.pluginConfig(PROJECT, "acme@tools") }],
+    // Round 9: Values… on a plugin, and turning on one that still needs values.
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "pluginConfig",
+        uses: "pluginConfig=\\{actions\\.pluginConfig\\}",
+      },
+    ],
+  },
+  "plugins.configure": {
+    wire: [
+      {
+        action: "configurePlugin",
+        call: (a) => a.configurePlugin(PROJECT, "acme@tools", { values: { region: "eu" } }),
+      },
+    ],
+    // Round 9: Save in the values dialog.
+    components: [
+      {
+        file: "settings/SettingsContainer.tsx",
+        action: "configurePlugin",
+        uses: "configurePlugin=\\{actions\\.configurePlugin\\}",
+      },
+    ],
+  },
   "mcp.session": {
     wire: [{ action: "mcpOffer", call: (a) => a.mcpOffer(ID) }],
     // The composer's @ menu offers the session's resources, its / menu the servers' prompts.

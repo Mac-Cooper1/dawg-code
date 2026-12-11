@@ -15,6 +15,7 @@
  */
 import { z } from "zod";
 import { CompatItemStatusSchema } from "./common.ts";
+import { PluginConfigSummarySchema, PluginDependencyInfoSchema } from "./plugin-values.ts";
 
 /**
  * Where a plugin is installed or turned on, as Claude Code's scopes: user (every project),
@@ -93,6 +94,17 @@ export const PluginInfoSchema = z.object({
   /** ISO dates from the install record; null when unknown. */
   installedAt: z.string().nullable(),
   lastUpdated: z.string().nullable(),
+  /** Added (round 9): the values it asks for; absent when it asks for none. */
+  config: PluginConfigSummarySchema.optional(),
+  /** Added (round 9): the commands its `bin/` puts on the PATH of the Bash tool's commands. */
+  commands: z.array(z.string()).optional(),
+  /** Added (round 9): the plugins it needs; absent when none. */
+  dependencies: z.array(PluginDependencyInfoSchema).optional(),
+  /**
+   * Added (round 9): why nothing of it runs although it is on (values missing, a dependency
+   * missing or off); absent or empty when it runs.
+   */
+  waiting: z.array(z.string()).optional(),
 });
 export type PluginInfo = z.infer<typeof PluginInfoSchema>;
 
@@ -204,6 +216,12 @@ export const PluginPreviewSchema = z.object({
   installedIn: z.array(PluginScopeSchema),
   /** Its manifest's `defaultEnabled`: whether installing turns it on. */
   defaultEnabled: z.boolean(),
+  /** Added (round 9): the values it will ask for. */
+  config: PluginConfigSummarySchema.optional(),
+  /** Added (round 9): the commands its `bin/` adds, and those that name one you already have. */
+  commands: z.array(z.string()).optional(),
+  /** Added (round 9): the plugins it needs, each installed only after you agree to it. */
+  dependencies: z.array(PluginDependencyInfoSchema).optional(),
 });
 export type PluginPreview = z.infer<typeof PluginPreviewSchema>;
 export const PluginsPreviewMethod = {

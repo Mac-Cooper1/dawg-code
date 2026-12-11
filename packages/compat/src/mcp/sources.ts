@@ -16,6 +16,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { CompatSource } from "@dawg/protocol";
+import { hideSecrets } from "../plugins/user-config.ts";
 import { type ParsedServer, PROJECT_WITHHELD_VARIABLES, parseServer } from "./config.ts";
 
 export type McpScope = "session" | "local" | "project" | "user";
@@ -64,7 +65,13 @@ export interface McpSourcesOptions {
    * "plugin:<plugin>:<server>", with the plugin variables written in. They come last, in the
    * scope the plugin applies in; their consent is the plugin's, settled before they are passed.
    */
-  plugins?: readonly { name: string; source: CompatSource; raw: unknown }[];
+  plugins?: readonly {
+    name: string;
+    source: CompatSource;
+    raw: unknown;
+    /** Round 9: the person's sensitive values written into it, hidden from its shown target. */
+    secrets?: readonly string[];
+  }[];
 }
 
 export interface McpSources {
@@ -222,7 +229,13 @@ export async function readMcpSources(options: McpSourcesOptions): Promise<McpSou
   }
 
   if (options.strict !== true) {
-    for (const server of options.plugins ?? []) add(server.name, "user", server.source, server.raw);
+    for (const server of options.plugins ?? []) {
+      add(server.name, "user", server.source, server.raw);
+      const added = definitions[definitions.length - 1];
+      if (added !== undefined && server.secrets !== undefined && server.secrets.length > 0) {
+        added.parsed.target = hideSecrets(added.parsed.target, server.secrets);
+      }
+    }
   }
 
   // One name, one server: the first definition in precedence order is used.

@@ -17,6 +17,7 @@ import type {
 import { PROTOCOL_VERSION } from "../common.ts";
 import type { EventName, EventPayloadInput } from "../events.ts";
 import type { McpServerInfo } from "../mcp.ts";
+import type { PluginConfig } from "../plugin-values.ts";
 import type { MarketplaceInfo, PluginInfo } from "../plugins.ts";
 import type { OutputStyleChoice, OutputStyleInfo, StatusLine } from "../presentation.ts";
 import type { PullRequestStatus } from "../pull-requests.ts";
@@ -562,6 +563,50 @@ const pluginInfo: PluginInfo = {
   lastUpdated: "2026-12-04T10:00:00.000Z",
 };
 
+const pluginConfig: PluginConfig = {
+  id: "formatter@acme",
+  name: "formatter",
+  groups: [
+    {
+      server: null,
+      title: "formatter",
+      options: [
+        {
+          key: "style",
+          type: "string",
+          title: "Indent style",
+          description: "Tabs or spaces",
+          required: true,
+          sensitive: false,
+          multiple: false,
+          choices: ["tabs", "spaces"],
+          min: null,
+          max: null,
+          default: null,
+          set: true,
+          value: "tabs",
+        },
+        {
+          key: "token",
+          type: "string",
+          title: "API token",
+          description: "For the formatting service",
+          required: false,
+          sensitive: true,
+          multiple: false,
+          choices: null,
+          min: null,
+          max: null,
+          default: null,
+          set: false,
+          value: null,
+        },
+      ],
+      missing: [],
+    },
+  ],
+};
+
 const marketplaceInfo: MarketplaceInfo = {
   name: "acme",
   source: "github: acme/plugins",
@@ -647,6 +692,24 @@ const pluginSamples = {
     result: { plugin: pluginInfo },
     badParams: { projectDir: "/Users/me/tally", id: "formatter@acme", hash: "" },
     badResult: { plugin: { ...pluginInfo, consent: "maybe" } },
+  },
+  // Round 9: the values a plugin asks for.
+  "plugins.config": {
+    params: { projectDir: "/Users/me/tally", id: "formatter@acme" },
+    result: { config: pluginConfig },
+    badParams: { projectDir: "/Users/me/tally", id: "" },
+    badResult: { config: { ...pluginConfig, groups: [{ server: null, title: "x" }] } },
+  },
+  "plugins.configure": {
+    params: {
+      projectDir: "/Users/me/tally",
+      id: "formatter@acme",
+      values: { style: "tabs", width: 100 },
+      clear: ["token"],
+    },
+    result: { config: pluginConfig },
+    badParams: { projectDir: "/Users/me/tally", id: "formatter@acme", values: { style: {} } },
+    badResult: { config: null },
   },
   "plugins.marketplaceAdd": {
     params: { projectDir: null, source: "acme/plugins" },

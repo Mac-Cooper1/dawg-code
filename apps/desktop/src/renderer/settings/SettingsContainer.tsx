@@ -200,6 +200,8 @@ function PluginsPageContainer() {
       updateMarketplace={actions.updateMarketplace}
       removeMarketplace={actions.removeMarketplace}
       browseMarketplace={actions.browseMarketplace}
+      pluginConfig={actions.pluginConfig}
+      configurePlugin={actions.configurePlugin}
     />
   );
 }
