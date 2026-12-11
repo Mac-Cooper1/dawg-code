@@ -134,6 +134,16 @@ export interface EngineOptions {
    * (`@dawg/sdk`'s `options.hooks`, ../hooks/callback.ts), for every session. Default none.
    */
   callbackHooks?: readonly CallbackHook[];
+  /**
+   * Added (Phase 5, round 8): the only skills a main session has, by name (`@dawg/sdk`'s
+   * `skills`); subagents keep theirs. Default every skill.
+   */
+  skillNames?: readonly string[];
+  /**
+   * Added (Phase 5, round 8): skills' `!` commands do not run in any session, and a note takes
+   * each one's place (`@dawg/sdk` sets it when its `tools` leave Bash out). Default false.
+   */
+  noSkillShell?: boolean;
   /** Whether project instruction files may import files from outside the project. */
   externalImports?: "allow" | "block";
   /** The ripgrep binary for Grep and Glob, or null to look one up. */

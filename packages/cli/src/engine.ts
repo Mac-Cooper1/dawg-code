@@ -86,6 +86,10 @@ export function buildEngine(input: {
   settingsFlags?: SettingsFlags;
   /** Added (round 7 follow-up): `@dawg/sdk`'s hook callbacks, for every session. Default none. */
   callbackHooks?: readonly CallbackHook[];
+  /** Added (round 8): `@dawg/sdk`'s `skills`, the main sessions' only skills. Default all. */
+  skillNames?: readonly string[];
+  /** Added (round 8): skills' `!` commands do not run (`@dawg/sdk`'s `tools` without Bash). */
+  noSkillShell?: boolean;
 }): Engine {
   const { options, paths, models } = input;
   const search = input.search ?? null;
@@ -113,6 +117,8 @@ export function buildEngine(input: {
     ...(options.maxTurns === null ? {} : { limits: { maxRequestsPerTurn: options.maxTurns } }),
     ...(input.assembler === undefined ? {} : { assembler: input.assembler }),
     ...(input.callbackHooks === undefined ? {} : { callbackHooks: input.callbackHooks }),
+    ...(input.skillNames === undefined ? {} : { skillNames: input.skillNames }),
+    ...(input.noSkillShell === true ? { noSkillShell: true } : {}),
   });
 }
 

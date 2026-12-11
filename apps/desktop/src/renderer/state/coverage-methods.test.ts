@@ -857,6 +857,16 @@ const REACH: Record<MethodName, Reach> = {
     ],
     components: [{ file: "panes/tasks/index.tsx", action: "cancelSchedule" }],
   },
+  // Review (round 8): the composer holds the session's own turns while it has a draft.
+  "schedules.hold": {
+    wire: [
+      {
+        action: "holdScheduledTurns",
+        call: (a) => a.holdScheduledTurns(ID, true),
+      },
+    ],
+    components: [{ file: "composer/ComposerContainer.tsx", action: "holdScheduledTurns" }],
+  },
   // Round 7: Stop on a workflow run's row in the Tasks pane.
   "workflow.cancel": {
     wire: [

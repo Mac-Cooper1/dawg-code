@@ -89,6 +89,11 @@ export interface TurnHost extends ExecutorHost {
    * to tell a model still writing from a stalled one, and never times what comes between replies.
    */
   streamed?(kind: "request" | "output" | "ended"): void;
+  /**
+   * Added (round 8): send tool calls' input as the model writes it, on `message.delta`
+   * (`toolInput`). Absent: not sent.
+   */
+  readonly toolInputDeltas?: boolean;
 }
 
 /**
@@ -453,8 +458,31 @@ async function requestWithRetries(
             host.emit("reasoning.delta", { turnId, messageId, text: event.text });
             break;
           case "tool_call_started":
+            ensureStarted();
+            if (host.toolInputDeltas === true) {
+              host.emit("message.delta", {
+                turnId,
+                messageId,
+                text: "",
+                toolInput: {
+                  index: event.index,
+                  toolCallId: event.id,
+                  toolName: event.name,
+                  arguments: "",
+                },
+              });
+            }
+            break;
           case "tool_call_delta":
             ensureStarted();
+            if (host.toolInputDeltas === true && event.arguments !== "") {
+              host.emit("message.delta", {
+                turnId,
+                messageId,
+                text: "",
+                toolInput: { index: event.index, arguments: event.arguments },
+              });
+            }
             break;
           case "finished":
             reply = event.reply;

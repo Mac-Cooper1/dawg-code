@@ -31,6 +31,7 @@ import {
   UsageSchema,
 } from "./common.ts";
 import * as elicitation from "./elicitation.ts";
+import * as library from "./library.ts";
 import * as presentation from "./presentation.ts";
 import * as pullRequests from "./pull-requests.ts";
 import * as schedules from "./schedules.ts";
@@ -176,6 +177,8 @@ export const MessageDeltaEventSchema = EventBaseSchema.extend({
   messageId: IdSchema,
   /** Text to append to the message. */
   text: z.string(),
+  /** Added (Phase 5, round 8): a piece of a tool call's input, when the client asked (library.ts). */
+  toolInput: library.ToolInputDeltaSchema.optional(),
 });
 
 export const MessageFinishedEventSchema = EventBaseSchema.extend({

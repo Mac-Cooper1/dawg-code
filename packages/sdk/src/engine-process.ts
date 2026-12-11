@@ -16,6 +16,7 @@ import {
   DEFAULT_MAX_LINE_LENGTH,
 } from "@dawg/protocol";
 import type { HookSetting } from "./hooks.ts";
+import type { ListedModel } from "./info.ts";
 
 const ENTRY = fileURLToPath(new URL("./engine-main.ts", import.meta.url));
 
@@ -49,13 +50,24 @@ export interface EngineSettings {
    * with the header that server wants.
    */
   hooks?: { authorization: string; callbacks: HookSetting[] };
+  /** Added (round 8): `tools`, the built-in tools every session offers; absent for all. */
+  tools?: string[];
+  /** Added (round 8): `skills`, the main conversation's skills; absent for all. */
+  skills?: string[];
+  /** Added (round 8): the `settings` option's `env`, as the flag settings level. */
+  settingsEnv?: Record<string, string>;
 }
 
 /** What the engine process says on its side channel. */
 export type SideMessage =
   | { kind: "ready"; version: string; forked: string | null }
   | { kind: "failed"; message: string }
-  | { kind: "session"; sessionId: string; tools: string[] };
+  | { kind: "session"; sessionId: string; tools: string[] }
+  /** Added (round 8): the answer to the library's `listModels`. */
+  | { kind: "models"; id: number; models: ListedModel[] | null; error?: string };
+
+/** Added (round 8): what the library asks on the side channel after the settings. */
+export type SideRequest = { kind: "listModels"; id: number };
 
 export interface EngineProcess {
   client: Client;
@@ -65,6 +77,8 @@ export interface EngineProcess {
   pid: number;
   /** The built-in tools of an opened session, as the engine reported them. */
   tools(sessionId: string, waitMs?: number): Promise<string[] | null>;
+  /** Added (round 8): the models the endpoint offers, as the engine process lists them. */
+  models(): Promise<ListedModel[]>;
   /** The engine's last lines of diagnostics, to say why it stopped. */
   stderrTail(): string;
   /** Ends the connection and waits for the process to exit, killing it if it must. */
@@ -148,6 +162,11 @@ export async function startEngineProcess(input: {
   const side = child.stdio[3] as unknown as NodeJS.ReadWriteStream & { destroy(): void };
   side.on("error", () => {});
   const sessionTools = new Map<string, string[]>();
+  const modelAnswers = new Map<
+    number,
+    (message: Extract<SideMessage, { kind: "models" }>) => void
+  >();
+  let nextRequest = 1;
   const toolWaiters = new Set<() => void>();
   let ready: (message: SideMessage) => void = () => {};
   const firstWord = new Promise<SideMessage>((resolve) => {
@@ -171,6 +190,9 @@ export async function startEngineProcess(input: {
       if (message.kind === "session") {
         sessionTools.set(message.sessionId, message.tools);
         for (const wake of [...toolWaiters]) wake();
+      } else if (message.kind === "models") {
+        modelAnswers.get(message.id)?.(message);
+        modelAnswers.delete(message.id);
       } else {
         ready(message);
       }
@@ -235,6 +257,27 @@ export async function startEngineProcess(input: {
         });
       }
       return sessionTools.get(sessionId) ?? null;
+    },
+    async models() {
+      const id = nextRequest++;
+      const answer = new Promise<Extract<SideMessage, { kind: "models" }>>((resolve) => {
+        modelAnswers.set(id, resolve);
+      });
+      const request: SideRequest = { kind: "listModels", id };
+      side.write(`${JSON.stringify(request)}\n`);
+      const message = await Promise.race([
+        answer,
+        exited.then(() => ({
+          kind: "models" as const,
+          id,
+          models: null,
+          error: "The engine stopped.",
+        })),
+      ]);
+      if (message.models === null) {
+        throw new Error(`The models could not be listed: ${message.error ?? "no answer"}`);
+      }
+      return message.models;
     },
     stderrTail: () => lastLines.join("\n"),
     close() {

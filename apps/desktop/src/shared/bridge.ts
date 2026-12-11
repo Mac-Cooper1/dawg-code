@@ -745,8 +745,11 @@ export interface TerminalExitEvent {
 // Notifications and the Dock badge
 // ---------------------------------------------------------------------------------------------
 
-/** Why a session wants the person: a decision waits, its turn finished, or its turn failed. */
-export const AttentionReasonSchema = z.enum(["needs-you", "finished", "failed"]);
+/**
+ * Why a session wants the person: a decision waits, its turn finished, or its turn failed; or
+ * (round 8) a scheduled prompt or loop started a run while the window was hidden.
+ */
+export const AttentionReasonSchema = z.enum(["needs-you", "finished", "failed", "scheduled"]);
 export type AttentionReason = z.infer<typeof AttentionReasonSchema>;
 
 export const NotifyInputSchema = z.strictObject({

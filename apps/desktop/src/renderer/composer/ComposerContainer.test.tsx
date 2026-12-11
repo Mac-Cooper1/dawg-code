@@ -53,8 +53,11 @@ function setup(
 ) {
   resetTestViews({ composer: { fix: sampleComposer(options.view) } });
   const test = createTestStore(() => ({ connection: options.connection ?? READY }));
-  renderWithStore(<ComposerContainer sessionId="fix" />, { theme, store: test.store });
-  return { ...test, user: userEvent.setup({ pointerEventsCheck: 0 }) };
+  const rendered = renderWithStore(<ComposerContainer sessionId="fix" />, {
+    theme,
+    store: test.store,
+  });
+  return { ...test, unmount: rendered.unmount, user: userEvent.setup({ pointerEventsCheck: 0 }) };
 }
 
 describe.each(THEMES)("ComposerContainer (%s)", (theme) => {
@@ -166,6 +169,29 @@ describe.each(THEMES)("ComposerContainer (%s)", (theme) => {
     const { user, actions } = setup(theme, { connection: { phase: "connecting" } });
     await user.type(screen.getByRole("textbox", { name: "Message to dawg" }), "hi{Enter}");
     expect(actions.submit).not.toHaveBeenCalled();
+  });
+
+  // Review (round 8): `schedules.hold`.
+  it("holds the session's own turns while the draft has text, and lets go when it empties", async () => {
+    const { user, actions, unmount } = setup(theme);
+    const textbox = screen.getByRole("textbox", { name: "Message to dawg" });
+    expect(actions.holdScheduledTurns).not.toHaveBeenCalled();
+    await user.type(textbox, "Run");
+    expect(actions.holdScheduledTurns.mock.calls).toEqual([["fix", true]]);
+    await user.clear(textbox);
+    expect(actions.holdScheduledTurns.mock.calls).toEqual([
+      ["fix", true],
+      ["fix", false],
+    ]);
+    await user.type(textbox, "x");
+    unmount();
+    expect(actions.holdScheduledTurns).toHaveBeenLastCalledWith("fix", false);
+  });
+
+  it("holds nothing while the engine is not ready", async () => {
+    const { user, actions } = setup(theme, { connection: { phase: "connecting" } });
+    await user.type(screen.getByRole("textbox", { name: "Message to dawg" }), "hi");
+    expect(actions.holdScheduledTurns).not.toHaveBeenCalled();
   });
 
   it("is disabled when the connection failed", () => {

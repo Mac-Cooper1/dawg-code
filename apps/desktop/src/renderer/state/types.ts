@@ -1404,6 +1404,11 @@ export interface AppActions
   stopBackground(sessionId: SessionId, taskId: string): Promise<boolean>;
   /** Round 6: cancels a scheduled prompt or loop (`schedules.cancel`). False when it failed. */
   cancelSchedule(sessionId: SessionId, id: string): Promise<boolean>;
+  /**
+   * Review (round 8): while the composer has a draft, the session starts no turn by itself
+   * (`schedules.hold`). Quiet: an engine that cannot hold simply does not.
+   */
+  holdScheduledTurns(sessionId: SessionId, held: boolean): Promise<void>;
   /** Round 7: stops a workflow run and its agents (`workflow.cancel`). False when it failed. */
   cancelWorkflow(sessionId: SessionId, runId: string): Promise<boolean>;
   /**
