@@ -20,7 +20,12 @@ import type {
   DiagnosticsSaveInput,
   DiagnosticsSaveResult,
 } from "./diagnostics.ts";
-import type { KeybindingsOpenResult, KeybindingsState } from "./keybindings.ts";
+import type {
+  KeybindingsOpenResult,
+  KeybindingsState,
+  KeybindingsWriteInput,
+  KeybindingsWriteResult,
+} from "./keybindings.ts";
 import type {
   PreviewCandidate,
   PreviewConsoleEntry,
@@ -996,6 +1001,12 @@ export const MenuItemModelSchema = z.strictObject({
    * stays in charge of them: see main/menu.ts.
    */
   accelerator: MenuAcceleratorSchema.optional(),
+  /**
+   * Round 8: a chord the keybindings files give the action, one accelerator per keystroke, when
+   * it has no single key. A menu item holds one keystroke, so main shows it after the label;
+   * the window's own chord handling runs it.
+   */
+  chord: z.array(MenuAcceleratorSchema).min(2).max(4).optional(),
   /** False: shown greyed out (it does not apply in the window now). */
   enabled: z.boolean(),
   /** Left out for an action; true or false for an option, ticked while it is in effect. */
@@ -1360,6 +1371,11 @@ export interface DawgBridge {
     get(): Promise<KeybindingsState>;
     /** Makes `~/.dawg/keybindings.json` from a template when it is missing, then opens it. */
     open(): Promise<KeybindingsOpenResult>;
+    /**
+     * Round 8, Settings → Shortcuts: saves changes to `~/.dawg/keybindings.json` (never Claude
+     * Code's file) and answers the files' new state, which every window is sent too.
+     */
+    write(input: KeybindingsWriteInput): Promise<KeybindingsWriteResult>;
     /** Called after either file changes on disk, with the new state. */
     onChanged(listener: (state: KeybindingsState) => void): Unsubscribe;
   };
@@ -1490,6 +1506,7 @@ export const IPC = {
   previewStopServer: "dawg:preview:stop-server",
   keybindingsGet: "dawg:keybindings:get",
   keybindingsOpen: "dawg:keybindings:open",
+  keybindingsWrite: "dawg:keybindings:write",
   keybindingsChanged: "dawg:keybindings:changed",
   chooseFolder: "dawg:dialogs:choose-folder",
   openExternal: "dawg:shell:open-external",

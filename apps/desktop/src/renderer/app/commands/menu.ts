@@ -24,7 +24,7 @@ import { MODE_INFO, MODE_ORDER } from "../../lib/modes.ts";
 import { UNTITLED } from "../../state/attention.ts";
 import type { AppStore, SessionView } from "../../state/types.ts";
 import { PANES } from "../panes.ts";
-import { commandKeys } from "./keymap-state.ts";
+import { commandChord, commandKeys } from "./keymap-state.ts";
 import type { Shortcut } from "./keys.ts";
 import { availability, commandById, currentSessionId, dynamicCommands } from "./registry.ts";
 import type { Command } from "./types.ts";
@@ -53,6 +53,7 @@ const ACCELERATOR_KEYS: Readonly<Record<string, string>> = {
   Home: "Home",
   End: "End",
   Backspace: "Backspace",
+  Delete: "Delete",
   " ": "Space",
   "+": "Plus",
 };
@@ -64,7 +65,9 @@ const ACCELERATOR_KEYS: Readonly<Record<string, string>> = {
 export function menuAccelerator(shortcut: Shortcut): string | undefined {
   const key =
     ACCELERATOR_KEYS[shortcut.key] ??
-    (shortcut.key.length === 1 ? shortcut.key.toUpperCase() : null);
+    (shortcut.key.length === 1 || /^F([1-9]|1\d|2[0-4])$/.test(shortcut.key)
+      ? shortcut.key.toUpperCase()
+      : null);
   if (key === null) return undefined;
   const accelerator = [
     shortcut.ctrl ? "Ctrl" : null,
@@ -105,12 +108,21 @@ export function menuItem(
   const windowKeys = command.shortcut === undefined || command.shortcut.scope === "window";
   const shortcut = windowKeys ? commandKeys(command, state, "darwin")[0] : undefined;
   const accelerator = shortcut ? menuAccelerator(shortcut) : undefined;
+  // Round 8: with no single key, a chord the files give it, shown after the label by main.
+  const chordKeys =
+    windowKeys && shortcut === undefined ? commandChord(command, state, "darwin") : null;
+  const chord = chordKeys?.map(menuAccelerator);
+  const showChord =
+    chord !== undefined &&
+    chord.length <= 4 &&
+    chord.every((stroke): stroke is string => stroke !== undefined);
   const checked = options.checked ?? command.checked?.(state);
   return {
     type: "item",
     id: command.id,
     label: clip(options.label ?? command.title),
     ...(accelerator === undefined ? {} : { accelerator }),
+    ...(showChord ? { chord: chord as string[] } : {}),
     enabled: command.run !== undefined && availability(command, state) === true,
     ...(checked === undefined ? {} : { checked }),
   };

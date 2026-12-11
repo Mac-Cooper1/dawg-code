@@ -1,5 +1,8 @@
 import type { CommandInfo, SessionId } from "@dawg/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { chatKeyTaken } from "../app/commands/keymap.ts";
+import { keymapOf } from "../app/commands/keymap-state.ts";
+import { usePlatformOs } from "../app/platform.tsx";
 import { run } from "../app/run.ts";
 import { getBridge } from "../bridge/index.ts";
 import { CheckLogAttachments } from "../pull-request/CheckLogAttachments.tsx";
@@ -18,6 +21,8 @@ const NO_PROMPTS: readonly CommandInfo[] = Object.freeze([]);
 /** How long an answer of `mcp.session` is used before it is asked again. */
 const OFFER_TTL_MS = 3_000;
 
+const SHIFT_TAB = { key: "Tab", shift: true } as const;
+
 /** How many files the `@` menu lists. */
 const MENU_LIMIT = 50;
 
@@ -32,6 +37,9 @@ export function ComposerContainer(props: { sessionId: SessionId }) {
   const mentionPaths = useAppStore((state) => state.ui.mentionPaths[sessionId] ?? NO_PATHS);
   // Round 6: failing checks' logs from the header's pull request (pull-request/).
   const logs = useAppStore((state) => state.ui.checkLogs[sessionId] ?? NO_LOGS);
+  // Round 8 (review): a message-field binding (a null included) takes ⇧Tab from the mode.
+  const os = usePlatformOs();
+  const cyclesMode = useAppStore((state) => !chatKeyTaken(keymapOf(state, os), SHIFT_TAB));
   // Round 8: a self-paced loop's waiting run, which Esc in the empty composer cancels.
   const pendingWakeup = useAppStore(
     (state) =>
@@ -117,6 +125,7 @@ export function ComposerContainer(props: { sessionId: SessionId }) {
       onInterrupt={() => run(actions.interrupt(sessionId))}
       onSetMode={(mode) => run(actions.setMode(sessionId, mode))}
       onCycleMode={() => run(actions.cycleMode(sessionId))}
+      cyclesMode={cyclesMode}
       onSetModel={(id) => run(actions.setModel(sessionId, id))}
       onSetEffort={(effort) => run(actions.setEffort(sessionId, effort))}
       onCompact={() => run(actions.compact(sessionId))}
