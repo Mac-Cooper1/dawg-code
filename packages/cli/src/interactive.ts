@@ -239,7 +239,8 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
     void running.client
       .request("schedules.cancel", { sessionId: current.session.id, id: loop.id })
       .then(
-        () => err(`\nCancelled the self-paced loop ${loop.id}: it will not run again.`),
+        // Round 8: the docs' "Pending wakeup cancelled" notice; the app says the same.
+        () => err(`\nPending wakeup cancelled: the self-paced loop ${loop.id} will not run again.`),
         (error: unknown) => err(error instanceof Error ? error.message : String(error)),
       )
       .finally(() => {
@@ -711,7 +712,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
           view.line(permissionQuestion(idle.payload.request));
           continue;
         }
-        const response = permissionAnswer(line);
+        const response = permissionAnswer(line, idle.payload.request);
         if (response === null) {
           // Round 7: v shows a workflow's script before the answer.
           if (showsScript(idle.payload.request, line, view)) askedAtPromptAfter = lines.count;
@@ -825,7 +826,9 @@ class View {
               ? "loop"
               : origin.loop === "self-paced"
                 ? "self-paced loop"
-                : "scheduled prompt";
+                : origin.durable === true
+                  ? "durable scheduled prompt"
+                  : "scheduled prompt";
           const prompt = event.payload.prompt.content
             .map((p) => (p.type === "text" ? p.text : ""))
             .join(" ")
@@ -1144,7 +1147,7 @@ async function answerPermission(
   for (;;) {
     const line = await ask(lines, view, permissionQuestion(payload.request), signal);
     if (line === null) return { behavior: "deny", message: "No answer: the input ended." };
-    const response = permissionAnswer(line);
+    const response = permissionAnswer(line, payload.request);
     if (response !== null) return response;
     showsScript(payload.request, line, view);
   }
@@ -1159,8 +1162,13 @@ const WORKFLOW_QUESTION =
 const WORKFLOW_ONCE_QUESTION =
   "Allow? y = once, n = deny (n <reason> to say why), v = view the script: ";
 
-function permissionQuestion(request: PermissionRequest): string {
-  if (request.workflow === undefined) return ALLOW_QUESTION;
+/** Review (round 8): a request allowed one at a time (a durable scheduled prompt). */
+const ONCE_QUESTION = "Allow? y = once, n = deny (n <reason> to say why): ";
+
+export function permissionQuestion(request: PermissionRequest): string {
+  if (request.workflow === undefined) {
+    return request.onceOnly === true ? ONCE_QUESTION : ALLOW_QUESTION;
+  }
   return request.suggestions.length === 0 ? WORKFLOW_ONCE_QUESTION : WORKFLOW_QUESTION;
 }
 
@@ -1171,11 +1179,19 @@ function showsScript(request: PermissionRequest, line: string, view: View): bool
   return true;
 }
 
-/** An answer to a permission request as typed, or null when the line is not one. */
-function permissionAnswer(line: string): PermissionResponse | null {
+/**
+ * An answer to a permission request as typed, or null when the line is not one. Review (round
+ * 8): "a" is not an answer to a request allowed one at a time, so the question is asked again.
+ */
+export function permissionAnswer(
+  line: string,
+  request: PermissionRequest,
+): PermissionResponse | null {
   const text = line.trim();
   if (/^y(es)?$/i.test(text)) return { behavior: "allow", scope: "once" };
-  if (/^a(lways)?$/i.test(text)) return { behavior: "allow", scope: "always" };
+  if (/^a(lways)?$/i.test(text)) {
+    return request.onceOnly === true ? null : { behavior: "allow", scope: "always" };
+  }
   const deny = /^n(o)?(?:\s+(.*))?$/is.exec(text);
   if (deny === null) return null;
   const message = deny[2]?.trim();

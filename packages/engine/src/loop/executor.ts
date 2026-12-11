@@ -177,6 +177,8 @@ export interface RestoredPermission {
   suggestions: readonly string[];
   /** Added in review (round 7): the workflow plan the card showed, which the answer approves. */
   workflow?: WorkflowPlan;
+  /** Added in review (round 8): the card allowed the call once only (`onceOnly`). */
+  onceOnly?: boolean;
   /** The person's answer. Rejects when `signal` aborts; the host then cancels the request. */
   wait(signal: AbortSignal): Promise<PermissionResponse>;
 }
@@ -410,10 +412,13 @@ async function settle(
   let input = target.input;
   // Review (round 7): the workflow plan the check approved; the Workflow tool runs only that.
   let approvedWorkflow: WorkflowPlan | undefined;
+  // Review (round 8): an "always" answer to a request allowed one at a time counts as once.
+  let onceOnly = false;
   const restored = host.restoredPermission?.(call.id) ?? null;
   if (restored !== null) {
     suggestions = restored.suggestions;
     approvedWorkflow = restored.workflow;
+    onceOnly = restored.onceOnly === true;
     try {
       answer = await restored.wait(batch.signal);
     } catch (error) {
@@ -641,6 +646,10 @@ async function settle(
       if (query.subject.kind === "other" && query.subject.workflow !== undefined) {
         request.workflow = query.subject.workflow;
       }
+      if (query.subject.kind === "other" && query.subject.onceOnly === true) {
+        request.onceOnly = true;
+        onceOnly = true;
+      }
       suggestions = decision.suggestions;
       try {
         answer = await host.askPermission(request, batch.turnId, batch.signal);
@@ -728,6 +737,10 @@ async function settle(
         if (changed.subject.kind === "other" && changed.subject.workflow !== undefined) {
           request.workflow = changed.subject.workflow;
         }
+        if (changed.subject.kind === "other" && changed.subject.onceOnly === true) {
+          request.onceOnly = true;
+          onceOnly = true;
+        }
         let second: PermissionResponse;
         try {
           second = await host.askPermission(request, batch.turnId, batch.signal);
@@ -759,7 +772,7 @@ async function settle(
         suggestions = again.suggestions;
       }
     }
-    if (answer.scope === "always") {
+    if (answer.scope === "always" && !onceOnly) {
       const rules = answer.rules ?? suggestions;
       if (rules.length > 0) await host.allowAlways(rules);
     }

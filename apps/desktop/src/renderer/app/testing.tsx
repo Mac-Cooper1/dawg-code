@@ -210,6 +210,7 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     })),
     stopBackground: vi.fn(async () => true),
     cancelSchedule: vi.fn(async () => true),
+    holdScheduledTurns: vi.fn(done),
     // Round 7: a workflow run's Stop.
     cancelWorkflow: vi.fn(async () => true),
     // Round 6: the header's pull request (state/pull-requests.ts).

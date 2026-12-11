@@ -13,9 +13,17 @@
  *   `env` (no file can turn it back off; the host decides). Listing and deleting still work then.
  * - Held while the person has something half-typed at the prompt (`setHeld`): nothing scheduled
  *   and no monitor starts a turn under their fingers (review, round 6).
+ * - Round 8: durable tasks (./durable.ts) belong to the session's folder. The runner lists them
+ *   with its own, makes and cancels them, and starts the runs the engine's `DurableSchedules`
+ *   hands it once the session is idle; it never fires them by itself.
+ * - Review (round 8): a durable task keeps the mode of the session that made it (`host.mode`),
+ *   and a run handed to this session starts only while its mode still allows it; a run it could
+ *   not start (closed, mode changed) goes back to the folder's file. A turn dawg started by itself
+ *   cannot make a durable task, and a cancel drops a run waiting to start.
  */
 import {
   type LoopKind,
+  type PermissionMode,
   type ScheduledTask,
   ScheduledTaskSchema,
   type SchedulesState,
@@ -24,7 +32,13 @@ import {
 import type { SessionStateBag } from "../contracts/tools.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import { type MonitorHub, monitorCaution, monitorOutputText } from "../tools/monitor/hub.ts";
-import { dateTimeText, LOCAL_ZONE, type Zone } from "./cron.ts";
+import { dateTimeText, LOCAL_ZONE, wallTime, type Zone } from "./cron.ts";
+import {
+  type DurableFiring,
+  type DurableMember,
+  type DurableSchedules,
+  modeAllows,
+} from "./durable.ts";
 import { intervalToCron } from "./interval.ts";
 import { MAINTENANCE_PROMPT } from "./loop-prompt.ts";
 import {
@@ -69,6 +83,8 @@ export interface ScheduleHost {
   loopPrompt(): Promise<string>;
   /** Whether `/name` is a skill the model may load itself. */
   modelSkill?(name: string): boolean;
+  /** Review (round 8): the session's permission mode now; absent, "default". */
+  mode?(): PermissionMode;
 }
 
 export interface RunnerOptions {
@@ -80,7 +96,34 @@ export interface RunnerOptions {
   idleGraceMs?: number;
   zone?: Zone;
   newId?: () => string;
+  /**
+   * Round 8: the engine's durable tasks, and where this session stands among them: its id and
+   * the folder it works in. Absent, the session keeps no durable tasks.
+   */
+  durable?: { hub: DurableSchedules; sessionId: string; folder: string };
 }
+
+/** Round 8: one entry of the Stop hook's `session_crons` (hooks reference, "Stop input"). */
+export interface SessionCron {
+  id: string;
+  schedule: string;
+  recurring: boolean;
+  prompt: string;
+}
+
+/** The longest prompt `session_crons` carries before the `… [+N chars]` marker. */
+const SESSION_CRON_PROMPT_CHARS = 1000;
+
+/** The first `max` UTF-16 units of `text`, one fewer when that would split a surrogate pair. */
+export function cutWhole(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+}
+
+/** Review (round 8): CronCreate's answer to `durable: true` in a turn dawg started by itself. */
+export const DURABLE_FROM_ORIGIN =
+  "durable: true is not available in a turn dawg started by itself (a scheduled or durable task's run, a monitor's lines or a background task's end), so a task cannot keep itself going past its limit. Schedule it for this session only, or the person can ask for a durable task in a turn of their own.";
 
 /** The runner a session keeps in its state bag; null where there is none (a subagent). */
 export function scheduleRunnerOf(state: SessionStateBag): ScheduleRunner | null {
@@ -149,6 +192,16 @@ export class ScheduleRunner {
   /** The reason last published, to publish again when it changes. */
   #lastReason: string | null;
   readonly #stopWaiting: () => void;
+  /** Round 8: the folder's durable tasks, when the session keeps them. */
+  readonly #durable: { hub: DurableSchedules; sessionId: string; folder: string } | null;
+  #leaveDurable: () => void = () => {};
+  /** A durable run claimed for this session, waiting for it to be idle. */
+  #pendingDurable: DurableFiring | null = null;
+  /**
+   * Review (round 8): the running turn is one dawg started by itself (a scheduled or durable
+   * run, a monitor's lines, a background task's end), not one the person sent.
+   */
+  #selfStarted = false;
 
   constructor(options: RunnerOptions) {
     this.#host = options.host;
@@ -165,6 +218,25 @@ export class ScheduleRunner {
     this.#lastReason = this.inactiveReason();
     // A monitor with lines waiting needs the timer to deliver them while idle.
     this.#stopWaiting = this.#monitors.onWaiting(() => this.#ensureTimer());
+    this.#durable = options.durable ?? null;
+    if (this.#durable !== null) {
+      const durable = this.#durable;
+      const member: DurableMember = {
+        sessionId: durable.sessionId,
+        folder: durable.folder,
+        canRun: this.interactive,
+        mode: () => this.#mode(),
+        ready: (now) => this.#readyForDurable(now),
+        run: (firing) => this.#queueDurable(firing),
+        changed: () => {
+          if (!this.#closed) this.#publish();
+        },
+        notice: (text) => {
+          if (!this.#closed) this.#host.notice(text);
+        },
+      };
+      this.#leaveDurable = durable.hub.join(member);
+    }
   }
 
   /** The session's clock. */
@@ -190,15 +262,78 @@ export class ScheduleRunner {
 
   state(): SchedulesState {
     const reason = this.inactiveReason();
-    return { tasks: this.#schedules.list(), active: reason === null, inactiveReason: reason };
+    return { tasks: this.list(), active: reason === null, inactiveReason: reason };
   }
 
+  /** The session's tasks and (round 8) its folder's durable ones, oldest first. */
   list(): ScheduledTask[] {
-    return this.#schedules.list();
+    const own = this.#schedules.list();
+    const durable = this.#durableList();
+    if (durable.length === 0) return own;
+    return [...own, ...durable].sort(
+      (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+    );
   }
 
   get(id: string): ScheduledTask | null {
-    return this.#schedules.get(id);
+    const own = this.#schedules.get(id);
+    if (own !== null) return own;
+    const durable = this.#durable;
+    return durable === null ? null : durable.hub.get(durable.folder, id);
+  }
+
+  #durableList(): ScheduledTask[] {
+    const durable = this.#durable;
+    return durable === null ? [] : durable.hub.list(durable.folder);
+  }
+
+  /**
+   * Round 8: why this session cannot keep a durable task, or null when it can. The tool then
+   * makes the task for the session only, and says so.
+   */
+  durableUnavailable(): string | null {
+    if (this.#durable === null) {
+      return "This session cannot keep durable tasks.";
+    }
+    return this.inactiveReason();
+  }
+
+  /** Round 8: the folder that durable tasks made here belong to; null without them. */
+  get durableFolder(): string | null {
+    return this.#durable?.folder ?? null;
+  }
+
+  /** Round 8: why the folder's store of durable tasks is not used, when it is broken. */
+  durableProblem(): string | null {
+    const durable = this.#durable;
+    return durable === null ? null : durable.hub.problem(durable.folder);
+  }
+
+  /**
+   * Round 8: the Stop hook's `session_crons`: what can wake the session, the folder's durable
+   * tasks included. A self-paced loop's wakeup is given the one-shot schedule of its time.
+   */
+  sessionCrons(): SessionCron[] {
+    return this.list().map((task) => {
+      // Review (round 8): never half a character, so a hook reading it gets valid text.
+      const kept = cutWhole(task.prompt, SESSION_CRON_PROMPT_CHARS);
+      const prompt =
+        kept.length < task.prompt.length
+          ? `${kept}… [+${task.prompt.length - kept.length} chars]`
+          : task.prompt;
+      return {
+        id: task.id,
+        schedule: task.cron ?? this.#oneShotCron(task.nextFireAt),
+        recurring: task.recurring,
+        prompt,
+      };
+    });
+  }
+
+  /** "37 14 6 12 *": the minute an instant falls in, as a one-shot schedule. */
+  #oneShotCron(instant: number): string {
+    const wall = new Date(wallTime(instant, this.#zone));
+    return `${wall.getUTCMinutes()} ${wall.getUTCHours()} ${wall.getUTCDate()} ${wall.getUTCMonth() + 1} *`;
   }
 
   /** The self-paced loop running now, if any. */
@@ -234,15 +369,74 @@ export class ScheduleRunner {
     return made;
   }
 
-  /** CronDelete, and the person's cancel. False for an id no task has. */
+  /**
+   * CronDelete, and the person's cancel. False for an id no task has. Round 8: a durable task of
+   * the folder leaves the lists at once; its file is written after (`deleteNow` waits for it).
+   */
   delete(id: string): boolean {
     const deleted = this.#schedules.delete(id);
     if (deleted) {
       if (this.#iteration === id) this.#iteration = null;
       if (this.#firstIteration === id) this.#firstIteration = null;
       this.#publish();
+      return true;
     }
-    return deleted;
+    // Review (round 8): a run of it handed to this session and not started yet does not start.
+    const dropped = this.#dropPending(id);
+    const removing = this.#deleteDurable(id);
+    if (removing === null) return dropped;
+    removing.catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      this.#host.notice(`The durable task ${id} could not be cancelled: ${message}`);
+    });
+    return true;
+  }
+
+  /** Round 8: `delete`, waiting until a durable task's file no longer has it. */
+  async deleteNow(id: string): Promise<boolean> {
+    if (this.#schedules.get(id) !== null || this.#schedules.selfPacedLoop === id) {
+      return this.delete(id);
+    }
+    const dropped = this.#dropPending(id);
+    const removing = this.#deleteDurable(id);
+    if (removing === null) return dropped;
+    await removing;
+    return true;
+  }
+
+  #dropPending(id: string): boolean {
+    if (this.#pendingDurable?.id !== id) return false;
+    this.#pendingDurable = null;
+    return true;
+  }
+
+  #deleteDurable(id: string): Promise<boolean> | null {
+    const durable = this.#durable;
+    return durable === null ? null : durable.hub.delete(durable.folder, id);
+  }
+
+  /**
+   * Round 8: CronCreate with `durable: true`. Throws ScheduleError or CronError with a message for
+   * the model, and the store's own errors when it cannot be written.
+   */
+  async createDurable(task: {
+    cron: string;
+    prompt: string;
+    recurring: boolean;
+  }): Promise<ScheduledTask> {
+    this.#assertCanSchedule();
+    const durable = this.#durable;
+    if (durable === null) throw new ScheduleError("This session cannot keep durable tasks.");
+    if (this.#selfStarted) throw new ScheduleError(DURABLE_FROM_ORIGIN);
+    const avoid = new Set(this.#schedules.list().map((t) => t.id));
+    const made = await durable.hub.create(
+      durable.folder,
+      durable.sessionId,
+      { ...task, mode: this.#mode() },
+      avoid,
+    );
+    this.#publish();
+    return made;
   }
 
   /** ScheduleWakeup. Throws ScheduleError when no self-paced loop runs. */
@@ -304,8 +498,12 @@ export class ScheduleRunner {
   // The session's turns
   // -------------------------------------------------------------------------------------------
 
-  /** A turn started: what started it, and the slash command it ran, if any. */
-  turnStarted(origin: TurnOrigin | null, command: string | null): void {
+  /**
+   * A turn started: what started it, and the slash command it ran, if any. `wake` marks a turn
+   * dawg started for a background task's end, which has no origin of its own.
+   */
+  turnStarted(origin: TurnOrigin | null, command: string | null, wake = false): void {
+    this.#selfStarted = origin !== null || wake;
     this.#iteration = null;
     if (origin?.kind === "schedule" && origin.loop === "self-paced") {
       this.#iteration = origin.scheduleId;
@@ -317,6 +515,7 @@ export class ScheduleRunner {
 
   /** A turn ended: a self-paced loop that scheduled nothing ends here. */
   turnEnded(): void {
+    this.#selfStarted = false;
     const now = this.#host.now();
     this.#idleSince = now;
     const loopId = this.#iteration;
@@ -336,8 +535,10 @@ export class ScheduleRunner {
 
   /** Brings back the tasks the stored events last listed, when a session is opened again. */
   restore(stored: SchedulesState | null): void {
-    if (stored === null || stored.tasks.length === 0) return;
-    const outcome = this.#schedules.restore(stored.tasks, this.#host.now());
+    // Round 8: durable tasks come from their store, never from a session's log.
+    const tasks = stored?.tasks.filter((t) => t.durable !== true) ?? [];
+    if (tasks.length === 0) return;
+    const outcome = this.#schedules.restore(tasks, this.#host.now());
     for (const text of outcome.dropped) this.#host.notice(text);
     this.#publish();
   }
@@ -363,13 +564,33 @@ export class ScheduleRunner {
   close(): void {
     this.#closed = true;
     this.#stopWaiting();
+    this.#leaveDurable();
+    // Review (round 8): a run handed to this session and not started goes back for another.
+    const pending = this.#pendingDurable;
+    this.#pendingDurable = null;
+    if (pending !== null) this.#releaseDurable(pending);
     if (this.#timer !== null) clearInterval(this.#timer);
     this.#timer = null;
   }
 
+  /** Whether the running turn is one dawg started by itself (see `#selfStarted`). */
+  get selfStartedTurn(): boolean {
+    return this.#selfStarted;
+  }
+
+  #mode(): PermissionMode {
+    return this.#host.mode?.() ?? "default";
+  }
+
+  #releaseDurable(firing: DurableFiring): void {
+    const durable = this.#durable;
+    if (durable !== null) void durable.hub.release(durable.folder, firing);
+  }
+
   #ensureTimer(): void {
     if (this.#closed || this.#timer !== null) return;
-    if (this.#schedules.size === 0 && !this.#monitors.active) return;
+    if (this.#schedules.size === 0 && !this.#monitors.active && this.#pendingDurable === null)
+      return;
     this.#timer = setInterval(() => void this.tick(), this.#tickMs);
     this.#timer.unref?.();
   }
@@ -377,7 +598,7 @@ export class ScheduleRunner {
   /** One check: fires what is due, if the session is idle. Exposed for tests. */
   async tick(): Promise<void> {
     if (this.#closed || this.#firing) return;
-    if (this.#schedules.size === 0 && !this.#monitors.active) {
+    if (this.#schedules.size === 0 && !this.#monitors.active && this.#pendingDurable === null) {
       if (this.#timer !== null) clearInterval(this.#timer);
       this.#timer = null;
       return;
@@ -397,6 +618,21 @@ export class ScheduleRunner {
     if (now - this.#idleSince < this.#graceMs) return;
     this.#firing = true;
     try {
+      // Round 8: a durable run claimed for this session goes first: it is taken already.
+      const durable = this.#pendingDurable;
+      if (durable !== null) {
+        this.#pendingDurable = null;
+        const mode = this.#mode();
+        if (reason !== null) {
+          this.#releaseDurable(durable);
+          this.#host.notice(`The durable task ${durable.id} did not run here: ${reason}`);
+        } else if (!modeAllows(durable.mode, mode)) {
+          // The mode changed between the hand-over and now: the run goes back for a session in a
+          // mode it allows (the engine tells this one which mode it waits for).
+          this.#releaseDurable(durable);
+        } else await this.#fireDurable(durable);
+        return;
+      }
       const due = reason === null ? this.#schedules.due(now) : null;
       if (due !== null) {
         await this.#fire(due, now);
@@ -446,6 +682,49 @@ export class ScheduleRunner {
       },
       note: this.#noteFor(firing, text),
     });
+  }
+
+  /** Round 8: whether the engine may hand this session a durable run now. */
+  #readyForDurable(now: number): boolean {
+    return (
+      !this.#closed &&
+      this.interactive &&
+      this.inactiveReason() === null &&
+      !this.#held &&
+      !this.#firing &&
+      this.#pendingDurable === null &&
+      this.#host.idle() &&
+      now - this.#idleSince >= this.#graceMs
+    );
+  }
+
+  /** Round 8: a durable run the engine claimed for this session; it starts at the next check. */
+  #queueDurable(firing: DurableFiring): void {
+    if (this.#closed) return;
+    this.#pendingDurable = firing;
+    this.#ensureTimer();
+    void this.tick();
+  }
+
+  async #fireDurable(firing: DurableFiring): Promise<void> {
+    const origin: TurnOrigin = {
+      kind: "schedule",
+      scheduleId: firing.id,
+      humanSchedule: firing.humanSchedule,
+      loop: null,
+      durable: true,
+    };
+    const parts = [
+      `This prompt is the durable scheduled task ${firing.id} (${firing.humanSchedule}) firing; the person did not type it just now. Durable tasks belong to this folder and are kept across sessions, so it may have been scheduled in another session.`,
+    ];
+    if (firing.recurring && firing.last) {
+      parts.push("This is its final run: it has reached the 30-day limit for recurring tasks.");
+    }
+    const skill = /^\/([A-Za-z0-9][\w:.-]*)/.exec(firing.prompt.trim())?.[1];
+    if (skill !== undefined && this.#host.modelSkill?.(skill) === true) {
+      parts.push(`It names /${skill}: load that skill with the Skill tool and follow it.`);
+    }
+    await this.#start({ text: firing.prompt, origin, note: parts.join(" ") });
   }
 
   async #start(input: { text: string; origin: TurnOrigin; note: string | null }): Promise<void> {

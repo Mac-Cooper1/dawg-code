@@ -84,6 +84,13 @@ export interface ComposerProps {
   /** Esc twice with the field empty while nothing runs: the rewind dialog. */
   onRewind?(): void;
   /**
+   * Round 8: the id of the session's self-paced loop while its next run waits, else null. Esc
+   * with the field empty and nothing running cancels that run (as Esc at an empty `dawg` prompt
+   * does); `onCancelWakeup` answers whether the engine cancelled it.
+   */
+  pendingWakeup?: string | null;
+  onCancelWakeup?(id: string): Promise<boolean>;
+  /**
    * Round 6: failing checks' logs attached to the message, drawn under the images
    * (pull-request/CheckLogAttachments.tsx). Set only while there are some: they can be sent alone.
    */
@@ -130,6 +137,8 @@ export function Composer(props: ComposerProps) {
   const found = useRef(new Map<string, Set<string>>());
   /** When Esc was last pressed with the field empty and nothing running (for Esc twice). */
   const lastEscape = useRef<number | null>(null);
+  /** The wakeup Esc already asked to cancel, so a second Esc before the update moves on to rewind. */
+  const cancelledWakeup = useRef<string | null>(null);
   /** Images being prepared, per session (the work goes on if the person switches away). */
   const preparingRef = useRef<Record<string, number>>({});
   const [preparingCounts, setPreparingCounts] = useState<Record<string, number>>({});
@@ -326,6 +335,34 @@ export function Composer(props: ComposerProps) {
     if (event.key === "Escape" && plain && !event.shiftKey) {
       // Esc twice, with the field empty and nothing running, opens rewind (as in Claude Code).
       const idle = view.status === "idle" || view.status === "error";
+      // Round 8: but while a self-paced loop's next run waits, the first Esc cancels that run,
+      // with the notice `dawg` prints; only the composer's own empty field counts as empty.
+      const wakeup = props.pendingWakeup ?? null;
+      const empty =
+        view.draft.trim() === "" && props.attachments.length === 0 && props.logs === undefined;
+      if (
+        idle &&
+        empty &&
+        wakeup !== null &&
+        wakeup !== cancelledWakeup.current &&
+        props.onCancelWakeup
+      ) {
+        event.preventDefault();
+        lastEscape.current = null;
+        cancelledWakeup.current = wakeup;
+        const scope = sessionId;
+        void props.onCancelWakeup(wakeup).then((cancelled) => {
+          if (cancelled) {
+            setNotice({
+              scope,
+              text: `Pending wakeup cancelled: the self-paced loop ${wakeup} will not run again.`,
+            });
+          } else if (cancelledWakeup.current === wakeup) {
+            cancelledWakeup.current = null;
+          }
+        });
+        return;
+      }
       if (idle && view.draft.trim() === "" && props.onRewind) {
         const now = Date.now();
         if (lastEscape.current !== null && now - lastEscape.current <= REWIND_ESCAPE_MS) {

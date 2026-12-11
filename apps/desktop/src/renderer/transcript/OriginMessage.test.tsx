@@ -50,6 +50,28 @@ describe.each(THEMES)("a turn nobody typed (%s)", (theme) => {
     ).toHaveTextContent("push the release branch");
   });
 
+  it("a durable task's run says it is durable (round 8)", () => {
+    renderInTheme(
+      <UserMessage
+        item={userItem({
+          text: "summarise yesterday's commits",
+          origin: {
+            kind: "schedule",
+            scheduleId: "c9d0e1f2",
+            humanSchedule: "at 09:03 on weekdays",
+            loop: null,
+            durable: true,
+          },
+        })}
+        env={makeEnv()}
+      />,
+      theme,
+    );
+    expect(
+      screen.getByRole("article", { name: "Durable scheduled prompt, at 09:03 on weekdays" }),
+    ).toHaveTextContent("summarise yesterday's commits");
+  });
+
   it("a monitor's lines, in a block that names the monitor", () => {
     renderInTheme(
       <UserMessage

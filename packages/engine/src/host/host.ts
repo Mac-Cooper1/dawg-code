@@ -92,6 +92,25 @@ export interface EngineHost {
   readonly done: Promise<void>;
 }
 
+/**
+ * Added in review (round 8): which connections hold each session's own turns (`schedules.hold`).
+ * A session is held while any of its windows has a draft. Kept per runtime, not per session id:
+ * a session closed underneath a window (`/clear`, another window, deletion) takes its holds with
+ * it, and a reopened one starts with none, whatever a window that went away had set.
+ */
+const scheduleHolds = new WeakMap<SessionRuntime, Set<symbol>>();
+
+function setScheduleHold(runtime: SessionRuntime, holder: symbol, held: boolean): boolean {
+  const holders = scheduleHolds.get(runtime) ?? new Set<symbol>();
+  if (held) holders.add(holder);
+  else holders.delete(holder);
+  if (holders.size === 0) scheduleHolds.delete(runtime);
+  else scheduleHolds.set(runtime, holders);
+  const now = holders.size > 0;
+  if (!runtime.closed) runtime.holdScheduledTurns(now);
+  return now;
+}
+
 const ALL_ANSWERABLE: ClientCapabilities = {
   permissionPrompts: true,
   questions: true,
@@ -468,6 +487,12 @@ export function createEngineHost(
       return { cancelled: runtime.cancelSchedule(params.id) };
     },
 
+    // Added in review (round 8): the composer's draft holds the turns the session starts itself.
+    "schedules.hold": async (params) => {
+      const runtime = await requireOpen(params.sessionId);
+      return { held: setScheduleHold(runtime, holder, params.held) };
+    },
+
     // Round 7: the person stops a workflow run and its agents (../workflows).
     "workflow.cancel": async (params) => {
       const runtime = await requireOpen(params.sessionId);
@@ -701,10 +726,18 @@ export function createEngineHost(
 
   // One subscription for the whole engine; only sessions open here are forwarded. Events reach
   // this listener synchronously as they are emitted, so they go out in `seq` order.
+  // Round 8: the sessions of subagents of sessions forwarded here, for a client that asked for
+  // their events (`capabilities.subagentEvents`). Requests on them still find nothing open.
+  const children = new Set<string>();
   const stopEvents = engine.subscribe((event) => {
     const sessionId = event.payload.sessionId;
-    if (!open.has(sessionId)) return;
-    if (event.event === "session.deleted") {
+    const child = children.has(sessionId) && !open.has(sessionId);
+    if (!open.has(sessionId) && !child) return;
+    if (event.event === "subagent.updated" && capabilities.subagentEvents === true) {
+      const agent = event.payload.agent as { sessionId?: unknown } | undefined;
+      if (typeof agent?.sessionId === "string") children.add(agent.sessionId);
+    }
+    if (event.event === "session.deleted" && !child) {
       // The session's last event: it is no longer open here, and requests on it find nothing.
       open.delete(sessionId);
       attachments.detach(sessionId, holder);
@@ -727,6 +760,8 @@ export function createEngineHost(
   async function release(sessionId: string): Promise<void> {
     const remaining = attachments.detach(sessionId, holder);
     const runtime = engine.get(sessionId);
+    // Review (round 8): a draft in a window that went away holds nothing any more.
+    if (runtime !== undefined) setScheduleHold(runtime, holder, false);
     if (runtime === undefined || runtime.closed) return;
     // Round 6: this connection no longer shows the session's pull request.
     runtime.pullRequest?.watch(holder, false);
