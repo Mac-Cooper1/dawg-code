@@ -6,6 +6,7 @@ export * from "./common.ts";
 export * from "./elicitation.ts";
 export * from "./events.ts";
 export * from "./jsonrpc.ts";
+export * from "./language-servers.ts";
 export * from "./lsp.ts";
 export * from "./mcp.ts";
 export * from "./memory.ts";

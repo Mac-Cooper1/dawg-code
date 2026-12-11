@@ -2075,6 +2075,13 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         return { error: sentence(error) };
       }
     },
+    async restartLanguageServer(projectDir, server) {
+      try {
+        return await connection.request("lsp.restart", { projectDir, server });
+      } catch (error) {
+        return { error: sentence(error) };
+      }
+    },
     async previewMemoryImport(projectDir) {
       try {
         return await connection.request("memory.importPreview", { projectDir });

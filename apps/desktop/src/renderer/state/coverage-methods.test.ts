@@ -302,6 +302,18 @@ const REACH: Record<MethodName, Reach> = {
     ],
     components: [{ file: "trust/TrustDialog.tsx", action: "answerTrustReview" }],
   },
+  // Round 9: a failed language server's Restart on Settings → Project setup.
+  "lsp.restart": {
+    wire: [
+      {
+        action: "restartLanguageServer",
+        call: (a) => a.restartLanguageServer(PROJECT, "gopls"),
+      },
+    ],
+    components: [
+      { file: "settings/ProjectSetupPageContainer.tsx", action: "restartLanguageServer" },
+    ],
+  },
   "autoMode.inspect": {
     wire: [{ action: "inspectAutoMode", call: (a) => a.inspectAutoMode(PROJECT) }],
     // Settings → Permissions shows auto mode's rules for the project the person picks (round 8).

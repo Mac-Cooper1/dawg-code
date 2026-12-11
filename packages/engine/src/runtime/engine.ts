@@ -96,11 +96,25 @@ export class Engine {
     const toolMap = new Map(tools.map((t) => [t.name, t]));
     if (toolMap.size !== tools.length) throw new Error("Two tools share a name.");
     const profile = options.profile;
+    // Round 6: the language servers sessions share (../lsp); none when the options say so.
+    const lsp =
+      options.lsp === false
+        ? undefined
+        : new LspManager({
+            homeDir: options.homeDir,
+            trust: options.trust ?? NO_CODE_TRUST,
+            ...DEFAULT_LSP_OPTIONS,
+            ...options.lsp,
+          });
     // Round 5: plugins (../plugins). Their MCP servers join each plan of the MCP manager.
     const plugins = new PluginManager({
       homeDir: options.homeDir,
       storeRoot: options.storeRoot,
       ...(options.plugins?.git === undefined ? {} : { git: options.plugins.git }),
+      // Review (round 9): a plugin's language servers are checked again once it changes.
+      changed: async () => {
+        await lsp?.refreshAll();
+      },
     });
     this.store = new SessionStore({
       root: options.storeRoot,
@@ -154,17 +168,7 @@ export class Engine {
         ...options.mcp,
       }),
       plugins,
-      // Round 6: the language servers sessions share (../lsp); none when the options say so.
-      ...(options.lsp === false
-        ? {}
-        : {
-            lsp: new LspManager({
-              homeDir: options.homeDir,
-              trust: options.trust ?? NO_CODE_TRUST,
-              ...DEFAULT_LSP_OPTIONS,
-              ...options.lsp,
-            }),
-          }),
+      ...(lsp === undefined ? {} : { lsp }),
       // Round 6: main sessions' pull requests (../pull-request), unless the options say none.
       ...(options.pullRequests === false ? {} : { pullRequests: options.pullRequests ?? {} }),
       clock,

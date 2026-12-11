@@ -565,6 +565,9 @@ class Engine implements MockEngine {
       },
       "project.trust": (params) =>
         this.#trust.trust(params.projectDir, params.hash, params.approved),
+      // Round 9: a failed language server started again (trust.ts).
+      "lsp.restart": (params) =>
+        this.#trust.restartLanguageServer(params.projectDir, params.server),
       "hooks.list": (params) => this.#trust.list(params.projectDir),
       "hooks.setEnabled": (params) =>
         this.#trust.setEnabled(params.projectDir, params.id, params.enabled),

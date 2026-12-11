@@ -33,6 +33,7 @@ import type {
   EventPayload,
   FileMention,
   HookInfo,
+  LspRestartResult,
   McpImportPlan,
   McpResourceInfo,
   McpServerInfo,
@@ -1188,6 +1189,14 @@ export interface AppActions
    * failure comes back as `{ error }`, a sentence.
    */
   inspectProject(projectDir: string | null): Promise<CompatReport | { error: string }>;
+  /**
+   * Round 9: starts a project's failed language server again (`lsp.restart`), by its name. Never
+   * throws: a failure (it waits for approval, it is not failed) comes back as `{ error }`.
+   */
+  restartLanguageServer(
+    projectDir: string,
+    server: string,
+  ): Promise<LspRestartResult | { error: string }>;
   /**
    * Round 4: what importing Claude Code's auto memory for a project would copy
    * (`memory.importPreview`). Never throws: a failure comes back as `{ error }`, a sentence.

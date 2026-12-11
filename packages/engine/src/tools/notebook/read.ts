@@ -65,6 +65,8 @@ export async function readNotebook(
     },
     null,
   );
+  // Round 9: the notebook's language server starts (when it may) and learns its cells (../../lsp).
+  ctx.lsp?.fileRead(filePath);
   const parts = [...rendered.parts];
   if (ranged) {
     parts.push({

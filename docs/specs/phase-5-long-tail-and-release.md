@@ -334,12 +334,40 @@ As built (2026-12-06, round 6):
   - servers joining the project's approval, so a project with an installed server now asks once;
   - `transport: "socket"` run over stdio.
 - Left:
-  - Notebook cells sent to servers as notebook documents (`.ipynb` gets diagnostics only from a plugin's server that maps the extension).
-  - More than one server per extension.
-  - Detection deeper than `src/`.
-  - A server approved mid-session gives the tool only from the next session; consent taken back takes effect when the project's sessions close.
   - `${user_config.*}` in plugin servers.
-  - Restarting a failed server from Settings.
+
+As built (2026-12-09, round 9):
+
+- **More than one server per file type:** Claude Code's docs say that when two servers claim an extension, the first enabled or registered one handles those files and the other is not used for them; a first server whose program is missing just fails to start. dawg applies the order to all of a project's servers: its plugins' servers in load order, then the well-known ones. Nothing is merged: one server reports a file's problems and answers the LSP tool. Each installed server that loses a type gets a note in Project setup ("Not used for .ts files: … handles them"), taken from the project's open sessions.
+  - **dawg's decision, unlike the docs:** a server whose program is not installed claims nothing, so the next installed server that claims the type handles it. The reason: dawg bundles no servers, and the well-known ones come after plugins, so a plugin naming a program the person never installed would otherwise leave the type with no server at all, even with a working one on the Mac. Project setup still lists the missing server as not installed.
+- **Detection** (compat `lsp/detect.ts`, `lsp/gitignore.ts`) searches the whole project breadth first, nearest first, a folder's markers before its other files:
+  - it reads names only, plus `.gitignore` files, with git's common rules;
+  - it skips hidden, dependency and build folders (`node_modules`, `vendor`, `target`, `dist`, `build`, `Pods`, `__pycache__`…) and links;
+  - it stops at depth 8, 20,000 entries or 1.5 s, whichever comes first.
+  - Review fixes: `.gitignore` patterns are matched by dawg's own matcher (`wildmatch`), which steps through a name once, so no pattern in a cloned project can make matching slow (picomatch's regular expressions took seconds to hours on patterns like `*a*a*a*ab`). The time is checked for each entry and every 64 rules, not only between folders. A `.gitignore` is read only when it is a regular file of its own (never through a link), and only its first 64 KB. A folder is read entry by entry and stopped at 5,000, not listed whole. The notebook selector's `pattern` (from a server) uses the same matcher, with `{a,b}` written out (64 alternatives at most).
+- **Consent at once:** `project.trust` (and `dawg acp --approve-project-code`) calls the manager's `refresh`.
+  - A server no longer allowed is stopped and dropped.
+  - The project's open main sessions add or remove LSP before their next request. The prefix is rebuilt, so its cache is lost once.
+  - A subagent keeps the tool list it opened with. Its calls are still checked against consent each time.
+- **Notebooks:** a `.ipynb` goes to the server that claims `.ipynb`, else to the first installed server for the notebook's kernel language.
+  - If that server declares `notebookDocumentSync` with a selector that takes `jupyter-notebook`, its cells go as LSP 3.17 notebook documents: `didOpen`, one `didChange` per edit (a structure change for inserted or deleted cells, text changes for edited ones), `didSave` when asked, and `didClose` when evicted. Only the cell languages the selector lists are sent; raw cells are not.
+  - Cell URIs use the `vscode-notebook-cell:` scheme, which notebook-syncing servers expect.
+  - Problems are compared within each cell. Each carries its cell's id (`FileDiagnostic.cell`, new and optional), and its line counts within that cell.
+  - Review fixes: a cell is compared with itself as the server has it (its document), not by its label. A cell without an id of its own (nbformat before 4.5, labelled `cell-<n>` by place) is told apart by its text; a run of such cells edited in place, as many before as after, is matched up one for one, so inserting a cell above others no longer moves their problems onto the wrong cell. Pull requests for a notebook's cells go 16 at a time, and an unchanged cell the server said nothing about is remembered as clean.
+  - Review fix: what a server or a notebook wrote (messages, sources, codes, cell ids, a failed server's last words) reaches the model and the app as one plain line, without control, direction or invisible characters (the engine's existing cleaner, `pull-request/shared.ts` `clip`).
+  - A server that maps `.ipynb` without notebook sync keeps getting the file's text. One found by language without it gets nothing.
+  - The LSP tool refuses notebooks that go through notebook sync.
+  - Limits: 8 open notebooks per server, 500 cells, 4 MB of cell text, and a 32 MB notebook file.
+- **Restart:** `lsp.restart` (new method; Settings → Project setup's Restart on a failed server).
+  - It forgets the server's failures and starts it at once.
+  - It checks consent as any start does, including the program's content hash, so a server waiting for approval or a changed program is refused.
+  - Review fix: every start of a process, a restart after a crash or from Settings included, checks consent again first. For a plugin's server that means its plugin is still on, usable and approved with the code hash it had when the session opened, so a plugin updated in place (an unchanged version, a local folder) never runs unapproved code. `plugins.approve`, turning a plugin on or off, `update` and `remove` (Settings, `/plugin`) also check every open project's servers again at once, as `project.trust` does.
+  - No CLI way: an engine's servers live as long as its sessions, and `dawg compat` runs its own engine.
+- Decided where the docs are silent: the order across plugins and well-known servers, the scan's bounds and skipped folders, notebooks routed by kernel language, and restart only for failed servers. Decided against the docs: a missing server's file types go to the next installed one (above).
+- Left:
+  - The LSP tool inside notebook cells.
+  - A server installed, or a language added to the project, while a session is open is seen from the next session (the candidates are decided as a session opens).
+  - A plugin approved again after its code changed runs its server from the next session: an open session keeps the code hash it opened with.
 
 ### Scheduled tasks, loops and monitors
 
