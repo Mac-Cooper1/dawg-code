@@ -244,13 +244,24 @@ describe("options", () => {
   });
 
   it("refuses options whose absence could let through what they stop, and reports the rest", async () => {
-    const refused = ["tools", "sandbox", "settings", "managedSettings"];
-    refused.push("extraArgs", "skills", "toolAliases", "permissionPrompts");
+    const refused = ["sandbox", "managedSettings", "toolAliases", "permissionPrompts"];
+    // Round 8: refused with why.
+    refused.push("plugins", "fallbackModel", "sessionStore");
     for (const key of refused) {
       expect(() => query({ prompt: "Hi", options: { [key]: {} } as Options })).toThrow(
         new RegExp(`option ${key}`),
       );
     }
+    expect(() => query({ prompt: "Hi", options: { fallbackModel: "other" } as Options })).toThrow(
+      /cannot switch to another model when a request fails yet/,
+    );
+    // Round 8: taken now, and checked.
+    expect(() => query({ prompt: "Hi", options: { tools: {} } as Options })).toThrow(
+      /tools is a list of tool names/,
+    );
+    expect(() => query({ prompt: "Hi", options: { skills: {} } as Options })).toThrow(
+      /skills is "all" or a list/,
+    );
     // Sessions are always saved: asking for that is fine, turning it off is refused.
     expect(() => query({ prompt: "Hi", options: { persistSession: false } as Options })).toThrow(
       /option persistSession/,
@@ -260,10 +271,10 @@ describe("options", () => {
     ).not.toThrow();
     h = await startHarness({ script: [text("Hi.")] });
     const { result } = await collect(
-      query({ prompt: "Hi", options: h.options({ fallbackModel: "other" } as Options) }),
+      query({ prompt: "Hi", options: h.options({ agentProgressSummaries: true } as Options) }),
     );
     expect(result?.subtype).toBe("success");
-    expect(h.stderr()).toContain("dawg does not support the option fallbackModel");
+    expect(h.stderr()).toContain("dawg does not support the option agentProgressSummaries");
   });
 });
 

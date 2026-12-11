@@ -11,11 +11,14 @@ import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   addPermissionRules,
+  CONSENT_FILE,
   claudePluginsDir,
+  INSTALLED_FILE,
   type InstructionFile,
   type InstructionSet,
   loadInstructions,
   localSettingsPath,
+  MARKETPLACES_FILE,
   type OutputStyleFolder,
   type PermissionRule,
   type PluginComponents,
@@ -62,9 +65,15 @@ import {
 } from "../agents/index.ts";
 import type { MainAgent } from "../agents/main-agent.ts";
 import { mapEffort } from "../agents/manager.ts";
-import { CheckpointStore, type Present, type RestoreOutcome } from "../checkpoints/index.ts";
+import {
+  CheckpointStore,
+  type Present,
+  PutBackFailed,
+  type RestoreOutcome,
+} from "../checkpoints/index.ts";
 import type { WorkflowCommandCall } from "../commands/types.ts";
 import { partialSummaryNote } from "../context/summary.ts";
+import type { ClientAccess } from "../contracts/client-access.ts";
 import type { Message } from "../contracts/messages.ts";
 import type { ModelClient, ModelReply, ModelRequest } from "../contracts/model.ts";
 import type { PermissionState } from "../contracts/permissions.ts";
@@ -167,10 +176,17 @@ import { fileTracker } from "../tools/files/index.ts";
 import { NoOneToAskError, RequestDismissedError } from "../tools/interactive/index.ts";
 import { LSP_TOOL_NAME } from "../tools/lsp/index.ts";
 import { getMonitorHub, monitorCaution, monitorOutputText } from "../tools/monitor/hub.ts";
-import { workflowCommandNote } from "../workflows/commands.ts";
+import { workflowCommandInfos, workflowCommandNote } from "../workflows/commands.ts";
+import type { PluginWorkflowSource } from "../workflows/manager.ts";
+import { filesSignature } from "../workflows/refresh.ts";
 import { WORKFLOW_RUNS_STATE_KEY } from "../workflows/runs.ts";
-import { workflowsOff, workflowsOffByEnvironment } from "../workflows/settings.ts";
+import {
+  workflowPreferences,
+  workflowsOff,
+  workflowsOffByEnvironment,
+} from "../workflows/settings.ts";
 import { WORKFLOW_TOOL_NAME } from "../workflows/tool.ts";
+import { personWords } from "../workflows/ultracode.ts";
 import { backgroundFromEvents, toBackgroundTask } from "./background.ts";
 import type { EngineContext } from "./context.ts";
 import { RuntimeError } from "./errors.ts";
@@ -534,6 +550,8 @@ export class SessionRuntime {
   #lspTool: AnyTool | null = null;
   /** Added (round 6): a main session's pull request and checks (../pull-request); else null. */
   #pullRequest: PullRequestTracker | null = null;
+  /** Added (round 8): where the file tools and Bash work when not here (`setClientAccess`). */
+  #clientAccess: ClientAccess | null = null;
 
   /** What the model was last told, read back from the view (see known.ts). */
   #knownMode: PermissionMode;
@@ -630,6 +648,8 @@ export class SessionRuntime {
       ...(init.pluginParts === undefined ? {} : { pluginHooks: init.pluginParts.hooks }),
       // Added (round 7 follow-up): the embedding program's own callbacks.
       ...(ctx.callbackHooks === undefined ? {} : { callbackHooks: ctx.callbackHooks }),
+      // Added (round 8): Stop's and SubagentStop's `session_crons`, a main session's schedules.
+      sessionCrons: () => this.#schedules?.sessionCrons() ?? null,
     });
     // Round 5: Bash sources what SessionStart, CwdChanged and FileChanged hooks wrote.
     this.#bag.get(ENV_FILES_STATE_KEY, () => () => this.#hooks.envFiles());
@@ -707,6 +727,13 @@ export class SessionRuntime {
         const offered = agents.tools.filter((t) => off === null || t.name !== WORKFLOW_TOOL_NAME);
         this.#tools = [...this.#tools, ...offered];
         this.#toolMap = new Map([...this.#toolMap, ...offered.map((t) => [t.name, t] as const)]);
+        // Round 8: workflows saved or added while it is open reach its clients' command lists.
+        agents.workflows.onChange(() => {
+          if (!this.#toolMap.has(WORKFLOW_TOOL_NAME) || this.#closed) return;
+          this.#emit("workflowCommands.updated", {
+            commands: workflowCommandInfos(agents.workflows),
+          });
+        });
       }
     }
     // Round 9: a main session follows consent for its language servers while it is open; a
@@ -735,6 +762,8 @@ export class SessionRuntime {
     }
     // Always given by `start`, which opens it from the session's folder.
     this.#checkpoints = init.checkpoints as CheckpointStore;
+    // Round 8 review: a rewind is not led out of the session's folders by a link.
+    this.#checkpoints.setRoots(() => [this.cwd, ...this.#dirs]);
     this.#mcp = SessionMcp.none({ sessionId: this.id, cwd: this.cwd, projectDir: this.projectDir });
     this.#style = init.outputStyle ?? DEFAULT_SESSION_STYLE;
     this.#styleFolders = init.pluginParts?.outputStyleFolders ?? [];
@@ -812,6 +841,11 @@ export class SessionRuntime {
         projectDir: init.sidecar?.projectDir ?? cwd,
         contextWindow: init.connection.client.endpoint.contextWindow,
         ...(plugins === null ? {} : { plugins: plugins.skills }),
+        // Round 8: the embedding program's limit on the main conversation's skills.
+        ...(init.subagent === undefined && init.ctx.skillNames !== undefined
+          ? { only: init.ctx.skillNames }
+          : {}),
+        ...(init.ctx.noSkillShell === true ? { noShell: true } : {}),
       }));
     const sessionId = init.writer.sessionId;
     let opened: SessionRuntime | null = null;
@@ -1220,7 +1254,9 @@ export class SessionRuntime {
     limit: number,
   ): Promise<{ text: string; nextOffset: number; totalBytes: number; done: boolean }> {
     const live = getBackgroundTasks(this.#bag).get(taskId);
-    const file = live?.outputPath ?? this.#backgroundPaths.get(taskId);
+    // Review fix (round 8): a group a foreground command left running has no output file ("").
+    const own = live?.outputPath === "" ? undefined : live?.outputPath;
+    const file = own ?? this.#backgroundPaths.get(taskId);
     const known = live !== undefined || this.#background.has(taskId);
     if (!known) throw this.#unknownTask(taskId);
     // The state comes first: once a task has ended its file is complete.
@@ -1372,6 +1408,19 @@ export class SessionRuntime {
   // Events
   // -------------------------------------------------------------------------------------------
 
+  /**
+   * Round 8: told when the session's model requests go out and when any part of a reply arrives,
+   * a tool call's arguments included (no event carries those). For a workflow's stall watchdog.
+   */
+  watchStream(watcher: (kind: "request" | "output" | "ended") => void): () => void {
+    this.#streamWatchers.add(watcher);
+    return () => {
+      this.#streamWatchers.delete(watcher);
+    };
+  }
+
+  readonly #streamWatchers = new Set<(kind: "request" | "output" | "ended") => void>();
+
   /** Live events from now on. Returns a function that stops them. */
   subscribe(listener: (event: LoggedEvent) => void): () => void {
     return this.#log.subscribe(listener);
@@ -1407,6 +1456,8 @@ export class SessionRuntime {
       originNote?: string;
       wake?: boolean;
       workflowCall?: WorkflowCommandCall;
+      /** Round 8: the person typed it (the app's composer, the interactive CLI). */
+      typed?: boolean;
     } = {},
   ): Promise<{ turnId: string }> {
     this.#assertOpen();
@@ -1433,6 +1484,9 @@ export class SessionRuntime {
       // Servers approved since the last turn start now; the first turn decides the MCP tools.
       await this.#mcp.refresh();
       await this.#settleMcp();
+      // Round 8: saved and plugin workflows added since the last turn run from this one, and the
+      // model hears of them, of the size guideline and of ultracode with the prompt.
+      const workflowNotes = await this.#workflowNotes(prompt, options);
       // UserPromptSubmit hooks see the prompt first and may refuse it (it is then never written).
       const promptNotes = await this.#promptHooks(prompt, options, controller.signal);
       // The start of a turn is a safe point for notes: they go before the prompt.
@@ -1459,6 +1513,9 @@ export class SessionRuntime {
       if (options.workflowCall !== undefined) {
         await this.#appendNote({ type: "text", text: workflowCommandNote(options.workflowCall) });
       }
+      for (const text of workflowNotes.notes) await this.#appendNote({ type: "text", text });
+      // Review (round 8): told only now the prompt is accepted and the notes are written.
+      workflowNotes.told();
       // The person's message ends the last skill's grants; a skill they ran grants its own.
       this.#skills.startTurn(promptText(prompt.content) ?? "", options.invocation ?? null);
     } catch (error) {
@@ -1492,7 +1549,11 @@ export class SessionRuntime {
       ...(options.origin === undefined ? {} : { origin: options.origin }),
       ...(options.wake === true ? { wake: true } : {}),
     });
-    this.#schedules?.turnStarted(options.origin ?? null, command?.name ?? null);
+    this.#schedules?.turnStarted(
+      options.origin ?? null,
+      command?.name ?? null,
+      options.wake === true,
+    );
     // Round 7 follow-up: the turn starts with the workflow's `Workflow` call, made for the person,
     // which takes the tool's own path: hooks, the permission check with the plan, the run's checks.
     const call = options.workflowCall;
@@ -1799,6 +1860,18 @@ export class SessionRuntime {
     this.#capabilities = { ...this.#capabilities, ...capabilities };
   }
 
+  /**
+   * Added (round 8): where this session's file tools read and write text files, and where Bash
+   * runs a foreground command, from the next call on: an ACP editor's buffers and terminals
+   * (`dawg acp`, ../contracts/client-access.ts). Checkpoints read and restore through the same
+   * files. Null puts both back here. Permission rules, hooks and limits are unchanged, and the
+   * session's subagents keep working here.
+   */
+  setClientAccess(access: ClientAccess | null): void {
+    this.#clientAccess = access;
+    this.#checkpoints.setFileAccess(access?.files ?? null);
+  }
+
   // -------------------------------------------------------------------------------------------
   // Answers
   // -------------------------------------------------------------------------------------------
@@ -2094,7 +2167,11 @@ export class SessionRuntime {
   async restoreFiles(checkpointId: string, overwrite: boolean): Promise<RestoreOutcome> {
     this.assertRewindable();
     const turn = this.checkpoint(checkpointId);
-    const outcome = await this.#checkpoints.restore(turn.turnId, { overwrite });
+    const outcome = await this.#checkpoints.restore(turn.turnId, { overwrite }).catch((error) => {
+      // Review fix (round 8): the helper that writes the files failed; say so in a sentence.
+      if (error instanceof PutBackFailed) throw new RuntimeError("InvalidState", error.message);
+      throw error;
+    });
     const changed = [...outcome.restored, ...outcome.deleted];
     if (outcome.outcome === "done" && changed.length > 0) {
       const start = turn.prompt.length > 200 ? `${turn.prompt.slice(0, 199)}…` : turn.prompt;
@@ -2153,6 +2230,7 @@ export class SessionRuntime {
    * Rewinding waits for the session to be still: no turn (`SessionBusy`), and no subagent left
    * working in the background (`InvalidState`), since its changes count in the checkpoints and it
    * would go on changing files after the rewind. The person stops it, or lets it finish, first.
+   * Review fix (round 8): no background command or monitor running either (`InvalidState`).
    */
   assertRewindable(): void {
     this.#assertOpen();
@@ -2167,6 +2245,31 @@ export class SessionRuntime {
       throw new RuntimeError(
         "InvalidState",
         `${working.length === 1 ? "A subagent is" : "Subagents are"} still working in the background: ${names}. Stop ${working.length === 1 ? "it" : "them"} or let ${working.length === 1 ? "it" : "them"} finish, then rewind.`,
+      );
+    }
+    // Review fix (round 8): nor a background command or monitor, the session's or a subagent's,
+    // which could change files (or put a link in their place) while they are put back.
+    const commands = [
+      ...this.backgroundTasks(),
+      ...(this.#agents?.list() ?? []).flatMap(
+        (a) => this.#agents?.runtimeOf(a.sessionId)?.backgroundTasks() ?? [],
+      ),
+    ].filter((t) => t.status === "running");
+    if (commands.length > 0) {
+      const one = commands.length === 1;
+      const short = (text: string) => {
+        const line = text.replace(/\s+/g, " ").trim();
+        return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+      };
+      const names = commands
+        .map((t) => {
+          const what = short(t.description ?? t.command);
+          return `${t.id} (${t.monitor === undefined ? what : `monitor: ${what}`})`;
+        })
+        .join(", ");
+      throw new RuntimeError(
+        "InvalidState",
+        `${one ? "A background command is" : "Background commands are"} still running: ${names}. Stop ${one ? "it" : "them"} first (${one ? "it" : "they"} could change files while dawg puts them back), then rewind.`,
       );
     }
   }
@@ -3006,6 +3109,59 @@ export class SessionRuntime {
       messages += tokens;
     }
     return { ...prefix.parts, messages };
+  }
+
+  /**
+   * Round 8: at a turn's start, reads the saved and plugin workflows again when they changed
+   * (../workflows/refresh.ts), and gives the notes about workflows that go with the prompt. A
+   * turn the engine started to wake the session gets none.
+   */
+  async #workflowNotes(
+    prompt: PromptInput,
+    options: { wake?: boolean; typed?: boolean },
+  ): Promise<{ notes: string[]; told: () => void }> {
+    const none = { notes: [], told: () => {} };
+    const workflows = this.#agents?.workflows;
+    if (workflows === undefined || this.#role !== null) return none;
+    try {
+      await workflows.refresh(this.#workflowPlugins());
+      if (options.wake === true) return none;
+      // Review (round 8): the keyword counts only in the person's own words, never in a failing
+      // check's log or content attached to the prompt.
+      return workflows.turnNotes({
+        text: personWords(prompt),
+        typed: options.typed === true,
+        offered: this.#toolMap.has(WORKFLOW_TOOL_NAME),
+      });
+    } catch {
+      return none;
+    }
+  }
+
+  /** Round 8: where the session's plugin workflows come from, to read them again on a change. */
+  #workflowPlugins(): PluginWorkflowSource {
+    const ctx = this.#ctx;
+    const store = pluginStoreDir(ctx.storeRoot);
+    const claude = claudePluginsDir(ctx.homeDir);
+    return {
+      signature: () =>
+        filesSignature([
+          path.join(store, INSTALLED_FILE),
+          path.join(store, MARKETPLACES_FILE),
+          path.join(store, CONSENT_FILE),
+          path.join(claude, INSTALLED_FILE),
+          // `enabledPlugins` lives in the settings files.
+          ...this.#settings.files.map((file) => file.path),
+        ]),
+      load: async () => {
+        const parts = await ctx.plugins.components(this.cwd, this.projectDir).catch(() => null);
+        if (parts === null) return null;
+        return {
+          workflows: parts.workflows,
+          folders: [store, claude, ...parts.plugins.map((plugin) => plugin.read.root)],
+        };
+      },
+    };
   }
 
   #emitUpdated(changed: string[]): void {
@@ -4004,6 +4160,11 @@ export class SessionRuntime {
       services: this.#ctx.services(),
       utility: this.#utilityModel(),
       ...(this.#lsp === null ? {} : { lsp: this.#lsp }),
+      // Round 8: an editor's buffers and terminal, when a client lends them.
+      ...(this.#clientAccess?.files === undefined ? {} : { files: this.#clientAccess.files }),
+      ...(this.#clientAccess?.terminal === undefined
+        ? {}
+        : { terminal: this.#clientAccess.terminal }),
       // Round 6: the LSP tool shows another file's code only where Read would not ask.
       readDecision: (file: string) =>
         this.#ctx.permissions.decide(
@@ -4133,6 +4294,8 @@ export class SessionRuntime {
       probeContext: () => this.#probeContext(),
       canAskPermission: () =>
         this.#role?.canAskPermission() ?? this.#capabilities.permissionPrompts,
+      // Round 8: tool input as the model writes it, for a client that asked (the main session's).
+      toolInputDeltas: this.#role === null && this.#capabilities.toolInputDeltas === true,
       // Round 7: auto mode's judge, asked only about calls auto mode leaves to it.
       autoMode: this.#autoModeJudge(),
       // A subagent's prompts are raised in its parent, labelled with it.
@@ -4149,6 +4312,8 @@ export class SessionRuntime {
           ...(restored.ask.request.workflow === undefined
             ? {}
             : { workflow: restored.ask.request.workflow }),
+          // Review (round 8): an "always" answer to it counts as once.
+          ...(restored.ask.request.onceOnly === true ? { onceOnly: true } : {}),
           wait: (signal) => this.#awaitRestored<PermissionResponse>(restored, signal),
         };
       },
@@ -4184,13 +4349,19 @@ export class SessionRuntime {
       onStop: (turn) =>
         this.#role !== null ? this.#subagentStopHooks(this.#role, turn) : this.#stopHooks(turn),
       hookStopRequested: () => this.#hookStop,
+      // Round 8: a workflow's stall watchdog hears of every part of a reply (watchStream).
+      streamed: (kind) => {
+        for (const watcher of this.#streamWatchers) watcher(kind);
+      },
       ...(this.#outputTurn === null ? {} : { structuredOutput: this.#outputTurn }),
       // A subagent's changes go to its parent's checkpoint (../agents/role.ts).
       fileChanges:
         this.#role?.fileChanges === undefined
           ? {
-              before: (turnId, paths) => this.#checkpoints.beforeChange(turnId, paths),
-              after: (_turnId, paths) => this.#checkpoints.afterChange(paths),
+              before: (turnId, paths, signal) =>
+                this.#checkpoints.beforeChange(turnId, paths, null, signal),
+              after: (_turnId, paths, signal) =>
+                this.#checkpoints.afterChange(paths, signal === undefined ? {} : { signal }),
             }
           : {
               before: (_turnId, paths) =>
@@ -4304,6 +4475,10 @@ export class SessionRuntime {
       monitors: getMonitorHub(this.#bag),
       tickMs: this.#ctx.limits.scheduleTickMs,
       idleGraceMs: this.#ctx.limits.scheduleIdleGraceMs,
+      // Round 8: durable tasks belong to the folder the session works in (../schedule/durable.ts).
+      ...(this.#ctx.durable === undefined
+        ? {}
+        : { durable: { hub: this.#ctx.durable, sessionId: this.id, folder: this.cwd } }),
       host: {
         now: () => this.#ctx.clock(),
         idle: () => this.#busy === null && !this.#closed && this.#closing === null && !this.#frozen,
@@ -4330,6 +4505,9 @@ export class SessionRuntime {
           ),
         loopPrompt: async () => (await readLoopPrompt(this.cwd, this.#ctx.homeDir)).text,
         modelSkill: (name) => this.#skills.find(name)?.modelInvocable === true,
+        // Review (round 8): durable tasks keep the mode they were made in and run only in it or
+        // a stricter one.
+        mode: () => this.#mode,
       },
     });
     this.#schedules = runner;
@@ -4398,6 +4576,12 @@ export class SessionRuntime {
         ctx.trust.allowsDefinition?.(source, id, this.projectDir) ??
         ctx.trust.allows(source, this.projectDir),
       workflowsOff: () => workflowsOff(this.#settings.files),
+      // Round 8: the size guideline, ultracode and the keyword trigger, and consent for a
+      // workflow the person saved into the project themselves.
+      workflowPreferences: () => workflowPreferences(this.#settings.files),
+      approveDefinition: async (source, id) => {
+        await ctx.trust.approveDefinition?.(source, id, this.projectDir);
+      },
       scheduler: () =>
         this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
       // Round 7 follow-up: a fork keeps the prefix whole (its cache), but cannot run
@@ -4419,7 +4603,8 @@ export class SessionRuntime {
       note: (text) => ctx.assembler.note({ type: "text", text }),
       fileChanges: (turnId, agent) => ({
         before: (paths) => this.#checkpoints.beforeChange(turnId, paths, agent),
-        after: (paths) => this.#checkpoints.afterChange(paths),
+        // Round 8: a subagent's change is on the disk, whatever the session's editor holds.
+        after: (paths) => this.#checkpoints.afterChange(paths, { local: true }),
       }),
       open: (input) =>
         openChildRuntime({

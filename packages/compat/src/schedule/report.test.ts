@@ -138,6 +138,27 @@ describe("scheduled prompts in the report", () => {
     expect(item).toMatchObject({ kind: "other", status: "not-supported" });
   });
 
+  it("lists a task file the repository ships as never run or imported, .dawg's too (round 8)", async () => {
+    await write(join(project, ".claude", "scheduled_tasks.json"), '{"tasks":[]}');
+    await write(join(project, ".dawg", "scheduled_tasks.json"), "not even JSON");
+    const items = (await scheduleReportItems({ projectDir: project, homeDir: home })).filter((i) =>
+      i.name.startsWith("Durable scheduled tasks"),
+    );
+    expect(items.map((i) => [i.name, i.source.origin, i.source.scope, i.status])).toEqual([
+      [
+        "Durable scheduled tasks: .claude/scheduled_tasks.json",
+        "claude",
+        "project",
+        "not-supported",
+      ],
+      ["Durable scheduled tasks: .dawg/scheduled_tasks.json", "dawg", "project", "not-supported"],
+    ]);
+    expect(items[0]?.notes).toEqual([
+      expect.stringMatching(/^Not run: a task file in the repository is project-supplied/),
+      "Not imported: Claude Code's documentation does not describe this file's fields.",
+    ]);
+  });
+
   it("reads the switches as the engine does", () => {
     for (const on of ["1", "true", "yes", " TRUE "]) expect(envSwitchOn(on)).toBe(true);
     for (const off of [undefined, "", "0", "false", "No", "off"])

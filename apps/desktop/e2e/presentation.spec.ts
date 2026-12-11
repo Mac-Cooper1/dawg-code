@@ -213,7 +213,7 @@ test("a key from ~/.dawg/keybindings.json runs its action, and the menu and Shor
   await expect(files.getByRole("row").filter({ hasText: "Keyboard shortcuts" })).toBeVisible({
     timeout: 10_000,
   });
-  await page.getByRole("button", { name: "Back to sessions" }).click();
+  await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
   await page.keyboard.press("Meta+J");
   await expect(main().getByRole("heading", { level: 1 })).toHaveText("Shortcuts");
   expect(pageErrors).toEqual([]);

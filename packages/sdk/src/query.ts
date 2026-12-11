@@ -11,7 +11,7 @@
  * process: what the engine has to say goes to `options.stderr`, and nowhere without it.
  */
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import {
@@ -31,22 +31,53 @@ import {
   type QuestionResponse,
   type SessionSnapshot,
   type SessionStatus,
+  type ToolInputDelta,
   type Usage,
 } from "@dawg/protocol";
+import { elicitationAnswer, elicitationRequest } from "./elicitation.ts";
 import { type EngineProcess, type EngineSettings, startEngineProcess } from "./engine-process.ts";
+import {
+  callbackFailedMessage,
+  hookMessages,
+  hookShown,
+  type Scrub,
+  scrubber,
+} from "./hook-messages.ts";
 import { HookCallbacks, type HookRegistration, hookRegistrations } from "./hooks.ts";
+import { agentInfos, mcpStatus, modelInfos } from "./info.ts";
 import { startToolServer, type ToolServer } from "./mcp-http.ts";
+import {
+  checkMoreOptions,
+  levelForBudget,
+  levelForModel,
+  type QuerySettings,
+  readQuerySettings,
+  replaysUserMessages,
+  skillNames,
+  toolNames,
+  wantedEffort,
+} from "./options.ts";
+import { rewindProblems, rewindRefusal, type WorkingFolder, workingFolders } from "./rewind.ts";
+import { SubagentMessages, toolResultBlock, usageOf, ZERO_USAGE } from "./subagents.ts";
 import { SdkServer } from "./tools.ts";
 import type {
+  AccountInfo,
+  AgentInfo,
   AssistantContentBlock,
   AssistantMessageBody,
+  EffortLevel,
+  McpServerConfig,
   McpServerStatus,
+  McpSetServersResult,
   MessageUsage,
+  ModelInfo,
   Options,
   PermissionMode,
   PermissionResult,
   PermissionUpdate,
   Query,
+  RewindFilesResult,
+  SDKControlInitializeResponse,
   SDKMessage,
   SDKPermissionDenial,
   SDKResultMessage,
@@ -54,7 +85,6 @@ import type {
   SDKUserMessage,
   SlashCommand,
   StreamEvent,
-  UserContentBlock,
 } from "./types.ts";
 
 const SDK_VERSION = (createRequire(import.meta.url)("../package.json") as { version: string })
@@ -169,13 +199,41 @@ class DawgQuery implements Query {
   readonly #replyUsage = new Map<string, MessageUsage>();
   readonly #toolCalls = new Map<string, { name: string; input: Record<string, unknown> }>();
   readonly #compactions = new Map<string, "auto" | "manual">();
-  #stream: { messageId: string; index: number; open: "text" | "thinking" | null } | null = null;
+  #stream: {
+    messageId: string;
+    index: number;
+    open: "text" | "thinking" | "tool" | null;
+    /** Round 8: each tool call's block, by its place among the reply's calls. */
+    tools: Map<number, number>;
+  } | null = null;
+  /** Round 8: the tools the replies called, by call id (hooks run before a call starts). */
+  readonly #callNames = new Map<string, string>();
   /** Requests waiting on `canUseTool`: what aborts each, and its turn. */
   readonly #asks = new Map<string, { controller: AbortController; turnId: string }>();
 
   readonly #notes: string[];
   /** `options.hooks`, as they were when the query was made. */
   readonly #hooks: HookRegistration[];
+
+  // Round 8.
+  readonly #subagents: SubagentMessages;
+  /** Messages made before the first one (SessionStart hooks, a failed callback), sent after it. */
+  #initSent = false;
+  #held: (() => SDKMessage)[] = [];
+  /** Takes the query's loopback address and token out of what hooks said. */
+  #scrub: Scrub = scrubber([]);
+  /** The `settings` option, once read. */
+  #querySettings: QuerySettings | null = null;
+  /** The session's working folders as it opened, for `rewindFiles()`'s checks (rewind.ts). */
+  #roots: WorkingFolder[] = [];
+  /** The effort level the query asks for (Claude Code's), and what it started with. */
+  #wantedEffort: EffortLevel | null = null;
+  #startEffort: EffortLevel | null = null;
+  #effort: string | null = null;
+  #effortLevels: readonly string[] = [];
+  #outputStyle = "default";
+  /** Ids `stopTask()` takes: subagents, workflow runs and background commands. */
+  readonly #tasks = new Map<string, "agent" | "workflow" | "background">();
 
   constructor(prompt: string | AsyncIterable<SDKUserMessage>, options: Options, notes: string[]) {
     this.#prompt = prompt;
@@ -186,6 +244,12 @@ class DawgQuery implements Query {
     });
     this.#partial = options.includePartialMessages === true;
     this.#includeEvents = options.dawg?.includeEvents === true;
+    this.#subagents = new SubagentMessages({
+      sessionId: () => this.#session(),
+      model: () => this.#model,
+      forwardText: options.forwardSubagentText === true,
+      push: (message) => this.#push(message),
+    });
     this.#stopped = new Promise((resolve) => {
       this.#resolveStopped = resolve;
     });
@@ -216,7 +280,11 @@ class DawgQuery implements Query {
         }
         return { value: undefined, done: true };
       }
-      await new Promise<void>((resolve) => this.#pullers.push(resolve));
+      await new Promise<void>((resolve) => {
+        this.#pullers.push(resolve);
+        // An opened session with no prompt waits for this (see #run_).
+        this.#wake();
+      });
     }
   }
 
@@ -281,7 +349,57 @@ class DawgQuery implements Query {
       this.#nextModel = target;
       return;
     }
-    await this.#request("session.setModel", { sessionId: this.#session(), model: target });
+    await this.#switchModel(target);
+  }
+
+  /** Switches model, then asks the new one for the query's effort (round 8). */
+  async #switchModel(model: string): Promise<void> {
+    const result = await this.#request("session.setModel", { sessionId: this.#session(), model });
+    this.#effort = result.effort;
+    this.#effortLevels = result.modelInfo?.effortLevels ?? [];
+    await this.#applyEffort();
+  }
+
+  /**
+   * Added (round 8): a reasoning budget, as an effort level the model offers. Null goes back to
+   * what the query started with.
+   */
+  async setMaxThinkingTokens(maxThinkingTokens: number | null): Promise<void> {
+    if (
+      maxThinkingTokens !== null &&
+      (!Number.isInteger(maxThinkingTokens) || maxThinkingTokens < 0)
+    ) {
+      throw new TypeError("setMaxThinkingTokens(): give a whole number of tokens, or null.");
+    }
+    await this.#mustBeOpen();
+    this.#wantedEffort =
+      maxThinkingTokens === null ? this.#startEffort : levelForBudget(maxThinkingTokens);
+    if (this.#wantedEffort === null) {
+      if (this.#effort !== null) {
+        this.#effort = (
+          await this.#request("session.setEffort", { sessionId: this.#session(), effort: null })
+        ).effort;
+      }
+      return;
+    }
+    await this.#applyEffort();
+  }
+
+  /** Asks the session for the query's effort, as a level its model offers. */
+  async #applyEffort(): Promise<void> {
+    const wanted = this.#wantedEffort;
+    if (wanted === null) return;
+    const level = levelForModel(wanted, this.#effortLevels);
+    if (level === null) {
+      this.#log(
+        `The model ${this.#model} has no effort levels, so the query's effort (${wanted}) has no effect.`,
+      );
+      return;
+    }
+    if (level === this.#effort) return;
+    this.#effort = (
+      await this.#request("session.setEffort", { sessionId: this.#session(), effort: level })
+    ).effort;
   }
 
   /** The commands a prompt can run: /compact, /clear and custom commands and skills. */
@@ -296,7 +414,180 @@ class DawgQuery implements Query {
 
   async mcpServerStatus(): Promise<McpServerStatus[]> {
     await this.#mustBeOpen();
-    return (await this.#mcpServers()).map((s) => ({ name: s.name, status: s.state }));
+    return (await this.#mcpServers()).map(mcpStatus);
+  }
+
+  /** Added (round 8): the endpoint's models; effort levels are known for the session's alone. */
+  async supportedModels(): Promise<ModelInfo[]> {
+    await this.#mustBeOpen();
+    const engine = this.#engine as EngineProcess;
+    const listed = await engine.models().catch((error: unknown) => {
+      this.#log(errorMessage(error));
+      return [];
+    });
+    return modelInfos(listed, { id: this.#model, effortLevels: this.#effortLevels });
+  }
+
+  /** Added (round 8): the agents the session can start, the query's own first. */
+  async supportedAgents(): Promise<AgentInfo[]> {
+    await this.#mustBeOpen();
+    const listed = await this.#request("project.subagents", { projectDir: this.#projectDir });
+    return agentInfos(this.#options.agents, listed.agents);
+  }
+
+  /** Added (round 8): restarts one of the session's MCP servers. */
+  async reconnectMcpServer(serverName: string): Promise<void> {
+    await this.#mustBeOpen();
+    const server = (await this.#mcpServers()).find((s) => s.name === serverName);
+    if (server === undefined) {
+      throw new Error(`reconnectMcpServer(): the session has no MCP server named ${serverName}.`);
+    }
+    if (server.scope === "session") {
+      throw new Error(
+        `reconnectMcpServer(): ${serverName} is one of the query's own servers (mcpServers), which dawg cannot restart while the session is open yet.`,
+      );
+    }
+    await this.#request("mcp.restart", { projectDir: this.#projectDir, name: serverName });
+  }
+
+  /**
+   * Added (round 8), refused: dawg's switch for a server is the person's own, kept in dawg's data
+   * folder beyond the query, so a library call must not flip it.
+   */
+  async toggleMcpServer(serverName: string, _enabled: boolean): Promise<void> {
+    throw new Error(
+      `toggleMcpServer(): dawg cannot turn ${serverName} on or off for one query yet: its switch is the person's and is kept beyond the query. Leave the server out of mcpServers, or deny its tools with disallowedTools.`,
+    );
+  }
+
+  /** Added (round 8), refused: a session's own servers are set when it opens. */
+  async setMcpServers(_servers: Record<string, McpServerConfig>): Promise<McpSetServersResult> {
+    throw new Error(
+      "setMcpServers(): dawg sets a session's own MCP servers when it opens (the mcpServers option) and cannot change them while it is open yet.",
+    );
+  }
+
+  /** Added (round 8): stops a background shell command, a subagent or a workflow run. */
+  async stopTask(taskId: string): Promise<void> {
+    if (typeof taskId !== "string" || taskId === "") {
+      throw new TypeError("stopTask(): give a task's id.");
+    }
+    await this.#mustBeOpen();
+    const sessionId = this.#session();
+    const kind = this.#tasks.get(taskId);
+    if (kind === "agent") await this.#request("subagent.stop", { sessionId, agentId: taskId });
+    else if (kind === "workflow")
+      await this.#request("workflow.cancel", { sessionId, runId: taskId });
+    else await this.#request("background.stop", { sessionId, taskId });
+  }
+
+  /** Added (round 8): the session as it opened, with what it offers. */
+  async initializationResult(): Promise<SDKControlInitializeResponse> {
+    await this.#mustBeOpen();
+    const [commands, agents, models, styles] = await Promise.all([
+      this.supportedCommands(),
+      this.supportedAgents(),
+      this.supportedModels(),
+      this.#request("outputStyles.list", {
+        projectDir: this.#projectDir,
+        sessionId: this.#session(),
+      }).catch(() => null),
+    ]);
+    return {
+      commands,
+      agents,
+      output_style: this.#outputStyle,
+      available_output_styles: styles === null ? [] : styles.styles.map((style) => style.name),
+      models,
+      account: {},
+      claude_code_version: (this.#engine as EngineProcess).version,
+    };
+  }
+
+  /** Added (round 8): there is no account for a local model. */
+  async accountInfo(): Promise<AccountInfo> {
+    await this.#mustBeOpen();
+    return {};
+  }
+
+  /**
+   * Added (round 8): puts the files back as they were before the prompt whose user message has
+   * this id (its checkpoint's). The conversation is left as it is. Review fix: nothing is written
+   * when a file changed since dawg's file tools wrote it, is no longer a plain file, or sits in a
+   * folder that is now a link (rewind.ts); the engine is never asked to overwrite.
+   */
+  async rewindFiles(
+    userMessageId: string,
+    options: { dryRun?: boolean } = {},
+  ): Promise<RewindFilesResult> {
+    if (typeof userMessageId !== "string" || userMessageId === "") {
+      throw new TypeError("rewindFiles(): give the id of a user message the session took.");
+    }
+    await this.#mustBeOpen();
+    if (this.#options.enableFileCheckpointing !== true) {
+      return {
+        canRewind: false,
+        error: "File rewinding is not enabled: set enableFileCheckpointing: true.",
+      };
+    }
+    const sessionId = this.#session();
+    const { checkpoints } = await this.#request("session.checkpoints", { sessionId });
+    const checkpoint = checkpoints.find((c) => c.id === userMessageId);
+    if (checkpoint === undefined) {
+      return { canRewind: false, error: "No file checkpoint found for this message." };
+    }
+    if (!checkpoint.tracked) {
+      return {
+        canRewind: false,
+        error: "This checkpoint's saved files are gone: it is older than the ones dawg keeps.",
+      };
+    }
+    if (this.#run !== null || this.#status === "working") {
+      return {
+        canRewind: false,
+        error:
+          "Files cannot be rewound while a turn runs: call interrupt() first, or rewind after the result.",
+      };
+    }
+    const problems = await rewindProblems(checkpoint.restore, this.#roots);
+    if (problems.length > 0) return { canRewind: false, error: rewindRefusal(problems) };
+    if (options.dryRun === true) {
+      return { canRewind: true, filesChanged: checkpoint.restore.map((step) => step.path) };
+    }
+    try {
+      const result = await this.#request("session.rewind", {
+        sessionId,
+        checkpointId: checkpoint.id,
+        action: "files",
+        overwrite: false,
+      });
+      // Changed between the check and the write: the engine wrote nothing.
+      if (result.outcome === "conflicts") {
+        return {
+          canRewind: false,
+          error: rewindRefusal(
+            result.conflicts.map((file) => ({
+              path: file,
+              why: "changed since dawg's file tools last wrote it",
+            })),
+          ),
+        };
+      }
+      const files = result.files ?? { restored: [], deleted: [], skipped: [] };
+      let links = 0;
+      for (const skipped of files.skipped) {
+        this.#log(`rewindFiles(): ${skipped.path} was left as it is: ${skipped.reason}.`);
+        const info = await lstat(skipped.path).catch(() => null);
+        if (info?.isSymbolicLink() === true) links += 1;
+      }
+      return {
+        canRewind: true,
+        filesChanged: [...files.restored, ...files.deleted],
+        skippedLinks: links,
+      };
+    } catch (error) {
+      return { canRewind: false, error: errorMessage(error) };
+    }
   }
 
   /** True once the session is open, false when the query ended (or ends) without one open. */
@@ -361,6 +652,22 @@ class DawgQuery implements Query {
     if (info === null || !info.isDirectory()) {
       throw new Error(`The working directory ${cwd} is not a folder dawg can open.`);
     }
+    // Round 8: the settings option, read (never written) before anything starts.
+    const extra = await readQuerySettings(options.settings, cwd);
+    this.#querySettings = extra;
+    for (const note of extra?.notes ?? []) this.#log(note);
+    if (
+      extra?.mode === "bypassPermissions" &&
+      options.permissionMode === undefined &&
+      options.allowDangerouslySkipPermissions !== true
+    ) {
+      throw new TypeError(
+        "query(): settings.permissions.defaultMode bypassPermissions needs allowDangerouslySkipPermissions: true.",
+      );
+    }
+    this.#wantedEffort = wantedEffort(options, extra?.effort ?? null);
+    this.#startEffort = this.#wantedEffort;
+    this.#checkStop();
 
     // In-process tools: one loopback server for all of them, which only this query's engine
     // can reach (it holds the server's token).
@@ -372,11 +679,26 @@ class DawgQuery implements Query {
     }
     // Hook callbacks are served there too, to the same engine alone.
     const hooks =
-      this.#hooks.length === 0 ? null : new HookCallbacks(this.#hooks, (line) => this.#log(line));
-    const settings = engineSettings(options, cwd);
+      this.#hooks.length === 0
+        ? null
+        : new HookCallbacks(
+            this.#hooks,
+            (line) => this.#log(line),
+            // Round 8: as documented, a failed callback is also an informational message.
+            (failure) =>
+              this.#pushAfterInit(() =>
+                callbackFailedMessage(failure, this.#session(), this.#scrub),
+              ),
+          );
+    const settings = engineSettings(options, cwd, extra);
     if (sdkServers.size > 0 || hooks !== null) {
       const server = await startToolServer(sdkServers, hooks ?? undefined);
       this.#toolServer = server;
+      // Whatever a hook says, the query's own address and token never reach a message.
+      this.#scrub = scrubber([
+        new URL(server.hookUrl(0)).host,
+        server.authorization.replace(/^Bearer /, ""),
+      ]);
       for (const name of sdkServers.keys()) mcpServers[name] = server.config(name);
       if (hooks !== null) {
         settings.hooks = {
@@ -392,7 +714,10 @@ class DawgQuery implements Query {
       permissionPrompts: answers,
       questions: answers,
       planApproval: answers,
-      elicitation: false,
+      // Round 8: MCP servers' requests for input go to onElicitation; without it they are declined.
+      elicitation: options.onElicitation !== undefined,
+      subagentEvents: true,
+      ...(this.#partial ? { toolInputDeltas: true } : {}),
     };
     this.#engine = await startEngineProcess({
       cwd,
@@ -414,9 +739,18 @@ class DawgQuery implements Query {
 
     const snapshot = await this.#orStop(this.#open(engine, cwd, mcpServers));
     this.#initialModel = this.#model;
+    await this.#orStop(this.#applyEffort());
     this.#push(await this.#init(engine, snapshot, cwd));
+    this.#initSent = true;
+    for (const make of this.#held.splice(0)) this.#push(make());
     this.#resolveReady(true);
 
+    if (typeof this.#prompt === "string" && this.#prompt.trim() === "") {
+      // Round 8: a resumed session opened with no prompt (to rewind its files, as documented)
+      // stays open until the caller asks for the next message or stops the query.
+      await this.#until(() => this.#queue.length === 0 && this.#pullers.length > 0);
+      return null;
+    }
     if (typeof this.#prompt === "string") {
       const run = await this.#runPrompt([{ type: "text", text: this.#prompt }]);
       // As the Agent SDK does: a one-prompt query that ends in error throws after its result,
@@ -461,15 +795,20 @@ class DawgQuery implements Query {
     // session's project is only known once it is open.
     if (approve && options.resume === undefined) await this.#approve(cwd);
 
+    const extra = this.#querySettings;
+    const model = options.model ?? extra?.model ?? undefined;
     const create = () => {
       const params: MethodParams<"session.create"> = { cwd, ...shared, promptFollows: true };
-      if (options.permissionMode !== undefined) params.mode = options.permissionMode;
-      if (options.model !== undefined) params.model = options.model;
+      const mode = options.permissionMode ?? extra?.mode ?? undefined;
+      if (mode !== undefined) params.mode = mode;
+      if (model !== undefined) params.model = model;
       // The caller's systemPrompt is for the main conversation: an `agent` named by settings
       // would take its place, so the session runs as no agent (subagents are unchanged).
       if (options.systemPrompt !== undefined) params.agent = null;
-      const dirs = (options.additionalDirectories ?? []).map((d) => path.resolve(cwd, d));
-      if (dirs.length > 0) params.additionalDirectories = dirs;
+      const dirs = [...(options.additionalDirectories ?? []), ...(extra?.directories ?? [])].map(
+        (d) => path.resolve(cwd, d),
+      );
+      if (dirs.length > 0) params.additionalDirectories = [...new Set(dirs)];
       return client.request("session.create", params);
     };
     const resume = (sessionId: string) =>
@@ -498,17 +837,19 @@ class DawgQuery implements Query {
     const id = snapshot.session.id;
     if (approve && options.resume !== undefined) await this.#approve(snapshot.session.projectDir);
     if (resumed) {
-      if (options.model !== undefined && options.model !== snapshot.session.model) {
-        const { model } = await client.request("session.setModel", {
-          sessionId: id,
-          model: options.model,
-        });
-        this.#model = model;
+      if (model !== undefined && model !== snapshot.session.model) {
+        const switched = await client.request("session.setModel", { sessionId: id, model });
+        this.#model = switched.model;
+        this.#effort = switched.effort;
+        this.#effortLevels = switched.modelInfo?.effortLevels ?? [];
       }
       // A session saved in bypassPermissions mode opens in it only with the switch; else it
       // goes back to default mode before anything runs.
+      // The query's mode wins over the saved one: the option's, else the settings option's
+      // (round 8 review fix; a bypass mode from either needed the switch, see #run_).
+      const asked = options.permissionMode ?? extra?.mode ?? undefined;
       const wanted =
-        options.permissionMode ??
+        asked ??
         (snapshot.session.mode === "bypassPermissions" &&
         options.allowDangerouslySkipPermissions !== true
           ? "default"
@@ -516,7 +857,7 @@ class DawgQuery implements Query {
       if (wanted !== undefined && wanted !== snapshot.session.mode) {
         const { mode } = await client.request("session.setMode", { sessionId: id, mode: wanted });
         this.#mode = mode;
-        if (options.permissionMode === undefined) {
+        if (asked === undefined) {
           this.#log(
             "The resumed session was in bypassPermissions mode; it runs in default mode, since allowDangerouslySkipPermissions is not set.",
           );
@@ -528,9 +869,10 @@ class DawgQuery implements Query {
         );
       }
       const have = new Set([snapshot.session.cwd, ...snapshot.additionalDirectories]);
-      for (const dir of options.additionalDirectories ?? []) {
+      for (const dir of [...(options.additionalDirectories ?? []), ...(extra?.directories ?? [])]) {
         const absolute = path.resolve(cwd, dir);
         if (have.has(absolute)) continue;
+        have.add(absolute);
         await client.request("session.command", {
           sessionId: id,
           name: "add-dir",
@@ -538,6 +880,15 @@ class DawgQuery implements Query {
         });
       }
     }
+    this.#roots = await workingFolders([
+      cwd,
+      snapshot.session.cwd,
+      snapshot.session.projectDir,
+      ...snapshot.additionalDirectories,
+      ...[...(options.additionalDirectories ?? []), ...(extra?.directories ?? [])].map((d) =>
+        path.resolve(cwd, d),
+      ),
+    ]);
     return snapshot;
   }
 
@@ -561,6 +912,8 @@ class DawgQuery implements Query {
     this.#status = snapshot.session.status;
     this.#model = snapshot.session.model ?? snapshot.modelInfo?.id ?? "";
     this.#mode = snapshot.session.mode;
+    this.#effort = snapshot.session.effort;
+    this.#effortLevels = snapshot.modelInfo?.effortLevels ?? [];
     this.#contextWindow = snapshot.usage?.contextWindow ?? snapshot.modelInfo?.contextWindow ?? 0;
     this.#totals = snapshot.usage === null ? { ...NO_TOTALS } : totalsOf(snapshot.usage);
     if (this.#run !== null) this.#run.before = { ...this.#totals };
@@ -584,6 +937,12 @@ class DawgQuery implements Query {
     const fromServers = servers
       .filter((s) => s.state === "connected")
       .flatMap((s) => s.tools.map((t) => t.name));
+    const styles = await this.#orStop(
+      this.#request("outputStyles.list", { projectDir: this.#projectDir, sessionId }).catch(
+        () => null,
+      ),
+    );
+    this.#outputStyle = styles?.active ?? "default";
     return {
       type: "system",
       subtype: "init",
@@ -599,11 +958,12 @@ class DawgQuery implements Query {
       slash_commands: this.#commands
         .filter((c) => c.kind !== "skill" && promptMayRun(c))
         .map((c) => c.name),
-      output_style: "default",
+      output_style: this.#outputStyle,
       skills: this.#commands
         .filter((c) => c.kind === "skill" && promptMayRun(c))
         .map((c) => c.name),
       plugins: [],
+      ...(this.#effort === null ? {} : { effort: this.#effort }),
     };
   }
 
@@ -629,7 +989,7 @@ class DawgQuery implements Query {
     if (this.#nextModel !== null) {
       const model = this.#nextModel;
       this.#nextModel = null;
-      await this.#orStop(this.#request("session.setModel", { sessionId: this.#session(), model }));
+      await this.#orStop(this.#switchModel(model));
     }
     const first = content[0];
     const command =
@@ -793,6 +1153,15 @@ class DawgQuery implements Query {
   }
 
   #handle(event: EngineEvent): void {
+    if (event.payload.sessionId !== this.#sessionId) {
+      // Round 8: a subagent's own session.
+      if (this.#subagents.has(event.payload.sessionId)) {
+        this.#subagents.observe(event);
+        this.#subagents.handle(event);
+      }
+      return;
+    }
+    this.#subagents.observe(event);
     if (this.#includeEvents) {
       this.#push({
         type: "dawg_event",
@@ -801,7 +1170,6 @@ class DawgQuery implements Query {
         event,
       });
     }
-    if (event.payload.sessionId !== this.#sessionId) return;
     if (event.event === "usage.updated") {
       this.#totals = totalsOf(event.payload.usage);
       this.#last = event.payload.usage.last;
@@ -818,15 +1186,21 @@ class DawgQuery implements Query {
       case "session.updated":
         if (event.payload.model !== null) this.#model = event.payload.model;
         this.#mode = event.payload.mode;
+        this.#effort = event.payload.effort;
+        if (event.payload.modelInfo !== null) {
+          this.#effortLevels = event.payload.modelInfo.effortLevels;
+        }
         break;
       case "turn.started":
         this.#turnsStarted += 1;
+        this.#replayPrompt(event.payload);
         break;
       case "turn.finished":
         this.#finished.set(event.payload.turnId, event.payload);
         this.#latest = event.payload;
         this.#stream = null;
         this.#toolCalls.clear();
+        this.#callNames.clear();
         this.#replyUsage.clear();
         for (const [requestId, ask] of this.#asks) {
           if (ask.turnId === event.payload.turnId) this.#cancelAsk(requestId);
@@ -834,14 +1208,26 @@ class DawgQuery implements Query {
         break;
       case "subagent.updated": {
         const agent = event.payload.agent;
+        this.#tasks.set(agent.agentId, "agent");
         if (agent.status === "queued" || agent.status === "running")
           this.#working.add(agent.agentId);
         else this.#working.delete(agent.agentId);
         break;
       }
+      case "workflow.updated":
+        this.#tasks.set(event.payload.run.runId, "workflow");
+        break;
+      case "background.updated":
+        this.#tasks.set(event.payload.task.taskId, "background");
+        break;
       case "message.started":
         if (this.#partial) {
-          this.#stream = { messageId: event.payload.messageId, index: -1, open: null };
+          this.#stream = {
+            messageId: event.payload.messageId,
+            index: -1,
+            open: null,
+            tools: new Map(),
+          };
           this.#pushStream({
             type: "message_start",
             message: this.#body(event.payload.messageId, [], null, ZERO_USAGE),
@@ -849,7 +1235,11 @@ class DawgQuery implements Query {
         }
         break;
       case "message.delta":
-        this.#streamText(event.payload.messageId, "text", event.payload.text);
+        if (event.payload.toolInput !== undefined) {
+          this.#streamToolInput(event.payload.messageId, event.payload.toolInput);
+        } else {
+          this.#streamText(event.payload.messageId, "text", event.payload.text);
+        }
         break;
       case "reasoning.delta":
         this.#streamText(event.payload.messageId, "thinking", event.payload.text);
@@ -857,6 +1247,8 @@ class DawgQuery implements Query {
       case "message.finished":
         this.#closeBlock();
         this.#reply = event.payload;
+        for (const call of event.payload.toolCalls)
+          this.#callNames.set(call.toolCallId, call.toolName);
         break;
       case "tool.started":
         this.#toolCalls.set(event.payload.toolCallId, {
@@ -897,6 +1289,27 @@ class DawgQuery implements Query {
       case "request.resolved":
         if (event.payload.outcome === "cancelled") this.#cancelAsk(event.payload.requestId);
         break;
+      case "elicitation.requested":
+        void this.#askElicitation(event.payload);
+        break;
+      case "hook.ran": {
+        const ran = event.payload;
+        if (!hookShown(ran.hook.event, this.#options.includeHookEvents === true)) break;
+        const toolName =
+          ran.toolCallId === null
+            ? null
+            : (this.#callNames.get(ran.toolCallId) ??
+              this.#toolCalls.get(ran.toolCallId)?.name ??
+              null);
+        let pair: ReturnType<typeof hookMessages> | null = null;
+        const made = () => {
+          pair ??= hookMessages(ran, toolName, this.#session(), this.#scrub);
+          return pair;
+        };
+        this.#pushAfterInit(() => made()[0]);
+        this.#pushAfterInit(() => made()[1]);
+        break;
+      }
       case "error":
         this.#log(`Error: ${event.payload.error.message}`);
         break;
@@ -978,6 +1391,67 @@ class DawgQuery implements Query {
     });
   }
 
+  /** Round 8: a piece of a tool call's input, as `input_json_delta` (includePartialMessages). */
+  #streamToolInput(messageId: string, piece: ToolInputDelta): void {
+    const stream = this.#stream;
+    if (!this.#partial || stream === null || stream.messageId !== messageId) return;
+    let block = stream.tools.get(piece.index);
+    // A call's first piece names it: it opens a block (a retried request starts over).
+    if (piece.toolName !== undefined || block === undefined) {
+      this.#closeBlock();
+      stream.index += 1;
+      block = stream.index;
+      stream.tools.set(piece.index, block);
+      stream.open = "tool";
+      this.#pushStream({
+        type: "content_block_start",
+        index: block,
+        content_block: {
+          type: "tool_use",
+          id: piece.toolCallId ?? "",
+          name: piece.toolName ?? "",
+          input: {},
+        },
+      });
+    }
+    // Pieces of a call whose block has closed (calls written at once) are left to its message.
+    if (piece.arguments === "" || stream.open !== "tool" || block !== stream.index) return;
+    this.#pushStream({
+      type: "content_block_delta",
+      index: block,
+      delta: { type: "input_json_delta", partial_json: piece.arguments },
+    });
+  }
+
+  /** Round 8: a message made before the first one waits for it (it needs the session's id). */
+  #pushAfterInit(make: () => SDKMessage): void {
+    if (this.#initSent) this.#push(make());
+    else this.#held.push(make);
+  }
+
+  /** Round 8: `extraArgs: { "replay-user-messages": null }`: the prompt, with its checkpoint's id. */
+  #replayPrompt(turn: EventPayload<"turn.started">): void {
+    if (!replaysUserMessages(this.#options) || turn.wake === true || turn.origin !== undefined) {
+      return;
+    }
+    const content: SDKUserMessage["message"]["content"] = turn.prompt.content.map((part) =>
+      part.type === "text"
+        ? { type: "text" as const, text: part.text }
+        : {
+            type: "image" as const,
+            source: { type: "base64" as const, media_type: part.mediaType, data: part.data },
+          },
+    );
+    this.#push({
+      type: "user",
+      uuid: turn.turnId,
+      session_id: this.#session(),
+      message: { role: "user", content },
+      parent_tool_use_id: null,
+      isReplay: true,
+    });
+  }
+
   #closeBlock(): void {
     const stream = this.#stream;
     if (stream === null || stream.open === null) return;
@@ -993,14 +1467,7 @@ class DawgQuery implements Query {
     const reply = this.#reply;
     if (reply === null) return;
     this.#reply = null;
-    const last = withUsage ? this.#last : null;
-    const cached = last?.cachedTokens ?? 0;
-    const usage: MessageUsage = {
-      input_tokens: Math.max(0, (last?.promptTokens ?? 0) - cached),
-      output_tokens: last?.completionTokens ?? 0,
-      cache_read_input_tokens: cached,
-      cache_creation_input_tokens: 0,
-    };
+    const usage: MessageUsage = usageOf(withUsage ? this.#last : null);
     this.#replyUsage.set(reply.messageId, usage);
     const stopReason = reply.toolCalls.length > 0 ? "tool_use" : "end_turn";
     if (this.#partial && this.#stream?.messageId === reply.messageId) {
@@ -1047,34 +1514,11 @@ class DawgQuery implements Query {
         tool_input: call.input,
       });
     }
-    const content: UserContentBlock[] = [];
-    for (const part of payload.content) {
-      if (part.type === "text") content.push({ type: "text", text: part.text });
-      else {
-        content.push({
-          type: "image",
-          source: { type: "base64", media_type: part.mediaType, data: part.data },
-        });
-      }
-    }
     this.#push({
       type: "user",
       uuid: randomUUID(),
       session_id: this.#session(),
-      message: {
-        role: "user",
-        content: [
-          {
-            type: "tool_result",
-            tool_use_id: payload.toolCallId,
-            content: content.filter((c) => c.type !== "tool_result") as (
-              | { type: "text"; text: string }
-              | { type: "image"; source: { type: "base64"; media_type: string; data: string } }
-            )[],
-            is_error: payload.outcome !== "success",
-          },
-        ],
-      },
+      message: { role: "user", content: [toolResultBlock(payload)] },
       parent_tool_use_id: null,
       tool_use_result: payload.display,
     });
@@ -1228,6 +1672,44 @@ class DawgQuery implements Query {
     );
   }
 
+  /**
+   * Round 8: an MCP server's request for input, answered by `onElicitation`. Its answer is
+   * checked against the form; one that does not fit is declined.
+   */
+  async #askElicitation(ask: EventPayload<"elicitation.requested">): Promise<void> {
+    const onElicitation = this.#options.onElicitation;
+    if (onElicitation === undefined) return;
+    const controller = this.#track(ask.requestId, ask.turnId);
+    const request = elicitationRequest(ask);
+    let answer: ReturnType<typeof elicitationAnswer>;
+    if (request === null) {
+      answer = { action: "decline", problem: "the request is too large to pass on" };
+    } else {
+      try {
+        answer = elicitationAnswer(
+          ask,
+          await onElicitation(request, { signal: controller.signal }),
+        );
+      } catch (error) {
+        answer = { action: "decline", problem: `the callback failed (${errorMessage(error)})` };
+      }
+    }
+    this.#asks.delete(ask.requestId);
+    if (answer.problem !== undefined && !controller.signal.aborted) {
+      this.#log(
+        `The MCP server ${ask.server}'s request for input was declined: ${answer.problem}.`,
+      );
+    }
+    await this.#answer(controller, () =>
+      this.#request("elicitation.respond", {
+        sessionId: ask.sessionId,
+        requestId: ask.requestId,
+        action: answer.action,
+        ...(answer.content === undefined ? {} : { content: answer.content }),
+      }),
+    );
+  }
+
   // -------------------------------------------------------------------------------------------
   // Plumbing
   // -------------------------------------------------------------------------------------------
@@ -1321,13 +1803,6 @@ class DawgQuery implements Query {
 // Helpers
 // ---------------------------------------------------------------------------------------------
 
-const ZERO_USAGE: MessageUsage = {
-  input_tokens: 0,
-  output_tokens: 0,
-  cache_read_input_tokens: 0,
-  cache_creation_input_tokens: 0,
-};
-
 const SETTING_SOURCES = ["user", "project", "local"] as const;
 
 /** The options dawg reads. */
@@ -1356,6 +1831,18 @@ const KNOWN_OPTIONS = new Set([
   "stderr",
   "strictMcpConfig",
   "systemPrompt",
+  // Round 8 (options.ts).
+  "effort",
+  "enableFileCheckpointing",
+  "extraArgs",
+  "forwardSubagentText",
+  "includeHookEvents",
+  "maxThinkingTokens",
+  "onElicitation",
+  "settings",
+  "skills",
+  "thinking",
+  "tools",
 ]);
 
 /**
@@ -1363,24 +1850,26 @@ const KNOWN_OPTIONS = new Set([
  * meant to stop, or change where things run or what is kept: refused rather than ignored. Other
  * options dawg does not know are reported on `stderr`.
  */
-const REFUSED_OPTIONS = new Set([
-  "tools",
-  "sandbox",
-  "permissionPromptToolName",
-  "spawnClaudeCodeProcess",
-  "executable",
-  "pathToClaudeCodeExecutable",
-  // Settings of the caller's own (rules, a deny list, managed policy), not read yet.
-  "settings",
-  "managedSettings",
-  // Flags for a Claude Code executable dawg does not run.
-  "extraArgs",
+const REFUSED_OPTIONS = new Map<string, string | null>([
+  ["sandbox", null],
+  ["permissionPromptToolName", null],
+  ["spawnClaudeCodeProcess", null],
+  ["executable", null],
+  ["pathToClaudeCodeExecutable", null],
+  // Managed policy is the organization's, read from where it puts it, not a query's option.
+  ["managedSettings", null],
   // false: dawg saves every session.
-  "persistSession",
-  // Limits on the skills and tools a session gets, and how tools are named or asked about.
-  "skills",
-  "toolAliases",
-  "permissionPrompts",
+  ["persistSession", null],
+  // How tools are named or asked about.
+  ["toolAliases", "dawg cannot route built-in tools to MCP tools yet"],
+  ["permissionPrompts", null],
+  // Round 8: refused with why.
+  [
+    "plugins",
+    "dawg loads plugins that are installed and turned on in settings, and cannot load a folder for one query yet",
+  ],
+  ["fallbackModel", "dawg cannot switch to another model when a request fails yet"],
+  ["sessionStore", "dawg keeps sessions in its own folder and cannot keep them elsewhere yet"],
 ]);
 
 /**
@@ -1392,7 +1881,10 @@ function checkOptions(prompt: unknown, options: Options): string[] {
     throw new TypeError(`query(): ${message}`);
   };
   if (typeof prompt === "string") {
-    if (prompt.trim() === "") fail("the prompt is empty.");
+    // Round 8: an empty prompt opens a resumed session alone (to rewind its files).
+    if (prompt.trim() === "" && options?.resume === undefined && options?.continue !== true) {
+      fail("the prompt is empty (an empty prompt only opens a session to resume).");
+    }
   } else if (
     prompt === null ||
     typeof prompt !== "object" ||
@@ -1489,6 +1981,7 @@ function checkOptions(prompt: unknown, options: Options): string[] {
     fail('systemPrompt is a string, a list of strings, or { type: "preset", append }.');
   }
   hookRegistrations(options.hooks, fail);
+  checkMoreOptions(options, fail);
   const format = options.outputFormat;
   if (
     format !== undefined &&
@@ -1506,8 +1999,11 @@ function checkOptions(prompt: unknown, options: Options): string[] {
     // Sessions are always saved, so asking for that is no change.
     if (key === "persistSession" && value === true) continue;
     if (REFUSED_OPTIONS.has(key)) {
+      const why = REFUSED_OPTIONS.get(key);
       fail(
-        `dawg does not support the option ${key} yet, and running without it could do what it was meant to prevent. Leave it out (see README.md).`,
+        why === null || why === undefined
+          ? `dawg does not support the option ${key} yet, and running without it could do what it was meant to prevent. Leave it out (see README.md).`
+          : `dawg does not support the option ${key}: ${why}. Leave it out (see README.md).`,
       );
     }
     notes.push(`dawg does not support the option ${key}; it has no effect.`);
@@ -1516,11 +2012,22 @@ function checkOptions(prompt: unknown, options: Options): string[] {
 }
 
 /** What the engine process is told on its side channel. */
-function engineSettings(options: Options, cwd: string): EngineSettings {
+function engineSettings(
+  options: Options,
+  cwd: string,
+  extra: QuerySettings | null,
+): EngineSettings {
+  // Round 8: the settings option's rules join the options', as one flag settings level.
   const settings: EngineSettings = {
-    allowedTools: options.allowedTools ?? [],
-    disallowedTools: options.disallowedTools ?? [],
+    allowedTools: [...(options.allowedTools ?? []), ...(extra?.allow ?? [])],
+    disallowedTools: [...(options.disallowedTools ?? []), ...(extra?.deny ?? [])],
   };
+  if (extra?.bypassDisabled === true) settings.bypassDisabled = true;
+  if (extra !== null && Object.keys(extra.env).length > 0) settings.settingsEnv = extra.env;
+  const tools = toolNames(options);
+  if (tools !== null) settings.tools = tools;
+  const skills = skillNames(options);
+  if (skills !== null) settings.skills = skills;
   const dawg = options.dawg ?? {};
   if (dawg.endpoint !== undefined) settings.endpoint = dawg.endpoint;
   // The keys go on the side channel, never in the engine's environment, where a command it runs
@@ -1535,7 +2042,8 @@ function engineSettings(options: Options, cwd: string): EngineSettings {
   if (dawg.modelFile !== undefined) settings.modelFile = path.resolve(cwd, dawg.modelFile);
   if (dawg.contextSize !== undefined) settings.contextSize = dawg.contextSize;
   if (dawg.sandbox === true) settings.sandbox = true;
-  if (options.model !== undefined) settings.model = options.model;
+  const model = options.model ?? extra?.model ?? undefined;
+  if (model !== undefined) settings.model = model;
   if (options.maxTurns !== undefined) settings.maxTurns = options.maxTurns;
   const system = options.systemPrompt;
   const joined = (value: string | string[]) => (Array.isArray(value) ? value.join("\n\n") : value);

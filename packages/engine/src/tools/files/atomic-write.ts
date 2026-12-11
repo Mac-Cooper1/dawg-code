@@ -22,10 +22,9 @@ export async function atomicWriteFile(
   options: AtomicWriteOptions = {},
 ): Promise<string> {
   const real = await followLink(target);
-  const temp = path.join(
-    path.dirname(real),
-    `.${path.basename(real)}.${randomBytes(6).toString("hex")}.dawg-tmp`,
-  );
+  // Review fix (round 8): a name of fixed length (22 bytes), as a restore's temporary files have
+  // (../../checkpoints/put-back.ts), so a file whose name has 233 to 255 bytes can be written too.
+  const temp = path.join(path.dirname(real), `.dawg-${randomBytes(6).toString("hex")}.tmp`);
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(temp, "wx", options.mode ?? 0o666);

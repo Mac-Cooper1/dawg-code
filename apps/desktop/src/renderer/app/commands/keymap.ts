@@ -5,7 +5,8 @@
  *
  * - A binding to an app action (`dawg:<id>`, or a documented action the app has, such as
  *   `app:interrupt`) adds those keys to the action. A key bound to something else, or to `null`,
- *   no longer does what it did by default.
+ *   no longer does what it did by default. A `null` takes the key only from the action it was
+ *   bound to: everything else in the window still gets it (round 8 review).
  * - `command:<name>` sends `/name` in the session the window shows.
  * - "Global" bindings work anywhere in the window but a dialog or menu; one without ⌃, ⌥ or ⌘
  *   waits while focus is in a text field, so typing stays typing. "Chat" bindings work in the
@@ -13,7 +14,10 @@
  * - A chord ("ctrl+k ctrl+s") waits up to three seconds for its next key.
  *
  * Menu accelerators follow (menu.ts): an action shows its first single-key binding, or its first
- * default key that no binding took. A chord cannot be a menu accelerator, so none is shown for it.
+ * default key that no binding took. A chord cannot be a menu accelerator: round 8 shows an
+ * action's chord after its label when it has no single key (main/menu.ts).
+ *
+ * Settings → Shortcuts changes the bindings (keymap-edit.ts).
  */
 import type {
   AppKeybinding,
@@ -35,7 +39,7 @@ import type { Command } from "./types.ts";
 export const CHORD_TIMEOUT_MS = 3000;
 
 /** The file's named keys, as `KeyboardEvent.key` has them. Mouse wheels are not keys here. */
-const NAMED_KEYS: Readonly<Record<string, string>> = {
+export const NAMED_KEYS: Readonly<Record<string, string>> = {
   escape: "Escape",
   enter: "Enter",
   tab: "Tab",
@@ -57,7 +61,12 @@ const NAMED_KEYS: Readonly<Record<string, string>> = {
  * mouse wheel, or the Windows key off a Mac).
  */
 export function strokeShortcut(stroke: KeystrokeInfo, os: PlatformOs): Shortcut | null {
-  const key = stroke.key.length === 1 ? stroke.key : NAMED_KEYS[stroke.key];
+  const key =
+    stroke.key.length === 1
+      ? stroke.key
+      : // Round 8: the function keys, "f1" to "f24", as the file writes them.
+        (NAMED_KEYS[stroke.key] ??
+        (/^f([1-9]|1\d|2[0-4])$/.test(stroke.key) ? stroke.key.toUpperCase() : undefined));
   if (key === undefined) return null;
   if (stroke.cmd && !usesCommandKey(os)) return null;
   return {
@@ -142,6 +151,37 @@ export function keyTaken(keymap: Keymap, shortcut: Shortcut): boolean {
       entry.binding.context === "Global" && first !== undefined && sameShortcut(first, shortcut)
     );
   });
+}
+
+/**
+ * Round 8 (review): true when a binding for the message field (a null included) takes these
+ * keys there, from the message field's own use of them (⇧Tab cycles the mode).
+ */
+export function chatKeyTaken(keymap: Keymap, shortcut: Shortcut): boolean {
+  return keymap.entries.some((entry) => {
+    const first = entry.chord[0];
+    return entry.binding.context === "Chat" && first !== undefined && sameShortcut(first, shortcut);
+  });
+}
+
+/**
+ * Round 8 (review): true when the binding that decides this press here is a null: the window's
+ * own shortcut for it does not run (a Global null is in `keyTaken` already; this covers a null
+ * for the message field). The press still reaches every other handler.
+ */
+export function pressUnbound(
+  keymap: Keymap,
+  press: KeyPress,
+  place: PressPlace,
+  os: PlatformOs,
+): boolean {
+  const entry = keymap.entries.find(
+    (candidate) =>
+      candidate.chord.length === 1 &&
+      applies(candidate, place) &&
+      pressMatches(press, candidate.chord[0] as Shortcut, os),
+  );
+  return entry?.target.kind === "unbind";
 }
 
 /**
@@ -310,6 +350,10 @@ export class KeymapMatcher {
       return { kind: "pending" };
     }
     const exact = candidates.find((entry) => entry.chord.length === presses.length);
-    return exact === undefined ? { kind: "none" } : { kind: "match", entry: exact };
+    // Round 8 (review): a null takes the keys only from the action they were bound to (the
+    // window's shortcuts check `keyTaken`; the message field's ⇧Tab, `chatKeyTaken`). The press
+    // is not the keymap's: it goes on to every other handler (Esc in Settings, a selection).
+    if (exact === undefined || exact.target.kind === "unbind") return { kind: "none" };
+    return { kind: "match", entry: exact };
   }
 }

@@ -6,29 +6,14 @@
  *
  * Review (round 7): control and direction-changing characters are shown as `\u{202e}` and the
  * like, as the CLI shows them, so nothing in the script can hide or reorder what the person reads.
+ * Review (round 8): every client writes the same characters out and breaks a script's lines where
+ * the interpreter does, with the shared `visibleText` and `scriptLines` (@dawg/protocol).
  */
-import type { WorkflowPlan, WorkflowSource } from "@dawg/protocol";
+import { scriptLines, visibleText, type WorkflowPlan, type WorkflowSource } from "@dawg/protocol";
 import { useId, useState } from "react";
 import { displayPath } from "../lib/format.ts";
 import type { TranscriptEnv } from "../transcript/env.ts";
 import styles from "./WorkflowPlan.module.css";
-
-/**
- * Text with its control characters (but tabs and line breaks) and its bidirectional controls
- * written out as `\u{…}`, so what is shown is what runs.
- */
-export function visibleText(text: string): string {
-  return text.replace(
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: these are what it finds
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
-    (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`,
-  );
-}
-
-/** A whole script, line by line: Windows line endings read as line breaks, anything else shown. */
-function visibleScript(script: string): string {
-  return script.split(/\r?\n/).map(visibleText).join("\n");
-}
 
 /**
  * Where the script comes from, in words. F4 review, finding 3: a plugin's workflow has the source
@@ -54,7 +39,8 @@ export function WorkflowPlanView({ plan, env }: { plan: WorkflowPlan; env: Trans
   const phasesId = useId();
   const path =
     plan.path === null ? null : visibleText(displayPath(plan.path, env.cwd, env.homeDir));
-  const lines = plan.script.split("\n").length;
+  const shown = scriptLines(plan.script);
+  const lines = shown.length;
   return (
     <div className={styles.plan}>
       <p className={styles.name}>
@@ -133,7 +119,7 @@ export function WorkflowPlanView({ plan, env }: { plan: WorkflowPlan; env: Trans
           // biome-ignore lint/a11y/noNoninteractiveTabindex: the script scrolls; keyboard users need to reach it
           tabIndex={0}
         >
-          <pre className={styles.code}>{visibleScript(plan.script)}</pre>
+          <pre className={styles.code}>{shown.join("\n")}</pre>
         </section>
       )}
     </div>

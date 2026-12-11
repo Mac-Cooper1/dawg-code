@@ -5,7 +5,6 @@
  * shell command that reads a slice of its cells instead.
  */
 import type { Stats } from "node:fs";
-import { readFile } from "node:fs/promises";
 import type { FileDisplay } from "@dawg/protocol";
 import type { ToolContext, ToolOutput } from "../../contracts/index.ts";
 import {
@@ -14,6 +13,7 @@ import {
   fileTracker,
   formatBytes,
   hashBytes,
+  readWholeFile,
   shellQuote,
 } from "../files/index.ts";
 import { errorResult } from "../files/messages.ts";
@@ -33,7 +33,7 @@ export async function readNotebook(
       `${filePath} is too large to read: ${formatBytes(stats.size)} (the limit for a notebook is ${formatBytes(MAX_NOTEBOOK_BYTES)}). Read a slice of its cells with a shell command, for example \`${slice}\`.`,
     );
   }
-  const bytes = await readFile(filePath, { signal: ctx.signal });
+  const bytes = await readWholeFile(ctx, filePath);
   const decoded = decodeText(bytes);
   if (decoded.kind === "binary") {
     return errorResult(`${filePath} is not a text file, so it cannot be a Jupyter notebook.`);

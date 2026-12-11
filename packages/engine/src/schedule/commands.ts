@@ -12,11 +12,13 @@
  *
  * `/tasks` lists what runs in the session besides its turns: scheduled prompts and loops, and
  * background commands and monitors; `/tasks cancel <id>` cancels or stops one. Round 7: and
- * workflow runs (../workflows), stopped with their agents the same way.
+ * workflow runs (../workflows), stopped with their agents the same way. Round 8: and the folder's
+ * durable tasks (./durable.ts).
  */
 import { CommandError, type CommandResult, type SlashCommand } from "../commands/types.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
+import { durableRunNote } from "./durable.ts";
 import { minutesText, parseLoopArguments } from "./interval.ts";
 import { readLoopPrompt } from "./loop-prompt.ts";
 import type { ScheduleRunner } from "./runner.ts";
@@ -31,6 +33,8 @@ function runnerOf(session: SessionRuntime, command: string): ScheduleRunner {
 
 const ONLY_WHILE_OPEN =
   "Loops and scheduled prompts run only while dawg is open and the session is idle.";
+const DURABLE_WHILE_OPEN =
+  "Durable tasks are kept for this folder across sessions and restarts, and run while dawg has a session of this folder open and idle.";
 
 export const loopCommand: SlashCommand = {
   name: "loop",
@@ -156,10 +160,19 @@ export const tasksCommand: SlashCommand = {
       if (state.tasks.length === 0 && runner?.selfPacedLoop == null) lines.push("None.");
       for (const t of state.tasks) {
         const kind =
-          t.loop === "fixed" ? "loop" : t.loop === "self-paced" ? "self-paced loop" : "task";
+          t.loop === "fixed"
+            ? "loop"
+            : t.loop === "self-paced"
+              ? "self-paced loop"
+              : t.durable === true
+                ? "durable task (this folder's)"
+                : "task";
         const reason = t.reason === null ? "" : ` (${oneLine(t.reason, 60)})`;
+        // Review (round 8): where a durable task runs, or that it does not.
+        const runs = durableRunNote(t);
+        const where = runs === null ? "" : ` (${runs})`;
         lines.push(
-          `- ${code(t.id)} ${kind}, ${t.humanSchedule}${reason}: next run ${runner?.timeText(t.nextFireAt)}. ${oneLine(t.prompt)}`,
+          `- ${code(t.id)} ${kind}, ${t.humanSchedule}${reason}${where}: next run ${runner?.timeText(t.nextFireAt)}. ${oneLine(t.prompt)}`,
         );
       }
       const loop = runner?.selfPacedLoop ?? null;
@@ -167,6 +180,10 @@ export const tasksCommand: SlashCommand = {
         lines.push(`- ${code(loop)} self-paced loop: an iteration is running now.`);
       }
       lines.push(state.inactiveReason ?? ONLY_WHILE_OPEN);
+      // Round 8: durable tasks outlast the session, but still run only while dawg runs.
+      if (state.tasks.some((t) => t.durable === true)) lines.push(DURABLE_WHILE_OPEN);
+      const problem = runner?.durableProblem() ?? null;
+      if (problem !== null) lines.push(problem);
       lines.push("");
     }
     const background = ctx.session.background();

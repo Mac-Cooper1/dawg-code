@@ -11,8 +11,21 @@
  *
  * Nothing runs: no script, no agent. The agents have no subagent of their own here (`agentId`
  * null), so the Tasks pane offers no transcript to open for them.
+ *
+ * Round 8: `workflow.pause` holds the run where it is (its next step waits for the resume),
+ * `workflow.restartAgent` starts a running agent's next attempt, and `workflow.save` keeps the
+ * script's name as a saved workflow (nothing is written to disk) and sends the session its
+ * workflow commands, so the `/` menu lists it.
  */
-import type { WorkflowAgent, WorkflowCounts, WorkflowPhase, WorkflowRun } from "@dawg/protocol";
+import type {
+  CommandInfo,
+  MethodResult,
+  WorkflowAgent,
+  WorkflowCounts,
+  WorkflowPhase,
+  WorkflowRun,
+  WorkflowSaveLocation,
+} from "@dawg/protocol";
 import { ErrorCodes, RpcError } from "@dawg/protocol";
 import type { MockClock } from "./api.ts";
 import { IDLE, WORKING } from "./generate.ts";
@@ -75,12 +88,33 @@ export interface WorkflowHost {
 interface LiveRun {
   run: WorkflowRun;
   timer: unknown;
+  /** Round 8: the step it waits on, taken again from its start after a resume. */
+  stage: number;
+}
+
+/** Round 8: an agent's attempts, the first one included, as in the real engine. */
+export const MOCK_MAX_ATTEMPTS = 6;
+
+/** Round 8: what `workflow.save` accepts as a name (the engine's rule). */
+const SAVE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** A name that can be typed as a command. */
+const TYPEABLE = /^[a-z][a-z0-9_-]*$/;
+
+/** Round 8: a saved workflow, by its file. */
+interface SavedWorkflow {
+  name: string;
+  location: WorkflowSaveLocation;
+  /** The project it was saved in; null for the person's own folder. */
+  projectDir: string | null;
+  description: string;
 }
 
 export class MockWorkflows {
   readonly #host: WorkflowHost;
   /** Runs still going, per session, by run id. */
   readonly #live = new Map<string, Map<string, LiveRun>>();
+  /** Round 8: what `workflow.save` kept, by path. */
+  readonly #saved = new Map<string, SavedWorkflow>();
   #counter = 0;
 
   constructor(host: WorkflowHost) {
@@ -174,6 +208,160 @@ export class MockWorkflows {
     return true;
   }
 
+  /** Round 8: `workflow.pause`. Its next step waits; the agent at work shows as it was. */
+  pause(session: MockSession, runId: string): { paused: boolean; reason: string | null } {
+    const live = this.#running(session, runId);
+    if (live === null) return { paused: false, reason: "That workflow has already ended." };
+    if (live.run.paused !== true) {
+      this.#host.clock.clearTimeout(live.timer);
+      live.timer = null;
+      this.#update(session, live, (run) => {
+        run.paused = true;
+      });
+    }
+    return { paused: true, reason: null };
+  }
+
+  /** Round 8: `workflow.resume`. The step it waited on starts again from its beginning. */
+  resume(session: MockSession, runId: string): { resumed: boolean; reason: string | null } {
+    const live = this.#running(session, runId);
+    if (live === null) return { resumed: false, reason: "That workflow has already ended." };
+    if (live.run.paused === true) {
+      this.#update(session, live, (run) => {
+        run.paused = false;
+      });
+      this.#next(session, live, live.stage);
+    }
+    return { resumed: true, reason: null };
+  }
+
+  /** Round 8: `workflow.restartAgent`. A running agent starts its next attempt. */
+  restartAgent(
+    session: MockSession,
+    runId: string,
+    index: number,
+  ): { restarted: boolean; reason: string | null } {
+    const live = this.#running(session, runId);
+    if (live === null) return { restarted: false, reason: "That workflow has already ended." };
+    const found = live.run.phases.flatMap((p) => p.agents).find((a) => a.index === index);
+    if (found === undefined) {
+      return { restarted: false, reason: `The workflow has no agent ${index}.` };
+    }
+    if (found.state !== "running") {
+      return { restarted: false, reason: "Only a running agent can be restarted." };
+    }
+    const attempt = (found.attempt ?? 1) + 1;
+    if (attempt > MOCK_MAX_ATTEMPTS) {
+      return {
+        restarted: false,
+        reason: `That agent has had all ${MOCK_MAX_ATTEMPTS} of its attempts.`,
+      };
+    }
+    const now = this.#host.clock.now();
+    this.#update(session, live, (run) => {
+      run.phases = run.phases.map((p) =>
+        p.agents.some((a) => a.index === index)
+          ? phase(
+              p.title,
+              p.agents.map((a) =>
+                a.index === index
+                  ? {
+                      ...a,
+                      attempt,
+                      retryReason: "restarted" as const,
+                      activity: null,
+                      startedAt: now,
+                    }
+                  : a,
+              ),
+              p.declared,
+            )
+          : p,
+      );
+    });
+    return { restarted: true, reason: null };
+  }
+
+  /**
+   * Round 8: `workflow.save`. Kept here, not written to disk; a name already saved there needs
+   * `overwrite`. The session is sent its workflow commands with the new one.
+   */
+  save(
+    session: MockSession,
+    runId: string,
+    options: { name?: string; location?: WorkflowSaveLocation; overwrite?: boolean },
+  ): MethodResult<"workflow.save"> {
+    const run = session.state.workflows.get(runId);
+    if (run === undefined) {
+      throw new RpcError(ErrorCodes.InvalidParams, `No workflow run ${runId} in this session.`);
+    }
+    const name = options.name ?? run.name;
+    if (!SAVE_NAME.test(name)) {
+      return {
+        saved: false,
+        path: null,
+        name,
+        exists: false,
+        reason:
+          "A saved workflow's name is letters, digits, dots, dashes and underscores, 64 at most, starting with a letter or digit.",
+      };
+    }
+    const location = options.location ?? "project";
+    const projectDir = location === "user" ? null : session.settings.projectDir;
+    const folder =
+      projectDir === null
+        ? `${this.#host.homeDir}/.dawg/workflows`
+        : `${projectDir}/.dawg/workflows`;
+    const path = `${folder}/${name}.js`;
+    if (this.#saved.has(path) && options.overwrite !== true) {
+      return {
+        saved: false,
+        path,
+        name,
+        exists: true,
+        reason: `A saved workflow called ${name} is already there.`,
+      };
+    }
+    this.#saved.set(path, { name, location, projectDir, description: run.description });
+    session.emit("workflowCommands.updated", { commands: this.commandsFor(session) });
+    return { saved: true, path, name, exists: false, reason: null };
+  }
+
+  /** Round 8: the saved workflows a session can run as commands: its project's, then the person's. */
+  commandsFor(session: MockSession): (CommandInfo & { workflow: true })[] {
+    const out: (CommandInfo & { workflow: true })[] = [];
+    const seen = new Set<string>();
+    const saved = [...this.#saved.values()].filter(
+      (s) => s.projectDir === null || s.projectDir === session.settings.projectDir,
+    );
+    // The project's own come first, as `.dawg` in the project wins over the person's folder.
+    saved.sort((a, b) => Number(a.projectDir === null) - Number(b.projectDir === null));
+    for (const s of saved) {
+      const command = s.name.toLowerCase();
+      if (!TYPEABLE.test(command) || seen.has(command)) continue;
+      seen.add(command);
+      out.push({
+        name: command,
+        description: s.description === "" ? "A saved workflow" : s.description,
+        argumentHint: "[args]",
+        source: s.location,
+        kind: "command",
+        workflow: true,
+      });
+    }
+    return out;
+  }
+
+  /** A run of the session still going, or null when it ended; unknown runs are refused. */
+  #running(session: MockSession, runId: string): LiveRun | null {
+    const live = this.#live.get(session.id)?.get(runId);
+    if (live !== undefined) return live;
+    if (!session.state.workflows.has(runId)) {
+      throw new RpcError(ErrorCodes.InvalidParams, `No workflow run ${runId} in this session.`);
+    }
+    return null;
+  }
+
   /** The session went away: its runs' timers stop. */
   forget(sessionId: string): void {
     for (const live of this.#live.get(sessionId)?.values() ?? []) {
@@ -203,7 +391,7 @@ export class MockWorkflows {
       resumedFrom: null,
       notes: [],
     };
-    const live: LiveRun = { run, timer: null };
+    const live: LiveRun = { run, timer: null, stage: 0 };
     let runs = this.#live.get(session.id);
     if (runs === undefined) {
       runs = new Map();
@@ -317,6 +505,7 @@ export class MockWorkflows {
     ];
     const current = stages[stage];
     if (current === undefined) return;
+    live.stage = stage;
     live.timer = this.#host.clock.setTimeout(() => {
       if (!this.#host.alive(session)) return;
       current.apply();
@@ -367,6 +556,8 @@ export class MockWorkflows {
       result: how.result ?? null,
       error: how.error ?? null,
       endedAt: now,
+      // Round 8: an ended run is no longer paused.
+      ...(live.run.paused === undefined ? {} : { paused: false }),
     };
     this.#live.get(session.id)?.delete(run.runId);
     session.emit("workflow.updated", { run });

@@ -1,5 +1,6 @@
 import type { Stats } from "node:fs";
 import { stat } from "node:fs/promises";
+import { FileAccessError } from "../../contracts/client-access.ts";
 
 export type PathProbe =
   | { kind: "missing" }
@@ -36,6 +37,8 @@ export function errorCode(error: unknown): string | undefined {
  * caller rethrows as a bug).
  */
 export function describeFsError(error: unknown, action: string, filePath: string): string | null {
+  // Round 8: a client that reads or writes the session's files says what went wrong itself.
+  if (error instanceof FileAccessError) return error.message;
   switch (errorCode(error)) {
     case "EACCES":
     case "EPERM":

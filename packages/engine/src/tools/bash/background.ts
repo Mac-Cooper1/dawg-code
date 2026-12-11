@@ -87,8 +87,9 @@ export interface TaskOutputRead {
 
 interface TaskRecord {
   info: BackgroundTaskInfo;
-  handle: ProcessHandle;
-  collector: OutputCollector;
+  handle: Pick<ProcessHandle, "terminate">;
+  /** Null for a group a foreground command left running: its output is not collected. */
+  collector: OutputCollector | null;
   graceMs: number;
   /** Resolves when the task has ended and its output file is complete. */
   done: Promise<void>;
@@ -121,11 +122,8 @@ export class BackgroundTasks {
   private readonly listeners = new Set<TaskFinishedListener>();
   private readonly updatedListeners = new Set<TaskUpdatedListener>();
   private unreported: string[] = [];
-  /**
-   * Process groups left behind by foreground commands (`nohup x &`), stopped with the rest.
-   * Each maps to the grace period between SIGINT and SIGKILL.
-   */
-  private readonly leftoverGroups = new Map<number, number>();
+  /** Review fix (round 8): the process group each leftover task (below) watches. */
+  private readonly leftoverGroups = new Map<string, number>();
   private counter = 0;
 
   start(options: StartTaskOptions): BackgroundTaskInfo {
@@ -241,7 +239,7 @@ export class BackgroundTasks {
 
   /** The last characters a task printed, for a short notice when it finishes. */
   recentOutput(id: string, maxChars: number): string {
-    return this.tasks.get(id)?.collector.recentText(maxChars) ?? "";
+    return this.tasks.get(id)?.collector?.recentText(maxChars) ?? "";
   }
 
   list(): BackgroundTaskInfo[] {
@@ -336,34 +334,85 @@ export class BackgroundTasks {
     return { ...record.info };
   }
 
-  /** Stops every running task and every leftover process group. For the end of a session. */
+  /** Stops every running task, leftover process groups included. For the end of a session. */
   async stopAll(reason: StopReason = "session_end"): Promise<void> {
     const pending = [...this.tasks.values()]
       .filter((r) => r.info.status === "running")
       .map((r) => this.stopRecord(r, reason));
-    const leftovers = [...this.leftoverGroups].map(async ([pgid, graceMs]) => {
-      this.leftoverGroups.delete(pgid);
-      if (!groupAlive(pgid)) return;
-      signalGroup(pgid, "SIGINT");
-      if (!(await waitUntil(() => !groupAlive(pgid), graceMs))) {
-        signalGroup(pgid, "SIGKILL");
-        await waitUntil(() => !groupAlive(pgid), 2000);
-      }
-      untrackGroup(pgid);
-    });
-    await Promise.all([...pending, ...leftovers]);
+    await Promise.all(pending);
   }
 
-  /** Remembers a process group a foreground command left running, to stop it with the rest. */
-  adoptLeftoverGroup(pgid: number, graceMs: number): void {
-    // Forget groups that have ended, so a reused id is never signalled.
-    for (const known of this.leftoverGroups.keys()) {
-      if (!groupAlive(known)) {
-        this.leftoverGroups.delete(known);
-        untrackGroup(known);
-      }
+  /**
+   * Remembers a process group a foreground command left running (`nohup x &`), to stop it with
+   * the rest. Review fix (round 8): it is listed as a running background command, described as
+   * left by `from.command`, so the person (and the model) can see it and stop it like one, and a
+   * rewind waits for it. Its output is not collected. It ends when the group has no process left.
+   */
+  adoptLeftoverGroup(
+    pgid: number,
+    graceMs: number,
+    from: { command: string; cwd: string },
+  ): BackgroundTaskInfo | undefined {
+    for (const [id, known] of this.leftoverGroups) {
+      if (known === pgid && this.tasks.get(id)?.info.status === "running") return undefined;
     }
-    this.leftoverGroups.set(pgid, graceMs);
+    this.counter += 1;
+    const id = `bash-${this.counter}`;
+    const line = from.command.replace(/\s+/g, " ").trim();
+    const info: BackgroundTaskInfo = {
+      id,
+      command: from.command,
+      description: `Left running by: ${line.length > 80 ? `${line.slice(0, 79)}…` : line}`,
+      cwd: from.cwd,
+      outputPath: "",
+      status: "running",
+      exitCode: null,
+      signal: null,
+      stopReason: null,
+      startedAt: Date.now(),
+      endedAt: null,
+      outputBytes: 0,
+    };
+    let ended = false;
+    let resolveDone = () => {};
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      clearInterval(watch);
+      this.leftoverGroups.delete(id);
+      untrackGroup(pgid);
+      info.endedAt = Date.now();
+      info.status = info.stopReason !== null ? "stopped" : "completed";
+      // The model heard of it when it was left running; it has no output to point to.
+      notify(this.updatedListeners, info);
+      notify(this.listeners, info);
+      resolveDone();
+    };
+    // Checked now and then; the group's id is never signalled once it is gone.
+    const watch = setInterval(() => {
+      if (!groupAlive(pgid)) end();
+    }, 500);
+    watch.unref();
+    const handle = {
+      terminate: async (grace: number) => {
+        if (ended) return;
+        if (groupAlive(pgid)) {
+          signalGroup(pgid, "SIGINT");
+          if (!(await waitUntil(() => !groupAlive(pgid), grace))) {
+            signalGroup(pgid, "SIGKILL");
+            await waitUntil(() => !groupAlive(pgid), 2000);
+          }
+        }
+        end();
+      },
+    };
+    this.leftoverGroups.set(id, pgid);
+    this.tasks.set(id, { info, handle, collector: null, graceMs, done, readOffset: 0 });
+    notify(this.updatedListeners, info);
+    return { ...info };
   }
 
   /**
