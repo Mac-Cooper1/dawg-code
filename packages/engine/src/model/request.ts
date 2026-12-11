@@ -230,6 +230,17 @@ export function buildChatBody(
     body.tools = toChatTools(request.tools, endpoint.kind === "bundled");
     if (request.toolChoice !== undefined) body.tool_choice = request.toolChoice;
   }
+  // Round 9: the OpenAI shape Ollama and LM Studio document for a schema the reply must follow.
+  if (request.responseFormat !== undefined) {
+    body.response_format = {
+      type: "json_schema",
+      json_schema: {
+        name: request.responseFormat.name,
+        strict: true,
+        schema: request.responseFormat.schema,
+      },
+    };
+  }
   body.stream = true;
   if (options.includeUsage) body.stream_options = { include_usage: true };
   if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens;

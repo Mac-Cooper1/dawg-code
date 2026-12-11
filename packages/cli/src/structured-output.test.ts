@@ -94,6 +94,45 @@ describe("--json-schema", () => {
       stopReason: "completed",
       structuredOutput: { output: { name: "Rex", legs: 4 }, rejected: 0, limitReached: false },
     });
+    // Round 9: and on the result line, under the documented name.
+    expect(jsonLines(result.stdout).at(-1)).toMatchObject({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      structured_output: { name: "Rex", legs: 4 },
+    });
+  });
+
+  it("ends stream-json with error_max_structured_output_retries when the attempts run out", async () => {
+    h = await startHarness({ script: [text("Rex."), text("Rex, really.")] });
+    const result = await h.run(
+      [
+        "-p",
+        "describe a dog",
+        "--json-schema",
+        SCHEMA,
+        "--output-format",
+        "stream-json",
+        ...endpointArgs(),
+      ],
+      { env: { MAX_STRUCTURED_OUTPUT_RETRIES: "2" } },
+    );
+    expect(result.code).toBe(EXIT.error);
+    const last = jsonLines(result.stdout).at(-1) as unknown as Record<string, unknown>;
+    expect(last).toMatchObject({
+      type: "result",
+      subtype: "error_max_structured_output_retries",
+      is_error: true,
+      num_turns: 2,
+      stop_reason: null,
+    });
+    expect(last.errors).toEqual([
+      expect.stringContaining(
+        "The model gave no answer that matches the output schema in 2 attempts",
+      ),
+    ]);
+    expect(last).not.toHaveProperty("structured_output");
+    expect(last).not.toHaveProperty("result");
   });
 
   it("prints only the answer, as JSON, with text output", async () => {

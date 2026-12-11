@@ -103,7 +103,9 @@ export class RecordingError extends Error {
 }
 
 /**
- * Parses a JSONL recording. Blank lines are skipped. Every line must be a known event whose
+ * Parses a JSONL recording. Blank lines are skipped, and so is the result line `dawg -p
+ * --output-format stream-json` ends with (round 9: an object with `type: "result"` and no
+ * `event`), so a capture still drops in as it is. Every other line must be a known event whose
  * payload passes its schema; anything else throws a `RecordingError` naming the file and line.
  */
 export function parseRecording(text: string, fileName = "recording"): EngineEvent[] {
@@ -117,6 +119,7 @@ export function parseRecording(text: string, fileName = "recording"): EngineEven
     } catch (error) {
       throw new RecordingError(`${fileName}:${index + 1}: not JSON (${String(error)})`);
     }
+    if (isResultLine(value)) return;
     const item = z.object({ event: z.string(), payload: z.unknown() }).safeParse(value);
     if (!item.success) {
       throw new RecordingError(`${fileName}:${index + 1}: expected {"event", "payload"}`);
@@ -134,6 +137,15 @@ export function parseRecording(text: string, fileName = "recording"): EngineEven
     out.push(parsed.event);
   });
   return out;
+}
+
+function isResultLine(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { type?: unknown }).type === "result" &&
+    !("event" in value)
+  );
 }
 
 /** Serialises events as a JSONL recording (one event per line, trailing newline). */
