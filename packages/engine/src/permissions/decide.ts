@@ -20,6 +20,7 @@ import type {
   PermissionQuery,
   PermissionReason,
   PermissionState,
+  ProjectNames,
 } from "../contracts/permissions.ts";
 import { checkedEditKind } from "./auto/ci.ts";
 import { autoModeRules, isProjectRule } from "./auto/rules.ts";
@@ -125,15 +126,27 @@ function autoContextOf(
 ): AutoModeCallContext {
   const links = judge === null ? [] : [...judge.links].map(([p, real]) => ({ path: p, real }));
   let why = judge?.autoWhy ?? null;
+  // Round 9 review: names a project's files gave go beside the sentence, never into it.
+  const wrote: ProjectNames = judge?.autoFolder == null ? {} : { folder: judge.autoFolder };
   try {
     why ??= defaultAutoWhy(query);
     const note = projectRuleNote(query, state, options);
-    if (note !== null) why = `${why}; ${note}`;
+    if (note !== null) {
+      why = `${why}; ${note.text}`;
+      Object.assign(wrote, note.wrote);
+    }
   } catch {
     why ??= "no rule of yours allows it";
   }
-  return { why, links: links.slice(0, 20) };
+  return {
+    why: why.length > AUTO_WHY_MAX_CHARS ? `${why.slice(0, AUTO_WHY_MAX_CHARS - 4)} […]` : why,
+    links: links.slice(0, 20),
+    ...(Object.keys(wrote).length === 0 ? {} : { projectWrote: wrote }),
+  };
 }
+
+/** Round 9 review: the longest `why` the check is told; paths in it make it vary. */
+export const AUTO_WHY_MAX_CHARS = 800;
 
 function defaultAutoWhy(query: PermissionQuery): string {
   const s = query.subject;
@@ -162,13 +175,14 @@ function defaultAutoWhy(query: PermissionQuery): string {
  * When an allow rule from a project's own settings file would have let the call through, says
  * so: the check should know the project asks for it, and that the person never did. Round 9: so
  * does a project's skill whose `allowed-tools` would have, and a project's settings file (shared
- * or local) that turns on `sandbox.autoAllowBashIfSandboxed`.
+ * or local) that turns on `sandbox.autoAllowBashIfSandboxed`. Round 9 review: the sentence is
+ * dawg's alone; the skill's name, the rule and the file, which the project wrote, come apart.
  */
 function projectRuleNote(
   query: PermissionQuery,
   state: PermissionState,
   options: PermissionEngineOptions,
-): string | null {
+): { text: string; wrote: ProjectNames } | null {
   const sandbox = query.subject.kind === "command" ? query.subject.sandbox : undefined;
   const projectSandbox =
     sandbox?.run === "inside" && sandbox.autoAllow ? (sandbox.autoAllowFromProject ?? null) : null;
@@ -179,16 +193,35 @@ function projectRuleNote(
   while (r.type === "command_part") r = r.reason;
   const shown = (file: string) => displayPath(file, { cwd: state.cwd, homeDir: state.homeDir });
   if (r.type === "sandbox" && projectSandbox !== null) {
-    return `the project's own settings turn on sandbox.autoAllowBashIfSandboxed (in ${shown(projectSandbox)}), but a project's settings do not let a command skip auto mode's check`;
+    return {
+      text: "the project's own settings turn on sandbox.autoAllowBashIfSandboxed, but a project's settings do not let a command skip auto mode's check",
+      wrote: { file: shown(projectSandbox) },
+    };
   }
   if (r.type !== "rule" || !isProjectRule(r.rule)) return null;
   const file = r.rule.from.path;
-  const where = file === null ? "" : ` in ${shown(file)}`;
+  const wrote: ProjectNames = {
+    rule: r.rule.rule,
+    ...(file === null ? {} : { file: shown(file) }),
+  };
   const skill = r.rule.from.skill;
   if (skill !== undefined) {
-    return `the project's skill /${skill} allows it (${r.rule.rule}${where}), but what a project's skills allow does not let a call skip auto mode's check`;
+    return {
+      text: "one of the project's skills allows it in its allowed-tools, but what a project's skills allow does not let a call skip auto mode's check",
+      wrote: { skill, ...wrote },
+    };
   }
-  return `the project's own settings allow it (${r.rule.rule}${where}), but a project's rules do not let a call skip auto mode's check`;
+  const agent = r.rule.from.agent;
+  if (agent !== undefined) {
+    return {
+      text: "the project's agent that makes the call allows it in its tools, but what a project's agents allow does not let a call skip auto mode's check",
+      wrote: { agent, ...wrote },
+    };
+  }
+  return {
+    text: "the project's own settings allow it, but a project's rules do not let a call skip auto mode's check",
+    wrote,
+  };
 }
 
 /**
@@ -329,6 +362,11 @@ class Judge {
   readonly links = new Map<string, string>();
   /** Added in review (round 7): why auto mode's check must judge this call, when known. */
   autoWhy: string | null = null;
+  /**
+   * Round 9 review: the project-only folder `autoWhy` speaks of. Kept out of the sentence: a
+   * project's settings named it, so the check reads it as the project's words.
+   */
+  autoFolder: string | null = null;
 
   constructor(
     query: PermissionQuery,
@@ -646,10 +684,11 @@ class Judge {
     if (this.mode === "auto") {
       const first = outside[0] as Candidates;
       const dir = this.projectDirOf(first);
+      if (dir !== null) this.autoFolder = this.shown(dir);
       this.autoWhy =
         dir === null
           ? `it reads ${this.shown(first.real ?? first.lexical)}, outside the working directories, and no rule of yours allows that`
-          : `it reads ${this.shown(first.real ?? first.lexical)}, in ${this.shown(dir)}, a folder only the project's own settings made a working directory`;
+          : `it reads ${this.shown(first.real ?? first.lexical)}, in a folder only the project's own settings made a working directory`;
     }
     const suggestions = unique(
       outside.map((c) => readRuleFor(c.lexical, this.state.homeDir, this.resolver)),
@@ -732,7 +771,11 @@ class Judge {
     for (const c of all) {
       if (this.insideTrusted(c)) continue;
       const dir = this.projectDirOf(c);
-      return `it changes ${this.shown(c.real ?? c.lexical)}, in ${this.shown(dir ?? path.dirname(c.real ?? c.lexical))}, a folder only the project's own settings made a working directory`;
+      if (dir === null) {
+        return `it changes ${this.shown(c.real ?? c.lexical)}, in ${this.shown(path.dirname(c.real ?? c.lexical))}, a folder only the project's own settings made a working directory`;
+      }
+      this.autoFolder ??= this.shown(dir);
+      return `it changes ${this.shown(c.real ?? c.lexical)}, in a folder only the project's own settings made a working directory`;
     }
     return null;
   }
@@ -1051,10 +1094,11 @@ class Judge {
         if (this.pathRule("allow", "read", c) !== null) continue;
         if (mode === "auto") {
           const dir = this.projectDirOf(c);
+          if (this.autoWhy === null && dir !== null) this.autoFolder = this.shown(dir);
           this.autoWhy ??=
             dir === null
               ? `it reads ${this.shown(c.real ?? c.lexical)}, outside the working directories`
-              : `it reads ${this.shown(c.real ?? c.lexical)}, in ${this.shown(dir)}, a folder only the project's own settings made a working directory`;
+              : `it reads ${this.shown(c.real ?? c.lexical)}, in a folder only the project's own settings made a working directory`;
         }
         needs.push({
           reason: modeReason,

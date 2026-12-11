@@ -10,13 +10,15 @@
  *   asks, one at a time, and nothing at all when they wrote no entries. Outside a session, so its
  *   usage is not counted in any session's. Round 9: the person can stop it (the client cancels
  *   the request): the side request ends, and a model still loading is no longer waited for.
+ *   Round 9 review: its time limit counts from the request, a model still loading included, so
+ *   the answer always comes within it (the app waits a little longer).
  */
 import path from "node:path";
 import type { AutoModeSettings } from "@dawg/compat";
 import type { Handlers } from "@dawg/protocol";
 import type { Engine } from "../../runtime/engine.ts";
 import { RuntimeError } from "../../runtime/errors.ts";
-import { critiqueAutoMode } from "./critique.ts";
+import { CRITIQUE_TIMEOUT_MS, critiqueAutoMode } from "./critique.ts";
 import { DEFAULT_LISTS } from "./defaults.ts";
 import { inspectAutoMode, ownAutoModeSettings } from "./effective.ts";
 import {
@@ -84,21 +86,35 @@ export interface AutoModeHandlerOptions {
 /** What the review answers once the person stopped it. */
 const STOPPED = { kind: "failed", reason: "The review was stopped." } as const;
 
-/** `work`, or null as soon as `signal` aborts. */
-async function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | null> {
-  if (signal.aborted) return null;
+/** `work`; "stopped" as soon as `signal` aborts; "late" once `ms` have passed. */
+async function unlessStopped<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+  ms: number,
+): Promise<T | "stopped" | "late"> {
+  if (signal.aborted) return "stopped";
   let onAbort: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       work,
-      new Promise<null>((resolve) => {
-        onAbort = () => resolve(null);
+      new Promise<"stopped">((resolve) => {
+        onAbort = () => resolve("stopped");
         signal.addEventListener("abort", onAbort, { once: true });
+      }),
+      new Promise<"late">((resolve) => {
+        timer = setTimeout(() => resolve("late"), Math.max(0, ms));
       }),
     ]);
   } finally {
+    clearTimeout(timer);
     if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
   }
+}
+
+/** "120 s", as the review's own time-out says it. */
+function seconds(ms: number): string {
+  return ms >= 1_000 ? `${Math.round(ms / 1000)} s` : `${ms} ms`;
 }
 
 export function autoModeHandlers(
@@ -127,6 +143,10 @@ export function autoModeHandlers(
     "autoMode.critique": async (_params, rpc) => {
       if (reviewing) throw new RuntimeError("InvalidState", "A review is already running.");
       reviewing = true;
+      // Round 9 review: one limit for all of it, from now.
+      const limitMs = options.critiqueTimeoutMs ?? CRITIQUE_TIMEOUT_MS;
+      const started = Date.now();
+      const left = () => limitMs - (Date.now() - started);
       try {
         const settings = await within(
           options.inspectTimeoutMs ?? INSPECT_TIMEOUT_MS,
@@ -136,24 +156,31 @@ export function autoModeHandlers(
         const notes = replacedListNotes(settings);
         // Nothing of the person's to review: no model is needed, and nothing is sent.
         if (customAutoModeEntries(settings).length === 0) return { kind: "nothing", notes };
-        let target: Awaited<ReturnType<Engine["sideTarget"]>> | null;
+        let target: Awaited<ReturnType<Engine["sideTarget"]>> | "stopped" | "late";
         try {
-          // Round 9: a model that is still loading is not waited for once the person stops.
+          // Round 9: a model that is still loading is not waited for once the person stops,
+          // nor past the review's limit (round 9 review).
           const connecting = engine.sideTarget();
           connecting.catch(() => {});
-          target = await unlessStopped(connecting, rpc.signal);
+          target = await unlessStopped(connecting, rpc.signal, left());
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);
           return { kind: "failed", reason: `No model could take the review: ${detail}` };
         }
-        if (target === null) return STOPPED;
+        if (target === "stopped") return STOPPED;
+        if (target === "late" || left() <= 0) {
+          return {
+            kind: "failed",
+            reason: `No model was ready to review the entries within ${seconds(limitMs)}.`,
+          };
+        }
         const result = await critiqueAutoMode({
           target,
           settings,
           signal: rpc.signal,
-          ...(options.critiqueTimeoutMs === undefined
-            ? {}
-            : { timeoutMs: options.critiqueTimeoutMs }),
+          // What is left of the limit once the model was ready.
+          timeoutMs: left(),
+          limitMs,
         });
         if (result.kind === "nothing") return { kind: "nothing", notes };
         if (result.kind === "failed") return { kind: "failed", reason: result.reason };

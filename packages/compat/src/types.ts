@@ -28,6 +28,8 @@ export interface SettingsFileRef {
    * name, so a project's skill is named as such (engine `permissions/auto/rules.ts`).
    */
   skill?: string;
+  /** Round 9 review: set on a rule an agent's `tools` grant, by the agent's name, likewise. */
+  agent?: string;
 }
 
 /** One permission rule exactly as written, for example `Bash(npm run test *)`. */

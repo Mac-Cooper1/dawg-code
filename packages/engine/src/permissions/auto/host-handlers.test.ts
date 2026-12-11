@@ -372,6 +372,47 @@ describe("autoMode.critique", () => {
   });
 });
 
+describe("the review's time limit (round 9 review)", () => {
+  it("counts a model still loading: none ready within it is a failure, at the limit", async () => {
+    h = await startHarness({ script: [] });
+    await put(dawgFile(h), { autoMode: { allow: ["Mine"] } });
+    const handlers = autoModeHandlers({ sideTarget: () => new Promise(() => {}) }, h.home, {
+      critiqueTimeoutMs: 300,
+    });
+    const started = Date.now();
+    expect(await handlers["autoMode.critique"]({}, rpc())).toEqual({
+      kind: "failed",
+      reason: "No model was ready to review the entries within 300 ms.",
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("leaves the review what is left of it once the model is ready", async () => {
+    h = await startHarness({ script: [stalled()] });
+    await put(dawgFile(h), { autoMode: { allow: ["Mine"] } });
+    const engine = h.engine;
+    const handlers = autoModeHandlers(
+      {
+        sideTarget: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          return engine.sideTarget();
+        },
+      },
+      h.home,
+      { critiqueTimeoutMs: 1_200 },
+    );
+    const started = Date.now();
+    const result = await handlers["autoMode.critique"]({}, rpc());
+    const took = Date.now() - started;
+    expect(result).toEqual({
+      kind: "failed",
+      reason: "The model took longer than 1 s to review the entries.",
+    });
+    // Without the round 9 review fix the review got its whole limit after the 800 ms.
+    expect(took).toBeLessThan(1_800);
+  });
+});
+
 describe("the check's model (round 9)", () => {
   it("names CLAUDE_CODE_AUTO_MODE_MODEL from the person's file, mapped", async () => {
     h = await startHarness();

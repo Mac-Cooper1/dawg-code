@@ -37,6 +37,11 @@ export interface SubagentRole {
   mode(): PermissionMode;
   /** The rules its calls are judged by now: the parent's, with the agent's own grants. */
   rules(): PermissionState["rules"];
+  /**
+   * Round 9 review: the working directories only a project's settings gave, as the parent
+   * judges them: the parent knows which of its folders the person added. Absent: its own.
+   */
+  projectDirectories?(): readonly string[] | undefined;
   /** Whether anyone can answer its permission prompts (the parent's client). */
   canAskPermission(): boolean;
   /**

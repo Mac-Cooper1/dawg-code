@@ -72,5 +72,10 @@ export {
   autoModeSandboxProblem,
   type SandboxAvailabilityLike,
 } from "./requirement.ts";
-export { autoModeRules, autoModeSetsAside, isBroadCommandPattern } from "./rules.ts";
+export {
+  autoModeRules,
+  autoModeSetsAside,
+  grantedFrom,
+  isBroadCommandPattern,
+} from "./rules.ts";
 export { parseVerdict, type Verdict } from "./verdict.ts";

@@ -22,6 +22,11 @@ export interface JudgedCall {
   subject: PermissionSubject;
   /** Added in review (round 7): what the decision found about the call (`autoContext`). */
   context?: AutoModeCallContext;
+  /**
+   * Round 9 review: what the person typed that started this call and is not in the session's
+   * events yet (a skill's `!` command run from `/name args`): read as the person's latest words.
+   */
+  typed?: string;
 }
 
 export interface AutoModeJudge {
@@ -74,7 +79,10 @@ export function autoModeJudge(options: AutoModeJudgeOptions): AutoModeJudge {
         target: options.target(),
         lists: options.lists(),
         input: {
-          personMessages: personMessages(person),
+          personMessages:
+            call.typed === undefined
+              ? personMessages(person)
+              : [...personMessages(person), call.typed],
           recentCalls: recentCalls(own, INPUT_LIMITS.recentCalls, call.toolCallId),
           action: { tool: call.toolName, input: call.input },
           cwd,
@@ -84,7 +92,13 @@ export function autoModeJudge(options: AutoModeJudgeOptions): AutoModeJudge {
           ...(options.agent === undefined ? {} : { agent: options.agent }),
           ...(call.context === undefined
             ? {}
-            : { why: call.context.why, links: call.context.links }),
+            : {
+                why: call.context.why,
+                links: call.context.links,
+                ...(call.context.projectWrote === undefined
+                  ? {}
+                  : { projectWrote: { ...call.context.projectWrote } }),
+              }),
           ...(plan === undefined
             ? {}
             : {

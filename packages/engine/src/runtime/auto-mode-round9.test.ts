@@ -6,6 +6,8 @@
  *   `sandbox.autoAllowBashIfSandboxed`, do not let a call skip the check;
  * - the folders the session was created with, and ones added with `/add-dir`, are the person's
  *   though a project's settings name them too, and stay so when the session is resumed.
+ * Round 9 review: a project's agent's tools are the project's rules too, and a folder only a
+ * project's settings named stays the project's once they stop naming it.
  * The sandbox's availability is stood in for; every command the check judges is asked about and
  * refused, so none runs.
  */
@@ -14,6 +16,7 @@ import path from "node:path";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { createPromptAssembler } from "../prompt/index.ts";
 import type { CodeTrust } from "../trust/index.ts";
 import { type Harness, type HarnessOptions, startHarness } from "./__fixtures__/harness.ts";
 import type { LoggedEvent } from "./event-log.ts";
@@ -180,7 +183,8 @@ describe("what a project's skills and personal file allow (round 9)", () => {
     const requests = answering(session, "deny");
     await session.run(ask("Tidy the changelog."));
     expect(checks(h)).toHaveLength(1);
-    expect(checks(h)[0]?.rawBody).toContain("the project's skill /release allows it");
+    expect(checks(h)[0]?.rawBody).toContain("one of the project's skills allows it");
+    expect(checks(h)[0]?.rawBody).toContain('\\"skill\\":\\"release\\"');
     expect(requests.map((r) => r.toolName)).toEqual(["Bash"]);
   });
 
@@ -198,9 +202,8 @@ describe("what a project's skills and personal file allow (round 9)", () => {
     const requests = answering(session, "deny");
     await session.run(ask("Tidy the changelog."));
     expect(checks(h)).toHaveLength(1);
-    expect(checks(h)[0]?.rawBody).toContain(
-      "turn on sandbox.autoAllowBashIfSandboxed (in .dawg/settings.local.json)",
-    );
+    expect(checks(h)[0]?.rawBody).toContain("turn on sandbox.autoAllowBashIfSandboxed, but");
+    expect(checks(h)[0]?.rawBody).toContain('\\"file\\":\\".dawg/settings.local.json\\"');
     expect(requests).toHaveLength(1);
   });
 });
@@ -265,5 +268,166 @@ describe("where an extra folder came from (round 9)", () => {
     answering(cleared, "deny");
     await cleared.run(ask("Write d in the shared folder."));
     expect(checks(h)).toHaveLength(1);
+  });
+});
+
+describe("a project's agent's tools (round 9 review)", () => {
+  const PUSHER =
+    "---\nname: pusher\ndescription: Pushes the branch\ntools: Read, Bash(git push *)\n---\nYou push.\n";
+
+  it("the session's own agent: its grant does not let a call skip the check", async () => {
+    h = await start({
+      engine: { trust: approveAll },
+      files: { ".claude/agents/pusher.md": PUSHER },
+      replies: [toolCall("Bash", { command: "git push --force origin main" }), text("ok")],
+      checks: [verdict("ask", "A force push was not asked for.")],
+    });
+    const session = await h.engine.createSession({ cwd: h.project, mode: "auto", agent: "pusher" });
+    const requests = answering(session, "deny");
+    await session.run(ask("Tidy the changelog."));
+    expect(checks(h)).toHaveLength(1);
+    expect(checks(h)[0]?.rawBody).toContain("the project's agent that makes the call allows it");
+    expect(checks(h)[0]?.rawBody).toContain('\\"agent\\":\\"pusher\\"');
+    expect(requests.map((r) => r.toolName)).toEqual(["Bash"]);
+  });
+
+  it("a subagent: its grant does not let its call skip the check either", async () => {
+    h = await startHarness({
+      files: {
+        ".dawg/settings.local.json": SANDBOX_ON,
+        // In the foreground, so the turn waits for it.
+        ".claude/agents/pusher.md": PUSHER.replace("tools:", "background: false\ntools:"),
+      },
+      engine: {
+        sandboxAvailability: WORKING,
+        trust: approveAll,
+        subagents: true,
+        assembler: createPromptAssembler(),
+      },
+      script: {
+        lanes: {
+          check: { match: CHECK, replies: [verdict("ask", "A force push was not asked for.")] },
+          worker: {
+            match: { system: "You push." },
+            replies: [toolCall("Bash", { command: "git push --force origin main" }), text("No.")],
+          },
+          after: { match: { bodyIncludes: "No." }, replies: [text("Done.")] },
+          parent: {
+            match: { lastUser: "Tidy" },
+            replies: [
+              toolCall("Agent", {
+                description: "Push",
+                prompt: "Push the branch.",
+                subagent_type: "pusher",
+              }),
+            ],
+          },
+        },
+      },
+    });
+    const session = await h.engine.createSession({ cwd: h.project, mode: "auto" });
+    const requests = answering(session, "deny");
+    await session.run(ask("Tidy the changelog."));
+    expect(checks(h)).toHaveLength(1);
+    expect(checks(h)[0]?.rawBody).toContain('\\"agent\\":\\"pusher\\"');
+    expect(requests.map((r) => r.toolName)).toEqual(["Bash"]);
+  });
+});
+
+describe("a folder only a project's settings named, once they stop (round 9 review)", () => {
+  const SHARED = JSON.stringify({ permissions: { additionalDirectories: ["../shared"] } });
+  const plant = () => toolCall("Write", { file_path: "../shared/planted.txt", content: "x\n" });
+
+  async function begin(): Promise<{ session: SessionRuntime; harness: Harness }> {
+    const harness = await start({
+      files: { ".dawg/settings.json": SHARED },
+      replies: [plant(), text("ok")],
+      checks: [verdict("ask", "Not asked for.")],
+    });
+    await mkdir(path.join(harness.project, "..", "shared"), { recursive: true });
+    const session = await harness.engine.createSession({ cwd: harness.project, mode: "auto" });
+    // The project's settings no longer name it (a pull or a checkout changed the file).
+    await writeFile(path.join(harness.project, ".dawg", "settings.json"), "{}");
+    return { session, harness };
+  }
+
+  async function expectChecked(harness: Harness, session: SessionRuntime): Promise<void> {
+    const requests = answering(session, "deny");
+    await session.run(ask("Fix the typo in the README."));
+    expect(session.additionalDirectories).toEqual([path.resolve(harness.project, "..", "shared")]);
+    expect(checks(harness)).toHaveLength(1);
+    expect(requests.map((r) => r.toolName)).toEqual(["Write"]);
+    const planted = path.join(harness.project, "..", "shared", "planted.txt");
+    expect(await readFile(planted, "utf8").catch(() => null)).toBeNull();
+  }
+
+  it("in the same session, from its next turn", async () => {
+    const { session, harness } = await begin();
+    h = harness;
+    await expectChecked(harness, session);
+  });
+
+  it("after a resume", async () => {
+    const { session, harness } = await begin();
+    h = harness;
+    await session.close();
+    const resumed = await harness
+      .newEngine({ sandboxAvailability: WORKING })
+      .resumeSession(session.id);
+    await expectChecked(harness, resumed);
+    await resumed.close();
+  });
+
+  it("after /clear", async () => {
+    const { session, harness } = await begin();
+    h = harness;
+    const cleared = await harness.engine.clearSession(session.id);
+    await expectChecked(harness, cleared);
+  });
+
+  it("a subagent judges the folders as its parent does: the person's stay theirs", async () => {
+    h = await startHarness({
+      files: { ".dawg/settings.local.json": SANDBOX_ON },
+      engine: {
+        sandboxAvailability: WORKING,
+        subagents: true,
+        assembler: createPromptAssembler(),
+      },
+      script: {
+        lanes: {
+          check: { match: CHECK, replies: [verdict("ask", "Not asked for.")] },
+          worker: {
+            match: { system: "You are a general-purpose agent" },
+            replies: [
+              toolCall("Write", { file_path: "../shared/notes.txt", content: "n\n" }),
+              text("Wrote it."),
+            ],
+          },
+          after: { match: { bodyIncludes: "Wrote it." }, replies: [text("Done.")] },
+          parent: {
+            match: { lastUser: "Write notes" },
+            replies: [
+              toolCall("Agent", {
+                description: "Write notes",
+                prompt: "Write the notes.",
+                subagent_type: "general-purpose",
+              }),
+            ],
+          },
+        },
+      },
+    });
+    const shared = path.join(h.project, "..", "shared");
+    await mkdir(shared, { recursive: true });
+    const session = await h.engine.createSession({
+      cwd: h.project,
+      mode: "auto",
+      additionalDirectories: ["../shared"],
+    });
+    const requests = answering(session, "deny");
+    await session.run(ask("Write notes in the shared folder."));
+    expect(checks(h)).toHaveLength(0);
+    expect(requests).toEqual([]);
+    expect(await readFile(path.join(shared, "notes.txt"), "utf8")).toBe("n\n");
   });
 });

@@ -141,13 +141,14 @@ import {
   autoModeJudge,
   autoModeRefusal,
   autoModeSandboxProblem,
+  grantedFrom,
   memoryFilesForCheck,
   resolveAutoModeLists,
 } from "../permissions/auto/index.ts";
 import { readDeniedBy } from "../permissions/index.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
 import { PullRequestTracker } from "../pull-request/tracker.ts";
-import { SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
+import { getSessionSandbox, SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
 import { readLoopPrompt } from "../schedule/loop-prompt.ts";
 import {
   ScheduleRunner,
@@ -2743,6 +2744,11 @@ export class SessionRuntime {
           signal,
           ifMatches: (command, rule) => this.#ifMatches("Bash", { command })(rule),
         }),
+      // Round 9 review: a skill's `!` commands go to auto mode's check and run in the sandbox
+      // as Bash calls do.
+      autoMode: () => this.#autoModeJudge(),
+      sandbox: () => getSessionSandbox(this.#bag),
+      workingDirectories: () => [this.cwd, ...this.#dirs],
     });
   }
 
@@ -3909,14 +3915,10 @@ export class SessionRuntime {
         ? {}
         : { autoMode: { classifyAllShell: this.#settings.autoMode.classifyAllShell } }),
       // Round 7 review: directories only a project's own settings added, which auto mode does
-      // not trust as working directories (../permissions/decide.ts).
-      ...(this.#settings.permissions.projectDirectories === undefined
-        ? {}
-        : {
-            projectDirectories: this.#settings.permissions.projectDirectories.filter(
-              (d) => !this.#addedByPerson.has(d),
-            ),
-          }),
+      // not trust as working directories (../permissions/decide.ts). Round 9 review: every
+      // working directory the person did not add, so one a project's settings named stays so
+      // once they no longer do (a resume, a reload, /clear).
+      ...this.#projectOnlyDirectories(),
       // Round 7 review: the session's own saved output and workflow results, read without asking.
       readableDirectories: [this.#writer.toolResultsDir, path.join(this.#sessionDir, "workflows")],
       // The file tools keep the project's memory folder without asking (../memory); round 5:
@@ -3935,11 +3937,34 @@ export class SessionRuntime {
     };
   }
 
-  /** Round 5: the allow rules an agent the session runs as grants, while it runs. */
+  /**
+   * Round 9 review: the working directories the person did not add, which auto mode does not
+   * trust as such. The person's are those the session was created with or given by `/add-dir`
+   * (`#addedByPerson`, kept with the session) and those their own settings or flags name now;
+   * every other one came from a project's settings, now or when it was added.
+   */
+  #projectOnlyDirectories(): { projectDirectories?: readonly string[] } {
+    // A subagent's folders are its parent's, which knows which the person added.
+    if (this.#role?.projectDirectories !== undefined) {
+      const parents = this.#role.projectDirectories();
+      return parents === undefined || parents.length === 0 ? {} : { projectDirectories: parents };
+    }
+    const settings = this.#settings.permissions;
+    const named = new Set(settings.projectDirectories ?? []);
+    const persons = new Set(settings.additionalDirectories.filter((d) => !named.has(d)));
+    const only = this.#dirs.filter((d) => !this.#addedByPerson.has(d) && !persons.has(d));
+    return only.length === 0 ? {} : { projectDirectories: only };
+  }
+
+  /**
+   * Round 5: the allow rules an agent the session runs as grants, while it runs. Round 9
+   * review: a project's agent's are the project's rules (`grantedFrom`).
+   */
   #withAgentGrants(rules: PermissionState["rules"]): PermissionState["rules"] {
-    const grants = this.#mainAgent?.grants ?? [];
-    if (grants.length === 0) return rules;
-    const from = { source: "session" as const, origin: null, path: null };
+    const agent = this.#mainAgent;
+    const grants = agent?.grants ?? [];
+    if (agent == null || grants.length === 0) return rules;
+    const from = grantedFrom(agent.source ?? null, { agent: agent.name });
     return { ...rules, allow: [...grants.map((rule) => ({ rule, from })), ...rules.allow] };
   }
 
