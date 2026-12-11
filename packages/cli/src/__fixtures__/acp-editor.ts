@@ -2,10 +2,12 @@
  * A pretend editor for `dawg acp`'s end-to-end tests: the real command as a child process,
  * driven by the ACP library's own client-side connection over its standard input and output.
  * It answers permission requests and forms (`elicitation/create`) as each test says, and keeps
- * every update, request and `elicitation/complete` it receives.
+ * every update, request and `elicitation/complete` it receives. Round 8: it also serves its files
+ * (unsaved buffers first, then the disk; writes land in its buffers) and runs commands in
+ * terminals of its own, real child processes, for an editor that advertises them.
  */
-import { execFile } from "node:child_process";
-import { access } from "node:fs/promises";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { access, readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import {
   type AnyMessage,
@@ -13,10 +15,11 @@ import {
   type ClientConnection,
   type CreateElicitationRequest,
   client,
+  RequestError,
   type RequestPermissionRequest,
   type SessionNotification,
   type Stream,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import { type ScriptReply, text } from "@dawg/mock-model";
 import { expect } from "vitest";
 import type { Child, Harness } from "./harness.ts";
@@ -91,8 +94,43 @@ export type FormAnswer = (
   signal: AbortSignal,
 ) => Promise<unknown> | unknown;
 
+/** A terminal the pretend editor runs a command in: a real child process. */
+export interface FakeTerminal {
+  id: string;
+  command: string;
+  args: string[];
+  cwd: string | null;
+  env: { name: string; value: string }[];
+  outputByteLimit: number | null;
+  /** What it printed, the last `outputByteLimit` bytes of it. */
+  output: string;
+  truncated: boolean;
+  process: ChildProcess;
+  exit: Promise<{ exitCode: number | null; signal: string | null }>;
+  killed: boolean;
+  released: boolean;
+}
+
+/** The pretend editor's files and terminals (round 8). */
+export interface EditorIo {
+  /** Unsaved buffers, by absolute path: read before the disk; writes land here. */
+  buffers: Map<string, string>;
+  /** Every `fs/*` and `terminal/*` request, in order. */
+  requests: { method: string; params: Record<string, unknown> }[];
+  /** Answers `fs/read_text_file` instead of the buffers and the disk, when set. */
+  read: ((params: { path: string }) => Promise<unknown> | unknown) | null;
+  /** Answers `fs/write_text_file` instead of the buffers, when set. */
+  write: ((params: { path: string; content: string }) => Promise<unknown> | unknown) | null;
+  /** Terminals made, by id. */
+  terminals: Map<string, FakeTerminal>;
+  /** Answers `terminal/output` instead of the terminal, when set. */
+  output: ((terminal: FakeTerminal) => unknown) | null;
+}
+
 export interface Editor {
   child: Child;
+  /** Round 8: the editor's files and terminals. */
+  io: EditorIo;
   connection: ClientConnection;
   agent: ClientConnection["agent"];
   updates: SessionNotification[];
@@ -118,8 +156,17 @@ export function editor(harness: Harness, args: string[] = [], endpoint?: string)
   const asked: RequestPermissionRequest[] = [];
   const forms: CreateElicitationRequest[] = [];
   const completed: string[] = [];
+  const io: EditorIo = {
+    buffers: new Map(),
+    requests: [],
+    read: null,
+    write: null,
+    terminals: new Map(),
+    output: null,
+  };
   const ed: Editor = {
     child,
+    io,
     updates,
     asked,
     forms,
@@ -161,10 +208,129 @@ export function editor(harness: Harness, args: string[] = [], endpoint?: string)
     })
     .onNotification("session/update", ({ params }) => {
       updates.push(params);
+    })
+    .onRequest("fs/read_text_file", async ({ params }) => {
+      io.requests.push({ method: "fs/read_text_file", params });
+      if (io.read !== null) return (await io.read(params)) as never;
+      const buffer = io.buffers.get(params.path);
+      if (buffer !== undefined) return { content: buffer };
+      try {
+        return { content: await readFile(params.path, "utf8") };
+      } catch {
+        throw new RequestError(-32002, `No file at ${params.path}`);
+      }
+    })
+    .onRequest("fs/write_text_file", async ({ params }) => {
+      io.requests.push({ method: "fs/write_text_file", params });
+      if (io.write !== null) return (await io.write(params)) as never;
+      io.buffers.set(params.path, params.content);
+      return {};
+    })
+    .onRequest("terminal/create", ({ params }) => {
+      io.requests.push({ method: "terminal/create", params });
+      const terminal = runTerminal(`term-${io.terminals.size + 1}`, params, harness.env);
+      io.terminals.set(terminal.id, terminal);
+      return { terminalId: terminal.id };
+    })
+    .onRequest("terminal/wait_for_exit", async ({ params }) => {
+      io.requests.push({ method: "terminal/wait_for_exit", params });
+      return await terminalFor(io, params.terminalId).exit;
+    })
+    .onRequest("terminal/output", async ({ params }) => {
+      io.requests.push({ method: "terminal/output", params });
+      const terminal = terminalFor(io, params.terminalId);
+      if (io.output !== null) return io.output(terminal) as never;
+      const done = terminal.process.exitCode !== null || terminal.process.signalCode !== null;
+      return {
+        output: terminal.output,
+        truncated: terminal.truncated,
+        ...(done ? { exitStatus: await terminal.exit } : {}),
+      };
+    })
+    .onRequest("terminal/kill", ({ params }) => {
+      io.requests.push({ method: "terminal/kill", params });
+      const terminal = terminalFor(io, params.terminalId);
+      terminal.killed = true;
+      stopGroup(terminal.process);
+      return {};
+    })
+    .onRequest("terminal/release", ({ params }) => {
+      io.requests.push({ method: "terminal/release", params });
+      const terminal = terminalFor(io, params.terminalId);
+      terminal.released = true;
+      stopGroup(terminal.process);
+      return {};
     });
   ed.connection = app.connect(childStream(child));
   ed.agent = ed.connection.agent;
   return ed;
+}
+
+function terminalFor(io: EditorIo, terminalId: string): FakeTerminal {
+  const terminal = io.terminals.get(terminalId);
+  if (terminal === undefined || terminal.released) {
+    throw new RequestError(-32602, `No terminal ${terminalId}`);
+  }
+  return terminal;
+}
+
+/** Kills a terminal's command and whatever it started (it leads its own process group). */
+function stopGroup(child: ChildProcess): void {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {}
+}
+
+/** Runs a `terminal/create` request's command, as an editor's terminal would. */
+function runTerminal(
+  id: string,
+  params: {
+    command: string;
+    args?: string[] | undefined;
+    cwd?: string | null | undefined;
+    env?: { name: string; value: string }[] | undefined;
+    outputByteLimit?: number | null | undefined;
+  },
+  base: Record<string, string>,
+): FakeTerminal {
+  const env = { ...base };
+  for (const variable of params.env ?? []) env[variable.name] = variable.value;
+  const child = spawn(params.command, params.args ?? [], {
+    cwd: params.cwd ?? undefined,
+    env,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const terminal: FakeTerminal = {
+    id,
+    command: params.command,
+    args: params.args ?? [],
+    cwd: params.cwd ?? null,
+    env: params.env ?? [],
+    outputByteLimit: params.outputByteLimit ?? null,
+    output: "",
+    truncated: false,
+    process: child,
+    exit: new Promise((resolve) => {
+      child.once("close", (code, signal) => resolve({ exitCode: code, signal }));
+      child.once("error", () => resolve({ exitCode: 127, signal: null }));
+    }),
+    killed: false,
+    released: false,
+  };
+  const take = (chunk: Buffer) => {
+    let bytes = Buffer.concat([Buffer.from(terminal.output, "utf8"), chunk]);
+    const limit = terminal.outputByteLimit;
+    if (limit !== null && bytes.length > limit) {
+      bytes = bytes.subarray(bytes.length - limit);
+      terminal.truncated = true;
+    }
+    terminal.output = bytes.toString("utf8");
+  };
+  child.stdout?.on("data", take);
+  child.stderr?.on("data", take);
+  return terminal;
 }
 
 /** Every line dawg wrote to standard output is a JSON-RPC 2.0 message. */

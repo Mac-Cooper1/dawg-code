@@ -7,13 +7,22 @@
  * the session's own mode and rules, so scheduling one can never do more than the model could do
  * now. They work only in a main session (`../../schedule/runner.ts`); subagents do not get them.
  *
- * `durable` (keeping a task in `.claude/scheduled_tasks.json` across sessions) is accepted and
- * reported as not supported: a task lasts as long as its session, and comes back when the session
- * is resumed.
+ * Round 8: `durable: true` keeps the task for the session's folder across sessions and restarts
+ * (../../schedule/durable.ts), in dawg's own data folder rather than Claude Code's
+ * `.claude/scheduled_tasks.json`. As the Agent SDK's reference says, where it cannot be kept the
+ * task is made for the session only, and the result says so ("durable: false").
+ *
+ * Review (round 8): a durable task runs later with nobody watching, so `durable: true` is the
+ * one call here that asks: the request shows the schedule and the whole prompt, and says it runs
+ * by itself in later sessions of the folder. Modes, rules, hooks and auto mode's check decide as
+ * for any other ask. A turn dawg started by itself cannot make one (the runner refuses), so a task
+ * cannot keep itself going.
  */
+import type { ScheduledTask } from "@dawg/protocol";
 import type { PermissionSubject } from "../../contracts/permissions.ts";
-import type { ToolContext, ToolDefinition, ToolOutput } from "../../contracts/tools.ts";
+import type { ToolDefinition, ToolOutput, ToolProbeContext } from "../../contracts/tools.ts";
 import { CronError } from "../../schedule/cron.ts";
+import { durableRunNote, MISSED_RUN_WINDOW_MS } from "../../schedule/durable.ts";
 import { type ScheduleRunner, scheduleRunnerOf } from "../../schedule/runner.ts";
 import {
   MAX_SCHEDULED_TASKS,
@@ -48,7 +57,7 @@ function text(value: string, isError = false): ToolOutput {
 
 const NO_RUNNER = "Scheduled prompts work only in a main session, not in a subagent.";
 
-function runnerOf(ctx: ToolContext): ScheduleRunner | null {
+function runnerOf(ctx: ToolProbeContext): ScheduleRunner | null {
   return scheduleRunnerOf(ctx.state);
 }
 
@@ -76,6 +85,26 @@ function oneLine(value: string, max = 200): string {
 
 const NONE: PermissionSubject = { kind: "none" };
 
+/**
+ * Review (round 8): CronCreate asks only where a durable task would be kept. Where it would not
+ * (no runner, scheduling off, no store, or a turn dawg started by itself, which is refused), the
+ * call makes at most a task for this session, which needs no permission.
+ */
+function cronCreatePermission(input: CronCreateInput, ctx: ToolProbeContext): PermissionSubject {
+  if (input.durable !== true) return NONE;
+  const runner = runnerOf(ctx);
+  if (
+    runner === null ||
+    runner.selfStartedTurn ||
+    runner.inactiveReason() !== null ||
+    runner.durableUnavailable() !== null
+  ) {
+    return NONE;
+  }
+  // Review (round 8): allowed one at a time, so the ask always tells the person a task is kept.
+  return { kind: "other", specifier: null, onceOnly: true };
+}
+
 export const cronCreateTool: ToolDefinition<CronCreateInput> = {
   name: "CronCreate",
   description: `Schedule a prompt to run later in this session, once or repeatedly.
@@ -83,6 +112,7 @@ export const cronCreateTool: ToolDefinition<CronCreateInput> = {
 - prompt: sent when it fires, as if the person typed it, so make it stand on its own.
 - recurring: true (default) repeats; false runs once and is removed. For a one-off, pin minute, hour, day and month ("30 14 6 12 *").
 - It fires only while this session is open and idle, with the session's permissions; missed runs are not made up. Recurring runs start up to half an interval late (at most 30 minutes) and end after 30 days; a one-off at :00 or :30 may run up to 90 seconds early. At most ${MAX_SCHEDULED_TASKS} tasks.
+- durable: true keeps it for this folder across sessions and restarts of dawg, only when the person asks for that. The person is asked to approve it first. It then runs while dawg has a session of this folder open and idle, in this permission mode or a stricter one, and a run missed meanwhile runs once. It cannot be made in a turn dawg started by itself (a scheduled run, a monitor's lines). The result says whether it was kept.
 - The result gives the 8-character id CronDelete takes.`,
   inputSchema: {
     type: "object",
@@ -92,23 +122,38 @@ export const cronCreateTool: ToolDefinition<CronCreateInput> = {
       recurring: { type: "boolean" },
       durable: {
         type: "boolean",
-        description: "Not supported: tasks last as long as the session.",
+        description:
+          "true keeps the task for this folder across sessions and restarts of dawg. Default false: it lasts as long as this session.",
       },
     },
     required: ["cron", "prompt"],
     additionalProperties: false,
   },
   readOnly: false,
-  permission: () => NONE,
+  permission: cronCreatePermission,
   async execute(input, ctx) {
     const runner = runnerOf(ctx);
     if (runner === null) return text(NO_RUNNER, true);
+    const request = {
+      cron: input.cron,
+      prompt: input.prompt,
+      recurring: input.recurring !== false,
+    };
+    // Round 8: kept for the folder when the session can; else made for the session, and said.
+    let notKept: string | null = null;
+    if (input.durable === true) {
+      notKept = runner.durableUnavailable();
+      if (notKept === null) {
+        try {
+          return text(durableLines(runner, await runner.createDurable(request)).join("\n"));
+        } catch (error) {
+          if (error instanceof ScheduleError || error instanceof CronError) return failure(error);
+          notKept = `dawg's store of durable tasks could not be written (${error instanceof Error ? error.message : String(error)}).`;
+        }
+      }
+    }
     try {
-      const task = runner.create({
-        cron: input.cron,
-        prompt: input.prompt,
-        recurring: input.recurring !== false,
-      });
+      const task = runner.create(request);
       const now = runner.now();
       const lines = [
         `Scheduled task ${task.id}: ${task.humanSchedule}. Next run at ${runner.timeText(task.nextFireAt)} (${fromNow(task.nextFireAt, now)}).`,
@@ -117,9 +162,9 @@ export const cronCreateTool: ToolDefinition<CronCreateInput> = {
           : "It runs once, when this session is open and idle, and is then removed.",
         `Cancel it with CronDelete (id "${task.id}").`,
       ];
-      if (input.durable === true) {
+      if (notKept !== null) {
         lines.push(
-          "durable is not supported here: the task lasts as long as this session, and comes back when the session is resumed.",
+          `durable: false. ${notKept} The task lasts as long as this session, and comes back when the session is resumed.`,
         );
       }
       return text(lines.join("\n"));
@@ -129,9 +174,26 @@ export const cronCreateTool: ToolDefinition<CronCreateInput> = {
   },
 };
 
+/** Round 8: what CronCreate says of a durable task it made. */
+function durableLines(runner: ScheduleRunner, task: ScheduledTask): string[] {
+  const now = runner.now();
+  const days = Math.round(MISSED_RUN_WINDOW_MS / 86_400_000);
+  return [
+    `Scheduled durable task ${task.id}: ${task.humanSchedule}. Next run at ${runner.timeText(task.nextFireAt)} (${fromNow(task.nextFireAt, now)}).`,
+    `durable: true. It is kept for this folder (${runner.durableFolder ?? "this session's folder"}) in dawg's own data folder, outside the repository, across sessions and restarts of dawg.`,
+    `It runs only while dawg is running with a session of this folder open and idle (the app, or dawg in a terminal): in this session when it is open, else in another. A run missed while none was open runs once when one opens, if it was due in the last ${days} days; missed runs never pile up.`,
+    `It was made in ${task.madeInMode ?? "default"} mode, so it ${durableRunNote(task) ?? "runs in this folder's sessions"}.`,
+    task.recurring
+      ? `It expires at ${runner.timeText(task.expiresAt ?? task.nextFireAt)} after one final run.`
+      : "It runs once and is then removed.",
+    `Cancel it with CronDelete (id "${task.id}") from any session of this folder. Deleting this session removes it too.`,
+  ];
+}
+
 export const cronListTool: ToolDefinition<Record<string, never>> = {
   name: "CronList",
-  description: "List this session's scheduled tasks and loops: id, schedule, next run and prompt.",
+  description:
+    "List this session's scheduled tasks and loops, and this folder's durable tasks: id, schedule, next run and prompt.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   readOnly: true,
   permission: () => NONE,
@@ -140,25 +202,37 @@ export const cronListTool: ToolDefinition<Record<string, never>> = {
     if (runner === null) return text(NO_RUNNER, true);
     const state = runner.state();
     if (state.tasks.length === 0) {
+      const problem = runner.durableProblem();
       return text(
-        `No scheduled tasks.${state.inactiveReason === null ? "" : ` ${state.inactiveReason}`}`,
+        `No scheduled tasks.${state.inactiveReason === null ? "" : ` ${state.inactiveReason}`}${problem === null ? "" : ` ${problem}`}`,
       );
     }
     const now = runner.now();
     const lines = state.tasks.map((t) => {
       const kind =
-        t.loop === "fixed" ? " (loop)" : t.loop === "self-paced" ? " (self-paced loop)" : "";
+        t.loop === "fixed"
+          ? " (loop)"
+          : t.loop === "self-paced"
+            ? " (self-paced loop)"
+            : t.durable === true
+              ? " (durable: kept for this folder)"
+              : "";
       const reason = t.reason === null ? "" : ` Reason: ${oneLine(t.reason, 120)}.`;
-      return `- ${t.id}${kind}: ${t.humanSchedule}; next run at ${runner.timeText(t.nextFireAt)} (${fromNow(t.nextFireAt, now)}). Prompt: ${oneLine(t.prompt)}${reason}`;
+      const runs = durableRunNote(t);
+      const where = runs === null ? "" : ` It ${runs}.`;
+      return `- ${t.id}${kind}: ${t.humanSchedule}; next run at ${runner.timeText(t.nextFireAt)} (${fromNow(t.nextFireAt, now)}). Prompt: ${oneLine(t.prompt)}${reason}${where}`;
     });
     if (state.inactiveReason !== null) lines.push(state.inactiveReason);
+    const problem = runner.durableProblem();
+    if (problem !== null) lines.push(problem);
     return text(lines.join("\n"));
   },
 };
 
 export const cronDeleteTool: ToolDefinition<CronDeleteInput> = {
   name: "CronDelete",
-  description: "Cancel a scheduled task or loop of this session by its 8-character id.",
+  description:
+    "Cancel a scheduled task or loop of this session, or a durable task of this folder, by its 8-character id.",
   inputSchema: {
     type: "object",
     properties: { id: { type: "string" } },
@@ -171,7 +245,16 @@ export const cronDeleteTool: ToolDefinition<CronDeleteInput> = {
     const runner = runnerOf(ctx);
     if (runner === null) return text(NO_RUNNER, true);
     const id = input.id.trim();
-    if (!runner.delete(id)) {
+    let deleted: boolean;
+    try {
+      deleted = await runner.deleteNow(id);
+    } catch (error) {
+      return text(
+        `The task ${oneLine(id, 40)} could not be cancelled: ${error instanceof Error ? error.message : String(error)}`,
+        true,
+      );
+    }
+    if (!deleted) {
       const ids = runner.list().map((t) => t.id);
       return text(
         `No scheduled task has the id "${oneLine(id, 40)}".${ids.length === 0 ? " There are none." : ` The tasks are: ${ids.join(", ")}.`}`,

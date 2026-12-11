@@ -22,7 +22,7 @@ import type { Engine } from "../runtime/engine.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { sessionCommandRegistry } from "../skills/index.ts";
-import { workflowCommands } from "./commands.ts";
+import { runDetail, workflowCommands } from "./commands.ts";
 import { WorkflowManager, workflowDigest } from "./manager.ts";
 import { withSavedWorkflows } from "./report.ts";
 import { loadSavedWorkflows } from "./saved.ts";
@@ -487,7 +487,9 @@ return await parallel([() => agent('Job one'), () => agent('Job two'), () => age
     expect(listed.output).toContain(
       `- \`${runId}\` \`fan\`: running, phase \`Jobs\`; 3 agents, 3 running.`,
     );
-    expect(listed.output).toContain("Stop one with /workflows stop <id>.");
+    expect(listed.output).toContain(
+      "stop, pause or resume one with /workflows stop|pause|resume <id>.",
+    );
 
     const stopped = await c.client.request("session.command", {
       sessionId: id,
@@ -902,5 +904,59 @@ describe("files in plugin folders", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("/workflows <id> writes out what could hide or reorder text (round 8 review)", () => {
+  it("as every client does: default-ignorable characters and lone surrogates too", () => {
+    const run: WorkflowRun = {
+      runId: "wf-1a2b3c4d",
+      name: "tidy\u3164\u115f",
+      description: "",
+      status: "completed",
+      phases: [
+        {
+          title: "Tidy\u034f",
+          declared: true,
+          counts: { pending: 0, queued: 0, running: 0, completed: 0, failed: 1, stopped: 0 },
+          agents: [
+            {
+              index: 0,
+              label: "one\u180b",
+              phase: "Tidy\u034f",
+              state: "failed",
+              agentId: null,
+              sessionId: null,
+              queuePosition: null,
+              replayed: false,
+              activity: null,
+              result: null,
+              error: "half \ud800 a pair\u2028and a break",
+              startedAt: null,
+              endedAt: null,
+            },
+          ],
+          hidden: 0,
+        },
+      ],
+      logs: [],
+      agentCount: 1,
+      result: null,
+      error: null,
+      startedAt: 0,
+      endedAt: 1,
+      turnId: null,
+      scriptPath: "/x.js",
+      resumedFrom: null,
+      notes: [],
+      warning: "Large\ufe0f.",
+    };
+    const shown = runDetail(run);
+    expect(shown).toContain("`tidy\\u{3164}\\u{115f}`");
+    expect(shown).toContain("Large\\u{fe0f}.");
+    expect(shown).toContain("**Tidy\\u{34f}**");
+    expect(shown).toContain("`one\\u{180b}`");
+    expect(shown).toContain("half \\u{d800} a pair\\u{2028}and a break");
+    expect(/[\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(shown)).toBe(false);
   });
 });

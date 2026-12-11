@@ -121,9 +121,18 @@ describe.each(THEMES)("Changes pane (%s)", (theme) => {
     expect(screen.getByText(/1 comment waiting/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Send to dawg" }));
+    // Round 8 review: the file and the quoted lines go as an attached part, the comment as words.
     expect(actions.submit).toHaveBeenCalledWith(
       "s1",
       'A comment on the changes:\n\nsrc/tally/money.py:2-3\n> \n> CENT = Decimal("0.01")\nName the constant.',
+      [],
+      [
+        {
+          text: 'A comment on the changes:\n\nsrc/tally/money.py:2-3\n> \n> CENT = Decimal("0.01")',
+          attached: true,
+        },
+        { text: "Name the constant.", attached: false },
+      ],
     );
     expect(screen.queryByRole("list", { name: "Comments to send" })).not.toBeInTheDocument();
     expect(screen.getByText("Comment sent to dawg.")).toBeInTheDocument();

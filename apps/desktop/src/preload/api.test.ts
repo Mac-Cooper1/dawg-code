@@ -276,3 +276,22 @@ describe("preload API", () => {
     expect(listeners.get(IPC.terminalData)?.size).toBe(0);
   });
 });
+
+// Round 8: Settings → Shortcuts' changes to dawg's keybindings file.
+describe("preload API: keybindings changes", () => {
+  it("checks a change before it reaches IPC, and sends it over its channel", async () => {
+    const { ipc, invoked } = fakeIpc();
+    const api = createPreloadApi(ipc, platform);
+    await expect(api.keybindings.write({ edits: [] })).rejects.toThrow(/^Invalid /);
+    await expect(
+      api.keybindings.write({
+        // @ts-expect-error: not a context the page edits
+        edits: [{ context: "Select", keys: "ctrl+q", action: "select:cancel" }],
+      }),
+    ).rejects.toThrow(/^Invalid /);
+    expect(invoked).toEqual([]);
+    const edits = [{ context: "Global" as const, keys: "cmd+j", action: "dawg:palette.toggle" }];
+    await api.keybindings.write({ edits });
+    expect(invoked).toEqual([{ channel: IPC.keybindingsWrite, args: [{ edits }] }]);
+  });
+});

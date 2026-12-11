@@ -1,9 +1,12 @@
-/** Round 7 in the mock engine: a workflow run's progress, Stop, and the run in a snapshot. */
+/**
+ * Round 7 in the mock engine: a workflow run's progress, Stop, and the run in a snapshot.
+ * Round 8: Pause and Resume, restarting an agent, and saving the script as a command.
+ */
 import { ErrorCodes, type WorkflowRun } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkConformance } from "./conformance.ts";
 import { all, type Harness, HOME, harness, type Peer } from "./test-support.ts";
-import { asksForWorkflow, MOCK_WORKFLOW_HOLD_MS } from "./workflows.ts";
+import { asksForWorkflow, MOCK_MAX_ATTEMPTS, MOCK_WORKFLOW_HOLD_MS } from "./workflows.ts";
 
 let h: Harness;
 afterEach(() => h?.engine.dispose());
@@ -132,6 +135,153 @@ describe("workflows in the mock engine", () => {
       replay.events.filter((e) => e.event === "workflow.updated").at(-1)?.payload,
     ).toMatchObject({ run: { status: "stopped" } });
     expect(checkConformance(peer.of(id), { requireClosed: true })).toEqual([]);
+    expect(peer.problems).toEqual([]);
+  });
+
+  it("pauses a run where it is and resumes it from there (round 8)", async () => {
+    const { peer, id } = await session();
+    await peer.request("session.prompt", {
+      sessionId: id,
+      prompt: { content: [{ type: "text", text: "Run a workflow that audits the routes" }] },
+    });
+    await h.advance(1_000);
+    const runId = runs(peer, id).at(-1)?.runId ?? "";
+    expect(await peer.request("workflow.pause", { sessionId: id, runId })).toEqual({
+      paused: true,
+      reason: null,
+    });
+    const paused = runs(peer, id).at(-1);
+    expect(paused).toMatchObject({ status: "running", paused: true });
+    // Nothing moves on while it is paused.
+    const count = runs(peer, id).length;
+    await h.advance(60_000);
+    expect(runs(peer, id)).toHaveLength(count);
+    // Pausing again changes nothing.
+    expect(await peer.request("workflow.pause", { sessionId: id, runId })).toEqual({
+      paused: true,
+      reason: null,
+    });
+    expect(runs(peer, id)).toHaveLength(count);
+
+    expect(await peer.request("workflow.resume", { sessionId: id, runId })).toEqual({
+      resumed: true,
+      reason: null,
+    });
+    expect(runs(peer, id).at(-1)?.paused).toBe(false);
+    await h.advance(5_000);
+    expect(shape(runs(peer, id).at(-1))).toEqual([
+      "Find: List the route files completed",
+      "Audit: src/routes/users.ts failed, src/routes/admin.ts running",
+    ]);
+
+    // A stopped run is no longer paused, and cannot be paused again.
+    await peer.request("workflow.pause", { sessionId: id, runId });
+    await peer.request("workflow.cancel", { sessionId: id, runId });
+    expect(runs(peer, id).at(-1)).toMatchObject({ status: "stopped", paused: false });
+    expect(await peer.request("workflow.pause", { sessionId: id, runId })).toEqual({
+      paused: false,
+      reason: "That workflow has already ended.",
+    });
+    expect(await peer.request("workflow.resume", { sessionId: id, runId })).toEqual({
+      resumed: false,
+      reason: "That workflow has already ended.",
+    });
+    expect(checkConformance(peer.of(id), { requireClosed: true })).toEqual([]);
+    expect(peer.problems).toEqual([]);
+  });
+
+  it("restarts a running agent until it is out of attempts (round 8)", async () => {
+    const { peer, id } = await session(Number.POSITIVE_INFINITY);
+    await peer.request("session.prompt", {
+      sessionId: id,
+      prompt: { content: [{ type: "text", text: "Start the audit workflow" }] },
+    });
+    await h.advance(0);
+    await h.advance(0);
+    const runId = runs(peer, id).at(-1)?.runId ?? "";
+    expect(await peer.request("workflow.restartAgent", { sessionId: id, runId, index: 2 })).toEqual(
+      { restarted: true, reason: null },
+    );
+    const agent = runs(peer, id).at(-1)?.phases[1]?.agents[1];
+    expect(agent).toMatchObject({ state: "running", attempt: 2, retryReason: "restarted" });
+
+    // A failed agent cannot be restarted.
+    expect(await peer.request("workflow.restartAgent", { sessionId: id, runId, index: 1 })).toEqual(
+      { restarted: false, reason: "Only a running agent can be restarted." },
+    );
+
+    for (let attempt = 3; attempt <= MOCK_MAX_ATTEMPTS; attempt += 1) {
+      await peer.request("workflow.restartAgent", { sessionId: id, runId, index: 2 });
+    }
+    expect(runs(peer, id).at(-1)?.phases[1]?.agents[1]?.attempt).toBe(MOCK_MAX_ATTEMPTS);
+    expect(await peer.request("workflow.restartAgent", { sessionId: id, runId, index: 2 })).toEqual(
+      { restarted: false, reason: "That agent has had all 6 of its attempts." },
+    );
+    expect(peer.problems).toEqual([]);
+  });
+
+  it("saves the script as a command, and asks before replacing it (round 8)", async () => {
+    const { peer, id } = await session(Number.POSITIVE_INFINITY);
+    await peer.request("session.prompt", {
+      sessionId: id,
+      prompt: { content: [{ type: "text", text: "Start the audit workflow" }] },
+    });
+    await h.advance(0);
+    const runId = runs(peer, id).at(-1)?.runId ?? "";
+
+    const saved = await peer.request("workflow.save", { sessionId: id, runId });
+    expect(saved).toEqual({
+      saved: true,
+      path: `${HOME}/code/tally/.dawg/workflows/audit-routes.js`,
+      name: "audit-routes",
+      exists: false,
+      reason: null,
+    });
+    const commands = all(peer.of(id), "workflowCommands.updated").map((e) => e.payload.commands);
+    expect(commands).toEqual([
+      [
+        expect.objectContaining({
+          name: "audit-routes",
+          source: "project",
+          workflow: true,
+          argumentHint: "[args]",
+        }),
+      ],
+    ]);
+
+    // The same name again is not written without `overwrite`.
+    expect(await peer.request("workflow.save", { sessionId: id, runId })).toEqual({
+      saved: false,
+      path: `${HOME}/code/tally/.dawg/workflows/audit-routes.js`,
+      name: "audit-routes",
+      exists: true,
+      reason: "A saved workflow called audit-routes is already there.",
+    });
+    expect(
+      await peer.request("workflow.save", { sessionId: id, runId, overwrite: true }),
+    ).toMatchObject({ saved: true });
+
+    // In the person's own folder, under another name; a bad name is refused.
+    expect(
+      await peer.request("workflow.save", {
+        sessionId: id,
+        runId,
+        name: "audit",
+        location: "user",
+      }),
+    ).toMatchObject({ saved: true, path: `${HOME}/.dawg/workflows/audit.js` });
+    expect(
+      await peer.request("workflow.save", { sessionId: id, runId, name: "../x" }),
+    ).toMatchObject({ saved: false, exists: false, path: null });
+
+    // The snapshot lists them after dawg's own commands.
+    const snapshot = await peer.request("session.resume", { sessionId: id });
+    expect(snapshot.commands.filter((c) => c.workflow === true).map((c) => c.name)).toEqual([
+      "audit-routes",
+      "audit",
+    ]);
+    const error = await peer.failure("workflow.save", { sessionId: id, runId: "wf-00000000" });
+    expect(error.code).toBe(ErrorCodes.InvalidParams);
     expect(peer.problems).toEqual([]);
   });
 

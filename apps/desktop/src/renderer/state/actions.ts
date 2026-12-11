@@ -923,7 +923,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
    */
   async function send(
     sessionId: SessionId,
-    message: Pick<QueuedMessage, "text" | "images" | "mentions" | "logs">,
+    message: Pick<QueuedMessage, "text" | "images" | "mentions" | "logs" | "parts">,
   ): Promise<string | null> {
     const { text } = message;
     const session = get().sessions[sessionId];
@@ -955,14 +955,28 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       checkLogParts.push(content.length);
       content.push({ type: "text", text: checkLogPart(log) });
     }
-    if (text !== "") content.push({ type: "text", text });
+    // Round 8 review: text in parts, the context among them marked as attached (a review
+    // comment's file and quoted lines), so the engine never reads it as the person's words.
+    const attachedParts: number[] = [];
+    if (message.parts !== undefined && message.parts.length > 0) {
+      for (const part of message.parts) {
+        if (part.text === "") continue;
+        if (part.attached) attachedParts.push(content.length);
+        content.push({ type: "text", text: part.text });
+      }
+    } else if (text !== "") {
+      content.push({ type: "text", text });
+    }
     const result = await connection.request("session.prompt", {
       sessionId,
       prompt: {
         content,
         mentions: message.mentions ?? [],
         ...(checkLogParts.length > 0 ? { checkLogParts } : {}),
+        ...(attachedParts.length > 0 ? { attachedParts } : {}),
       },
+      // Round 8: typed by the person, so the `ultracode` keyword may ask for a workflow.
+      typed: true,
     });
     return result.turnId;
   }
@@ -1731,7 +1745,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         return { ...ui, drafts: { ...ui.drafts, [sessionId]: text } };
       });
     },
-    async submit(sessionId, text, mentions = []) {
+    async submit(sessionId, text, mentions = [], parts = []) {
       const trimmed = text.trim();
       const session = get().sessions[sessionId];
       const hasImages =
@@ -1796,6 +1810,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
           ...(images.length > 0 ? { images } : {}),
           ...(logs.length > 0 ? { logs } : {}),
           ...(!isCommand && mentions.length > 0 ? { mentions } : {}),
+          ...(!isCommand && parts.length > 0 ? { parts } : {}),
         };
         if (message.text === "" && images.length === 0 && logs.length === 0) return;
         const sentLogs = logs.map((log) => log.id);
@@ -2114,12 +2129,70 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       );
       return result !== null;
     },
+    // Review (round 8): the composer's draft holds the turns the session would start itself.
+    async holdScheduledTurns(sessionId, held) {
+      try {
+        await connection.request("schedules.hold", { sessionId, held });
+      } catch {
+        // Quiet: an engine without the method, or a session closed meanwhile, holds nothing.
+      }
+    },
     // Round 7: stops a workflow run and the agents in it.
     async cancelWorkflow(sessionId, runId) {
       const result = await request("Could not stop the workflow", () =>
         connection.request("workflow.cancel", { sessionId, runId }),
       );
       return result !== null;
+    },
+    // Round 8: pause, resume, restart one agent, save the script. A refusal is a sentence.
+    async pauseWorkflow(sessionId, runId) {
+      const result = await request("Could not pause the workflow", () =>
+        connection.request("workflow.pause", { sessionId, runId }),
+      );
+      if (result === null) return false;
+      if (!result.paused) notice(result.reason ?? "The workflow could not be paused.");
+      return result.paused;
+    },
+    async resumeWorkflow(sessionId, runId) {
+      const result = await request("Could not resume the workflow", () =>
+        connection.request("workflow.resume", { sessionId, runId }),
+      );
+      if (result === null) return false;
+      if (!result.resumed) notice(result.reason ?? "The workflow could not be resumed.");
+      return result.resumed;
+    },
+    async restartWorkflowAgent(sessionId, runId, index) {
+      const result = await request("Could not restart the agent", () =>
+        connection.request("workflow.restartAgent", { sessionId, runId, index }),
+      );
+      if (result === null) return false;
+      if (!result.restarted) notice(result.reason ?? "The agent could not be restarted.");
+      return result.restarted;
+    },
+    async saveWorkflow(sessionId, runId, options) {
+      const result = await request("Could not save the workflow", () =>
+        connection.request("workflow.save", {
+          sessionId,
+          runId,
+          name: options.name,
+          location: options.location,
+          ...(options.overwrite === true ? { overwrite: true } : {}),
+        }),
+      );
+      if (result === null) return null;
+      if (result.saved) {
+        const cwd = get().sessions[sessionId]?.summary.cwd ?? "";
+        const file = result.path === null ? null : displayPath(result.path, cwd, get().homeDir);
+        const name = result.name ?? options.name;
+        notice(
+          file === null
+            ? `Saved the workflow. Run it again with /${name}.`
+            : `Saved the workflow to ${file}. Run it again with /${name}.`,
+          "neutral",
+        );
+      }
+      // Otherwise the dialog shows why, or asks whether to replace the file that is there.
+      return result;
     },
 
     openSubagent(sessionId, agentId) {

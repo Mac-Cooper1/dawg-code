@@ -88,8 +88,13 @@ export interface SDKAssistantMessage {
   uuid: string;
   session_id: string;
   message: AssistantMessageBody;
-  /** Always null: subagents' own messages are not yielded (see `dawg.includeEvents`). */
+  /**
+   * Null in the main conversation. A subagent's message carries the id of the call that gave it
+   * its task (`Agent`, `SendMessage`, `Skill`, or the `Workflow` call whose run started it).
+   */
   parent_tool_use_id: string | null;
+  /** A subagent's message: its id in the session ("agent-1"). Absent in the main conversation. */
+  agent_id?: string;
 }
 
 /**
@@ -105,6 +110,13 @@ export interface SDKUserMessage {
   isSynthetic?: boolean;
   /** For a tool result: dawg's own view of it (the protocol's `display`), or null. */
   tool_use_result?: unknown;
+  /** A subagent's message: its id in the session. */
+  agent_id?: string;
+  /**
+   * With `extraArgs: { "replay-user-messages": null }`: a prompt the session took, given back
+   * with `uuid` its file checkpoint's id (what `rewindFiles()` takes).
+   */
+  isReplay?: boolean;
 }
 
 /** The first message of a query, once its session is open. */
@@ -127,8 +139,12 @@ export interface SDKSystemMessage {
   /** The session's output style; "default" when it has none. */
   output_style: string;
   skills: string[];
-  /** Plugins are not listed here yet: always empty. */
+  /** The `plugins` option's plugins that loaded, by name and folder. */
   plugins: { name: string; path: string }[];
+  /** The `plugins` option's folders that did not load, and why. Absent when none failed. */
+  plugin_errors?: { path: string; error: string }[];
+  /** The reasoning effort the session runs at, when it has one. */
+  effort?: string;
 }
 
 /** A stream event of a reply, with `includePartialMessages`. Main session only. */
@@ -145,12 +161,19 @@ export type StreamEvent =
   | {
       type: "content_block_start";
       index: number;
-      content_block: { type: "text"; text: string } | { type: "thinking"; thinking: string };
+      content_block:
+        | { type: "text"; text: string }
+        | { type: "thinking"; thinking: string }
+        /** A tool call; its input follows as `input_json_delta` pieces. */
+        | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> };
     }
   | {
       type: "content_block_delta";
       index: number;
-      delta: { type: "text_delta"; text: string } | { type: "thinking_delta"; thinking: string };
+      delta:
+        | { type: "text_delta"; text: string }
+        | { type: "thinking_delta"; thinking: string }
+        | { type: "input_json_delta"; partial_json: string };
     }
   | { type: "content_block_stop"; index: number }
   | {
@@ -233,6 +256,68 @@ export type SDKResultMessage =
       errors: string[];
     });
 
+/**
+ * With `includeHookEvents`: a hook is running. dawg reports a hook once it has run, so this comes
+ * just before its `hook_response`.
+ */
+export interface SDKHookStartedMessage {
+  type: "system";
+  subtype: "hook_started";
+  hook_id: string;
+  /** The event, and for a tool event the tool: "PostToolUse:Bash". */
+  hook_name: string;
+  hook_event: string;
+  uuid: string;
+  session_id: string;
+}
+
+/** Documented for a hook's output as it runs; dawg does not send it (see README.md). */
+export interface SDKHookProgressMessage {
+  type: "system";
+  subtype: "hook_progress";
+  hook_id: string;
+  hook_name: string;
+  hook_event: string;
+  stdout: string;
+  stderr: string;
+  output: string;
+  uuid: string;
+  session_id: string;
+}
+
+/** With `includeHookEvents`: how a hook went. */
+export interface SDKHookResponseMessage {
+  type: "system";
+  subtype: "hook_response";
+  hook_id: string;
+  hook_name: string;
+  hook_event: string;
+  /** What the hook said (its reason or message), cut short; "" when it said nothing. */
+  output: string;
+  /** dawg keeps no hook's standard output apart: always "". */
+  stdout: string;
+  /** For a hook that blocked or failed: what it said. Otherwise "". */
+  stderr: string;
+  exit_code?: number;
+  /** "cancelled" for a hook that timed out. */
+  outcome: "success" | "error" | "cancelled";
+  uuid: string;
+  session_id: string;
+}
+
+/** A notice for the app, not the model: a hook callback that failed (`tag` "hook_callback_failed"). */
+export interface SDKInformationalMessage {
+  type: "system";
+  subtype: "informational";
+  content: string;
+  level: "info" | "notice" | "suggestion" | "warning";
+  tool_use_id?: string;
+  prevent_continuation?: boolean;
+  tag?: string;
+  uuid: string;
+  session_id: string;
+}
+
 /** dawg's addition, with `dawg.includeEvents`: one of the engine's own protocol events. */
 export interface SDKDawgEventMessage {
   type: "dawg_event";
@@ -248,6 +333,10 @@ export type SDKMessage =
   | SDKSystemMessage
   | SDKPartialAssistantMessage
   | SDKCompactBoundaryMessage
+  | SDKHookStartedMessage
+  | SDKHookProgressMessage
+  | SDKHookResponseMessage
+  | SDKInformationalMessage
   | SDKDawgEventMessage;
 
 // ---------------------------------------------------------------------------------------------
@@ -506,6 +595,90 @@ export interface JsonSchemaOutputFormat {
 
 export type OutputFormat = JsonSchemaOutputFormat;
 
+/** Claude Code's effort levels; each is mapped onto the levels the model offers. */
+export type EffortLevel = "low" | "medium" | "high" | "xhigh" | "max";
+
+/**
+ * How much the model reasons. dawg's models take an effort level rather than a token budget, so
+ * this is mapped onto one (README.md): "adaptive" leaves the model's default, "enabled" picks a
+ * level by `budgetTokens`, and "disabled" picks the lowest level the model offers.
+ */
+export type ThinkingConfig =
+  | { type: "adaptive"; display?: "summarized" | "omitted" }
+  | { type: "enabled"; budgetTokens?: number; display?: "summarized" | "omitted" }
+  | { type: "disabled" };
+
+/** The `tools` preset: every built-in tool. "claude_code" is accepted for ports. */
+export interface ToolsPreset {
+  type: "preset";
+  preset: "dawg" | "claude_code";
+}
+
+/** A plugin folder for this query alone, as `--plugin-dir` takes one. */
+export interface SdkPluginConfig {
+  type: "local";
+  /** The plugin's folder, absolute or relative to `cwd`. Read, never written. */
+  path: string;
+  /** Leave out the plugin's MCP servers. */
+  skipMcpDiscovery?: boolean;
+}
+
+/**
+ * The `settings` option: settings for this query, over the user's, the project's and the local
+ * files (the flag settings level). dawg applies the keys README.md lists; one it cannot apply that
+ * would limit or add to what runs is refused, and the rest are reported on `stderr`.
+ */
+export interface Settings {
+  permissions?: {
+    allow?: string[];
+    deny?: string[];
+    defaultMode?: PermissionMode;
+    additionalDirectories?: string[];
+    disableBypassPermissionsMode?: "disable";
+    [key: string]: unknown;
+  };
+  env?: Record<string, string>;
+  model?: string;
+  effortLevel?: EffortLevel;
+  [key: string]: unknown;
+}
+
+/** An MCP server asks for input (MCP elicitation), for `onElicitation` to answer. */
+export interface ElicitationRequest {
+  /** The server that asks, as the session names it. */
+  serverName: string;
+  /** What the server says it needs, in its own words. */
+  message: string;
+  /** "form": fill in `requestedSchema`'s fields. "url": open `url` and finish there. */
+  mode: "form" | "url";
+  /** For "url": the page to open (the server's, never dawg's). */
+  url?: string;
+  /** For "url": the server's id for the request. */
+  elicitationId?: string;
+  /** For "form": the fields, as the flat JSON Schema MCP's elicitation uses. */
+  requestedSchema?: {
+    type: "object";
+    properties: Record<string, Record<string, unknown>>;
+    required?: string[];
+  };
+}
+
+/** The answer: accepted with the form's values, declined, or cancelled. */
+export interface ElicitationResult {
+  action: "accept" | "decline" | "cancel";
+  /** For "accept" in form mode: a value for each field, of the field's type. */
+  content?: Record<string, string | number | boolean | string[]>;
+}
+
+/** Answers MCP servers' requests for input. Without it, they are declined. */
+export type OnElicitation = (
+  request: ElicitationRequest,
+  options: {
+    /** Aborted when the request no longer needs an answer (the turn ended, the query closed). */
+    signal: AbortSignal;
+  },
+) => Promise<ElicitationResult>;
+
 /** dawg's own options: where the model comes from, consent, and what else to see. */
 export interface DawgOptions {
   /**
@@ -548,6 +721,17 @@ export interface Options {
   cwd?: string;
   /** Deny rules. */
   disallowedTools?: string[];
+  /** Reasoning effort, mapped onto the levels the model offers. Over `thinking`. */
+  effort?: EffortLevel;
+  /** Keep a file checkpoint per prompt, for `rewindFiles()`. dawg keeps them always. */
+  enableFileCheckpointing?: boolean;
+  /**
+   * Flags for Claude Code's executable. dawg takes `"replay-user-messages": null` alone: each
+   * prompt comes back as a user message whose `uuid` is its file checkpoint's id.
+   */
+  extraArgs?: Record<string, string | null>;
+  /** Yield foreground subagents' text and reasoning too (background agents' always come). */
+  forwardSubagentText?: boolean;
   /**
    * The engine's whole environment, which tools inherit. Default `process.env`; spread it to add
    * to it.
@@ -557,17 +741,25 @@ export interface Options {
   forkSession?: boolean;
   /** Hook callbacks, by event: they run with the settings' hooks, needing no approval. */
   hooks?: Partial<Record<HookEvent, HookCallbackMatcher[]>>;
+  /** Also yield `hook_started` and `hook_response` messages for the hooks that run. */
+  includeHookEvents?: boolean;
   /** Also yield `stream_event` messages as the model writes. */
   includePartialMessages?: boolean;
+  /** Deprecated in the Agent SDK: a token budget for reasoning, mapped as `thinking` is. */
+  maxThinkingTokens?: number;
   /** Most model requests per prompt. */
   maxTurns?: number;
   /** The session's own MCP servers, over every other definition. */
   mcpServers?: Record<string, McpServerConfig>;
   /** The model id. Default the endpoint's only (or only loaded) model. */
   model?: string;
+  /** Answers MCP servers' requests for input. Without it, they are declined. */
+  onElicitation?: OnElicitation;
   /** Each prompt's answer as JSON that follows a schema, in the result's `structured_output`. */
   outputFormat?: OutputFormat;
   permissionMode?: PermissionMode;
+  /** Plugin folders for this query alone; settings that turn a plugin off still apply. */
+  plugins?: SdkPluginConfig[];
   /** A session id to resume. */
   resume?: string;
   /**
@@ -575,12 +767,23 @@ export interface Options {
    * default. A list naming fewer is refused rather than ignored.
    */
   settingSources?: SettingSource[];
+  /** Settings for this query: an object, a JSON string, or a file's path (relative to `cwd`). */
+  settings?: string | Settings;
+  /** The main conversation's skills: "all" (the default) or these names alone. */
+  skills?: string[] | "all";
   /** Called with the engine's diagnostic output. Without it, nothing is written anywhere. */
   stderr?: (data: string) => void;
   /** Only `mcpServers`: none of the project's or the person's. */
   strictMcpConfig?: boolean;
   /** Replace dawg's instructions (a string), or append to them (the preset form). */
   systemPrompt?: SystemPromptOption;
+  /** How much the model reasons, mapped onto effort levels (README.md). */
+  thinking?: ThinkingConfig;
+  /**
+   * The built-in tools the model is offered: these names alone ([] for none), or the preset for
+   * all. MCP tools are not affected; use `disallowedTools` for those.
+   */
+  tools?: string[] | ToolsPreset;
   /** dawg's own options. */
   dawg?: DawgOptions;
 }
@@ -592,10 +795,89 @@ export interface SlashCommand {
   argumentHint: string;
 }
 
+/** A model the endpoint offers. */
+export interface ModelInfo {
+  /** What `setModel()` takes. */
+  value: string;
+  displayName: string;
+  description: string;
+  supportsEffort?: boolean;
+  supportedEffortLevels?: EffortLevel[];
+  /** dawg maps `thinking` onto effort levels: false. */
+  supportsAdaptiveThinking?: boolean;
+  supportsFastMode?: boolean;
+  supportsAutoMode?: boolean;
+}
+
+/** A subagent the session can start. */
+export interface AgentInfo {
+  name: string;
+  description: string;
+  /** The model it asks for, when it names one. */
+  model?: string;
+}
+
+/** There is no account for a local model: every field is absent. */
+export interface AccountInfo {
+  email?: string;
+  organization?: string;
+  subscriptionType?: string;
+  tokenSource?: string;
+  apiKeySource?: string;
+}
+
 export interface McpServerStatus {
   name: string;
-  /** "connected", "starting", "failed", "needs-approval", "needs-sign-in" or "off". */
-  status: string;
+  /**
+   * "pending" while it starts or waits for approval, "needs-auth" until signed in, "disabled"
+   * when turned off.
+   */
+  status: "connected" | "failed" | "needs-auth" | "pending" | "disabled";
+  serverInfo?: { name: string; version: string };
+  error?: string;
+  /** Where its definition comes from: "session", "project", "user", "local" or "plugin". */
+  scope?: string;
+  tools?: {
+    name: string;
+    description?: string;
+    annotations?: { readOnly?: boolean; destructive?: boolean; openWorld?: boolean };
+  }[];
+}
+
+/** As documented for `setMcpServers()`, which dawg refuses. */
+export interface McpSetServersResult {
+  added: string[];
+  removed: string[];
+  errors: Record<string, string>;
+}
+
+/** What `rewindFiles()` did, or with `dryRun` would do. */
+export interface RewindFilesResult {
+  canRewind: boolean;
+  error?: string;
+  /** The files written back or removed. */
+  filesChanged?: string[];
+  /** dawg does not count lines: absent. */
+  insertions?: number;
+  deletions?: number;
+  /**
+   * Files the engine left as they are because they had become symbolic links as it wrote. dawg
+   * checks first, and writes nothing when a file changed since, is a link or another kind of
+   * file now, or sits in a folder that is now a link (then `canRewind` is false and `error`
+   * names them), so this is normally 0.
+   */
+  skippedLinks?: number;
+}
+
+/** The session as it opened: what `initializationResult()` returns. */
+export interface SDKControlInitializeResponse {
+  commands: SlashCommand[];
+  agents: AgentInfo[];
+  output_style: string;
+  available_output_styles: string[];
+  models: ModelInfo[];
+  account: AccountInfo;
+  claude_code_version?: string;
 }
 
 /** What `query()` returns: the messages, and ways to steer the query while it runs. */
@@ -608,8 +890,28 @@ export interface Query extends AsyncGenerator<SDKMessage, void> {
    * model the query started with.
    */
   setModel(model?: string): Promise<void>;
+  /** A reasoning budget, mapped as `thinking` is; null goes back to what the query started with. */
+  setMaxThinkingTokens(maxThinkingTokens: number | null): Promise<void>;
   supportedCommands(): Promise<SlashCommand[]>;
+  supportedModels(): Promise<ModelInfo[]>;
+  supportedAgents(): Promise<AgentInfo[]>;
   mcpServerStatus(): Promise<McpServerStatus[]>;
+  /** Restarts one of the session's MCP servers. */
+  reconnectMcpServer(serverName: string): Promise<void>;
+  /** Refused: dawg's switch for a server is the person's, kept beyond the query (README.md). */
+  toggleMcpServer(serverName: string, enabled: boolean): Promise<void>;
+  /** Refused: a session's own servers are fixed when it opens (README.md). */
+  setMcpServers(servers: Record<string, McpServerConfig>): Promise<McpSetServersResult>;
+  /** Stops a background shell command, subagent or workflow run, by its id. */
+  stopTask(taskId: string): Promise<void>;
+  initializationResult(): Promise<SDKControlInitializeResponse>;
+  accountInfo(): Promise<AccountInfo>;
+  /**
+   * Puts files back as they were before the prompt whose user message has this id (from
+   * `extraArgs: { "replay-user-messages": null }`). Needs `enableFileCheckpointing`. Not while a
+   * turn runs: interrupt it first.
+   */
+  rewindFiles(userMessageId: string, options?: { dryRun?: boolean }): Promise<RewindFilesResult>;
   /** Ends the query at once and stops everything it started. */
   close(): void;
 }

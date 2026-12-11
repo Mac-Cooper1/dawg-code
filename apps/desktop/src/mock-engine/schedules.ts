@@ -11,6 +11,9 @@
  * - `schedules.cancel` takes one off the list; `/tasks` lists them.
  * - A prompt that asks to watch the build starts a Monitor call: a background command whose lines
  *   arrive, while the session is idle, as a turn with `origin: { kind: "monitor" }`.
+ * - Round 8: a prompt that asks for a durable task (one kept across restarts) makes a CronCreate
+ *   call with `durable: true`, and the task is listed with `durable: true`. It never fires by
+ *   itself in the mock; the real engine keeps it in dawg's data folder (engine/src/schedule/durable.ts).
  *
  * Nothing runs: no command, no timer outside the engine's clock.
  */
@@ -48,6 +51,27 @@ const WATCH_WORDS = /\bwatch\b.*\b(build|log|logs)\b/i;
 /** Whether a prompt asks for the scripted Monitor call. */
 export function asksForMonitor(text: string): boolean {
   return WATCH_WORDS.test(text);
+}
+
+const DURABLE_WORDS = /\b(durable|across restarts|after (a |dawg )?restarts?)\b/i;
+
+/** Round 8: whether a prompt asks for the scripted durable CronCreate call. */
+export function asksForDurable(text: string): boolean {
+  return DURABLE_WORDS.test(text);
+}
+
+/** The demo's durable task: weekdays at 09:03, as the real engine lists it. */
+const DURABLE_CRON = "3 9 * * 1-5";
+const DURABLE_SCHEDULE = "at 09:03 on weekdays";
+const DURABLE_PROMPT = "Summarise yesterday's commits on main in five lines.";
+
+/** The next weekday 09:03 after `now`, in local time. */
+function nextWeekdayAt903(now: number): number {
+  const at = new Date(now);
+  at.setHours(9, 3, 0, 0);
+  if (at.getTime() <= now) at.setDate(at.getDate() + 1);
+  while (at.getDay() === 0 || at.getDay() === 6) at.setDate(at.getDate() + 1);
+  return at.getTime();
 }
 
 const UNITS: Record<string, number> = { s: 1 / 60, m: 1, h: 60, d: 1440 };
@@ -90,6 +114,8 @@ export class MockSchedules {
   readonly #timers = new Map<string, unknown>();
   /** A monitor's lines still to deliver, per session. */
   readonly #monitorLines = new Map<string, { task: BackgroundTask; lines: string[] }>();
+  /** Review (round 8): sessions whose composer has a draft (`schedules.hold`). */
+  readonly #held = new Set<string>();
   #counter = 0;
 
   constructor(host: ScheduleHost) {
@@ -177,7 +203,10 @@ export class MockSchedules {
     const lines = ["**Scheduled prompts and loops**"];
     const tasks = this.#state(session).tasks;
     if (tasks.length === 0) lines.push("None.");
-    for (const t of tasks) lines.push(`- \`${t.id}\` ${t.humanSchedule}: ${t.prompt}`);
+    for (const t of tasks) {
+      const kept = t.durable === true ? " (durable: kept for this folder)" : "";
+      lines.push(`- \`${t.id}\` ${t.humanSchedule}${kept}: ${t.prompt}`);
+    }
     lines.push(ONLY_WHILE_OPEN);
     return lines.join("\n");
   }
@@ -193,6 +222,16 @@ export class MockSchedules {
     return true;
   }
 
+  /**
+   * `schedules.hold` (review, round 8): while held, nothing starts a turn by itself; what came
+   * due runs once released.
+   */
+  hold(session: MockSession, held: boolean): boolean {
+    if (held) this.#held.add(session.id);
+    else if (this.#held.delete(session.id)) this.#armNext(session);
+    return held;
+  }
+
   /** A turn ended: something due may run once the session has been idle a moment. */
   turnEnded(session: MockSession): void {
     this.#armNext(session);
@@ -204,6 +243,7 @@ export class MockSchedules {
     if (timer !== undefined) this.#host.clock.clearTimeout(timer);
     this.#timers.delete(sessionId);
     this.#monitorLines.delete(sessionId);
+    this.#held.delete(sessionId);
   }
 
   // --- Monitor ------------------------------------------------------------------------------
@@ -303,6 +343,96 @@ export class MockSchedules {
     return { turnId, steps };
   }
 
+  // --- Durable tasks (round 8) ----------------------------------------------------------------
+
+  /** A prompt that asks for a task kept across restarts: CronCreate with `durable: true`. */
+  durableTurn(session: MockSession, text: string): { turnId: string; steps: Step[] } {
+    session.emit("session.status", { ...WORKING, message: "Working" });
+    const turnId = session.ids.fresh("turn");
+    session.emit("turn.started", {
+      turnId,
+      prompt: { content: [{ type: "text", text }], mentions: [] },
+      command: null,
+    });
+    const speed = this.#host.speed();
+    const messageId = session.ids.fresh("message");
+    const toolCallId = session.ids.fresh("call");
+    const intro = "I'll schedule that as a durable task, so it is kept across restarts of dawg.";
+    const input = { cron: DURABLE_CRON, prompt: DURABLE_PROMPT, recurring: true, durable: true };
+    const steps: Step[] = [
+      {
+        delay: scaledDelay(500, speed),
+        run: () => {
+          session.emit("message.started", { turnId, messageId });
+          session.emit("message.delta", { turnId, messageId, text: intro });
+          session.emit("message.finished", {
+            turnId,
+            messageId,
+            text: intro,
+            reasoning: null,
+            toolCalls: [{ toolCallId, toolName: "CronCreate" }],
+          });
+          session.emit("tool.started", {
+            turnId,
+            messageId,
+            toolCallId,
+            toolName: "CronCreate",
+            input,
+          });
+        },
+      },
+      {
+        delay: scaledDelay(300, speed),
+        run: () => {
+          const now = this.#host.clock.now();
+          const task: ScheduledTask = {
+            id: this.#newId(),
+            cron: DURABLE_CRON,
+            humanSchedule: DURABLE_SCHEDULE,
+            prompt: DURABLE_PROMPT,
+            recurring: true,
+            loop: null,
+            createdAt: now,
+            nextFireAt: nextWeekdayAt903(now),
+            lastFiredAt: null,
+            fireCount: 0,
+            expiresAt: now + MAX_AGE_MS,
+            reason: null,
+            durable: true,
+            // Review (round 8): the real engine keeps the mode it was made in.
+            madeInMode: "default",
+          };
+          this.#publish(session, [...this.#state(session).tasks, task]);
+          session.emit("tool.finished", {
+            turnId,
+            toolCallId,
+            toolName: "CronCreate",
+            outcome: "success",
+            content: [
+              {
+                type: "text",
+                text: [
+                  `Scheduled durable task ${task.id}: ${DURABLE_SCHEDULE}.`,
+                  "durable: true. (mock engine) Nothing is kept: the real engine keeps it for this folder in dawg's own data folder, outside the repository, across restarts.",
+                  "It runs only while dawg is running with a session of this folder open and idle.",
+                ].join("\n"),
+              },
+            ],
+            display: null,
+            durationMs: 300,
+          });
+        },
+      },
+      ...replySteps(
+        session,
+        speed,
+        turnId,
+        `Scheduled: ${DURABLE_SCHEDULE}. It is kept across restarts and runs while dawg is open with a session of this folder.`,
+      ),
+    ];
+    return { turnId, steps };
+  }
+
   // --- Firing -------------------------------------------------------------------------------
 
   #armFirstRun(session: MockSession, id: string): void {
@@ -344,7 +474,7 @@ export class MockSchedules {
 
   /** Runs what is due, when the session is idle; a turn that is running re-arms it as it ends. */
   #due(session: MockSession): void {
-    if (!this.#host.alive(session) || session.busy) return;
+    if (!this.#host.alive(session) || session.busy || this.#held.has(session.id)) return;
     const monitor = this.#monitorLines.get(session.id);
     if (monitor !== undefined) {
       this.#monitorLines.delete(session.id);

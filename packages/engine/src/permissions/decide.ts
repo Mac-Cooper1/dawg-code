@@ -373,7 +373,7 @@ class Judge {
       case "command":
         return this.decideCommand(subject.command, subject.cwd, subject.sandbox);
       case "other":
-        return this.decideOther(subject.specifier, subject.projectCode);
+        return this.decideOther(subject.specifier, subject.projectCode, subject.onceOnly === true);
       default:
         return ask({ type: "mode", mode: this.mode });
     }
@@ -722,10 +722,13 @@ class Judge {
     return null;
   }
 
-  private decideOther(specifier: string | null, projectCode?: string): Outcome {
+  private decideOther(specifier: string | null, projectCode?: string, onceOnly = false): Outcome {
     const match = (list: RuleList): CompiledRule | null => {
       for (const r of this.rules[list]) {
         if (!toolNameMatches(r, this.query.toolName)) continue;
+        // Review (round 8): a cloned repository's settings cannot allow a call asked once at a
+        // time (as auto mode sets them aside); the person's own files and the session's can.
+        if (onceOnly && list === "allow" && isProjectRule(r.source)) continue;
         if (r.kind === "tool") return r;
         if (r.kind === "other" && specifier !== null && r.parsed.specifier !== null) {
           const pattern = domainPattern(this.query.toolName, r.parsed.specifier);
@@ -750,7 +753,8 @@ class Judge {
       specifier === null || name.startsWith("mcp__") || specifier.includes("*")
         ? name
         : `${name}(${specifier})`;
-    return ask({ type: "mode", mode: this.mode }, [suggestion]);
+    // Review (round 8): nothing to save for a call allowed one at a time.
+    return ask({ type: "mode", mode: this.mode }, onceOnly ? [] : [suggestion]);
   }
 
   // -------------------------------------------------------------------------------------------

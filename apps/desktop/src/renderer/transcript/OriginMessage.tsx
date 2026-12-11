@@ -5,16 +5,13 @@
  */
 import type { TurnOrigin } from "@dawg/protocol";
 import { memo } from "react";
+import { originLabel } from "../lib/schedules.ts";
 import type { UserMessageItem } from "../state/types.ts";
 import { Icon } from "../ui/index.ts";
 import styles from "./OriginMessage.module.css";
 
-/** "Scheduled", "Loop" or "Self-paced loop". */
-function scheduleLabel(origin: Extract<TurnOrigin, { kind: "schedule" }>): string {
-  if (origin.loop === "fixed") return "Loop";
-  if (origin.loop === "self-paced") return "Self-paced loop";
-  return "Scheduled prompt";
-}
+/** "Scheduled prompt", "Loop" or "Self-paced loop" (round 8: "Durable scheduled prompt" too). */
+const scheduleLabel = originLabel;
 
 /**
  * The lines a monitor printed, out of the text the model was given (engine/src/tools/monitor:

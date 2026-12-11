@@ -1,9 +1,11 @@
 import { useMemo } from "react";
+import type { DawgBridge } from "../../shared/bridge.ts";
+import type { KeybindingEdit } from "../../shared/keybindings.ts";
 import { Notices } from "../app/Notices.tsx";
 import { run } from "../app/run.ts";
 import { useSystemTheme } from "../app/useTheme.ts";
 import { getBridge } from "../bridge/index.ts";
-import { useActions, useAppStore } from "../state/store.ts";
+import { useActions, useAppStore, useAppStoreApi } from "../state/store.ts";
 import { UpdatesSectionContainer } from "../updates/UpdatesSection.tsx";
 import { HooksPage } from "./HooksPage.tsx";
 import { McpPage } from "./McpPage.tsx";
@@ -236,12 +238,43 @@ function OutputStylePickerContainer() {
 function ShortcutsPageContainer() {
   const keybindings = useAppStore((store) => store.keybindings);
   const homeDir = useAppStore((store) => store.homeDir);
+  // The slash commands the open sessions know, to suggest when giving one a key: selected as one
+  // string, so a streaming session does not redraw the page.
+  const commandNames = useAppStore((store) =>
+    [
+      ...new Set(
+        Object.values(store.sessions).flatMap((session) => session.commands.map((c) => c.name)),
+      ),
+    ]
+      .sort((a, b) => a.localeCompare(b))
+      .join("\n"),
+  );
   const actions = useActions();
+  const storeApi = useAppStoreApi();
+  // Round 8: the page changes bindings through the bridge; a preload from an older build has no
+  // `write`, and the page then only shows them.
+  const api = getBridge().keybindings as DawgBridge["keybindings"] | undefined;
+  const write = api && typeof api.write === "function" ? api.write : null;
+  const slashCommands = useMemo(
+    () => (commandNames === "" ? [] : commandNames.split("\n")),
+    [commandNames],
+  );
   return (
     <ShortcutsPage
       keybindings={keybindings}
       homeDir={homeDir}
       onOpenKeybindings={() => run(actions.openKeybindings())}
+      slashCommands={slashCommands}
+      {...(write
+        ? {
+            onSaveKeybindings: async (edits: KeybindingEdit[]) => {
+              const result = await write({ edits });
+              // Every window is told too; this one need not wait for it.
+              storeApi.setState({ keybindings: result.state });
+              return result;
+            },
+          }
+        : {})}
     />
   );
 }

@@ -1,6 +1,6 @@
 /** The newline-delimited stream under the ACP connection: bounded, and never ended by bad input. */
 import { PassThrough } from "node:stream";
-import type { AnyMessage } from "@agentclientprotocol/sdk";
+import type { AnyMessage } from "@agentclientprotocol/sdk/unstable";
 import { describe, expect, it } from "vitest";
 import { createStdioStream } from "./stdio.ts";
 

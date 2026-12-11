@@ -216,7 +216,8 @@ function displayOf(
     timedOut: info.stopReason === "time_limit",
     interrupted: info.stopReason === "requested" || info.stopReason === "session_end",
     backgroundTaskId: info.id,
-    outputPath: info.outputPath,
+    // Review fix (round 8): a group a foreground command left running has no output file.
+    outputPath: info.outputPath === "" ? null : info.outputPath,
     output,
     notes,
   };

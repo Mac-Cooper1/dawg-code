@@ -90,6 +90,26 @@ describe("/loop in the mock engine", () => {
     expect(checkConformance(events, { requireClosed: true })).toEqual([]);
   });
 
+  // Review (round 8): `schedules.hold`.
+  it("holds a due run while the composer has a draft, and runs it once let go", async () => {
+    const { peer, id } = await session();
+    await peer.request("session.command", { sessionId: id, name: "loop", args: "1m tick" });
+    expect(await peer.request("schedules.hold", { sessionId: id, held: true })).toEqual({
+      held: true,
+    });
+    await h.runAll();
+    expect(all(peer.of(id), "turn.started")).toHaveLength(1);
+    expect(await peer.request("schedules.hold", { sessionId: id, held: false })).toEqual({
+      held: false,
+    });
+    await h.runAll();
+    const turns = all(peer.of(id), "turn.started").map((e) => e.payload);
+    expect(turns).toHaveLength(2);
+    expect(turns[1]?.origin).toMatchObject({ kind: "schedule", loop: "fixed" });
+    expect(checkConformance(peer.of(id), { requireClosed: true })).toEqual([]);
+    expect(peer.problems).toEqual([]);
+  });
+
   it("a self-paced loop lists the model's next run with its reason; /tasks lists and cancels", async () => {
     const { peer, id } = await session();
     await peer.request("session.command", { sessionId: id, name: "loop", args: "check CI" });
@@ -119,6 +139,43 @@ describe("/loop in the mock engine", () => {
     expect(parseLoop("2h")).toEqual({ minutes: 120, prompt: "" });
     expect(parseLoop("30s ping")).toEqual({ minutes: 1, prompt: "ping" });
     expect(parseLoop("check CI")).toEqual({ minutes: null, prompt: "check CI" });
+  });
+});
+
+describe("a durable task in the mock engine (round 8)", () => {
+  it("makes a CronCreate call with durable: true and lists the task as durable", async () => {
+    const { peer, id } = await session();
+    await peer.request("session.prompt", {
+      sessionId: id,
+      prompt: {
+        content: [
+          { type: "text", text: "Every weekday, summarise the commits, kept across restarts" },
+        ],
+      },
+    });
+    await h.runAll();
+    const started = all(peer.of(id), "tool.started").at(-1)?.payload;
+    expect(started).toMatchObject({ toolName: "CronCreate", input: { durable: true } });
+    const finished = all(peer.of(id), "tool.finished").at(-1)?.payload;
+    expect(finished?.outcome).toBe("success");
+    const task = all(peer.of(id), "schedules.updated").at(-1)?.payload.tasks[0];
+    expect(task).toMatchObject({
+      durable: true,
+      loop: null,
+      recurring: true,
+      humanSchedule: "at 09:03 on weekdays",
+    });
+    // It never fires by itself in the mock: one turn, the person's.
+    expect(all(peer.of(id), "turn.started")).toHaveLength(1);
+    const list = await peer.request("session.command", { sessionId: id, name: "tasks", args: "" });
+    expect(list.output).toContain("(durable: kept for this folder)");
+    const snapshot = await peer.request("session.resume", { sessionId: id });
+    expect(snapshot.schedules?.tasks[0]?.durable).toBe(true);
+    expect(await peer.request("schedules.cancel", { sessionId: id, id: task?.id ?? "" })).toEqual({
+      cancelled: true,
+    });
+    expect(checkConformance(peer.of(id), { requireClosed: true })).toEqual([]);
+    expect(peer.problems).toEqual([]);
   });
 });
 

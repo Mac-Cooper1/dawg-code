@@ -2,6 +2,7 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DawgBridge, FindFilesInput, ResolvedTheme } from "../../shared/bridge.ts";
+import type { KeybindingsState } from "../../shared/keybindings.ts";
 import {
   createTestStore,
   renderWithStore,
@@ -49,12 +50,22 @@ const READY: ConnectionState = { phase: "ready", engine: { name: "mock", version
 
 function setup(
   theme: ResolvedTheme,
-  options: { view?: Partial<ComposerView>; connection?: ConnectionState } = {},
+  options: {
+    view?: Partial<ComposerView>;
+    connection?: ConnectionState;
+    keybindings?: KeybindingsState;
+  } = {},
 ) {
   resetTestViews({ composer: { fix: sampleComposer(options.view) } });
-  const test = createTestStore(() => ({ connection: options.connection ?? READY }));
-  renderWithStore(<ComposerContainer sessionId="fix" />, { theme, store: test.store });
-  return { ...test, user: userEvent.setup({ pointerEventsCheck: 0 }) };
+  const test = createTestStore(() => ({
+    connection: options.connection ?? READY,
+    ...(options.keybindings ? { keybindings: options.keybindings } : {}),
+  }));
+  const rendered = renderWithStore(<ComposerContainer sessionId="fix" />, {
+    theme,
+    store: test.store,
+  });
+  return { ...test, unmount: rendered.unmount, user: userEvent.setup({ pointerEventsCheck: 0 }) };
 }
 
 describe.each(THEMES)("ComposerContainer (%s)", (theme) => {
@@ -114,6 +125,35 @@ describe.each(THEMES)("ComposerContainer (%s)", (theme) => {
     expect(actions.compact).toHaveBeenCalledWith("fix");
   });
 
+  // Round 8 (review): a null for the message field takes ⇧Tab from the mode, and only that.
+  it("leaves Shift+Tab to focus when the keybindings files took it from the mode", async () => {
+    const shiftTab = { key: "tab", ctrl: false, alt: false, shift: true, cmd: false };
+    const { user, actions } = setup(theme, {
+      keybindings: {
+        files: [],
+        bindings: [
+          {
+            context: "Chat",
+            keys: "shift+tab",
+            chord: [shiftTab],
+            action: null,
+            origin: "dawg",
+            path: "/Users/you/.dawg/keybindings.json",
+            target: { kind: "unbind" },
+            reason: null,
+          },
+        ],
+        overridden: [],
+        problems: [],
+      },
+    });
+    const textbox = screen.getByRole("textbox", { name: "Message to dawg" });
+    await user.click(textbox);
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(actions.cycleMode).not.toHaveBeenCalled();
+    expect(textbox).not.toHaveFocus();
+  });
+
   it("opens Settings → Models from the model menu", async () => {
     const { user, actions, store } = setup(theme);
     await user.click(screen.getByRole("button", { name: /^Model:/ }));
@@ -166,6 +206,29 @@ describe.each(THEMES)("ComposerContainer (%s)", (theme) => {
     const { user, actions } = setup(theme, { connection: { phase: "connecting" } });
     await user.type(screen.getByRole("textbox", { name: "Message to dawg" }), "hi{Enter}");
     expect(actions.submit).not.toHaveBeenCalled();
+  });
+
+  // Review (round 8): `schedules.hold`.
+  it("holds the session's own turns while the draft has text, and lets go when it empties", async () => {
+    const { user, actions, unmount } = setup(theme);
+    const textbox = screen.getByRole("textbox", { name: "Message to dawg" });
+    expect(actions.holdScheduledTurns).not.toHaveBeenCalled();
+    await user.type(textbox, "Run");
+    expect(actions.holdScheduledTurns.mock.calls).toEqual([["fix", true]]);
+    await user.clear(textbox);
+    expect(actions.holdScheduledTurns.mock.calls).toEqual([
+      ["fix", true],
+      ["fix", false],
+    ]);
+    await user.type(textbox, "x");
+    unmount();
+    expect(actions.holdScheduledTurns).toHaveBeenLastCalledWith("fix", false);
+  });
+
+  it("holds nothing while the engine is not ready", async () => {
+    const { user, actions } = setup(theme, { connection: { phase: "connecting" } });
+    await user.type(screen.getByRole("textbox", { name: "Message to dawg" }), "hi");
+    expect(actions.holdScheduledTurns).not.toHaveBeenCalled();
   });
 
   it("is disabled when the connection failed", () => {
