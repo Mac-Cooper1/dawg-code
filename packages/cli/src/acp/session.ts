@@ -18,6 +18,9 @@
  *   live events that arrive meanwhile wait until the replay is done.
  * - The model, effort and mode are config options; a change made inside dawg (a slash command,
  *   ExitPlanMode, settings turning auto mode off) is sent as `config_option_update`.
+ * - Round 8: the task list goes as `plan_update` to an editor that takes it (else as `plan`),
+ *   compactions as `compaction_update` (else as a line of dawg's own), and a command Bash runs
+ *   in the editor's terminal shows that terminal in its call.
  */
 import type {
   AgentContext,
@@ -28,8 +31,8 @@ import type {
   SessionUpdate,
   ToolCall,
   ToolCallUpdate,
-} from "@agentclientprotocol/sdk";
-import { RequestError } from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
+import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { BUILTIN_COMMANDS, parseSlashCommand } from "@dawg/engine";
 import {
   type Client,
@@ -64,11 +67,13 @@ import {
 import {
   AcpInputError,
   availableCommands,
+  bounded,
   type Choice,
   COMMANDS_NOT_IN_ACP,
   chunks,
   configOptions,
   EFFORT_DEFAULT,
+  label,
   MODE_NAMES,
   modelChoices,
   modeState,
@@ -97,6 +102,9 @@ const NOBODY_TO_ANSWER =
   "Nobody in the editor is waiting on this turn (dawg started it by itself), so nobody can answer.";
 const NO_FORMS = "The editor cannot show questions, so nobody can answer.";
 const TOO_LONG_TO_ASK = "The questions are too long to show in the editor, so nobody can answer.";
+
+/** The id of the task list's plan, for an editor that takes plans by id. */
+const TASKS_PLAN_ID = "tasks";
 
 /** The `session.updated` fields the config options show. */
 const CONFIG_FIELDS: ReadonlySet<string> = new Set(["mode", "model", "effort"]);
@@ -141,6 +149,10 @@ export interface SessionDeps {
   acp: AgentContext;
   /** The editor shows `notice` updates (`session.notices`). */
   notices: boolean;
+  /** The editor takes `plan_update` and `plan_removed` (`clientCapabilities.plan`). */
+  plans: boolean;
+  /** The editor takes `compaction_update` (`session.compaction`). */
+  compaction: boolean;
   /** Images were offered at initialization. */
   images: boolean;
   /** The `elicitation/create` modes the editor advertised (`clientCapabilities.elicitation`). */
@@ -218,6 +230,8 @@ export class AcpSession {
   readonly #calls = new Map<string, Record<string, unknown>>();
   /** Calls already shown as running. */
   readonly #running = new Set<string>();
+  /** Calls whose command runs in an editor's terminal (round 8): the terminal's id. */
+  readonly #terminals = new Map<string, string>();
   /** Characters of each message's text and thinking already sent as chunks. */
   readonly #sentText = new Map<string, number>();
   readonly #sentThought = new Map<string, number>();
@@ -407,26 +421,39 @@ export class AcpSession {
         this.#rest("agent_message_chunk", this.#sentText, messageId, text);
         break;
       }
-      case "tool.started":
-        this.#calls.set(event.payload.toolCallId, event.payload.input);
+      case "tool.started": {
+        const { toolCallId } = event.payload;
+        this.#calls.set(toolCallId, event.payload.input);
         this.#send({ sessionUpdate: "tool_call", ...toolCallStarted(event.payload, this.cwd) });
+        // Its terminal was made before the call was shown (events held back by a load).
+        const terminalId = this.#terminals.get(toolCallId);
+        if (terminalId !== undefined) this.#showTerminal(toolCallId, terminalId);
         break;
+      }
       case "tool.progress":
         this.#markRunning(event.payload.toolCallId);
         break;
       case "tool.finished": {
         const { toolCallId } = event.payload;
         const input = this.#calls.get(toolCallId) ?? null;
+        const terminalId = this.#terminals.get(toolCallId) ?? null;
         this.#calls.delete(toolCallId);
         this.#running.delete(toolCallId);
+        this.#terminals.delete(toolCallId);
         this.#send({
           sessionUpdate: "tool_call_update",
-          ...toolCallFinished(event.payload, input, this.cwd),
+          ...toolCallFinished(event.payload, input, this.cwd, terminalId),
         });
         break;
       }
       case "tasks.updated":
-        this.#send({ sessionUpdate: "plan", entries: planEntries(event.payload.tasks) });
+        this.#plan(event.payload.tasks);
+        break;
+      case "compaction.started":
+        if (!replaying) this.#compactionStarted(event.payload);
+        break;
+      case "compaction.finished":
+        if (!replaying) this.#compactionFinished(event.payload);
         break;
       case "usage.updated":
         if (!replaying && event.payload.usage.contextWindow > 0) {
@@ -514,6 +541,103 @@ export class AcpSession {
     const already = sent.get(messageId) ?? 0;
     sent.delete(messageId);
     if (whole.length > already) this.#chunk(kind, new Map(), messageId, whole.slice(already));
+  }
+
+  /**
+   * The task list (TodoWrite), whole. An editor that takes `plan_update` gets it as the plan
+   * "tasks", removed once the list is empty; any other gets the one `plan` ACP has always had.
+   */
+  #plan(tasks: EventPayload<"tasks.updated">["tasks"]): void {
+    const entries = planEntries(tasks);
+    if (!this.#deps.plans) {
+      this.#send({ sessionUpdate: "plan", entries });
+    } else if (entries.length === 0) {
+      this.#send({ sessionUpdate: "plan_removed", planId: TASKS_PLAN_ID });
+    } else {
+      this.#send({
+        sessionUpdate: "plan_update",
+        plan: { type: "items", planId: TASKS_PLAN_ID, entries },
+      });
+    }
+  }
+
+  /**
+   * A compaction began (automatic, or `/compact`). An editor that takes `compaction_update` is
+   * told so under the compaction's id; any other gets a line of dawg's own, as its own message.
+   * Only live: a replay shows the conversation as it was said.
+   */
+  #compactionStarted(payload: EventPayload<"compaction.started">): void {
+    if (this.#deps.compaction) {
+      this.#send({
+        sessionUpdate: "compaction_update",
+        compactionId: payload.compactionId,
+        status: "in_progress",
+      });
+      return;
+    }
+    const why = payload.trigger === "auto" ? " (the context is nearly full)" : "";
+    this.#line(
+      `compaction-${payload.compactionId}-started`,
+      `Compacting the conversation${why}...`,
+    );
+  }
+
+  /** A compaction ended: how, its summary when it completed, the error when it failed. */
+  #compactionFinished(payload: EventPayload<"compaction.finished">): void {
+    const error = payload.error === null ? null : label(payload.error.message, 1_000);
+    if (this.#deps.compaction) {
+      this.#send({
+        sessionUpdate: "compaction_update",
+        compactionId: payload.compactionId,
+        status:
+          payload.outcome === "interrupted"
+            ? "cancelled"
+            : payload.outcome === "completed"
+              ? "completed"
+              : "failed",
+        ...(payload.outcome === "completed" && payload.summary !== null && payload.summary !== ""
+          ? { summary: [{ type: "text" as const, text: bounded(payload.summary) }] }
+          : {}),
+        ...(payload.outcome === "failed" && error !== null ? { error } : {}),
+      });
+      return;
+    }
+    const tokens = (n: number) => `${n.toLocaleString("en-US")} tokens`;
+    const text =
+      payload.outcome === "completed"
+        ? `Compacted the conversation${payload.contextAfter === null ? "" : `: its context went from ${tokens(payload.contextBefore)} to ${tokens(payload.contextAfter)}`}.`
+        : payload.outcome === "interrupted"
+          ? "The compaction was stopped; the conversation is as it was."
+          : `The compaction failed${error === null ? "" : `: ${error}`}. The conversation is as it was.`;
+    this.#line(`compaction-${payload.compactionId}-finished`, text);
+  }
+
+  /** A line of dawg's own as a message of its own, so the editor does not join it to another. */
+  #line(messageId: string, text: string): void {
+    this.#send({
+      sessionUpdate: "agent_message_chunk",
+      messageId,
+      content: { type: "text", text },
+    });
+  }
+
+  /**
+   * Bash runs this call's command in the editor's terminal `terminalId` (round 8): the call
+   * shows that terminal, which shows the output live, until it ends and after.
+   */
+  showTerminal(toolCallId: string, terminalId: string): void {
+    this.#terminals.set(toolCallId, terminalId);
+    if (this.#calls.has(toolCallId)) this.#showTerminal(toolCallId, terminalId);
+  }
+
+  #showTerminal(toolCallId: string, terminalId: string): void {
+    this.#running.add(toolCallId);
+    this.#send({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "in_progress",
+      content: [{ type: "terminal", terminalId }],
+    });
   }
 
   #markRunning(toolCallId: string): void {

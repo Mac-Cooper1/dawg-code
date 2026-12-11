@@ -8,6 +8,7 @@
  * session that opens with workflows off is not offered the tool at all.
  */
 import { readFileSync } from "node:fs";
+import type { WorkflowSizeGuideline } from "@dawg/protocol";
 
 export const WORKFLOW_SETTING_KEYS = ["disableWorkflows", "enableWorkflows"] as const;
 export const DISABLE_VARIABLE = "CLAUDE_CODE_DISABLE_WORKFLOWS";
@@ -45,4 +46,68 @@ export function workflowsOffByEnvironment(
   return environments.some((env) => switchOn(env[DISABLE_VARIABLE]))
     ? `Workflows are turned off: ${DISABLE_VARIABLE} is set.`
     : null;
+}
+
+/** Round 8: the settings that shape workflows rather than turn them off. */
+export interface WorkflowPreferences {
+  /** `workflowSizeGuideline`; `chosen` is false when no settings file sets it (the default). */
+  sizeGuideline: { value: WorkflowSizeGuideline; chosen: boolean; file: string | null };
+  /** `ultracode`: sessions start with it on. */
+  ultracode: boolean;
+  /** `workflowKeywordTriggerEnabled`: the `ultracode` keyword in a typed prompt asks for a workflow. */
+  keywordTrigger: boolean;
+  /** Values that could not be used, one sentence each. */
+  problems: string[];
+}
+
+const GUIDELINES: readonly WorkflowSizeGuideline[] = ["unrestricted", "small", "medium", "large"];
+
+/**
+ * Round 8: `workflowSizeGuideline`, `ultracode` and `workflowKeywordTriggerEnabled`, each from the
+ * first settings file (highest precedence first) that sets it to a value of the right type. The
+ * documented default guideline is medium; Claude Code's Pro-plan default (small) belongs to a
+ * plan dawg does not have. Read synchronously, as the switches above are: once per turn.
+ */
+export function workflowPreferences(
+  files: readonly { path: string; exists: boolean }[],
+): WorkflowPreferences {
+  const out: WorkflowPreferences = {
+    sizeGuideline: { value: "medium", chosen: false, file: null },
+    ultracode: false,
+    keywordTrigger: true,
+    problems: [],
+  };
+  let guideline = false;
+  let ultracode = false;
+  let keyword = false;
+  for (const file of files) {
+    if (!file.exists) continue;
+    let data: Record<string, unknown> | null;
+    try {
+      data = JSON.parse(readFileSync(file.path, "utf8")) as Record<string, unknown> | null;
+    } catch {
+      continue;
+    }
+    if (data === null || typeof data !== "object") continue;
+    const size = data.workflowSizeGuideline;
+    if (!guideline && size !== undefined) {
+      if (typeof size === "string" && (GUIDELINES as readonly string[]).includes(size)) {
+        out.sizeGuideline = { value: size as WorkflowSizeGuideline, chosen: true, file: file.path };
+        guideline = true;
+      } else {
+        out.problems.push(
+          `${file.path} sets workflowSizeGuideline to ${JSON.stringify(size).slice(0, 40)}, which is not one of ${GUIDELINES.join(", ")}, so it was ignored.`,
+        );
+      }
+    }
+    if (!ultracode && typeof data.ultracode === "boolean") {
+      out.ultracode = data.ultracode;
+      ultracode = true;
+    }
+    if (!keyword && typeof data.workflowKeywordTriggerEnabled === "boolean") {
+      out.keywordTrigger = data.workflowKeywordTriggerEnabled;
+      keyword = true;
+    }
+  }
+  return out;
 }

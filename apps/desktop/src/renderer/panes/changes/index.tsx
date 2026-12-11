@@ -42,6 +42,7 @@ import {
   removeComment,
   revealLine,
   reviewMessage,
+  reviewParts,
   selectFile,
   setDiffLayout,
   useReview,
@@ -739,7 +740,8 @@ function CommentTray(props: { sessionId: SessionId; cwd: string; homeDir: string
       actions.setDraft(sessionId, draft.trim() === "" ? message : `${draft}\n\n${message}`);
       setNote("A decision is waiting, so the comments are in the message box, not sent yet.");
     } else {
-      run(actions.submit(sessionId, message));
+      // Round 8 review: the files and lines quoted go as attached parts, the comments as words.
+      run(actions.submit(sessionId, message, [], reviewParts(comments, cwd, homeDir)));
       setNote(
         comments.length === 1 ? "Comment sent to dawg." : "Comments sent to dawg as one message.",
       );

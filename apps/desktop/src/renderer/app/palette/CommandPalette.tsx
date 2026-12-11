@@ -97,7 +97,7 @@ function PaletteList(props: { store: AppStoreApi; os: PlatformOs; controller: Pa
   const { store, os, controller } = props;
   // What the palette lists is fixed when it opens: following the store would redraw it for every
   // streamed token. A row's action checks the state again when it runs.
-  const [source] = useState(() => buildSource(store.getState(), Date.now()));
+  const [source] = useState(() => buildSource(store.getState(), Date.now(), os));
   const [recent] = useState(recentCommandIds);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -244,6 +244,7 @@ function rowLabel(row: PaletteRow, os: PlatformOs): string {
   if (row.checked) parts.push("in use");
   if (row.disabled) parts.push(`unavailable: ${row.disabled}`);
   if (row.shortcut) parts.push(spokenShortcut(row.shortcut, os));
+  else if (row.chord) parts.push(row.chord.map((key) => spokenShortcut(key, os)).join(" then "));
   return parts.join(", ");
 }
 
@@ -290,6 +291,11 @@ function Row(props: {
       {row.kind === "session" && row.current && <span className={styles.detail}>Open now</span>}
       {row.kind === "command" && row.shortcut && (
         <Kbd className={styles.kbd}>{formatShortcut(row.shortcut, props.os)}</Kbd>
+      )}
+      {row.kind === "command" && !row.shortcut && row.chord && (
+        <Kbd className={styles.kbd}>
+          {row.chord.map((key) => formatShortcut(key, props.os)).join(" ")}
+        </Kbd>
       )}
     </div>
   );

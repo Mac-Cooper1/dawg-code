@@ -575,6 +575,68 @@ describe("background commands", () => {
   });
 });
 
+// Added in review (round 8): `schedules.hold`, sent by the app's composer while it has a draft.
+describe("holding the turns a session starts by itself", () => {
+  it("holds while any window has a draft, and lets go when that window goes away", async () => {
+    s = await setup();
+    const first = await s.connect();
+    const second = await s.connect();
+    const snap = await first.client.request("session.create", { cwd: s.project });
+    const sessionId = snap.session.id;
+    await second.client.request("session.resume", { sessionId });
+    const held = () => s?.engine.get(sessionId)?.schedules?.held;
+
+    expect(await first.client.request("schedules.hold", { sessionId, held: true })).toEqual({
+      held: true,
+    });
+    expect(held()).toBe(true);
+    await second.client.request("schedules.hold", { sessionId, held: true });
+    expect(await first.client.request("schedules.hold", { sessionId, held: false })).toEqual({
+      held: true,
+    });
+    expect(held()).toBe(true);
+
+    // The second window closes with its draft still there: nothing holds the session any more.
+    second.client.close();
+    await second.host.done;
+    expect(held()).toBe(false);
+
+    const unknown = await rpcError(
+      first.client.request("schedules.hold", { sessionId: "nope", held: true }),
+    );
+    expect(unknown.code).toBe(ErrorCodes.SessionNotFound);
+    expect(first.problems).toEqual([]);
+  });
+
+  // Re-check (round 8): a hold set on a session closed underneath its window went with it.
+  it("does not outlive a session closed underneath the window that held it", async () => {
+    s = await setup();
+    const a = await s.connect();
+    const b = await s.connect();
+    const snap = await a.client.request("session.create", { cwd: s.project });
+    const sessionId = snap.session.id;
+    await b.client.request("session.resume", { sessionId });
+    await a.client.request("schedules.hold", { sessionId, held: true });
+    // Window B clears the session: it closes underneath window A.
+    await b.client.request("session.command", { sessionId, name: "clear", args: "" });
+    // A's composer lets go, but the session it held is gone.
+    const gone = await rpcError(a.client.request("schedules.hold", { sessionId, held: false }));
+    expect(gone.code).toBe(ErrorCodes.InvalidState);
+    a.client.close();
+    await a.host.done;
+
+    // Window C opens the old session again: nothing holds it.
+    const c = await s.connect();
+    await c.client.request("session.resume", { sessionId });
+    expect(s.engine.get(sessionId)?.schedules?.held).toBe(false);
+    await c.client.request("schedules.hold", { sessionId, held: true });
+    expect(await c.client.request("schedules.hold", { sessionId, held: false })).toEqual({
+      held: false,
+    });
+    expect(s.engine.get(sessionId)?.schedules?.held).toBe(false);
+  });
+});
+
 describe("errors", () => {
   it("maps runtime errors to protocol codes", async () => {
     s = await setup();

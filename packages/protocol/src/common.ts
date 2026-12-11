@@ -298,6 +298,11 @@ export const PermissionRequestSchema = z.object({
    * and whole script, so the person can read it before saying yes (workflows.ts).
    */
   workflow: WorkflowPlanSchema.optional(),
+  /**
+   * Added in review (round 8): the call is allowed one at a time (a durable scheduled prompt):
+   * clients offer allow once and deny, and the engine takes an "always" answer as once.
+   */
+  onceOnly: z.boolean().optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 

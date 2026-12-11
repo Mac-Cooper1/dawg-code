@@ -656,6 +656,8 @@ function turnIdOf(event: EngineEvent): string | null {
     case "pullRequest.updated":
     // Round 7: a workflow run belongs to no turn and outlives the one that started it.
     case "workflow.updated":
+    // Round 8: the session's workflow commands changed.
+    case "workflowCommands.updated":
       return null;
     case "compaction.started":
     case "error":

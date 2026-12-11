@@ -5,7 +5,8 @@
  *
  * Inside `dawg-code.app/Contents/Resources`:
  *
- *   app.asar                          out/ (main, preload, engine host, watchdog, renderer),
+ *   app.asar                          out/ (main, preload, engine host, watchdog, workflow
+ *                                     worker, renderer),
  *                                     package.json and node-pty's JavaScript
  *   app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-<arch>/
  *                                     pty.node and spawn-helper: loaded and run from disk

@@ -5,7 +5,14 @@
 import type { ScheduledTask, SchedulesState } from "@dawg/protocol";
 import { memo, useId, useState } from "react";
 import { Button, ConfirmDialog, Icon } from "../../ui/index.ts";
-import { cancelLabel, promptLine, scheduleKind, scheduleMeta } from "./schedules.ts";
+import {
+  cancelEffect,
+  cancelLabel,
+  durableWhere,
+  promptLine,
+  scheduleKind,
+  scheduleMeta,
+} from "./schedules.ts";
 import styles from "./Tasks.module.css";
 
 export interface ScheduleRowProps {
@@ -18,6 +25,7 @@ export const ScheduleRow = memo(function ScheduleRow({ task, now, onCancel }: Sc
   const [confirming, setConfirming] = useState(false);
   const prompt = promptLine(task);
   const kind = scheduleKind(task);
+  const where = durableWhere(task);
   return (
     <li className={styles.command} aria-label={`${kind}: ${prompt}`} data-schedule-id={task.id}>
       <div className={styles.row}>
@@ -31,6 +39,7 @@ export const ScheduleRow = memo(function ScheduleRow({ task, now, onCancel }: Sc
           <span className={styles.meta}>
             {scheduleMeta(task, now)}
             {task.reason !== null && ` · ${task.reason}`}
+            {where !== null && ` · ${where}`}
           </span>
         </div>
         <div className={styles.actions}>
@@ -54,7 +63,7 @@ export const ScheduleRow = memo(function ScheduleRow({ task, now, onCancel }: Sc
         destructive
         onConfirm={() => onCancel(task.id)}
       >
-        <p>It will not run again. A run that has already started finishes.</p>
+        <p>{cancelEffect(task)}</p>
       </ConfirmDialog>
     </li>
   );
@@ -73,6 +82,10 @@ export function SchedulesSection(props: {
   const note =
     props.schedules?.inactiveReason ??
     "They run only while dawg is open and this session is between turns, never as a backlog.";
+  // Round 8: durable tasks outlive the session, but they still need dawg running to fire.
+  const durableNote = tasks.some((task) => task.durable === true)
+    ? "Durable prompts are kept for this folder across restarts, outside the repository. They also run only while dawg is open with a session of this folder, in the permission mode each was made in or a stricter one; one missed while dawg was closed runs once when a session of this folder opens."
+    : null;
   return (
     <section className={styles.section} aria-labelledby={headingId}>
       <h3 id={headingId} className={styles.heading}>
@@ -80,6 +93,7 @@ export function SchedulesSection(props: {
       </h3>
       <p id={noteId} className={styles.muted}>
         {note}
+        {durableNote !== null && ` ${durableNote}`}
       </p>
       <ul className={styles.card} aria-labelledby={headingId} aria-describedby={noteId}>
         {tasks.map((task) => (

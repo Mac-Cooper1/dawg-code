@@ -43,6 +43,12 @@ export type PermissionSubject =
        * showing it to the person.
        */
       projectCode?: string;
+      /**
+       * Added in review (round 8): a call the person allows one at a time (a durable scheduled
+       * prompt, which tells them one exists). The request offers no "always", an "always" answer
+       * counts as once, and allow rules from a project's own settings files do not apply.
+       */
+      onceOnly?: boolean;
     };
 
 /**

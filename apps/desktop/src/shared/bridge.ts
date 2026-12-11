@@ -20,7 +20,12 @@ import type {
   DiagnosticsSaveInput,
   DiagnosticsSaveResult,
 } from "./diagnostics.ts";
-import type { KeybindingsOpenResult, KeybindingsState } from "./keybindings.ts";
+import type {
+  KeybindingsOpenResult,
+  KeybindingsState,
+  KeybindingsWriteInput,
+  KeybindingsWriteResult,
+} from "./keybindings.ts";
 import type {
   PreviewCandidate,
   PreviewConsoleEntry,
@@ -128,6 +133,12 @@ export const SavedMessageSchema = z.object({
   mentions: z.array(SavedMentionSchema).default([]),
   /** How many images it had: they are not saved, and the message says so when it comes back. */
   imagesNotKept: z.number().int().nonnegative().default(0),
+  /**
+   * Round 8 review: its text in parts when it was sent so (a review comment's file and quoted
+   * lines attached, the comment as the person's words), so it is sent the same way after a
+   * relaunch.
+   */
+  parts: z.array(z.object({ text: z.string(), attached: z.boolean() })).optional(),
 });
 export type SavedMessage = z.infer<typeof SavedMessageSchema>;
 
@@ -739,8 +750,11 @@ export interface TerminalExitEvent {
 // Notifications and the Dock badge
 // ---------------------------------------------------------------------------------------------
 
-/** Why a session wants the person: a decision waits, its turn finished, or its turn failed. */
-export const AttentionReasonSchema = z.enum(["needs-you", "finished", "failed"]);
+/**
+ * Why a session wants the person: a decision waits, its turn finished, or its turn failed; or
+ * (round 8) a scheduled prompt or loop started a run while the window was hidden.
+ */
+export const AttentionReasonSchema = z.enum(["needs-you", "finished", "failed", "scheduled"]);
 export type AttentionReason = z.infer<typeof AttentionReasonSchema>;
 
 export const NotifyInputSchema = z.strictObject({
@@ -987,6 +1001,12 @@ export const MenuItemModelSchema = z.strictObject({
    * stays in charge of them: see main/menu.ts.
    */
   accelerator: MenuAcceleratorSchema.optional(),
+  /**
+   * Round 8: a chord the keybindings files give the action, one accelerator per keystroke, when
+   * it has no single key. A menu item holds one keystroke, so main shows it after the label;
+   * the window's own chord handling runs it.
+   */
+  chord: z.array(MenuAcceleratorSchema).min(2).max(4).optional(),
   /** False: shown greyed out (it does not apply in the window now). */
   enabled: z.boolean(),
   /** Left out for an action; true or false for an option, ticked while it is in effect. */
@@ -1351,6 +1371,11 @@ export interface DawgBridge {
     get(): Promise<KeybindingsState>;
     /** Makes `~/.dawg/keybindings.json` from a template when it is missing, then opens it. */
     open(): Promise<KeybindingsOpenResult>;
+    /**
+     * Round 8, Settings → Shortcuts: saves changes to `~/.dawg/keybindings.json` (never Claude
+     * Code's file) and answers the files' new state, which every window is sent too.
+     */
+    write(input: KeybindingsWriteInput): Promise<KeybindingsWriteResult>;
     /** Called after either file changes on disk, with the new state. */
     onChanged(listener: (state: KeybindingsState) => void): Unsubscribe;
   };
@@ -1481,6 +1506,7 @@ export const IPC = {
   previewStopServer: "dawg:preview:stop-server",
   keybindingsGet: "dawg:keybindings:get",
   keybindingsOpen: "dawg:keybindings:open",
+  keybindingsWrite: "dawg:keybindings:write",
   keybindingsChanged: "dawg:keybindings:changed",
   chooseFolder: "dawg:dialogs:choose-folder",
   openExternal: "dawg:shell:open-external",

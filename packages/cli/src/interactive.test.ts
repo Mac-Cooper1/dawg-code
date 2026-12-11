@@ -235,3 +235,38 @@ describe("interactive mode at a terminal", () => {
     expect(await t.exited).toBe(EXIT.ok);
   });
 });
+
+describe("the ultracode keyword (round 8 review)", () => {
+  const KEYWORD_NOTE = "The person's prompt says ultracode";
+  const asked = (harness: Harness) =>
+    harness.mock.chatRequests
+      .filter((r) => r.lane === "main")
+      .map((request) => JSON.stringify(request.body));
+
+  it("asks for a workflow when typed at a terminal", async () => {
+    h = await startHarness({ script: withTitles([text("On it.")]) });
+    const harness = h;
+    const t = terminal(harness);
+    await t.waitFor("Type /help");
+    t.type("ultracode: fix the flaky tests\r");
+    await t.waitFor("On it.");
+    expect(asked(harness).some((body) => body.includes(KEYWORD_NOTE))).toBe(true);
+    t.end();
+    expect(await t.exited).toBe(EXIT.ok);
+  });
+
+  it("does not when the line was piped in", async () => {
+    h = await startHarness({ script: withTitles([text("On it.")]) });
+    const child = h.spawn(["--endpoint", h.mock.baseUrl]);
+    const stdin = child.process.stdin;
+    if (stdin === null) throw new Error("no stdin");
+    stdin.write("ultracode: fix the flaky tests\n");
+    stdin.end();
+    const result = await child.exited;
+    expect(result.code).toBe(EXIT.ok);
+    expect(result.stdout).toContain("On it.");
+    const bodies = asked(h);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).not.toContain(KEYWORD_NOTE);
+  });
+});

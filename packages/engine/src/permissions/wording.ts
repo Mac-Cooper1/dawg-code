@@ -204,13 +204,23 @@ export function describePermissionRequest(
       .map((l) => `${displayPath(l.path, ctx)} leads to ${displayPath(l.real, ctx)}`);
     return {
       title: requestTitle(query, ctx),
-      reason: `${capitalize(auto.why)}${links.length === 0 ? "" : ` (${links.join("; ")})`}.`,
+      reason: `${capitalize(auto.why)}${links.length === 0 ? "" : ` (${links.join("; ")})`}.${laterRuns(query)}`,
     };
   }
   return {
     title: requestTitle(query, ctx),
-    reason: `${capitalize(describeReason(decision.reason, query, ctx))}.`,
+    reason: `${capitalize(describeReason(decision.reason, query, ctx))}.${laterRuns(query)}`,
   };
+}
+
+/**
+ * Added in review (round 8): CronCreate asks only for a durable task, which runs later with no
+ * one asking first; the request says so.
+ */
+function laterRuns(query: PermissionQuery): string {
+  return query.toolName === "CronCreate"
+    ? " It runs by itself, with no one asked first, in later sessions of this folder that are in this permission mode or a stricter one, until it ends or is cancelled."
+    : "";
 }
 
 function requestTitle(query: PermissionQuery, ctx: WordingContext): string {
@@ -232,6 +242,8 @@ function requestTitle(query: PermissionQuery, ctx: WordingContext): string {
       const host = fetchHost(query);
       if (host !== null) return `Fetch a page from ${host}`;
       if (query.toolName === "WebSearch") return "Search the web";
+      // Added in review (round 8): only a durable task asks.
+      if (query.toolName === "CronCreate") return "Keep a scheduled prompt for this folder";
       return `Use ${query.toolName}`;
     }
   }

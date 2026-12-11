@@ -5,7 +5,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { ClientCapabilities, ContentBlock } from "@agentclientprotocol/sdk";
+import type { ClientCapabilities, ContentBlock } from "@agentclientprotocol/sdk/unstable";
 import { stalled, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import {

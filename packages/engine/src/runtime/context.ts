@@ -21,6 +21,7 @@ import type { SlotPool, SlotScheduler } from "../model/slots.ts";
 import type { PluginManager } from "../plugins/manager.ts";
 import type { PullRequestOptions } from "../pull-request/tracker.ts";
 import type { SandboxHost } from "../sandbox/runtime.ts";
+import type { DurableSchedules } from "../schedule/durable.ts";
 import type { SessionStore } from "../session/index.ts";
 import type { CodeTrust } from "../trust/index.ts";
 import type { EnvironmentInput } from "./environment.ts";
@@ -46,6 +47,10 @@ export interface EngineContext {
   settingsFlags: SettingsFlags | undefined;
   /** Added (round 7 follow-up): the embedding program's hook callbacks (../hooks/callback.ts). */
   callbackHooks?: readonly CallbackHook[];
+  /** Added (round 8): the only skills main sessions have (`@dawg/sdk`'s `skills`). */
+  skillNames?: readonly string[];
+  /** Added (round 8): skills' `!` commands do not run, in any session. */
+  noSkillShell?: boolean;
   externalImports: "allow" | "block";
   ripgrepPath: string | null;
   generateTitles: boolean;
@@ -73,6 +78,11 @@ export interface EngineContext {
    * start turns (../schedule). False for `dawg -p`, which ends with its turn.
    */
   scheduling: boolean;
+  /**
+   * Added (Phase 5, round 8): durable tasks, kept per folder in the data root across sessions
+   * and restarts (../schedule/durable.ts). One for the engine; its sessions join it.
+   */
+  durable?: DurableSchedules;
   /** The MCP servers every session shares (../mcp). */
   mcp: McpManager;
   /** Whether main sessions get the agent tools and subagents (../agents). */

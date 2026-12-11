@@ -47,6 +47,7 @@ function savedMessage(message: QueuedMessage): SavedMessage {
     text: message.text,
     mentions: message.mentions ?? [],
     imagesNotKept: (message.images?.length ?? 0) + (message.imagesNotKept ?? 0),
+    ...(message.parts === undefined ? {} : { parts: message.parts }),
   };
 }
 
@@ -96,6 +97,7 @@ function restoreComposers(ui: UiState, saved: WindowState["composers"]): UiState
           restored: true,
           ...(message.mentions.length > 0 ? { mentions: message.mentions } : {}),
           ...(message.imagesNotKept > 0 ? { imagesNotKept: message.imagesNotKept } : {}),
+          ...(message.parts === undefined ? {} : { parts: message.parts }),
         }),
       );
       queues = { ...queues, [id]: restored };

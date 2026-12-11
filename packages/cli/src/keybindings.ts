@@ -67,6 +67,14 @@ export function cliKeystroke(key: ReadlineKey | undefined, sequence: string): Ke
 /** What a key does in the line editor: the documented action, or null to do nothing. */
 export type CliAction = string | null;
 
+/**
+ * Keys the line editor itself turns into a documented action: Return submits, ↑ and ↓ walk the
+ * history, Ctrl+L redraws. A null on one of them takes it from that action, so the editor does
+ * not get it. A null on any other key only takes it from the binding it replaced (Claude Code's
+ * file): the editor gets it as usual (round 8 review: an unbound Esc stays the editor's).
+ */
+const EDITOR_ACTION_KEYS: ReadonlySet<string> = new Set(["enter", "up", "down", "ctrl+l"]);
+
 /** The bindings the terminal applies, and why it skips the others. */
 export function cliBindings(resolved: ResolvedKeybindings): {
   bindings: { chord: Keystroke[]; value: CliAction }[];
@@ -188,6 +196,14 @@ export class CliKeybindings {
       original(sequence, key);
       return;
     }
+    if (
+      result.value === null &&
+      !result.keys.includes(" ") &&
+      !EDITOR_ACTION_KEYS.has(result.keys)
+    ) {
+      original(sequence, key);
+      return;
+    }
     this.#perform(result.value, original);
   }
 
@@ -201,7 +217,7 @@ export class CliKeybindings {
   }
 
   #perform(action: CliAction, original: (sequence: string, key: ReadlineKey | undefined) => void) {
-    if (action === null) return; // Unbound: the key does nothing.
+    if (action === null) return; // Unbound: the editor's own action for the key does not run.
     const command = commandActionName(action);
     if (command !== null) {
       this.#clearLine(original);

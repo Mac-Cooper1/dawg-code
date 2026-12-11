@@ -1,7 +1,8 @@
 /**
  * Mounts the attention watcher (state/attention.ts) for the window's life: macOS notifications
- * when a session needs the person, finishes or fails while they are not looking, the Dock badge,
- * and showing the session whose notification was clicked.
+ * when a session needs the person, finishes or fails while they are not looking (round 8: or a
+ * scheduled run starts while the window is hidden), the Dock badge, and showing the session
+ * whose notification was clicked.
  */
 import { useEffect } from "react";
 import type { DawgBridge } from "../../shared/bridge.ts";
@@ -19,6 +20,7 @@ export function useAttention(): void {
       store,
       notifications,
       isWindowFocused: () => document.hasFocus(),
+      isWindowHidden: () => document.visibilityState === "hidden",
     });
     return () => watcher.dispose();
   }, [store]);

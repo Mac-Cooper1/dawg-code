@@ -258,6 +258,76 @@ describe.each(THEMES)("TasksPane, scheduled prompts (%s)", (theme) => {
     expect(screen.getByText(/CLAUDE_CODE_DISABLE_CRON is set/)).toBeInTheDocument();
   });
 
+  it("marks a durable prompt, says it is kept for the folder, and says cancelling reaches every session", async () => {
+    vi.useFakeTimers({ now: T0 + 1_000, toFake: ["Date", "setInterval", "clearInterval"] });
+    const durable: ScheduledTask = {
+      ...LOOP,
+      id: "c9d0e1f2",
+      cron: "3 9 * * 1-5",
+      humanSchedule: "at 09:03 on weekdays",
+      prompt: "summarise yesterday's commits",
+      loop: null,
+      fireCount: 0,
+      durable: true,
+    };
+    const test = setupSchedules(theme, {
+      tasks: [LOOP, durable],
+      active: true,
+      inactiveReason: null,
+    });
+    const list = screen.getByRole("list", { name: "Scheduled prompts and loops" });
+    expect(list).toHaveAccessibleDescription(/kept for this folder across restarts/);
+    expect(list).toHaveAccessibleDescription(
+      /only while dawg is open with a session of this folder/,
+    );
+    // Review (round 8): the mode rule, in the list's note and on the row.
+    expect(list).toHaveAccessibleDescription(
+      /in the permission mode each was made in or a stricter one/,
+    );
+    const row = within(list).getByRole("listitem", {
+      name: "Durable recurring prompt: summarise yesterday's commits",
+    });
+    expect(row).toHaveTextContent(`at 09:03 on weekdays · next run ${clock(LOOP.nextFireAt)}`);
+    expect(row).toHaveTextContent("· runs in Ask first mode or stricter");
+    fireEvent.click(
+      within(row).getByRole("button", {
+        name: "Cancel durable recurring prompt c9d0e1f2: summarise yesterday's commits",
+      }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("any other session of this folder");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel the scheduled prompt" }));
+    expect(test.actions.cancelSchedule).toHaveBeenCalledWith("s1", "c9d0e1f2");
+  });
+
+  // Review (round 8).
+  it("says which mode a durable prompt runs in, and when another folder now stands at its path", () => {
+    const base: ScheduledTask = { ...LOOP, loop: null, durable: true };
+    setupSchedules(theme, {
+      tasks: [
+        { ...base, id: "a0000001", prompt: "edits", madeInMode: "acceptEdits" },
+        { ...base, id: "a0000002", prompt: "plans", madeInMode: "plan" },
+        { ...base, id: "a0000003", prompt: "moved", madeInMode: "default", otherFolder: true },
+      ],
+      active: true,
+      inactiveReason: null,
+    });
+    const list = screen.getByRole("list", { name: "Scheduled prompts and loops" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("runs in Accept edits mode or stricter");
+    expect(rows[1]).toHaveTextContent("runs in Plan mode only");
+    expect(rows[2]).toHaveTextContent(
+      "made for another folder that was at this path, so it does not run: cancel it",
+    );
+    expect(rows[2]).not.toHaveTextContent("runs in");
+  });
+
+  it("keeps the session-only note when no task is durable", () => {
+    setupSchedules(theme, { tasks: [LOOP], active: true, inactiveReason: null });
+    const list = screen.getByRole("list", { name: "Scheduled prompts and loops" });
+    expect(list).not.toHaveAccessibleDescription(/Durable/);
+  });
+
   it("marks a monitor and says when it stops", () => {
     vi.useFakeTimers({ now: T0 + 1_000, toFake: ["Date", "setInterval", "clearInterval"] });
     const monitor = makeBackgroundTask("bash-7", {

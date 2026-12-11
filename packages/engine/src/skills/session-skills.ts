@@ -118,6 +118,10 @@ function grantedBy(skill: SkillDefinition): SettingsFileRef {
   };
 }
 
+/** Added (round 8): what takes a `!` command's place when shell commands are off. */
+const NO_SHELL_NOTE =
+  "[not run: shell commands are off in this session, since it has no Bash tool]";
+
 /** Documented: each re-attached skill keeps at most its first 5,000 tokens, 25,000 in all. */
 export const REATTACH_TOKENS_EACH = 5000;
 export const REATTACH_TOKENS_TOTAL = 25_000;
@@ -160,10 +164,28 @@ export class SessionSkills {
   /** Folders inside the project already looked in, relative with `/`. */
   #checked = new Set<string>();
 
-  constructor(definitions: readonly SkillDefinition[], contextWindow: number | null) {
-    this.initial = [...definitions];
-    this.#definitions = [...definitions];
-    this.listing = renderSkillListing(definitions, listingBudgetChars(contextWindow));
+  /** Added (round 8): the only skills the session may have (`@dawg/sdk`'s `skills`), or null. */
+  readonly #only: ReadonlySet<string> | null;
+
+  /** Added (round 8): skills' `!` commands do not run; a note takes each one's place. */
+  readonly #noShell: boolean;
+
+  constructor(
+    definitions: readonly SkillDefinition[],
+    contextWindow: number | null,
+    only: readonly string[] | null = null,
+    noShell = false,
+  ) {
+    this.#only = only === null ? null : new Set(only.map((name) => key(name.trim())));
+    this.#noShell = noShell;
+    const kept = definitions.filter((skill) => this.#allowed(skill));
+    this.initial = kept;
+    this.#definitions = [...kept];
+    this.listing = renderSkillListing(kept, listingBudgetChars(contextWindow));
+  }
+
+  #allowed(skill: SkillDefinition): boolean {
+    return this.#only === null || this.#only.has(key(skill.name));
   }
 
   /** Loads a session's skills: the person's, then the project's from its root to `cwd`. */
@@ -174,6 +196,10 @@ export class SessionSkills {
     contextWindow: number | null;
     /** Added (round 5): the skills and commands of the plugins in force (../plugins). */
     plugins?: readonly SkillDefinition[];
+    /** Added (round 8): only these skills, by name; the rest are left out. */
+    only?: readonly string[];
+    /** Added (round 8): skills' `!` commands do not run. */
+    noShell?: boolean;
   }): Promise<SessionSkills> {
     const set = await loadSkills({
       homeDir: input.homeDir,
@@ -181,7 +207,12 @@ export class SessionSkills {
       projectDir: input.projectDir,
       ...(input.plugins === undefined ? {} : { plugins: input.plugins }),
     });
-    return new SessionSkills(set.active, input.contextWindow);
+    return new SessionSkills(
+      set.active,
+      input.contextWindow,
+      input.only ?? null,
+      input.noShell === true,
+    );
   }
 
   bind(host: SkillHost): void {
@@ -313,7 +344,8 @@ export class SessionSkills {
     // Each command's id "names no tool call in the transcript" (reference).
     const ids = new Map<number, string>();
     const commands = expanded.segments.flatMap((segment, i) => {
-      if (segment.type === "text") return [];
+      // Round 8: with shell commands off, none is checked, asked about or run.
+      if (segment.type === "text" || this.#noShell) return [];
       ids.set(i, `skill-shell-${randomUUID()}`);
       return [{ command: segment.command, id: ids.get(i) as string }];
     });
@@ -348,6 +380,11 @@ export class SessionSkills {
       if (segment.type === "text") {
         body += segment.text;
         prose += segment.text;
+        continue;
+      }
+      if (this.#noShell) {
+        body += NO_SHELL_NOTE;
+        prose += "\n";
         continue;
       }
       const blocked = verdict?.blocked.get(ids.get(i) ?? "");
@@ -611,8 +648,9 @@ export class SessionSkills {
         rel: sub,
         taken,
       });
-      this.#definitions.push(...added);
-      found.push(...added);
+      const kept = added.filter((skill) => this.#allowed(skill));
+      this.#definitions.push(...kept);
+      found.push(...kept);
     }
     return found.filter((skill) => skill.modelInvocable);
   }
