@@ -48,6 +48,7 @@ import {
 import { outputStyleActions } from "./output-styles.ts";
 import { requestPaneFile } from "./pane-requests.ts";
 import { pluginActions } from "./plugins.ts";
+import { createPreviewRelay } from "./preview-agent.ts";
 import { watchProjectSetup } from "./project-setup.ts";
 import { checkLogPart, detachCheckLogs, pullRequestActions } from "./pull-requests.ts";
 import * as queue from "./queue.ts";
@@ -528,6 +529,12 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       modelWaits = count;
       followModelLoading();
     },
+    // Round 9: the agent's preview tools act on this window's pages (preview-agent.ts).
+    onPreviewRequest: createPreviewRelay({
+      bridge,
+      getState: get,
+      showPreview: () => setLayout({ dockOpen: true, dockPane: "preview" }),
+    }),
     ...(deps.scheduleFrame ? { scheduleFrame: deps.scheduleFrame } : {}),
   });
 
@@ -1445,6 +1452,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     setNotifications: (notifications) => updateSettings({ notifications }),
     setDockBadge: (dockBadge) => updateSettings({ dockBadge }),
     setNewSessionWorktree: (newSessionWorktree) => updateSettings({ newSessionWorktree }),
+    setPreviewSettings: (patch) => updateSettings(patch),
     setResolvedTheme(theme) {
       if (get().resolvedTheme !== theme) store.setState({ resolvedTheme: theme });
     },

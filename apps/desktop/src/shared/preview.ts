@@ -13,6 +13,12 @@
  *
  * Kept apart from bridge.ts so the feature's types sit together; bridge.ts adds the calls.
  */
+import {
+  type PreviewActionResult,
+  PreviewActionSchema,
+  type PreviewSize,
+  PreviewSizeSchema,
+} from "@dawg/protocol";
 import { z } from "zod";
 
 // ---------------------------------------------------------------------------------------------
@@ -261,6 +267,8 @@ export interface PreviewNotice {
 
 /** One project's page in this window. */
 export interface PreviewState {
+  /** Round 9: pages are the session's own (the agent's preview tools act on them). */
+  sessionId: string;
   projectDir: string;
   /** The page's address, or null before anything was opened. */
   url: string | null;
@@ -269,7 +277,17 @@ export interface PreviewState {
   canGoBack: boolean;
   canGoForward: boolean;
   notice: PreviewNotice | null;
+  /** Round 9: the size the page is shown at (`PreviewResize`); "desktop" is the pane's own. */
+  size: PreviewSize;
 }
+
+/** Round 9: the sizes a page can be shown at, in CSS pixels; desktop is the pane's own. */
+export const PREVIEW_SIZES: Readonly<
+  Record<Exclude<PreviewSize, "desktop">, { width: number; height: number }>
+> = {
+  phone: { width: 390, height: 844 },
+  tablet: { width: 820, height: 1180 },
+};
 
 export const PREVIEW_CONSOLE_LIMIT = 500;
 export const PREVIEW_CONSOLE_TEXT_LIMIT = 4000;
@@ -293,6 +311,7 @@ export interface PreviewConsoleEntry {
 }
 
 export interface PreviewConsoleEvent {
+  sessionId: string;
   projectDir: string;
   /** The list was emptied first ("Clear"). */
   reset: boolean;
@@ -409,6 +428,8 @@ export interface PreviewServerInfo {
 
 export interface PreviewServersState {
   projectDir: string;
+  /** Round 9: the folder whose launch files these are: a worktree session's own, else the project. */
+  folder: string;
   servers: PreviewServerInfo[];
   /** A launch file that cannot be read, as sentences. */
   problems: string[];
@@ -422,26 +443,77 @@ const AbsolutePath = z
 
 export const PreviewProjectSchema = AbsolutePath;
 
-export const PreviewBoundsInputSchema = z.strictObject({
+/**
+ * Round 9: a page is a session's own in its window (the agent's preview tools act on the calling
+ * session's page only). Its cookies and storage are its project's.
+ */
+export const PreviewPageSchema = z.strictObject({
+  sessionId: SessionRef,
   projectDir: AbsolutePath,
+});
+export type PreviewPage = z.infer<typeof PreviewPageSchema>;
+
+export const PreviewBoundsInputSchema = z.strictObject({
+  page: PreviewPageSchema,
   /** Null hides the page (the pane is hidden or covered). */
   rect: PreviewRectSchema.nullable(),
 });
 export type PreviewBoundsInput = z.infer<typeof PreviewBoundsInputSchema>;
 
 export const PreviewNavigateInputSchema = z.strictObject({
-  projectDir: AbsolutePath,
+  page: PreviewPageSchema,
   url: z.string().min(1).max(PREVIEW_URL_MAX),
 });
 export type PreviewNavigateInput = z.infer<typeof PreviewNavigateInputSchema>;
 
 export const PreviewServerInputSchema = z.strictObject({
   projectDir: AbsolutePath,
+  /**
+   * Round 9: a worktree session's folder: its own launch files, its servers run there. Approval is
+   * still the project's. Left out: the project's folder.
+   */
+  folder: AbsolutePath.optional(),
   name: z.string().min(1).max(200),
   /** Start on a free port when the entry's is taken (the person chose it). */
   anotherPort: z.boolean().optional(),
 });
 export type PreviewServerInput = z.infer<typeof PreviewServerInputSchema>;
+
+/**
+ * Round 9: the folder whose launch files a session's servers come from: its worktree
+ * (`<project>/.dawg/worktrees/<name>`), or the project. Main checks it again.
+ */
+export function previewFolder(projectDir: string, cwd: string): string {
+  const worktrees = `${projectDir.replace(/\/+$/, "")}/.dawg/worktrees/`;
+  const name = cwd.startsWith(worktrees) ? cwd.slice(worktrees.length) : "";
+  return name !== "" && !name.includes("/") && name !== ".." ? cwd : projectDir;
+}
+
+/** Round 9: a project's launch entries as seen from a folder (a worktree's, or its own). */
+export const PreviewServersInputSchema = z.strictObject({
+  projectDir: AbsolutePath,
+  folder: AbsolutePath.optional(),
+});
+export type PreviewServersInput = z.infer<typeof PreviewServersInputSchema>;
+
+/**
+ * Round 9: the agent's preview tools. The window passes on what the engine asked for its session
+ * (`preview.requested`); main acts on that session's page and answers.
+ */
+export const PreviewAgentInputSchema = z.strictObject({
+  page: PreviewPageSchema,
+  /** The session's folder: a worktree's, for its launch files; else the project's. */
+  folder: AbsolutePath,
+  action: PreviewActionSchema,
+});
+export type PreviewAgentInput = z.infer<typeof PreviewAgentInputSchema>;
+export type { PreviewActionResult };
+
+export const PreviewSizeInputSchema = z.strictObject({
+  page: PreviewPageSchema,
+  size: PreviewSizeSchema,
+});
+export type PreviewSizeInput = z.infer<typeof PreviewSizeInputSchema>;
 
 /** Starting a configured server: where to open once it listens, or why it did not start. */
 export type PreviewStartResult =

@@ -11,6 +11,7 @@ import { createKeyedMemo, shallowEqual, stable } from "./memo.ts";
 import { serverOf } from "./models.ts";
 import { isQueuedForModel, MARK_LABELS, sessionMark } from "./session-marks.ts";
 import { sidebarOrder } from "./sidebar-order.ts";
+import { otherSide } from "./split.ts";
 import { INTERRUPTED_BY_YOU_NOTE, INTERRUPTED_NOTE } from "./transcript-events.ts";
 import type {
   AppChromeView,
@@ -74,6 +75,7 @@ export function selectSidebar(state: AppStore, now: number): SidebarGroup[] {
       ui.markedUnread,
       ui.stoppedByUser,
       layout.selectedSessionId,
+      layout.split,
       layout.search,
       state.projects,
       state.homeDir,
@@ -82,6 +84,8 @@ export function selectSidebar(state: AppStore, now: number): SidebarGroup[] {
     (previous) => {
       // One model serves every project, so the line is counted across all of them.
       const queuedCount = Object.values(sessions).filter(isQueuedForModel).length;
+      // Round 9: in a split view the sidebar marks the other side's session too.
+      const beside = layout.split === null ? null : layout.split[otherSide(layout.split.focused)];
       const sidebarRow = (session: SessionView): SidebarRow => {
         const selected = session.id === layout.selectedSessionId;
         const { mark, subtitle } = sessionMark({
@@ -103,6 +107,7 @@ export function selectSidebar(state: AppStore, now: number): SidebarGroup[] {
           timeLabel:
             mark === "working" ? "now" : formatRelativeTime(session.summary.lastActivityAt, now),
           selected,
+          shownBeside: session.id === beside,
           worktree: session.summary.cwd !== session.summary.projectDir,
         });
         rowCache.set(session.id, row);

@@ -88,6 +88,7 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     setNotifications: vi.fn(async (notifications) => settings({ notifications })),
     setDockBadge: vi.fn(async (dockBadge) => settings({ dockBadge })),
     setNewSessionWorktree: vi.fn(async (newSessionWorktree) => settings({ newSessionWorktree })),
+    setPreviewSettings: vi.fn(async (patch) => settings(patch)),
     setResolvedTheme: vi.fn((resolvedTheme: ResolvedTheme) => set({ resolvedTheme })),
     newSession: vi.fn(async () => null),
     answerNewSessionOffer: vi.fn(async () => set({ newSessionOffer: null })),
@@ -270,6 +271,7 @@ export function sampleSidebar(): SidebarGroup[] {
     subtitle,
     timeLabel,
     selected: false,
+    shownBeside: false,
     worktree: false,
     ...extra,
   });

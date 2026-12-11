@@ -60,10 +60,12 @@ import { noticesFile, showThirdPartyNotices } from "./notices.ts";
 import { createNotificationService } from "./notifications.ts";
 import { homeDirFrom, resolveDataRoot, settingsFile, stateFile, workspaceFile } from "./paths.ts";
 import { createPermissionSettingsService } from "./permissions.ts";
+import { createPreviewAgent } from "./preview/agent.ts";
 import { createPreviewInvokeHandlers, createPreviewSendHandlers } from "./preview/ipc.ts";
 import { createOfferService } from "./preview/offers.ts";
 import { createPortProbe } from "./preview/ports.ts";
 import { createServerService } from "./preview/servers.ts";
+import { createPreviewStorage } from "./preview/storage.ts";
 import { createPreviewViews } from "./preview/views.ts";
 import { installSecurity } from "./security.ts";
 import { createSettingsStore, createWindowStateStore } from "./stores.ts";
@@ -239,10 +241,18 @@ const terminals = createTerminalService({
 // Round 6: the Preview pane (preview/). Each window's pages, in views main lays over the pane;
 // servers that commands started, confirmed with lsof; and the project's launch entries, started
 // only once the person approved them in the project's trust dialog.
+// Round 9: a project's cookies and storage are kept under the data root between launches,
+// unless the person turned that off in the pane (preview/storage.ts).
+const previewStorage = createPreviewStorage({
+  root: path.join(dataRoot, "preview"),
+  keep: async () => (await settings.get()).previewKeepData,
+  log: (message) => log(`[preview] ${message}`),
+});
 const previewViews = createPreviewViews({
   windowOf: (owner) => BrowserWindow.fromWebContents(owner),
   sendState: (owner, state) => owner.send(IPC.previewStateChanged, state),
   sendConsole: (owner, event) => owner.send(IPC.previewConsoleChanged, event),
+  storagePath: (projectDir) => previewStorage.pathFor(projectDir),
   log: (message) => log(`[preview] ${message}`),
 });
 const previewOffers = createOfferService({
@@ -252,8 +262,9 @@ const previewOffers = createOfferService({
   log: (message) => log(`[preview] ${message}`),
 });
 let previewTrust: CodeTrust | null = null;
+// Round 9: a worktree session's launch files are the worktree's own; approval is the project's.
 const previewServers = createServerService({
-  readSetup: async (projectDir) => (await import("@dawg/compat")).readLaunchSetup(projectDir),
+  readSetup: async (folder) => (await import("@dawg/compat")).readLaunchSetup(folder),
   // The same consent file the engine host keeps, read again at every start.
   allowed: async (config, projectDir) => {
     const engine = await import("@dawg/engine");
@@ -263,6 +274,19 @@ const previewServers = createServerService({
   env: { ...process.env, HOME: homeDir },
   log: (message) => log(`[preview] ${message}`),
 });
+// Round 9: the agent's preview tools, on the asking session's own page.
+const previewAgent = createPreviewAgent({
+  views: previewViews,
+  servers: previewServers,
+  readSetup: async (folder) => (await import("@dawg/compat")).readLaunchSetup(folder),
+  autoVerify: async () => (await settings.get()).previewAutoVerify,
+});
+const previewServices = {
+  views: previewViews,
+  offers: previewOffers,
+  servers: previewServers,
+  agent: previewAgent,
+};
 // macOS notifications and the Dock badge. Windows decide when to ask; see notifications.ts.
 const notifications = createNotificationService<WebContents>({
   getSettings: () => settings.get(),
@@ -373,6 +397,8 @@ function ownWindows(): BrowserWindow[] {
 async function start(): Promise<void> {
   installSecurity(location, log, (contents) => previewViews.isPreview(contents));
   applyAppearance(await settings.get());
+  // Before any page opens: the kept site data stays, or goes (preview/storage.ts).
+  await previewStorage.prepare();
   nativeTheme.on("updated", () => updateWindowBackgrounds());
   if (!app.isPackaged) showDockIcon();
 
@@ -389,7 +415,7 @@ async function start(): Promise<void> {
   terminals.onData((event) => previewOffers.terminalData(event.terminalId, event.data));
   terminals.onExit((event) => previewOffers.terminalExited(event.terminalId));
   previewOffers.onChange((offers) => broadcast(IPC.previewOffersChanged, offers));
-  previewServers.onChange((projectDir) => broadcast(IPC.previewServersChanged, projectDir));
+  previewServers.onChange((folder) => broadcast(IPC.previewServersChanged, folder));
   models.onModelsChanged(() => {
     const message: MainToHost = { type: "models-changed" };
     supervisor?.post(message);
@@ -694,11 +720,7 @@ function registerIpc(): void {
     ...createWebInvokeHandlers<WebContents>(web),
     ...createKeybindingsInvokeHandlers<WebContents>(keybindings),
     ...createUpdatesInvokeHandlers<WebContents>(updates),
-    ...createPreviewInvokeHandlers({
-      views: previewViews,
-      offers: previewOffers,
-      servers: previewServers,
-    }),
+    ...createPreviewInvokeHandlers(previewServices),
     ...createDiagnosticsInvokeHandlers<WebContents>({
       service: diagnostics,
       chooseDestination: async (sender, suggestedName) => {
@@ -726,10 +748,7 @@ function registerIpc(): void {
 
   const sendHandlers = {
     ...createSendHandlers<WebContents>({ terminals }, (message) => log(`[ipc] ${message}`)),
-    ...createPreviewSendHandlers(
-      { views: previewViews, offers: previewOffers, servers: previewServers },
-      (message) => log(`[ipc] ${message}`),
-    ),
+    ...createPreviewSendHandlers(previewServices, (message) => log(`[ipc] ${message}`)),
     ...createMenuSendHandlers<WebContents>(
       { update: (sender, model) => menuBar.update(sender.id, model) },
       (message) => log(`[ipc] ${message}`),

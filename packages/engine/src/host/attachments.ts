@@ -48,6 +48,8 @@ export class Attachments {
       questions: all.some((c) => c.questions),
       planApproval: all.some((c) => c.planApproval),
       elicitation: all.some((c) => c.elicitation),
+      // Round 9: so `/clear` in a window with a preview keeps the preview tools.
+      ...(all.some((c) => c.preview === true) ? { preview: true } : {}),
     };
   }
 

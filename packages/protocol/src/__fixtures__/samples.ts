@@ -1358,6 +1358,28 @@ export const methodSamples: MethodSamples = {
     badParams: { sessionId: "s1", checkId: "" },
     badResult: { log: { checkName: "test", text: "x", lines: -1 } },
   },
+  // Round 9: the app's answer to preview.requested (preview.ts).
+  "preview.respond": {
+    params: {
+      sessionId: "s1",
+      requestId: "preview-1",
+      result: {
+        ok: true,
+        note: "Clicked e3. The page did not change its address.",
+        content: '- heading "Totals" [e1]\n- button "Split evenly" [e3]',
+        image: null,
+        page: { url: "http://localhost:5173/", title: "Tally" },
+        cursor: null,
+      },
+    },
+    result: {},
+    badParams: {
+      sessionId: "s1",
+      requestId: "preview-1",
+      result: { ok: true, note: "x", content: null, image: { mediaType: "image/gif", data: "" } },
+    },
+    badResult: null,
+  },
 };
 
 type EventSamples = { [E in EventName]: { payload: EventPayloadInput<E>; bad: unknown } };
@@ -1707,6 +1729,24 @@ export const eventSamples: EventSamples = {
   "pullRequest.updated": {
     payload: { ...base, status: mergeRequestStatus },
     bad: { ...base, status: { ...mergeRequestStatus, kind: "pr" } },
+  },
+  "preview.requested": {
+    payload: {
+      ...base,
+      requestId: "preview-1",
+      toolCallId: "call-1",
+      channel: "c0ffee",
+      agent: null,
+      action: { kind: "fill", fields: [{ ref: "e4", value: "Ada" }, { ref: "e5", value: true }] },
+    },
+    bad: {
+      ...base,
+      requestId: "preview-1",
+      toolCallId: "call-1",
+      channel: "c0ffee",
+      agent: null,
+      action: { kind: "click", ref: "button.save" },
+    },
   },
   error: {
     payload: { ...base, turnId: null, error: errorInfo },

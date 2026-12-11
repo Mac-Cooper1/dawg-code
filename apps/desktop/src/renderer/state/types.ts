@@ -70,6 +70,7 @@ import type {
   Appearance,
   ConnectServerInput,
   DesktopSettings,
+  DesktopSettingsPatch,
   ModelOption,
   ModelStatus,
   ModelsState,
@@ -94,6 +95,7 @@ export type {
   Appearance,
   ConnectServerInput,
   DesktopSettings,
+  DesktopSettingsPatch,
   ModelOption,
   ModelStatus,
   ModelsState,
@@ -882,6 +884,11 @@ export interface SidebarRow {
   /** "now" while working; else "3m", "1h", "Yesterday", "Mon", "Nov 3". */
   timeLabel: string;
   selected: boolean;
+  /**
+   * Round 9: shown in the split view's side without focus, beside the selected session (which
+   * is the focused side's).
+   */
+  shownBeside: boolean;
   /** Runs in a worktree of its project. */
   worktree: boolean;
 }
@@ -1114,6 +1121,10 @@ export interface AppActions
   setNotifications(on: boolean): Promise<void>;
   /** Settings → General → Notifications: the count of sessions that need the person on the Dock. */
   setDockBadge(on: boolean): Promise<void>;
+  /** Round 9: the Preview pane's ⋯ menu: keep site data after quitting, and auto-verify. */
+  setPreviewSettings(
+    patch: Pick<DesktopSettingsPatch, "previewKeepData" | "previewAutoVerify">,
+  ): Promise<void>;
   /** Settings → General → New sessions: where a new session in a git project runs. */
   setNewSessionWorktree(value: NewSessionWorktree): Promise<void>;
   /** Reports the theme the window resolved, so `selectChrome` can expose it. */

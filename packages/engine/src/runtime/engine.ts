@@ -36,6 +36,8 @@ import { type SlotPool, SlotScheduler, scheduledClient } from "../model/slots.ts
 import { autoModeRefusal, type ClassifierTarget } from "../permissions/auto/index.ts";
 import { createPermissionEngine } from "../permissions/index.ts";
 import { PluginManager } from "../plugins/manager.ts";
+import { PreviewRouter } from "../preview/router.ts";
+import { PREVIEW_TOOLS } from "../preview/tools.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
 import {
   type SessionRecord,
@@ -91,6 +93,8 @@ export class Engine {
       ...SCHEDULING_TOOLS,
       // Round 6: NotebookEdit and LSP (../lsp).
       ...CODE_TOOLS,
+      // Round 9: the preview tools, offered only where the client has a preview (../preview).
+      ...PREVIEW_TOOLS,
     ];
     const webSearch = options.webSearch ?? (() => null);
     const toolMap = new Map(tools.map((t) => [t.name, t]));
@@ -167,6 +171,8 @@ export class Engine {
           }),
       // Round 6: main sessions' pull requests (../pull-request), unless the options say none.
       ...(options.pullRequests === false ? {} : { pullRequests: options.pullRequests ?? {} }),
+      // Round 9: preview tool calls to the windows that hold the sessions (../preview).
+      preview: new PreviewRouter(),
       clock,
       newId: options.newId ?? defaultNewId,
       environment: options.environment ?? gatherEnvironment,
@@ -223,6 +229,11 @@ export class Engine {
   }
 
   /** Added (round 6): the language servers sessions share (../lsp); null when there are none. */
+  /** Added (round 9): where preview tool calls go to the windows that hold their sessions. */
+  get preview(): PreviewRouter {
+    return this.#ctx.preview;
+  }
+
   get lsp(): LspManager | null {
     return this.#ctx.lsp ?? null;
   }

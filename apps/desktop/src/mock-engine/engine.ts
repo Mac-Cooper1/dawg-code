@@ -630,6 +630,14 @@ class Engine implements MockEngine {
       "plan.respond": (params) =>
         this.#respond(connection, params, { kind: "plan", response: params.response }),
       "elicitation.respond": (params) => this.#respondElicitation(connection, params),
+      // Round 9: the mock's sessions have no preview tools, so no preview request waits.
+      "preview.respond": (params) => {
+        this.#openHere(connection, params.sessionId);
+        throw new RpcError(
+          ErrorCodes.RequestNotFound,
+          `No preview request ${params.requestId} waits in this session.`,
+        );
+      },
     };
   }
 

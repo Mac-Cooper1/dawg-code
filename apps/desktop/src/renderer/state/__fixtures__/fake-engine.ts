@@ -125,6 +125,9 @@ const FAKE_MARKETPLACE: MarketplaceInfo = {
   problems: [],
 };
 
+/** Round 9: the preview channel the fake engine names for a window that has a preview. */
+export const FAKE_PREVIEW_CHANNEL = "fake-preview-channel";
+
 export class FakeEngine {
   readonly sessions = new Map<string, EngineSession>();
   readonly calls: FakeEngineCall[] = [];
@@ -382,7 +385,13 @@ export class FakeEngine {
       initialize: (params) => ({
         protocolVersion: params.protocolVersion,
         engine: { name: "fake engine", version: "1.0.0" },
-        capabilities: { methods: [], events: [], maxMessageLength: null },
+        capabilities: {
+          methods: [],
+          events: [],
+          maxMessageLength: null,
+          // Round 9: a window with a preview gets the channel its preview requests name.
+          ...(params.capabilities.preview === true ? { previewChannel: FAKE_PREVIEW_CHANNEL } : {}),
+        },
       }),
       "session.list": (params) => {
         const all = [...this.sessions.values()]
@@ -857,6 +866,11 @@ export class FakeEngine {
         };
         this.emit(params.sessionId, "subagent.updated", { agent });
         return { agent };
+      },
+      // Round 9: the window's answer to a preview tool; nothing waits on it here.
+      "preview.respond": (params) => {
+        known(params.sessionId);
+        return {};
       },
       // Round 5: no WorktreeCreate or WorktreeRemove hooks: git makes and removes worktrees.
       "worktreeHooks.create": () => ({ path: null, waitingForApproval: false }),

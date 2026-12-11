@@ -454,9 +454,9 @@ As built (2026-12-06, round 6), browser preview: app main `preview/`, `src/share
   - A server is ready when its port answers on 127.0.0.1 or ::1, within 120 s. The pane keeps the last 40 lines of its output.
   - Each server leads a process group of its own, and is signalled as a group, also after its leader has ended. Stop sends SIGTERM, then SIGKILL after 3 s to whatever is left. A leader that ends before its server listens takes its group with it. A server whose leader ended while something it started still runs shows as running, and Stop reaches it. The pane says Stopped once nothing of the group is left.
   - Quitting waits for the same SIGTERM, then SIGKILL, alongside the models (`before-quit`), then sends SIGKILL to anything left (`will-quit`). Nothing starts once quitting began.
-  - `autoVerify` is read and reported, and does nothing.
+  - `autoVerify` is read and reported, and does nothing (round 9 made it work; see below).
 - **App:** a sixth pane, Preview (⌥⌘6). The `preview` bridge namespace is validated in the preload and again in main. The memory bridge has a fake. The e2e spec `preview.spec.ts` covers a Node server on an ephemeral loopback port, started as a background command and in the terminal.
-- **Agent preview tools:** Claude Code's docs describe what its agent can do with the preview (screenshots, reading the page, clicks, forms) but name no tools. dawg built none.
+- **Agent preview tools:** Claude Code's docs describe what its agent can do with the preview (screenshots, reading the page, clicks, forms) but name no tools. dawg built none (round 9 did; see below).
 - Decided where the docs are silent:
   - Only page and frame navigations are limited to this Mac. A local page's scripts, images and fetches may still reach other hosts, as they would in a browser.
   - Unset `autoPort` asks every time.
@@ -472,19 +472,46 @@ As built (2026-12-06, round 6), split view: renderer `state/split.ts`, `app/Spli
 - The e2e spec `split-view.spec.ts` covers it.
 - Decided: ⇧⌘\ closes a side, not ⌃⌘W, which goes to the shell in the terminal.
 
+As built (2026-12-09, round 9), the agent's preview tools, `autoVerify`, and the preview and split view leftovers: protocol `preview.ts` (`preview.requested`, `preview.respond`, `initialize`'s `preview?` capability and `previewChannel?`; additive, version 3), engine `preview/` and `contracts/preview.ts`, app main `preview/agent.ts`, `page-script.ts`, `storage.ts` (and `views.ts`, `servers.ts`, `policy.ts` changed), renderer `state/preview-agent.ts`, `panes/preview/`, `transcript/scroll-memory.ts`, compat `launch/report.ts`. Built from Claude Code's public docs on the desktop preview, which describe what the agent can do but name no tools; the tools' names and descriptions are dawg's own:
+
+- **Tools** (engine `preview/tools.ts`): PreviewServers, PreviewStart, PreviewStop, PreviewNavigate, PreviewSnapshot, PreviewScreenshot, PreviewClick, PreviewType, PreviewFill, PreviewPress, PreviewConsole and PreviewResize.
+  - They are offered only to a session opened by a window that has a preview (`initialize`'s `preview: true`): never in the CLI, `-p`, ACP or the SDK. `/clear` keeps them.
+  - Every call goes through the permission engine, a subagent's and a workflow's too. Servers, snapshot, screenshot and console are read-only. The others ask unless a rule or mode allows them; the specifier is the server's name (`PreviewStart(web)`) or the page's host (`PreviewNavigate(localhost:5173)`).
+  - Starting a server keeps the consent it needs: an entry the person has not approved does not start, and the tool tells the model to ask them.
+  - A screenshot is only for a model that takes images; otherwise the tool says to use the snapshot. Images are never sent to a model without vision.
+- **Routing:** the engine asks the window with `preview.requested`, which is live only: never stored or replayed. It names one connection's channel (random per connection, from `initialize`). Only that window acts, through main, on the calling session's own page in that window, and only that connection's `preview.respond` is accepted. A subagent uses its session's page. With no window, the tool says so. Each action has a time limit (a start 180 s, the others 15 to 30 s).
+- **Pages per session** (main `views.ts`): one view per session per window (at most 4), so one session's tools never reach another session's page. Cookies and storage are still the project's.
+- **Reading and acting** (main `page-script.ts`):
+  - A fixed script runs in the page's own world (`executeJavaScript`), with only the page's powers, and gets its arguments as JSON. The page can see and change it, so main checks the answer's shape and bounds every part, and the engine hands page text to the model marked as data from the page, not instructions.
+  - The snapshot lists headings, text, images' alt text, links, buttons and fields with their values (never a password's) in page order, each element that can be acted on with a reference (`[e3]`). It is bounded to 60,000 characters, 20,000 nodes and 2,000 references. Frames are named, not read. References live under a random name on the page's `window` until the next snapshot.
+  - Click sends pointer and mouse events, then `click()`. Type adds text at the end, with Enter to submit if asked. Fill sets text fields, check boxes and selects. Press sends key events (untrusted, so they need no window focus), then does what a browser would for Enter, Tab, Space, Backspace, Delete, arrows in a list, ⌘A and printable characters. The script gets 10 s, a navigation 15 s.
+  - Screenshot: `capturePage`, also while the page is hidden, at most 1280 pixels wide, as JPEG, at most 3 MB.
+  - Console: lines after a cursor, errors only if asked, newest kept within 60,000 characters. Failed requests (network errors and answers of 400 or more) are console errors from "network", also in the pane.
+  - Resize: phone (390×844) or tablet (820×1180) through device emulation, scaled to fit the pane, or back to the pane's size. The bar shows the size; a click goes back.
+- **autoVerify** (engine `preview/auto-verify.ts`), decided where the docs are silent:
+  - After a turn of a main session in which file tools wrote files (Bash does not count), the engine asks the window for 3 s at most whether a page is open. If one is, and both the pane's "Auto-verify changes" (on by default) and the launch file's `autoVerify` (unset counts as on) allow it, the model gets one note to check its change in the preview, and the turn goes on. Once per turn.
+  - Compat now reports `autoVerify` as supported, with a note saying what it does.
+- **Leftovers:**
+  - A worktree session's servers come from the worktree's own launch files and run in the worktree, apart from the project's. Main accepts only the project's folder or `<project>/.dawg/worktrees/<name>`. Approval is the project's: an entry's hash is relative to its folder, so an entry the worktree did not change needs no new approval.
+  - The server's shell is a login shell and interactive (`-l -i -c`), so it reads `.zshrc`. Its script prints a random marker once the startup files are done; if that does not come within 20 s, the server is stopped with a sentence saying so. The marker is left out of the output.
+  - Cookies and storage are kept per project between launches, under `<data root>/preview/<hash>` (made private, 0700). The pane's ⋯ menu has "Keep cookies after quitting" (on by default; a change applies from the next launch, and off removes what was kept at that launch) and "Clear site data…", which asks first, clears the project's storage, cache and HTTP sign-ins, and reloads its pages.
+  - While a dialog or menu covers the page, the pane shows a still image of it (captured while hidden, hidden from VoiceOver) instead of an empty area.
+  - When the agent opens a page for the session a window shows, that window shows the Preview pane, unless the dock holds another pane. The tool's card says what it is doing.
+  - Split view: a transcript keeps its place when its session comes back (reopened beside, swapped, or selected again): the top item and its offset, kept in memory for up to 100 sessions. One that was at the bottom follows new output. A relaunch starts at the bottom.
+  - Split view: the sidebar marks the other side's row too (a fill and a ring, a dashed outline in forced colours, "Shown beside" for VoiceOver). "Open beside" on that row moves focus to it.
+- Tests: engine tests against a fake preview host; main tests for the page script (in jsdom), the agent, servers (a real zsh reads `.zshrc` before the marker), policy and IPC; renderer tests in both themes and by keyboard; the coverage tests; the mock engine answers `preview.respond` with RequestNotFound. The e2e spec `preview-agent.spec.ts`: the scripted model opens a loopback page on an ephemeral port, reads it, clicks its button, reads the new count and finds a failed request in the console.
+
 - Left:
   - Preview:
-    - Launch servers for a worktree session: they run in the project's main folder, from its launch files.
-    - A login shell only, so a version manager set up in `.zshrc` alone is not loaded.
-    - Agent preview tools; `autoVerify` does nothing.
-    - Keeping cookies between launches, and clearing a page's data.
-    - A snapshot of the page while something covers it: the page hides instead.
     - Ports forwarded from containers, which lsof does not tie to the app.
     - A process that leaves its server's process group (a daemon that calls setsid, a container) is not stopped with it.
+    - An entry that a worktree changed or added waits for approval, and the project's review lists only the project's own entries, so it cannot be approved yet.
+    - Key presses are untrusted DOM events: a page that ignores those, or needs a browser default the script does not do, does not react. File inputs, drag and drop, and what is inside frames are out of reach.
+    - A page whose pane is not showing runs with Chromium's background throttling: actions work, timers are slow.
+    - The still image is taken when the page is covered and does not change until it shows again.
   - Split view:
-    - Reopening or swapping a side reloads its transcript at the bottom.
-    - The sidebar highlights only the side with focus.
     - An archived session leaves the split.
+    - A transcript's place is kept in memory only.
 
 As built (2026-12-06, round 6), PR and CI status: engine `pull-request/`, protocol `pull-requests.ts`, renderer `pull-request/` and `state/pull-requests.ts`:
 

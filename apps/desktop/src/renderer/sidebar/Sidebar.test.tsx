@@ -129,6 +129,33 @@ describe.each(THEMES)("Sidebar (%s)", (theme) => {
     expect(on.onSelect).toHaveBeenCalledWith("csv");
   });
 
+  it("marks the session shown beside in a split view, quieter than the selected one (round 9)", async () => {
+    const groups = sampleSidebar().map((group) => ({
+      ...group,
+      rows: group.rows.map((r) => (r.sessionId === "csv" ? { ...r, shownBeside: true } : r)),
+    }));
+    const { on, user } = setup(theme, { groups });
+    const focused = row(/^Fix the failing split test/);
+    const beside = row(/^Flaky CSV import test/);
+    expect(focused).toHaveAttribute("aria-current", "true");
+    expect(focused).not.toHaveAttribute("data-beside");
+    expect(focused).toHaveAccessibleDescription("");
+    expect(beside).not.toHaveAttribute("aria-current");
+    expect(beside).toHaveAttribute("data-beside", "true");
+    expect(beside).toHaveAccessibleDescription("Shown beside");
+    // The name stays the session's own; no other row says it.
+    expect(beside).toHaveAccessibleName(/^Flaky CSV import test, Needs you/);
+    expect(screen.getAllByText("Shown beside")).toHaveLength(1);
+    expect(row(/^Docs search page/)).toHaveAccessibleDescription("");
+
+    // The keyboard reaches it as any other row, and ⏎ gives it focus in the split.
+    focused.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(beside).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(on.onSelect).toHaveBeenCalledWith("csv");
+  });
+
   it("keeps one row in the tab order and moves between rows with the arrows", async () => {
     const { on, user } = setup(theme);
     screen.getByRole("searchbox", { name: "Search sessions" }).focus();

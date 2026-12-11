@@ -32,6 +32,7 @@ import {
 } from "./common.ts";
 import * as elicitation from "./elicitation.ts";
 import * as presentation from "./presentation.ts";
+import * as preview from "./preview.ts";
 import * as pullRequests from "./pull-requests.ts";
 import * as schedules from "./schedules.ts";
 import * as structured from "./structured-output.ts";
@@ -423,6 +424,8 @@ export const events = {
   "compaction.finished": CompactionFinishedEventSchema,
   "statusLine.updated": presentation.StatusLineUpdatedEventSchema,
   "pullRequest.updated": pullRequests.PullRequestUpdatedEventSchema,
+  // Round 9: the engine asks the app to act on a session's preview page (preview.ts).
+  "preview.requested": preview.PreviewRequestedEventSchema,
   error: ErrorEventSchema,
 } as const satisfies Record<string, z.ZodType>;
 

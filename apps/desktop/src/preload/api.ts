@@ -77,6 +77,8 @@ import {
 } from "../shared/diagnostics.ts";
 import type { KeybindingsOpenResult, KeybindingsState } from "../shared/keybindings.ts";
 import {
+  type PreviewActionResult,
+  PreviewAgentInputSchema,
   PreviewBoundsInputSchema,
   PreviewCandidateSchema,
   type PreviewConsoleEntry,
@@ -84,9 +86,11 @@ import {
   PreviewNavigateInputSchema,
   type PreviewOffer,
   PreviewOfferIdSchema,
-  PreviewProjectSchema,
+  PreviewPageSchema,
   PreviewServerInputSchema,
+  PreviewServersInputSchema,
   type PreviewServersState,
+  PreviewSizeInputSchema,
   type PreviewStartResult,
   type PreviewState,
   PreviewTaskEndedSchema,
@@ -375,16 +379,16 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
     },
     // Round 6: the Preview pane (shared/preview.ts).
     preview: {
-      state: invokeWith<typeof PreviewProjectSchema, PreviewState>(
+      state: invokeWith<typeof PreviewPageSchema, PreviewState>(
         IPC.previewState,
-        PreviewProjectSchema,
-        "project",
+        PreviewPageSchema,
+        "page",
       ),
       // One-way, as the pane moves: invalid input throws here and is never sent.
-      setBounds: (projectDir, rect) => {
+      setBounds: (page, rect) => {
         ipc.send(
           IPC.previewSetBounds,
-          validate(PreviewBoundsInputSchema, { projectDir, rect }, "bounds"),
+          validate(PreviewBoundsInputSchema, { page, rect }, "bounds"),
         );
       },
       navigate: invokeWith<typeof PreviewNavigateInputSchema, PreviewState>(
@@ -392,40 +396,57 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
         PreviewNavigateInputSchema,
         "address",
       ),
-      reload: invokeWith<typeof PreviewProjectSchema, void>(
+      reload: invokeWith<typeof PreviewPageSchema, void>(
         IPC.previewReload,
-        PreviewProjectSchema,
-        "project",
+        PreviewPageSchema,
+        "page",
       ),
-      back: invokeWith<typeof PreviewProjectSchema, void>(
-        IPC.previewBack,
-        PreviewProjectSchema,
-        "project",
-      ),
-      forward: invokeWith<typeof PreviewProjectSchema, void>(
+      back: invokeWith<typeof PreviewPageSchema, void>(IPC.previewBack, PreviewPageSchema, "page"),
+      forward: invokeWith<typeof PreviewPageSchema, void>(
         IPC.previewForward,
-        PreviewProjectSchema,
-        "project",
+        PreviewPageSchema,
+        "page",
       ),
-      showDevtools: invokeWith<typeof PreviewProjectSchema, void>(
+      showDevtools: invokeWith<typeof PreviewPageSchema, void>(
         IPC.previewShowDevtools,
-        PreviewProjectSchema,
-        "project",
+        PreviewPageSchema,
+        "page",
       ),
-      dismissNotice: invokeWith<typeof PreviewProjectSchema, void>(
+      dismissNotice: invokeWith<typeof PreviewPageSchema, void>(
         IPC.previewDismissNotice,
-        PreviewProjectSchema,
-        "project",
+        PreviewPageSchema,
+        "page",
       ),
-      console: invokeWith<typeof PreviewProjectSchema, PreviewConsoleEntry[]>(
+      console: invokeWith<typeof PreviewPageSchema, PreviewConsoleEntry[]>(
         IPC.previewConsole,
-        PreviewProjectSchema,
-        "project",
+        PreviewPageSchema,
+        "page",
       ),
-      clearConsole: invokeWith<typeof PreviewProjectSchema, void>(
+      clearConsole: invokeWith<typeof PreviewPageSchema, void>(
         IPC.previewClearConsole,
-        PreviewProjectSchema,
-        "project",
+        PreviewPageSchema,
+        "page",
+      ),
+      // Round 9: the agent's preview tools, the still image, site data and sizes.
+      act: invokeWith<typeof PreviewAgentInputSchema, PreviewActionResult>(
+        IPC.previewAct,
+        PreviewAgentInputSchema,
+        "preview request",
+      ),
+      still: invokeWith<typeof PreviewPageSchema, string | null>(
+        IPC.previewStill,
+        PreviewPageSchema,
+        "page",
+      ),
+      clearData: invokeWith<typeof PreviewPageSchema, void>(
+        IPC.previewClearData,
+        PreviewPageSchema,
+        "page",
+      ),
+      setSize: invokeWith<typeof PreviewSizeInputSchema, PreviewState>(
+        IPC.previewSetSize,
+        PreviewSizeInputSchema,
+        "size",
       ),
       onState: (listener) => subscribe<PreviewState>(IPC.previewStateChanged, listener),
       onConsole: (listener) => subscribe<PreviewConsoleEvent>(IPC.previewConsoleChanged, listener),
@@ -442,9 +463,9 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
         PreviewOfferIdSchema,
         "offer",
       ),
-      servers: invokeWith<typeof PreviewProjectSchema, PreviewServersState>(
+      servers: invokeWith<typeof PreviewServersInputSchema, PreviewServersState>(
         IPC.previewServers,
-        PreviewProjectSchema,
+        PreviewServersInputSchema,
         "project",
       ),
       onServersChanged: (listener) => subscribe<string>(IPC.previewServersChanged, listener),

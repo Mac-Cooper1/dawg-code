@@ -22,14 +22,19 @@ import type {
 } from "./diagnostics.ts";
 import type { KeybindingsOpenResult, KeybindingsState } from "./keybindings.ts";
 import type {
+  PreviewActionResult,
+  PreviewAgentInput,
   PreviewCandidate,
   PreviewConsoleEntry,
   PreviewConsoleEvent,
   PreviewNavigateInput,
   PreviewOffer,
+  PreviewPage,
   PreviewRect,
   PreviewServerInput,
+  PreviewServersInput,
   PreviewServersState,
+  PreviewSizeInput,
   PreviewStartResult,
   PreviewState,
   PreviewTaskEnded,
@@ -88,6 +93,13 @@ export const DesktopSettingsSchema = z.object({
   projectSetupNoticed: z.array(z.string().min(1)).default([]),
   /** Round 6: Settings → General → Updates. Beta sees stable releases too (shared/updates.ts). */
   updateChannel: UpdateChannelSchema.default("stable"),
+  /**
+   * Round 9: the Preview pane's ⋯ menu. Pages keep their project's cookies and storage after
+   * quitting (from the next launch when changed); off, they are cleared at the next launch.
+   */
+  previewKeepData: z.boolean().default(true),
+  /** Round 9: the Preview pane's "Auto-verify changes" (with the launch file's `autoVerify`). */
+  previewAutoVerify: z.boolean().default(true),
 });
 export type DesktopSettings = z.infer<typeof DesktopSettingsSchema>;
 
@@ -99,6 +111,8 @@ export const DesktopSettingsPatchSchema = z.strictObject({
   newSessionWorktree: NewSessionWorktreeSchema.optional(),
   projectSetupNoticed: z.array(z.string().min(1)).optional(),
   updateChannel: UpdateChannelSchema.optional(),
+  previewKeepData: z.boolean().optional(),
+  previewAutoVerify: z.boolean().optional(),
 });
 export type DesktopSettingsPatch = z.infer<typeof DesktopSettingsPatchSchema>;
 
@@ -1304,24 +1318,33 @@ export interface DawgBridge {
 
   /**
    * Round 6: the Preview pane (shared/preview.ts, main/preview). Each window has its own page per
-   * project, in a view main lays over the rectangle the pane reports. Nothing here opens a page
-   * by itself: offers and configured servers wait for the person.
+   * session (round 9; per project before), in a view main lays over the rectangle the pane
+   * reports. Nothing here opens a page by itself: offers and configured servers wait for the
+   * person, and the agent's preview tools act only through `act`.
    */
   readonly preview: {
-    state(projectDir: string): Promise<PreviewState>;
+    state(page: PreviewPage): Promise<PreviewState>;
     /** Where the pane's page area is, in CSS pixels; null hides the page. One-way. */
-    setBounds(projectDir: string, rect: PreviewRect | null): void;
+    setBounds(page: PreviewPage, rect: PreviewRect | null): void;
     /** Opens an address. One outside this Mac resolves with a "refused" notice instead. */
     navigate(input: PreviewNavigateInput): Promise<PreviewState>;
-    reload(projectDir: string): Promise<void>;
-    back(projectDir: string): Promise<void>;
-    forward(projectDir: string): Promise<void>;
+    reload(page: PreviewPage): Promise<void>;
+    back(page: PreviewPage): Promise<void>;
+    forward(page: PreviewPage): Promise<void>;
     /** Developer tools for the page, in a window of their own. */
-    showDevtools(projectDir: string): Promise<void>;
-    dismissNotice(projectDir: string): Promise<void>;
+    showDevtools(page: PreviewPage): Promise<void>;
+    dismissNotice(page: PreviewPage): Promise<void>;
     /** The page's console so far (the newest `PREVIEW_CONSOLE_LIMIT`). */
-    console(projectDir: string): Promise<PreviewConsoleEntry[]>;
-    clearConsole(projectDir: string): Promise<void>;
+    console(page: PreviewPage): Promise<PreviewConsoleEntry[]>;
+    clearConsole(page: PreviewPage): Promise<void>;
+    /** Round 9: what the agent's preview tool asked of the session's page, done; never rejects. */
+    act(input: PreviewAgentInput): Promise<PreviewActionResult>;
+    /** Round 9: a still image of the page (a data URL), for while something covers it; or null. */
+    still(page: PreviewPage): Promise<string | null>;
+    /** Round 9: the project's cookies, storage and cache, cleared; the page reloads. */
+    clearData(page: PreviewPage): Promise<void>;
+    /** Round 9: shows the page at a phone's or tablet's size, or the pane's own. */
+    setSize(input: PreviewSizeInput): Promise<PreviewState>;
     /** This window's pages' state as it changes. */
     onState(listener: (state: PreviewState) => void): Unsubscribe;
     /** New console lines, about ten times a second at most. */
@@ -1334,10 +1357,10 @@ export interface DawgBridge {
     /** A background command ended. One-way. */
     taskEnded(input: PreviewTaskEnded): void;
     dismissOffer(offerId: string): Promise<void>;
-    /** The project's launch files' entries, with what each needs. */
-    servers(projectDir: string): Promise<PreviewServersState>;
-    /** A project's servers changed; ask `servers` again. */
-    onServersChanged(listener: (projectDir: string) => void): Unsubscribe;
+    /** The project's launch files' entries, with what each needs (a worktree's own, round 9). */
+    servers(input: PreviewServersInput): Promise<PreviewServersState>;
+    /** A folder's servers changed (`PreviewServersState.folder`); ask `servers` again. */
+    onServersChanged(listener: (folder: string) => void): Unsubscribe;
     /** Starts an entry once the person asked (never rejects for an expected failure). */
     startServer(input: PreviewServerInput): Promise<PreviewStartResult>;
     stopServer(input: PreviewServerInput): Promise<void>;
@@ -1479,6 +1502,11 @@ export const IPC = {
   previewServersChanged: "dawg:preview:servers-changed",
   previewStartServer: "dawg:preview:start-server",
   previewStopServer: "dawg:preview:stop-server",
+  // Round 9: the agent's preview tools, the still image, site data and sizes.
+  previewAct: "dawg:preview:act",
+  previewStill: "dawg:preview:still",
+  previewClearData: "dawg:preview:clear-data",
+  previewSetSize: "dawg:preview:set-size",
   keybindingsGet: "dawg:keybindings:get",
   keybindingsOpen: "dawg:keybindings:open",
   keybindingsChanged: "dawg:keybindings:changed",

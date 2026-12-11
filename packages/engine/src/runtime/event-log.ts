@@ -52,6 +52,13 @@ export interface ReplayPage {
 
 export type EventListener = (event: LoggedEvent) => void;
 
+/**
+ * Added (round 9): events for the windows holding the session now, never written or replayed:
+ * `preview.requested` asks a window to act on its preview page, and a request it missed has
+ * already failed (../preview/router.ts).
+ */
+const LIVE_ONLY: ReadonlySet<string> = new Set(["preview.requested"]);
+
 const STREAMING: ReadonlySet<string> = new Set([
   "message.delta",
   "reasoning.delta",
@@ -211,6 +218,9 @@ export class EventLog {
     } else if (STREAMING.has(event)) {
       if (seq > this.#reserved) this.#reserve(seq);
       this.#streaming.push(logged);
+    } else if (LIVE_ONLY.has(event)) {
+      // Round 9: handed to listeners and nothing more.
+      if (seq > this.#reserved) this.#reserve(seq);
     } else {
       this.#write(logged);
       this.#written.push(logged);
