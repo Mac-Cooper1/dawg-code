@@ -1382,7 +1382,10 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     // Settings → General's output style (round 5): each answers `{ error }` instead of a notice.
     ...outputStyleActions((method, params) => connection.request(method, params), sentence),
     // Round 8: auto mode's rules on Settings → Permissions; each answers `{ error }`.
-    ...autoModeRuleActions((method, params) => connection.request(method, params), sentence),
+    ...autoModeRuleActions(
+      (method, params, options) => connection.request(method, params, options),
+      sentence,
+    ),
     // Round 6: the header's pull request and checks, and a failing check's log in the composer.
     ...pullRequestActions({
       request: (method, params) => connection.request(method, params),

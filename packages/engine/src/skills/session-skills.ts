@@ -101,6 +101,23 @@ export interface SkillPromptOptions {
 /** Rules from a skill's front matter, for one turn. Not from a file the person can edit. */
 const GRANTED: SettingsFileRef = { source: "session", origin: null, path: null };
 
+/**
+ * Round 9: where the rules a skill grants for a turn come from. A skill in the project (its
+ * shared or personal folders, or a folder inside it) is the project's: in auto mode its
+ * `allowed-tools` do not let a call skip the check, as a project's allow rules do not
+ * (../permissions/auto/rules.ts). The person's own skills keep granting as the session does.
+ */
+function grantedBy(skill: SkillDefinition): SettingsFileRef {
+  const scope = skill.source.scope;
+  if (scope !== "project" && scope !== "local" && scope !== "nested") return GRANTED;
+  return {
+    source: scope === "local" ? "local" : "project",
+    origin: skill.source.origin,
+    path: skill.path,
+    skill: skill.name,
+  };
+}
+
 /** Documented: each re-attached skill keeps at most its first 5,000 tokens, 25,000 in all. */
 export const REATTACH_TOKENS_EACH = 5000;
 export const REATTACH_TOKENS_TOTAL = 25_000;
@@ -218,8 +235,9 @@ export class SessionSkills {
    */
   grant(skill: SkillDefinition, allowTools: boolean): void {
     const allowed = allowTools ? skill.allowedTools : [];
+    const from = grantedBy(skill);
     this.#grants = {
-      allow: [...allowed.map((rule) => ({ rule, from: GRANTED })), ...this.#grants.allow],
+      allow: [...allowed.map((rule) => ({ rule, from })), ...this.#grants.allow],
       deny: [
         ...skill.disallowedTools.map((rule) => ({ rule, from: GRANTED })),
         ...this.#grants.deny,

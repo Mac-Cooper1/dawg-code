@@ -39,6 +39,10 @@ function PermissionsPageContainer() {
       : (store.sessions[store.layout.selectedSessionId]?.summary.projectDir ?? null),
   );
   const actions = useActions();
+  // Round 9: which model checks calls in auto mode; null until the models state is known.
+  const helper = useAppStore((store) =>
+    store.modelsState === null ? undefined : store.modelsState.helper,
+  );
   const projects = useMemo(() => permissionProjects(sessions, names), [sessions, names]);
   return (
     <PermissionsPage
@@ -49,6 +53,7 @@ function PermissionsPageContainer() {
       // Round 8: auto mode's rules, and the review sent only when the person asks.
       inspectAutoMode={actions.inspectAutoMode}
       critiqueAutoMode={actions.critiqueAutoMode}
+      {...(helper === undefined ? {} : { helper })}
     />
   );
 }

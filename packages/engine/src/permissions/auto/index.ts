@@ -46,6 +46,19 @@ export {
   type JudgedCall,
 } from "./judge.ts";
 export {
+  boundedMemory,
+  MEMORY_LIMITS,
+  type MemoryFileView,
+  memoryCheckUserText,
+  memoryFilesForCheck,
+} from "./memory.ts";
+export {
+  AUTO_MODE_MODEL_VARIABLE,
+  type AutoModeModelAsked,
+  autoModeModelAsked,
+  autoModeModelNote,
+} from "./model.ts";
+export {
   boundedData,
   type CallView,
   type ClassifierInput,

@@ -11,6 +11,7 @@ import type { AutoModeCallContext, PermissionSubject } from "../../contracts/per
 import { type AutoVerdict, type ClassifierTarget, classify } from "./classifier.ts";
 import type { AutoModeLists } from "./defaults.ts";
 import { type EventView, personMessages, recentCalls, sessionEdits } from "./input.ts";
+import type { MemoryFileView } from "./memory.ts";
 import { INPUT_LIMITS } from "./prompt.ts";
 
 /** A call to judge. */
@@ -42,6 +43,11 @@ export interface AutoModeJudgeOptions {
   cwd(): string;
   /** A subagent's type, when a subagent makes the calls. */
   agent?: string;
+  /**
+   * Round 9: the session's memory files (CLAUDE.md), the person's first (`memoryFilesForCheck`).
+   * They can only turn the check's allow into an ask (./memory.ts).
+   */
+  memory?(): readonly MemoryFileView[];
   onUsage?(usage: ModelUsage): void;
   timeoutMs?: number;
 }
@@ -96,6 +102,7 @@ export function autoModeJudge(options: AutoModeJudgeOptions): AutoModeJudge {
           ...(edits.length === 0 ? {} : { sessionEdits: edits }),
         },
         signal,
+        ...(options.memory === undefined ? {} : { memory: options.memory() }),
         ...(options.onUsage === undefined ? {} : { onUsage: options.onUsage }),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
       });

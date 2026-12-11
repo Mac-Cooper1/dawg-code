@@ -53,11 +53,13 @@ export type PermissionSubject =
  *   what it can write and reach. Deny rules, ask rules that name commands, critical removals,
  *   protected paths and commands that cannot be analysed still decide as usual; a bare `Bash` ask
  *   rule does not.
+ *   Round 9: `autoAllowFromProject` names the file inside the project that turned `autoAllow` on
+ *   when none of the person's own did; in auto mode it then does not let a command skip the check.
  * - outside: without the sandbox, for the reason given; judged like any command. A retry outside
  *   is never allowed just for being read-only: the sandbox may be what kept it from reading.
  */
 export type CommandSandboxPlan =
-  | { run: "inside"; autoAllow: boolean }
+  | { run: "inside"; autoAllow: boolean; autoAllowFromProject?: string }
   | { run: "outside"; why: "excluded" | "retry" | "unavailable" };
 
 export interface PermissionQuery {

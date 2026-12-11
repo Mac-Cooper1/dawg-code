@@ -279,8 +279,11 @@ export class Engine {
     options: NewSessionOptions,
     /** For SessionStart hooks: "clear" when `/clear` made it. */
     startSource: "startup" | "clear" = "startup",
-    /** Round 5 (review): what `/clear` carries over: a project's settings file named the agent. */
-    carried: { agentFromProject?: boolean } = {},
+    /**
+     * Round 5 (review): what `/clear` carries over: a project's settings file named the agent.
+     * Round 9: and which working directories the person added, of those it passes.
+     */
+    carried: { agentFromProject?: boolean; personDirectories?: readonly string[] } = {},
   ): Promise<SessionRuntime> {
     const ctx = this.#ctx;
     const cwd = path.resolve(options.cwd);
@@ -349,11 +352,15 @@ export class Engine {
         ];
       }
     }
+    const asked = (options.additionalDirectories ?? []).map((d) => path.resolve(cwd, d));
     const directories = unique(
-      [
-        ...settings.permissions.additionalDirectories,
-        ...(options.additionalDirectories ?? []).map((d) => path.resolve(cwd, d)),
-      ].filter((d) => d !== cwd),
+      [...settings.permissions.additionalDirectories, ...asked].filter((d) => d !== cwd),
+    );
+    // Round 9: the folders whoever made the session named (the app, the library) are the
+    // person's, even where a project's settings name them too; auto mode trusts them
+    // (`projectDirectories`). `--add-dir` already is, as a flag. `/clear` says which were.
+    const personDirectories = unique(
+      (carried.personDirectories ?? asked).filter((d) => directories.includes(d)),
     );
     const connection = await ctx.models.connect(options.model ?? null);
     const levels = connection.client.endpoint.template?.reasoningEffortLevels ?? [];
@@ -383,6 +390,7 @@ export class Engine {
         model: options.model ?? null,
         effort,
         additionalDirectories: directories,
+        ...(personDirectories.length === 0 ? {} : { personDirectories }),
         // Round 5: kept with the session, so a resume runs as the same agent.
         ...(main.agent === null ? {} : { agent: main.agent.name }),
         ...(modeFromAgent ? { modeFromAgent: true } : {}),
@@ -732,7 +740,10 @@ export class Engine {
       ...(old.outputFormat === null ? {} : { outputFormat: old.outputFormat }),
     };
     await old.close("clear");
-    return this.createSession(options, "clear", { agentFromProject: old.agentFromProject });
+    return this.createSession(options, "clear", {
+      agentFromProject: old.agentFromProject,
+      personDirectories: old.personDirectories,
+    });
   }
 
   /** Closes every open session. */

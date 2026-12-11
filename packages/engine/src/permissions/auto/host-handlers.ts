@@ -8,7 +8,8 @@
  * - `autoMode.critique`: the review `critique` asks for (./critique.ts), with the same limits and
  *   words, on the engine's side model (the helper when there is one). Sent only when the person
  *   asks, one at a time, and nothing at all when they wrote no entries. Outside a session, so its
- *   usage is not counted in any session's.
+ *   usage is not counted in any session's. Round 9: the person can stop it (the client cancels
+ *   the request): the side request ends, and a model still loading is no longer waited for.
  */
 import path from "node:path";
 import type { AutoModeSettings } from "@dawg/compat";
@@ -76,6 +77,28 @@ export interface AutoModeHandlerOptions {
   inspectTimeoutMs?: number;
   /** The review's time limit; default the engine's `CRITIQUE_TIMEOUT_MS`. */
   critiqueTimeoutMs?: number;
+  /** Round 9: the environment read for `CLAUDE_CODE_AUTO_MODE_MODEL`; default `process.env`. */
+  env?: Readonly<Record<string, string | undefined>>;
+}
+
+/** What the review answers once the person stopped it. */
+const STOPPED = { kind: "failed", reason: "The review was stopped." } as const;
+
+/** `work`, or null as soon as `signal` aborts. */
+async function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T | null> {
+  if (signal.aborted) return null;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<null>((resolve) => {
+        onAbort = () => resolve(null);
+        signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+  }
 }
 
 export function autoModeHandlers(
@@ -92,7 +115,11 @@ export function autoModeHandlers(
       }
       return within(
         options.inspectTimeoutMs ?? INSPECT_TIMEOUT_MS,
-        inspectAutoMode({ homeDir, projectDir }),
+        inspectAutoMode({
+          homeDir,
+          projectDir,
+          ...(options.env === undefined ? {} : { env: options.env }),
+        }),
         "Reading the settings files took too long.",
       );
     },
@@ -109,13 +136,17 @@ export function autoModeHandlers(
         const notes = replacedListNotes(settings);
         // Nothing of the person's to review: no model is needed, and nothing is sent.
         if (customAutoModeEntries(settings).length === 0) return { kind: "nothing", notes };
-        let target: Awaited<ReturnType<Engine["sideTarget"]>>;
+        let target: Awaited<ReturnType<Engine["sideTarget"]>> | null;
         try {
-          target = await engine.sideTarget();
+          // Round 9: a model that is still loading is not waited for once the person stops.
+          const connecting = engine.sideTarget();
+          connecting.catch(() => {});
+          target = await unlessStopped(connecting, rpc.signal);
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);
           return { kind: "failed", reason: `No model could take the review: ${detail}` };
         }
+        if (target === null) return STOPPED;
         const result = await critiqueAutoMode({
           target,
           settings,

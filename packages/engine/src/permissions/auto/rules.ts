@@ -253,8 +253,13 @@ export function autoModeSetsAside(
  * or personal, `.claude` or `.dawg`. A cloned repository writes those, so in auto mode its allow
  * rules never let a call skip the check: the call goes to the check, which may still allow it.
  * The person's own files, the command line and rules granted in the session keep working.
+ *
+ * Round 9: the `allowed-tools` of a project's skill are granted from the skill's file, inside the
+ * project, so they are a project's rules too (../../skills/session-skills.ts). A rule the
+ * person's own file has as well (`ownCopy`) is theirs.
  */
 export function isProjectRule(rule: PermissionRule): boolean {
+  if (rule.ownCopy !== undefined) return false;
   return rule.from.source === "project" || rule.from.source === "local";
 }
 

@@ -28,7 +28,7 @@ import {
 } from "@dawg/protocol";
 import { findMockModel, MOCK_DEFAULT_MODEL_ID } from "../shared/mock-models.ts";
 import type { MockClock, MockConnection, MockEngine, MockEngineOptions } from "./api.ts";
-import { asksForAutoMode, autoModeTurn } from "./auto-mode.ts";
+import { asksForAutoMode, autoModeRefusal, autoModeTurn } from "./auto-mode.ts";
 import { MockAutoModeRules } from "./auto-mode-rules.ts";
 import { byteLength, outputPage } from "./background.ts";
 import {
@@ -482,6 +482,8 @@ class Engine implements MockEngine {
       }),
       "session.setMode": (params) => {
         const session = this.#openHere(connection, params.sessionId);
+        // Round 9: refused where the mock project has no sandbox (auto-mode.ts).
+        if (params.mode === "auto") this.#assertAutoMode(session.settings.projectDir);
         if (params.mode !== session.settings.mode)
           session.updateSettings({ mode: params.mode }, ["mode"]);
         return { mode: session.settings.mode };
@@ -622,7 +624,7 @@ class Engine implements MockEngine {
       "outputStyles.select": (params) => this.#outputStyles.select(params),
       // Auto mode's rules for Settings → Permissions (auto-mode-rules.ts), round 8.
       "autoMode.inspect": (params) => this.#autoModeRules.inspect(params.projectDir),
-      "autoMode.critique": () => this.#autoModeRules.critique(),
+      "autoMode.critique": (_params, rpc) => this.#autoModeRules.critique(rpc.signal),
       "permission.respond": (params) =>
         this.#respond(connection, params, { kind: "permission", response: params.response }),
       "question.respond": (params) =>
@@ -687,7 +689,14 @@ class Engine implements MockEngine {
     return { sessions, nextCursor: end < all.length ? String(end) : null };
   }
 
+  /** Round 9: auto mode is refused in the mock's project without a sandbox (auto-mode.ts). */
+  #assertAutoMode(projectDir: string): void {
+    const refusal = autoModeRefusal(projectDir, this.#homeDir);
+    if (refusal !== null) throw new RpcError(ErrorCodes.InvalidState, refusal);
+  }
+
   #create(connection: Connection, params: ParsedParams<"session.create">): SessionSnapshot {
+    if (params.mode === "auto") this.#assertAutoMode(params.projectDir ?? params.cwd);
     const model = params.model ?? MOCK_DEFAULT_MODEL_ID;
     const info = findMockModel(model)?.info;
     if (info === undefined) throw new RpcError(ErrorCodes.InvalidParams, `Unknown model ${model}`);

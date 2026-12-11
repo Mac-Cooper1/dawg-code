@@ -132,6 +132,7 @@ import {
   autoModeJudge,
   autoModeRefusal,
   autoModeSandboxProblem,
+  memoryFilesForCheck,
   resolveAutoModeLists,
 } from "../permissions/auto/index.ts";
 import { readDeniedBy } from "../permissions/index.ts";
@@ -476,8 +477,12 @@ export class SessionRuntime {
   /** Output files of background commands from earlier runs, which the registry does not know. */
   #backgroundPaths = new Map<string, string>();
   #dirs: string[];
-  /** Round 7 review: folders the person added with `/add-dir`, theirs even if a project's settings also name them. */
-  #addedByPerson = new Set<string>();
+  /**
+   * Round 7 review: folders the person added with `/add-dir`, theirs even if a project's settings
+   * also name them. Round 9: and the ones the session was created with (the app, the library),
+   * kept with the session so a resume still knows them.
+   */
+  #addedByPerson: Set<string>;
   #forkPoint: Sidecar["forkPoint"];
 
   #status: SessionStatus = "idle";
@@ -752,6 +757,7 @@ export class SessionRuntime {
     this.#archived = state.archived;
     this.#tasks = [...state.tasks];
     this.#dirs = [...state.additionalDirectories];
+    this.#addedByPerson = new Set(state.personDirectories ?? []);
     this.#forkPoint = init.sidecar?.forkPoint ?? null;
     this.#lastTurnFailed = init.sidecar?.lastTurnFailed ?? false;
 
@@ -1163,6 +1169,11 @@ export class SessionRuntime {
 
   get additionalDirectories(): string[] {
     return [...this.#dirs];
+  }
+
+  /** Round 9: the working directories the person added, of `additionalDirectories` or not. */
+  get personDirectories(): string[] {
+    return [...this.#addedByPerson];
   }
 
   get tasks(): TaskItem[] {
@@ -1731,7 +1742,16 @@ export class SessionRuntime {
     if (info === null || !info.isDirectory()) {
       throw new RuntimeError("InvalidState", `${absolute} is not a directory.`);
     }
-    if (options.source === "slash_command") this.#addedByPerson.add(absolute);
+    if (options.source === "slash_command" && !this.#addedByPerson.has(absolute)) {
+      this.#addedByPerson.add(absolute);
+      // Round 9: kept with the session, written with the directories as every such record is.
+      if (absolute === this.cwd || this.#dirs.includes(absolute)) {
+        await this.#writer.setState({
+          additionalDirectories: [...this.#dirs],
+          personDirectories: [...this.#addedByPerson],
+        });
+      }
+    }
     if (absolute === this.cwd || this.#dirs.includes(absolute)) return [...this.#dirs];
     // "Doesn't fire ... when you add a directory that is already a working directory or inside one."
     const inside = [this.cwd, ...this.#dirs].some((dir) => {
@@ -1741,7 +1761,10 @@ export class SessionRuntime {
       );
     });
     this.#dirs = [...this.#dirs, absolute];
-    await this.#writer.setState({ additionalDirectories: [...this.#dirs] });
+    await this.#writer.setState({
+      additionalDirectories: [...this.#dirs],
+      ...(this.#addedByPerson.size === 0 ? {} : { personDirectories: [...this.#addedByPerson] }),
+    });
     this.#emitUpdated(["additionalDirectories"]);
     const note: SystemNote = { type: "directory_added", path: absolute };
     // Between turns any moment is safe; during one, wait for the next safe point.
@@ -2756,6 +2779,8 @@ export class SessionRuntime {
       ownEvents: () => this.#log.all(),
       cwd: () => this.cwd,
       ...(this.#role === null ? {} : { agent: this.#role.label.agentType }),
+      // Round 9: the memory files the session loaded, which can only make the check ask.
+      memory: () => memoryFilesForCheck(this.#instructions.files),
       onUsage: (usage) => this.#usage.recordSide(usage),
     });
   }

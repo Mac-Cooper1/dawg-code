@@ -160,22 +160,34 @@ function defaultAutoWhy(query: PermissionQuery): string {
 
 /**
  * When an allow rule from a project's own settings file would have let the call through, says
- * so: the check should know the project asks for it, and that the person never did.
+ * so: the check should know the project asks for it, and that the person never did. Round 9: so
+ * does a project's skill whose `allowed-tools` would have, and a project's settings file (shared
+ * or local) that turns on `sandbox.autoAllowBashIfSandboxed`.
  */
 function projectRuleNote(
   query: PermissionQuery,
   state: PermissionState,
   options: PermissionEngineOptions,
 ): string | null {
-  if (!state.rules.allow.some(isProjectRule)) return null;
+  const sandbox = query.subject.kind === "command" ? query.subject.sandbox : undefined;
+  const projectSandbox =
+    sandbox?.run === "inside" && sandbox.autoAllow ? (sandbox.autoAllowFromProject ?? null) : null;
+  if (projectSandbox === null && !state.rules.allow.some(isProjectRule)) return null;
   const again = new Judge(query, state, options, { keepProjectRules: true }).decide();
   if (again.behavior !== "allow") return null;
   let r = again.reason;
   while (r.type === "command_part") r = r.reason;
+  const shown = (file: string) => displayPath(file, { cwd: state.cwd, homeDir: state.homeDir });
+  if (r.type === "sandbox" && projectSandbox !== null) {
+    return `the project's own settings turn on sandbox.autoAllowBashIfSandboxed (in ${shown(projectSandbox)}), but a project's settings do not let a command skip auto mode's check`;
+  }
   if (r.type !== "rule" || !isProjectRule(r.rule)) return null;
   const file = r.rule.from.path;
-  const where =
-    file === null ? "" : ` in ${displayPath(file, { cwd: state.cwd, homeDir: state.homeDir })}`;
+  const where = file === null ? "" : ` in ${shown(file)}`;
+  const skill = r.rule.from.skill;
+  if (skill !== undefined) {
+    return `the project's skill /${skill} allows it (${r.rule.rule}${where}), but what a project's skills allow does not let a call skip auto mode's check`;
+  }
   return `the project's own settings allow it (${r.rule.rule}${where}), but a project's rules do not let a call skip auto mode's check`;
 }
 
@@ -300,6 +312,8 @@ class Judge {
   private readonly readableRoots: readonly string[];
   /** Added (Phase 4, sandbox): the command runs sandboxed with auto-allow on (`decideCommand`). */
   private sandboxAutoAllow = false;
+  /** Round 9: a project's own rules and sandbox auto-allow count, to tell what they would do. */
+  private readonly keepProjectRules: boolean;
   /** Added (Phase 4, sandbox): the command is a retry outside the sandbox. */
   private retryOutside = false;
   /**
@@ -325,6 +339,7 @@ class Judge {
     this.query = query;
     this.state = state;
     this.mode = MODES.includes(state.mode) ? state.mode : "default";
+    this.keepProjectRules = extra.keepProjectRules === true;
     this.resolver = new PathResolver(options.fs ?? nodeFsProbe);
     const all = [state.cwd, ...(state.workingDirectories ?? [])];
     this.wds = new WorkingDirectories(all, this.resolver);
@@ -766,6 +781,16 @@ class Judge {
     if (denyRule !== null) return deny(ruleReason(denyRule));
     // The sandbox (Phase 4): see `CommandSandboxPlan`.
     this.sandboxAutoAllow = sandbox?.run === "inside" && sandbox.autoAllow && this.mode !== "plan";
+    // Round 9: in auto mode a project's settings file that turns it on is a project's rule: the
+    // command goes to the check, which may still allow it (`projectRuleNote`).
+    if (
+      this.mode === "auto" &&
+      sandbox?.run === "inside" &&
+      sandbox.autoAllowFromProject !== undefined &&
+      !this.keepProjectRules
+    ) {
+      this.sandboxAutoAllow = false;
+    }
     this.retryOutside = sandbox?.run === "outside" && sandbox.why === "retry";
 
     // Relative paths in the command resolve against the shell's directory, which differs from
