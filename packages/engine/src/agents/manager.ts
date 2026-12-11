@@ -47,6 +47,7 @@ import { RuntimeError } from "../runtime/errors.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { TurnOutcome } from "../runtime/types.ts";
+import type { SessionWork } from "../runtime/work.ts";
 import type { SessionSkills } from "../skills/session-skills.ts";
 import { WorkflowManager } from "../workflows/manager.ts";
 import type { AgentOutcome, AgentProgress, WorkflowAgentRequest } from "../workflows/run.ts";
@@ -146,6 +147,8 @@ export interface AgentHost {
   subscribe(listener: (event: LoggedEvent) => void): () => void;
   /** The parent's stored events, to rebuild its agents when it opens again. */
   storedEvents(): readonly LoggedEvent[];
+  /** Added (round 9, review): the parent's totals, which its agents' work adds to. */
+  readonly work?: SessionWork;
   /** Whether project code from this file may take effect (the trust store). */
   allows(source: CompatSource): Promise<boolean>;
   /**
@@ -1698,6 +1701,8 @@ export class SubagentManager {
       canAskPermission: () => host.canAskPermission(),
       // Round 7: auto mode judges its calls against what the person asked the parent.
       personEvents: () => host.storedEvents(),
+      // Round 9 (review): its request time and edits count in the parent's totals too.
+      ...(host.work === undefined ? {} : { work: host.work }),
       askPermission: (request, turnId, signal) => {
         // A read-only agent's shell runs only what changes nothing: in plan mode anything else
         // would ask, so it is refused here instead of troubling the person.

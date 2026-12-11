@@ -23,17 +23,28 @@
  *
  * Both `glab api` calls name the host of the merge request's page (`--hostname`), so a remote
  * added or reordered later cannot point "Send log" at another instance's job.
+ *
+ * Round 9 (./gitlab-pipeline.ts): every page of the pipeline's jobs, its trigger jobs and the
+ * pipelines they started (child and multi-project), and the approvals as the review decision,
+ * each `glab api` call naming the same host, within bounds on calls, pipelines and time.
  */
 import type { PullRequest, PullRequestCheck, PullRequestProblem, Repository } from "@dawg/protocol";
 import { z } from "zod";
 import { quietEnv } from "./git.ts";
+import {
+  type GlabApi,
+  GlabBudget,
+  projectPathOf,
+  readPipelineChecks,
+  readReviewDecision,
+} from "./gitlab-pipeline.ts";
 import type { ProcessRun, ProcessRunner } from "./run.ts";
 import { CHECK_ORDER, checkId, clip, firstLine, httpsUrl } from "./shared.ts";
 
 export const GLAB_TIMEOUT_MS = 20_000;
 /** glab's answer for a merge request, or a page of a hundred jobs, is well under this. */
 export const GLAB_MAX_BYTES = 2 * 1024 * 1024;
-/** Jobs read of one pipeline: GitLab's largest page. */
+/** Jobs on one page: GitLab's largest. Round 9: more pages follow (./gitlab-pipeline.ts). */
 export const MAX_JOBS = 100;
 
 /**
@@ -137,6 +148,8 @@ export interface MergeRequestDeps {
    * its project path is `origin`'s. For an http(s) `origin` the host must be the same.
    */
   originSsh?: boolean;
+  /** Added (round 9): the trigger job route each host answers (./gitlab-pipeline.ts). */
+  routes?: Map<string, string>;
   signal?: AbortSignal;
 }
 
@@ -174,32 +187,58 @@ export async function lookUpMergeRequest(deps: MergeRequestDeps): Promise<MergeR
   const hostname = hostnameArg(page.host.toLowerCase());
 
   const pipeline = parsed.pipeline;
+  const host = page.host.toLowerCase();
+  // Round 9: every `glab api` call names the merge request's host, as the jobs call always did.
+  const api: GlabApi | null =
+    hostname === null
+      ? null
+      : {
+          call: (endpoint, timeoutMs) =>
+            deps.run(deps.glab, ["api", endpoint, hostname], {
+              ...options,
+              timeoutMs: Math.min(GLAB_TIMEOUT_MS, timeoutMs),
+            }),
+          host,
+          ...(deps.routes === undefined ? {} : { routes: deps.routes }),
+        };
+  // Round 9 (review): one budget for the pipeline's calls and the review's.
+  const budget = new GlabBudget();
   let checks: Built;
   if (pipeline === null) {
     checks = { checks: [], logs: new Map() };
-  } else if (hostname === null) {
+  } else if (api === null) {
     // A host glab could not be pinned to: the pipeline alone, without logs.
     checks = pipelineCheck(pipeline);
   } else {
-    const jobs = await deps.run(
-      deps.glab,
-      [
-        "api",
-        `projects/${pipeline.projectId}/pipelines/${pipeline.id}/jobs?per_page=${MAX_JOBS}`,
-        hostname,
-      ],
-      options,
+    // Round 9: every page of jobs, the trigger jobs and the pipelines downstream of them.
+    const read = await readPipelineChecks(
+      api,
+      {
+        id: pipeline.id,
+        project: pipeline.projectId,
+        path: projectPathOf(pipeline.url, host) ?? projectPathOf(parsed.pullRequest.url, host),
+      },
+      parsed.projectId,
+      budget,
     );
-    const list = jobs.exitCode === 0 ? parseJobs(jobs.stdout) : null;
-    checks =
-      list === null
-        ? // The jobs could not be read: the pipeline stands for them, without logs.
-          pipelineCheck(pipeline)
-        : jobChecks(list, pipeline.projectId, parsed.projectId, page.host.toLowerCase());
+    // The jobs could not be read: the pipeline stands for them, without logs.
+    checks = read ?? pipelineCheck(pipeline);
   }
+  // Round 9: an open merge request's approvals, as its review decision.
+  const open = parsed.pullRequest.state === "open" || parsed.pullRequest.state === "draft";
+  const reviewDecision =
+    api !== null && open && parsed.projectId !== null
+      ? await readReviewDecision(
+          api,
+          parsed.projectId,
+          parsed.pullRequest.number,
+          parsed.detailedMergeStatus,
+          budget,
+        )
+      : null;
   return {
     kind: "merge-request",
-    pullRequest: { ...parsed.pullRequest, checks: checks.checks },
+    pullRequest: { ...parsed.pullRequest, reviewDecision, checks: checks.checks },
     logs: checks.logs,
   };
 }
@@ -351,7 +390,8 @@ const MergeRequestJson = z.object({
   pipeline: PipelineJson.nullable().optional().catch(null),
 });
 
-const JobJson = z.object({
+/** Exported (round 9) for further pages and downstream pipelines (./gitlab-pipeline.ts). */
+export const JobJson = z.object({
   id: Id,
   name: z.string().catch(""),
   stage: z.string().nullable().optional().catch(null),
@@ -378,6 +418,8 @@ interface ParsedMergeRequest {
   /** The merge request's own (target) project; digits only, null when glab did not say. */
   projectId: string | null;
   pipeline: Pipeline | null;
+  /** Added (round 9): GitLab's `detailed_merge_status`, for the review decision; or null. */
+  detailedMergeStatus: string | null;
 }
 
 function mergeRequestState(state: string, draft: boolean): PullRequest["state"] {
@@ -420,7 +462,7 @@ export function parseMergeRequest(stdout: string): ParsedMergeRequest | null {
       title: clip(json.title),
       url: url ?? "",
       state: mergeRequestState(json.state, draft),
-      // GitLab's approvals are not GitHub's review decision; `mergeable` says what it can.
+      // Round 9: the approvals, read with their own call (./gitlab-pipeline.ts), fill it in.
       reviewDecision: null,
       headBranch: clip(json.source_branch, 250),
       baseBranch: clip(json.target_branch, 250),
@@ -429,6 +471,7 @@ export function parseMergeRequest(stdout: string): ParsedMergeRequest | null {
       mergeable,
     },
     host: url === null ? null : new URL(url).hostname.toLowerCase(),
+    detailedMergeStatus: json.detailed_merge_status ?? null,
     projectId: projectId === undefined ? null : String(projectId),
     pipeline:
       pipeline === null || pipelineProject === undefined
@@ -491,7 +534,8 @@ interface Built {
   logs: Map<string, GitLabLogRef>;
 }
 
-function sorted(checks: PullRequestCheck[]): PullRequestCheck[] {
+/** The worst news first, then by name. Exported (round 9) for ./gitlab-pipeline.ts. */
+export function sortChecks(checks: PullRequestCheck[]): PullRequestCheck[] {
   return checks.sort(
     (a, b) =>
       CHECK_ORDER[a.status] - CHECK_ORDER[b.status] ||
@@ -511,9 +555,28 @@ export function jobChecks(
   ownProject: string | null,
   host: string,
 ): Built {
+  const built = jobEntries(jobs, pipelineProject, ownProject, host);
+  return { checks: sortChecks(built.checks), logs: built.logs };
+}
+
+/**
+ * `jobChecks` without the sorting (round 9), for a pipeline among several. `via` names the
+ * trigger jobs that led to a downstream pipeline (./gitlab-pipeline.ts): it goes into each
+ * check's id, so a job of the same name in another pipeline is another check, and in front of
+ * its stage ("deploy › test"). The merge request's own pipeline has none, and its ids are as
+ * they were before round 9.
+ */
+export function jobEntries(
+  jobs: readonly Job[],
+  pipelineProject: string,
+  ownProject: string | null,
+  host: string,
+  via?: { key: string; label: string },
+): Built {
   const latest = new Map<string, Job>();
+  const prefix = via === undefined ? "" : `${via.key}\u0000`;
   for (const job of jobs) {
-    const key = `GitLabJob\u0000${job.stage ?? ""}\u0000${job.name}`;
+    const key = `GitLabJob\u0000${prefix}${job.stage ?? ""}\u0000${job.name}`;
     const seen = latest.get(key);
     if (seen === undefined || seen.id < job.id) latest.set(key, job);
   }
@@ -537,14 +600,20 @@ export function jobChecks(
       id,
       // A job allowed to fail leaves the pipeline passing; its name says so.
       name: status === "failing" && job.allow_failure === true ? `${name} (allowed to fail)` : name,
-      workflow: job.stage ? clip(job.stage, 200) : null,
+      workflow: stageLabel(via?.label ?? null, job.stage ? clip(job.stage, 200) : null),
       status,
       url: httpsUrl(job.web_url),
       logAvailable,
       ...(logAvailable && running ? { logPartial: true } : {}),
     };
   });
-  return { checks: sorted(checks), logs };
+  return { checks, logs };
+}
+
+/** A job's stage, after the trigger jobs that led to its pipeline. */
+function stageLabel(via: string | null, stage: string | null): string | null {
+  if (via === null) return stage;
+  return stage === null ? via : `${via} › ${stage}`;
 }
 
 /** The pipeline as the one check, when its jobs could not be read. */

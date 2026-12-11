@@ -286,8 +286,16 @@ As built (2026-12-05, round 5):
   - The CLI applies its line-editor actions (submit, cancel, clear, redraw, exit, history) and `command:<name>`.
   - Every binding that is not applied is reported with the reason. `/keybindings` makes `~/.dawg/keybindings.json` when it is missing, and opens it.
 - Left:
-  - Status line: a run as soon as a settings file changes (today the next trigger picks it up), `rate_limits`, and real API duration and line counts.
   - Keybindings: chords as menu accelerators, the remaining documented contexts (none of them exist in the app), and an editor for bindings in Settings.
+
+As built (2026-12-09, round 9), status line: engine `status-line/session.ts`, `input.ts`, `runtime/work.ts`:
+
+- **Settings saved:** the line runs as soon as a settings file it is read from is saved, as documented ("runs your script as soon as you save the file"), without waiting for a turn. The six files are followed with the hooks' file watcher (`hooks/file-watch.ts`: each file through its folder, never recursively). A new command runs at once; any other change waits for the 300 ms debounce. A line taken out of the files goes.
+- **`cost.total_api_duration_ms`** ("Total time spent waiting for API responses"): each request's time measured by dawg's client, from sending it until its last byte, its error or its abort, added up over every request of the session: turns, compaction, titles, auto mode's checks and other side requests. A wait for a free slot before sending is dawg's own queue and is not counted. So any server counts (Ollama and LM Studio send no `timings`), and llama-server's queueing, model loading and transfer count too; the server's `timings` serve tokens per second only. Like `total_duration_ms`, it counts from when the session was opened in this process.
+- **`cost.total_lines_added` and `total_lines_removed`:** the additions and deletions of every edit's diff (`tool.finished` with a diff display: Write, Edit, NotebookEdit), since the session was opened in this process. An edit undone by a rewind stays counted.
+- **Session totals, agents included** (review): as `/cost` shows them, a subagent's request time and edited lines (the Agent tool) count in the session that started it, and in that one's parent for an agent an agent started.
+- **`rate_limits` stays out** (decided): it describes claude.ai subscription windows and a gateway's spend limit, and local models have neither. `cost.total_cost_usd` stays 0.
+- Left: the counts and the API duration start again when a session is reopened (they are not stored); `prompt_cache`, `vim` and `prompt_id` as before.
 
 ### Notebook editing and LSP diagnostics
 
@@ -524,8 +532,21 @@ As built (2026-12-08, round 8), GitLab merge requests and `workspace.git_worktre
   - Other hosts' tools (Bitbucket, Gitea).
   - Logs of checks that are not GitHub Actions jobs or GitLab jobs (third-party check runs, commit statuses, GitLab's external statuses): their logs live on the services that posted them, which gh and glab cannot read.
   - A GitHub Actions job still running: `gh run view --log-failed` gives nothing until the run completes, and gh offers no log so far.
-  - GitLab: more than 100 jobs in a pipeline, downstream (child and multi-project) pipelines and their trigger jobs, and the merge request's approvals as a review decision.
-  - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` does not stop the lookups.
+
+As built (2026-12-09, round 9), PR status leftovers: engine `pull-request/traffic.ts`, `gitlab-pipeline.ts`, `gitlab.ts`, `tracker.ts`; protocol `pull-requests.ts` (one optional field); renderer `state/pull-requests.ts`:
+
+- **`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`** stops the lookups, as documented for the PR and MR badge: any non-empty value, `0` and `false` included; only unsetting it lets them run. It is read from the engine's environment and from the `env` of every settings file, file by file (a kill switch, as `CLAUDE_CODE_DISABLE_CRON` is: a project's file that sets it to "" does not undo the person's), at each lookup, and again before "Send log" (review), so a file saved since the last lookup stops it at once. Neither gh nor glab runs, and "Send log" is refused. While off there is never a problem to show, whatever git says (outside a repository, git failing); repository and branch are null when git could not read them. git still reads the branch and `origin` (local), so the status line keeps `workspace.repo` and loses `pr`. The status has a new optional `disabled: true`, and the app shows no badge, as Claude Code shows none. While watched it reads again every 30 s, locally, so unsetting it brings the badge back.
+- **GitLab, every job:** page after page of 100 (`jobs?per_page=100&page=N`; the first page is asked as before), until a page comes back short, at most 10 pages (1,000 jobs) a pipeline.
+- **GitLab, downstream pipelines:** each trigger job is a check (no log of its own), from `trigger_jobs` (GitLab 19.2 and later), or `bridges` on an older instance, which answers the same; the route that worked is remembered per host. The pipelines they started are read the same way, two levels down (GitLab's depth for child pipelines), each once. A child pipeline (its page under the merge request's project) is read by the project's numeric id; a multi-project one by its path, percent-encoded, only on the merge request's host. Their jobs' `workflow` names the trigger jobs on the way and the stage ("deploy-child › verify"), and their ids include them. A log is offered only for a job of the merge request's own project, so a child pipeline's failed or running job offers one and another project's does not.
+- **Bounds:** at most 30 `glab api` calls and 10 pipelines a lookup, each call with the usual 20 s limit and output cap, all within 60 s. The review's two calls (below) are in the same 30 calls and 60 s: the pipeline leaves them two calls and 10 s. What is past a bound is left out and what was read stands.
+- **The trigger jobs' route** (review): `trigger_jobs` first. `bridges` is kept for a host only once `trigger_jobs` answered 404 (an instance older than 19.2), never after a passing failure (a 502, a 429); when the kept route fails other than by timeout, the other is tried, and kept if it answers. Refresh forgets every host's route.
+- **GitLab approvals as the review decision** (decided; GitLab has no single field for it), from `merge_requests/<iid>/reviewers` and `merge_requests/<iid>/approvals` (every tier): `changes-requested` when any reviewer's `state` is `requested_changes`, whatever `detailed_merge_status` says (it names one blocker at a time, so a draft, a running pipeline or open threads hide it), or when `detailed_merge_status` is `requested_changes` (also when the reviewers cannot be read); when rules ask for approvals, `approved` once they are met and none are left, else `review-required`; with none required, `approved` once someone approved, `review-required` when GitLab says `not_approved`, else null. The header shows "mergeable" when GitLab says so, otherwise the decision ("review required"). The status line's `pr.review_state` keeps the documented mapping (mergeable → `approved`).
+- **A running GitHub Actions job's log so far** stays Left: `gh run view --log` and `--log-failed` give nothing until the run completes, and GitHub's REST API documents job logs only as a download of the log file (`GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs`), which does not say it serves a job still running; the live log the web page shows has no documented API.
+- **Other hosts** (decided): none added. Claude Code documents only GitHub and GitLab; Bitbucket has no official CLI; Gitea's `tea` and Azure DevOps' `az repos` print JSON, but neither gives the branch's pull request with its checks in one documented, stable shape.
+- Left (with the round 8 list above, whose other items stand):
+  - A failed job whose run is still going: worth trying once it can be checked against GitHub, `gh api repos/<repo>/actions/jobs/<job>/logs`, which `gh run view` refuses until the whole run completes.
+  - GitLab: jobs past 1,000 a pipeline, and pipelines past the call, pipeline and depth bounds; logs of a multi-project pipeline's jobs.
+  - Azure DevOps (`az repos`) as another host.
 
 ### Auto mode
 
