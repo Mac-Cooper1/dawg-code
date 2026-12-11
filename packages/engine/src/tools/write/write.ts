@@ -1,10 +1,9 @@
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { ToolContext, ToolDefinition, ToolOutput } from "../../contracts/index.ts";
 import { withDiagnostics } from "../../lsp/after-edit.ts";
 import {
   applyLineEnding,
-  atomicWriteFile,
   BOM,
   buildDiffDisplay,
   countLines,
@@ -20,9 +19,11 @@ import {
   plural,
   probePath,
   REPLACEMENT_CHAR,
+  readWholeFile,
   resolveToolPath,
   stripLineNumberPrefixes,
   type TextEncodingName,
+  writeWholeFile,
 } from "../files/index.ts";
 import { errorResult, textParts } from "../files/messages.ts";
 
@@ -109,7 +110,7 @@ async function writePath(
   const kept: string[] = [];
 
   if (probe.kind === "file") {
-    oldBytes = await readFile(filePath, { signal: ctx.signal });
+    oldBytes = await readWholeFile(ctx, filePath);
     const freshness = tracker.freshness(filePath, hashBytes(oldBytes));
     if (freshness.status === "unread") {
       return errorResult(
@@ -195,11 +196,10 @@ async function writePath(
     }
   }
   ctx.signal.throwIfAborted();
-  await atomicWriteFile(filePath, bytes, { mode });
-  const after = await stat(filePath);
+  const writtenAt = await writeWholeFile(ctx, filePath, bytes, { mode });
   tracker.recordWrite(
     filePath,
-    { hash: hashBytes(bytes), size: bytes.length, mtimeMs: after.mtimeMs, totalLines },
+    { hash: hashBytes(bytes), size: bytes.length, mtimeMs: writtenAt, totalLines },
     "write",
     true,
   );

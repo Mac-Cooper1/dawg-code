@@ -22,7 +22,7 @@ import type {
   CreateElicitationRequest,
   ElicitationPropertySchema,
   EnumOption,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import {
   type ElicitationContent,
   type ElicitationField,

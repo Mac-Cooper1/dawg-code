@@ -16,6 +16,7 @@ import {
   plural,
   probePath,
   REPLACEMENT_CHAR,
+  readTextThrough,
   resolveToolPath,
   scanTextFile,
   shellQuote,
@@ -134,7 +135,10 @@ async function readText(
   const { limits } = ctx;
   const ranged = input.offset !== undefined || input.limit !== undefined;
   const startLine = Math.max(1, Math.floor(input.offset ?? 1));
-  const tooLarge = !ranged && stats.size > limits.readMaxBytes;
+  // Round 8: the text the session's file access holds for it (an editor's unsaved changes).
+  const served = await readTextThrough(ctx, filePath);
+  const size = served === null ? stats.size : served.length;
+  const tooLarge = !ranged && size > limits.readMaxBytes;
   const scan = await scanTextFile(filePath, {
     startLine,
     maxLines: tooLarge ? 0 : Math.max(1, Math.floor(input.limit ?? limits.readDefaultLines)),
@@ -142,6 +146,7 @@ async function readText(
     maxLineChars: limits.readMaxLineChars,
     maxOutputChars: limits.readMaxBytes,
     signal: ctx.signal,
+    ...(served === null ? {} : { content: { bytes: served, mtimeMs: stats.mtimeMs } }),
   });
 
   if (scan.kind === "binary") {

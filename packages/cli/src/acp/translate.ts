@@ -24,7 +24,7 @@ import type {
   ToolCallLocation,
   ToolCallUpdate,
   ToolKind,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import type {
   CommandInfo,
   ContentPart,
@@ -535,15 +535,21 @@ export function toolCallStarted(payload: EventPayload<"tool.started">, cwd: stri
   };
 }
 
-/** A finished call: its status, what it did (a diff, a command's output, the result text). */
+/**
+ * A finished call: its status, what it did (a diff, a command's output, the result text). A
+ * command that ran in the editor's terminal (round 8) keeps that terminal, which shows its
+ * output, with dawg's notes after it.
+ */
 export function toolCallFinished(
   payload: EventPayload<"tool.finished">,
   input: Record<string, unknown> | null,
   cwd: string,
+  terminalId: string | null = null,
 ): ToolCallUpdate {
   const display = payload.display;
   const content: ToolCallContent[] = [];
   const resultText = partsText(payload.content);
+  if (terminalId !== null) content.push({ type: "terminal", terminalId });
   if (payload.outcome === "success" && display?.kind === "diff") {
     content.push(...diffContent(display));
   } else if (display?.kind === "command" && display.output !== null) {
@@ -555,7 +561,8 @@ export function toolCallFinished(
     ];
     const blocked = sandboxLine(display);
     if (blocked !== null) notes.push(blocked.trim());
-    const output = display.output === "" ? "" : fenced(bounded(display.output));
+    const output =
+      display.output === "" || terminalId !== null ? "" : fenced(bounded(display.output));
     const text = [output, ...notes].filter((t) => t !== "").join("\n\n");
     if (text !== "") content.push(textContent(text));
   } else if (resultText.trim() !== "") {

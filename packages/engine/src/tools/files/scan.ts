@@ -28,6 +28,36 @@ export interface ScanOptions {
   maxOutputChars: number;
   signal?: AbortSignal;
   chunkBytes?: number;
+  /**
+   * Added (round 8): scans these bytes instead of reading the file, with the file's
+   * modification time: the text a client holds for it (./access.ts).
+   */
+  content?: { bytes: Uint8Array; mtimeMs: number };
+}
+
+/** What a scan reads from: an open file, or bytes in memory. */
+interface ScanHandle {
+  stat(): Promise<{ size: number; mtimeMs: number }>;
+  read(
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+  ): Promise<{ bytesRead: number }>;
+  close(): Promise<void>;
+}
+
+function memoryHandle(content: { bytes: Uint8Array; mtimeMs: number }): ScanHandle {
+  const { bytes, mtimeMs } = content;
+  return {
+    stat: async () => ({ size: bytes.length, mtimeMs }),
+    read: async (buffer, offset, length, position) => {
+      const piece = bytes.subarray(position, Math.min(bytes.length, position + length));
+      buffer.set(piece, offset);
+      return { bytesRead: piece.length };
+    },
+    close: async () => {},
+  };
 }
 
 export type ScanResult =
@@ -58,7 +88,8 @@ export type ScanResult =
     };
 
 export async function scanTextFile(filePath: string, options: ScanOptions): Promise<ScanResult> {
-  const handle = await open(filePath, "r");
+  const handle: ScanHandle =
+    options.content === undefined ? await open(filePath, "r") : memoryHandle(options.content);
   try {
     const stats = await handle.stat();
     const chunkBytes = Math.max(BINARY_SNIFF_BYTES, options.chunkBytes ?? 256 * 1024);

@@ -13,13 +13,11 @@
  * anew, at the file's indent (format.ts). Replacing a code cell clears its outputs and execution
  * count, as documented. A new cell gets an id when the notebook's version has them (4.5 on).
  */
-import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { NotebookCellEdit } from "@dawg/protocol";
 import type { ToolContext, ToolDefinition, ToolOutput } from "../../contracts/index.ts";
 import { withDiagnostics } from "../../lsp/after-edit.ts";
 import {
-  atomicWriteFile,
   buildDiffDisplay,
   countLines,
   decodeText,
@@ -30,7 +28,9 @@ import {
   hashBytes,
   plural,
   probePath,
+  readWholeFile,
   resolveToolPath,
+  writeWholeFile,
 } from "../files/index.ts";
 import { directoryMessage, errorResult, missingFileMessage, textParts } from "../files/messages.ts";
 import {
@@ -159,7 +159,7 @@ async function editNotebook(
     );
   }
 
-  const bytes = await readFile(filePath, { signal: ctx.signal });
+  const bytes = await readWholeFile(ctx, filePath);
   const decoded = decodeText(bytes);
   if (decoded.kind === "binary" || decoded.invalid) {
     return errorResult(
@@ -294,14 +294,15 @@ async function editNotebook(
 
   ctx.signal.throwIfAborted();
   const newBytes = encodeText(newText, decoded.encoding, decoded.bom);
-  await atomicWriteFile(filePath, newBytes, { mode: probe.stats.mode & 0o7777 });
-  const written = await stat(filePath);
+  const writtenAt = await writeWholeFile(ctx, filePath, newBytes, {
+    mode: probe.stats.mode & 0o7777,
+  });
   tracker.recordWrite(
     filePath,
     {
       hash: hashBytes(newBytes),
       size: newBytes.length,
-      mtimeMs: written.mtimeMs,
+      mtimeMs: writtenAt,
       totalLines: countLines(newText),
     },
     "edit",

@@ -182,6 +182,36 @@ describe("checkpoints", () => {
   });
 });
 
+describe("files with long names (review fix, round 8)", () => {
+  it("writes and puts back a file whose name has 250 bytes", async () => {
+    // A temporary name built from the file's would pass the folder's 255-byte limit.
+    const name = `${"a".repeat(246)}.txt`;
+    expect(Buffer.byteLength(name)).toBe(250);
+    const harness = await startHarness({
+      files: { [name]: "long v1\n" },
+      script: [
+        toolCall("Read", { file_path: name }),
+        toolCall("Write", { file_path: name, content: "long v2\n" }),
+        toolCall("Write", { file_path: `${"b".repeat(246)}.txt`, content: "made\n" }),
+        text("Changed it."),
+      ],
+    });
+    h = harness;
+    const session = await harness.engine.createSession({
+      cwd: harness.project,
+      mode: "acceptEdits",
+    });
+    await session.run(prompt("Change the long one"));
+    expect(await read(harness, name)).toBe("long v2\n");
+    expect(await read(harness, `${"b".repeat(246)}.txt`)).toBe("made\n");
+    const { checkpoints } = await session.checkpoints();
+    const outcome = await session.restoreFiles(checkpoints[0]?.id as string, false);
+    expect(outcome.skipped).toEqual([]);
+    expect(await read(harness, name)).toBe("long v1\n");
+    expect(await gone(harness, `${"b".repeat(246)}.txt`)).toBe(true);
+  });
+});
+
 describe("rewinding the conversation", () => {
   it("forks before the prompt, with the files back, and keeps the original as it was", async () => {
     const { h, session } = await threeTurns();
@@ -258,6 +288,103 @@ describe("rewinding the conversation", () => {
         instructions: null,
       }),
     ).rejects.toMatchObject({ code: "InvalidParams" });
+  });
+
+  it("waits until no background command runs (review fix, round 8)", async () => {
+    const harness = await startHarness({
+      files: { "app.txt": "app v1\n" },
+      script: [
+        toolCall("Read", { file_path: "app.txt" }),
+        toolCall("Write", { file_path: "app.txt", content: "app v2\n" }),
+        toolCall("Bash", {
+          command: "sleep 30",
+          description: "Watch the files",
+          run_in_background: true,
+        }),
+        text("Changed it, and left a command running."),
+      ],
+    });
+    h = harness;
+    const session = await harness.engine.createSession({
+      cwd: harness.project,
+      mode: "bypassPermissions",
+    });
+    await session.run(prompt("Change the app"));
+    const { checkpoints } = await session.checkpoints();
+    const rewind = () =>
+      rewindSession(harness.engine, session, {
+        checkpointId: checkpoints[0]?.id as string,
+        action: "files",
+        overwrite: false,
+        instructions: null,
+      });
+    const task = session.backgroundTasks()[0];
+    expect(task?.status).toBe("running");
+    await expect(rewind()).rejects.toMatchObject({
+      code: "InvalidState",
+      message: expect.stringContaining(`${task?.id} (Watch the files)`),
+    });
+    await expect(session.restoreFiles(checkpoints[0]?.id as string, false)).rejects.toMatchObject({
+      code: "InvalidState",
+    });
+    expect(await read(harness, "app.txt")).toBe("app v2\n");
+
+    expect(await session.stopBackground(task?.id as string)).toBe(true);
+    await expect(rewind()).resolves.toMatchObject({ outcome: "done" });
+    expect(await read(harness, "app.txt")).toBe("app v1\n");
+  });
+
+  it("waits for what a foreground command left running, listed as a background command to stop", async () => {
+    const leftover = "(while :; do sleep 0.2; done) >/dev/null 2>&1 & echo $! > child.pid";
+    const harness = await startHarness({
+      files: { "app.txt": "app v1\n" },
+      script: [
+        toolCall("Read", { file_path: "app.txt" }),
+        toolCall("Write", { file_path: "app.txt", content: "app v2\n" }),
+        toolCall("Bash", { command: leftover }),
+        text("Changed it."),
+      ],
+    });
+    h = harness;
+    const session = await harness.engine.createSession({
+      cwd: harness.project,
+      mode: "bypassPermissions",
+    });
+    await session.run(prompt("Change the app"));
+    const pid = Number((await read(harness, "child.pid")).trim());
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(alive()).toBe(true);
+    const listed = session.background().find((t) => t.status === "running");
+    expect(listed).toMatchObject({
+      command: leftover,
+      description: expect.stringContaining("Left running by: (while"),
+    });
+    const { checkpoints } = await session.checkpoints();
+    const rewind = () =>
+      rewindSession(harness.engine, session, {
+        checkpointId: checkpoints[0]?.id as string,
+        action: "files",
+        overwrite: true,
+        instructions: null,
+      });
+    await expect(rewind()).rejects.toMatchObject({
+      code: "InvalidState",
+      message: expect.stringContaining(`${listed?.taskId} (Left running by: (while`),
+    });
+
+    // Stopped as any background command is: it ends, and the rewind goes ahead.
+    expect(await session.stopBackground(listed?.taskId as string)).toBe(true);
+    expect(alive()).toBe(false);
+    expect(session.background().find((t) => t.taskId === listed?.taskId)?.status).toBe("stopped");
+    await expect(rewind()).resolves.toMatchObject({ outcome: "done" });
+    expect(await read(harness, "app.txt")).toBe("app v1\n");
   });
 });
 
