@@ -159,9 +159,9 @@ Two sessions can sit side by side in one window. Choose **Open beside** in a ses
 
 When a session's branch has a pull request on GitHub, or a merge request on GitLab, its number, checks and review show in the session's header. Click it to see each check, open the pull request on GitHub, or refresh. On a failing GitHub Actions check of the pull request's own repository, **Send log to agent** puts the failed steps' log in your message, with the keys and tokens dawg recognises taken out. Click the log in the composer to read it before you send; nothing is sent until you send it.
 
-dawg reads this with the GitHub command-line tool, `gh`, while the session is in front, less often while nothing changes. If gh is missing or signed out, the header says so, with the fix.
+dawg reads this with the GitHub command-line tool, `gh`, while the session is in front, less often while nothing changes. If gh is missing or signed out, the header says so, with the fix. To turn these lookups off, set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` to any value, in your environment or in settings' `env`.
 
-On GitLab, install `glab` and run `glab auth login`: the header shows the merge request (`!12`), its pipeline's jobs, and **Send log to agent** on a failed job of the merge request's own project, or **Send log so far** on one still running. A self-managed GitLab works when glab is signed in to it. dawg uses glab's own sign-in only, not `GITLAB_TOKEN` or similar variables. dawg never pushes, merges, re-runs or comments.
+On GitLab, install `glab` and run `glab auth login`: the header shows the merge request (`!12`), its pipeline's jobs and those of the pipelines it starts, whether reviewers asked for changes or approved, and **Send log to agent** on a failed job of the merge request's own project, or **Send log so far** on one still running. A self-managed GitLab works when glab is signed in to it. dawg uses glab's own sign-in only, not `GITLAB_TOKEN` or similar variables. dawg never pushes, merges, re-runs or comments.
 
 ### Rewind
 
@@ -195,8 +195,11 @@ Preview (⌥⌘6) shows your project's dev server inside dawg-code. Only pages o
 
 - When a command you or the agent started begins serving on a local port, the pane offers its address. It never opens one by itself.
 - Type an address, or just a port such as `5173`, in the address bar. Back, forward, reload and the page's developer tools are there too.
-- A project's `.claude/launch.json` or `.dawg/launch.json` can name dev servers that the pane starts and stops for you. They are project code, so they wait for your approval of the project's setup, like its hooks. The approval shows each server's command and every variable it sets.
+- A project's `.claude/launch.json` or `.dawg/launch.json` can name dev servers that the pane starts and stops for you. They are project code, so they wait for your approval of the project's setup, like its hooks. The approval shows each server's command and every variable it sets. A session in a worktree uses the worktree's own file.
 - The console drawer keeps the page's last 500 messages. Select lines and choose **Send to agent** to put them in your message; nothing is sent until you send it.
+- The agent can use the pane too: start an approved server, open its page, read it, take a screenshot, click, type and read the console. Reading doesn't ask. Opening a page, clicking and typing do, unless a rule or the mode allows them. Each session has its own page.
+- After a turn that changed files, with a page open, the agent is asked once to check its change there. To turn that off, use **Auto-verify changes** in the pane's ⋯ menu, or `"autoVerify": false` in `launch.json`.
+- The ⋯ menu also shows the page at a phone's or a tablet's size. Cookies are kept for each project when you quit, unless you turn off **Keep cookies after quitting**, and **Clear site data…** removes them.
 
 A local page's scripts, images and requests can still reach other sites, as in a browser; only the page itself stays on this Mac.
 
@@ -211,8 +214,19 @@ A local page's scripts, images and requests can still reach other sites, as in a
 
 ### Notebooks and language servers
 
-- **Notebooks.** The agent edits Jupyter notebooks cell by cell, and Read shows a notebook's cells with their outputs.
-- **Language servers.** When a language server for your project is installed (for TypeScript, Python, Go, Rust, C and C++, Swift, Ruby, PHP or Lua), dawg asks once, with the rest of the project's setup, before starting it. A language server reads your project and may run its code, and some download its dependencies, so approve one only in projects you trust. A server program inside the project is approved as it is, and dawg asks again if it changes. After that, new errors from the agent's edits show under the diff, and the agent can use the LSP tool to find definitions and references. Its answers leave out files your permission rules keep the agent from reading, and say how many. Plugins can bring their own servers.
+- **Notebooks.** The agent edits Jupyter notebooks cell by cell, and Read shows a notebook's cells with their outputs. When a language server for the notebook's language works with notebooks, new errors after an edit name their cell.
+- **Language servers.** When a language server for your project is installed (for TypeScript, Python, Go, Rust, C and C++, Swift, Ruby, PHP or Lua), dawg asks once, with the rest of the project's setup, before starting it. A language server reads your project and may run its code, and some download its dependencies, so approve one only in projects you trust. A server program inside the project is approved as it is, and dawg asks again if it changes. After that, new errors from the agent's edits show under the diff, and the agent can use the LSP tool to find definitions and references. Its answers leave out files your permission rules keep the agent from reading, and say how many. Plugins can bring their own servers. If two servers handle the same kind of file, the first one does, and Settings → Project setup says which; a server that failed can be restarted there.
+
+### Plugins
+
+A plugin bundles skills, commands, agents, hooks, servers, workflows or output styles. Install one from a marketplace, a folder, a git address or an npm package in Settings → Plugins, with `/plugin` in a session, or with `dawg plugin` in a terminal. Plugins installed with Claude Code are listed too, and dawg never changes them.
+
+- **You see what it holds first.** Parts that run code wait for your approval, and dawg asks again if any of the plugin's files change.
+- **Values.** Some plugins ask for values, such as an address or a token. Set them when you turn the plugin on, or later with **Values…** or `dawg plugin configure`. Sensitive ones are kept in the Keychain and never shown. A plugin doesn't run until the values it requires are set.
+- **Plugins it needs.** dawg offers to install each one, and never installs one by itself.
+- **Commands.** A plugin's `bin/` commands are there for the agent's shell commands, after your own, so they never take the place of one you have.
+- **Marketplaces a project asks for** are only offered: nothing is fetched or used until you add them.
+- **Changes** reach sessions you open afterwards. `/reload-plugins` brings skills, commands, hooks and `bin/` commands into the session you're in.
 
 ### Loops, scheduled prompts and monitors
 
@@ -239,9 +253,9 @@ A local page's scripts, images and requests can still reach other sites, as in a
 - The command line also accepts `manual` for `default`.
 - Reading and searching never ask. A read-only command is one on a short, conservative list of programs and flags that cannot change anything, such as listing, reading, searching and read-only git commands.
 - Whatever the mode, except Bypass, dawg always asks before writing to `.git/`, to settings files under `.dawg/` or `.claude/`, to credentials (`.ssh`, `.aws`, `.gnupg`, `.kube`, `.azure`, gh's and gcloud's settings, Docker's `config.json`, Keychains, `.netrc` and the like), to folders whose programs start by themselves (`LaunchAgents`, `LaunchDaemons`, `StartupItems`), or outside the working folders.
-- **Auto mode (experimental):** a safety check on your model lets through calls it judges you asked for and asks you whenever it is unsure; it never refuses a call itself. It needs the sandbox on, and `--permission-mode auto` turns it on. Rules, protected paths and the sandbox still decide first, but allow rules from a project's own files are set aside, edits go unchecked only in the folder you opened and folders you added, and CI, package and build files and git hooks are always checked. The check sees your messages and the agent's recent calls, never file contents or tool results. Shift+Tab cycles Ask first → Accept edits → Plan → Auto, in the app and in `dawg`. `autoMode` settings count only from your own settings files. Its accuracy on a real model has not been measured yet.
+- **Auto mode (experimental):** a safety check on your model lets through calls it judges you asked for and asks you whenever it is unsure; it never refuses a call itself. It needs the sandbox on, and `--permission-mode auto` turns it on. Rules, protected paths and the sandbox still decide first, but what a project's own files allow (its rules, its skills' and agents' tools) is set aside, edits go unchecked only in the folder you opened and folders you added, and CI, package and build files and git hooks are always checked. The check sees your messages and the agent's recent calls, and your and the project's CLAUDE.md, which can only make it more careful. It never sees other files' contents or tool results. Shift+Tab cycles Ask first → Accept edits → Plan → Auto, in the app and in `dawg`. `autoMode` settings count only from your own settings files. Its accuracy on a real model has not been measured yet.
 - **`dawg auto-mode`:** `defaults` prints the built-in rules, `config` prints them with your `autoMode` applied, `critique` has your model review your entries, and `reset` removes `autoMode` from `~/.dawg/settings.json` after asking. Claude Code's files are never changed.
-- **Auto mode's rules in the app:** Settings → Permissions → Auto mode's rules shows the rules the safety check uses, dawg's defaults and your own entries from `~/.dawg/settings.json` and `~/.claude/settings.json`, each marked with where it comes from, with any problems in those files and the project's settings that were not used. **dawg's defaults** shows the built-in rules alone, **Open settings file** opens yours to edit, and **Review my rules** has your model look over your own entries, sent only when you click.
+- **Auto mode's rules in the app:** Settings → Permissions → Auto mode's rules shows the rules the safety check uses, dawg's defaults and your own entries from `~/.dawg/settings.json` and `~/.claude/settings.json`, each marked with where it comes from, with any problems in those files and the project's settings that were not used. **dawg's defaults** shows the built-in rules alone, **Open settings file** opens yours to edit, and **Review my rules** has your model look over your own entries, sent only when you click; Cancel stops it.
 - In Bypass, deny rules still apply, ask rules still ask, and so do commands dawg cannot parse and removing the filesystem root, your home folder or a working folder. A project's own settings cannot turn Bypass on, and `permissions.disableBypassPermissionsMode` turns it off entirely.
 
 ### Rules
@@ -278,6 +292,7 @@ Shell commands can run inside macOS's own sandbox. It is off until you turn it o
 - Commands can write only inside the working folders and a temporary folder of their own.
 - They reach the network only through a local proxy that allows the hosts you list (`sandbox.network.allowedDomains`). `WebFetch(domain:…)` rules count too.
 - A command that fails in the sandbox can be retried outside it, after a normal permission prompt.
+- Commands inside skills and custom commands run in it too. One that fails there is not retried outside.
 - "Run sandboxed commands without asking" is off by default. Only your own settings can turn it on, not a project's shared file.
 
 A project's shared settings cannot loosen the sandbox, and hosts a project's files open wait for your approval of the project's setup. The [README](../README.md#compatibility) has the details.
@@ -322,7 +337,7 @@ dawg compat [path] [--json]      the compatibility report for a folder
 
 It needs a model: `--endpoint <url>` for any OpenAI-compatible server, or `--model-file <path.gguf>` to run a file with the bundled runtime. An API key comes only from the `DAWG_API_KEY` environment variable.
 
-`-p` runs one turn with nobody to ask: a permission request is refused unless a rule or the mode allows it. `--output-format` chooses `text`, `json` (one object with the result, usage and session id) or `stream-json` (every engine event, one per line). Other common options: `--permission-mode`, `--allowedTools`, `--disallowedTools`, `--max-turns`, `--continue`, `--resume <id>`, `--effort`, `--sandbox`. A `-p` run never runs project code you have not approved. `--approve-project-code` approves what the project defines now; use it only in projects you trust.
+`-p` runs one turn with nobody to ask: a permission request is refused unless a rule or the mode allows it. `--output-format` chooses `text`, `json` (one object with the result, usage and session id) or `stream-json` (every engine event, one per line, then a result line in the Agent SDK's shape). Other common options: `--permission-mode`, `--allowedTools`, `--disallowedTools`, `--max-turns`, `--continue`, `--resume <id>`, `--effort`, `--sandbox`. A `-p` run never runs project code you have not approved. `--approve-project-code` approves what the project defines now; use it only in projects you trust.
 
 `--json-schema '<schema>'` makes the answer a JSON object that follows the schema: printed as JSON, or in `structured_output` with `--output-format json`. dawg checks each answer and sends the model back what doesn't match; after five misses (`MAX_STRUCTURED_OUTPUT_RETRIES`) the run ends with an error. `--json-schema @schema.json` reads the schema from a file. A schema's `$schema` may name draft-07 (the default), draft-06, 2019-09 or 2020-12. With `--output-format json`, `subtype` says how the run ended: `success`, `error_max_turns`, `error_max_structured_output_retries` or `error_during_execution`.
 
