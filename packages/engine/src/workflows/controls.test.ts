@@ -201,8 +201,8 @@ describe("a stalled agent", () => {
     // The new attempt is on record as started, so a relaunch now would start it over. The record
     // is appended in the background (RunWriter queues it as the attempt starts), so it is waited
     // for: read at once, a busy machine still showed the first attempt's line.
-    await until(
-      async () => (await readRun(runDirectory(dir, "wf-stall001")))?.calls.get(0),
+    await until(async () =>
+      (await readRun(runDirectory(dir, "wf-stall001")))?.calls.get(0),
     ).toMatchObject({ status: "started", attempt: 2 });
 
     await one.run.stop("Stopped by you.");
