@@ -332,12 +332,19 @@ Code's `claude plugin`: `install` (also `i`), `uninstall` (also `remove`, `rm`, 
 and `marketplace add | list | update | remove`. dawg adds `approve <plugin>`, for the code of a
 plugin Claude Code installed or one whose update changed it, and `marketplace browse <name>`.
 `-s`/`--scope` takes user (the default), project or local. A plugin is a marketplace name
-(`name` or `name@marketplace`), a folder, a git URL or a GitHub `owner/repo`. `install` prints
-what the plugin holds and asks first; when standard input or output is not a terminal it needs
-`--yes`, which is the approval. Installs go under `$DAWG_HOME/plugins`, and on and off are
-written to `.dawg` settings files; Claude Code's own installs are read in place and never
-changed. Git runs only for install, update and adding or updating a marketplace. Exit code 0 on
-success, 2 for bad usage or an unknown plugin, 1 when the work failed.
+(`name` or `name@marketplace`), a folder, a git URL, a GitHub `owner/repo` or an npm package.
+`install` prints what the plugin holds and asks first; when standard input or output is not a
+terminal it needs `--yes`, which is the approval. Installs go under `$DAWG_HOME/plugins`, and on
+and off are written to `.dawg` settings files; Claude Code's own installs are read in place and
+never changed. Git and npm run only for install, update and adding or updating a marketplace. Exit
+code 0 on success, 2 for bad usage or an unknown plugin, 1 when the work failed.
+
+`configure <plugin>` (round 9) lists the values a plugin asks for and which are set. In a terminal
+it then asks for each one, Enter keeping a value; a sensitive one is not shown as you type and is
+kept in the Keychain. `--values-stdin` saves a JSON object of strings from standard input, all or
+none, and `--json` prints the list as JSON, never a sensitive value. `install --config KEY=VALUE`
+(`server.KEY=VALUE` for a bundled MCP server's) sets values while installing. In a terminal,
+`install` and `enable` ask for values still missing and offer each plugin this one needs.
 
 ## `dawg auto-mode`
 
