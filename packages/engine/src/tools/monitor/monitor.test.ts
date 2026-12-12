@@ -5,7 +5,7 @@
  * starts.
  */
 import { existsSync } from "node:fs";
-import { appendFile, mkdtemp, realpath, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
@@ -179,8 +179,20 @@ describe("lines as they arrive", () => {
     });
     const session = await h.engine.createSession({ cwd: h.project });
     await session.run(ask("watch the noise"));
+    const display = h.ofType(session.id, "tool.finished")[0]?.payload.display as CommandDisplay;
+    const outputPath = display.outputPath as string;
+    expect(outputPath).toBeTruthy();
+    // The command may print the flood in pieces (GNU tail, on Linux, writes 8 KB at a time), and
+    // an idle turn delivers what has arrived: on a busy runner the first 1,859 lines went alone.
+    // So turns are held back, as while the person types, until every line has reached the
+    // monitor: each goes to the output file as the monitor gets it.
+    session.holdScheduledTurns(true);
     const flood = Array.from({ length: 5000 }, (_, i) => String(i + 1)).join("\n");
     await appendFile(path.join(h.project, "noise.log"), `${flood}\n`);
+    await expect
+      .poll(() => readFile(outputPath, "utf8"), { timeout: 10_000, interval: 20 })
+      .toMatch(/\n5000\n$/);
+    session.holdScheduledTurns(false);
     const started = await monitorTurn(h, session.id);
     const delivered = promptText(started);
     expect(delivered).toMatch(/printed 5,000 lines/);
