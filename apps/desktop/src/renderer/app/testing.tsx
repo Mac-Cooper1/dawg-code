@@ -100,6 +100,7 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     markUnread: vi.fn(),
     reviewProjectCode: vi.fn(),
     inspectProject: vi.fn(async (projectDir) => ({ projectDir, items: [], approval: null })),
+    restartLanguageServer: vi.fn(async () => ({ state: "running" as const, failure: null })),
     previewMemoryImport: vi.fn(async () => ({ error: "Not in this test." })),
     importMemory: vi.fn(async () => ({ error: "Not in this test." })),
     showMemoryImport: vi.fn((projectDir: string | null) =>

@@ -112,7 +112,8 @@ const mergeRequestStatus: PullRequestStatus = {
     title: "Fix the ledger",
     url: "https://gitlab.com/group/sub/ledger/-/merge_requests/7",
     state: "open",
-    reviewDecision: null,
+    // Round 9: the merge request's approvals as its review decision.
+    reviewDecision: "review-required",
     headBranch: "fix-ledger",
     baseBranch: "main",
     checks: [
@@ -967,6 +968,13 @@ export const methodSamples: MethodSamples = {
     badParams: { projectDir: "/Users/me/tally", hash: "", approved: true },
     badResult: { approved: "yes" },
   },
+  // Round 9: a failed language server started again.
+  "lsp.restart": {
+    params: { projectDir: "/Users/me/tally", server: "gopls" },
+    result: { state: "running", failure: null },
+    badParams: { projectDir: "/Users/me/tally", server: "" },
+    badResult: { state: "stopped", failure: null },
+  },
   // Round 8: auto mode's rules for Settings → Permissions.
   "autoMode.inspect": {
     params: { projectDir: "/Users/me/tally" },
@@ -1022,6 +1030,7 @@ export const methodSamples: MethodSamples = {
       ],
       classifyAllShell: false,
       disabled: false,
+      model: { asked: "claude-sonnet-4-6", from: "/Users/me/.claude/settings.json" },
     },
     badParams: { projectDir: "" },
     badResult: {

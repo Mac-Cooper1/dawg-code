@@ -70,6 +70,13 @@ export interface SandboxSettings {
   failIfUnavailable: boolean;
   /** Default false: sandboxed commands still follow the permission rules and mode. */
   autoAllowBashIfSandboxed: boolean;
+  /**
+   * Added (Phase 5, round 9): the file inside the project (its personal file: a shared one is not
+   * read for this) whose `autoAllowBashIfSandboxed: true` is in force; absent when it is off or
+   * the person's own file turns it on. In auto mode it then does not let a command skip the
+   * check, as a project's allow rules do not (engine `permissions/decide.ts`).
+   */
+  autoAllowFromProject?: string;
   /** Default true: a command the sandbox blocked may be retried outside it, after a prompt. */
   allowUnsandboxedCommands: boolean;
   excludedCommands: string[];
@@ -661,6 +668,7 @@ export function mergeSandboxSettings(input: SandboxMergeInput): SandboxSettings 
     out.enabledBy = input.flagsPath ?? "<command line>";
   }
   let personalForbidsRetry = false;
+  let personalAutoAllow = false;
 
   for (const file of input.files) {
     const s = file.settings;
@@ -676,9 +684,11 @@ export function mergeSandboxSettings(input: SandboxMergeInput): SandboxSettings 
     decide("failIfUnavailable", s.failIfUnavailable, (v) => {
       out.failIfUnavailable = v;
     });
+    if (file.source === "user" && s.autoAllowBashIfSandboxed === true) personalAutoAllow = true;
     if (s.autoAllowBashIfSandboxed === false || allowed("autoAllowBashIfSandboxed")) {
       decide("autoAllowBashIfSandboxed", s.autoAllowBashIfSandboxed, (v) => {
         out.autoAllowBashIfSandboxed = v;
+        if (v && file.source !== "user") out.autoAllowFromProject = file.path;
       });
     }
     decide("allowUnsandboxedCommands", s.allowUnsandboxedCommands, (v) => {
@@ -745,5 +755,7 @@ export function mergeSandboxSettings(input: SandboxMergeInput): SandboxSettings 
   }
   // Documented: "A false in user settings overrides a project's true".
   if (personalForbidsRetry) out.allowUnsandboxedCommands = false;
+  // Round 9: on in the person's own file too, it is theirs, whichever file decided.
+  if (personalAutoAllow && out.autoAllowBashIfSandboxed) delete out.autoAllowFromProject;
   return out;
 }

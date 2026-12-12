@@ -398,9 +398,21 @@ function diagnosticsMeta(diagnostics: EditDiagnostics): MetaPart {
   return { kind: "text", text: diagnosticsCount(diagnostics), tone: errors ? "bad" : "neutral" };
 }
 
-/** "Line 12, column 5": a problem's place, as VoiceOver reads it. */
+/**
+ * "Line 12, column 5": a problem's place, as VoiceOver reads it. Round 9: in a notebook, "Cell
+ * c1, line 2, column 1", the line counted within the cell.
+ */
 export function diagnosticPlace(item: FileDiagnostic): string {
-  return `Line ${item.line}, column ${item.column}`;
+  const place = `line ${item.line}, column ${item.column}`;
+  return item.cell === undefined
+    ? `Line ${item.line}, column ${item.column}`
+    : `Cell ${item.cell}, ${place}`;
+}
+
+/** Round 9: the place as shown: "12:5", or "c1 2:1" in a notebook's cell. */
+export function diagnosticShortPlace(item: FileDiagnostic): string {
+  const place = `${item.line}:${item.column}`;
+  return item.cell === undefined ? place : `${item.cell} ${place}`;
 }
 
 /** "[pyright reportUndefinedVariable]": who reported a problem, when the server said. */

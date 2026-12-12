@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadSettings } from "@dawg/compat";
-import { text } from "@dawg/mock-model";
+import { stalled, text } from "@dawg/mock-model";
 import { AUTO_MODE_INSPECT_LIMITS, AutoModeInspectResultSchema } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Harness, startHarness } from "../../runtime/__fixtures__/harness.ts";
@@ -333,5 +333,107 @@ describe("autoMode.critique", () => {
       kind: "failed",
       reason: "No model could take the review: The model is not loaded.",
     });
+  });
+
+  it("round 9: stops at once while the model is still loading, and lets the next one start", async () => {
+    h = await startHarness({ script: [] });
+    await put(dawgFile(h), { autoMode: { allow: ["Mine"] } });
+    let started = false;
+    const handlers = autoModeHandlers(
+      {
+        sideTarget: () =>
+          new Promise(() => {
+            started = true;
+          }),
+      },
+      h.home,
+    );
+    const stop = new AbortController();
+    const first = handlers["autoMode.critique"]({}, { id: 1, signal: stop.signal });
+    await expect.poll(() => started).toBe(true);
+    stop.abort();
+    expect(await first).toEqual({ kind: "failed", reason: "The review was stopped." });
+    // The flag is down again: another review may start.
+    const again = new AbortController();
+    const second = handlers["autoMode.critique"]({}, { id: 2, signal: again.signal });
+    again.abort();
+    expect(await second).toEqual({ kind: "failed", reason: "The review was stopped." });
+  });
+
+  it("round 9: stopping ends the side request itself", async () => {
+    h = await startHarness({ script: [stalled()] });
+    await put(dawgFile(h), { autoMode: { allow: ["Mine"] } });
+    const handlers = autoModeHandlers(h.engine, h.home);
+    const stop = new AbortController();
+    const review = handlers["autoMode.critique"]({}, { id: 1, signal: stop.signal });
+    await expect.poll(() => h?.mock.chatRequests.length ?? 0).toBe(1);
+    stop.abort();
+    expect(await review).toEqual({ kind: "failed", reason: "The review was stopped." });
+  });
+});
+
+describe("the review's time limit (round 9 review)", () => {
+  it("counts a model still loading: none ready within it is a failure, at the limit", async () => {
+    h = await startHarness({ script: [] });
+    await put(dawgFile(h), { autoMode: { allow: ["Mine"] } });
+    const handlers = autoModeHandlers({ sideTarget: () => new Promise(() => {}) }, h.home, {
+      critiqueTimeoutMs: 300,
+    });
+    const started = Date.now();
+    expect(await handlers["autoMode.critique"]({}, rpc())).toEqual({
+      kind: "failed",
+      reason: "No model was ready to review the entries within 300 ms.",
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("leaves the review what is left of it once the model is ready", async () => {
+    h = await startHarness({ script: [stalled()] });
+    await put(dawgFile(h), { autoMode: { allow: ["Mine"] } });
+    const engine = h.engine;
+    const handlers = autoModeHandlers(
+      {
+        sideTarget: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          return engine.sideTarget();
+        },
+      },
+      h.home,
+      { critiqueTimeoutMs: 1_200 },
+    );
+    const started = Date.now();
+    const result = await handlers["autoMode.critique"]({}, rpc());
+    const took = Date.now() - started;
+    expect(result).toEqual({
+      kind: "failed",
+      reason: "The model took longer than 1 s to review the entries.",
+    });
+    // Without the round 9 review fix the review got its whole limit after the 800 ms.
+    expect(took).toBeLessThan(1_800);
+  });
+});
+
+describe("the check's model (round 9)", () => {
+  it("names CLAUDE_CODE_AUTO_MODE_MODEL from the person's file, mapped", async () => {
+    h = await startHarness();
+    await put(claudeFile(h), { env: { CLAUDE_CODE_AUTO_MODE_MODEL: "claude-sonnet-4-6" } });
+    const handlers = autoModeHandlers(h.engine, h.home, { env: {} });
+    const result = await handlers["autoMode.inspect"]({ projectDir: h.project }, rpc());
+    expect(AutoModeInspectResultSchema.safeParse(result).success).toBe(true);
+    expect(result.model).toEqual({ asked: "claude-sonnet-4-6", from: claudeFile(h) });
+  });
+
+  it("else from the engine's environment; never from a project's file", async () => {
+    h = await startHarness();
+    await put(path.join(h.project, ".claude", "settings.json"), {
+      env: { CLAUDE_CODE_AUTO_MODE_MODEL: "project-pick" },
+    });
+    const none = autoModeHandlers(h.engine, h.home, { env: {} });
+    expect((await none["autoMode.inspect"]({ projectDir: h.project }, rpc())).model).toBeNull();
+    const fromEnv = autoModeHandlers(h.engine, h.home, {
+      env: { CLAUDE_CODE_AUTO_MODE_MODEL: ` ${"m".repeat(300)} ` },
+    });
+    const result = await fromEnv["autoMode.inspect"]({ projectDir: null }, rpc());
+    expect(result.model).toEqual({ asked: "m".repeat(200), from: null });
   });
 });

@@ -13,7 +13,12 @@ import type {
   SettingsProblem,
 } from "../types.ts";
 import type { SettingsFlags } from "./flags.ts";
-import { PERMISSION_LISTS, type ReadSettingsResult, readSettingsFile } from "./parse.ts";
+import {
+  AUTO_MODE_MODEL_ENV,
+  PERMISSION_LISTS,
+  type ReadSettingsResult,
+  readSettingsFile,
+} from "./parse.ts";
 
 export interface LoadSettingsOptions {
   /** The project's root directory (absolute): a session's working directory. */
@@ -126,7 +131,17 @@ export function mergeSettings(input: MergeSettingsInput): Settings {
   };
   const seenRules = { allow: new Set<string>(), ask: new Set<string>(), deny: new Set<string>() };
   const addRule = (list: keyof typeof lists, rule: string, from: SettingsFileRef) => {
-    if (seenRules[list].has(rule)) return;
+    if (seenRules[list].has(rule)) {
+      // Round 9: a rule a project's file has and the person's own file has too is theirs, though
+      // the project's file, read first, is where it is shown from.
+      if (from.source === "user" || from.source === "flags") {
+        const first = lists[list].find((r) => r.rule === rule);
+        if (first !== undefined && first.ownCopy === undefined && isProjectSource(first.from)) {
+          first.ownCopy = from;
+        }
+      }
+      return;
+    }
     seenRules[list].add(rule);
     lists[list].push({ rule, from });
   };
@@ -158,9 +173,13 @@ export function mergeSettings(input: MergeSettingsInput): Settings {
   // Round 6 review: the scheduling switches, level by level (../schedule/switches.ts).
   let cronDisabled = false;
   let loopKeepalive: string | null = null;
-  const personal = (env: Readonly<Record<string, string>>) => {
+  // Round 9: the model auto mode's check is asked to run on, from the person's own levels.
+  let autoModeModel: { name: string; from: string } | null = null;
+  const personal = (env: Readonly<Record<string, string>>, from: string) => {
     if (envSwitchOn(env[DISABLE_CRON_ENV])) cronDisabled = true;
     loopKeepalive ??= env[LOOP_KEEPALIVE_ENV] ?? null;
+    const model = env[AUTO_MODE_MODEL_ENV]?.trim() ?? "";
+    if (autoModeModel === null && model !== "") autoModeModel = { name: model, from };
   };
 
   // Flags.
@@ -176,7 +195,7 @@ export function mergeSettings(input: MergeSettingsInput): Settings {
   }
   if (flags.env) {
     envLayers.push(flags.env);
-    personal(flags.env);
+    personal(flags.env, FLAGS_PROBLEM_PATH);
   }
   if (flags.bypassDisabled === true) bypassDisabled = true;
 
@@ -244,8 +263,18 @@ export function mergeSettings(input: MergeSettingsInput): Settings {
       }
     }
     envLayers.push(result.env);
-    if (spec.source === "user") personal(result.env);
-    else if (envSwitchOn(result.env[DISABLE_CRON_ENV])) cronDisabled = true;
+    if (spec.source === "user") personal(result.env, spec.path);
+    else {
+      if (envSwitchOn(result.env[DISABLE_CRON_ENV])) cronDisabled = true;
+      // Round 9: as auto mode's own settings, its model is the person's choice, not a project's.
+      if ((result.env[AUTO_MODE_MODEL_ENV]?.trim() ?? "") !== "") {
+        problems.push({
+          path: spec.path,
+          key: `env.${AUTO_MODE_MODEL_ENV}`,
+          message: `${AUTO_MODE_MODEL_ENV} is read only from your own settings (~/.dawg/settings.json, ~/.claude/settings.json), as auto mode's settings are; ignored.`,
+        });
+      }
+    }
   });
 
   let defaultMode: PermissionMode | null = null;
@@ -304,6 +333,11 @@ export function mergeSettings(input: MergeSettingsInput): Settings {
     files,
     problems,
     scheduling: { cronDisabled, loopKeepalive },
-    autoMode,
+    autoMode: { ...autoMode, model: autoModeModel },
   };
+}
+
+/** A file inside the project, shared or personal: one a cloned repository can bring. */
+function isProjectSource(from: SettingsFileRef): boolean {
+  return from.source === "project" || from.source === "local";
 }

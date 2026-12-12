@@ -3,7 +3,7 @@
  * which runs start the command (an interactive session does, a `-p` run never does).
  */
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text } from "@dawg/mock-model";
 import type { StatusLine } from "@dawg/protocol";
@@ -172,6 +172,44 @@ describe("which runs start the command", () => {
     stdin.write("hello\n");
     await child.waitForStdout("Hello there.");
     expect(await appears(marker)).toBe(true);
+    stdin.end();
+    expect((await child.exited).code).toBe(EXIT.ok);
+  });
+
+  it("runs it as soon as a settings file is saved, with the model server's time (round 9)", async () => {
+    h = await startHarness({
+      script: {
+        replies: [text("Hello there.")],
+        lanes: { title: { match: { hasTools: false }, replies: [text("A title")] } },
+      },
+    });
+    const child = h.spawn(["--endpoint", h.mock.baseUrl]);
+    const stdin = child.process.stdin;
+    if (stdin === null) throw new Error("no stdin");
+    stdin.write("hello\n");
+    await child.waitForStdout("Hello there.");
+    // Only now is a status line set; nothing else is typed.
+    const seen = path.join(h.home, "seen.json");
+    const script = path.join(h.dawgHome, "line.sh");
+    await mkdir(h.dawgHome, { recursive: true });
+    await writeFile(script, `#!/bin/sh\ncat > '${seen}'\necho shown\n`, { mode: 0o755 });
+    await writeFile(
+      path.join(h.dawgHome, "settings.json"),
+      JSON.stringify({ statusLine: { type: "command", command: script } }),
+    );
+    expect(await appears(seen)).toBe(true);
+    // The command has read all of its input once the file holds a whole line of JSON.
+    let input: { cost: Record<string, number> } | null = null;
+    for (let tries = 0; tries < 100 && input === null; tries += 1) {
+      try {
+        input = JSON.parse(await readFile(seen, "utf8")) as { cost: Record<string, number> };
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+    if (input === null) throw new Error("the status line command read no JSON");
+    expect(input.cost.total_api_duration_ms).toBeGreaterThan(0);
+    expect(input).not.toHaveProperty("rate_limits");
     stdin.end();
     expect((await child.exited).code).toBe(EXIT.ok);
   });

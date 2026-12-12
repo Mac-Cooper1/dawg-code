@@ -28,6 +28,7 @@ import {
 } from "./common.ts";
 import * as elicitation from "./elicitation.ts";
 import { PendingRequestSchema, ReplayedEventsSchema } from "./events.ts";
+import * as languageServers from "./language-servers.ts";
 import * as mcp from "./mcp.ts";
 import * as memory from "./memory.ts";
 import * as plugins from "./plugins.ts";
@@ -541,6 +542,8 @@ export const methods = {
   "workflow.save": workflows.WorkflowSaveMethod,
   "project.inspect": { params: ProjectInspectParamsSchema, result: CompatReportSchema },
   "project.trust": { params: ProjectTrustParamsSchema, result: ProjectTrustResultSchema },
+  // Round 9: a failed language server started again from Settings → Project setup.
+  "lsp.restart": languageServers.LspRestartMethod,
   // Round 8: auto mode's rules for Settings → Permissions, as `dawg auto-mode` shows them.
   "autoMode.inspect": autoModeRules.AutoModeInspectMethod,
   "autoMode.critique": autoModeRules.AutoModeCritiqueMethod,

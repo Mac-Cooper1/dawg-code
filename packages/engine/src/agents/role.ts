@@ -15,6 +15,7 @@ import type {
 import type { PermissionState } from "../contracts/permissions.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool, ElicitationRequest } from "../contracts/tools.ts";
+import type { SessionWork } from "../runtime/work.ts";
 import type { AgentMcpAccess } from "./mcp.ts";
 import type { AgentMemory } from "./memory.ts";
 
@@ -37,6 +38,11 @@ export interface SubagentRole {
   mode(): PermissionMode;
   /** The rules its calls are judged by now: the parent's, with the agent's own grants. */
   rules(): PermissionState["rules"];
+  /**
+   * Round 9 review: the working directories only a project's settings gave, as the parent
+   * judges them: the parent knows which of its folders the person added. Absent: its own.
+   */
+  projectDirectories?(): readonly string[] | undefined;
   /** Whether anyone can answer its permission prompts (the parent's client). */
   canAskPermission(): boolean;
   /**
@@ -45,6 +51,11 @@ export interface SubagentRole {
    * prompt is a task the parent wrote). Absent: its own events.
    */
   personEvents?(): readonly { event: string; payload: Record<string, unknown> }[];
+  /**
+   * Added (round 9, review): the parent session's totals (../runtime/work.ts), which this one's
+   * request time and edits add to. Absent: its own only.
+   */
+  work?: SessionWork;
   /** Raises its permission request in the parent session, labelled with it. */
   askPermission(
     request: PermissionRequest,

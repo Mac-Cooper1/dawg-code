@@ -11,6 +11,9 @@ export {
   type AutoModeLists,
   autoModeListsAsDocumented,
   autoModeListsWithoutDefaults,
+  // Round 9: the model the check is asked to run on, mapped (./auto/model.ts).
+  autoModeModelAsked,
+  autoModeModelNote,
   autoModeRuleLabel,
   type ClassifierTarget,
   CRITIQUE_LIMITS,
