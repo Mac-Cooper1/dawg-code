@@ -146,7 +146,7 @@ import {
 } from "../permissions/auto/index.ts";
 import { readDeniedBy } from "../permissions/index.ts";
 import { AutoVerify } from "../preview/auto-verify.ts";
-import { PREVIEW_TOOL_NAMES } from "../preview/tools.ts";
+import { PREVIEW_TOOL_NAMES, previewElements } from "../preview/tools.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
 import { PullRequestTracker } from "../pull-request/tracker.ts";
 import { SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
@@ -4287,10 +4287,14 @@ export class SessionRuntime {
       // Round 7: auto mode's judge, asked only about calls auto mode leaves to it.
       autoMode: this.#autoModeJudge(),
       // A subagent's prompts are raised in its parent, labelled with it.
-      askPermission: (request, turnId, signal) =>
-        this.#role !== null
+      askPermission: (asked, turnId, signal) => {
+        // Review (round 9): what a preview call's references name, for the card.
+        const elements = previewElements(asked.toolName, asked.input, this.#preview);
+        const request = elements === undefined ? asked : { ...asked, previewElements: elements };
+        return this.#role !== null
           ? this.#role.askPermission(request, turnId, signal)
-          : this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal),
+          : this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal);
+      },
       restoredPermission: (toolCallId) => {
         const restored = this.#takeRestored("permission", toolCallId);
         if (restored === null || restored.ask.kind !== "permission") return null;

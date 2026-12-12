@@ -22,4 +22,10 @@ export interface PreviewAccess {
     call: { toolCallId: string },
     signal: AbortSignal,
   ): Promise<PreviewActionResult>;
+  /**
+   * Review (round 9): what an element was in the last snapshot that listed it, as the page names
+   * it (`button "Save draft"`), for the person asked to approve acting on "e3". Null when no
+   * snapshot of the session's page listed it.
+   */
+  element?(ref: string): string | null;
 }

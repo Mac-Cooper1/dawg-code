@@ -140,6 +140,48 @@ describe("preview tools through the host", () => {
     expect(app.problems).toEqual([]);
   });
 
+  // Review (round 9): "PreviewClick e2" says nothing to the person asked to approve it.
+  it("tell the person what a reference names, from the last snapshot", async () => {
+    s = await setup({
+      script: [
+        toolCall("PreviewSnapshot", {}),
+        toolCall("PreviewFill", {
+          fields: [
+            { ref: "e2", value: true },
+            { ref: "e9", value: "x" },
+          ],
+        }),
+        text("Done."),
+      ],
+    });
+    const app = await s.connect({ capabilities: { preview: true } });
+    const stop = actAsWindow(app, (e) =>
+      e.payload.action.kind === "snapshot"
+        ? answer({
+            // A name that holds a reference of its own names nothing.
+            content: '- heading "T" (level 1)\n- button "Split [e9]" [e2]\n- text "x [e9]"',
+          })
+        : answer({ content: null }),
+    );
+    const snap = await app.client.request("session.create", { cwd: s.project });
+    const id = snap.session.id;
+    await app.client.request("session.prompt", { sessionId: id, prompt: ask("Fill it") });
+    const asked = await app.waitFor((e) => e.event === "permission.requested");
+    if (asked.event !== "permission.requested") throw new Error("unreachable");
+    expect(asked.payload.request.previewElements).toEqual([
+      { ref: "e2", element: 'button "Split [e9]"' },
+      { ref: "e9", element: null },
+    ]);
+    await app.client.request("permission.respond", {
+      sessionId: id,
+      requestId: asked.payload.request.requestId,
+      response: { behavior: "allow", scope: "once" },
+    });
+    await app.waitFor(finished(id));
+    stop();
+    expect(app.problems).toEqual([]);
+  });
+
   it("fail the call with a sentence when no window has a preview", async () => {
     s = await setup({ script: [toolCall("PreviewSnapshot", {}), text("No preview.")] });
     const app = await s.connect({ capabilities: { preview: true } });

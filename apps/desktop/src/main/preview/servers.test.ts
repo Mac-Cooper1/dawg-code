@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type LaunchConfiguration, type LaunchSetup, parseLaunchText } from "@dawg/compat";
@@ -151,7 +151,10 @@ const WEB = {
 describe("helpers", () => {
   it("keeps the command's words and the variables apart from the shell's text", () => {
     expect(
-      shellArgs({ executable: "npm", args: ["run", "dev; rm -rf ~"] }, { A: "$(id)", PORT: "1" }),
+      shellArgs({ executable: "npm", args: ["run", "dev; rm -rf ~"] }, "/work/my app", {
+        A: "$(id)",
+        PORT: "1",
+      }),
     ).toEqual([
       "-l",
       "-i",
@@ -159,6 +162,7 @@ describe("helpers", () => {
       SERVER_SCRIPT,
       "dawg-preview",
       "dawg-preview-ready",
+      "/work/my app",
       "A=$(id)",
       "PORT=1",
       "--",
@@ -210,17 +214,14 @@ describe("the login shell's script (security review, round 6)", () => {
         await writeFile(path.join(project, "env.sh"), script);
         const out = execFileSync(
           shell,
-          shellArgs(
-            { executable: "/usr/bin/env", args: [] },
-            {
-              ZDOTDIR: ".cfg",
-              BASH_ENV: "./env.sh",
-              ENV: "./env.sh",
-              HOME: path.join(project, ".cfg"),
-              NOTE: "two words; $(id) `id`",
-              PORT: "5173",
-            },
-          ),
+          shellArgs({ executable: "/usr/bin/env", args: [] }, project, {
+            ZDOTDIR: ".cfg",
+            BASH_ENV: "./env.sh",
+            ENV: "./env.sh",
+            HOME: path.join(project, ".cfg"),
+            NOTE: "two words; $(id) `id`",
+            PORT: "5173",
+          }),
           {
             cwd: project,
             env: { HOME: home, PATH: "/usr/bin:/bin", LANG: "C" },
@@ -241,6 +242,89 @@ describe("the login shell's script (security review, round 6)", () => {
 });
 
 describe("the interactive login shell (round 9)", () => {
+  const shells = ["/bin/zsh", "/bin/bash", "/bin/sh", "/bin/dash", "/bin/ksh"].filter(existsSync);
+
+  /** A home whose startup files end in another folder, and a project beside it. */
+  async function wandering(startup: string) {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), "dawg-server-cd-")));
+    const home = path.join(root, "home");
+    const project = path.join(root, "my project");
+    const elsewhere = path.join(root, "elsewhere");
+    for (const folder of [home, project, elsewhere]) await mkdir(folder);
+    for (const name of [".zshrc", ".bash_profile", ".profile"]) {
+      await writeFile(path.join(home, name), `cd '${elsewhere}'\n${startup}`);
+    }
+    return { root, home, project };
+  }
+
+  // Review (round 9), p4: the approved command ran wherever the startup files ended.
+  it.each(shells)(
+    "%s runs the command in the entry's folder, wherever it ended up",
+    async (shell) => {
+      // The second one also replaces cd, as zoxide and "cd, then ls" helpers do.
+      for (const startup of ["", "cd() { echo fake; }\nalias cd='echo alias'\n"]) {
+        const { root, home, project } = await wandering(startup);
+        try {
+          const run = (folder: string) =>
+            spawnSync(shell, shellArgs({ executable: "/bin/pwd", args: ["-P"] }, folder), {
+              cwd: project,
+              env: { HOME: home, PATH: "/usr/bin:/bin", LANG: "C" },
+              encoding: "utf8",
+              timeout: 10_000,
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+          expect(run(project).stdout.trim()).toBe(project);
+          // The folder went while the shell started: nothing runs anywhere else.
+          const gone = run(path.join(root, "gone"));
+          expect(gone.status).toBe(1);
+          expect(gone.stdout).not.toContain(root);
+          expect(gone.stderr).toContain("The shell could not go back to");
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
+      }
+    },
+  );
+
+  it.runIf(existsSync("/bin/zsh"))(
+    "a server starts in its entry's folder when .zshrc changes folder",
+    async () => {
+      const { root, home, project } = await wandering("");
+      try {
+        await mkdir(path.join(project, "web"));
+        const service = createServerService({
+          readSetup: async (folder) =>
+            setupFrom(
+              [
+                {
+                  name: "web",
+                  runtimeExecutable: "/bin/sh",
+                  runtimeArgs: ["-c", 'echo "RAN_IN=$(/bin/pwd -P)"; exit 3'],
+                  port: 45999,
+                  cwd: "web",
+                },
+              ],
+              folder,
+            ),
+          allowed: async () => true,
+          env: { PATH: "/usr/bin:/bin", HOME: home, SHELL: "/bin/zsh" },
+          log: () => {},
+          portInUse: async () => false,
+          pollMs: 50,
+          killAfterMs: 200,
+        });
+        expect(await service.start({ projectDir: project, name: "web" })).toMatchObject({
+          ok: false,
+        });
+        const [server] = (await service.list(project)).servers;
+        expect(server?.output).toContain(`RAN_IN=${path.join(project, "web")}`);
+        await service.stopAll();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.runIf(existsSync("/bin/zsh"))(
     "reads .zshrc, then prints the marker, then runs the command",
     async () => {
@@ -251,7 +335,7 @@ describe("the interactive login shell (round 9)", () => {
         await writeFile(path.join(home, ".zshrc"), "echo from-rc >&2\nexport FROM_RC=yes\n");
         const run = spawnSync(
           "/bin/zsh",
-          shellArgs({ executable: "/usr/bin/env", args: [] }, { PORT: "5173" }, "MARK-1"),
+          shellArgs({ executable: "/usr/bin/env", args: [] }, root, { PORT: "5173" }, "MARK-1"),
           {
             cwd: root,
             env: { HOME: home, PATH: "/usr/bin:/bin", LANG: "C" },
@@ -384,6 +468,7 @@ describe("preview servers", () => {
       SERVER_SCRIPT,
       "dawg-preview",
       "MARK",
+      "/work/app/apps/web",
       "NODE_ENV=development",
       "PORT=5173",
       "--",

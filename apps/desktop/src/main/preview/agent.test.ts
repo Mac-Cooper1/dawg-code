@@ -41,7 +41,7 @@ function setup(
 ) {
   const opened: PreviewActionResult = {
     ok: true,
-    note: 'Opened http://localhost:5173/: "App".',
+    note: "Opened http://localhost:5173/.",
     content: null,
     image: null,
     page: { url: "http://localhost:5173/", title: "App" },
@@ -122,7 +122,7 @@ describe("the agent's preview in main", () => {
     });
     expect(result).toMatchObject({
       ok: true,
-      note: '"web" runs. Opened http://localhost:5173/: "App".',
+      note: '"web" runs. Opened http://localhost:5173/.',
     });
   });
 

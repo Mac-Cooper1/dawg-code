@@ -35,7 +35,7 @@ export const PREVIEW_LIMITS = {
   serverChars: 200,
 } as const;
 
-/** An element from the latest snapshot: "e12". */
+/** An element a snapshot listed: "e12". Never given to another element of the session's page. */
 export const PreviewRefSchema = z
   .string()
   .regex(/^e[1-9]\d{0,5}$/, "Not a reference from a snapshot");
@@ -111,7 +111,7 @@ export type PreviewActionKind = PreviewAction["kind"];
 export const PreviewActionResultSchema = z.object({
   /** False when the action could not be done; `note` says why. */
   ok: z.boolean(),
-  /** dawg's own words about what happened. */
+  /** dawg's own words about what happened, never the page's: those go in `content` and `page`. */
   note: z.string().max(PREVIEW_LIMITS.noteChars),
   /** Text from the page (a snapshot, console lines, titles), cut to size: untrusted. */
   content: z.string().max(PREVIEW_LIMITS.contentChars).nullable(),
@@ -125,7 +125,7 @@ export const PreviewActionResultSchema = z.object({
         .regex(/^[A-Za-z0-9+/]*={0,2}$/),
     })
     .nullable(),
-  /** The page afterwards, or null when none is open. */
+  /** The page afterwards, or null when none is open. Both are the page's to set: untrusted. */
   page: z.object({ url: Url, title: z.string().max(1000) }).nullable(),
   /** For `console`: what to pass as `since` next time. */
   cursor: z.number().int().nonnegative().nullable(),

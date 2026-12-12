@@ -12,7 +12,8 @@
  * person's click acts on. `window.open` to a page on this Mac opens in the same view. Developer
  * tools open only when asked, in a window of their own.
  *
- * A window keeps at most `MAX_VIEWS` sessions' pages; the one used longest ago goes first.
+ * A window keeps at most `MAX_VIEWS` sessions' pages; the one used longest ago goes first, never the
+ * one on show (review, round 9), and its window is told it closed.
  */
 import { randomBytes } from "node:crypto";
 import {
@@ -41,7 +42,7 @@ import {
   previewViewBounds,
   type ViewBounds,
 } from "../../shared/preview.ts";
-import { type PageOperation, pageCall, readPageAnswer } from "./page-script.ts";
+import { type PageAnswer, type PageOperation, pageCall, readPageAnswer } from "./page-script.ts";
 import {
   consoleEntry,
   dialogConsoleEntry,
@@ -56,9 +57,36 @@ export const MAX_VIEWS = 4;
 const CONSOLE_BATCH_MS = 100;
 /** A page that has never been shown is laid out at this size, so it can be read and captured. */
 const HIDDEN_SIZE = { width: 1280, height: 800 };
-/** How long the page's own script may take, and how long a navigation is waited for. */
+/** How long the page script may take, a navigation is waited for, and a capture may take. */
 const SCRIPT_MS = 10_000;
 const LOAD_MS = 15_000;
+const CAPTURE_MS = 10_000;
+/** How long a click, a key or typing may keep the page loading before the answer goes. */
+const AFTER_ACTION_MS = 10_000;
+/** How long a resize may keep the page loading before the answer goes. */
+const AFTER_RESIZE_MS = 3_000;
+/**
+ * Review (round 9): the longest each page action waits here, all told. Each stays well under the
+ * engine's limit for it (packages/engine/src/preview/router.ts), so the engine never gives up on
+ * an answer main is still going to send; views.test.ts checks that.
+ */
+export const PAGE_WAIT_MS: Readonly<Record<PageAction["kind"], number>> = {
+  navigate: LOAD_MS,
+  history: LOAD_MS,
+  snapshot: SCRIPT_MS,
+  screenshot: CAPTURE_MS,
+  click: SCRIPT_MS + AFTER_ACTION_MS,
+  type: SCRIPT_MS + AFTER_ACTION_MS,
+  fill: SCRIPT_MS + AFTER_ACTION_MS,
+  press: SCRIPT_MS + AFTER_ACTION_MS,
+  console: 0,
+  resize: AFTER_RESIZE_MS,
+};
+/**
+ * The isolated world the page script runs in (page-script.ts): any id but the page's own (0) and
+ * Electron's preload world (999). It shares the page's DOM, not its JavaScript.
+ */
+export const PAGE_SCRIPT_WORLD = 1077;
 /** A screenshot's width at most, in pixels. */
 const SHOT_WIDTH = 1280;
 
@@ -111,7 +139,7 @@ interface Entry {
   nextId: number;
   lastUsed: number;
   size: PreviewSize;
-  /** The name the page script keeps its references under on the page's `window`. */
+  /** The name the page script keeps its references under on its world's `window`. */
   refKey: string;
 }
 
@@ -138,6 +166,8 @@ export interface PreviewViews {
   dispose(): void;
 }
 
+const LATE = Symbol("late");
+
 const delay = (ms: number) =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms).unref?.();
@@ -156,6 +186,13 @@ export function createPreviewViews(options: PreviewViewsOptions): PreviewViews {
   const sessions = new Map<string, Session>();
   /** Which entry a preview page belongs to, for the session-wide hooks. */
   const entryOfContents = new Map<number, Entry>();
+  /**
+   * Review (round 9): the number a session's next new reference gets, kept across its page's
+   * documents and after the page closes, so a reference never names an element of a later page.
+   */
+  const refFloors = new Map<string, number>();
+  /** The session whose page each window showed last. */
+  const shownLast = new Map<number, string>();
 
   function emptyState(page: PreviewPage): PreviewState {
     return {
@@ -431,6 +468,22 @@ export function createPreviewViews(options: PreviewViewsOptions): PreviewViews {
     }
   }
 
+  /**
+   * Review (round 9): a page closed to make room for another session's. Its window is told, so the
+   * pane shows no page rather than a dead one.
+   */
+  function evict(entry: Entry): void {
+    destroy(entry);
+    if (entry.owner.isDestroyed()) return;
+    options.sendState(entry.owner, emptyState(entry));
+    options.sendConsole(entry.owner, {
+      sessionId: entry.sessionId,
+      projectDir: entry.projectDir,
+      reset: true,
+      entries: [],
+    });
+  }
+
   function create(owner: WebContents, page: PreviewPage): Entry | null {
     const window = options.windowOf(owner);
     if (window === null || window.isDestroyed()) return null;
@@ -442,13 +495,19 @@ export function createPreviewViews(options: PreviewViewsOptions): PreviewViews {
       owner.once("destroyed", () => {
         for (const entry of [...fresh.values()]) destroy(entry);
         byOwner.delete(owner.id);
+        shownLast.delete(owner.id);
       });
     }
     const stale = views.get(page.sessionId);
     if (stale) destroy(stale);
     if (views.size >= MAX_VIEWS) {
-      const oldest = [...views.values()].sort((a, b) => a.lastUsed - b.lastUsed)[0];
-      if (oldest) destroy(oldest);
+      // The page on show is in use now, and so is the one the window showed last (a menu or a
+      // dialog may cover it for a moment): neither is the one to go.
+      const shown = shownLast.get(owner.id);
+      const oldest = [...views.values()]
+        .filter((entry) => entry.rect === null && entry.sessionId !== shown)
+        .sort((a, b) => a.lastUsed - b.lastUsed)[0];
+      if (oldest) evict(oldest);
     }
     const view = new WebContentsView({
       webPreferences: previewWebPreferences(sessionFor(page.projectDir)),
@@ -487,6 +546,7 @@ export function createPreviewViews(options: PreviewViewsOptions): PreviewViews {
     for (const other of byOwner.get(owner.id)?.values() ?? []) {
       if (other.sessionId === sessionId || other.rect === null) continue;
       other.rect = null;
+      other.lastUsed = now();
       place(other);
     }
   }
@@ -534,55 +594,100 @@ export function createPreviewViews(options: PreviewViewsOptions): PreviewViews {
     };
   }
 
-  /** Waits a moment for what an action set off, and for a page it started loading. */
-  async function settle(entry: Entry, firstMs: number, maxMs = LOAD_MS): Promise<void> {
-    await delay(firstMs);
-    const contents = entry.view.webContents;
-    const end = Date.now() + maxMs;
-    while (!contents.isDestroyed() && contents.isLoading() && Date.now() < end) await delay(100);
+  /**
+   * A navigation the preview refused or that failed. A refusal's reason is dawg's own sentence; a
+   * failed load's names the address the page went to, so that one is page content.
+   */
+  function noticeAnswer(entry: Entry): PreviewActionResult {
+    const notice = entry.notice;
+    if (notice === null || notice.kind === "refused" || notice.kind === "crashed") {
+      return answer(entry, false, notice?.text ?? "The page did not open.");
+    }
+    return answer(entry, false, "The page did not load; why is in the page content.", {
+      content: cut(notice.text, 2000),
+    });
   }
 
-  /** Runs the page script, waiting only so long for the page. */
-  async function runScript(
-    entry: Entry,
-    operation: PageOperation,
-  ): Promise<{ ok: boolean; note: string; content: string | null }> {
+  /**
+   * Waits a moment for what an action set off, then for a page it started loading, `maxMs` at
+   * most in all.
+   */
+  async function settle(entry: Entry, firstMs: number, maxMs: number): Promise<void> {
+    const end = Date.now() + maxMs;
+    await delay(Math.min(firstMs, maxMs));
     const contents = entry.view.webContents;
-    if (contents.isDestroyed()) return { ok: false, note: "The page is gone.", content: null };
+    while (!contents.isDestroyed() && contents.isLoading()) {
+      const left = end - Date.now();
+      if (left <= 0) return;
+      await delay(Math.min(100, left));
+    }
+  }
+
+  /** `promise`, or `fallback` once `ms` have passed. */
+  async function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<"late">((resolve) => {
-      timer = setTimeout(() => resolve("late"), SCRIPT_MS);
+    const late = new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), ms);
     });
     try {
-      const result = await Promise.race([
-        contents.executeJavaScript(pageCall(operation, entry.refKey), operation.op !== "snapshot"),
-        late,
-      ]);
-      if (result === "late") {
+      return await Promise.race([promise, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Runs the page script in dawg's isolated world (page-script.ts), waiting only so long for the
+   * page. The note is dawg's; what the page wrote is only ever `content`.
+   */
+  async function runScript(entry: Entry, operation: PageOperation): Promise<PageAnswer> {
+    const contents = entry.view.webContents;
+    if (contents.isDestroyed()) {
+      return { ok: false, note: "The page is gone.", content: null, next: null };
+    }
+    try {
+      const result = await within<unknown>(
+        contents.executeJavaScriptInIsolatedWorld(
+          PAGE_SCRIPT_WORLD,
+          [{ code: pageCall(operation, entry.refKey) }],
+          operation.op !== "snapshot",
+        ),
+        SCRIPT_MS,
+        LATE,
+      );
+      if (result === LATE) {
         return {
           ok: false,
           note: `The page did not answer within ${SCRIPT_MS / 1000} seconds; it may be busy.`,
           content: null,
+          next: null,
         };
       }
-      return readPageAnswer(result, PREVIEW_LIMITS.contentChars);
+      const answer = readPageAnswer(result, operation, PREVIEW_LIMITS.contentChars);
+      if (answer.next !== null) {
+        refFloors.set(entry.sessionId, Math.max(refFloors.get(entry.sessionId) ?? 1, answer.next));
+      }
+      return answer;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return {
         ok: false,
-        note: cut(`The page's script failed: ${message}`, 500),
-        content: null,
+        note: "The page's script failed; what it said is in the page content.",
+        content: cut(message, 500),
+        next: null,
       };
-    } finally {
-      clearTimeout(timer);
     }
   }
 
   async function capture(entry: Entry, width: number) {
     const contents = entry.view.webContents;
     if (contents.isDestroyed()) return null;
-    const image = await contents.capturePage(undefined, { stayHidden: true });
-    if (image.isEmpty()) return null;
+    const image = await within(
+      contents.capturePage(undefined, { stayHidden: true }),
+      CAPTURE_MS,
+      null,
+    );
+    if (image === null || image.isEmpty()) return null;
     const size = image.getSize();
     return size.width > width ? image.resize({ width, quality: "good" }) : image;
   }
@@ -653,18 +758,25 @@ export function createPreviewViews(options: PreviewViewsOptions): PreviewViews {
       }
       const entry = opened;
       const contents = entry.view.webContents;
-      await Promise.race([
+      // The load and what it sets off share one wait (`PAGE_WAIT_MS`).
+      const end = Date.now() + LOAD_MS;
+      await within(
         contents.loadURL(action.url).then(
           () => true,
           () => false,
         ),
-        delay(LOAD_MS),
-      ]);
-      await settle(entry, 100);
-      if (entry.notice !== null && entry.notice.kind !== "download") {
-        return answer(entry, false, entry.notice.text);
-      }
-      return answer(entry, true, `Opened ${cut(action.url, 500)}: "${cut(entry.title, 200)}".`);
+        LOAD_MS,
+        false,
+      );
+      await settle(entry, 100, Math.max(0, end - Date.now()));
+      if (entry.notice !== null && entry.notice.kind !== "download") return noticeAnswer(entry);
+      // The page's title is the page's text: the engine shows it inside the page block.
+      const loading = !contents.isDestroyed() && contents.isLoading();
+      return answer(
+        entry,
+        true,
+        `Opened ${cut(action.url, 500)}.${loading ? " It is still loading: read it again in a moment." : ""}`,
+      );
     }
     const entry = find(owner, page);
     if (entry === null || urlOf(entry) === null) {
@@ -690,13 +802,14 @@ export function createPreviewViews(options: PreviewViewsOptions): PreviewViews {
         if (action.go === "back") history.goBack();
         else if (action.go === "forward") history.goForward();
         else contents.reload();
-        await settle(entry, 250);
+        await settle(entry, 250, LOAD_MS);
         return answer(entry, true, `Went ${action.go === "reload" ? "and reloaded" : action.go}.`);
       }
       case "snapshot": {
         const result = await runScript(entry, {
           op: "snapshot",
           maxChars: PREVIEW_LIMITS.contentChars,
+          first: refFloors.get(entry.sessionId) ?? 1,
         });
         return answer(entry, result.ok, result.note, { content: result.content });
       }
@@ -716,17 +829,17 @@ export function createPreviewViews(options: PreviewViewsOptions): PreviewViews {
                 : { op: "press", key: action.key, ref: action.ref };
         const before = urlOf(entry);
         const result = await runScript(entry, operation);
-        await settle(entry, 300);
+        await settle(entry, 300, AFTER_ACTION_MS);
         const after = urlOf(entry);
-        const moved =
-          after !== before && after !== null ? ` The page is now ${cut(after, 500)}.` : "";
-        return answer(entry, result.ok, `${result.note}${moved}`);
+        // The new address is the page's to choose: the engine shows it inside the page block.
+        const moved = after !== before && after !== null ? " The page's address changed." : "";
+        return answer(entry, result.ok, `${result.note}${moved}`, { content: result.content });
       }
       case "console":
         return consoleAnswer(entry, action.since, action.errorsOnly);
       case "resize": {
         setSizeOf(entry, action.size);
-        await settle(entry, 200);
+        await settle(entry, 200, AFTER_RESIZE_MS);
         const size = action.size === "desktop" ? null : PREVIEW_SIZES[action.size];
         return answer(
           entry,
@@ -752,10 +865,14 @@ export function createPreviewViews(options: PreviewViewsOptions): PreviewViews {
     },
 
     setBounds(owner, page, rect) {
-      if (rect !== null) hideOthers(owner, page.sessionId);
+      if (rect !== null) {
+        hideOthers(owner, page.sessionId);
+        shownLast.set(owner.id, page.sessionId);
+      }
       const entry = find(owner, page);
       if (!entry) return;
       entry.rect = rect;
+      // Shown until now: in use until now (an entry on show is never evicted either).
       entry.lastUsed = now();
       place(entry);
     },

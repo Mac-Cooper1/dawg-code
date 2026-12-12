@@ -3,68 +3,208 @@
  * reference for each element that can be acted on, and clicking, typing, filling and pressing keys
  * by reference.
  *
- * It runs in the page's own world (`executeJavaScript`), with only the page's own powers: no Node,
- * no preload, nothing of the app's. So the page can see it, and can change what it finds (a page
- * may redefine the DOM's functions): everything it answers is the page's own data, untrusted.
- * Main checks the answer's shape and bounds every part of it (`readPageAnswer`), waits for it only
- * so long, and the engine hands it to the model marked as page content.
+ * Review (round 9): it runs in an isolated world of dawg's (`executeJavaScriptInIsolatedWorld`),
+ * as a browser extension's content script does: the page's DOM, but JavaScript globals of its own.
+ * So the page cannot redefine what the script calls (`JSON.stringify`, the DOM's functions) or
+ * reach its references, and the world has no Node, no preload and nothing of the app's. What the
+ * script reads (text, names, values) is still the page's own data, untrusted.
+ *
+ * What the script answers is checked here (`readPageAnswer`), not taken as words: it says which of
+ * a fixed set of things happened, and main writes the note to the model from dawg's own words,
+ * naming only the references and keys the model gave. Anything the page wrote (element names, an
+ * option's label) goes in `content`, which the engine puts inside its page block.
  *
  * The script is a fixed string; what changes per call goes in as JSON arguments, never as code.
- * The references live on the page's `window`, under a name main picks at random per page, until
- * the next snapshot. Key presses are DOM events the script sends (untrusted ones, `isTrusted`
- * false, so they need no window focus); the script then does what a browser would for the common
- * keys: Enter submits a field's form or activates a button or link, Tab moves the focus, Space
- * toggles, Backspace and Delete delete, a character types itself, ⌘A selects all, and the arrow
- * keys move through a list.
+ * A reference names one element for good: an element keeps its reference across snapshots, and a
+ * new one gets a number no element of this page had (main passes the next number in, so it holds
+ * across the page's documents too). A reference whose element left the page fails. Key presses are
+ * DOM events the script sends (untrusted ones, `isTrusted` false, so they need no window focus);
+ * the script then does what a browser would for the common keys: Enter submits a field's form or
+ * activates a button or link, Tab moves the focus, Space toggles, Backspace and Delete delete, a
+ * character types itself, ⌘A selects all, and the arrow keys move through a list.
  */
 import { z } from "zod";
 
-/** The parts of a page's answer main keeps, each bounded. */
+/** The parts of a page's answer main keeps, each bounded, with the note in dawg's words. */
 export interface PageAnswer {
   ok: boolean;
   note: string;
   content: string | null;
+  /** After a snapshot: the number the page's next new reference gets. */
+  next: number | null;
 }
 
 export type PageOperation =
-  | { op: "snapshot"; maxChars: number }
+  | { op: "snapshot"; maxChars: number; first: number }
   | { op: "click"; ref: string }
   | { op: "type"; ref: string; text: string; submit: boolean }
   | { op: "fill"; fields: { ref: string; value: string | boolean }[] }
   | { op: "press"; key: string; ref: string | null };
 
-const NOTE_CHARS = 4000;
+/** The highest reference number: "e999999", as the protocol's reference allows. */
+export const MAX_REF_NUMBER = 999_999;
+
+/** What a key press did after the page let it through, in dawg's words. */
+const EFFECTS = {
+  none: "",
+  handled: " The page handled it.",
+  submitted: " That submitted its form.",
+  "new-line": " That started a new line.",
+  activated: " That activated it.",
+  space: " That typed a space.",
+  "focus-moved": " The focus moved to another element, named in the page content.",
+  deleted: " That deleted a character.",
+  chose: " That chose another option, named in the page content.",
+  typed: " That typed it.",
+  "selected-all": " That selected everything in it.",
+} as const;
+
+/** What filling one field did, and whether it counts as filled. */
+const FIELD_RESULTS = {
+  set: { text: "set", done: true },
+  checked: { text: "checked", done: true },
+  "not-checked": { text: "not checked", done: true },
+  chose: { text: "chose an option", done: true },
+  "no-option": { text: "no option matches", done: false },
+  gone: { text: "not in the page now", done: false },
+  disabled: { text: "disabled", done: false },
+  "not-a-box": {
+    text: "true or false is only for a check box, radio button or switch",
+    done: false,
+  },
+  "no-value": { text: "does not take a value", done: false },
+} as const;
+
+const keysOf = <T extends object>(object: T) =>
+  Object.keys(object) as [keyof T & string, ...(keyof T & string)[]];
 
 const AnswerSchema = z.object({
-  ok: z.boolean(),
-  note: z.string(),
+  outcome: z.enum([
+    "read",
+    "gone",
+    "clicked",
+    "disabled",
+    "typed",
+    "not-editable",
+    "filled",
+    "pressed",
+  ]),
+  effect: z.enum(keysOf(EFFECTS)).optional(),
+  fields: z
+    .array(z.enum(keysOf(FIELD_RESULTS)))
+    .max(100)
+    .optional(),
+  next: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_REF_NUMBER + 1)
+    .optional(),
   content: z.string().nullish(),
 });
 
-/** The page's answer, checked and cut to size; a sentence of dawg's when it is not one. */
-export function readPageAnswer(value: unknown, maxChars: number): PageAnswer {
-  const parsed = AnswerSchema.safeParse(value);
-  if (!parsed.success) {
-    return { ok: false, note: "The page's answer could not be read.", content: null };
-  }
-  const { ok, note, content } = parsed.data;
-  const cut = (text: string, max: number) =>
-    text.length > max ? `${text.slice(0, max - 1)}…` : text;
-  return {
-    ok,
-    note: cut(note, NOTE_CHARS),
-    content: content === undefined || content === null ? null : cut(content, maxChars),
-  };
+const UNREADABLE: PageAnswer = {
+  ok: false,
+  note: "The page's answer could not be read.",
+  content: null,
+  next: null,
+};
+
+function cut(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-/** The code `executeJavaScript` runs for one operation. */
+function gone(ref: string): string {
+  return `${ref} is not in the page now. Take a new PreviewSnapshot and use its references.`;
+}
+
+/**
+ * The page's answer to `operation`, checked; its note written here from dawg's words and the
+ * operation's own references and key, never from the page. An answer that is not one this
+ * operation can give is unreadable.
+ */
+export function readPageAnswer(
+  value: unknown,
+  operation: PageOperation,
+  maxChars: number,
+): PageAnswer {
+  const parsed = AnswerSchema.safeParse(value);
+  if (!parsed.success) return UNREADABLE;
+  const answer = parsed.data;
+  const content =
+    answer.content === undefined || answer.content === null || answer.content === ""
+      ? null
+      : cut(answer.content, maxChars);
+  const reply = (ok: boolean, note: string, next: number | null = null): PageAnswer => ({
+    ok,
+    note,
+    content,
+    next,
+  });
+  const effect = EFFECTS[answer.effect ?? "none"];
+  switch (operation.op) {
+    case "snapshot":
+      if (answer.outcome !== "read" || answer.next === undefined) return UNREADABLE;
+      return reply(
+        true,
+        "The page as text. Use the references in brackets with the other preview tools.",
+        answer.next,
+      );
+    case "click":
+      if (answer.outcome === "gone") return reply(false, gone(operation.ref));
+      if (answer.outcome === "disabled") {
+        return reply(false, `${operation.ref} is disabled, so it was not clicked.`);
+      }
+      if (answer.outcome !== "clicked") return UNREADABLE;
+      return reply(true, `Clicked ${operation.ref}.`);
+    case "type":
+      if (answer.outcome === "gone") return reply(false, gone(operation.ref));
+      if (answer.outcome === "not-editable") {
+        return reply(false, `${operation.ref} does not take typed text.`);
+      }
+      if (answer.outcome !== "typed") return UNREADABLE;
+      return reply(
+        true,
+        `Typed ${operation.text.length} character${operation.text.length === 1 ? "" : "s"} into ${operation.ref}.${operation.submit ? effect : ""}`,
+      );
+    case "fill": {
+      const results = answer.fields;
+      if (
+        answer.outcome !== "filled" ||
+        results === undefined ||
+        results.length !== operation.fields.length
+      ) {
+        return UNREADABLE;
+      }
+      const done = results.filter((result) => FIELD_RESULTS[result].done).length;
+      const each = results.map(
+        (result, index) => `${operation.fields[index]?.ref}: ${FIELD_RESULTS[result].text}`,
+      );
+      return reply(
+        done === results.length,
+        `Filled ${done} of ${results.length} field${results.length === 1 ? "" : "s"} (${each.join("; ")}).`,
+      );
+    }
+    case "press":
+      if (answer.outcome === "gone" && operation.ref !== null) {
+        return reply(false, gone(operation.ref));
+      }
+      if (answer.outcome !== "pressed") return UNREADABLE;
+      return reply(
+        true,
+        `Pressed ${operation.key}${operation.ref === null ? "" : ` on ${operation.ref}`}.${effect}`,
+      );
+  }
+}
+
+/** The code the page's isolated world runs for one operation. */
 export function pageCall(operation: PageOperation, key: string): string {
   return `(${PAGE_SCRIPT})(${JSON.stringify(operation)}, ${JSON.stringify(key)})`;
 }
 
 /**
  * Plain JavaScript, as a string: a bundler's helpers must never end up in it. Every name it uses
- * is its own or the page's.
+ * is its own or the DOM's.
  */
 export const PAGE_SCRIPT = String.raw`function (call, key) {
   "use strict";
@@ -72,16 +212,20 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
   var doc = document;
   var MAX_NODES = 20000;
   var MAX_REFS = 2000;
+  var MAX_NUMBER = ${MAX_REF_NUMBER};
+  var MAX_KEPT = 20000;
   var ROLES = { button: 1, link: 1, checkbox: 1, radio: 1, "switch": 1, tab: 1, menuitem: 1,
     menuitemcheckbox: 1, menuitemradio: 1, option: 1, textbox: 1, searchbox: 1, combobox: 1,
     listbox: 1, slider: 1, spinbutton: 1, treeitem: 1 };
   var SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, HEAD: 1, META: 1, LINK: 1, svg: 1, SVG: 1 };
   var BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|BR|CAPTION|DD|DETAILS|DIALOG|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|HEADER|HR|LABEL|LEGEND|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|UL)$/;
 
+  // References: each element seen keeps its own (ids), and each reference names one element
+  // (map). Numbers only go up, so a reference is never given to another element.
   function store() {
     var found = w[key];
-    if (!found || typeof found !== "object" || !(found.map instanceof Map)) {
-      found = { map: new Map(), next: 1 };
+    if (!found || typeof found !== "object" || !(found.map instanceof Map) || !(found.ids instanceof WeakMap)) {
+      found = { map: new Map(), ids: new WeakMap(), next: 1 };
       try {
         Object.defineProperty(w, key, { value: found, configurable: true, writable: true, enumerable: false });
       } catch (e) {
@@ -211,10 +355,29 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
     return (roleOf(el) || el.tagName.toLowerCase()) + " " + quote(nameOf(el));
   }
 
-  function snapshot(maxChars) {
+  function snapshot(maxChars, first) {
     var refs = store();
-    refs.map = new Map();
-    refs.next = 1;
+    if (typeof first === "number" && refs.next < first) refs.next = first;
+    // An element that left the page takes its reference with it.
+    refs.map.forEach(function (el, ref) { if (!el.isConnected) refs.map.delete(ref); });
+    var given = 0;
+    var capped = false;
+    var spent = false;
+    function refFor(el) {
+      if (given >= MAX_REFS) { capped = true; return null; }
+      var ref = refs.ids.get(el);
+      if (!ref) {
+        if (refs.next > MAX_NUMBER) { spent = true; return null; }
+        ref = "e" + refs.next;
+        refs.next += 1;
+        refs.ids.set(el, ref);
+      }
+      // Kept newest last, so the oldest go first past MAX_KEPT.
+      refs.map.delete(ref);
+      refs.map.set(ref, el);
+      given += 1;
+      return ref;
+    }
     var lines = [];
     var size = 0;
     var cut = false;
@@ -264,12 +427,9 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
         var line = "- " + role + " " + quote(nameOf(el));
         var more = details(el, role);
         if (more.length > 0) line += " " + more.join(", ");
-        if (refs.next <= MAX_REFS) {
-          var ref = "e" + refs.next;
-          refs.next += 1;
-          refs.map.set(ref, el);
-          line += " [" + ref + "]";
-        }
+        var ref = refFor(el);
+        // Said when there is none, so page text at a line's end never reads as a reference.
+        line += ref ? " [" + ref + "]" : " [no reference]";
         emit(line);
         // Its text is its name: only what can be acted on inside it is read.
         if (role !== "clickable") { walkChildren(el, true); return; }
@@ -296,19 +456,19 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
     if (doc.body) walk(doc.body, false);
     flush();
     var text = lines.join("\n");
+    while (refs.map.size > MAX_KEPT) refs.map.delete(refs.map.keys().next().value);
     if (cut) text += "\n(The page goes on; only its start was read.)";
-    if (refs.next > MAX_REFS) text += "\n(Only the first " + MAX_REFS + " elements have references.)";
+    if (capped) text += "\n(Only the first " + MAX_REFS + " elements have references.)";
+    if (spent) text += "\n(This page has used every reference number, so its newer elements have none.)";
     if (text === "") text = "(The page shows no text.)";
-    return { ok: true, note: "The page as text. Use the references in brackets with the other preview tools.", content: text };
+    return { outcome: "read", next: refs.next, content: text };
   }
 
   function find(ref) {
     var el = store().map.get(ref);
     return el && el.isConnected ? el : null;
   }
-  function gone(ref) {
-    return { ok: false, note: ref + " is not in the page now. Take a new PreviewSnapshot and use its references.", content: null };
-  }
+  var GONE = { outcome: "gone", content: null };
   function mouse(el, type, pointer) {
     var rect = el.getBoundingClientRect();
     var init = { bubbles: true, cancelable: true, composed: true, button: 0,
@@ -324,9 +484,9 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
   }
   function click(ref) {
     var el = find(ref);
-    if (!el) return gone(ref);
-    if (el.disabled === true) return { ok: false, note: "The " + describe(el) + " is disabled.", content: null };
-    var what = describe(el);
+    if (!el) return GONE;
+    var what = ref + ": " + describe(el);
+    if (el.disabled === true) return { outcome: "disabled", content: what };
     try { el.scrollIntoView({ block: "center", inline: "center" }); } catch (e) {}
     mouse(el, "pointerdown", true);
     mouse(el, "mousedown", false);
@@ -334,7 +494,7 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
     mouse(el, "pointerup", true);
     mouse(el, "mouseup", false);
     el.click();
-    return { ok: true, note: "Clicked the " + what + ".", content: null };
+    return { outcome: "clicked", content: what };
   }
   function prototypeOf(el) {
     var tag = el.tagName;
@@ -377,17 +537,16 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
   }
   function type(ref, text, submit) {
     var el = find(ref);
-    if (!el) return gone(ref);
+    if (!el) return GONE;
+    var what = ref + ": " + describe(el);
     if (!editable(el) || el.disabled === true || el.readOnly === true) {
-      return { ok: false, note: "The " + describe(el) + " does not take typed text.", content: null };
+      return { outcome: "not-editable", content: what };
     }
-    var what = describe(el);
     if (typeof el.focus === "function") el.focus({ preventScroll: true });
     caretAtEnd(el);
     if (text !== "") insert(el, text);
-    var note = "Typed " + text.length + " characters into the " + what + ".";
-    if (submit) note += press("Enter", null, el).effect;
-    return { ok: true, note: note, content: null };
+    var effect = submit ? press("Enter", null, el).effect : "none";
+    return { outcome: "typed", effect: effect, content: what };
   }
   function chooseOption(el, value) {
     var wanted = String(value);
@@ -411,30 +570,27 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
     return true;
   }
   function fill(fields) {
-    var notes = [];
-    var failed = 0;
+    var results = [];
     for (var i = 0; i < fields.length; i++) {
       var field = fields[i];
       var el = find(field.ref);
-      if (!el) { failed += 1; notes.push(field.ref + ": not in the page now"); continue; }
+      if (!el) { results.push("gone"); continue; }
       var role = roleOf(el);
-      if (el.disabled === true) { failed += 1; notes.push(field.ref + ": disabled"); continue; }
+      if (el.disabled === true) { results.push("disabled"); continue; }
       if (typeof field.value === "boolean") {
         if (role === "checkbox" || role === "radio" || role === "switch") {
           if (checkedOf(el) !== field.value) el.click();
-          notes.push(field.ref + ": " + (checkedOf(el) ? "checked" : "not checked"));
+          results.push(checkedOf(el) ? "checked" : "not-checked");
         } else {
-          failed += 1;
-          notes.push(field.ref + ": true or false is only for a check box, radio button or switch");
+          results.push("not-a-box");
         }
         continue;
       }
       if (el.tagName === "SELECT") {
-        if (chooseOption(el, field.value)) notes.push(field.ref + ": chose " + quote(clean(field.value, 80)));
-        else { failed += 1; notes.push(field.ref + ": no option " + quote(clean(field.value, 80))); }
+        results.push(chooseOption(el, field.value) ? "chose" : "no-option");
         continue;
       }
-      if (!editable(el) || el.readOnly === true) { failed += 1; notes.push(field.ref + ": does not take a value"); continue; }
+      if (!editable(el) || el.readOnly === true) { results.push("no-value"); continue; }
       if (typeof el.focus === "function") el.focus({ preventScroll: true });
       if (el.isContentEditable) {
         el.textContent = field.value;
@@ -444,10 +600,9 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
         inputEvent(el, "insertReplacementText", field.value);
         el.dispatchEvent(new w.Event("change", { bubbles: true }));
       }
-      notes.push(field.ref + ": set");
+      results.push("set");
     }
-    var done = fields.length - failed;
-    return { ok: failed === 0, note: "Filled " + done + " of " + fields.length + " fields (" + notes.join("; ") + ").", content: null };
+    return { outcome: "filled", fields: results, content: null };
   }
   var CODES = { Enter: "Enter", Tab: "Tab", Escape: "Escape", Backspace: "Backspace", Delete: "Delete",
     Space: "Space", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight",
@@ -470,7 +625,7 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
     var mods = { Shift: false, Control: false, Alt: false, Meta: false };
     for (var i = 0; i < parts.length; i++) mods[parts[i]] = true;
     var target = given || (ref ? find(ref) : null);
-    if (ref && !target) return { result: gone(ref), effect: "" };
+    if (ref && !target) return { result: GONE, effect: "none" };
     if (target && ref && typeof target.focus === "function") target.focus({ preventScroll: true });
     if (!target) target = doc.activeElement || doc.body;
     var keyValue = name === "Space" ? " " : name;
@@ -478,13 +633,16 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
     if (keyValue.length === 1 && mods.Shift) keyValue = keyValue.toUpperCase();
     var init = { key: keyValue, code: code, bubbles: true, cancelable: true, composed: true,
       shiftKey: mods.Shift, ctrlKey: mods.Control, altKey: mods.Alt, metaKey: mods.Meta };
+    var lines = [];
+    if (target !== doc.body) lines.push("Pressed on: " + describe(target));
     var go = target.dispatchEvent(new w.KeyboardEvent("keydown", init));
-    var effect = go ? defaultAction(target, name, keyValue, mods) : " The page handled it.";
+    var effect = go ? defaultAction(target, name, keyValue, mods, lines) : "handled";
     target.dispatchEvent(new w.KeyboardEvent("keyup", init));
-    var on = target === doc.body ? "" : " on the " + describe(target);
-    return { result: { ok: true, note: "Pressed " + spec + on + "." + effect, content: null }, effect: effect };
+    return { result: { outcome: "pressed", effect: effect, content: lines.join("\n") }, effect: effect };
   }
-  function defaultAction(target, name, keyValue, mods) {
+  // What the browser would have done; the answer is one of main's fixed effects, and what the
+  // page names goes in lines.
+  function defaultAction(target, name, keyValue, mods, lines) {
     var role = roleOf(target);
     var tag = target.tagName;
     var command = mods.Meta || mods.Control;
@@ -492,68 +650,70 @@ export const PAGE_SCRIPT = String.raw`function (call, key) {
       if (editable(target)) {
         if (typeof target.select === "function") target.select();
         else { try { doc.execCommand("selectAll"); } catch (e) {} }
-        return " Selected everything in it.";
+        return "selected-all";
       }
-      return "";
+      return "none";
     }
-    if (command || mods.Alt) return "";
+    if (command || mods.Alt) return "none";
     if (name === "Enter") {
       if (tag === "INPUT" && target.form && editable(target)) {
         if (typeof target.form.requestSubmit === "function") target.form.requestSubmit();
         else target.form.submit();
-        return " That submitted its form.";
+        return "submitted";
       }
-      if (tag === "TEXTAREA" || target.isContentEditable) { insert(target, "\n"); return " That started a new line."; }
+      if (tag === "TEXTAREA" || target.isContentEditable) { insert(target, "\n"); return "new-line"; }
       if (role === "button" || role === "link" || role === "clickable" || role === "menuitem" || role === "tab") {
         target.click();
-        return " That activated it.";
+        return "activated";
       }
-      return "";
+      return "none";
     }
     if (name === "Space") {
-      if (editable(target)) { insert(target, " "); return " That typed a space."; }
+      if (editable(target)) { insert(target, " "); return "space"; }
       if (role === "button" || role === "checkbox" || role === "radio" || role === "switch" || role === "clickable") {
         target.click();
-        return " That activated it.";
+        return "activated";
       }
-      return "";
+      return "none";
     }
     if (name === "Tab") {
       var list = focusables();
-      if (list.length === 0) return "";
+      if (list.length === 0) return "none";
       var index = list.indexOf(doc.activeElement);
       var next = mods.Shift ? (index <= 0 ? list.length - 1 : index - 1) : (index + 1) % list.length;
       list[next].focus();
-      return " The focus moved to the " + describe(list[next]) + ".";
+      lines.push("Focus moved to: " + describe(list[next]));
+      return "focus-moved";
     }
     if (name === "Backspace" || name === "Delete") {
-      if (!editable(target)) return "";
+      if (!editable(target)) return "none";
       var done = false;
       try { done = doc.execCommand(name === "Backspace" ? "delete" : "forwardDelete") === true; } catch (e) {}
       if (!done && name === "Backspace" && !target.isContentEditable) {
         setProperty(target, "value", target.value.slice(0, -1));
         inputEvent(target, "deleteContentBackward", null);
       }
-      return " That deleted a character.";
+      return "deleted";
     }
     if ((name === "ArrowDown" || name === "ArrowUp") && tag === "SELECT") {
       var to = target.selectedIndex + (name === "ArrowDown" ? 1 : -1);
-      if (to < 0 || to >= target.options.length) return "";
+      if (to < 0 || to >= target.options.length) return "none";
       setProperty(target, "selectedIndex", to);
       target.dispatchEvent(new w.Event("input", { bubbles: true, composed: true }));
       target.dispatchEvent(new w.Event("change", { bubbles: true }));
-      return " That chose " + quote(clean(target.options[to].label || target.options[to].text, 80)) + ".";
+      lines.push("Chosen: " + quote(clean(target.options[to].label || target.options[to].text, 80)));
+      return "chose";
     }
-    if (keyValue.length === 1 && editable(target)) { insert(target, keyValue); return " That typed it."; }
-    return "";
+    if (keyValue.length === 1 && editable(target)) { insert(target, keyValue); return "typed"; }
+    return "none";
   }
 
   switch (call.op) {
-    case "snapshot": return snapshot(call.maxChars);
+    case "snapshot": return snapshot(call.maxChars, call.first);
     case "click": return click(call.ref);
     case "type": return type(call.ref, call.text, call.submit);
     case "fill": return fill(call.fields);
     case "press": return press(call.key, call.ref, null).result;
-    default: return { ok: false, note: "Unknown operation.", content: null };
+    default: return null;
   }
 }`;

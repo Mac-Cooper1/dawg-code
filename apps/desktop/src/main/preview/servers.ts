@@ -11,11 +11,12 @@
  * version managers are often set up. Startup files that never finish (one that waits for input,
  * or starts another program) stop the server after `shellTimeoutMs`: the script prints a marker
  * once they are done, which the server's output leaves out. The shell's script is fixed
- * (`SERVER_SCRIPT`): once the shell has read its startup files, it prints the marker, exports the
- * entry's variables and PORT, given as words, then becomes the command. So no variable of the entry's (ZDOTDIR,
- * BASH_ENV, ...) can point the shell's startup at the project's files; and every variable is
- * shown to the person before they approve the entry. It runs in the entry's folder, resolved
- * through links and refused when it leads outside the project.
+ * (`SERVER_SCRIPT`): once the shell has read its startup files, it prints the marker, goes back to
+ * the entry's folder (a `.zshrc` may change folder), exports the entry's variables and PORT, given
+ * as words, then becomes the command. So no variable of the entry's (ZDOTDIR, BASH_ENV, ...) can
+ * point the shell's startup at the project's files; and every variable is shown to the person
+ * before they approve the entry. It runs in the entry's folder, resolved through links and refused
+ * when it leads outside the project; the shell starts there too.
  *
  * Round 9: a worktree session's servers come from the worktree's own launch files and run in the
  * worktree (`folder`); the entries still need the project's approval (the hash names the file
@@ -150,6 +151,8 @@ interface Attempt {
   cancelled: boolean;
 }
 
+/** How long a server may take to listen. PreviewStart then opens its page, within the engine's wait. */
+export const SERVER_READY_MS = 120_000;
 const OUTPUT_LINES = 40;
 const LINE_CHARS = 500;
 const SHELLS = /\/(zsh|bash|sh|ksh|dash)$/;
@@ -161,14 +164,29 @@ export function serverShell(env: NodeJS.ProcessEnv): string {
 }
 
 /**
- * The login shell's whole script. Its words come after it: the marker, `NAME=value` pairs, `--`,
- * then the command and its arguments. It runs after the shell's startup files: it prints the
- * marker on a line of its own (round 9), exports each pair, then becomes the command. It reads
- * only its positional words, so no variable it exports changes what it does; a pair always holds
- * "=", so none is the `--`.
+ * The login shell's whole script. Its words come after it: the marker, the entry's folder,
+ * `NAME=value` pairs, `--`, then the command and its arguments. It runs after the shell's startup
+ * files: it prints the marker on a line of its own (round 9), goes back to the folder, exports
+ * each pair, then becomes the command. It reads only its positional words, so no variable it
+ * exports changes what it does; a pair always holds "=", so none is the `--`.
+ *
+ * Going back (review, round 9): startup files may change folder (`cd ~/code` is common), and the
+ * approved command must run in the folder the person was shown. They may also replace `cd` with a
+ * function or an alias, so the script asks for the shell's own: `command cd` in bash, dash and
+ * ksh, and in zsh, where that names a program, `cd` without its function (the backslashes keep
+ * aliases out). What counts is the check after it: unless the shell is in that very folder
+ * (`-ef`), nothing runs.
  */
-export const SERVER_SCRIPT =
-  'printf \'\\n%s\\n\' "$1" >&2; shift; while [ "$1" != "--" ]; do export "$1"; shift; done; shift; exec "$@"';
+export const SERVER_SCRIPT = [
+  `printf '\\n%s\\n' "$1" >&2`,
+  '[ . -ef "$2" ] || \\command \\cd -- "$2" 2>/dev/null',
+  '[ . -ef "$2" ] || { \\unset -f cd 2>/dev/null; \\cd -- "$2"; }',
+  `[ . -ef "$2" ] || { printf '%s\\n' "The shell could not go back to $2 after its startup files." >&2; exit 1; }`,
+  "shift 2",
+  'while [ "$1" != "--" ]; do export "$1"; shift; done',
+  "shift",
+  'exec "$@"',
+].join("; ");
 
 /**
  * Round 9: the folder whose launch files a start uses: the project's own, or one of its session
@@ -182,11 +200,13 @@ export function serverHome(projectDir: string, folder: string | undefined): stri
 }
 
 /**
- * The argument list for the shell: the variables, the command and its arguments stay words. A
- * login shell that is interactive too (round 9), so it reads `.zshrc` as a terminal's would.
+ * The argument list for the shell: the folder, the variables, the command and its arguments stay
+ * words. A login shell that is interactive too (round 9), so it reads `.zshrc` as a terminal's
+ * would. `folder` is the entry's checked folder (`checkFolder`), where the command runs.
  */
 export function shellArgs(
   command: { executable: string; args: string[] },
+  folder: string,
   env: Record<string, string> = {},
   marker = "dawg-preview-ready",
 ): string[] {
@@ -198,6 +218,7 @@ export function shellArgs(
     SERVER_SCRIPT,
     "dawg-preview",
     marker,
+    folder,
     ...pairs,
     "--",
     command.executable,
@@ -395,7 +416,7 @@ export function createServerService(options: ServerServiceOptions): ServerServic
   const portInUse = options.portInUse ?? loopbackPortInUse;
   const freePort = options.freePort ?? findFreePort;
   const resolveFolder = options.checkFolder ?? checkFolder;
-  const readyTimeoutMs = options.readyTimeoutMs ?? 120_000;
+  const readyTimeoutMs = options.readyTimeoutMs ?? SERVER_READY_MS;
   const pollMs = options.pollMs ?? 250;
   const killAfterMs = options.killAfterMs ?? 3000;
   const groupPollMs = options.groupPollMs ?? 250;
@@ -555,6 +576,7 @@ export function createServerService(options: ServerServiceOptions): ServerServic
         shell,
         shellArgs(
           { executable: config.command.executable, args },
+          cwd,
           exportedEnv(config.env, port),
           marker,
         ),

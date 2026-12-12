@@ -69,7 +69,7 @@ export class AutoVerify {
     if (turn.signal.aborted || !status.ok || status.page === null || status.autoVerify !== true) {
       return null;
     }
-    return autoVerifyNote(status.page.url, this.#options.vision());
+    return autoVerifyNote(this.#options.vision());
   }
 
   #turn(turnId: string): void {
@@ -80,13 +80,16 @@ export class AutoVerify {
   }
 }
 
-/** dawg's note to the model. */
-export function autoVerifyNote(url: string, vision: boolean): string {
+/**
+ * dawg's note to the model. Review (round 9): it never names the page's address or title, which
+ * the page can set to any text; the model reads those with the tools, inside the page block.
+ */
+export function autoVerifyNote(vision: boolean): string {
   const look = vision
     ? "read the page with PreviewSnapshot and look at it with PreviewScreenshot"
     : "read the page with PreviewSnapshot";
   return [
-    `You changed files in this turn, and this session's preview shows ${url}.`,
+    "You changed files in this turn, and this session's preview has a page open.",
     `Before you finish, check that the change works there: ${look}, and look for errors with PreviewConsole. Fix what you find.`,
     "If the change cannot show in the preview, say so in one sentence and finish.",
   ].join(" ");
