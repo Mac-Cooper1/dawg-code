@@ -10,8 +10,12 @@
  *   a hook that runs a script after edits. Updating it once moves 1.2.0 to 1.3.0.
  * - Claude Code's `reviewer@team-tools`, read in place, whose agent grants tools and waits for
  *   one approval in dawg.
- * - dawg's marketplace `acme`, listing formatter, linter, and one on npm dawg cannot fetch;
- *   Claude Code's `team-tools`.
+ * - dawg's marketplace `acme`, listing formatter, linter, `deploy` on npm, and one in an archive
+ *   dawg cannot fetch; Claude Code's `team-tools`.
+ * - Round 9 (`plugins.config`, `plugins.configure`): `deploy` asks for values (a region among two,
+ *   a sensitive token, an optional switch), adds a `deploy-cli` command to the PATH, needs
+ *   `formatter@acme`, and stays off once installed, so turning it on asks for its values first.
+ *   A sensitive value is kept as "set" only, never sent back, as the engine does.
  * - `~/code/tally`'s `.claude/settings.json` asks for `linter@acme`, which is offered.
  *
  * Any folder, git URL or owner/repo previews as a plugin named after its last part, with one
@@ -23,6 +27,9 @@ import type {
   MethodParams,
   MethodResult,
   PluginComponent,
+  PluginConfig,
+  PluginConfigOption,
+  PluginConfigValue,
   PluginInfo,
   PluginOffer,
   PluginPreview,
@@ -54,6 +61,18 @@ function hookOf(command: string): PluginComponent {
   };
 }
 
+/** Round 9: a plugin's bin/ folder, as the engine lists it. */
+function binOf(commands: readonly string[]): PluginComponent {
+  return {
+    kind: "other",
+    name: "Commands in bin/",
+    detail: commands.join(", "),
+    status: "loaded",
+    notes: [],
+    code: true,
+  };
+}
+
 function commandOf(plugin: string, name: string, description: string): PluginComponent {
   return {
     kind: "command",
@@ -63,6 +82,48 @@ function commandOf(plugin: string, name: string, description: string): PluginCom
     notes: [],
     code: false,
   };
+}
+
+/** Round 9: what `deploy` asks for, unset. */
+function deployOptions(): PluginConfigOption[] {
+  const base = {
+    required: true,
+    sensitive: false,
+    multiple: false,
+    choices: null,
+    min: null,
+    max: null,
+    default: null,
+    set: false,
+    value: null,
+  };
+  return [
+    {
+      ...base,
+      key: "region",
+      type: "string",
+      title: "Region",
+      description: "Where it deploys",
+      choices: ["eu", "us"],
+    },
+    {
+      ...base,
+      key: "token",
+      type: "string",
+      title: "API token",
+      description: "The key for the deploy service",
+      sensitive: true,
+    },
+    {
+      ...base,
+      key: "verbose",
+      type: "boolean",
+      title: "Verbose",
+      description: "Print each step",
+      required: false,
+      default: false,
+    },
+  ];
 }
 
 /** "acme/plugins" and "https://example.com/acme/tools.git" → "plugins", "tools". */
@@ -81,6 +142,8 @@ export class MockPlugins {
   readonly #previews = new Map<string, PluginPreview>();
   /** Plugins updated once: the next update finds them at the latest. */
   readonly #updated = new Set<string>();
+  /** Round 9: the values saved per plugin; a sensitive one is kept as `true`, its text dropped. */
+  readonly #values = new Map<string, Record<string, PluginConfigValue | true>>();
   #nextPreview = 1;
 
   constructor(homeDir: string) {
@@ -163,7 +226,7 @@ export class MockPlugins {
         addedBy: "dawg",
         installLocation: `${home}/.dawg/plugins/marketplaces/acme`,
         lastUpdated: TIME,
-        pluginCount: 3,
+        pluginCount: 4,
         problems: [],
       },
       entries: [
@@ -191,11 +254,21 @@ export class MockPlugins {
           name: "deploy",
           id: "deploy@acme",
           description: "Deploys from a session",
-          version: null,
+          version: "0.3.0",
           category: null,
           source: "npm: @acme/deploy-plugin",
+          fetchable: true,
+          reason: null,
+        },
+        {
+          name: "bundle",
+          id: "bundle@acme",
+          description: "Kept in a zip archive",
+          version: null,
+          category: null,
+          source: "archive: https://example.com/bundle.zip",
           fetchable: false,
-          reason: "dawg cannot fetch plugins from npm yet.",
+          reason: "dawg does not install plugins from archives yet.",
         },
       ],
     });
@@ -347,6 +420,14 @@ export class MockPlugins {
         .map((entry) => entry.info.scope),
       defaultEnabled: true,
     };
+    // Round 9: deploy asks for values, adds a command and needs formatter.
+    if (id === "deploy@acme") {
+      preview.defaultEnabled = false;
+      preview.config = { options: 3, missing: ["Region", "API token"] };
+      preview.commands = ["deploy-cli"];
+      preview.dependencies = [this.#dependency()];
+      preview.components = [...preview.components, binOf(["deploy-cli"])];
+    }
     this.#previews.set(previewId, preview);
     return preview;
   }
@@ -381,6 +462,9 @@ export class MockPlugins {
       components: preview.components,
       installedAt: TIME,
       lastUpdated: TIME,
+      ...(preview.config === undefined ? {} : { config: preview.config }),
+      ...(preview.commands === undefined ? {} : { commands: preview.commands }),
+      ...(preview.dependencies === undefined ? {} : { dependencies: preview.dependencies }),
     };
     this.#installed.set(info.id, {
       info,
@@ -423,6 +507,81 @@ export class MockPlugins {
     }
     this.#installed.delete(params.id);
     return { scope: entry.info.scope };
+  }
+
+  /** Round 9: formatter@acme as deploy needs it. */
+  #dependency() {
+    const formatter = this.#installed.get("formatter@acme")?.info;
+    return {
+      id: "formatter@acme",
+      version: null,
+      installed: formatter !== undefined,
+      enabled: formatter?.enabled === true,
+      satisfied: formatter?.enabled === true,
+    };
+  }
+
+  /** Round 9: `plugins.config`, the values a plugin asks for and which are set. */
+  config(params: MethodParams<"plugins.config">): MethodResult<"plugins.config"> {
+    return { config: this.#config(this.#find(params.id, params.projectDir).info) };
+  }
+
+  #config(info: PluginInfo): PluginConfig {
+    if (info.id !== "deploy@acme") return { id: info.id, name: info.name, groups: [] };
+    const saved = this.#values.get(info.id) ?? {};
+    const options = deployOptions().map((option) => {
+      const value = saved[option.key];
+      return {
+        ...option,
+        set: value !== undefined,
+        value: value === undefined || value === true || option.sensitive ? null : value,
+      };
+    });
+    const missing = options
+      .filter((o) => o.required && !o.set && o.default === null)
+      .map((o) => o.key);
+    return {
+      id: info.id,
+      name: info.name,
+      groups: [{ server: null, title: info.name, options, missing }],
+    };
+  }
+
+  /** Round 9: `plugins.configure`, checked as the engine checks values. */
+  configure(params: MethodParams<"plugins.configure">): MethodResult<"plugins.configure"> {
+    const entry = this.#find(params.id, params.projectDir);
+    if (entry.info.id !== "deploy@acme" || params.server !== undefined) {
+      throw new RpcError(ErrorCodes.InvalidParams, `${params.id} asks for no values.`);
+    }
+    const options = deployOptions();
+    const saved = { ...(this.#values.get(params.id) ?? {}) };
+    for (const [key, value] of Object.entries(params.values)) {
+      const option = options.find((o) => o.key === key);
+      if (option === undefined) {
+        throw new RpcError(ErrorCodes.InvalidParams, `It asks for no value named ${key}.`);
+      }
+      if (option.choices !== null && !option.choices.includes(String(value))) {
+        throw new RpcError(
+          ErrorCodes.InvalidParams,
+          `${option.title} should be one of: ${option.choices.join(", ")}.`,
+        );
+      }
+      if (option.required && String(value).trim() === "") {
+        throw new RpcError(ErrorCodes.InvalidParams, `${option.title} is required.`);
+      }
+      saved[key] = option.sensitive ? true : value;
+    }
+    for (const key of params.clear ?? []) delete saved[key];
+    this.#values.set(params.id, saved);
+    const config = this.#config(entry.info);
+    const missing = config.groups[0]?.options
+      .filter((o) => o.required && !o.set && o.default === null)
+      .map((o) => o.title);
+    entry.info = {
+      ...entry.info,
+      config: { options: 3, missing: missing ?? [] },
+    };
+    return { config };
   }
 
   setEnabled(params: MethodParams<"plugins.setEnabled">): MethodResult<"plugins.setEnabled"> {

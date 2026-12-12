@@ -1,3 +1,30 @@
+export {
+  type ArchiveEntry,
+  ArchiveError,
+  type ArchiveLimits,
+  DEFAULT_ARCHIVE_LIMITS,
+  entryNameProblem,
+  extractTarGz,
+  extractZip,
+  readZip,
+  writeZip,
+} from "./archive.ts";
+export { buildTarGz, buildZip, type TestArchiveEntry } from "./archive-writer.ts";
+export {
+  PLUGIN_BINS_DIR,
+  type PluginBin,
+  type PluginBinFile,
+  pluginBinDir,
+} from "./bin.ts";
+export { BUNDLES_DIR, type BundleRead, bundleDir, readBundle } from "./bundles.ts";
+export {
+  dependencyId,
+  describeDependency,
+  type PluginDependency,
+  parseVersion,
+  readDependencies,
+  satisfies,
+} from "./dependencies.ts";
 export { type PluginFiles, pluginFiles } from "./files.ts";
 export {
   componentPath,
@@ -20,9 +47,12 @@ export {
   marketplaceNameProblem,
   type PluginSource,
   readMarketplace,
+  readNpmSource,
   readPluginSource,
+  readSettingsMarketplace,
 } from "./marketplace.ts";
 export {
+  type PluginBundle,
   type PluginLspServer,
   type PluginMcpServer,
   type PluginRead,
@@ -32,6 +62,9 @@ export {
 } from "./read.ts";
 export { pluginsReportProvider } from "./report.ts";
 export {
+  configSummary,
+  dependencyInfo,
+  missingTitles,
   type PluginComponents,
   type PluginContext,
   pluginInfo,
@@ -43,6 +76,7 @@ export {
   type PluginSetting,
   type PluginSettingScope,
   type PluginSettings,
+  readInlineOffer,
   readPluginSettings,
 } from "./settings.ts";
 export {
@@ -72,6 +106,29 @@ export {
   readKnownMarketplaces,
   readPluginConsent,
 } from "./store.ts";
+export {
+  checkUserConfigValue,
+  emptySavedConfig,
+  hideSecrets,
+  MAX_USER_CONFIG_VALUE_CHARS,
+  mergeSavedConfigs,
+  ownValue,
+  PLUGIN_CONFIG_FILE,
+  type PluginSecrets,
+  type PluginValuesInput,
+  pluginConfigFile,
+  readClaudePluginConfigs,
+  readSavedPluginConfigs,
+  readUserConfigSchema,
+  type SavedPluginConfig,
+  type SavedUserConfig,
+  sensitiveTexts,
+  type UserConfigOption,
+  type UserConfigType,
+  type UserConfigValue,
+  type UserConfigValues,
+  valuesInForce,
+} from "./user-config.ts";
 export {
   mentionsPluginData,
   type PluginVariables,

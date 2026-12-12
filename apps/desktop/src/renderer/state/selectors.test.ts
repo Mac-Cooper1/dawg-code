@@ -225,6 +225,27 @@ describe("selectSidebar", () => {
     expect(byId.fix?.worktree).toBe(false);
   });
 
+  it("marks the session shown beside the selected one in a split view (round 9)", () => {
+    const single = mockupState();
+    expect(Object.values(rows(single)).filter((row) => row.shownBeside)).toEqual([]);
+    const split = (focused: "left" | "right"): AppStore => ({
+      ...single,
+      layout: {
+        ...single.layout,
+        selectedSessionId: focused === "left" ? "fix" : "csv",
+        split: { left: "fix", right: "csv", focused, ratio: 0.5 },
+      },
+    });
+    const left = rows(split("left"));
+    expect([left.fix?.selected, left.fix?.shownBeside]).toEqual([true, false]);
+    expect([left.csv?.selected, left.csv?.shownBeside]).toEqual([false, true]);
+    expect(Object.values(left).filter((row) => row.selected || row.shownBeside)).toHaveLength(2);
+    // Focus moves to the other side: the marks follow it.
+    const right = rows(split("right"));
+    expect([right.fix?.selected, right.fix?.shownBeside]).toEqual([false, true]);
+    expect([right.csv?.selected, right.csv?.shownBeside]).toEqual([true, false]);
+  });
+
   it("groups by project, newest activity first", () => {
     const groups = selectSidebar(mockupState(), NOW);
     expect(groups.map((group) => [group.name, group.displayPath])).toEqual([

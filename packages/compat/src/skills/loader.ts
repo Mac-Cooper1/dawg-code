@@ -49,6 +49,7 @@ export const DAWG_COMMAND_NAMES: readonly string[] = [
   "permissions",
   "plan",
   "plugin",
+  "reload-plugins",
   "rename",
   "reset",
   "resume",

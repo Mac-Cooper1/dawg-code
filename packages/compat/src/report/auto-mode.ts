@@ -3,12 +3,17 @@
  * `autoMode` key or turns auto mode off, saying what dawg does with it. Auto mode's settings are
  * read only from the person's own files, as documented (code.claude.com/docs/en/permission-modes,
  * "auto"), so a project's `autoMode` is listed as not used. The docs also name managed settings;
- * dawg has none (review, round 7), and the items say so.
+ * dawg has none (review, round 7), and the items say so. Round 9: and one for each file whose `env`
+ * sets `CLAUDE_CODE_AUTO_MODE_MODEL`, the model of the check, mapped as other model names are.
  */
 import { resolve } from "node:path";
 import type { CompatItem } from "@dawg/protocol";
 import { settingsFilePaths } from "../settings/load.ts";
-import { type AutoModeFileSettings, readSettingsFile } from "../settings/parse.ts";
+import {
+  AUTO_MODE_MODEL_ENV,
+  type AutoModeFileSettings,
+  readSettingsFile,
+} from "../settings/parse.ts";
 import { sentence } from "./files.ts";
 import type { ReportProvider } from "./types.ts";
 
@@ -87,6 +92,23 @@ export const autoModeReportProvider: ReportProvider = async (context) => {
               ],
             },
       );
+    }
+    const model = read.env[AUTO_MODE_MODEL_ENV]?.trim() ?? "";
+    if (model !== "") {
+      items.push({
+        kind: "other",
+        name: `Auto mode's model (${AUTO_MODE_MODEL_ENV})`,
+        source,
+        status: spec.source === "user" ? "partly-supported" : "not-supported",
+        notes:
+          spec.source === "user"
+            ? [
+                `Asks for “${model.slice(0, 200)}”. Model names are mapped, not obeyed: auto mode's safety check runs on the helper model when there is one, else on the session's own model.`,
+              ]
+            : [
+                `Read only from your own settings (~/.dawg/settings.json, ~/.claude/settings.json), as auto mode's settings are, so a project cannot choose the model that checks its calls.`,
+              ],
+      });
     }
     if (read.autoModeDisabled) {
       items.push({

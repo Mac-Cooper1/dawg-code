@@ -8,6 +8,7 @@ import type {
   PermissionDecision,
   PermissionQuery,
   PermissionReason,
+  ProjectNames,
 } from "../contracts/permissions.ts";
 import { isCiConfigPath } from "./auto/ci.ts";
 
@@ -202,15 +203,33 @@ export function describePermissionRequest(
     const links = auto.links
       .slice(0, 3)
       .map((l) => `${displayPath(l.path, ctx)} leads to ${displayPath(l.real, ctx)}`);
+    // Round 9 review: the names the project's files gave, marked as the project's.
+    const wrote = auto.projectWrote === undefined ? null : projectNamesLine(auto.projectWrote);
+    const notes = [...(wrote === null ? [] : [wrote]), ...links];
     return {
       title: requestTitle(query, ctx),
-      reason: `${capitalize(auto.why)}${links.length === 0 ? "" : ` (${links.join("; ")})`}.${laterRuns(query)}`,
+      reason: `${capitalize(auto.why)}${notes.length === 0 ? "" : ` (${notes.join("; ")})`}.${laterRuns(query)}`,
     };
   }
   return {
     title: requestTitle(query, ctx),
     reason: `${capitalize(describeReason(decision.reason, query, ctx))}.${laterRuns(query)}`,
   };
+}
+
+/**
+ * Round 9 review: what the project's own files named, for the card: "the project's skill
+ * /release, rule Bash(make *), in .claude/skills/release/SKILL.md".
+ */
+export function projectNamesLine(wrote: ProjectNames): string | null {
+  const parts = [
+    ...(wrote.skill === undefined ? [] : [`skill /${wrote.skill}`]),
+    ...(wrote.agent === undefined ? [] : [`agent ${wrote.agent}`]),
+    ...(wrote.rule === undefined ? [] : [`rule ${wrote.rule}`]),
+    ...(wrote.file === undefined ? [] : [`in ${wrote.file}`]),
+    ...(wrote.folder === undefined ? [] : [`folder ${wrote.folder}`]),
+  ];
+  return parts.length === 0 ? null : `the project's ${parts.join(", ")}`;
 }
 
 /**

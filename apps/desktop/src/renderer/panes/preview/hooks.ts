@@ -1,12 +1,14 @@
 /**
  * The Preview pane's links to main: the page's state and console, the offers, the launch entries,
- * and the page area's rectangle, which main lays the page over.
+ * and the page area's rectangle, which main lays the page over. Round 9: a page is the session's
+ * own (`PreviewPage`), and while something covers it the pane shows a still image of it.
  */
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import {
   PREVIEW_CONSOLE_LIMIT,
   type PreviewConsoleEntry,
   type PreviewOffer,
+  type PreviewPage,
   type PreviewRect,
   type PreviewServersState,
   type PreviewState,
@@ -14,29 +16,29 @@ import {
 import { getBridge } from "../../bridge/index.ts";
 import { useAppStoreApi } from "../../state/store.ts";
 
-/** The project's page in this window, as main last said. Null until the first answer. */
-export function usePreviewState(projectDir: string): PreviewState | null {
+/** The session's page in this window, as main last said. Null until the first answer. */
+export function usePreviewState(sessionId: string, projectDir: string): PreviewState | null {
   const [state, setState] = useState<PreviewState | null>(null);
   useEffect(() => {
     const preview = getBridge().preview;
     let current = true;
     setState(null);
     const unsubscribe = preview.onState((next) => {
-      if (next.projectDir === projectDir) setState(next);
+      if (next.sessionId === sessionId && next.projectDir === projectDir) setState(next);
     });
-    void preview.state(projectDir).then((first) => {
+    void preview.state({ sessionId, projectDir }).then((first) => {
       if (current) setState((seen) => seen ?? first);
     });
     return () => {
       current = false;
       unsubscribe();
     };
-  }, [projectDir]);
+  }, [sessionId, projectDir]);
   return state;
 }
 
 /** The page's console, newest last, at most `PREVIEW_CONSOLE_LIMIT` lines. */
-export function usePreviewConsole(projectDir: string): PreviewConsoleEntry[] {
+export function usePreviewConsole(sessionId: string, projectDir: string): PreviewConsoleEntry[] {
   const [entries, setEntries] = useState<PreviewConsoleEntry[]>([]);
   useEffect(() => {
     const preview = getBridge().preview;
@@ -50,10 +52,10 @@ export function usePreviewConsole(projectDir: string): PreviewConsoleEntry[] {
       return next.length > PREVIEW_CONSOLE_LIMIT ? next.slice(-PREVIEW_CONSOLE_LIMIT) : next;
     };
     const unsubscribe = preview.onConsole((event) => {
-      if (event.projectDir !== projectDir) return;
+      if (event.sessionId !== sessionId || event.projectDir !== projectDir) return;
       setEntries((list) => merge(event.reset ? [] : list, event.entries));
     });
-    void preview.console(projectDir).then((first) => {
+    void preview.console({ sessionId, projectDir }).then((first) => {
       if (!current) return;
       setEntries((list) => {
         const before = first.filter(
@@ -66,7 +68,7 @@ export function usePreviewConsole(projectDir: string): PreviewConsoleEntry[] {
       current = false;
       unsubscribe();
     };
-  }, [projectDir]);
+  }, [sessionId, projectDir]);
   return entries;
 }
 
@@ -92,8 +94,14 @@ export function usePreviewOffers(): PreviewOffer[] {
   return offers;
 }
 
-/** The project's launch entries; read again when main says they changed, or a trust dialog closes. */
-export function usePreviewServers(projectDir: string): {
+/**
+ * The launch entries of the session's folder (round 9: a worktree's own; else the project's),
+ * approved for the project; read again when main says they changed, or a trust dialog closes.
+ */
+export function usePreviewServers(
+  projectDir: string,
+  folder: string,
+): {
   state: PreviewServersState | null;
   refresh(): void;
 } {
@@ -103,17 +111,17 @@ export function usePreviewServers(projectDir: string): {
   const refresh = useCallback(() => {
     const id = ++ask.current;
     void getBridge()
-      .preview.servers(projectDir)
+      .preview.servers(folder === projectDir ? { projectDir } : { projectDir, folder })
       .then((next) => {
         if (id === ask.current) setState(next);
       })
       .catch(() => {});
-  }, [projectDir]);
+  }, [projectDir, folder]);
   useEffect(() => {
     setState(null);
     refresh();
     const unsubscribe = getBridge().preview.onServersChanged((changed) => {
-      if (changed === projectDir) refresh();
+      if (changed === folder) refresh();
     });
     // An approval given in the trust dialog changes what can start.
     const unwatch = store.subscribe((next, previous) => {
@@ -123,7 +131,7 @@ export function usePreviewServers(projectDir: string): {
       unsubscribe();
       unwatch();
     };
-  }, [projectDir, refresh, store]);
+  }, [folder, refresh, store]);
   return { state, refresh };
 }
 
@@ -161,31 +169,64 @@ const MEASURE_MS = 250;
 
 /**
  * Tells main where the page area is while the page should show, and null otherwise: when it
- * should not, when something covers it, and when the pane goes away.
+ * should not, when something covers it, and when the pane goes away. Round 9: while something
+ * covers it, the answer is a still image of the page (a data URL) for the pane to show in its
+ * place, since main's view cannot go under the app's own dialogs and menus.
  */
 export function usePageBounds(
   ref: RefObject<HTMLElement | null>,
-  projectDir: string,
+  page: PreviewPage,
   show: boolean,
-): void {
+): string | null {
   const last = useRef<string | null>(null);
+  const [still, setStill] = useState<string | null>(null);
+  const { sessionId, projectDir } = page;
   useEffect(() => {
     const preview = getBridge().preview;
+    const at = { sessionId, projectDir };
+    let current = true;
+    let covered = false;
     const send = (rect: PreviewRect | null) => {
-      const key = `${projectDir} ${JSON.stringify(rect)}`;
+      const key = `${sessionId} ${projectDir} ${JSON.stringify(rect)}`;
       if (key === last.current) return;
       last.current = key;
-      preview.setBounds(projectDir, rect);
+      preview.setBounds(at, rect);
     };
+    const cover = (on: boolean) => {
+      if (on === covered) return;
+      covered = on;
+      if (!on) {
+        setStill(null);
+        return;
+      }
+      void preview
+        .still(at)
+        .then((image) => {
+          if (current && covered) setStill(image);
+        })
+        .catch(() => {});
+    };
+    setStill(null);
     if (!show) {
       send(null);
       return;
     }
     const measure = () => {
       const element = ref.current;
-      if (!element || document.visibilityState === "hidden") return send(null);
+      if (!element || document.visibilityState === "hidden") {
+        cover(false);
+        return send(null);
+      }
       const area = element.getBoundingClientRect();
-      if (area.width < 1 || area.height < 1 || isPageCovered(area, element)) return send(null);
+      if (area.width < 1 || area.height < 1) {
+        cover(false);
+        return send(null);
+      }
+      if (isPageCovered(area, element)) {
+        send(null);
+        return cover(true);
+      }
+      cover(false);
       send({ x: area.x, y: area.y, width: area.width, height: area.height });
     };
     measure();
@@ -203,6 +244,7 @@ export function usePageBounds(
     // Some moves change neither the area's size nor the page's elements (the window's width).
     const timer = setInterval(measure, MEASURE_MS);
     return () => {
+      current = false;
       resize.disconnect();
       portals.disconnect();
       window.removeEventListener("resize", frame);
@@ -210,5 +252,6 @@ export function usePageBounds(
       clearInterval(timer);
       send(null);
     };
-  }, [ref, projectDir, show]);
+  }, [ref, sessionId, projectDir, show]);
+  return still;
 }

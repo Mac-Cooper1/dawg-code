@@ -174,9 +174,8 @@ describe("reading a plugin", () => {
     ]);
     expect(read.lspServers[0]?.config.env.GOFLAGS).toBe(`-mod=${dir}`);
     expect(read.lspServers[0]?.config.env.CLAUDE_PLUGIN_ROOT).toBe(dir);
-    expect(read.components.find((c) => c.name === "Executables in bin/")?.status).toBe(
-      "not-supported",
-    );
+    // Round 9: bin/ is listed with the commands it adds (none here: its file is not executable).
+    expect(read.components.find((c) => c.name === "Commands in bin/")?.status).toBe("loaded");
     expect(read.codeHash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(read.usesData).toBe(true);
   });
@@ -228,14 +227,14 @@ describe("reading a plugin", () => {
     const dir = join(root, "plugins", "acme");
     await put(
       join(dir, ".claude-plugin", "plugin.json"),
-      json({ name: "acme", commands: ["./extra/run.md"], userConfig: { token: {} } }),
+      json({ name: "acme", commands: ["./extra/run.md"], channels: [] }),
     );
     await put(join(dir, "commands", "ignored.md"), "Ignored.\n");
     await put(join(dir, "extra", "run.md"), "Run.\n");
     const read = await readAt(dir);
     expect(read.skills.map((s) => s.name)).toEqual(["acme:run"]);
     expect(read.notes.join("\n")).toContain("Default commands/ folder is ignored");
-    expect(read.notes.join("\n")).toContain("userConfig");
+    expect(read.notes.join("\n")).toContain("channels");
   });
 
   test("invalid plugins are reported, not dropped: a bad name, an escaping path, broken JSON", async () => {
@@ -366,7 +365,8 @@ describe("marketplaces and sources", () => {
       lint: "relative",
       fmt: "github",
       deploy: "git",
-      pkg: "unfetchable",
+      // Round 9: npm packages are fetched with the person's own npm.
+      pkg: "npm",
     });
     const lint = read.entries.find((e) => e.name === "lint");
     expect(lint?.source).toMatchObject({ kind: "relative", path: join(dir, "plugins", "lint") });

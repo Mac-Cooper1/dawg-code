@@ -37,6 +37,8 @@ import {
   type AutoModeListKey,
   autoModeListsAsDocumented,
   autoModeListsWithoutDefaults,
+  autoModeModelAsked,
+  autoModeModelNote,
   autoModeRuleLabel,
   critiqueAutoMode,
   customAutoModeEntries,
@@ -359,7 +361,10 @@ async function readOwnSettings(io: Io): Promise<OwnSettings> {
 }
 
 /** Where auto mode's settings came from, for standard error. */
-function sourceLines(read: OwnSettings): string[] {
+function sourceLines(
+  read: OwnSettings,
+  env: Readonly<Record<string, string | undefined>>,
+): string[] {
   const lines = [
     "Auto mode's settings come from your own files only; their entries are combined, the first file's first:",
   ];
@@ -391,6 +396,9 @@ function sourceLines(read: OwnSettings): string[] {
       "Auto mode is turned off by permissions.disableAutoMode, so no session uses these rules now.",
     );
   }
+  // Round 9: the model the check is asked to run on, and what it comes to.
+  const model = autoModeModelNote(autoModeModelAsked(read.settings, env));
+  if (model !== null) lines.push(printable(model));
   return lines;
 }
 
@@ -400,7 +408,7 @@ function sourceLines(read: OwnSettings): string[] {
 
 async function config(io: Io): Promise<number> {
   const read = await readOwnSettings(io);
-  io.stderr.write(`${sourceLines(read).join("\n")}\n`);
+  io.stderr.write(`${sourceLines(read, io.env).join("\n")}\n`);
   const lists = autoModeListsAsDocumented(resolveAutoModeLists(read.settings.autoMode));
   io.stdout.write(`${printableJson(lists)}\n`);
   return EXIT.ok;

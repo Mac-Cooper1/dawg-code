@@ -100,6 +100,8 @@ export interface PermissionsPageProps {
   inspectAutoMode?: AutoModeRulesProps["inspect"];
   /** Round 8: "Review my rules" (`autoMode.critique`); left out, no button. */
   critiqueAutoMode?: AutoModeRulesProps["critique"];
+  /** Round 9: the helper model, to say which model checks calls; null for none. */
+  helper?: AutoModeRulesProps["helper"];
 }
 
 /** The sidebar's projects, newest activity first, for the picker. */
@@ -343,6 +345,7 @@ export function PermissionsPage(props: PermissionsPageProps) {
               refreshKey={state}
               inspect={props.inspectAutoMode}
               {...(props.critiqueAutoMode ? { critique: props.critiqueAutoMode } : {})}
+              {...(props.helper === undefined ? {} : { helper: props.helper })}
               onOpenSettings={() => {
                 api.openUserSettings().then(
                   () => undefined,

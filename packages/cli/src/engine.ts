@@ -114,6 +114,8 @@ export function buildEngine(input: {
         env: input.env ?? process.env,
       }),
     },
+    // Round 9: plugins' sensitive values, kept the same way (DAWG_CREDENTIAL_STORE picks).
+    plugins: { env: input.env ?? process.env },
     ...(options.maxTurns === null ? {} : { limits: { maxRequestsPerTurn: options.maxTurns } }),
     ...(input.assembler === undefined ? {} : { assembler: input.assembler }),
     ...(input.callbackHooks === undefined ? {} : { callbackHooks: input.callbackHooks }),

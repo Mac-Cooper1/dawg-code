@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type LaunchConfiguration, type LaunchSetup, parseLaunchText } from "@dawg/compat";
@@ -12,6 +12,7 @@ import {
   SERVER_SCRIPT,
   type ServerProcess,
   serverEnv,
+  serverHome,
   serverShell,
   shellArgs,
   spawnServer,
@@ -20,19 +21,19 @@ import {
 
 const PROJECT = "/work/app";
 
-function setupFrom(configurations: unknown[]): LaunchSetup {
+function setupFrom(configurations: unknown[], folder = PROJECT): LaunchSetup {
   const source = {
-    path: `${PROJECT}/.claude/launch.json`,
+    path: `${folder}/.claude/launch.json`,
     origin: "claude" as const,
     scope: "project" as const,
   };
   const file = parseLaunchText(
     JSON.stringify({ version: "0.0.1", configurations }),
     source,
-    PROJECT,
+    folder,
   );
   return {
-    projectDir: PROJECT,
+    projectDir: folder,
     files: [file],
     configurations: file.configurations,
     replaced: [],
@@ -81,6 +82,7 @@ function harness(
     readyTimeoutMs?: number;
     /** How long the consent check takes. */
     allowedMs?: number;
+    shellTimeoutMs?: number;
   } = {},
 ) {
   const listening = new Set<number>(options.busy ?? []);
@@ -92,11 +94,15 @@ function harness(
     child: FakeProcess;
   }[] = [];
   const asked: string[] = [];
+  const read: string[] = [];
   const changes: string[] = [];
   const service = createServerService({
-    readSetup: async () => setupFrom(configurations),
-    allowed: async (config: LaunchConfiguration) => {
-      asked.push(config.name);
+    readSetup: async (folder) => {
+      read.push(folder);
+      return setupFrom(configurations, folder);
+    },
+    allowed: async (config: LaunchConfiguration, projectDir: string) => {
+      asked.push(`${config.name} for ${projectDir}`);
       if (options.allowedMs) await wait(options.allowedMs);
       return options.allowed ?? true;
     },
@@ -114,9 +120,11 @@ function harness(
     readyTimeoutMs: options.readyTimeoutMs ?? 2000,
     killAfterMs: 20,
     groupPollMs: 5,
+    marker: () => "MARK",
+    ...(options.shellTimeoutMs === undefined ? {} : { shellTimeoutMs: options.shellTimeoutMs }),
   });
-  service.onChange((projectDir) => changes.push(projectDir));
-  return { service, spawned, listening, asked, changes };
+  service.onChange((folder) => changes.push(folder));
+  return { service, spawned, listening, asked, read, changes };
 }
 
 /** A server that started and listens, with its process group. */
@@ -143,12 +151,18 @@ const WEB = {
 describe("helpers", () => {
   it("keeps the command's words and the variables apart from the shell's text", () => {
     expect(
-      shellArgs({ executable: "npm", args: ["run", "dev; rm -rf ~"] }, { A: "$(id)", PORT: "1" }),
+      shellArgs({ executable: "npm", args: ["run", "dev; rm -rf ~"] }, "/work/my app", {
+        A: "$(id)",
+        PORT: "1",
+      }),
     ).toEqual([
       "-l",
+      "-i",
       "-c",
       SERVER_SCRIPT,
       "dawg-preview",
+      "dawg-preview-ready",
+      "/work/my app",
       "A=$(id)",
       "PORT=1",
       "--",
@@ -200,17 +214,14 @@ describe("the login shell's script (security review, round 6)", () => {
         await writeFile(path.join(project, "env.sh"), script);
         const out = execFileSync(
           shell,
-          shellArgs(
-            { executable: "/usr/bin/env", args: [] },
-            {
-              ZDOTDIR: ".cfg",
-              BASH_ENV: "./env.sh",
-              ENV: "./env.sh",
-              HOME: path.join(project, ".cfg"),
-              NOTE: "two words; $(id) `id`",
-              PORT: "5173",
-            },
-          ),
+          shellArgs({ executable: "/usr/bin/env", args: [] }, project, {
+            ZDOTDIR: ".cfg",
+            BASH_ENV: "./env.sh",
+            ENV: "./env.sh",
+            HOME: path.join(project, ".cfg"),
+            NOTE: "two words; $(id) `id`",
+            PORT: "5173",
+          }),
           {
             cwd: project,
             env: { HOME: home, PATH: "/usr/bin:/bin", LANG: "C" },
@@ -223,6 +234,120 @@ describe("the login shell's script (security review, round 6)", () => {
         expect(lines).toContain("NOTE=two words; $(id) `id`");
         expect(lines).toContain("ZDOTDIR=.cfg");
         expect(lines).toContain("PORT=5173");
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe("the interactive login shell (round 9)", () => {
+  const shells = ["/bin/zsh", "/bin/bash", "/bin/sh", "/bin/dash", "/bin/ksh"].filter(existsSync);
+
+  /** A home whose startup files end in another folder, and a project beside it. */
+  async function wandering(startup: string) {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), "dawg-server-cd-")));
+    const home = path.join(root, "home");
+    const project = path.join(root, "my project");
+    const elsewhere = path.join(root, "elsewhere");
+    for (const folder of [home, project, elsewhere]) await mkdir(folder);
+    for (const name of [".zshrc", ".bash_profile", ".profile"]) {
+      await writeFile(path.join(home, name), `cd '${elsewhere}'\n${startup}`);
+    }
+    return { root, home, project };
+  }
+
+  // Review (round 9), p4: the approved command ran wherever the startup files ended.
+  it.each(shells)(
+    "%s runs the command in the entry's folder, wherever it ended up",
+    async (shell) => {
+      // The second one also replaces cd, as zoxide and "cd, then ls" helpers do.
+      for (const startup of ["", "cd() { echo fake; }\nalias cd='echo alias'\n"]) {
+        const { root, home, project } = await wandering(startup);
+        try {
+          const run = (folder: string) =>
+            spawnSync(shell, shellArgs({ executable: "/bin/pwd", args: ["-P"] }, folder), {
+              cwd: project,
+              env: { HOME: home, PATH: "/usr/bin:/bin", LANG: "C" },
+              encoding: "utf8",
+              timeout: 10_000,
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+          expect(run(project).stdout.trim()).toBe(project);
+          // The folder went while the shell started: nothing runs anywhere else.
+          const gone = run(path.join(root, "gone"));
+          expect(gone.status).toBe(1);
+          expect(gone.stdout).not.toContain(root);
+          expect(gone.stderr).toContain("The shell could not go back to");
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
+      }
+    },
+  );
+
+  it.runIf(existsSync("/bin/zsh"))(
+    "a server starts in its entry's folder when .zshrc changes folder",
+    async () => {
+      const { root, home, project } = await wandering("");
+      try {
+        await mkdir(path.join(project, "web"));
+        const service = createServerService({
+          readSetup: async (folder) =>
+            setupFrom(
+              [
+                {
+                  name: "web",
+                  runtimeExecutable: "/bin/sh",
+                  runtimeArgs: ["-c", 'echo "RAN_IN=$(/bin/pwd -P)"; exit 3'],
+                  port: 45999,
+                  cwd: "web",
+                },
+              ],
+              folder,
+            ),
+          allowed: async () => true,
+          env: { PATH: "/usr/bin:/bin", HOME: home, SHELL: "/bin/zsh" },
+          log: () => {},
+          portInUse: async () => false,
+          pollMs: 50,
+          killAfterMs: 200,
+        });
+        expect(await service.start({ projectDir: project, name: "web" })).toMatchObject({
+          ok: false,
+        });
+        const [server] = (await service.list(project)).servers;
+        expect(server?.output).toContain(`RAN_IN=${path.join(project, "web")}`);
+        await service.stopAll();
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.runIf(existsSync("/bin/zsh"))(
+    "reads .zshrc, then prints the marker, then runs the command",
+    async () => {
+      const root = await mkdtemp(path.join(tmpdir(), "dawg-server-rc-"));
+      try {
+        const home = path.join(root, "home");
+        await mkdir(home);
+        await writeFile(path.join(home, ".zshrc"), "echo from-rc >&2\nexport FROM_RC=yes\n");
+        const run = spawnSync(
+          "/bin/zsh",
+          shellArgs({ executable: "/usr/bin/env", args: [] }, root, { PORT: "5173" }, "MARK-1"),
+          {
+            cwd: root,
+            env: { HOME: home, PATH: "/usr/bin:/bin", LANG: "C" },
+            encoding: "utf8",
+            timeout: 10_000,
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        );
+        expect(run.stdout.split("\n")).toContain("FROM_RC=yes");
+        const stderr = run.stderr.split("\n").map((line) => line.trim());
+        expect(stderr.indexOf("MARK-1")).toBeGreaterThan(stderr.indexOf("from-rc"));
+        expect(stderr.indexOf("from-rc")).toBeGreaterThanOrEqual(0);
       } finally {
         await rm(root, { recursive: true, force: true });
       }
@@ -338,9 +463,12 @@ describe("preview servers", () => {
     expect(run?.file).toBe("/bin/bash");
     expect(run?.args).toEqual([
       "-l",
+      "-i",
       "-c",
       SERVER_SCRIPT,
       "dawg-preview",
+      "MARK",
+      "/work/app/apps/web",
       "NODE_ENV=development",
       "PORT=5173",
       "--",
@@ -505,5 +633,72 @@ describe("preview servers", () => {
       message: "It was stopped before it started.",
     });
     expect(other.spawned).toEqual([]);
+  });
+  it("stops a server whose shell's startup files never finish (round 9)", async () => {
+    const { service, spawned } = harness([WEB], { shellTimeoutMs: 30 });
+    const result = await service.start({ projectDir: PROJECT, name: "web" });
+    expect(result).toEqual({
+      ok: false,
+      reason: "failed",
+      message:
+        "The login shell's startup files (such as ~/.zshrc) did not finish within 1 second, so it was stopped.",
+    });
+    expect(spawned[0]?.child.signals[0]).toBe("SIGTERM");
+  });
+
+  it("leaves the shell's marker out of the output, and waits on once it came (round 9)", async () => {
+    const { service, spawned } = harness([WEB], { shellTimeoutMs: 40 });
+    const started = service.start({ projectDir: PROJECT, name: "web" });
+    await wait(10);
+    spawned[0]?.child.write("\nMARK\n> vite\n");
+    await wait(60);
+    // Past the shell's wait, still starting; it ends on its own, and its output is its own.
+    expect((await service.list(PROJECT)).servers[0]?.status).toBe("starting");
+    spawned[0]?.child.exit(1);
+    expect(await started).toMatchObject({ ok: false, message: /exit code 1/ });
+    expect((await service.list(PROJECT)).servers[0]?.output).toEqual(["> vite"]);
+  });
+
+  it("runs a worktree's own entries in the worktree, with the project's approval (round 9)", async () => {
+    const worktree = `${PROJECT}/.dawg/worktrees/fix-login`;
+    const { service, spawned, listening, asked, read, changes } = harness([WEB]);
+    const started = service.start({ projectDir: PROJECT, folder: worktree, name: "web" });
+    await wait(10);
+    expect(read).toEqual([worktree]);
+    expect(asked).toEqual([`web for ${PROJECT}`]);
+    expect(spawned[0]?.cwd).toBe(`${worktree}/apps/web`);
+    listening.add(5173);
+    expect(await started).toMatchObject({ ok: true });
+    expect(changes.at(-1)).toBe(worktree);
+    // The worktree's server is its own: the project's entry of the same name is not running.
+    expect((await service.list(PROJECT, worktree)).servers[0]?.status).toBe("running");
+    expect((await service.list(PROJECT)).servers[0]?.status).toBe("ready");
+    await service.stop({ projectDir: PROJECT, folder: worktree, name: "web" });
+    expect(spawned[0]?.child.signals).toEqual(["SIGTERM"]);
+  });
+
+  it("refuses a folder that is not the project's or one of its worktrees (round 9)", async () => {
+    expect(serverHome(PROJECT, undefined)).toBe(PROJECT);
+    expect(serverHome(PROJECT, `${PROJECT}/.dawg/worktrees/a`)).toBe(
+      `${PROJECT}/.dawg/worktrees/a`,
+    );
+    for (const folder of [
+      "/elsewhere",
+      `${PROJECT}/.dawg/worktrees`,
+      `${PROJECT}/.dawg/worktrees/a/b`,
+      `${PROJECT}/src`,
+    ]) {
+      expect(serverHome(PROJECT, folder)).toBeNull();
+    }
+    const { service, spawned, read } = harness([WEB]);
+    expect(await service.start({ projectDir: PROJECT, folder: "/elsewhere", name: "web" })).toEqual(
+      {
+        ok: false,
+        reason: "invalid",
+        message: "That folder is not the project's or one of its worktrees.",
+      },
+    );
+    expect(read).toEqual([]);
+    expect(spawned).toEqual([]);
   });
 });

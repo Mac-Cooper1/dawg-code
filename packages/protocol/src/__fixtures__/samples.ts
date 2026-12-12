@@ -17,6 +17,7 @@ import type {
 import { PROTOCOL_VERSION } from "../common.ts";
 import type { EventName, EventPayloadInput } from "../events.ts";
 import type { McpServerInfo } from "../mcp.ts";
+import type { PluginConfig } from "../plugin-values.ts";
 import type { MarketplaceInfo, PluginInfo } from "../plugins.ts";
 import type { OutputStyleChoice, OutputStyleInfo, StatusLine } from "../presentation.ts";
 import type { PullRequestStatus } from "../pull-requests.ts";
@@ -568,6 +569,50 @@ const pluginInfo: PluginInfo = {
   lastUpdated: "2026-12-04T10:00:00.000Z",
 };
 
+const pluginConfig: PluginConfig = {
+  id: "formatter@acme",
+  name: "formatter",
+  groups: [
+    {
+      server: null,
+      title: "formatter",
+      options: [
+        {
+          key: "style",
+          type: "string",
+          title: "Indent style",
+          description: "Tabs or spaces",
+          required: true,
+          sensitive: false,
+          multiple: false,
+          choices: ["tabs", "spaces"],
+          min: null,
+          max: null,
+          default: null,
+          set: true,
+          value: "tabs",
+        },
+        {
+          key: "token",
+          type: "string",
+          title: "API token",
+          description: "For the formatting service",
+          required: false,
+          sensitive: true,
+          multiple: false,
+          choices: null,
+          min: null,
+          max: null,
+          default: null,
+          set: false,
+          value: null,
+        },
+      ],
+      missing: [],
+    },
+  ],
+};
+
 const marketplaceInfo: MarketplaceInfo = {
   name: "acme",
   source: "github: acme/plugins",
@@ -653,6 +698,24 @@ const pluginSamples = {
     result: { plugin: pluginInfo },
     badParams: { projectDir: "/Users/me/tally", id: "formatter@acme", hash: "" },
     badResult: { plugin: { ...pluginInfo, consent: "maybe" } },
+  },
+  // Round 9: the values a plugin asks for.
+  "plugins.config": {
+    params: { projectDir: "/Users/me/tally", id: "formatter@acme" },
+    result: { config: pluginConfig },
+    badParams: { projectDir: "/Users/me/tally", id: "" },
+    badResult: { config: { ...pluginConfig, groups: [{ server: null, title: "x" }] } },
+  },
+  "plugins.configure": {
+    params: {
+      projectDir: "/Users/me/tally",
+      id: "formatter@acme",
+      values: { style: "tabs", width: 100 },
+      clear: ["token"],
+    },
+    result: { config: pluginConfig },
+    badParams: { projectDir: "/Users/me/tally", id: "formatter@acme", values: { style: {} } },
+    badResult: { config: null },
   },
   "plugins.marketplaceAdd": {
     params: { projectDir: null, source: "acme/plugins" },
@@ -968,6 +1031,13 @@ export const methodSamples: MethodSamples = {
     badParams: { projectDir: "/Users/me/tally", hash: "", approved: true },
     badResult: { approved: "yes" },
   },
+  // Round 9: a failed language server started again.
+  "lsp.restart": {
+    params: { projectDir: "/Users/me/tally", server: "gopls" },
+    result: { state: "running", failure: null },
+    badParams: { projectDir: "/Users/me/tally", server: "" },
+    badResult: { state: "stopped", failure: null },
+  },
   // Round 8: auto mode's rules for Settings → Permissions.
   "autoMode.inspect": {
     params: { projectDir: "/Users/me/tally" },
@@ -1023,6 +1093,7 @@ export const methodSamples: MethodSamples = {
       ],
       classifyAllShell: false,
       disabled: false,
+      model: { asked: "claude-sonnet-4-6", from: "/Users/me/.claude/settings.json" },
     },
     badParams: { projectDir: "" },
     badResult: {
@@ -1401,6 +1472,28 @@ export const methodSamples: MethodSamples = {
     },
     badParams: { sessionId: "s1", checkId: "" },
     badResult: { log: { checkName: "test", text: "x", lines: -1 } },
+  },
+  // Round 9: the app's answer to preview.requested (preview.ts).
+  "preview.respond": {
+    params: {
+      sessionId: "s1",
+      requestId: "preview-1",
+      result: {
+        ok: true,
+        note: "Clicked e3. The page did not change its address.",
+        content: '- heading "Totals" [e1]\n- button "Split evenly" [e3]',
+        image: null,
+        page: { url: "http://localhost:5173/", title: "Tally" },
+        cursor: null,
+      },
+    },
+    result: {},
+    badParams: {
+      sessionId: "s1",
+      requestId: "preview-1",
+      result: { ok: true, note: "x", content: null, image: { mediaType: "image/gif", data: "" } },
+    },
+    badResult: null,
   },
 };
 
@@ -1786,6 +1879,24 @@ export const eventSamples: EventSamples = {
   "pullRequest.updated": {
     payload: { ...base, status: mergeRequestStatus },
     bad: { ...base, status: { ...mergeRequestStatus, kind: "pr" } },
+  },
+  "preview.requested": {
+    payload: {
+      ...base,
+      requestId: "preview-1",
+      toolCallId: "call-1",
+      channel: "c0ffee",
+      agent: null,
+      action: { kind: "fill", fields: [{ ref: "e4", value: "Ada" }, { ref: "e5", value: true }] },
+    },
+    bad: {
+      ...base,
+      requestId: "preview-1",
+      toolCallId: "call-1",
+      channel: "c0ffee",
+      agent: null,
+      action: { kind: "click", ref: "button.save" },
+    },
   },
   error: {
     payload: { ...base, turnId: null, error: errorInfo },

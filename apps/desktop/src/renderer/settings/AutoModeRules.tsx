@@ -11,9 +11,14 @@
  * `dawg auto-mode critique` does, only when they click it. Text from settings files and the
  * model's review are shown as plain text, control and direction-changing characters written out.
  * Read again whenever the page reads the settings files again (on focus and after a change).
+ *
+ * Round 9: it says which model checks calls (the helper model while it is on, else each session's
+ * own) and what `CLAUDE_CODE_AUTO_MODE_MODEL` asks for, which is mapped, not obeyed; and a review
+ * can be stopped with Cancel, which ends the side request.
  */
 import type { AutoModeEffectiveList } from "@dawg/protocol";
 import { useEffect, useId, useRef, useState } from "react";
+import type { HelperInfo } from "../../shared/bridge.ts";
 import { shortenPath } from "../lib/format.ts";
 import type {
   AutoModeInspection,
@@ -48,8 +53,13 @@ export interface AutoModeRulesProps {
   /** Changes whenever the page read the settings files again: the rules are read again too. */
   refreshKey: unknown;
   inspect(projectDir: string | null): Promise<AutoModeInspection | AutoModeRulesFailure>;
-  /** "Review my rules"; left out, there is no button. */
-  critique?: () => Promise<AutoModeReview | AutoModeRulesFailure>;
+  /** "Review my rules"; left out, there is no button. Aborting `signal` stops the review. */
+  critique?: (signal?: AbortSignal) => Promise<AutoModeReview | AutoModeRulesFailure>;
+  /**
+   * Round 9: the helper model as Settings → Models shows it (null for none), to say which model
+   * checks calls. Left out, the page says what the check uses without naming it.
+   */
+  helper?: HelperInfo | null;
   /** "Open settings file": the person's `~/.dawg/settings.json`. */
   onOpenSettings?: () => void;
 }
@@ -107,6 +117,7 @@ export function AutoModeRules(props: AutoModeRulesProps) {
       ) : (
         <div className={styles.card}>
           <Sources result={result} homeDir={props.homeDir} />
+          <CheckModel helper={props.helper} asked={result.model ?? null} homeDir={props.homeDir} />
           <div className={own.actions}>
             <fieldset className={own.views} aria-label="Rules to show">
               <Button
@@ -224,6 +235,47 @@ function Sources(props: { result: AutoModeInspection; homeDir: string }) {
   );
 }
 
+/** Round 9: the helper answers side requests while it is on and downloaded (Settings → Models). */
+function helperChecks(helper: HelperInfo): boolean {
+  return (
+    helper.enabled &&
+    (helper.state === "ready" || helper.state === "starting" || helper.state === "running")
+  );
+}
+
+/** Round 9: which model checks calls, and what CLAUDE_CODE_AUTO_MODE_MODEL comes to. */
+function CheckModel(props: {
+  helper: HelperInfo | null | undefined;
+  asked: AutoModeInspection["model"] | null;
+  homeDir: string;
+}) {
+  const { helper, asked } = props;
+  const who =
+    helper === undefined
+      ? "The check runs on the helper model while it is on, else on each session’s own model."
+      : helper !== null && helperChecks(helper)
+        ? `The check runs on the helper model, ${visibleRuleText(helper.displayName)}; when it cannot answer, on the session’s own model.`
+        : "The check runs on each session’s own model: the helper model is not in use.";
+  return (
+    <div className={own.model}>
+      <p className={styles.fileNote} data-check-model="">
+        {who}
+      </p>
+      {asked != null && (
+        <p className={styles.fileNote}>
+          <code>CLAUDE_CODE_AUTO_MODE_MODEL</code> asks for “{visibleRuleText(asked.asked)}”
+          {asked.from === null
+            ? " in dawg’s environment"
+            : asked.from === "<command line>"
+              ? " on the command line"
+              : ` in ${visibleRuleText(shortenPath(asked.from, props.homeDir))}`}
+          . Model names are mapped, not obeyed, so the check runs on the model above.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function ListHeader(props: { name: ListName; count: number; headingId: string; note: string }) {
   const info = LIST_INFO[props.name];
   return (
@@ -318,26 +370,53 @@ function DefaultList(props: { name: ListName; rules: readonly string[] }) {
 type ReviewState =
   | { kind: "idle" }
   | { kind: "asking" }
+  | { kind: "stopped" }
   | { kind: "done"; result: AutoModeReview | AutoModeRulesFailure };
 
-/** "Review my rules": nothing is sent until the person clicks. */
-function Review(props: { critique: () => Promise<AutoModeReview | AutoModeRulesFailure> }) {
+/**
+ * "Review my rules": nothing is sent until the person clicks. Round 9: Cancel stops it, which ends
+ * the side request; so does leaving the page.
+ */
+function Review(props: {
+  critique: (signal?: AbortSignal) => Promise<AutoModeReview | AutoModeRulesFailure>;
+}) {
   const [state, setState] = useState<ReviewState>({ kind: "idle" });
   const headingId = useId();
   const mounted = useRef(true);
+  const running = useRef<AbortController | null>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      // Leaving the page stops a review nobody will read.
+      running.current?.abort();
+      running.current = null;
     };
   }, []);
 
   const ask = () => {
     if (state.kind === "asking") return;
+    const controller = new AbortController();
+    running.current = controller;
     setState({ kind: "asking" });
-    void props.critique().then((result) => {
-      if (mounted.current) setState({ kind: "done", result });
+    void props.critique(controller.signal).then((result) => {
+      if (!mounted.current || running.current !== controller) return;
+      running.current = null;
+      // Cancel goes away with the answer: focus that was on it moves to the review button.
+      if (document.activeElement === cancelButton.current) reviewButton.current?.focus();
+      setState({ kind: "done", result });
     });
+  };
+
+  const cancel = () => {
+    const controller = running.current;
+    if (controller === null) return;
+    running.current = null;
+    controller.abort();
+    reviewButton.current?.focus();
+    setState({ kind: "stopped" });
   };
 
   return (
@@ -352,14 +431,22 @@ function Review(props: { critique: () => Promise<AutoModeReview | AutoModeRulesF
           redundant or likely to misfire.
         </span>
       </div>
-      <div>
+      <div className={own.reviewButtons}>
         {/* Not disabled while asking, so it keeps keyboard focus; a second press does nothing. */}
-        <Button size="sm" aria-disabled={state.kind === "asking"} onClick={ask}>
+        <Button ref={reviewButton} size="sm" aria-disabled={state.kind === "asking"} onClick={ask}>
           {state.kind === "done" ? "Review again" : "Review my rules"}
         </Button>
+        {state.kind === "asking" && (
+          <Button ref={cancelButton} size="sm" variant="ghost" onClick={cancel}>
+            Cancel
+          </Button>
+        )}
       </div>
       <section aria-live="polite" aria-labelledby={headingId}>
         {state.kind === "asking" && <p className={styles.muted}>Asking the model…</p>}
+        {state.kind === "stopped" && (
+          <p className={styles.muted}>Review stopped. Nothing more is sent.</p>
+        )}
         {state.kind === "done" && <ReviewResult result={state.result} />}
       </section>
     </div>

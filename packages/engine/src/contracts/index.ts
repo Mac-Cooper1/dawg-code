@@ -40,6 +40,8 @@ export type {
   PermissionState,
   PermissionSubject,
 } from "./permissions.ts";
+// Round 9: the preview tools' way to the session's page in the app (../preview).
+export { type PreviewAccess, PreviewUnavailableError } from "./preview.ts";
 export type {
   CompactionInput,
   CompactionResult,

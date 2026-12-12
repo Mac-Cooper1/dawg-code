@@ -8,7 +8,7 @@ import { ProjectSetupPage } from "./ProjectSetupPage.tsx";
  * selected session's (else the first), and the report through the engine (`inspectProject`).
  * Round 4: importing Claude Code's memory (`previewMemoryImport`, `importMemory`), shown on
  * arrival when `/memory import` asked for it. Round 6: the report is read again when the trust
- * dialog closes.
+ * dialog closes. Round 9: a failed language server's Restart (`restartLanguageServer`).
  */
 export function ProjectSetupPageContainer() {
   const sessions = useAppStore((store) => store.sessions);
@@ -30,6 +30,9 @@ export function ProjectSetupPageContainer() {
       initialProject={selected ?? projects[0]?.dir ?? null}
       homeDir={homeDir}
       inspect={(projectDir) => actions.inspectProject(projectDir)}
+      restartLanguageServer={(projectDir, server) =>
+        actions.restartLanguageServer(projectDir, server)
+      }
       onReview={(projectDir) => actions.reviewProjectCode(projectDir)}
       previewMemoryImport={(projectDir) => actions.previewMemoryImport(projectDir)}
       importMemory={(projectDir, hash) => actions.importMemory(projectDir, hash)}

@@ -97,6 +97,29 @@ export function buildScript(command: string, cwdFile: string | null): string {
  */
 export const ENV_FILES_STATE_KEY = "bash.envFiles";
 
+/**
+ * Added (round 9): where a session keeps the function that lists the `bin/` folders of its
+ * plugins in force (../../plugins). They go on the PATH after the person's own folders, as
+ * documented, so a plugin's command never takes the place of one the person has.
+ */
+export const PLUGIN_BIN_STATE_KEY = "bash.pluginBin";
+
+/**
+ * PATH with the session's plugin folders after everything already on it. A folder whose path
+ * holds PATH's delimiter is left out: it would split into other folders (review fix).
+ */
+export function withPluginBins(
+  state: SessionStateBag,
+  pathValue: string | undefined,
+): string | undefined {
+  const dirs = (
+    state.get<(() => readonly string[]) | null>(PLUGIN_BIN_STATE_KEY, () => null)?.() ?? []
+  ).filter((dir) => dir !== "" && !dir.includes(path.delimiter));
+  if (dirs.length === 0) return pathValue;
+  const own = (pathValue ?? "").split(path.delimiter).filter((dir) => dir !== "");
+  return [...own, ...dirs.filter((dir) => !own.includes(dir))].join(path.delimiter);
+}
+
 /** The session's env files now, in order; none where the session keeps none. */
 export function sessionEnvFiles(state: SessionStateBag): readonly string[] {
   return state.get<(() => readonly string[]) | null>(ENV_FILES_STATE_KEY, () => null)?.() ?? [];

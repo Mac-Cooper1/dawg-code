@@ -29,10 +29,17 @@ import {
 } from "@dawg/compat";
 import type { CompatSource } from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
-import type { PermissionEngine, PermissionState } from "../contracts/permissions.ts";
+import type {
+  PermissionEngine,
+  PermissionState,
+  PermissionSubject,
+} from "../contracts/permissions.ts";
 import type { SessionStateBag, ToolLimits } from "../contracts/tools.ts";
 import type { SkillShellVerdict } from "../hooks/session-hooks.ts";
+import type { AutoModeJudge } from "../permissions/auto/judge.ts";
+import { grantedFrom } from "../permissions/auto/rules.ts";
 import { describeReason } from "../permissions/index.ts";
+import type { SandboxPlan, SessionSandbox } from "../sandbox/session.ts";
 import { listingBudgetChars, renderSkillListing } from "./listing.ts";
 import { runInjectedCommand } from "./shell.ts";
 
@@ -75,6 +82,19 @@ export interface SkillHost {
     },
     signal: AbortSignal,
   ): Promise<SkillShellVerdict>;
+  /**
+   * Round 9 review: auto mode's judge. In auto mode a `!` command only the mode would ask about
+   * (a project skill's `allowed-tools` do not let it skip the check) goes to it, with the
+   * arguments substituted, as a Bash call does. Absent, or null: such a command is refused.
+   */
+  autoMode?(): AutoModeJudge | null;
+  /**
+   * Round 9 review: the session's sandbox, which `!` commands run in as the Bash tool's do.
+   * Absent, or null: the sandbox is not set up, and commands run without it.
+   */
+  sandbox?(): Pick<SessionSandbox, "plan" | "wrap"> | null;
+  /** Round 9 review: the working directories, for the sandbox's writable folders. */
+  workingDirectories?(): readonly string[];
 }
 
 /** Who ran a skill, as PreSkillShellCommand hooks are told (`invoked_by`). */
@@ -100,6 +120,16 @@ export interface SkillPromptOptions {
 
 /** Rules from a skill's front matter, for one turn. Not from a file the person can edit. */
 const GRANTED: SettingsFileRef = { source: "session", origin: null, path: null };
+
+/**
+ * Round 9: where the rules a skill grants for a turn come from. A skill in the project (its
+ * shared or personal folders, or a folder inside it) is the project's: in auto mode its
+ * `allowed-tools` do not let a call skip the check, as a project's allow rules do not
+ * (../permissions/auto/rules.ts). The person's own skills keep granting as the session does.
+ */
+function grantedBy(skill: SkillDefinition): SettingsFileRef {
+  return grantedFrom({ ...skill.source, path: skill.path }, { skill: skill.name });
+}
 
 /** Added (round 8): what takes a `!` command's place when shell commands are off. */
 const NO_SHELL_NOTE =
@@ -131,9 +161,20 @@ function textOf(message: Message): string {
 
 export class SessionSkills {
   /** The skills found when the session opened: the listing and the `/` commands come from these. */
-  readonly initial: readonly SkillDefinition[];
+  get initial(): readonly SkillDefinition[] {
+    return this.#initial;
+  }
   /** The static prompt's skills segment, or "" when no skill is listed. */
-  readonly listing: string;
+  get listing(): string {
+    return this.#listing;
+  }
+  /** Round 9: changes each time `/reload-plugins` gives the session other skills. */
+  get version(): number {
+    return this.#version;
+  }
+  #initial: readonly SkillDefinition[];
+  #listing: string;
+  #version = 0;
   #definitions: SkillDefinition[];
   #host: SkillHost | null = null;
   #grants: { allow: PermissionRule[]; deny: PermissionRule[] } = { allow: [], deny: [] };
@@ -153,6 +194,9 @@ export class SessionSkills {
   /** Added (round 8): skills' `!` commands do not run; a note takes each one's place. */
   readonly #noShell: boolean;
 
+  /** The listing's budget in characters, from the context window it was made for. */
+  readonly #budget: number;
+
   constructor(
     definitions: readonly SkillDefinition[],
     contextWindow: number | null,
@@ -161,14 +205,33 @@ export class SessionSkills {
   ) {
     this.#only = only === null ? null : new Set(only.map((name) => key(name.trim())));
     this.#noShell = noShell;
+    this.#budget = listingBudgetChars(contextWindow);
     const kept = definitions.filter((skill) => this.#allowed(skill));
-    this.initial = kept;
+    this.#initial = kept;
     this.#definitions = [...kept];
-    this.listing = renderSkillListing(kept, listingBudgetChars(contextWindow));
+    this.#listing = renderSkillListing(kept, this.#budget);
   }
 
   #allowed(skill: SkillDefinition): boolean {
     return this.#only === null || this.#only.has(key(skill.name));
+  }
+
+  /**
+   * Round 9 (`/reload-plugins`): takes the skills of `fresh`, loaded again with the plugins in
+   * force now, keeping those found inside the project since the session opened. The session's
+   * own limits stay: only the skills it may have (round 8's `only`) are taken.
+   */
+  adopt(fresh: SessionSkills): void {
+    const kept = fresh.initial.filter((skill) => this.#allowed(skill));
+    const known = new Set(this.#initial.map((def) => def.path));
+    const names = new Set(kept.map((def) => def.name.toLowerCase()));
+    const nested = this.#definitions.filter(
+      (def) => !known.has(def.path) && !names.has(def.name.toLowerCase()),
+    );
+    this.#initial = [...kept];
+    this.#definitions = [...kept, ...nested];
+    this.#listing = renderSkillListing(kept, fresh.#budget);
+    this.#version += 1;
   }
 
   /** Loads a session's skills: the person's, then the project's from its root to `cwd`. */
@@ -249,8 +312,9 @@ export class SessionSkills {
    */
   grant(skill: SkillDefinition, allowTools: boolean): void {
     const allowed = allowTools ? skill.allowedTools : [];
+    const from = grantedBy(skill);
     this.#grants = {
-      allow: [...allowed.map((rule) => ({ rule, from: GRANTED })), ...this.#grants.allow],
+      allow: [...allowed.map((rule) => ({ rule, from })), ...this.#grants.allow],
       deny: [
         ...skill.disallowedTools.map((rule) => ({ rule, from: GRANTED })),
         ...this.#grants.deny,
@@ -333,8 +397,18 @@ export class SessionSkills {
     });
     if (commands.length > 0 && !approved) return { ok: false, message: needsApproval(skill) };
     // Every command passes the permission check, then the hooks answer, before the first runs.
-    for (const { command } of commands) {
-      const refused = this.#checkCommand(skill, command);
+    // Round 9 review: where each runs with respect to the sandbox is settled here, once.
+    const plans = new Map<string, SandboxPlan | null>();
+    for (const { command, id } of commands) {
+      const plan = host.sandbox?.()?.plan(command, false, host.cwd) ?? null;
+      plans.set(id, plan);
+      const refused = await this.#checkCommand(skill, command, {
+        id,
+        plan,
+        signal,
+        // The person's own words, when they typed the command: the check reads them as theirs.
+        ...(invokedBy === "user" ? { typed: `/${skill.name} ${args}`.trim() } : {}),
+      });
       if (refused !== null) return refused;
     }
     const verdict =
@@ -375,7 +449,12 @@ export class SessionSkills {
         prose += "\n";
         continue;
       }
-      const ran = await this.#runCommand(skill, segment.command, signal);
+      const ran = await this.#runCommand(
+        skill,
+        segment.command,
+        plans.get(ids.get(i) ?? "") ?? null,
+        signal,
+      );
       if (!ran.ok) return ran;
       body += ran.body;
       prose += "\n";
@@ -389,27 +468,80 @@ export class SessionSkills {
     return { ok: true, body: text, grants: approved };
   }
 
-  /** The permission check on a skill's command: null when it may run, else why it may not. */
-  #checkCommand(skill: SkillDefinition, command: string): { ok: false; message: string } | null {
+  /**
+   * The permission check on a skill's command: null when it may run, else why it may not.
+   * Round 9 review: in auto mode a command only the mode would ask about goes to its check, as a
+   * Bash call does; a project skill's `allowed-tools` count as the project's rules there.
+   */
+  async #checkCommand(
+    skill: SkillDefinition,
+    command: string,
+    call: { id: string; plan: SandboxPlan | null; signal: AbortSignal; typed?: string },
+  ): Promise<{ ok: false; message: string } | null> {
     const host = this.#requireHost();
     const shown = command.includes("\n") ? command.split("\n")[0]?.concat(" …") : command;
-    const state = host.permissionState();
-    // The skill's own allowed-tools pre-approve its commands (documented); nothing else does.
-    const rules = {
-      ...state.rules,
-      allow: [...skill.allowedTools.map((rule) => ({ rule, from: GRANTED })), ...state.rules.allow],
-    };
-    const query = {
-      toolName: "Bash",
-      subject: { kind: "command" as const, command, cwd: host.cwd },
-    };
-    const decision = host.permissions.decide(query, { ...state, rules });
     const who = `/${skill.name}`;
+    if (call.plan?.run === "refused") {
+      return {
+        ok: false,
+        message: `The command \`${shown}\` in ${who} cannot run: ${call.plan.why} So ${who} did not run.`,
+      };
+    }
+    // The skill's own allowed-tools pre-approve its commands (documented); nothing else does.
+    const from = grantedBy(skill);
+    const withSkill = (state: PermissionState): PermissionState => ({
+      ...state,
+      rules: {
+        ...state.rules,
+        allow: [...skill.allowedTools.map((rule) => ({ rule, from })), ...state.rules.allow],
+      },
+    });
+    const subject: PermissionSubject = {
+      kind: "command",
+      command,
+      cwd: host.cwd,
+      ...(call.plan === null ? {} : { sandbox: call.plan }),
+    };
+    const query = { toolName: "Bash", subject };
+    let decision = host.permissions.decide(query, withSkill(host.permissionState()));
+    const classifiable =
+      decision.behavior === "ask" && decision.classifiable === true ? decision : null;
+    const judge = classifiable === null ? null : (host.autoMode?.() ?? null);
+    let checked: string | null = null;
+    if (judge !== null && classifiable !== null) {
+      const verdict = await judge.judge(
+        {
+          toolCallId: call.id,
+          toolName: "Bash",
+          input: { command },
+          subject,
+          ...(classifiable.autoContext === undefined ? {} : { context: classifiable.autoContext }),
+          ...(call.typed === undefined ? {} : { typed: call.typed }),
+        },
+        call.signal,
+      );
+      if (call.signal.aborted) {
+        return { ok: false, message: `${who} was interrupted before its commands ran.` };
+      }
+      // The mode or the rules may have changed while the check ran, as for any call.
+      const now = host.permissions.decide(query, withSkill(host.permissionState()));
+      decision =
+        now.behavior === "ask" && now.classifiable === true && verdict.decision === "allow"
+          ? { behavior: "allow", reason: now.reason }
+          : now;
+      checked = verdict.reason;
+    }
     if (decision.behavior === "deny") {
       const why = describeReason(decision.reason, query, { cwd: host.cwd, homeDir: host.homeDir });
       return {
         ok: false,
         message: `The command \`${shown}\` in ${who} is not allowed (${why}), so ${who} did not run.`,
+      };
+    }
+    if (decision.behavior === "ask" && checked !== null) {
+      return {
+        ok: false,
+        message: `The command \`${shown}\` in ${who} was left to you by auto mode's safety check (${checked}), and a skill's commands cannot ask for it, so ${who} did not run. Allow it with a permission rule in your own settings.`,
       };
     }
     if (decision.behavior === "ask") {
@@ -424,11 +556,14 @@ export class SessionSkills {
   async #runCommand(
     skill: SkillDefinition,
     command: string,
+    plan: SandboxPlan | null,
     signal: AbortSignal,
   ): Promise<CommandOutcome> {
     const host = this.#requireHost();
     const shown = command.includes("\n") ? command.split("\n")[0]?.concat(" …") : command;
     const who = `/${skill.name}`;
+    // Round 9 review: inside the session's sandbox when the Bash tool's command would be.
+    const sandbox = plan?.run === "inside" ? (host.sandbox?.() ?? null) : null;
     const result = await runInjectedCommand({
       command,
       cwd: host.cwd,
@@ -436,6 +571,19 @@ export class SessionSkills {
       timeoutMs: host.limits.bashDefaultTimeoutMs,
       maxChars: host.limits.bashMaxOutputChars,
       signal,
+      ...(sandbox === null
+        ? {}
+        : {
+            wrap: (shell: string) =>
+              sandbox.wrap({
+                script: command,
+                commandText: command,
+                shell,
+                cwd: host.cwd,
+                workingDirectories: host.workingDirectories?.() ?? [host.cwd],
+                signal,
+              }),
+          }),
     });
     if (result.ok) return { ok: true, body: result.output };
     const how =
