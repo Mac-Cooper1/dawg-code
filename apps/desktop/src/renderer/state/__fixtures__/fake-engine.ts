@@ -736,6 +736,8 @@ export class FakeEngine {
       // A setup with nothing that needs consent and no hooks; tests override what they need.
       "project.inspect": (params) => ({ projectDir: params.projectDir, items: [], approval: null }),
       "project.trust": (params) => ({ approved: params.approved }),
+      // Round 9: a failed language server started again.
+      "lsp.restart": () => ({ state: "running", failure: null }),
       "hooks.list": (params) => ({ projectDir: params.projectDir, hooks: [], disabledBy: null }),
       "hooks.setEnabled": (params) => ({ enabled: params.enabled }),
       "project.skills": (params) => ({ projectDir: params.projectDir, skills: [], commands: [] }),

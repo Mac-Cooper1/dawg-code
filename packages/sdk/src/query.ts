@@ -868,7 +868,9 @@ class DawgQuery implements Query {
           `The resumed session runs as the agent ${snapshot.session.agent}, whose instructions take the place of systemPrompt.`,
         );
       }
-      const have = new Set([snapshot.session.cwd, ...snapshot.additionalDirectories]);
+      // Round 9 review: a folder the session already has is sent too. /add-dir makes it the
+      // person's, which a folder only a project's settings named is not: auto mode trusts it.
+      const have = new Set([snapshot.session.cwd]);
       for (const dir of [...(options.additionalDirectories ?? []), ...(extra?.directories ?? [])]) {
         const absolute = path.resolve(cwd, dir);
         if (have.has(absolute)) continue;

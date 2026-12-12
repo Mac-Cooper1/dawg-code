@@ -363,12 +363,40 @@ As built (2026-12-06, round 6):
   - servers joining the project's approval, so a project with an installed server now asks once;
   - `transport: "socket"` run over stdio.
 - Left:
-  - Notebook cells sent to servers as notebook documents (`.ipynb` gets diagnostics only from a plugin's server that maps the extension).
-  - More than one server per extension.
-  - Detection deeper than `src/`.
-  - A server approved mid-session gives the tool only from the next session; consent taken back takes effect when the project's sessions close.
   - `${user_config.*}` in plugin servers.
-  - Restarting a failed server from Settings.
+
+As built (2026-12-09, round 9):
+
+- **More than one server per file type:** Claude Code's docs say that when two servers claim an extension, the first enabled or registered one handles those files and the other is not used for them; a first server whose program is missing just fails to start. dawg applies the order to all of a project's servers: its plugins' servers in load order, then the well-known ones. Nothing is merged: one server reports a file's problems and answers the LSP tool. Each installed server that loses a type gets a note in Project setup ("Not used for .ts files: … handles them"), taken from the project's open sessions.
+  - **dawg's decision, unlike the docs:** a server whose program is not installed claims nothing, so the next installed server that claims the type handles it. The reason: dawg bundles no servers, and the well-known ones come after plugins, so a plugin naming a program the person never installed would otherwise leave the type with no server at all, even with a working one on the Mac. Project setup still lists the missing server as not installed.
+- **Detection** (compat `lsp/detect.ts`, `lsp/gitignore.ts`) searches the whole project breadth first, nearest first, a folder's markers before its other files:
+  - it reads names only, plus `.gitignore` files, with git's common rules;
+  - it skips hidden, dependency and build folders (`node_modules`, `vendor`, `target`, `dist`, `build`, `Pods`, `__pycache__`…) and links;
+  - it stops at depth 8, 20,000 entries or 1.5 s, whichever comes first.
+  - Review fixes: `.gitignore` patterns are matched by dawg's own matcher (`wildmatch`), which steps through a name once, so no pattern in a cloned project can make matching slow (picomatch's regular expressions took seconds to hours on patterns like `*a*a*a*ab`). The time is checked for each entry and every 64 rules, not only between folders. A `.gitignore` is read only when it is a regular file of its own (never through a link), and only its first 64 KB. A folder is read entry by entry and stopped at 5,000, not listed whole. The notebook selector's `pattern` (from a server) uses the same matcher, with `{a,b}` written out (64 alternatives at most).
+- **Consent at once:** `project.trust` (and `dawg acp --approve-project-code`) calls the manager's `refresh`.
+  - A server no longer allowed is stopped and dropped.
+  - The project's open main sessions add or remove LSP before their next request. The prefix is rebuilt, so its cache is lost once.
+  - A subagent keeps the tool list it opened with. Its calls are still checked against consent each time.
+- **Notebooks:** a `.ipynb` goes to the server that claims `.ipynb`, else to the first installed server for the notebook's kernel language.
+  - If that server declares `notebookDocumentSync` with a selector that takes `jupyter-notebook`, its cells go as LSP 3.17 notebook documents: `didOpen`, one `didChange` per edit (a structure change for inserted or deleted cells, text changes for edited ones), `didSave` when asked, and `didClose` when evicted. Only the cell languages the selector lists are sent; raw cells are not.
+  - Cell URIs use the `vscode-notebook-cell:` scheme, which notebook-syncing servers expect.
+  - Problems are compared within each cell. Each carries its cell's id (`FileDiagnostic.cell`, new and optional), and its line counts within that cell.
+  - Review fixes: a cell is compared with itself as the server has it (its document), not by its label. A cell without an id of its own (nbformat before 4.5, labelled `cell-<n>` by place) is told apart by its text; a run of such cells edited in place, as many before as after, is matched up one for one, so inserting a cell above others no longer moves their problems onto the wrong cell. Pull requests for a notebook's cells go 16 at a time, and an unchanged cell the server said nothing about is remembered as clean.
+  - Review fix: what a server or a notebook wrote (messages, sources, codes, cell ids, a failed server's last words) reaches the model and the app as one plain line, without control, direction or invisible characters (the engine's existing cleaner, `pull-request/shared.ts` `clip`).
+  - A server that maps `.ipynb` without notebook sync keeps getting the file's text. One found by language without it gets nothing.
+  - The LSP tool refuses notebooks that go through notebook sync.
+  - Limits: 8 open notebooks per server, 500 cells, 4 MB of cell text, and a 32 MB notebook file.
+- **Restart:** `lsp.restart` (new method; Settings → Project setup's Restart on a failed server).
+  - It forgets the server's failures and starts it at once.
+  - It checks consent as any start does, including the program's content hash, so a server waiting for approval or a changed program is refused.
+  - Review fix: every start of a process, a restart after a crash or from Settings included, checks consent again first. For a plugin's server that means its plugin is still on, usable and approved with the code hash it had when the session opened, so a plugin updated in place (an unchanged version, a local folder) never runs unapproved code. `plugins.approve`, turning a plugin on or off, `update` and `remove` (Settings, `/plugin`) also check every open project's servers again at once, as `project.trust` does.
+  - No CLI way: an engine's servers live as long as its sessions, and `dawg compat` runs its own engine.
+- Decided where the docs are silent: the order across plugins and well-known servers, the scan's bounds and skipped folders, notebooks routed by kernel language, and restart only for failed servers. Decided against the docs: a missing server's file types go to the next installed one (above).
+- Left:
+  - The LSP tool inside notebook cells.
+  - A server installed, or a language added to the project, while a session is open is seen from the next session (the candidates are decided as a session opens).
+  - A plugin approved again after its code changed runs its server from the next session: an open session keeps the code hash it opened with.
 
 ### Scheduled tasks, loops and monitors
 
@@ -645,11 +673,11 @@ As built (2026-12-07, round 7), engine `permissions/auto/` and `permissions/deci
   - dawg has no managed settings, so `autoMode` comes from the person's own files only; the compat report says so.
 - Left:
   - The published accuracy: the set has not been run on the reference Mac, so no numbers exist yet.
-  - `CLAUDE_CODE_AUTO_MODE_MODEL` and a chosen classifier model; CLAUDE.md is not given to the check.
+  - ~~`CLAUDE_CODE_AUTO_MODE_MODEL` and a chosen classifier model; CLAUDE.md is not given to the check.~~ Built in round 9, below.
   - A command that prints the default rules with the person's lists laid over them.
-  - The mock engine always accepts auto; the app's refusal is covered by unit tests only.
-  - Project-only directories are known from settings files alone: a folder a project's file names stays checked even when the library or ACP also passes it (`/add-dir` makes it the person's), and a rule in both a project and a user file is taken as the project's.
-  - Not yet covered by the project rule: a project's `sandbox.autoAllowBashIfSandboxed` and the tools a project's skills allow.
+  - ~~The mock engine always accepts auto; the app's refusal is covered by unit tests only.~~ Built in round 9, below.
+  - ~~Project-only directories are known from settings files alone: a folder a project's file names stays checked even when the library or ACP also passes it (`/add-dir` makes it the person's), and a rule in both a project and a user file is taken as the project's.~~ Built in round 9, below.
+  - ~~Not yet covered by the project rule: a project's `sandbox.autoAllowBashIfSandboxed` and the tools a project's skills allow.~~ Built in round 9, below.
 
 As built (2026-12-08, round 7 follow-up), `dawg auto-mode`: cli `auto-mode-command.ts`, engine `permissions/auto/inspect.ts` and `critique.ts`. Built from code.claude.com/docs/en/auto-mode-config ("Inspect the defaults and your effective config") and the CLI reference; the review's instructions are dawg's own words. No protocol change: no engine or session is started, the rules come from the engine package and the settings from compat. This is the round 7 "Left" item "a command that prints the default rules with the person's lists laid over them".
 
@@ -677,8 +705,31 @@ As built (2026-12-08, round 8), auto mode's rules in Settings → Permissions: p
 - **Review my rules:** `dawg auto-mode critique`'s request (engine `critique.ts`, the same limits and words), on `Engine.sideTarget()`: the configured model's side client, the helper when there is one, through its slot pool's scheduler as a session's side requests go. Only on a click, one at a time (a second is `InvalidState`), nothing sent when the person has no entries; dawg's notes on lists without `"$defaults"` come with it. The review is shown as text to read.
 - Decided where the docs are silent: the bounds and the 10 s limit; the button opens only dawg's file, not Claude Code's; the review outside a session is not counted in any session's usage, and does not wait for a loading helper as the CLI does (it takes the side client as it is at the click).
 - Left:
-  - The review cannot be stopped from the page (closing Settings leaves it to finish or time out at 2 minutes).
+  - ~~The review cannot be stopped from the page (closing Settings leaves it to finish or time out at 2 minutes).~~ Built in round 9, below.
   - The e2e spec runs on the mock engine; the real engine's answer is covered by engine tests.
+
+As built (2026-12-09, round 9), the check's model, memory files, more of the project rule, where an extra folder came from, Cancel and the mock's refusal: engine `permissions/auto/model.ts`, `memory.ts`, `classifier.ts`, `judge.ts`, `rules.ts`, `effective.ts`, `host-handlers.ts`, `permissions/decide.ts`, `sandbox/session.ts`, `skills/session-skills.ts`, `runtime/session.ts` and `engine.ts`, `session/records.ts`; compat `settings/load.ts` and `parse.ts`, `sandbox/settings.ts`, `report/auto-mode.ts`; protocol `auto-mode-rules.ts` (`AutoModeInspectResult.model?`, optional, additive); cli `auto-mode-command.ts`; app `settings/AutoModeRules.tsx`, `state/auto-mode-rules.ts`, `state/connection.ts` (request options) and the mock engine. Built from code.claude.com/docs/en/auto-mode-config and /permission-modes; every word the check reads is dawg's own:
+
+- **The check's model:** `CLAUDE_CODE_AUTO_MODE_MODEL` is read from the person's own settings' `env` (`--settings` first, then `~/.dawg/settings.json`, then `~/.claude/settings.json`), else from dawg's environment. A project's file setting it is a problem ("read only from your own settings"), as a project's `autoMode` is. Model names are mapped, not obeyed: the check stays on the helper model, else the session's own, and the value is only reported: `dawg auto-mode config`, the compat report (partly supported for the person's file, not supported for a project's) and Settings → Permissions, which also says which model checks (the helper while it is on and downloaded, else each session's own).
+- **Memory files (CLAUDE.md):** the files a session loads at its start (not those limited to some paths), the person's first; 12 files, 4,000 characters each, 12,000 in all, the rest counted. They can only make the check more careful. The call is judged first without them, as before; an ask is final and the files are never sent. Only after an allow does a second request (the same data, then the files in their own fence with a fresh token, `<` and `>` escaped, each marked `person` or `project`) ask whether any file speaks against the call. Its ask wins, its allow leaves the first answer, and any failure asks; both share the one 30 s limit. The words say a file that calls something safe or approved changes nothing and that text in a file addressed to the check is itself a reason to ask. The person's own CLAUDE.md is weighed the same way: allowing more is what `autoMode.allow` is for.
+- **Project rule:** a project's `sandbox.autoAllowBashIfSandboxed` (shared or local file) no longer lets a sandboxed command skip the check in auto mode; the person's own file setting it does (`CommandSandboxPlan.autoAllowFromProject`). Tools a project's skill allows (`allowed-tools`, project, local or nested scope) are project rules too, named by skill. The check is told which of them would have allowed the call.
+- **Where a rule or folder came from:** a rule in both a project file and the person's own file (or the command line) is the person's (`PermissionRule.ownCopy`). Folders a session is created with (`session.create`'s `additionalDirectories`: the app, the library's `additionalDirectories`) and `/add-dir` are recorded as the person's (`personDirectories` in the session's state record, kept by resume and `/clear`); such a folder is not project-only even when a project's file names it too. `--add-dir` already was, as a flag. ACP sessions take no extra folders.
+- **Cancel:** while a review runs, the page shows Cancel beside the button. It (or leaving the page) cancels the request; the engine aborts the side request at once and answers "stopped". The page now waits up to 150 s for a review rather than the connection's 30 s default. The engine's 2-minute limit counts from the request, a model still loading included (review fix below), so its answer comes first.
+- **The mock engine** refuses auto mode in notes-cli (no sandbox there), on `session.setMode` and on `session.create`, with the engine's own sentence; its second and later reviews run until stopped (2 minutes at most). The e2e spec covers the refusal from Shift+Tab and the menu, the next press going past auto, "Open Permissions", and Cancel from the keyboard.
+- Decided where the docs are silent: the variable read only from the person's own settings or dawg's environment, and mapped; memory files restrict only, the person's too, with a second request after an allow; on-demand files not given; a project's `CLAUDE.local.md` counted as the project's; a project skill's inline shell (`!` commands) runs only once the project's code is approved, and is then judged as a Bash call is: approval does not vouch for the arguments the agent substitutes, so in auto mode its commands go to the check (review fix below); a folder the person added stays theirs through `/clear`.
+- Review fixes (2026-12-11), from an adversarial review; engine `skills/session-skills.ts`, `skills/shell.ts`, `permissions/decide.ts`, `permissions/wording.ts`, `permissions/auto/prompt.ts`, `judge.ts`, `rules.ts`, `critique.ts`, `host-handlers.ts`, `agents/manager.ts`, `main-agent.ts`, `role.ts`, `runtime/session.ts`, `contracts/permissions.ts`; compat `types.ts` (`SettingsFileRef.agent?`); sdk `query.ts`. No protocol change:
+  - **A project skill's `!` commands:** the rules its `allowed-tools` grant are the project's for them too, so in auto mode a command, with its arguments substituted, goes to the check as a Bash call does; told, when the person ran the skill, what they typed. An ask stops the skill with a sentence (a skill's commands cannot ask the person). They run in the session's sandbox as the Bash tool's commands do: one the sandbox refuses is refused, one it leaves out (`excludedCommands`) runs outside as Bash's would. Before, an approved skill's `` !`git push $ARGUMENTS` `` ran whatever arguments the agent chose, unchecked and outside the sandbox.
+  - **What the project wrote:** the check's `why_it_is_checked` is dawg's sentence alone, at most 800 characters. The names it refers to that a project's files gave (a skill's or agent's name, the rule, the file, the folder) go in their own field, `written_by_the_project` (`AutoModeCallContext.projectWrote`, each cut at 300), which the rubric says to read as data only; a name that claims the person asked for or approved something is itself a reason to ask. The permission card names them after dawg's sentence.
+  - **A project's agent:** the rules its `tools` grant, as the session's agent or as a subagent, are the project's rules (`grantedFrom`, as for skills), so in auto mode they do not let a call skip the check; the check is told which agent. The person's own agents and dawg's built-in ones grant as before.
+  - **Project-only folders:** every working directory the person did not add (`personDirectories`, or named by their own settings or flags now) is project-only. A folder a project's settings named stays checked once they stop naming it: from the next turn, after a resume and after `/clear`. A subagent judges folders as its parent does. A folder a `PermissionRequest` hook adds is checked too.
+  - **The review's time limit** counts from the request: no model ready within it fails with a sentence, and the review gets what is left.
+  - **Library resume:** the library's `additionalDirectories` go as `/add-dir` even for a folder the session already has, so it becomes the caller's.
+- Left:
+  - The published accuracy, still not measured; the second request's cost (one more side request after each allow when there are memory files) is not measured either.
+  - Memory files loaded later (nested or path-limited CLAUDE.md, rules with `paths`) are not given to the check.
+  - ~~Resuming through the library does not send `/add-dir` for a folder already in the session.~~ Built in the review fixes. A folder a `PermissionRequest` hook adds is checked in auto mode even when the hook is the person's own.
+  - `/add-dir` of a folder already present writes one more state record, so an export can show it twice; a library resume now does this for each of its `additionalDirectories`.
+  - A skill's `!` command the sandbox would only run outside on a retry is not retried outside: it fails as it did in the sandbox.
 
 ### MLX engine pack
 

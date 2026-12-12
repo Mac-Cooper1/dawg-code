@@ -186,6 +186,13 @@ export const StateChangesSchema = z
     /** Directories added with /add-dir (absolute); each change replaces the list. */
     additionalDirectories: z.array(z.string()),
     /**
+     * Added (Phase 5, round 9): the working directories the person added (when the session was
+     * created, or with `/add-dir`), absolute; each change replaces the list. Auto mode trusts
+     * them though a project's settings name them too. Written only with `additionalDirectories`,
+     * so an engine that does not know it still reads a record that changes something.
+     */
+    personDirectories: z.array(z.string()),
+    /**
      * Added (Phase 4, round 5): the agent the session runs as (`--agent`, the `agent` setting),
      * by name; written once, when the session is created. Null for none.
      */

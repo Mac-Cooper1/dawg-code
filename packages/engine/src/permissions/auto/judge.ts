@@ -11,6 +11,7 @@ import type { AutoModeCallContext, PermissionSubject } from "../../contracts/per
 import { type AutoVerdict, type ClassifierTarget, classify } from "./classifier.ts";
 import type { AutoModeLists } from "./defaults.ts";
 import { type EventView, personMessages, recentCalls, sessionEdits } from "./input.ts";
+import type { MemoryFileView } from "./memory.ts";
 import { INPUT_LIMITS } from "./prompt.ts";
 
 /** A call to judge. */
@@ -21,6 +22,11 @@ export interface JudgedCall {
   subject: PermissionSubject;
   /** Added in review (round 7): what the decision found about the call (`autoContext`). */
   context?: AutoModeCallContext;
+  /**
+   * Round 9 review: what the person typed that started this call and is not in the session's
+   * events yet (a skill's `!` command run from `/name args`): read as the person's latest words.
+   */
+  typed?: string;
 }
 
 export interface AutoModeJudge {
@@ -42,6 +48,11 @@ export interface AutoModeJudgeOptions {
   cwd(): string;
   /** A subagent's type, when a subagent makes the calls. */
   agent?: string;
+  /**
+   * Round 9: the session's memory files (CLAUDE.md), the person's first (`memoryFilesForCheck`).
+   * They can only turn the check's allow into an ask (./memory.ts).
+   */
+  memory?(): readonly MemoryFileView[];
   onUsage?(usage: ModelUsage): void;
   timeoutMs?: number;
 }
@@ -68,7 +79,10 @@ export function autoModeJudge(options: AutoModeJudgeOptions): AutoModeJudge {
         target: options.target(),
         lists: options.lists(),
         input: {
-          personMessages: personMessages(person),
+          personMessages:
+            call.typed === undefined
+              ? personMessages(person)
+              : [...personMessages(person), call.typed],
           recentCalls: recentCalls(own, INPUT_LIMITS.recentCalls, call.toolCallId),
           action: { tool: call.toolName, input: call.input },
           cwd,
@@ -78,7 +92,13 @@ export function autoModeJudge(options: AutoModeJudgeOptions): AutoModeJudge {
           ...(options.agent === undefined ? {} : { agent: options.agent }),
           ...(call.context === undefined
             ? {}
-            : { why: call.context.why, links: call.context.links }),
+            : {
+                why: call.context.why,
+                links: call.context.links,
+                ...(call.context.projectWrote === undefined
+                  ? {}
+                  : { projectWrote: { ...call.context.projectWrote } }),
+              }),
           ...(plan === undefined
             ? {}
             : {
@@ -96,6 +116,7 @@ export function autoModeJudge(options: AutoModeJudgeOptions): AutoModeJudge {
           ...(edits.length === 0 ? {} : { sessionEdits: edits }),
         },
         signal,
+        ...(options.memory === undefined ? {} : { memory: options.memory() }),
         ...(options.onUsage === undefined ? {} : { onUsage: options.onUsage }),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
       });

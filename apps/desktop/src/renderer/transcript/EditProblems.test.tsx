@@ -99,6 +99,27 @@ describe.each(THEMES)("an edit card with round 6's fields (%s)", (theme) => {
     expect(within(list).getByText("1 more problem not listed.")).toBeInTheDocument();
   });
 
+  it("round 9: a notebook's problems name their cell", () => {
+    const base = notebookItem();
+    const display = base.display as Extract<typeof base.display, { kind: "diff" }>;
+    const item = editItem({
+      ...base,
+      display: {
+        ...display,
+        diagnostics: {
+          ...diagnostics,
+          items: [{ ...diagnostics.items[0], line: 2, column: 1, cell: "a1b2c3d4" } as never],
+          total: 1,
+        },
+      },
+    });
+    renderInTheme(<ToolCard item={item} open env={makeEnv()} />, theme);
+    const list = screen.getByRole("region", { name: "1 new problem from pyright-langserver" });
+    expect(within(list).getByRole("listitem")).toHaveTextContent(
+      "Errora1b2c3d4 2:1Cell a1b2c3d4, line 2, column 1",
+    );
+  });
+
   it("shows no problems section when the server reported none", () => {
     renderInTheme(<ToolCard item={editItem()} open env={makeEnv()} />, theme);
     expect(screen.queryByRole("region")).toBeNull();
