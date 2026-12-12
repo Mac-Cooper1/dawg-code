@@ -47,6 +47,8 @@ import {
   MARKETPLACES_FILE,
   type MarketplaceRead,
   type MarketplaceSource,
+  ownValue,
+  PLUGIN_BINS_DIR,
   type PluginComponents,
   type PluginRead,
   parseInstallInput,
@@ -56,6 +58,7 @@ import {
   pluginInfo,
   pluginNameProblem,
   type ResolvedPlugin,
+  readInlineOffer,
   readInstalledPlugins,
   readKnownMarketplaces,
   readMarketplace,
@@ -79,6 +82,7 @@ import type {
   PluginScope,
 } from "@dawg/protocol";
 import { RuntimeError } from "../runtime/errors.ts";
+import { ensurePluginBin } from "./bin.ts";
 import { ensureBundle, fetchNpmPackage, type NpmOptions } from "./fetch-archives.ts";
 import { cloneRepository, type GitOptions } from "./git.ts";
 import { PluginStore } from "./store.ts";
@@ -302,15 +306,30 @@ export class PluginManager {
       }
     }
     found.mcpServers = ready;
+    // Round 9 review: the folders of the plugins' listed commands, made before they join PATH.
+    // One that cannot be made is left out, as a bundle is.
+    found.binDirs = [];
+    for (const bin of found.bins) {
+      try {
+        await ensurePluginBin(this.#o.storeRoot, bin);
+        found.binDirs.push(bin.dir);
+      } catch {
+        // The plugin's commands are not on PATH; its other parts still run.
+      }
+    }
     return found;
   }
 
-  /** Round 9: every plugin that applies here, read with the values saved for it. */
+  /**
+   * Round 9: every plugin that applies here, read with the values saved for it. With the store, so
+   * the list and the dialog say what a session finds: a value gone from it, or one it cannot read.
+   */
   async #resolve(projectDir: string | null): Promise<PluginComponents> {
     return resolvePlugins({
       homeDir: this.#o.homeDir,
       storeRoot: this.#o.storeRoot,
       projectDir,
+      secrets: (id) => this.values.secrets.get(id),
     });
   }
 
@@ -347,11 +366,7 @@ export class PluginManager {
     offers: PluginComponents["offers"];
     storeDir: string;
   }> {
-    const found = await resolvePlugins({
-      homeDir: this.#o.homeDir,
-      storeRoot: this.#o.storeRoot,
-      projectDir,
-    });
+    const found = await this.#resolve(projectDir);
     const marketplaces: MarketplaceInfo[] = [];
     const dawgNames = new Set(found.dawgMarketplaces.map((m) => m.name));
     for (const known of found.dawgMarketplaces) {
@@ -404,11 +419,16 @@ export class PluginManager {
       readKnownMarketplaces(path.join(claudePluginsDir(this.#o.homeDir), MARKETPLACES_FILE)),
       readPluginSettings({ projectDir, homeDir: this.#o.homeDir, localDir: projectDir }),
     ]);
-    // Round 9: catalogues written in settings (`source: "settings"`), read in place: nothing is
-    // fetched, and installing from one still shows the plugin first.
+    // Round 9: catalogues written inline (`source: "settings"`) in the person's own settings, read
+    // in place: nothing is fetched, and installing from one still shows the plugin first. One a
+    // project's settings write is only offered, and counts once the person adds it (review fix).
     const inline: KnownMarketplace[] = [];
     for (const declared of settings.marketplaces) {
-      if (declared.source.ok && declared.source.source.source === "settings") {
+      if (
+        declared.scope === "user" &&
+        declared.source.ok &&
+        declared.source.source.source === "settings"
+      ) {
         inline.push({
           name: declared.name,
           source: declared.source.source,
@@ -508,8 +528,15 @@ export class PluginManager {
 
   async marketplaceAdd(projectDir: string | null, input: string): Promise<MarketplaceInfo> {
     let source: MarketplaceSource;
+    // Round 9 review: "settings: <name>", the offer of a catalogue a project's settings write
+    // inline. dawg keeps the catalogue as it is when the person adds it.
+    let inline: string | null = null;
     try {
-      source = await parseMarketplaceInput(input, projectDir ?? this.#o.homeDir, this.#o.homeDir);
+      const offer = await readInlineOffer(input, projectDir, this.#o.homeDir);
+      inline = offer?.path ?? null;
+      source =
+        offer?.source ??
+        (await parseMarketplaceInput(input, projectDir ?? this.#o.homeDir, this.#o.homeDir));
     } catch (error) {
       throw invalid(messageOf(error));
     }
@@ -520,6 +547,9 @@ export class PluginManager {
     if (source.source === "directory" || source.source === "file") {
       root = source.source === "directory" ? source.path : path.dirname(path.dirname(source.path));
       read = await readMarketplace(root, source.source === "file" ? source.path : undefined);
+    } else if (source.source === "settings" && inline !== null) {
+      root = inline;
+      read = readSettingsMarketplace(source.name, source.plugins, inline);
     } else {
       fetched = path.join(this.store.dir, "marketplaces", `.adding-${randomUUID()}`);
       try {
@@ -577,7 +607,13 @@ export class PluginManager {
     const updated: MarketplaceInfo[] = [];
     for (const target of targets) {
       const source = target.source;
-      if (source !== null && source.source !== "directory" && source.source !== "file") {
+      if (
+        source !== null &&
+        source.source !== "directory" &&
+        source.source !== "file" &&
+        // An added inline catalogue keeps the copy the person added.
+        source.source !== "settings"
+      ) {
         const final = path.join(this.store.dir, "marketplaces", target.name);
         const fresh = path.join(this.store.dir, "marketplaces", `.updating-${randomUUID()}`);
         let root: string;
@@ -1028,7 +1064,7 @@ export class PluginManager {
         value:
           option.sensitive || !values.set.includes(option.key)
             ? null
-            : (values.values[option.key] ?? null),
+            : (ownValue(values.values, option.key) ?? null),
       })),
       missing: values.missing,
     });
@@ -1359,6 +1395,11 @@ export class PluginManager {
     const left = (await this.#dawgInstalls()).get(id) ?? [];
     if (left.length === 0) {
       await this.store.setApproval(id, null);
+      // Round 9 review: the folders of its commands hold dawg's scripts and links, never its data.
+      await rm(path.join(this.store.dir, PLUGIN_BINS_DIR, pluginDataName(id)), {
+        recursive: true,
+        force: true,
+      });
       if (!keepData) {
         await rm(pluginDataDir(this.#o.storeRoot, id), { recursive: true, force: true });
         // Round 9: its values and its unpacked bundles go with its data.

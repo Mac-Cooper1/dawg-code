@@ -28,6 +28,7 @@ import type { AgentDefinition } from "../agents/types.ts";
 import type { HookFile } from "../hooks/read.ts";
 import type { OutputStyleFolder } from "../output-styles/types.ts";
 import type { SkillDefinition } from "../skills/types.ts";
+import { type PluginBin, pluginBinDir } from "./bin.ts";
 import { dependencyId, describeDependency, satisfies } from "./dependencies.ts";
 import { readMarketplace } from "./marketplace.ts";
 import {
@@ -55,6 +56,7 @@ import {
   type PluginSecrets,
   readClaudePluginConfigs,
   readSavedPluginConfigs,
+  type SavedPluginConfig,
 } from "./user-config.ts";
 
 export interface PluginContext {
@@ -107,10 +109,13 @@ export interface PluginComponents {
   /** Data folders the parts in use name, to be made before they run. */
   dataDirs: string[];
   /**
-   * Round 9: the `bin/` folders of the plugins in force, in plugin order: they go on the PATH of
-   * the Bash tool's commands after the person's own folders.
+   * Round 9: the folders of the plugins' commands, in plugin order: they go on the PATH of the
+   * Bash tool's commands after the person's own folders. Empty here: the engine fills it once it
+   * has made the folders `bins` names (review fix: never a plugin's own `bin/`).
    */
   binDirs: string[];
+  /** Round 9 review: the folder of each plugin in force's listed commands, to be made. */
+  bins: PluginBin[];
   /** What settings ask for that the person has not installed or added. */
   offers: PluginOffer[];
   /** Marketplaces Claude Code knows (read in place). */
@@ -219,6 +224,8 @@ export async function resolvePlugins(context: PluginContext): Promise<PluginComp
         : by === "claude"
           ? await claudeEntry(id, claudeKnown.marketplaces)
           : null;
+    const saved = mergeSavedConfigs(dawgConfigs.get(id), claudeConfigs.get(id));
+    const secrets = await secretsOf(id, saved, context.secrets);
     const read = await readPlugin({
       root: record.installPath,
       id,
@@ -228,10 +235,7 @@ export async function resolvePlugins(context: PluginContext): Promise<PluginComp
       projectDir,
       entry,
       homeDir,
-      values: {
-        saved: mergeSavedConfigs(dawgConfigs.get(id), claudeConfigs.get(id)),
-        secrets: context.secrets === undefined ? null : await context.secrets(id),
-      },
+      values: { saved, secrets: secrets === "unreadable" ? null : secrets },
     });
     const decided = settings.decided.get(id);
     const approved = consent.get(id);
@@ -249,7 +253,8 @@ export async function resolvePlugins(context: PluginContext): Promise<PluginComp
             ? "approved"
             : "needs-approval",
       sourceText: describeInstallSource(record, id),
-      waiting: [],
+      // Its values could not be read: it waits, and no other plugin is held back by it.
+      waiting: secrets === "unreadable" ? ["Could not read its values in the Keychain."] : [],
     });
   }
   checkWaiting(plugins);
@@ -265,6 +270,7 @@ export async function resolvePlugins(context: PluginContext): Promise<PluginComp
     workflows: [],
     dataDirs: [],
     binDirs: [],
+    bins: [],
     offers: [],
     claudeMarketplaces: claudeKnown.marketplaces,
     dawgMarketplaces: dawgKnown.marketplaces,
@@ -282,7 +288,13 @@ export async function resolvePlugins(context: PluginContext): Promise<PluginComp
       out.lspServers.push(...read.lspServers);
       out.workflows.push(...read.workflows);
       if (read.usesData) out.dataDirs.push(read.dataDir);
-      if (read.binDir !== null && read.commands.length > 0) out.binDirs.push(read.binDir);
+      if (read.binFiles.length > 0) {
+        out.bins.push({
+          pluginId: plugin.id,
+          dir: pluginBinDir(context.storeRoot, plugin.id, read.binFiles),
+          files: read.binFiles,
+        });
+      }
     }
     for (const dir of read.outputStyleDirs) {
       out.outputStyleFolders.push({
@@ -307,8 +319,16 @@ export async function resolvePlugins(context: PluginContext): Promise<PluginComp
   ]);
   for (const marketplace of settings.marketplaces) {
     if (known.has(marketplace.name)) continue;
-    // Round 9: a catalogue written in settings is read in place; there is nothing to add.
-    if (marketplace.source.ok && marketplace.source.source.source === "settings") continue;
+    // Round 9: a catalogue written inline in the person's own settings is read in place. One a
+    // project's settings write is offered like any marketplace a project asks for: until the
+    // person adds it, it answers no dependency and no bare name (review fix).
+    if (
+      marketplace.source.ok &&
+      marketplace.source.source.source === "settings" &&
+      marketplace.scope === "user"
+    ) {
+      continue;
+    }
     out.offers.push({
       kind: "marketplace",
       name: marketplace.name,
@@ -317,6 +337,30 @@ export async function resolvePlugins(context: PluginContext): Promise<PluginComp
     });
   }
   return out;
+}
+
+/**
+ * Round 9 review: the sensitive values of `id` from the store, read only when its saved values
+ * mark some as set (the store may ask the Keychain, which can fail). Without a store, null (the
+ * marks are believed). A read that fails answers "unreadable" for this plugin alone.
+ */
+async function secretsOf(
+  id: string,
+  saved: SavedPluginConfig | undefined,
+  read: ((id: string) => Promise<PluginSecrets>) | undefined,
+): Promise<PluginSecrets | null | "unreadable"> {
+  if (read === undefined) return null;
+  const marked =
+    saved !== undefined &&
+    (saved.sensitive.length > 0 ||
+      Object.values(saved.mcpServers).some((server) => server.sensitive.length > 0));
+  if (!marked) return { options: {}, mcpServers: {} };
+  try {
+    return await read(id);
+  } catch {
+    // The reason is not kept: the store's message is not shown, so nothing of a value can leak.
+    return "unreadable";
+  }
 }
 
 /** The titles of the values a plugin still needs, for people. */
@@ -441,7 +485,8 @@ export function pluginInfo(
   const status: PluginInfo["status"] =
     read.problems.length > 0
       ? "invalid"
-      : plugin.consent === "needs-approval" || (plugin.enabled && plugin.waiting.length > 0)
+      : // A plugin that waits for values or a dependency keeps its status: `waiting` says why.
+        plugin.consent === "needs-approval"
         ? "needs-approval"
         : partial || read.notes.length > 0
           ? "partly-supported"

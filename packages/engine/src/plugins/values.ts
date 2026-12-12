@@ -21,6 +21,7 @@ import { deflateRawSync, inflateRawSync } from "node:zlib";
 import {
   checkUserConfigValue,
   emptySavedConfig,
+  ownValue,
   type PluginSecrets,
   pluginConfigFile,
   readSavedPluginConfigs,
@@ -46,7 +47,9 @@ function isObject(value: unknown): value is Record<string, unknown> {
 function stringMap(value: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (!isObject(value)) return out;
-  for (const [key, item] of Object.entries(value)) if (typeof item === "string") out[key] = item;
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === "string" && key !== "__proto__") out[key] = item;
+  }
   return out;
 }
 
@@ -56,7 +59,7 @@ function parseSecrets(value: unknown): PluginSecrets {
   out.options = stringMap(value.options);
   if (isObject(value.mcpServers)) {
     for (const [name, server] of Object.entries(value.mcpServers)) {
-      out.mcpServers[name] = stringMap(server);
+      if (name !== "__proto__") out.mcpServers[name] = stringMap(server);
     }
   }
   return out;
@@ -276,10 +279,12 @@ export class PluginValues {
       const group =
         change.server === undefined
           ? plugin
-          : (plugin.mcpServers[change.server] ?? { options: {}, sensitive: [] });
+          : (ownValue(plugin.mcpServers, change.server) ?? { options: {}, sensitive: [] });
       const secrets = await this.secrets.get(id);
       const secretGroup =
-        change.server === undefined ? secrets.options : (secrets.mcpServers[change.server] ?? {});
+        change.server === undefined
+          ? secrets.options
+          : (ownValue(secrets.mcpServers, change.server) ?? {});
       for (const key of change.clear ?? []) {
         delete group.options[key];
         delete secretGroup[key];

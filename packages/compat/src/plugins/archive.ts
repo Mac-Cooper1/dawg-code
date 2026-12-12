@@ -291,7 +291,14 @@ export async function extractZip(
   dest: string,
   limits: ArchiveLimits = DEFAULT_ARCHIVE_LIMITS,
 ): Promise<ArchiveEntry[]> {
-  const zip = await readZip(file, limits);
+  return writeZip(await readZip(file, limits), dest);
+}
+
+/**
+ * Round 9 review: unpacks a zip already read (its digest checked by the caller) into `dest`,
+ * which must not exist yet, so the bytes written are the bytes that were checked.
+ */
+export async function writeZip(zip: ZipRead, dest: string): Promise<ArchiveEntry[]> {
   await writeEntries(
     dest,
     zip.entries.map((entry) => ({ entry, data: () => zip.read(entry.name) })),

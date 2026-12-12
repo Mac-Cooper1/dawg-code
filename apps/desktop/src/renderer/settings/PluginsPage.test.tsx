@@ -232,6 +232,20 @@ describe.each(THEMES)("PluginsPage (%s)", (theme) => {
     expect(screen.queryByRole("button", { name: "Remove reviewer" })).toBeNull();
   });
 
+  it("tags a plugin that is on but waits, its status left as it is", async () => {
+    // Round 9 review: waiting is its own field; the status still says what loads.
+    const why = "Requires helper@acme, which is not installed.";
+    const waits: PluginInfo = { ...FORMATTER, notes: [why], waiting: [why] };
+    setup(theme, { listPlugins: vi.fn(async () => listing({ plugins: [waits, REVIEWER] })) });
+    const list = await screen.findByRole("list", { name: "Installed plugins" });
+    const row = within(list)
+      .getAllByRole("listitem")
+      .filter((li) => li.parentElement === list)[0] as HTMLElement;
+    expect(within(row).getByText("Waiting to run")).toBeVisible();
+    expect(within(row).getByText(why)).toBeVisible();
+    expect(within(row).queryByText("Waits for your approval")).toBeNull();
+  });
+
   it("shows a plugin's contents on request, the code parts marked", async () => {
     const user = userEvent.setup();
     setup(theme);
@@ -459,5 +473,7 @@ describe("plugin words", () => {
       "https://example.com/m.json",
     );
     expect(marketplaceInput({ ...offer, source: null })).toBe("acme");
+    // A catalogue a project writes inline is added by the offer's own words (round 9 review).
+    expect(marketplaceInput({ ...offer, source: "settings: acme" })).toBe("settings: acme");
   });
 });

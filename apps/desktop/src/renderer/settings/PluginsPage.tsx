@@ -953,6 +953,9 @@ function PluginRow(props: {
 }) {
   const { plugin, homeDir } = props;
   const needsValues = (plugin.config?.missing.length ?? 0) > 0;
+  // On, but held back by something other than its values (a plugin it needs, or a store it could
+  // not read): its notes say why. Its status keeps meaning what it always meant.
+  const waits = plugin.enabled && (plugin.waiting?.length ?? 0) > 0 && !needsValues;
   const nameId = useId();
   const detailId = useId();
   const contentsId = useId();
@@ -981,6 +984,7 @@ function PluginRow(props: {
             <Tag tone={status.tone}>{status.label}</Tag>
           )}
           {needsValues && <Tag tone="amber">Needs values</Tag>}
+          {waits && <Tag tone="amber">Waiting to run</Tag>}
         </div>
         <div id={detailId} className={styles.rowDetail}>
           {plugin.description !== null && (

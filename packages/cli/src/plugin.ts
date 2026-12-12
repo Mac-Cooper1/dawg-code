@@ -336,7 +336,8 @@ export async function runPlugin(
             lines.push(
               offer.kind === "plugin"
                 ? `- Plugin ${offer.name}: dawg plugin install ${offer.name}`
-                : `- Marketplace ${offer.name}${offer.source === null ? "" : `: dawg plugin marketplace add ${offer.source}`}`,
+                : // Round 9 review: which file asks for it, so the person knows whose it is.
+                  `- Marketplace ${offer.name} (from ${offer.declaredIn})${offer.source === null ? "" : `: dawg plugin marketplace add ${offer.source}`}`,
             );
           }
         }
@@ -533,7 +534,8 @@ async function marketplace(
     case "add": {
       if (arg === undefined)
         throw new UsageError("Give its source: dawg plugin marketplace add <source>");
-      const added = await manager.marketplaceAdd(projectDir, arg);
+      // Round 9: "settings: <name>", a project's inline catalogue, may come as two words.
+      const added = await manager.marketplaceAdd(projectDir, words.slice(1).join(" "));
       out(
         `Added marketplace ${added.name}. See its plugins: dawg plugin marketplace browse ${added.name}`,
       );

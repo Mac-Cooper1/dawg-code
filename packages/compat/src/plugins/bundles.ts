@@ -42,6 +42,12 @@ export interface BundleRead {
 
 export type BundleResult = { ok: true; bundle: BundleRead } | { ok: false; problem: string };
 
+/** Whether `file` (absolute) is `dir` itself or inside it, once `..` is resolved. */
+function insideBundle(dir: string, file: string): boolean {
+  const rel = path.relative(dir, path.resolve(file));
+  return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${path.sep}`);
+}
+
 /** The folder a bundle of `pluginId` with `digest` is unpacked into. */
 export function bundleDir(storeRoot: string, pluginId: string, digest: string): string {
   const hex = digest.replace(/^sha256:/, "").slice(0, 32);
@@ -57,9 +63,10 @@ function writeIn(value: unknown, vars: Readonly<Record<string, string>>): unknow
   }
   if (Array.isArray(value)) return value.map((item) => writeIn(item, vars));
   if (isPlainObject(value)) {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) out[key] = writeIn(item, vars);
-    return out;
+    // Not `out[key] = …`: see substituteDeep (./variables.ts) on keys named `__proto__`.
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, writeIn(item, vars)]),
+    );
   }
   return value;
 }
@@ -96,7 +103,8 @@ export async function readBundle(
     return fail("Its manifest.json has no manifest_version (or dxt_version).");
   }
   const name = typeof manifest.name === "string" ? manifest.name.trim() : "";
-  if (!isSafeName(name)) {
+  // `__proto__` would name no value of dawg's records (it is an object's prototype there).
+  if (!isSafeName(name) || name === "__proto__") {
     return fail(`Its name “${shownName(name)}” is not one dawg can use as a server's name.`);
   }
   const server = manifest.server;
@@ -104,6 +112,11 @@ export async function readBundle(
   const type = server.type;
   const entryPoint = typeof server.entry_point === "string" ? server.entry_point : null;
   const dir = bundleDir(storeRoot, pluginId, digest);
+  // The entry point must be a file inside the bundle: resolved first, so "../" cannot hide in it
+  // (round 9 review).
+  if (entryPoint !== null && !insideBundle(dir, path.resolve(dir, entryPoint))) {
+    return fail("Its entry point leads outside the bundle.");
+  }
   const home = path.resolve(homeDir);
   const vars = {
     __dirname: dir,
@@ -125,7 +138,7 @@ export async function readBundle(
   if (mcp === null) {
     // Without mcp_config, how each documented server type starts.
     if (entryPoint === null) return fail("Its server has neither mcp_config nor entry_point.");
-    const entry = path.join(dir, entryPoint);
+    const entry = path.resolve(dir, entryPoint);
     switch (type) {
       case "node":
         mcp = { command: "node", args: [entry] };
@@ -161,13 +174,9 @@ export async function readBundle(
   ) as Record<string, unknown>;
   const schema = readUserConfigSchema(manifest.user_config, "user_config", false);
   if (schema.problems.length > 0) return fail(schema.problems.join(" "));
-  // The entry point must be inside the bundle, as must a command that names a file in it.
+  // A command or argument that names a file of the bundle must stay inside it.
   for (const value of [config.command, ...(config.args as string[])]) {
-    if (
-      typeof value === "string" &&
-      value.startsWith(dir) &&
-      path.relative(dir, value).startsWith("..")
-    ) {
+    if (typeof value === "string" && value.startsWith(dir) && !insideBundle(dir, value)) {
       return fail("Its command leads outside the bundle.");
     }
   }

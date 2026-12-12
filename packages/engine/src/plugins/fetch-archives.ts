@@ -13,7 +13,7 @@
 import { execFile } from "node:child_process";
 import { lstat, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { ArchiveError, bundleDir, extractTarGz, extractZip, readZip } from "@dawg/compat";
+import { ArchiveError, bundleDir, extractTarGz, readZip, writeZip } from "@dawg/compat";
 
 /** How long `npm pack` may take before it is stopped. */
 export const NPM_TIMEOUT_MS = 120_000;
@@ -133,5 +133,14 @@ export async function ensureBundle(
   if (zip.digest !== bundle.digest) {
     throw new ArchiveError("The bundle changed since the plugin was read.");
   }
-  await extractZip(bundle.file, bundle.dir);
+  try {
+    // From the bytes just checked, never a second read of the file.
+    await writeZip(zip, bundle.dir);
+  } catch (error) {
+    // Another session unpacked the same bundle first. Its folder is named by the same digest
+    // and was written the same way, so it is the folder this one would have made.
+    const now = await lstat(bundle.dir).catch(() => null);
+    if (now?.isDirectory() === true && !now.isSymbolicLink()) return;
+    throw error;
+  }
 }

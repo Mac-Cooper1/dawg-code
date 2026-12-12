@@ -11,6 +11,7 @@
 import path from "node:path";
 import { isWithin } from "../internal/paths.ts";
 import { isPlainObject, readJson } from "../report/files.ts";
+import { parseRange, parseVersion } from "./dependencies.ts";
 import { pluginNameProblem, shownName } from "./manifest.ts";
 
 export const MARKETPLACE_PATH = path.join(".claude-plugin", "marketplace.json");
@@ -236,8 +237,20 @@ const NPM_REFUSED_HOSTS = [
 ];
 /** An npm package name: an optional scope, then lower-case letters, digits, "-", ".", "_", "~". */
 const NPM_NAME = /^(?:@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/;
-/** A version, range or dist-tag: no blanks at the ends, never starting with "-". */
-const NPM_VERSION = /^[A-Za-z0-9.^~<>=*|+_][A-Za-z0-9.^~<>=*|+_ -]{0,99}$/;
+/**
+ * A dist-tag: a letter, then letters, digits, "-" and "_". No ".", "/" or ":", so npm can never
+ * read it as a folder, a file or another kind of source.
+ */
+const NPM_TAG = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+
+/**
+ * Round 9 review: an exact version, a semver range or a dist-tag, and nothing npm would read as a
+ * folder or a file (`..`, `.`, `x.tgz`).
+ */
+function isNpmVersion(spec: string): boolean {
+  if (spec.length > 100) return false;
+  return NPM_TAG.test(spec) || parseVersion(spec) !== null || parseRange(spec) !== null;
+}
 
 /**
  * Round 9: an npm source (code.claude.com/docs/en/plugins/marketplace-reference, "npm"), checked
@@ -253,7 +266,7 @@ export function readNpmSource(value: Record<string, unknown>): PluginSource {
   if (pkg === null) return refuse("An npm source needs package.");
   if (pkg.includes("..") || pkg.length > 512) return refuse("Its package may not use “..”.");
   const version = text(value.version);
-  if (version !== null && !NPM_VERSION.test(version)) {
+  if (version !== null && !isNpmVersion(version)) {
     return refuse("Its version is not a version, range or tag npm takes.");
   }
   const registryText = text(value.registry);
@@ -292,7 +305,7 @@ export function readNpmSource(value: Record<string, unknown>): PluginSource {
   const name = at > 0 ? pkg.slice(0, at) : pkg;
   const inline = at > 0 ? pkg.slice(at + 1) : null;
   if (!NPM_NAME.test(name)) return refuse("Its package is not an npm package name.");
-  if (inline !== null && (version !== null || !NPM_VERSION.test(inline))) {
+  if (inline !== null && (version !== null || !isNpmVersion(inline))) {
     return refuse("Give the version once, as a version, range or tag.");
   }
   const spec = `${name}@${inline ?? version ?? "latest"}`;

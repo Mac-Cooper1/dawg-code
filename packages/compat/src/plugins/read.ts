@@ -31,6 +31,7 @@ import { isPlainObject, listFiles, readFrontMatter, readJson, readText } from ".
 import { defineSkill } from "../skills/read.ts";
 import { parseInjections } from "../skills/substitute.ts";
 import type { SkillDefinition } from "../skills/types.ts";
+import type { PluginBinFile } from "./bin.ts";
 import { readBundle } from "./bundles.ts";
 import { type PluginDependency, readDependencies } from "./dependencies.ts";
 import { pluginFiles } from "./files.ts";
@@ -49,6 +50,7 @@ import {
 import { splitPluginId } from "./sources.ts";
 import {
   hideSecrets,
+  ownValue,
   type PluginValuesInput,
   readUserConfigSchema,
   sensitiveTexts,
@@ -84,6 +86,11 @@ export interface PluginMcpServer {
   bundle?: { file: string; dir: string; digest: string };
   /** Round 9: sensitive values written into it, hidden wherever its command is shown. */
   secrets?: string[];
+  /**
+   * Round 9 review: the person's values for its `${user_config.*}`. `raw` keeps the references:
+   * they are filled in as the `${VAR}` pass runs (../mcp/sources.ts), so no value is expanded.
+   */
+  userConfig?: UserConfigValues;
 }
 
 /** Round 9: one MCP bundle a plugin ships, with the values its server asks for. */
@@ -204,9 +211,10 @@ export interface PluginRead {
   config: UserConfigValues;
   /** Round 9: its MCP bundles. */
   bundles: PluginBundle[];
-  /** Round 9: its `bin/` folder (absolute) and the commands in it; null when it has none. */
-  binDir: string | null;
+  /** Round 9: the commands in its `bin/` folder. */
   commands: string[];
+  /** Round 9 review: each command listed, with the file of the plugin's it runs. */
+  binFiles: PluginBinFile[];
   /** Round 9: the plugins it needs. */
   dependencies: PluginDependency[];
   /** Round 9: the sensitive values written into its parts, so a shown command can hide them. */
@@ -247,10 +255,9 @@ function combine(
   entry: Readonly<Record<string, unknown>> | null | undefined,
 ): { data: Record<string, unknown>; problems: string[] } {
   if (entry === null || entry === undefined) return { data: manifest.data, problems: [] };
-  const fromEntry: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(entry)) {
-    if (!ENTRY_ONLY_KEYS.has(key)) fromEntry[key] = value;
-  }
+  const fromEntry: Record<string, unknown> = Object.fromEntries(
+    Object.entries(entry).filter(([key]) => !ENTRY_ONLY_KEYS.has(key)),
+  );
   if (!manifest.exists) return { data: fromEntry, problems: [] };
   const data: Record<string, unknown> = { ...manifest.data };
   const strict = entry.strict !== false;
@@ -320,11 +327,12 @@ export function sha256(text: string): string {
 function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeys);
   if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
-      out[key] = sortKeys((value as Record<string, unknown>)[key]);
-    }
-    return out;
+    // Not `out[key] = …`: a key named `__proto__` would be left out of the hash (review fix).
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([key, item]) => [key, sortKeys(item)]),
+    );
   }
   return value;
 }
@@ -361,8 +369,8 @@ class Reader {
   config: UserConfigValues = { values: {}, sensitiveKeys: new Set(), missing: [], set: [] };
   readonly secrets: string[] = [];
   readonly bundles: PluginBundle[] = [];
-  binDir: string | null = null;
   binCommands: string[] = [];
+  binFiles: PluginBinFile[] = [];
 
   constructor(
     input: ReadPluginInput,
@@ -423,7 +431,7 @@ class Reader {
   /** Round 9: a note for each `${user_config.*}` in `value` with no value to write in. */
   unsetNotes(value: unknown, values: UserConfigValues = this.config): string[] {
     const unset = userConfigReferences(value).filter(
-      (key) => values.values[key] === undefined && !values.set.includes(key),
+      (key) => ownValue(values.values, key) === undefined && !values.set.includes(key),
     );
     if (unset.length === 0) return [];
     const names = unset.map((key) => `\${user_config.${key}}`).join(", ");
@@ -796,7 +804,7 @@ class Reader {
           );
           continue;
         }
-        let raw = substituteUserConfigDeep(substituteDeep(written, this.vars), this.config);
+        let raw = substituteDeep(written, this.vars);
         if (mentionsPluginData(written)) this.usesData = true;
         if (isPlainObject(raw) && typeof raw.command === "string" && raw.url === undefined) {
           // Documented: a local server's environment has the plugin variables set.
@@ -809,6 +817,7 @@ class Reader {
           raw,
           written,
           secrets: sensitiveTexts(this.config),
+          userConfig: this.config,
         });
       }
     };
@@ -877,8 +886,12 @@ class Reader {
     const secrets =
       given === undefined || given === null || given.secrets === null
         ? null
-        : (given.secrets.mcpServers[bundle.name] ?? {});
-    const values = valuesInForce(bundle.options, given?.saved?.mcpServers[bundle.name], secrets);
+        : (ownValue(given.secrets.mcpServers, bundle.name) ?? {});
+    const values = valuesInForce(
+      bundle.options,
+      ownValue(given?.saved?.mcpServers, bundle.name),
+      secrets,
+    );
     const rel = path.relative(this.root, file).split(path.sep).join("/");
     const serverName = `plugin:${this.name}:${bundle.name}`;
     const problem =
@@ -893,7 +906,7 @@ class Reader {
       this.components.push(other(`MCP server: ${serverName}`, "invalid", [problem]));
       return;
     }
-    const config = substituteUserConfigDeep(bundle.config, values) as Record<string, unknown>;
+    const config = bundle.config;
     const env = isPlainObject(config.env) ? config.env : {};
     found.set(bundle.name, {
       name: serverName,
@@ -903,6 +916,7 @@ class Reader {
       written: { bundle: rel, digest: bundle.digest },
       bundle: { file, dir: bundle.dir, digest: bundle.digest },
       secrets: hidden,
+      userConfig: values,
     });
   }
 
@@ -1103,6 +1117,7 @@ class Reader {
     const dir = path.join(this.root, "bin");
     if (!(await isDir(dir)) || !(await this.contained(dir))) return;
     const names: string[] = [];
+    const files: PluginBinFile[] = [];
     const skipped: string[] = [];
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries.sort((a, b) => compareCodeUnits(a.name, b.name))) {
@@ -1114,18 +1129,18 @@ class Reader {
       }
       const info = await stat(file).catch(() => null);
       if (info === null || !info.isFile() || (info.mode & 0o111) === 0) continue;
-      if (entry.isSymbolicLink()) {
-        const real = await realpath(file).catch(() => null);
-        if (real === null || !(await insideFolder(real, this.root))) {
-          skipped.push(entry.name);
-          continue;
-        }
+      // The file it runs, a link followed: one of the plugin's own, or it is not added.
+      const real = await realpath(file).catch(() => null);
+      if (real === null || !(await insideFolder(real, this.root))) {
+        skipped.push(entry.name);
+        continue;
       }
       names.push(entry.name);
+      files.push({ name: entry.name, file: real });
       if (names.length >= 200) break;
     }
-    this.binDir = dir;
     this.binCommands = names;
+    this.binFiles = files;
     const notes =
       names.length === 0
         ? ["It holds no executable files."]
@@ -1308,8 +1323,8 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
     userConfig: schema.options,
     config: reader.config,
     bundles: reader.bundles,
-    binDir: null,
     commands: [],
+    binFiles: [],
     dependencies: dependencies.dependencies,
     secrets: reader.secrets,
   };
@@ -1532,7 +1547,7 @@ export async function readPlugin(input: ReadPluginInput): Promise<PluginRead> {
   result.workflows = workflows;
   result.codeHash = hasCode ? sha256(JSON.stringify(sortKeys({ ...codeWithBin, files }))) : null;
   result.usesData = reader.usesData;
-  result.binDir = reader.binDir;
   result.commands = reader.binCommands;
+  result.binFiles = reader.binFiles;
   return result;
 }

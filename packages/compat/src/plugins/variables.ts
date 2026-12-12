@@ -46,9 +46,11 @@ export function substituteDeep(value: unknown, vars: PluginVariables): unknown {
   if (typeof value === "string") return substitutePluginVariables(value, vars);
   if (Array.isArray(value)) return value.map((item) => substituteDeep(item, vars));
   if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) out[key] = substituteDeep(item, vars);
-    return out;
+    // Round 9 review: not `out[key] = …`, which for a key named `__proto__` would replace the
+    // copy's prototype, so that fields nobody was shown would be read from it.
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, substituteDeep(item, vars)]),
+    );
   }
   return value;
 }

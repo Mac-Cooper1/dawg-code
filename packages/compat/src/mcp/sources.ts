@@ -16,7 +16,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { CompatSource } from "@dawg/protocol";
-import { hideSecrets } from "../plugins/user-config.ts";
+import { hideSecrets, type UserConfigValues, userConfigFill } from "../plugins/user-config.ts";
 import { type ParsedServer, PROJECT_WITHHELD_VARIABLES, parseServer } from "./config.ts";
 
 export type McpScope = "session" | "local" | "project" | "user";
@@ -71,6 +71,8 @@ export interface McpSourcesOptions {
     raw: unknown;
     /** Round 9: the person's sensitive values written into it, hidden from its shown target. */
     secrets?: readonly string[];
+    /** Round 9 review: values for its `${user_config.*}`, filled in as `${VAR}` is expanded. */
+    userConfig?: UserConfigValues;
   }[];
 }
 
@@ -177,14 +179,24 @@ export async function readMcpSources(options: McpSourcesOptions): Promise<McpSou
       : resolve(options.projectDir);
   const definitions: McpDefinition[] = [];
   const problems: McpSources["problems"] = [];
-  const add = (name: string, scope: McpScope, source: CompatSource, raw: unknown) => {
+  const add = (
+    name: string,
+    scope: McpScope,
+    source: CompatSource,
+    raw: unknown,
+    userConfig?: UserConfigValues,
+  ) => {
     const withheld = scope === "project" ? PROJECT_WITHHELD_VARIABLES : undefined;
     definitions.push({
       name,
       scope,
       source,
       raw,
-      parsed: parseServer(raw, { env, ...(withheld === undefined ? {} : { withheld }) }),
+      parsed: parseServer(raw, {
+        env,
+        ...(withheld === undefined ? {} : { withheld }),
+        ...(userConfig === undefined ? {} : { fill: userConfigFill(userConfig) }),
+      }),
       shadowedBy: null,
     });
   };
@@ -230,7 +242,7 @@ export async function readMcpSources(options: McpSourcesOptions): Promise<McpSou
 
   if (options.strict !== true) {
     for (const server of options.plugins ?? []) {
-      add(server.name, "user", server.source, server.raw);
+      add(server.name, "user", server.source, server.raw, server.userConfig);
       const added = definitions[definitions.length - 1];
       if (added !== undefined && server.secrets !== undefined && server.secrets.length > 0) {
         added.parsed.target = hideSecrets(added.parsed.target, server.secrets);

@@ -60,7 +60,21 @@ const FIELDS: ReadonlySet<string> = new Set([
   "max",
 ]);
 /** Documented key shape. */
-const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// `__proto__` is refused: written into a plain object it would replace the object's prototype.
+const KEY = /^(?!__proto__$)[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * `record[key]` when `record` holds `key` itself, never a member every object inherits (such as
+ * `constructor`): for every lookup keyed by a name a plugin supplies (round 9 review).
+ */
+export function ownValue<T>(
+  record: Readonly<Record<string, T>> | null | undefined,
+  key: string,
+): T | undefined {
+  return record !== null && record !== undefined && Object.hasOwn(record, key)
+    ? record[key]
+    : undefined;
+}
 /** Bounds dawg sets (the docs set none): what one plugin may ask for, and one value's size. */
 export const MAX_USER_CONFIG_OPTIONS = 64;
 export const MAX_USER_CONFIG_VALUE_CHARS = 16_384;
@@ -302,7 +316,7 @@ export async function readSavedPluginConfigs(
     const servers: Record<string, SavedUserConfig> = {};
     if (isPlainObject(value.mcpServers)) {
       for (const [name, server] of Object.entries(value.mcpServers)) {
-        servers[name] = readSaved(server);
+        if (name !== "__proto__") servers[name] = readSaved(server);
       }
     }
     out.set(id, { ...readSaved(value), mcpServers: servers });
@@ -329,6 +343,7 @@ export async function readClaudePluginConfigs(
     const servers: Record<string, SavedUserConfig> = {};
     if (isPlainObject(value.mcpServers)) {
       for (const [name, server] of Object.entries(value.mcpServers)) {
+        if (name === "__proto__") continue;
         // Claude Code keeps a server's values as the object itself.
         servers[name] = { options: readSaved({ options: server }).options, sensitive: [] };
       }
@@ -347,7 +362,7 @@ export function mergeSavedConfigs(
   if (dawg === undefined) return claude;
   const servers: Record<string, SavedUserConfig> = { ...claude.mcpServers };
   for (const [name, server] of Object.entries(dawg.mcpServers)) {
-    const before = servers[name];
+    const before = ownValue(servers, name);
     servers[name] = {
       options: { ...(before?.options ?? {}), ...server.options },
       sensitive: server.sensitive,
@@ -405,15 +420,18 @@ export function valuesInForce(
     if (option.sensitive) {
       out.sensitiveKeys.add(option.key);
       isSet = saved?.sensitive.includes(option.key) === true;
-      const secret = secrets?.[option.key];
+      const secret = ownValue(secrets, option.key);
       if (secret !== undefined) {
         const checked = checkUserConfigValue({ ...option, required: false }, secret);
         if (checked.ok) value = checked.value;
       }
-    } else if (saved !== undefined && option.key in saved.options) {
+      // A reader that holds the store knows: a value marked set but gone from it (a Keychain item
+      // deleted, or saved through another store) is missing, so the plugin waits (review fix).
+      if (secrets !== null && value === undefined) isSet = false;
+    } else if (saved !== undefined && Object.hasOwn(saved.options, option.key)) {
       const checked = checkUserConfigValue(
         { ...option, required: false },
-        saved.options[option.key],
+        ownValue(saved.options, option.key),
       );
       if (checked.ok) {
         value = checked.value;
@@ -468,7 +486,7 @@ export function substituteUserConfig(
 ): string {
   return input.replace(REFERENCE, (whole, key: string) => {
     if (mode === "placeholder" && values.sensitiveKeys.has(key)) return `[sensitive: ${key}]`;
-    const value = values.values[key];
+    const value = ownValue(values.values, key);
     return value === undefined ? whole : valueText(value);
   });
 }
@@ -484,20 +502,45 @@ export function substituteUserConfigDeep(value: unknown, values: UserConfigValue
     return value.flatMap((item) => {
       if (typeof item === "string") {
         const alone = /^\$\{user_config\.([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(item);
-        const list = alone === null ? undefined : values.values[alone[1] as string];
+        const list = alone === null ? undefined : ownValue(values.values, alone[1] as string);
         if (Array.isArray(list)) return list;
       }
       return [substituteUserConfigDeep(item, values)];
     });
   }
   if (isPlainObject(value)) {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      out[key] = substituteUserConfigDeep(item, values);
-    }
-    return out;
+    // Not `out[key] = …`: see substituteDeep (./variables.ts) on keys named `__proto__`.
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, substituteUserConfigDeep(item, values)]),
+    );
   }
   return value;
+}
+
+/**
+ * Round 9 review: fills `${user_config.KEY}` into the text of an MCP server's definition while
+ * the `${VAR}` pass runs: `expand` sees only the text around each reference, so a value comes out
+ * exactly as typed, even one holding "${...}". A reference standing alone to a list gives one
+ * item each (the MCPB spec's argument lists); elsewhere a list is joined by commas. A key with
+ * no value stays as written.
+ */
+export function userConfigFill(
+  values: UserConfigValues,
+): (text: string, expand: (part: string) => string) => string[] {
+  return (text, expand) => {
+    const alone = /^\$\{user_config\.([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(text);
+    const list = alone === null ? undefined : ownValue(values.values, alone[1] as string);
+    if (Array.isArray(list)) return [...list];
+    let out = "";
+    let last = 0;
+    for (const match of text.matchAll(REFERENCE)) {
+      const value = ownValue(values.values, match[1] as string);
+      out +=
+        expand(text.slice(last, match.index)) + (value === undefined ? match[0] : valueText(value));
+      last = match.index + match[0].length;
+    }
+    return [out + expand(text.slice(last))];
+  };
 }
 
 /**
@@ -519,7 +562,7 @@ export function userConfigEnv(values: UserConfigValues): Record<string, string> 
 export function sensitiveTexts(values: UserConfigValues): string[] {
   const out: string[] = [];
   for (const key of values.sensitiveKeys) {
-    const value = values.values[key];
+    const value = ownValue(values.values, key);
     if (value === undefined) continue;
     for (const item of Array.isArray(value) ? value : [String(value)]) {
       if (item.length >= 1) out.push(item);

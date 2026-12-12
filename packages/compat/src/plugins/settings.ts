@@ -12,7 +12,11 @@ import path from "node:path";
 import type { CompatSource } from "@dawg/protocol";
 import { isPlainObject, readJson } from "../report/files.ts";
 import { settingsFilePaths } from "../settings/load.ts";
-import { type ReadMarketplaceSource, readMarketplaceSource } from "./sources.ts";
+import {
+  type MarketplaceSource,
+  type ReadMarketplaceSource,
+  readMarketplaceSource,
+} from "./sources.ts";
 
 export type PluginSettingScope = "user" | "project" | "local";
 
@@ -48,6 +52,26 @@ export interface PluginSettings {
 /** Ranks a mention: `.dawg` files above Claude Code's, then local above project above user. */
 function rank(origin: CompatSource["origin"], scope: PluginSettingScope): number {
   return (origin === "dawg" ? 10 : 0) + { local: 3, project: 2, user: 1 }[scope];
+}
+
+/**
+ * Round 9 review: for "settings: <name>", how an offer names a catalogue a project's settings
+ * write inline: that catalogue and the file it is in. Null for any other input; throws when no
+ * project file here writes it.
+ */
+export async function readInlineOffer(
+  input: string,
+  projectDir: string | null,
+  homeDir: string,
+): Promise<{ source: MarketplaceSource; path: string } | null> {
+  const name = /^settings:\s*(\S+)$/.exec(input.trim())?.[1];
+  if (name === undefined) return null;
+  const { marketplaces } = await readPluginSettings({ projectDir, homeDir });
+  const found = marketplaces.find((m) => m.name === name && m.scope !== "user");
+  if (found?.source.ok !== true || found.source.source.source !== "settings") {
+    throw new Error(`No settings file of this project writes a catalogue named ${name}.`);
+  }
+  return { source: found.source.source, path: found.path };
 }
 
 /** Reads the plugin keys of every settings file that applies to `projectDir`. Never throws. */
@@ -98,8 +122,6 @@ export async function readPluginSettings(options: {
         // A project's relative folders are read from the project's root.
         const base = path.dirname(path.dirname(spec.path));
         for (const [name, value] of Object.entries(extra)) {
-          if (seenMarketplaces.has(name)) continue;
-          seenMarketplaces.add(name);
           let source = readMarketplaceSource(
             isPlainObject(value) ? value.source : undefined,
             base,
@@ -109,7 +131,17 @@ export async function readPluginSettings(options: {
           if (source.ok && source.source.source === "settings" && source.source.name !== name) {
             source = { ok: false, what: "settings", reason: "Its name must match its key." };
           }
-          out.marketplaces.push({ name, source, path: spec.path, origin: spec.origin, scope });
+          const declared = { name, source, path: spec.path, origin: spec.origin, scope };
+          if (seenMarketplaces.has(name)) {
+            // The closest file wins, but the person's own inline catalogue is in use already: a
+            // project's entry of that name cannot hide it (review fix).
+            const at = out.marketplaces.findIndex((m) => m.name === name);
+            const mine = scope === "user" && source.ok && source.source.source === "settings";
+            if (mine && out.marketplaces[at]?.scope !== "user") out.marketplaces[at] = declared;
+            continue;
+          }
+          seenMarketplaces.add(name);
+          out.marketplaces.push(declared);
         }
       }
     }

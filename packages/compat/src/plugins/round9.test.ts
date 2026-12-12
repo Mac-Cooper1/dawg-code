@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { readMcpSources } from "../mcp/index.ts";
 import {
   ArchiveError,
   buildTarGz,
@@ -134,7 +135,8 @@ describe("userConfig", () => {
     const info = pluginInfo(before.plugins[0] as never, before.plugins);
     expect(info.config).toEqual({ options: 3, missing: ["Endpoint"] });
     expect(info.waiting?.[0]).toContain("needs values before it runs: Endpoint");
-    expect(info.status).toBe("needs-approval");
+    // Its status keeps its meaning; `waiting` alone says it waits (review fix).
+    expect(info.status).toBe("partly-supported");
 
     await put(
       join(store, "plugins", "config.json"),
@@ -195,11 +197,26 @@ describe("userConfig", () => {
     expect(read.problems).toEqual([]);
     expect(read.config.missing).toEqual([]);
     const server = read.mcpServers[0];
+    // The definition keeps its reference; the value goes in as `${VAR}` is expanded (review fix).
     expect((server?.raw as { args: string[] } | undefined)?.args).toEqual([
+      "server.js",
+      "--token",
+      "${user_config.token}",
+    ]);
+    const sources = await readMcpSources({
+      cwd: null,
+      projectDir: null,
+      homeDir: home,
+      env: {},
+      plugins: read.mcpServers,
+    });
+    const started = sources.definitions.find((d) => d.name === server?.name)?.parsed;
+    expect((started?.config as { args: string[] } | null)?.args).toEqual([
       "server.js",
       "--token",
       token,
     ]);
+    expect(started?.target).not.toContain(token);
     expect(server?.secrets).toEqual([token]);
     // The part people see shows the server as written, never the value.
     expect(JSON.stringify(read.components)).not.toContain(token);
@@ -257,7 +274,6 @@ describe("bin/", () => {
       projectDir: null,
     });
     expect(read.commands).toEqual(["acme-fmt"]);
-    expect(read.binDir).toBe(join(dir, "bin"));
     const part = read.components.find((c) => c.name === "Commands in bin/");
     expect(part).toMatchObject({ detail: "acme-fmt", code: true });
     expect(part?.notes.join(" ")).toContain("after your own folders");
@@ -411,8 +427,21 @@ describe("MCP bundles", () => {
     expect(server?.name).toBe("plugin:acme:files");
     expect(server?.bundle?.dir).toContain(join(store, "plugins", "mcpb", "acme-direct"));
     const raw = server?.raw as { args: string[]; env: Record<string, string> };
-    expect(raw.args).toEqual([`${server?.bundle?.dir}/server/index.js`, "--root", "/srv"]);
+    expect(raw.args).toEqual([
+      `${server?.bundle?.dir}/server/index.js`,
+      "--root",
+      "${user_config.root}",
+    ]);
     expect(raw.env.HOME_DIR).toBe(home);
+    const sources = await readMcpSources({
+      cwd: null,
+      projectDir: null,
+      homeDir: home,
+      env: {},
+      plugins: ready.mcpServers,
+    });
+    const config = sources.definitions[0]?.parsed.config as { args: string[] } | null;
+    expect(config?.args).toEqual([`${server?.bundle?.dir}/server/index.js`, "--root", "/srv"]);
     expect(ready.codeHash).toMatch(/^sha256:/);
   });
 

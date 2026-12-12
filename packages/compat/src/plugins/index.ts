@@ -7,8 +7,15 @@ export {
   extractTarGz,
   extractZip,
   readZip,
+  writeZip,
 } from "./archive.ts";
 export { buildTarGz, buildZip, type TestArchiveEntry } from "./archive-writer.ts";
+export {
+  PLUGIN_BINS_DIR,
+  type PluginBin,
+  type PluginBinFile,
+  pluginBinDir,
+} from "./bin.ts";
 export { BUNDLES_DIR, type BundleRead, bundleDir, readBundle } from "./bundles.ts";
 export {
   dependencyId,
@@ -69,6 +76,7 @@ export {
   type PluginSetting,
   type PluginSettingScope,
   type PluginSettings,
+  readInlineOffer,
   readPluginSettings,
 } from "./settings.ts";
 export {
@@ -104,6 +112,7 @@ export {
   hideSecrets,
   MAX_USER_CONFIG_VALUE_CHARS,
   mergeSavedConfigs,
+  ownValue,
   PLUGIN_CONFIG_FILE,
   type PluginSecrets,
   type PluginValuesInput,

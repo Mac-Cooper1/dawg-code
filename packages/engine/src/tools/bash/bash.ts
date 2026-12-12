@@ -157,9 +157,10 @@ export function createBashTool(options: BashToolOptions = {}): ToolDefinition<Ba
         state.cwd = ctx.cwd;
       }
       const env = buildShellEnv(process.env, ctx.env, state.cwd);
-      // Round 9: the plugins' bin/ folders, after the person's own.
-      env.PATH = withPluginBins(ctx.state, env.PATH);
+      // The shell is found on the person's own PATH, before any plugin folder joins it.
       const shell = options.bashPath ?? findBash(env.PATH);
+      // Round 9: the folders of the plugins' commands, after the person's own.
+      env.PATH = withPluginBins(ctx.state, env.PATH);
       const plan = planFor(input, ctx, state.cwd);
       if (plan?.run === "refused") return errorOutput(plan.why);
       const sandbox = plan === null ? null : { plan, session: getSessionSandbox(ctx.state) };

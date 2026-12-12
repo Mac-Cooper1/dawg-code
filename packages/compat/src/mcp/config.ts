@@ -172,7 +172,16 @@ export interface ExpandOptions {
   env: Readonly<Record<string, string | undefined>>;
   /** Names that expand to "" whatever their value. */
   withheld?: ReadonlySet<string>;
+  /**
+   * Round 9 review: a plugin's `${user_config.*}` references, filled in with the person's values.
+   * It runs `expand` over the text around each reference only, so a value comes out exactly as
+   * typed. Several items only for a list value standing alone (one argument each).
+   */
+  fill?: VariableFill;
 }
+
+/** See `ExpandOptions.fill`. */
+export type VariableFill = (text: string, expand: (part: string) => string) => string[];
 
 const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
@@ -181,14 +190,22 @@ const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
  * set and has no default stays as written and is added to `missing`.
  */
 export function expandVariables(text: string, options: ExpandOptions, missing: string[]): string {
-  return text.replace(VARIABLE, (whole, name: string, fallback: string | undefined) => {
-    if (options.withheld?.has(name) === true) return "";
-    const value = options.env[name];
-    if (value !== undefined) return value;
-    if (fallback !== undefined) return fallback;
-    if (!missing.includes(name)) missing.push(name);
-    return whole;
-  });
+  return expandArgument(text, options, missing).join(",");
+}
+
+/** As `expandVariables`, for one argument of a command: a list value alone gives one each. */
+function expandArgument(text: string, options: ExpandOptions, missing: string[]): string[] {
+  const expand = (part: string) =>
+    part.replace(VARIABLE, (whole, name: string, fallback: string | undefined) => {
+      if (options.withheld?.has(name) === true) return "";
+      // Only the environment's own names: never a member every object has, such as `constructor`.
+      const value = Object.hasOwn(options.env, name) ? options.env[name] : undefined;
+      if (value !== undefined) return value;
+      if (fallback !== undefined) return fallback;
+      if (!missing.includes(name)) missing.push(name);
+      return whole;
+    });
+  return options.fill === undefined ? [expand(text)] : options.fill(text, expand);
 }
 
 function stringRecord(
@@ -226,7 +243,11 @@ function expandRecord(
  */
 export function parseServer(
   entry: unknown,
-  options: { env: Readonly<Record<string, string | undefined>>; withheld?: ReadonlySet<string> },
+  options: {
+    env: Readonly<Record<string, string | undefined>>;
+    withheld?: ReadonlySet<string>;
+    fill?: VariableFill;
+  },
 ): ParsedServer {
   const result: ParsedServer = {
     status: "invalid",
@@ -283,11 +304,14 @@ export function parseServer(
     result.transport = "stdio";
     result.target = commandLine(command, args);
     noteFields(entry, KNOWN_FIELDS.stdio, result.notes);
-    const expand: ExpandOptions = { env: options.env };
+    const expand: ExpandOptions = {
+      env: options.env,
+      ...(options.fill === undefined ? {} : { fill: options.fill }),
+    };
     result.config = {
       type: "stdio",
       command: expandVariables(command, expand, result.missing),
-      args: args.map((arg) => expandVariables(arg, expand, result.missing)),
+      args: args.flatMap((arg) => expandArgument(arg, expand, result.missing)),
       env: expandRecord(env, expand, result.missing),
     };
     result.status = "ok";
@@ -308,6 +332,7 @@ export function parseServer(
     const expand: ExpandOptions = {
       env: options.env,
       ...(options.withheld === undefined ? {} : { withheld: options.withheld }),
+      ...(options.fill === undefined ? {} : { fill: options.fill }),
     };
     const url = expandVariables(entry.url.trim(), expand, result.missing);
     const oauth = parseOAuth(entry.oauth, result.notes);
@@ -362,7 +387,7 @@ function noteFields(entry: Record<string, unknown>, known: ReadonlySet<string>, 
   const ignored: string[] = [];
   for (const key of Object.keys(entry)) {
     if (known.has(key)) continue;
-    const later = LATER_FIELDS[key];
+    const later = Object.hasOwn(LATER_FIELDS, key) ? LATER_FIELDS[key] : undefined;
     if (later !== undefined) notes.push(later);
     else ignored.push(key);
   }

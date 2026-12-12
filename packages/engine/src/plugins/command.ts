@@ -245,7 +245,8 @@ export const pluginCommand: SlashCommand = {
               lines.push(
                 offer.kind === "plugin"
                   ? `- Plugin **${offer.name}**: /plugin install ${offer.name}`
-                  : `- Marketplace **${offer.name}**${offer.source === null ? "" : `: /plugin marketplace add ${offer.source}`}`,
+                  : // Round 9 review: which file asks for it, so the person knows whose it is.
+                    `- Marketplace **${offer.name}** (from ${offer.declaredIn})${offer.source === null ? "" : `: /plugin marketplace add ${offer.source}`}`,
               );
             }
           }

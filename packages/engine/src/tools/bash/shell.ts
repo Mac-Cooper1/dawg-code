@@ -104,13 +104,17 @@ export const ENV_FILES_STATE_KEY = "bash.envFiles";
  */
 export const PLUGIN_BIN_STATE_KEY = "bash.pluginBin";
 
-/** PATH with the session's plugin folders after everything already on it. */
+/**
+ * PATH with the session's plugin folders after everything already on it. A folder whose path
+ * holds PATH's delimiter is left out: it would split into other folders (review fix).
+ */
 export function withPluginBins(
   state: SessionStateBag,
   pathValue: string | undefined,
 ): string | undefined {
-  const dirs =
-    state.get<(() => readonly string[]) | null>(PLUGIN_BIN_STATE_KEY, () => null)?.() ?? [];
+  const dirs = (
+    state.get<(() => readonly string[]) | null>(PLUGIN_BIN_STATE_KEY, () => null)?.() ?? []
+  ).filter((dir) => dir !== "" && !dir.includes(path.delimiter));
   if (dirs.length === 0) return pathValue;
   const own = (pathValue ?? "").split(path.delimiter).filter((dir) => dir !== "");
   return [...own, ...dirs.filter((dir) => !own.includes(dir))].join(path.delimiter);
