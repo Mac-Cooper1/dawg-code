@@ -146,6 +146,7 @@ import {
 import { readDeniedBy } from "../permissions/index.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
 import { PullRequestTracker } from "../pull-request/tracker.ts";
+import { trafficOffInSettings } from "../pull-request/traffic.ts";
 import { SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
 import { readLoopPrompt } from "../schedule/loop-prompt.ts";
 import {
@@ -208,6 +209,7 @@ import {
 import type { CompactionOutcome, ModelConnection, TurnOutcome } from "./types.ts";
 import { UsageTracker } from "./usage.ts";
 import { findWaitingTurn, requestCallId, requestIdOf, type WaitingTurn } from "./waiting-turn.ts";
+import { SessionWork, timedClient } from "./work.ts";
 
 /**
  * Within a turn, history is compacted only when the next reply might not fit: when less than
@@ -578,6 +580,8 @@ export class SessionRuntime {
   #titleJob: { controller: AbortController; done: Promise<void> } | null = null;
 
   readonly #emit: Emit;
+  /** Round 9 (review): API time and edited lines, a subagent's passed on to its parent's. */
+  readonly #work: SessionWork;
 
   private constructor(init: RuntimeInit) {
     const { ctx, writer, records } = init;
@@ -591,6 +595,7 @@ export class SessionRuntime {
     this.projectDir = init.sidecar?.projectDir ?? this.cwd;
     this.#settings = init.settings;
     this.#role = init.subagent ?? null;
+    this.#work = new SessionWork(init.subagent?.work ?? null);
     this.#mainAgent = init.subagent === undefined ? (init.mainAgent ?? null) : null;
     const mainAgent = this.#mainAgent;
     this.#settingsReloader = new SettingsReloader(
@@ -805,6 +810,7 @@ export class SessionRuntime {
       this.#log.emit(event, fields);
     };
     this.#log.subscribe((event) => ctx.publish(event));
+    this.#log.subscribe((event) => this.#work.countEdit(event));
     getBackgroundTasks(this.#bag).onUpdated((info) => {
       const task = toBackgroundTask(info);
       this.#background.set(task.taskId, task);
@@ -2981,21 +2987,24 @@ export class SessionRuntime {
    */
   #useConnection(connection: ModelConnection): void {
     const pool = connection.pool;
+    // Round 9 (review): every request's time is measured where it is sent (./work.ts).
+    const sent = timedClient(connection.client, this.#work);
     this.#client =
       pool === undefined
-        ? connection.client
-        : scheduledClient(connection.client, this.#ctx.slots(pool), {
+        ? sent
+        : scheduledClient(sent, this.#ctx.slots(pool), {
             owner: this.id,
             onQueue: (position) => this.#queued(position),
             // A fork's first request goes to its parent's slot, where its start is cached.
             ...(this.#role?.preferSlotOf ? { prefer: this.#role.preferSlotOf } : {}),
           });
     const utility = connection.utility ?? { client: connection.client };
+    const sideSent = timedClient(utility.client, this.#work);
     this.#utility =
       utility.pool === undefined
-        ? utility
+        ? { ...utility, client: sideSent }
         : {
-            client: scheduledClient(utility.client, this.#ctx.slots(utility.pool), {
+            client: scheduledClient(sideSent, this.#ctx.slots(utility.pool), {
               owner: this.id,
             }),
           };
@@ -4370,6 +4379,10 @@ export class SessionRuntime {
         now: this.#ctx.clock(),
         // Round 8: `workspace.git_worktree`, from the pull request's git state.
         gitWorktree: this.#pullRequest?.gitWorktree ?? null,
+        // Round 9 (review): the session's request time and edited lines, its agents' included.
+        apiDurationMs: this.#work.apiDurationMs,
+        linesAdded: this.#work.linesAdded,
+        linesRemoved: this.#work.linesRemoved,
       }),
       subscribe: (listener) => this.#log.subscribe(listener),
       emit: (statusLine) => this.#emit("statusLine.updated", { statusLine }),
@@ -4393,6 +4406,13 @@ export class SessionRuntime {
       emit: (status) => this.#emit("pullRequest.updated", { status }),
       subscribe: (listener) => this.#log.subscribe(listener),
       now: () => this.#ctx.clock(),
+      // Round 9: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC in any settings file stops the lookups.
+      trafficOff: () =>
+        trafficOffInSettings({
+          projectDir: this.cwd,
+          localDir: this.projectDir,
+          homeDir: this.#ctx.homeDir,
+        }),
     });
   }
 
@@ -4510,6 +4530,8 @@ export class SessionRuntime {
       },
       subscribe: (listener) => this.#log.subscribe(listener),
       storedEvents: () => this.#log.all(),
+      // Round 9 (review): its agents' request time and edits count in this session's totals.
+      work: this.#work,
       allows: (source) => ctx.trust.allows(source, this.projectDir),
       effortLevels: () => this.#effortLevels(),
       // Round 5: the subagent model and effort variables, with the settings' env laid over.

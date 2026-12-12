@@ -22,6 +22,10 @@
  * Round 8: GitLab merge requests through glab (./gitlab.ts), with the same polling; `glab mr`
  * commands that change a merge request count as a push. The tracker also keeps the linked
  * worktree's name git gave, for the status line's `workspace.git_worktree`.
+ *
+ * Round 9: with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set (./traffic.ts), a lookup reads git
+ * only, runs neither gh nor glab, and answers `disabled`; while watched it reads again every
+ * `BASE_INTERVAL_MS`, locally, so unsetting the switch brings the status back.
  */
 import path from "node:path";
 import type { PullRequestLog, PullRequestStatus, Repository } from "@dawg/protocol";
@@ -34,6 +38,7 @@ import { findProgram, searchDirs } from "./locate.ts";
 import { fetchFailedLog } from "./log.ts";
 import { type LogRef, type LookupResult, lookUpPullRequest } from "./lookup.ts";
 import { type ProcessRunner, runProcess } from "./run.ts";
+import { trafficOffIn } from "./traffic.ts";
 
 export const BASE_INTERVAL_MS = 30_000;
 export const PENDING_MAX_MS = 5 * 60_000;
@@ -58,6 +63,11 @@ export interface PullRequestOptions {
   dirs?: (env: NodeJS.ProcessEnv, exclude: readonly string[]) => Promise<string[]>;
   /** The environment gh and git run in. Default: the engine's own (never a settings file's). */
   env?: () => NodeJS.ProcessEnv;
+  /**
+   * Added (round 9): whether a settings file sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
+   * (./traffic.ts), asked before each lookup. The environment (`env`) is always asked too.
+   */
+  trafficOff?: () => Promise<boolean>;
 }
 
 export interface PullRequestTrackerInit extends PullRequestOptions {
@@ -107,6 +117,8 @@ export class PullRequestTracker {
   #logs = new Map<string, LogRef | GitLabLogRef>();
   /** Round 8: hosts glab said it does not know, until the person refreshes (../lookup.ts). */
   readonly #notGitLab = new Set<string>();
+  /** Round 9: the trigger job route each GitLab host answers (./gitlab-pipeline.ts). */
+  readonly #gitlabRoutes = new Map<string, string>();
   /** Round 8: the linked worktree's name from the last read of git, or null. */
   #worktree: string | null = null;
   readonly #watchers = new Set<unknown>();
@@ -169,6 +181,8 @@ export class PullRequestTracker {
     this.#interval = BASE_INTERVAL_MS;
     // glab may have been signed in to another host since.
     this.#notGitLab.clear();
+    // Round 9 (review): the instance may have been upgraded or fixed; try trigger_jobs again.
+    this.#gitlabRoutes.clear();
     return this.#lookUp(true);
   }
 
@@ -204,7 +218,15 @@ export class PullRequestTracker {
   }
 
   /** The failed steps' log of a failing check in the latest answer. */
-  failedLog(checkId: string): Promise<PullRequestLog> {
+  async failedLog(checkId: string): Promise<PullRequestLog> {
+    // Round 9 (review): the switch is read again here, not taken from the last lookup, so a
+    // settings file saved since then stops "Send log" at once rather than at the next poll.
+    if (this.#status.disabled === true || (await this.#trafficOff())) {
+      throw new RuntimeError(
+        "InvalidState",
+        "Pull request lookups are off: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is set.",
+      );
+    }
     const running = this.#logsInFlight.get(checkId);
     if (running !== undefined) return running;
     const ref = this.#logs.get(checkId);
@@ -290,6 +312,17 @@ export class PullRequestTracker {
       env: { ...quietEnv(base), PATH: dirs.join(path.delimiter) },
       find: (name) => (find !== undefined ? find(name, exclude) : findProgram(name, dirs)),
     };
+  }
+
+  /**
+   * Round 9: whether `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set in the engine's
+   * environment or a settings file (./traffic.ts). A settings file that cannot be read leaves it
+   * as the environment says.
+   */
+  async #trafficOff(): Promise<boolean> {
+    const base = (this.#o.env ?? (() => process.env))();
+    if (trafficOffIn(base)) return true;
+    return (await this.#o.trafficOff?.().catch(() => false)) ?? false;
   }
 
   #setRepo(repo: Repository | null, branch: string | null): void {
@@ -381,6 +414,9 @@ export class PullRequestTracker {
           run: this.#run,
           find: programs.find,
           notGitLab: this.#notGitLab,
+          gitlabRoutes: this.#gitlabRoutes,
+          // Round 9: asked at each lookup, so a change to the environment's files applies.
+          trafficOff: await this.#trafficOff(),
           signal: controller.signal,
         });
       } catch (error) {
@@ -411,6 +447,7 @@ export class PullRequestTracker {
         checkedAt: this.#o.now(),
         checking: false,
         ...(result.kind === undefined ? {} : { kind: result.kind }),
+        ...(result.disabled === true ? { disabled: true as const } : {}),
       };
       this.#logs = result.logs;
       this.#worktree = result.worktree;
@@ -430,6 +467,13 @@ export class PullRequestTracker {
     const status = this.#status;
     if (!polls(status)) {
       this.#clearTimer();
+      return;
+    }
+    // Round 9: while the lookups are off, only git and the settings are read, at the base pace,
+    // so unsetting the switch shows the pull request again soon, with nothing to click.
+    if (status.disabled === true) {
+      this.#interval = BASE_INTERVAL_MS;
+      this.#schedule(this.#interval);
       return;
     }
     const pending = status.pullRequest?.checks.some((check) => check.status === "pending") ?? false;

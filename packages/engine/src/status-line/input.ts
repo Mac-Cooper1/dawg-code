@@ -2,7 +2,8 @@
  * The JSON a status line command reads on standard input (code.claude.com/docs/en/statusline,
  * "Available data"), filled from the session's state. Fields dawg has no value for follow the
  * docs: the ones documented as sometimes absent are left out, the ones documented as nullable
- * are null, and plain numbers dawg does not count are 0 (the spec note lists each).
+ * are null, and plain numbers dawg does not count are 0 (the spec note lists each). `rate_limits`
+ * stays out: local models have no subscription or spend limits to report.
  */
 import path from "node:path";
 import type { PullRequestStatus, SessionSnapshot } from "@dawg/protocol";
@@ -23,6 +24,23 @@ export interface StatusLineState {
    * pull request's git state (../pull-request/git.ts); null or absent in the main checkout.
    */
   gitWorktree?: string | null;
+  /**
+   * Added (round 9): `cost.total_api_duration_ms`, the time the session's requests took, its
+   * agents' included, measured from sending to the reply's end (../runtime/work.ts). 0 when absent.
+   */
+  apiDurationMs?: number;
+  /**
+   * Added (round 9): `cost.total_lines_added` and `total_lines_removed`, the lines the session's
+   * edits (its agents' included) added and removed since it was opened in this process
+   * (../runtime/work.ts). 0 when absent.
+   */
+  linesAdded?: number;
+  linesRemoved?: number;
+}
+
+/** A count for the JSON: a whole number, never below 0. */
+function count(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
 }
 
 /** The documented threshold of `exceeds_200k_tokens`, whatever the window. */
@@ -119,9 +137,10 @@ export function statusLineInput(state: StatusLineState): Record<string, unknown>
       // Local models cost nothing per token.
       total_cost_usd: 0,
       total_duration_ms: Math.max(0, state.now - state.openedAt),
-      total_api_duration_ms: 0,
-      total_lines_added: 0,
-      total_lines_removed: 0,
+      // Round 9: the session's request time, and the lines its edits changed.
+      total_api_duration_ms: count(state.apiDurationMs),
+      total_lines_added: count(state.linesAdded),
+      total_lines_removed: count(state.linesRemoved),
     },
     context_window: {
       total_input_tokens: answered ? (prompt ?? 0) : 0,

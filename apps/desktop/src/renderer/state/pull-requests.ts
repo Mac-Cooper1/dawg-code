@@ -9,6 +9,9 @@
  *
  * Round 8: a GitLab merge request (`kind: "mr"`, found with glab) reads as "!12" and "merge
  * request", its jobs as checks, and a running job's log is offered as what it printed so far.
+ *
+ * Round 9: nothing shows while the lookups are off (`disabled`), and a merge request's approvals
+ * read as a review.
  */
 import type {
   MethodName,
@@ -264,6 +267,9 @@ export function checkCounts(checks: readonly PullRequestCheck[]): CheckCounts {
 
 export function pullRequestView(status: PullRequestStatus | null): PullRequestView {
   if (status === null) return { kind: "hidden", checking: false };
+  // Round 9: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC turned the lookups off: no badge at all,
+  // as Claude Code shows none.
+  if (status.disabled === true) return { kind: "hidden", checking: false };
   const { checking, checkedAt } = status;
   const mr = status.kind === "mr";
   if (status.pullRequest !== null) {
@@ -334,11 +340,12 @@ export function reviewInWords(decision: PullRequest["reviewDecision"]): string |
 
 /**
  * The review in words: GitHub's review decision, or (round 8) "mergeable" for an open GitLab
- * merge request GitLab reports mergeable, which has no review decision.
+ * merge request GitLab reports mergeable. Round 9: a merge request that is not mergeable yet
+ * says where its approvals stand ("review required", "changes requested", "approved").
  */
 export function reviewOf(pullRequest: PullRequest): string | null {
-  if (pullRequest.kind === "mr") {
-    return pullRequest.mergeable === true && pullRequest.state === "open" ? "mergeable" : null;
+  if (pullRequest.kind === "mr" && pullRequest.mergeable === true && pullRequest.state === "open") {
+    return "mergeable";
   }
   return reviewInWords(pullRequest.reviewDecision);
 }
