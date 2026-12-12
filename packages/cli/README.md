@@ -344,7 +344,8 @@ it then asks for each one, Enter keeping a value; a sensitive one is not shown a
 kept in the Keychain. `--values-stdin` saves a JSON object of strings from standard input, all or
 none, and `--json` prints the list as JSON, never a sensitive value. `install --config KEY=VALUE`
 (`server.KEY=VALUE` for a bundled MCP server's) sets values while installing. In a terminal,
-`install` and `enable` ask for values still missing and offer each plugin this one needs.
+`install` and `enable` ask for values still missing, and `install` offers each plugin this one
+needs.
 
 ## `dawg auto-mode`
 
