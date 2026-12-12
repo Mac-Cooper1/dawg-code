@@ -108,8 +108,9 @@ export interface PluginManagerOptions {
   /** Round 9: the PATH a plugin's `bin/` commands are compared with. Default `process.env.PATH`. */
   pathValue?: string;
   /**
-   * Review (round 9): told after a plugin is approved, turned on or off, updated or removed, so
-   * what runs from it (language servers) is checked again at once. Awaited; never fails the call.
+   * Review (round 9): told after a plugin is approved, turned on or off, updated, removed or given
+   * other values, so what runs from it (language servers) is checked again at once. Awaited; never
+   * fails the call.
    */
   changed?: () => Promise<void>;
 }
@@ -1131,6 +1132,8 @@ export class PluginManager {
       if (error instanceof PluginValueError) throw invalid(error.message);
       throw refused(`Could not save the values: ${messageOf(error)}`);
     }
+    // A plugin that now waits for a value runs nothing; one that waited may run again.
+    await this.#changed();
     return this.config(projectDir, id);
   }
 
