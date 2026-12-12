@@ -44,11 +44,13 @@ import type { WorktreeGuard } from "../hooks/worktree.ts";
 import { errorInfoFrom } from "../loop/errors.ts";
 import type { Emit } from "../loop/types.ts";
 import type { SlotScheduler } from "../model/slots.ts";
+import { grantedFrom } from "../permissions/auto/rules.ts";
 import { decidePermission, describePermissionRequest } from "../permissions/index.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { TurnOutcome } from "../runtime/types.ts";
+import type { SessionWork } from "../runtime/work.ts";
 import type { SessionSkills } from "../skills/session-skills.ts";
 import { WorkflowManager } from "../workflows/manager.ts";
 import type { AgentOutcome, AgentProgress, WorkflowAgentRequest } from "../workflows/run.ts";
@@ -158,6 +160,8 @@ export interface AgentHost {
   subscribe(listener: (event: LoggedEvent) => void): () => void;
   /** The parent's stored events, to rebuild its agents when it opens again. */
   storedEvents(): readonly LoggedEvent[];
+  /** Added (round 9, review): the parent's totals, which its agents' work adds to. */
+  readonly work?: SessionWork;
   /** Whether project code from this file may take effect (the trust store). */
   allows(source: CompatSource): Promise<boolean>;
   /**
@@ -1746,9 +1750,12 @@ export class SubagentManager {
       description: agent.info.description,
     };
     const spec = agent.spec;
+    // Round 9 review: a project's agent grants as a project's rules do: in auto mode they do
+    // not let a call skip the check.
+    const from = spec === null ? null : grantedFrom(spec.source, { agent: spec.name });
     const grants =
-      spec !== null && (agent.approved || !spec.projectCode)
-        ? spec.grants.map((rule) => ({ rule, from: GRANTED }))
+      spec !== null && from !== null && (agent.approved || !spec.projectCode)
+        ? spec.grants.map((rule) => ({ rule, from }))
         : [];
     const fork = agent.info.fork ? host.forkBasis() : null;
     const memory = agent.memory ?? null;
@@ -1778,9 +1785,12 @@ export class SubagentManager {
         const rules = host.permissionState().rules;
         return grants.length === 0 ? rules : { ...rules, allow: [...grants, ...rules.allow] };
       },
+      projectDirectories: () => host.permissionState().projectDirectories,
       canAskPermission: () => host.canAskPermission(),
       // Round 7: auto mode judges its calls against what the person asked the parent.
       personEvents: () => host.storedEvents(),
+      // Round 9 (review): its request time and edits count in the parent's totals too.
+      ...(host.work === undefined ? {} : { work: host.work }),
       askPermission: (request, turnId, signal) => {
         // A read-only agent's shell runs only what changes nothing: in plan mode anything else
         // would ask, so it is refused here instead of troubling the person.
@@ -1885,9 +1895,6 @@ function hookCheckSpec(maxTurns: number): AgentSpec {
 
 /** Tools whose permission prompts a read-only agent may still raise: reading outside the project. */
 const READ_TOOLS: ReadonlySet<string> = new Set(["Read", "Glob", "Grep"]);
-
-/** Grants from an agent file's `tools`, for the length of its tasks. Not from a file the person edits. */
-const GRANTED = { source: "session" as const, origin: null, path: null };
 
 function shortId(childId: string): string {
   const parts = childId.split("-");

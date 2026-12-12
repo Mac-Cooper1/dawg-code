@@ -11,7 +11,7 @@ import {
   parseLaunchText,
   stripJsonComments,
 } from "./parse.ts";
-import { AUTO_VERIFY_NOTE, launchReportItems, launchSummary } from "./report.ts";
+import { autoVerifyNote, launchReportItems, launchSummary } from "./report.ts";
 
 const PROJECT = "/work/app";
 /** The launch file's placeholder for the project folder, spelled as the files spell it. */
@@ -251,12 +251,14 @@ describe("readLaunchSetup", () => {
     expect(setup.autoVerify).toBe(true);
 
     const items = await launchReportItems({ projectDir: root, homeDir: join(root, "home") });
+    // Round 9: autoVerify works, so it no longer makes the file's first entry partly supported;
+    // its note says what it does.
     expect(items.map((item) => [item.name, item.status])).toEqual([
-      ["Preview server: web", "partly-supported"],
+      ["Preview server: web", "loaded"],
       ["Preview server: api", "loaded"],
       ["Preview server: web", "loaded"],
     ]);
-    expect(items[0]?.notes).toContain(AUTO_VERIFY_NOTE);
+    expect(items[0]?.notes).toContain(autoVerifyNote(true));
     expect(items[0]?.notes.join(" ")).toMatch(/Not used: \.dawg\/launch\.json has its own entry/);
     expect(items[2]?.notes[0]).toBe(
       "Runs pnpm from the Preview pane, then opens http://localhost:5173/.",

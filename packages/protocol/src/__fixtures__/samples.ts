@@ -113,7 +113,8 @@ const mergeRequestStatus: PullRequestStatus = {
     title: "Fix the ledger",
     url: "https://gitlab.com/group/sub/ledger/-/merge_requests/7",
     state: "open",
-    reviewDecision: null,
+    // Round 9: the merge request's approvals as its review decision.
+    reviewDecision: "review-required",
     headBranch: "fix-ledger",
     baseBranch: "main",
     checks: [
@@ -1030,6 +1031,13 @@ export const methodSamples: MethodSamples = {
     badParams: { projectDir: "/Users/me/tally", hash: "", approved: true },
     badResult: { approved: "yes" },
   },
+  // Round 9: a failed language server started again.
+  "lsp.restart": {
+    params: { projectDir: "/Users/me/tally", server: "gopls" },
+    result: { state: "running", failure: null },
+    badParams: { projectDir: "/Users/me/tally", server: "" },
+    badResult: { state: "stopped", failure: null },
+  },
   // Round 8: auto mode's rules for Settings → Permissions.
   "autoMode.inspect": {
     params: { projectDir: "/Users/me/tally" },
@@ -1085,6 +1093,7 @@ export const methodSamples: MethodSamples = {
       ],
       classifyAllShell: false,
       disabled: false,
+      model: { asked: "claude-sonnet-4-6", from: "/Users/me/.claude/settings.json" },
     },
     badParams: { projectDir: "" },
     badResult: {
@@ -1463,6 +1472,28 @@ export const methodSamples: MethodSamples = {
     },
     badParams: { sessionId: "s1", checkId: "" },
     badResult: { log: { checkName: "test", text: "x", lines: -1 } },
+  },
+  // Round 9: the app's answer to preview.requested (preview.ts).
+  "preview.respond": {
+    params: {
+      sessionId: "s1",
+      requestId: "preview-1",
+      result: {
+        ok: true,
+        note: "Clicked e3. The page did not change its address.",
+        content: '- heading "Totals" [e1]\n- button "Split evenly" [e3]',
+        image: null,
+        page: { url: "http://localhost:5173/", title: "Tally" },
+        cursor: null,
+      },
+    },
+    result: {},
+    badParams: {
+      sessionId: "s1",
+      requestId: "preview-1",
+      result: { ok: true, note: "x", content: null, image: { mediaType: "image/gif", data: "" } },
+    },
+    badResult: null,
   },
 };
 
@@ -1848,6 +1879,24 @@ export const eventSamples: EventSamples = {
   "pullRequest.updated": {
     payload: { ...base, status: mergeRequestStatus },
     bad: { ...base, status: { ...mergeRequestStatus, kind: "pr" } },
+  },
+  "preview.requested": {
+    payload: {
+      ...base,
+      requestId: "preview-1",
+      toolCallId: "call-1",
+      channel: "c0ffee",
+      agent: null,
+      action: { kind: "fill", fields: [{ ref: "e4", value: "Ada" }, { ref: "e5", value: true }] },
+    },
+    bad: {
+      ...base,
+      requestId: "preview-1",
+      toolCallId: "call-1",
+      channel: "c0ffee",
+      agent: null,
+      action: { kind: "click", ref: "button.save" },
+    },
   },
   error: {
     payload: { ...base, turnId: null, error: errorInfo },

@@ -77,6 +77,7 @@ import type { ClientAccess } from "../contracts/client-access.ts";
 import type { Message } from "../contracts/messages.ts";
 import type { ModelClient, ModelReply, ModelRequest } from "../contracts/model.ts";
 import type { PermissionState } from "../contracts/permissions.ts";
+import type { PreviewAccess } from "../contracts/preview.ts";
 import type { ModelProfile, PromptPrefix, SystemNote } from "../contracts/prompt.ts";
 import type {
   AnyTool,
@@ -120,6 +121,7 @@ import {
   type TurnHost,
 } from "../loop/turn.ts";
 import type { Emit, LoopResult } from "../loop/types.ts";
+import { pluginCode } from "../lsp/plugin-code.ts";
 import { SessionLanguageServers } from "../lsp/session-servers.ts";
 import { MCP_STATE_KEY, type McpDecision, mcpToolName, SessionMcp } from "../mcp/index.ts";
 import {
@@ -141,12 +143,17 @@ import {
   autoModeJudge,
   autoModeRefusal,
   autoModeSandboxProblem,
+  grantedFrom,
+  memoryFilesForCheck,
   resolveAutoModeLists,
 } from "../permissions/auto/index.ts";
 import { readDeniedBy } from "../permissions/index.ts";
+import { AutoVerify } from "../preview/auto-verify.ts";
+import { PREVIEW_TOOL_NAMES, previewElements } from "../preview/tools.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
 import { PullRequestTracker } from "../pull-request/tracker.ts";
-import { SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
+import { trafficOffInSettings } from "../pull-request/traffic.ts";
+import { getSessionSandbox, SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
 import { readLoopPrompt } from "../schedule/loop-prompt.ts";
 import {
   ScheduleRunner,
@@ -209,6 +216,7 @@ import {
 import type { CompactionOutcome, ModelConnection, TurnOutcome } from "./types.ts";
 import { UsageTracker } from "./usage.ts";
 import { findWaitingTurn, requestCallId, requestIdOf, type WaitingTurn } from "./waiting-turn.ts";
+import { SessionWork, timedClient } from "./work.ts";
 
 /**
  * Within a turn, history is compacted only when the next reply might not fit: when less than
@@ -313,6 +321,11 @@ export interface RuntimeInit {
    * tool, and an answer owed by every turn. Ignored for a subagent.
    */
   output?: StructuredOutput;
+  /**
+   * Added (round 9): the page its preview tools act on (../preview). A subagent is handed its
+   * parent's; a main session makes its own when its client has a preview. Absent: no preview tools.
+   */
+  preview?: PreviewAccess;
 }
 
 interface PendingEntry {
@@ -493,8 +506,12 @@ export class SessionRuntime {
   /** Output files of background commands from earlier runs, which the registry does not know. */
   #backgroundPaths = new Map<string, string>();
   #dirs: string[];
-  /** Round 7 review: folders the person added with `/add-dir`, theirs even if a project's settings also name them. */
-  #addedByPerson = new Set<string>();
+  /**
+   * Round 7 review: folders the person added with `/add-dir`, theirs even if a project's settings
+   * also name them. Round 9: and the ones the session was created with (the app, the library),
+   * kept with the session so a resume still knows them.
+   */
+  #addedByPerson: Set<string>;
   #forkPoint: Sidecar["forkPoint"];
 
   #status: SessionStatus = "idle";
@@ -545,8 +562,17 @@ export class SessionRuntime {
   #schedules: ScheduleRunner | null = null;
   /** Added (round 6): the session's language servers (../lsp), for the file tools and LSP. */
   #lsp: SessionLanguageServers | null = null;
+  /**
+   * Added (round 9): the LSP tool when this session's own choice of tools keeps it, so consent
+   * given or taken back while it is open adds or removes it (`#offerLsp`); null otherwise.
+   */
+  #lspTool: AnyTool | null = null;
   /** Added (round 6): a main session's pull request and checks (../pull-request); else null. */
   #pullRequest: PullRequestTracker | null = null;
+  /** Added (round 9): the session's preview page (../preview); null without preview tools. */
+  #preview: PreviewAccess | null = null;
+  /** Added (round 9): a main session's check of its edits in the preview (`autoVerify`). */
+  #autoVerify: AutoVerify | null = null;
   /** Added (round 8): where the file tools and Bash work when not here (`setClientAccess`). */
   #clientAccess: ClientAccess | null = null;
 
@@ -581,6 +607,8 @@ export class SessionRuntime {
   #titleJob: { controller: AbortController; done: Promise<void> } | null = null;
 
   readonly #emit: Emit;
+  /** Round 9 (review): API time and edited lines, a subagent's passed on to its parent's. */
+  readonly #work: SessionWork;
 
   private constructor(init: RuntimeInit) {
     const { ctx, writer, records } = init;
@@ -594,6 +622,7 @@ export class SessionRuntime {
     this.projectDir = init.sidecar?.projectDir ?? this.cwd;
     this.#settings = init.settings;
     this.#role = init.subagent ?? null;
+    this.#work = new SessionWork(init.subagent?.work ?? null);
     this.#mainAgent = init.subagent === undefined ? (init.mainAgent ?? null) : null;
     const mainAgent = this.#mainAgent;
     this.#settingsReloader = new SettingsReloader(
@@ -664,8 +693,22 @@ export class SessionRuntime {
     this.#tools = ctx.tools.filter((t) => t.offered === undefined || t.offered(services));
     // Round 6: the language servers (../lsp); LSP is offered only when one of them could run.
     this.#lsp = init.languageServers ?? null;
+    const lspTool = this.#tools.find((t) => t.name === LSP_TOOL_NAME) ?? null;
     if (this.#lsp?.offersTool !== true) {
       this.#tools = this.#tools.filter((t) => t.name !== LSP_TOOL_NAME);
+    }
+    // Round 9: the preview tools (../preview), only where a window can act on the page.
+    this.#preview =
+      init.preview ??
+      (init.subagent === undefined && init.capabilities.preview === true
+        ? ctx.preview.access(this.id, (fields) => this.#emit("preview.requested", fields))
+        : null);
+    if (this.#preview === null) {
+      this.#tools = this.#tools.filter((t) => !PREVIEW_TOOL_NAMES.has(t.name));
+    } else if (init.subagent === undefined) {
+      this.#autoVerify = new AutoVerify(this.#preview, {
+        vision: () => this.#connection.client.endpoint.capabilities.vision,
+      });
     }
     // Skills (../skills): the Skill tool when the agent may load one, and their listing.
     this.#skills = init.skills ?? new SessionSkills([], null);
@@ -735,6 +778,12 @@ export class SessionRuntime {
         });
       }
     }
+    // Round 9: a main session follows consent for its language servers while it is open; a
+    // subagent keeps what it opened with (a server no longer allowed still answers nothing).
+    if (role === null && lspTool !== null && (mainAgent?.tools([lspTool]).length ?? 1) > 0) {
+      this.#lspTool = lspTool;
+      this.#lsp?.onOfferChange((offers) => this.#offerLsp(offers));
+    }
     // Round 7 follow-up: the main conversation answers through StructuredOutput; it comes last,
     // so the tools before it keep their order.
     this.#output = role === null ? (init.output ?? null) : null;
@@ -787,6 +836,7 @@ export class SessionRuntime {
     this.#archived = state.archived;
     this.#tasks = [...state.tasks];
     this.#dirs = [...state.additionalDirectories];
+    this.#addedByPerson = new Set(state.personDirectories ?? []);
     this.#forkPoint = init.sidecar?.forkPoint ?? null;
     this.#lastTurnFailed = init.sidecar?.lastTurnFailed ?? false;
 
@@ -811,6 +861,7 @@ export class SessionRuntime {
       this.#log.emit(event, fields);
     };
     this.#log.subscribe((event) => ctx.publish(event));
+    this.#log.subscribe((event) => this.#work.countEdit(event));
     getBackgroundTasks(this.#bag).onUpdated((info) => {
       const task = toBackgroundTask(info);
       this.#background.set(task.taskId, task);
@@ -902,6 +953,15 @@ export class SessionRuntime {
             sessionId,
             projectDir: init.sidecar?.projectDir ?? cwd,
             plugins: plugins?.lspServers ?? [],
+            // Review (round 9): a plugin's server starts only while its plugin, as it is now, is
+            // on and approved with the code read here.
+            ...(plugins === null
+              ? {}
+              : {
+                  pluginCode: pluginCode(plugins, () =>
+                    init.ctx.plugins.components(cwd, init.sidecar?.projectDir ?? cwd),
+                  ),
+                }),
           }).catch(() => null);
     const runtime = new SessionRuntime({
       ...init,
@@ -1203,6 +1263,11 @@ export class SessionRuntime {
 
   get additionalDirectories(): string[] {
     return [...this.#dirs];
+  }
+
+  /** Round 9: the working directories the person added, of `additionalDirectories` or not. */
+  get personDirectories(): string[] {
+    return [...this.#addedByPerson];
   }
 
   get tasks(): TaskItem[] {
@@ -1798,7 +1863,16 @@ export class SessionRuntime {
     if (info === null || !info.isDirectory()) {
       throw new RuntimeError("InvalidState", `${absolute} is not a directory.`);
     }
-    if (options.source === "slash_command") this.#addedByPerson.add(absolute);
+    if (options.source === "slash_command" && !this.#addedByPerson.has(absolute)) {
+      this.#addedByPerson.add(absolute);
+      // Round 9: kept with the session, written with the directories as every such record is.
+      if (absolute === this.cwd || this.#dirs.includes(absolute)) {
+        await this.#writer.setState({
+          additionalDirectories: [...this.#dirs],
+          personDirectories: [...this.#addedByPerson],
+        });
+      }
+    }
     if (absolute === this.cwd || this.#dirs.includes(absolute)) return [...this.#dirs];
     // "Doesn't fire ... when you add a directory that is already a working directory or inside one."
     const inside = [this.cwd, ...this.#dirs].some((dir) => {
@@ -1808,7 +1882,10 @@ export class SessionRuntime {
       );
     });
     this.#dirs = [...this.#dirs, absolute];
-    await this.#writer.setState({ additionalDirectories: [...this.#dirs] });
+    await this.#writer.setState({
+      additionalDirectories: [...this.#dirs],
+      ...(this.#addedByPerson.size === 0 ? {} : { personDirectories: [...this.#addedByPerson] }),
+    });
     this.#emitUpdated(["additionalDirectories"]);
     const note: SystemNote = { type: "directory_added", path: absolute };
     // Between turns any moment is safe; during one, wait for the next safe point.
@@ -2738,6 +2815,39 @@ export class SessionRuntime {
     });
   }
 
+  /**
+   * Added (round 9): adds or removes the LSP tool as consent for the project's language servers
+   * changes, at once: the next request has the new list. The prefix is built again, as it is
+   * once MCP tools are known, so the cached prefix is lost once.
+   */
+  #offerLsp(offers: boolean): void {
+    const tool = this.#lspTool;
+    if (tool === null || this.#closed) return;
+    if (this.#tools.includes(tool) === offers) return;
+    const ctx = this.#ctx;
+    // In the engine's order: after the nearest tool before it that the list has.
+    const place = (list: readonly AnyTool[]): AnyTool[] => {
+      if (!offers) return list.filter((t) => t !== tool);
+      const before = ctx.tools.slice(0, ctx.tools.indexOf(tool)).reverse();
+      const after = before.map((t) => list.indexOf(t)).find((i) => i >= 0) ?? -1;
+      return [...list.slice(0, after + 1), tool, ...list.slice(after + 1)];
+    };
+    this.#tools = place(this.#tools);
+    this.#baseTools = place(this.#baseTools);
+    this.#toolMap = offers
+      ? new Map([...this.#toolMap, [tool.name, tool] as const])
+      : new Map([...this.#toolMap].filter(([name]) => name !== tool.name));
+    this.#prefix = ctx.assembler.prefix({
+      tools: this.#tools,
+      instructions: this.#instructionsText,
+      skills: this.#skills.listing,
+      mcp: this.#mcpSegment,
+      memory: this.#memoryPrompt,
+      ...this.#agentPrefix(),
+      ...this.#stylePrefix(),
+    });
+  }
+
   /** The session's MCP servers: `/mcp`, the composer's resources and prompts. */
   get mcp(): SessionMcp {
     return this.#mcp;
@@ -2773,6 +2883,11 @@ export class SessionRuntime {
           signal,
           ifMatches: (command, rule) => this.#ifMatches("Bash", { command })(rule),
         }),
+      // Round 9 review: a skill's `!` commands go to auto mode's check and run in the sandbox
+      // as Bash calls do.
+      autoMode: () => this.#autoModeJudge(),
+      sandbox: () => getSessionSandbox(this.#bag),
+      workingDirectories: () => [this.cwd, ...this.#dirs],
     });
   }
 
@@ -2912,6 +3027,8 @@ export class SessionRuntime {
       ownEvents: () => this.#log.all(),
       cwd: () => this.cwd,
       ...(this.#role === null ? {} : { agent: this.#role.label.agentType }),
+      // Round 9: the memory files the session loaded, which can only make the check ask.
+      memory: () => memoryFilesForCheck(this.#instructions.files),
       onUsage: (usage) => this.#usage.recordSide(usage),
     });
   }
@@ -3034,21 +3151,24 @@ export class SessionRuntime {
    */
   #useConnection(connection: ModelConnection): void {
     const pool = connection.pool;
+    // Round 9 (review): every request's time is measured where it is sent (./work.ts).
+    const sent = timedClient(connection.client, this.#work);
     this.#client =
       pool === undefined
-        ? connection.client
-        : scheduledClient(connection.client, this.#ctx.slots(pool), {
+        ? sent
+        : scheduledClient(sent, this.#ctx.slots(pool), {
             owner: this.id,
             onQueue: (position) => this.#queued(position),
             // A fork's first request goes to its parent's slot, where its start is cached.
             ...(this.#role?.preferSlotOf ? { prefer: this.#role.preferSlotOf } : {}),
           });
     const utility = connection.utility ?? { client: connection.client };
+    const sideSent = timedClient(utility.client, this.#work);
     this.#utility =
       utility.pool === undefined
-        ? utility
+        ? { ...utility, client: sideSent }
         : {
-            client: scheduledClient(utility.client, this.#ctx.slots(utility.pool), {
+            client: scheduledClient(sideSent, this.#ctx.slots(utility.pool), {
               owner: this.id,
             }),
           };
@@ -3464,6 +3584,8 @@ export class SessionRuntime {
 
   /** Instruction files made relevant by the files a batch read or changed, as notes. */
   async #afterToolBatch(executed: readonly ExecutedCall[]): Promise<void> {
+    // Round 9: whether a file tool changed files this turn, for `autoVerify` (../preview).
+    this.#autoVerify?.noteBatch(this.activeTurnId, executed);
     for (const e of executed) {
       for (const file of [...e.touched.read, ...e.touched.written]) {
         const batch = await this.#instructions.forFile(file);
@@ -3880,8 +4002,22 @@ export class SessionRuntime {
       lastMessage: turn.lastText,
       signal: turn.signal,
     });
-    if (note === null || turn.signal.aborted) return false;
+    if (turn.signal.aborted) return false;
+    if (note === null) return this.#verifyInPreview(turn);
     // No calls wait for results here, so this is a safe point for the note.
+    await this.#appendNote({ type: "text", text: note });
+    return true;
+  }
+
+  /**
+   * Added (round 9): `autoVerify` (../preview/auto-verify.ts). Once per turn that changed files,
+   * with a page open in the session's preview, the model is asked to check its change there
+   * before it finishes.
+   */
+  async #verifyInPreview(turn: { turnId: string; signal: AbortSignal }): Promise<boolean> {
+    if (this.#autoVerify === null) return false;
+    const note = await this.#autoVerify.atStop(turn);
+    if (note === null || turn.signal.aborted) return false;
     await this.#appendNote({ type: "text", text: note });
     return true;
   }
@@ -3937,14 +4073,10 @@ export class SessionRuntime {
         ? {}
         : { autoMode: { classifyAllShell: this.#settings.autoMode.classifyAllShell } }),
       // Round 7 review: directories only a project's own settings added, which auto mode does
-      // not trust as working directories (../permissions/decide.ts).
-      ...(this.#settings.permissions.projectDirectories === undefined
-        ? {}
-        : {
-            projectDirectories: this.#settings.permissions.projectDirectories.filter(
-              (d) => !this.#addedByPerson.has(d),
-            ),
-          }),
+      // not trust as working directories (../permissions/decide.ts). Round 9 review: every
+      // working directory the person did not add, so one a project's settings named stays so
+      // once they no longer do (a resume, a reload, /clear).
+      ...this.#projectOnlyDirectories(),
       // Round 7 review: the session's own saved output and workflow results, read without asking.
       readableDirectories: [this.#writer.toolResultsDir, path.join(this.#sessionDir, "workflows")],
       // The file tools keep the project's memory folder without asking (../memory); round 5:
@@ -3963,11 +4095,34 @@ export class SessionRuntime {
     };
   }
 
-  /** Round 5: the allow rules an agent the session runs as grants, while it runs. */
+  /**
+   * Round 9 review: the working directories the person did not add, which auto mode does not
+   * trust as such. The person's are those the session was created with or given by `/add-dir`
+   * (`#addedByPerson`, kept with the session) and those their own settings or flags name now;
+   * every other one came from a project's settings, now or when it was added.
+   */
+  #projectOnlyDirectories(): { projectDirectories?: readonly string[] } {
+    // A subagent's folders are its parent's, which knows which the person added.
+    if (this.#role?.projectDirectories !== undefined) {
+      const parents = this.#role.projectDirectories();
+      return parents === undefined || parents.length === 0 ? {} : { projectDirectories: parents };
+    }
+    const settings = this.#settings.permissions;
+    const named = new Set(settings.projectDirectories ?? []);
+    const persons = new Set(settings.additionalDirectories.filter((d) => !named.has(d)));
+    const only = this.#dirs.filter((d) => !this.#addedByPerson.has(d) && !persons.has(d));
+    return only.length === 0 ? {} : { projectDirectories: only };
+  }
+
+  /**
+   * Round 5: the allow rules an agent the session runs as grants, while it runs. Round 9
+   * review: a project's agent's are the project's rules (`grantedFrom`).
+   */
   #withAgentGrants(rules: PermissionState["rules"]): PermissionState["rules"] {
-    const grants = this.#mainAgent?.grants ?? [];
-    if (grants.length === 0) return rules;
-    const from = { source: "session" as const, origin: null, path: null };
+    const agent = this.#mainAgent;
+    const grants = agent?.grants ?? [];
+    if (agent == null || grants.length === 0) return rules;
+    const from = grantedFrom(agent.source ?? null, { agent: agent.name });
     return { ...rules, allow: [...grants.map((rule) => ({ rule, from })), ...rules.allow] };
   }
 
@@ -4158,6 +4313,8 @@ export class SessionRuntime {
       services: this.#ctx.services(),
       utility: this.#utilityModel(),
       ...(this.#lsp === null ? {} : { lsp: this.#lsp }),
+      // Round 9: the session's preview page, for the preview tools.
+      ...(this.#preview === null ? {} : { preview: this.#preview }),
       // Round 8: an editor's buffers and terminal, when a client lends them.
       ...(this.#clientAccess?.files === undefined ? {} : { files: this.#clientAccess.files }),
       ...(this.#clientAccess?.terminal === undefined
@@ -4297,10 +4454,14 @@ export class SessionRuntime {
       // Round 7: auto mode's judge, asked only about calls auto mode leaves to it.
       autoMode: this.#autoModeJudge(),
       // A subagent's prompts are raised in its parent, labelled with it.
-      askPermission: (request, turnId, signal) =>
-        this.#role !== null
+      askPermission: (asked, turnId, signal) => {
+        // Review (round 9): what a preview call's references name, for the card.
+        const elements = previewElements(asked.toolName, asked.input, this.#preview);
+        const request = elements === undefined ? asked : { ...asked, previewElements: elements };
+        return this.#role !== null
           ? this.#role.askPermission(request, turnId, signal)
-          : this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal),
+          : this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal);
+      },
       restoredPermission: (toolCallId) => {
         const restored = this.#takeRestored("permission", toolCallId);
         if (restored === null || restored.ask.kind !== "permission") return null;
@@ -4423,6 +4584,10 @@ export class SessionRuntime {
         now: this.#ctx.clock(),
         // Round 8: `workspace.git_worktree`, from the pull request's git state.
         gitWorktree: this.#pullRequest?.gitWorktree ?? null,
+        // Round 9 (review): the session's request time and edited lines, its agents' included.
+        apiDurationMs: this.#work.apiDurationMs,
+        linesAdded: this.#work.linesAdded,
+        linesRemoved: this.#work.linesRemoved,
       }),
       subscribe: (listener) => this.#log.subscribe(listener),
       emit: (statusLine) => this.#emit("statusLine.updated", { statusLine }),
@@ -4446,6 +4611,13 @@ export class SessionRuntime {
       emit: (status) => this.#emit("pullRequest.updated", { status }),
       subscribe: (listener) => this.#log.subscribe(listener),
       now: () => this.#ctx.clock(),
+      // Round 9: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC in any settings file stops the lookups.
+      trafficOff: () =>
+        trafficOffInSettings({
+          projectDir: this.cwd,
+          localDir: this.projectDir,
+          homeDir: this.#ctx.homeDir,
+        }),
     });
   }
 
@@ -4563,6 +4735,8 @@ export class SessionRuntime {
       },
       subscribe: (listener) => this.#log.subscribe(listener),
       storedEvents: () => this.#log.all(),
+      // Round 9 (review): its agents' request time and edits count in this session's totals.
+      work: this.#work,
       allows: (source) => ctx.trust.allows(source, this.projectDir),
       effortLevels: () => this.#effortLevels(),
       // Round 5: the subagent model and effort variables, with the settings' env laid over.
@@ -4607,7 +4781,20 @@ export class SessionRuntime {
       open: (input) =>
         openChildRuntime({
           ctx,
-          start: (init) => SessionRuntime.start(init),
+          // Round 9: its preview tools act on this session's page, labelled as its calls.
+          start: (init) =>
+            SessionRuntime.start(
+              this.#preview === null
+                ? init
+                : {
+                    ...init,
+                    preview: this.#ctx.preview.access(
+                      this.id,
+                      (fields) => this.#emit("preview.requested", fields),
+                      input.role.label,
+                    ),
+                  },
+            ),
           parent: {
             sessionId: this.id,
             sessionDir: this.#sessionDir,

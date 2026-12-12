@@ -255,6 +255,60 @@ describe.each(THEMES)("PullRequestStatus (%s)", (theme) => {
     expect(screen.getByRole("button", { name: "No merge request for fix-ledger" })).toBeVisible();
   });
 
+  it("shows a merge request's approvals, and the jobs of a downstream pipeline (round 9)", async () => {
+    const pullRequest = MR_STATUS.pullRequest;
+    if (pullRequest === null) throw new Error("no merge request");
+    setup(theme, {
+      ...MR_STATUS,
+      pullRequest: {
+        ...pullRequest,
+        mergeable: false,
+        reviewDecision: "review-required",
+        checks: [
+          ...pullRequest.checks,
+          {
+            id: "check:trigger",
+            name: "deploy-child",
+            workflow: "deploy",
+            status: "failing",
+            url: "https://gitlab.com/group/sub/ledger/-/pipelines/901",
+            logAvailable: false,
+          },
+          {
+            id: "check:child",
+            name: "smoke",
+            workflow: "deploy-child › test",
+            status: "failing",
+            url: "https://gitlab.com/group/sub/ledger/-/jobs/31",
+            logAvailable: true,
+          },
+        ],
+      },
+    });
+    const button = screen.getByRole("button", {
+      name: "Merge request !7, open, checks 3 failing, 1 pending, review required",
+    });
+    expect(button).toHaveTextContent("review required");
+    await userEvent.click(button);
+    const dialog = screen.getByRole("dialog", { name: /Fix the ledger/ });
+    expect(dialog).toHaveTextContent("open · review required · fix-ledger → main");
+    const checks = within(dialog).getByRole("list", { name: "Checks" });
+    expect(within(checks).getAllByRole("listitem")).toHaveLength(5);
+    expect(checks).toHaveTextContent("smoke · deploy-child › test");
+    // The trigger job has no log of its own; the child pipeline's failed job has.
+    expect(
+      within(dialog).queryByRole("button", { name: "Send log to agent: deploy-child" }),
+    ).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Send log to agent: smoke" })).toBeVisible();
+  });
+
+  it("shows nothing while the lookups are off (round 9)", () => {
+    setup(theme, { ...STATUS, pullRequest: null, disabled: true });
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    setup(theme, { ...MR_STATUS, pullRequest: null, disabled: true });
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("watches while the window has focus, and stops when it loses it", async () => {
     const test = setup(theme, null);
     expect(screen.queryByRole("button")).not.toBeInTheDocument();

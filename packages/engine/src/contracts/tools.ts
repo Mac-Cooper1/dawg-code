@@ -18,6 +18,7 @@ import type { ToolLanguageServers } from "../lsp/types.ts";
 import type { CommandTerminal, FileAccess } from "./client-access.ts";
 import type { JsonSchema } from "./model.ts";
 import type { PermissionSubject } from "./permissions.ts";
+import type { PreviewAccess } from "./preview.ts";
 import type { EngineServices, UtilityModel } from "./web.ts";
 
 /** Limits are settings, not constants. Tools read them from the context on every call. */
@@ -176,6 +177,11 @@ export interface ToolContext extends ToolProbeContext {
    * edit and the LSP tool. Absent where there are none (tests, a client without them).
    */
   readonly lsp?: ToolLanguageServers;
+  /**
+   * Added (Phase 5, round 9): the session's preview page in the app (../preview), for the preview
+   * tools; a subagent's is its parent's. Absent where the client has no preview (the CLI, `-p`).
+   */
+  readonly preview?: PreviewAccess;
   /**
    * Added in review (round 7): the workflow plan the permission check approved this call with
    * (its prompt's, a rule's, or a brought-back card's). The Workflow tool starts a run only when

@@ -12,11 +12,15 @@
  *
  * Round 6: a language server's item says its state (running, needs approval, not installed,
  * failed); one waiting for consent has its own "Review…", which opens the same trust dialog.
+ *
+ * Round 9: a failed language server has "Restart", which starts it again (`lsp.restart`) with the
+ * same check of consent as any start, then reads the report again and says how it went.
  */
 import type {
   CodeApproval,
   CompatItem,
   CompatReport,
+  LspRestartResult,
   MemoryImportPlan,
   MemoryImportResult,
 } from "@dawg/protocol";
@@ -148,6 +152,28 @@ export interface ProjectSetupPageProps {
    * consent given there (a language server's, say) shows at once.
    */
   reviewing?: boolean;
+  /**
+   * Round 9: starts a failed language server again (`lsp.restart`); a failure comes back as a
+   * sentence. Without it, failed servers have no Restart.
+   */
+  restartLanguageServer?(
+    projectDir: string,
+    server: string,
+  ): Promise<LspRestartResult | { error: string }>;
+}
+
+/** Round 9: what a restart came to, in a sentence. */
+export function restartOutcome(server: string, result: LspRestartResult): string {
+  switch (result.state) {
+    case "running":
+      return `${server} is running again.`;
+    case "starting":
+      return `${server} is still starting.`;
+    case "failed":
+      return `${server} failed again.${result.failure === null ? "" : ` ${result.failure}`}`;
+    default:
+      return `${server} was restarted.`;
+  }
 }
 
 export function ProjectSetupPage(props: ProjectSetupPageProps) {
@@ -163,6 +189,11 @@ export function ProjectSetupPage(props: ProjectSetupPageProps) {
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState<MemoryImportPlan | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  /** Round 9: the language server being restarted, by name. */
+  const [restarting, setRestarting] = useState<string | null>(null);
+  // Round 9: once a restart ends its button is gone, so focus goes to the sentence saying how.
+  const outcomeRef = useRef<HTMLParagraphElement | null>(null);
+  const focusOutcome = useRef(false);
   const shown = useRef<string | null>(projectDir);
   shown.current = projectDir;
 
@@ -223,6 +254,30 @@ export function ProjectSetupPage(props: ProjectSetupPageProps) {
     void load(shown.current);
   };
 
+  const restartServer = props.restartLanguageServer;
+  const restart =
+    restartServer === undefined || projectDir === null
+      ? null
+      : async (server: string) => {
+          setRestarting(server);
+          setMessage(null);
+          setProblem(null);
+          const result = await restartServer(projectDir, server);
+          // The report first: reading it clears an earlier problem.
+          await load(shown.current);
+          setRestarting(null);
+          focusOutcome.current = true;
+          if ("error" in result) setProblem(`${server} was not restarted: ${result.error}`);
+          else if (result.state === "failed") setProblem(restartOutcome(server, result));
+          else setMessage(restartOutcome(server, result));
+        };
+
+  useEffect(() => {
+    if (!focusOutcome.current || (message === null && problem === null)) return;
+    focusOutcome.current = false;
+    outcomeRef.current?.focus();
+  }, [message, problem]);
+
   // Consent given or taken back in the trust dialog shows once it closes.
   const reviewing = props.reviewing ?? false;
   const wasReviewing = useRef(reviewing);
@@ -253,14 +308,14 @@ export function ProjectSetupPage(props: ProjectSetupPageProps) {
       </p>
 
       {problem !== null && (
-        <p className={styles.notice} role="alert">
+        <p className={styles.notice} role="alert" ref={outcomeRef} tabIndex={-1}>
           <Icon name="alert" size={14} />
           <span className={styles.noticeText}>{problem}</span>
           <IconButton icon="close" size="sm" label="Dismiss" onClick={() => setProblem(null)} />
         </p>
       )}
       {message !== null && (
-        <p className={styles.done} role="status">
+        <p className={styles.done} role="status" ref={outcomeRef} tabIndex={-1}>
           <Icon name="check" size={14} />
           <span className={styles.noticeText}>{message}</span>
           <IconButton icon="close" size="sm" label="Dismiss" onClick={() => setMessage(null)} />
@@ -304,6 +359,8 @@ export function ProjectSetupPage(props: ProjectSetupPageProps) {
           homeDir={homeDir}
           onReview={projectDir === null ? null : () => props.onReview(projectDir)}
           onImportMemory={projectDir === null ? null : () => void openImport(projectDir)}
+          onRestart={restart === null ? null : (server) => void restart(server)}
+          restarting={restarting}
         />
       )}
 
@@ -377,12 +434,20 @@ function MemoryImportList(props: { plan: MemoryImportPlan; homeDir: string }) {
   );
 }
 
-function Report(props: {
-  report: CompatReport;
-  homeDir: string;
-  onReview: (() => void) | null;
-  onImportMemory: (() => void) | null;
-}) {
+/** Round 9: a failed language server's Restart, and the one being restarted. */
+interface RestartProps {
+  onRestart: ((server: string) => void) | null;
+  restarting: string | null;
+}
+
+function Report(
+  props: {
+    report: CompatReport;
+    homeDir: string;
+    onReview: (() => void) | null;
+    onImportMemory: (() => void) | null;
+  } & RestartProps,
+) {
   const { report, homeDir } = props;
   const sections = SECTIONS.map((section) => ({
     ...section,
@@ -429,6 +494,8 @@ function Report(props: {
               homeDir={homeDir}
               onImportMemory={props.onImportMemory}
               onReview={props.onReview}
+              onRestart={props.onRestart}
+              restarting={props.restarting}
             />
           ))
       )}
@@ -467,14 +534,16 @@ function Approval(props: { approval: CodeApproval | null; onReview: (() => void)
   );
 }
 
-function Section(props: {
-  title: string;
-  lead: string;
-  items: readonly CompatItem[];
-  homeDir: string;
-  onImportMemory: (() => void) | null;
-  onReview: (() => void) | null;
-}) {
+function Section(
+  props: {
+    title: string;
+    lead: string;
+    items: readonly CompatItem[];
+    homeDir: string;
+    onImportMemory: (() => void) | null;
+    onReview: (() => void) | null;
+  } & RestartProps,
+) {
   const headingId = useId();
   return (
     <section className={styles.section} aria-labelledby={headingId}>
@@ -490,6 +559,8 @@ function Section(props: {
             homeDir={props.homeDir}
             onImportMemory={props.onImportMemory}
             onReview={props.onReview}
+            onRestart={props.onRestart}
+            restarting={props.restarting}
           />
         ))}
       </ul>
@@ -497,17 +568,22 @@ function Section(props: {
   );
 }
 
-function Item(props: {
-  item: CompatItem;
-  homeDir: string;
-  onImportMemory: (() => void) | null;
-  onReview: (() => void) | null;
-}) {
+function Item(
+  props: {
+    item: CompatItem;
+    homeDir: string;
+    onImportMemory: (() => void) | null;
+    onReview: (() => void) | null;
+  } & RestartProps,
+) {
   const { item } = props;
   const server = item.languageServer;
   const serverState = server === undefined ? null : LANGUAGE_SERVER_STATE[server.state];
   // A language server waiting for consent is approved in the trust dialog, with the project's code.
   const reviewable = props.onReview !== null && server?.state === "needs-approval";
+  // Round 9: a failed language server can be started again.
+  const restartable = props.onRestart !== null && server?.state === "failed";
+  const restarting = server !== undefined && props.restarting === server.server;
   const origin = item.source.origin === "claude" ? "Claude Code" : "dawg";
   // Claude Code's memory, while some of it is not in dawg's yet (the engine says "not-supported").
   const importable =
@@ -539,6 +615,17 @@ function Item(props: {
             onClick={() => props.onReview?.()}
           >
             Review…
+          </Button>
+        )}
+        {restartable && (
+          <Button
+            size="sm"
+            className={styles.itemAction}
+            aria-label={`${restarting ? "Restarting" : "Restart"} ${server.server}`}
+            disabled={props.restarting !== null}
+            onClick={() => props.onRestart?.(server.server)}
+          >
+            {restarting ? "Restarting…" : "Restart"}
           </Button>
         )}
         {importable && (

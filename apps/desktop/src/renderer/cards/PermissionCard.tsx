@@ -73,6 +73,31 @@ function ScheduledPromptPreview({ cron, prompt }: { cron: string; prompt: string
   );
 }
 
+/**
+ * Review (round 9): what a preview tool's references name ("e1"), from the engine's last snapshot
+ * of the page. The names are the page's own words, so hidden characters are written out.
+ */
+function PreviewElements({ request }: { request: PermissionRequest }) {
+  const elements = request.previewElements ?? [];
+  if (elements.length === 0) return null;
+  return (
+    <div className={styles.change}>
+      <div className={styles.changePath}>
+        <span>On the page, as the page names it</span>
+      </div>
+      <pre className={styles.command}>
+        {elements
+          .map(({ ref, element }) =>
+            element === null
+              ? `${ref}: not in a snapshot dawg has of this page`
+              : `${ref}: ${visiblePromptText(element)}`,
+          )
+          .join("\n")}
+      </pre>
+    </div>
+  );
+}
+
 /** What will run or change: the command, the diff, or the call's input. */
 function Preview({ request, env }: { request: PermissionRequest; env: TranscriptEnv }) {
   // Round 7: a workflow's plan and script, so the person reads what will run.
@@ -107,7 +132,12 @@ function Preview({ request, env }: { request: PermissionRequest; env: Transcript
       </div>
     );
   }
-  return <pre className={styles.command}>{JSON.stringify(request.input, null, 2)}</pre>;
+  return (
+    <>
+      <PreviewElements request={request} />
+      <pre className={styles.command}>{JSON.stringify(request.input, null, 2)}</pre>
+    </>
+  );
 }
 
 /** "Always allow saves the rule Bash(uv add --dev *) to .dawg/settings.local.json." */

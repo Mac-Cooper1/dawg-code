@@ -37,6 +37,8 @@ import { autoModeRefusal, type ClassifierTarget } from "../permissions/auto/inde
 import { createPermissionEngine } from "../permissions/index.ts";
 import { PluginManager } from "../plugins/manager.ts";
 import { createPluginSecretStore, PluginValues } from "../plugins/values.ts";
+import { PreviewRouter } from "../preview/router.ts";
+import { PREVIEW_TOOLS } from "../preview/tools.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
 import { DurableSchedules } from "../schedule/durable.ts";
 import {
@@ -93,11 +95,23 @@ export class Engine {
       ...SCHEDULING_TOOLS,
       // Round 6: NotebookEdit and LSP (../lsp).
       ...CODE_TOOLS,
+      // Round 9: the preview tools, offered only where the client has a preview (../preview).
+      ...PREVIEW_TOOLS,
     ];
     const webSearch = options.webSearch ?? (() => null);
     const toolMap = new Map(tools.map((t) => [t.name, t]));
     if (toolMap.size !== tools.length) throw new Error("Two tools share a name.");
     const profile = options.profile;
+    // Round 6: the language servers sessions share (../lsp); none when the options say so.
+    const lsp =
+      options.lsp === false
+        ? undefined
+        : new LspManager({
+            homeDir: options.homeDir,
+            trust: options.trust ?? NO_CODE_TRUST,
+            ...DEFAULT_LSP_OPTIONS,
+            ...options.lsp,
+          });
     // Round 5: plugins (../plugins). Their MCP servers join each plan of the MCP manager.
     const plugins = new PluginManager({
       homeDir: options.homeDir,
@@ -112,6 +126,10 @@ export class Engine {
           ...(options.plugins?.env === undefined ? {} : { env: options.plugins.env }),
         }),
       }),
+      // Review (round 9): a plugin's language servers are checked again once it changes.
+      changed: async () => {
+        await lsp?.refreshAll();
+      },
     });
     this.store = new SessionStore({
       root: options.storeRoot,
@@ -173,19 +191,11 @@ export class Engine {
         ...options.mcp,
       }),
       plugins,
-      // Round 6: the language servers sessions share (../lsp); none when the options say so.
-      ...(options.lsp === false
-        ? {}
-        : {
-            lsp: new LspManager({
-              homeDir: options.homeDir,
-              trust: options.trust ?? NO_CODE_TRUST,
-              ...DEFAULT_LSP_OPTIONS,
-              ...options.lsp,
-            }),
-          }),
+      ...(lsp === undefined ? {} : { lsp }),
       // Round 6: main sessions' pull requests (../pull-request), unless the options say none.
       ...(options.pullRequests === false ? {} : { pullRequests: options.pullRequests ?? {} }),
+      // Round 9: preview tool calls to the windows that hold the sessions (../preview).
+      preview: new PreviewRouter(),
       clock,
       newId: options.newId ?? defaultNewId,
       environment: options.environment ?? gatherEnvironment,
@@ -242,6 +252,11 @@ export class Engine {
   }
 
   /** Added (round 6): the language servers sessions share (../lsp); null when there are none. */
+  /** Added (round 9): where preview tool calls go to the windows that hold their sessions. */
+  get preview(): PreviewRouter {
+    return this.#ctx.preview;
+  }
+
   get lsp(): LspManager | null {
     return this.#ctx.lsp ?? null;
   }
@@ -298,8 +313,11 @@ export class Engine {
     options: NewSessionOptions,
     /** For SessionStart hooks: "clear" when `/clear` made it. */
     startSource: "startup" | "clear" = "startup",
-    /** Round 5 (review): what `/clear` carries over: a project's settings file named the agent. */
-    carried: { agentFromProject?: boolean } = {},
+    /**
+     * Round 5 (review): what `/clear` carries over: a project's settings file named the agent.
+     * Round 9: and which working directories the person added, of those it passes.
+     */
+    carried: { agentFromProject?: boolean; personDirectories?: readonly string[] } = {},
   ): Promise<SessionRuntime> {
     const ctx = this.#ctx;
     const cwd = path.resolve(options.cwd);
@@ -368,11 +386,15 @@ export class Engine {
         ];
       }
     }
+    const asked = (options.additionalDirectories ?? []).map((d) => path.resolve(cwd, d));
     const directories = unique(
-      [
-        ...settings.permissions.additionalDirectories,
-        ...(options.additionalDirectories ?? []).map((d) => path.resolve(cwd, d)),
-      ].filter((d) => d !== cwd),
+      [...settings.permissions.additionalDirectories, ...asked].filter((d) => d !== cwd),
+    );
+    // Round 9: the folders whoever made the session named (the app, the library) are the
+    // person's, even where a project's settings name them too; auto mode trusts them
+    // (`projectDirectories`). `--add-dir` already is, as a flag. `/clear` says which were.
+    const personDirectories = unique(
+      (carried.personDirectories ?? asked).filter((d) => directories.includes(d)),
     );
     const connection = await ctx.models.connect(options.model ?? null);
     const levels = connection.client.endpoint.template?.reasoningEffortLevels ?? [];
@@ -402,6 +424,7 @@ export class Engine {
         model: options.model ?? null,
         effort,
         additionalDirectories: directories,
+        ...(personDirectories.length === 0 ? {} : { personDirectories }),
         // Round 5: kept with the session, so a resume runs as the same agent.
         ...(main.agent === null ? {} : { agent: main.agent.name }),
         ...(modeFromAgent ? { modeFromAgent: true } : {}),
@@ -753,7 +776,10 @@ export class Engine {
       ...(old.outputFormat === null ? {} : { outputFormat: old.outputFormat }),
     };
     await old.close("clear");
-    return this.createSession(options, "clear", { agentFromProject: old.agentFromProject });
+    return this.createSession(options, "clear", {
+      agentFromProject: old.agentFromProject,
+      personDirectories: old.personDirectories,
+    });
   }
 
   /** Closes every open session. */

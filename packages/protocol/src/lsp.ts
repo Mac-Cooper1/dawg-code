@@ -33,6 +33,11 @@ export const FileDiagnosticSchema = z.object({
   /** What reported it ("ts", "pyright"), when the server says. */
   source: z.string().nullable(),
   code: z.string().nullable(),
+  /**
+   * Added (round 9): in a notebook, the cell the problem is in, by the id Read shows for it;
+   * `line` and `column` then count within that cell. Absent for other files.
+   */
+  cell: z.string().optional(),
 });
 export type FileDiagnostic = z.infer<typeof FileDiagnosticSchema>;
 

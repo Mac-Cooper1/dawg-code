@@ -65,6 +65,11 @@ export interface LookupResult {
   kind?: "mr";
   /** Added (round 8): the linked worktree's name (./git.ts), or null. */
   worktree: string | null;
+  /**
+   * Added (round 9): the lookups are off (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, ./traffic.ts):
+   * git was read, gh and glab were not run.
+   */
+  disabled?: true;
 }
 
 export interface LookupDeps {
@@ -78,6 +83,16 @@ export interface LookupDeps {
    * asked about them again. The tracker keeps it until the person refreshes.
    */
   notGitLab?: Set<string>;
+  /**
+   * Added (round 9): the GitLab routes this host answers (./gitlab-pipeline.ts), kept by the
+   * tracker so an older instance is not asked for a route it lacks at every lookup.
+   */
+  gitlabRoutes?: Map<string, string>;
+  /**
+   * Added (round 9): `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set: read the branch and
+   * `origin` with git (local), and run neither gh nor glab.
+   */
+  trafficOff?: boolean;
   signal?: AbortSignal;
 }
 
@@ -89,6 +104,19 @@ export async function lookUpPullRequest(deps: LookupDeps): Promise<LookupResult>
   };
   const git = (await deps.find("git")) ?? "git";
   const state = await readGitState({ git, cwd: deps.cwd, env: deps.env, run: deps.run });
+  // Round 9 (review): with the lookups off there is never a problem to show, whatever git said;
+  // what git could read still serves the status line, and what it could not stays null.
+  if (deps.trafficOff === true) {
+    const read = state.problem === null && state.inRepository;
+    return {
+      ...empty,
+      branch: read ? state.branch : null,
+      repo: read ? state.repo : null,
+      worktree: read ? state.worktree : null,
+      problem: null,
+      disabled: true,
+    };
+  }
   if (state.problem !== null) {
     return { ...empty, branch: null, repo: null, problem: problem("failed", state.problem) };
   }
@@ -179,6 +207,7 @@ function glabDeps(deps: LookupDeps, glab: string, repo: Repository, originSsh: b
     run: deps.run,
     repo,
     originSsh,
+    ...(deps.gitlabRoutes === undefined ? {} : { routes: deps.gitlabRoutes }),
     ...(deps.signal === undefined ? {} : { signal: deps.signal }),
   };
 }

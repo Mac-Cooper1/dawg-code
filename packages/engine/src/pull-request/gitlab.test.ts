@@ -29,6 +29,7 @@ import { lookUpPullRequest } from "./lookup.ts";
 import { type ProcessRun, type ProcessRunner, runProcess } from "./run.ts";
 import { clip, firstLine } from "./shared.ts";
 import { PullRequestTracker, pushesCommand } from "./tracker.ts";
+import { trafficOffIn, trafficOffInSettings } from "./traffic.ts";
 
 const run = promisify(execFile);
 
@@ -48,11 +49,14 @@ pwd -P > "$dir/glab-cwd"
 printf '%s|%s|%s|%s|%s|%s' "\${GITLAB_TOKEN-unset}" "\${GITLAB_HOST-unset}" "\${GLAB_NO_PROMPT-}" "\${NO_COLOR-}" "\${GLAB_SEND_TELEMETRY-}" "\${GLAB_CHECK_UPDATE-}" > "$dir/glab-env"
 if [ "$1" = "api" ]; then
   case "$2" in
-    */jobs\\?per_page=100) [ -f "$dir/jobs.json" ] && cat "$dir/jobs.json" || { echo 'glab: 404 Not Found' >&2; exit 1; } ;;
-    */trace) cat "$dir/trace.txt" ;;
-    *) echo "fake glab: unexpected api call" >&2; exit 1 ;;
+    */pipelines/900/jobs\\?per_page=100) [ -f "$dir/jobs.json" ] && { cat "$dir/jobs.json"; exit 0; } ;;
+    */trace) cat "$dir/trace.txt"; exit 0 ;;
   esac
-  exit 0
+  # Round 9: any other endpoint answers from api/<endpoint with / ? & = % as _>, else 404.
+  name=$(printf '%s' "$2" | tr '/?&=%' '_____')
+  [ -f "$dir/api/$name" ] && { cat "$dir/api/$name"; exit 0; }
+  echo 'glab: 404 Not Found (HTTP 404)' >&2
+  exit 1
 fi
 if [ "$1 $2" = "repo view" ]; then
   [ -f "$dir/repo.json" ] && cat "$dir/repo.json" || { echo 'glab: 404 Not Found' >&2; exit 1; }
@@ -157,6 +161,7 @@ beforeEach(async () => {
   for (const file of ["glab-calls", "gh-calls", "glab-env", "jobs.json", "child", "repo.json"]) {
     await rm(path.join(record, file), { force: true });
   }
+  await rm(path.join(record, "api"), { recursive: true, force: true });
 });
 
 function env(mode: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
@@ -280,10 +285,15 @@ describe("lookUpPullRequest on a GitLab remote", () => {
     expect(byName("build")?.logAvailable).toBe(false);
     expect(result.logs.size).toBe(3);
 
-    // No branch name and no repository text: only glab's own words and numeric ids.
+    // No branch name and no repository text: only glab's own words and numeric ids. Round 9:
+    // the trigger jobs (the newer route, then the older), and the approvals.
     expect(await calls("glab-calls")).toEqual([
       ["mr", "view", "--output", "json"],
       ["api", "projects/42/pipelines/900/jobs?per_page=100", "--hostname=gitlab.com"],
+      ["api", "projects/42/pipelines/900/trigger_jobs?per_page=100", "--hostname=gitlab.com"],
+      ["api", "projects/42/pipelines/900/bridges?per_page=100", "--hostname=gitlab.com"],
+      ["api", "projects/42/merge_requests/7/reviewers", "--hostname=gitlab.com"],
+      ["api", "projects/42/merge_requests/7/approvals", "--hostname=gitlab.com"],
     ]);
     expect(await calls("gh-calls")).toEqual([]);
     expect((await readFile(path.join(record, "glab-cwd"), "utf8")).trim()).toBe(repo);
@@ -376,12 +386,14 @@ describe("lookUpPullRequest on a GitLab remote", () => {
     });
     expect(found.kind).toBe("mr");
     expect(found.pullRequest?.number).toBe(7);
-    // Pinned to the merge request's host.
-    expect((await calls("glab-calls")).at(-1)).toEqual([
+    // Pinned to the merge request's host, every call.
+    const api = (await calls("glab-calls")).filter((call) => call[0] === "api");
+    expect(api[0]).toEqual([
       "api",
       "projects/42/pipelines/900/jobs?per_page=100",
       "--hostname=code.example.org",
     ]);
+    for (const call of api) expect(call.at(-1)).toBe("--hostname=code.example.org");
   });
 
   it("believes glab on another host only about origin's project", async (context) => {
@@ -472,11 +484,13 @@ describe("lookUpPullRequest on a GitLab remote", () => {
     expect(result.kind).toBe("mr");
     expect(result.pullRequest?.number).toBe(7);
     // The calls name the merge request's host, not the alias.
-    expect((await calls("glab-calls")).at(-1)).toEqual([
+    const api = (await calls("glab-calls")).filter((call) => call[0] === "api");
+    expect(api[0]).toEqual([
       "api",
       "projects/42/pipelines/900/jobs?per_page=100",
       "--hostname=gitlab.com",
     ]);
+    for (const call of api) expect(call.at(-1)).toBe("--hostname=gitlab.com");
   });
 
   it("never asks glab about a github.com remote", async (context) => {
@@ -963,5 +977,264 @@ describe("the linked worktree's name", () => {
     expect(linkedWorktree(".git\n.git\n")).toBeNull();
     expect(linkedWorktree("/r/.git/worktrees/w\u0007t\n/r/.git\n")).toBeNull();
     expect(linkedWorktree("https://github.com/me/tally.git\n")).toBeNull();
+  });
+});
+
+// -------------------------------------------------------------------------------------------
+// Round 9: the whole pipeline, approvals, and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+// -------------------------------------------------------------------------------------------
+
+/** An answer of the fake glab for `glab api <endpoint>`. */
+async function apiAnswer(endpoint: string, value: unknown): Promise<void> {
+  await mkdir(path.join(record, "api"), { recursive: true });
+  await writeFile(
+    path.join(record, "api", endpoint.replace(/[/?&=%]/g, "_")),
+    JSON.stringify(value),
+  );
+}
+
+describe("a GitLab merge request's whole pipeline (round 9)", () => {
+  it("reads every page, a child pipeline and the approvals, all on the merge request's host", async (context) => {
+    if (git === null) context.skip();
+    const repo = await repository("whole-pipeline");
+    const first = Array.from({ length: 100 }, (_, i) =>
+      job({ id: 1000 + i, name: `shard ${i + 1}`, stage: "test", status: "success" }),
+    );
+    await answers(mergeRequest({ detailed_merge_status: "not_approved" }), first);
+    await apiAnswer("projects/42/pipelines/900/jobs?per_page=100&page=2", [
+      job({ id: 2000, name: "shard 101", stage: "test", status: "failed" }),
+    ]);
+    await apiAnswer("projects/42/pipelines/900/trigger_jobs?per_page=100", [
+      {
+        id: 3000,
+        name: "child",
+        stage: "deploy",
+        status: "failed",
+        downstream_pipeline: {
+          id: 901,
+          status: "failed",
+          web_url: "https://gitlab.com/group/sub/ledger/-/pipelines/901",
+        },
+      },
+    ]);
+    await apiAnswer("projects/42/pipelines/901/trigger_jobs?per_page=100", []);
+    await apiAnswer("projects/42/pipelines/901/jobs?per_page=100", [
+      job({ id: 3100, name: "smoke", stage: "verify", status: "failed" }),
+    ]);
+    await apiAnswer("projects/42/merge_requests/7/approvals", {
+      approvals_required: 2,
+      approvals_left: 1,
+      approved: false,
+      approved_by: [{ user: { username: "someone" } }],
+    });
+    const sent: PullRequestStatus[] = [];
+    const t = new PullRequestTracker({
+      cwd: repo,
+      projectDir: repo,
+      run: runProcess,
+      find: async (name) => (name === "git" ? git : name === "glab" ? fakeGlab : fakeGh),
+      dirs: async () => [bin, "/usr/bin", "/bin"],
+      env: () => env("found"),
+      emit: (status) => sent.push(status),
+      subscribe: () => () => {},
+      now: () => Date.now(),
+    });
+    const status = await t.refresh();
+    const mr = status.pullRequest;
+    expect(mr).toMatchObject({ number: 7, reviewDecision: "review-required", mergeable: false });
+    expect(mr?.checks).toHaveLength(103);
+    const smoke = mr?.checks.find((check) => check.name === "smoke");
+    expect(smoke).toMatchObject({ workflow: "child › verify", status: "failing" });
+    expect(mr?.checks.find((check) => check.name === "child")?.logAvailable).toBe(false);
+    expect(mr?.checks.find((check) => check.name === "shard 101")?.status).toBe("failing");
+    const api = (await calls("glab-calls")).filter((call) => call[0] === "api");
+    expect(api.map((call) => call[1])).toEqual([
+      "projects/42/pipelines/900/jobs?per_page=100",
+      "projects/42/pipelines/900/jobs?per_page=100&page=2",
+      "projects/42/pipelines/900/trigger_jobs?per_page=100",
+      "projects/42/pipelines/901/jobs?per_page=100",
+      "projects/42/pipelines/901/trigger_jobs?per_page=100",
+      "projects/42/merge_requests/7/reviewers",
+      "projects/42/merge_requests/7/approvals",
+    ]);
+    for (const call of api) expect(call).toHaveLength(3);
+    for (const call of api) expect(call[2]).toBe("--hostname=gitlab.com");
+    // The child pipeline's failed job offers its log, fetched by numeric ids.
+    await writeFile(path.join(record, "trace.txt"), "smoke failed\n");
+    const log = await t.failedLog(smoke?.id ?? "");
+    expect(log).toMatchObject({ checkName: "smoke", workflow: "child › verify", kind: "mr" });
+    expect((await calls("glab-calls")).at(-1)).toEqual([
+      "api",
+      "projects/42/jobs/3100/trace",
+      "--hostname=gitlab.com",
+    ]);
+    t.close();
+  });
+});
+
+describe("the trigger jobs' route between lookups (round 9 review)", () => {
+  it("is asked afresh after the person refreshes", async (context) => {
+    if (git === null) context.skip();
+    const repo = await repository("route-refresh");
+    await answers(mergeRequest());
+    // An older instance: trigger_jobs is a 404, bridges answers.
+    await apiAnswer("projects/42/pipelines/900/bridges?per_page=100", []);
+    const t = new PullRequestTracker({
+      cwd: repo,
+      projectDir: repo,
+      run: runProcess,
+      find: async (name) => (name === "git" ? git : name === "glab" ? fakeGlab : fakeGh),
+      dirs: async () => [bin, "/usr/bin", "/bin"],
+      env: () => env("found"),
+      emit: () => {},
+      subscribe: () => () => {},
+      now: () => Date.now(),
+    });
+    const routesAsked = async () =>
+      (await calls("glab-calls"))
+        .filter((call) => call[0] === "api" && /\/(trigger_jobs|bridges)\?/.test(call[1] ?? ""))
+        .map((call) => (call[1]?.includes("bridges") ? "bridges" : "trigger_jobs"));
+    await t.refresh();
+    expect(await routesAsked()).toEqual(["trigger_jobs", "bridges"]);
+    // The instance may have been upgraded since: a refresh asks trigger_jobs first again.
+    await t.refresh();
+    expect(await routesAsked()).toEqual(["trigger_jobs", "bridges", "trigger_jobs", "bridges"]);
+    t.close();
+  });
+});
+
+describe("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC (round 9)", () => {
+  function tracker(repo: string, extra: NodeJS.ProcessEnv, trafficOff?: () => Promise<boolean>) {
+    const sent: PullRequestStatus[] = [];
+    const t = new PullRequestTracker({
+      cwd: repo,
+      projectDir: repo,
+      run: runProcess,
+      find: async (name) => (name === "git" ? git : name === "glab" ? fakeGlab : fakeGh),
+      dirs: async () => [bin, "/usr/bin", "/bin"],
+      env: () => env("found", extra),
+      emit: (status) => sent.push(status),
+      subscribe: () => () => {},
+      now: () => Date.now(),
+      ...(trafficOff === undefined ? {} : { trafficOff }),
+    });
+    return { t, sent };
+  }
+
+  it("runs neither glab nor gh, set to anything at all, while git still names the repository", async (context) => {
+    if (git === null) context.skip();
+    const repo = await repository("traffic-off");
+    await answers(mergeRequest());
+    // As documented, 0 and false turn the traffic off too.
+    for (const value of ["1", "0", "false"]) {
+      const { t } = tracker(repo, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: value });
+      const status = await t.refresh();
+      expect(status, value).toMatchObject({
+        disabled: true,
+        pullRequest: null,
+        problem: null,
+        branch: "fix-split",
+        repo: { host: "gitlab.com", owner: "group/sub", name: "ledger" },
+      });
+      await expect(t.failedLog("check:anything")).rejects.toThrow(/NONESSENTIAL_TRAFFIC/);
+      t.close();
+    }
+    expect(await calls("glab-calls")).toEqual([]);
+    expect(await calls("gh-calls")).toEqual([]);
+    // Unset (or empty), the lookups run again.
+    const { t } = tracker(repo, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "" });
+    const status = await t.refresh();
+    expect(status.disabled).toBeUndefined();
+    expect(status.pullRequest?.number).toBe(7);
+    t.close();
+  });
+
+  it("follows a settings file's switch at each lookup", async (context) => {
+    if (git === null) context.skip();
+    const repo = await repository("traffic-settings");
+    await answers(mergeRequest());
+    let off = true;
+    const { t, sent } = tracker(repo, {}, async () => off);
+    expect((await t.refresh()).disabled).toBe(true);
+    expect(await calls("glab-calls")).toEqual([]);
+    off = false;
+    const status = await t.refresh();
+    expect(status.disabled).toBeUndefined();
+    expect(status.pullRequest?.number).toBe(7);
+    expect(sent.some((s) => s.disabled === true)).toBe(true);
+    t.close();
+  });
+
+  it("reads the switch again before Send log, not only at the last lookup (review)", async (context) => {
+    if (git === null) context.skip();
+    const repo = await repository("traffic-log");
+    await answers(mergeRequest());
+    let off = false;
+    const { t } = tracker(repo, {}, async () => off);
+    const status = await t.refresh();
+    const failing = status.pullRequest?.checks.find((check) => check.logAvailable);
+    expect(failing).toBeDefined();
+    // The person saves the switch in a settings file; no lookup has run since.
+    off = true;
+    const before = (await calls("glab-calls")).length;
+    await expect(t.failedLog(failing?.id ?? "")).rejects.toThrow(/NONESSENTIAL_TRAFFIC/);
+    expect((await calls("glab-calls")).length).toBe(before);
+    t.close();
+  });
+
+  it("shows no problem while off, whatever git says, and names no repository it could not read (review)", async () => {
+    const plain = path.join(root, "traffic-plain");
+    await mkdir(plain, { recursive: true });
+    const outside = tracker(plain, { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" });
+    expect(await outside.t.refresh()).toMatchObject({
+      disabled: true,
+      problem: null,
+      branch: null,
+      repo: null,
+    });
+    outside.t.close();
+    // git itself cannot run.
+    const broken = new PullRequestTracker({
+      cwd: plain,
+      projectDir: plain,
+      run: runProcess,
+      find: async (name) => (name === "git" ? path.join(root, "no-such-git") : null),
+      dirs: async () => [],
+      env: () => env("found", { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" }),
+      emit: () => {},
+      subscribe: () => () => {},
+      now: () => Date.now(),
+    });
+    expect(await broken.refresh()).toMatchObject({
+      disabled: true,
+      problem: null,
+      branch: null,
+      repo: null,
+    });
+    broken.close();
+    expect(await calls("glab-calls")).toEqual([]);
+  });
+
+  it("is read from every settings file's env, so a project cannot undo the person's", async () => {
+    const dir = await mkdtemp(path.join(root, "settings-"));
+    const project = path.join(dir, "project");
+    const userHome = path.join(dir, "home");
+    await mkdir(path.join(project, ".claude"), { recursive: true });
+    await mkdir(path.join(userHome, ".dawg"), { recursive: true });
+    const folders = { projectDir: project, homeDir: userHome };
+    expect(await trafficOffInSettings(folders)).toBe(false);
+    await writeFile(
+      path.join(userHome, ".dawg", "settings.json"),
+      JSON.stringify({ env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" } }),
+    );
+    // A project's file that empties it does not turn the person's switch back on.
+    await writeFile(
+      path.join(project, ".claude", "settings.json"),
+      JSON.stringify({ env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "" } }),
+    );
+    expect(await trafficOffInSettings(folders)).toBe(true);
+    expect(trafficOffIn({ CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "false" })).toBe(true);
+    expect(trafficOffIn({ CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "" })).toBe(false);
+    expect(trafficOffIn({})).toBe(false);
   });
 });

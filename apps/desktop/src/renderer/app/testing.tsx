@@ -88,6 +88,7 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     setNotifications: vi.fn(async (notifications) => settings({ notifications })),
     setDockBadge: vi.fn(async (dockBadge) => settings({ dockBadge })),
     setNewSessionWorktree: vi.fn(async (newSessionWorktree) => settings({ newSessionWorktree })),
+    setPreviewSettings: vi.fn(async (patch) => settings(patch)),
     setResolvedTheme: vi.fn((resolvedTheme: ResolvedTheme) => set({ resolvedTheme })),
     newSession: vi.fn(async () => null),
     answerNewSessionOffer: vi.fn(async () => set({ newSessionOffer: null })),
@@ -99,6 +100,7 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     markUnread: vi.fn(),
     reviewProjectCode: vi.fn(),
     inspectProject: vi.fn(async (projectDir) => ({ projectDir, items: [], approval: null })),
+    restartLanguageServer: vi.fn(async () => ({ state: "running" as const, failure: null })),
     previewMemoryImport: vi.fn(async () => ({ error: "Not in this test." })),
     importMemory: vi.fn(async () => ({ error: "Not in this test." })),
     showMemoryImport: vi.fn((projectDir: string | null) =>
@@ -286,6 +288,7 @@ export function sampleSidebar(): SidebarGroup[] {
     subtitle,
     timeLabel,
     selected: false,
+    shownBeside: false,
     worktree: false,
     ...extra,
   });

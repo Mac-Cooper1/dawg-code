@@ -61,6 +61,11 @@ export interface CritiqueOptions {
   settings: AutoModeSettings | undefined;
   /** Default `CRITIQUE_TIMEOUT_MS`. */
   timeoutMs?: number;
+  /**
+   * Round 9 review: the limit to name when time runs out, when part of it went before the
+   * request (a model loading). Default `timeoutMs`.
+   */
+  limitMs?: number;
   /** Stops the review (the person pressed Ctrl+C). */
   signal?: AbortSignal;
   onUsage?(usage: ModelUsage): void;
@@ -328,7 +333,8 @@ export async function critiqueAutoMode(options: CritiqueOptions): Promise<AutoMo
       resolve(result);
     };
     const onStop = () => finish(failed("The review was stopped.", true));
-    const limit = timeoutMs >= 1_000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`;
+    const named = options.limitMs ?? timeoutMs;
+    const limit = named >= 1_000 ? `${Math.round(named / 1000)} s` : `${named} ms`;
     const timer = setTimeout(
       () => finish(failed(`The model took longer than ${limit} to review the entries.`)),
       timeoutMs,
