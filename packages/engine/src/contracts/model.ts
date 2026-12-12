@@ -45,6 +45,12 @@ export interface ModelRequest {
   parallelToolCalls?: boolean;
   /** Bundled runtime only: the slot this agent is pinned to. */
   slot?: number;
+  /**
+   * Added (round 9): the reply's text held to this JSON Schema, sent as `response_format` with a
+   * `json_schema` (structured output's answer, for Ollama and LM Studio:
+   * ../structured-output/decoding.ts). `name` is the schema's name there.
+   */
+  responseFormat?: { name: string; schema: JsonSchema };
   /** Extra top-level body fields, merged last. For grammars and template options. */
   extraBody?: Readonly<Record<string, unknown>>;
   signal?: AbortSignal;

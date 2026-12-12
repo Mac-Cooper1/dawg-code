@@ -212,3 +212,26 @@ describe("the fixtures", () => {
     ]);
   });
 });
+
+describe("a capture from dawg -p --output-format stream-json", () => {
+  it("drops in with its result line (round 9), which is skipped", () => {
+    const text = `${formatRecording([
+      {
+        event: "session.status",
+        payload: {
+          sessionId: "s",
+          seq: 1,
+          time: 1,
+          status: "idle",
+          waitingOn: null,
+          message: null,
+        },
+      } as EngineEvent,
+    ])}${JSON.stringify({ type: "result", subtype: "success", result: "Hi", session_id: "s" })}\n`;
+    expect(parseRecording(text, "capture.jsonl").map((e) => e.event)).toEqual(["session.status"]);
+    // Anything else that is not an event is still refused.
+    expect(() => parseRecording(`${JSON.stringify({ type: "other" })}\n`, "x.jsonl")).toThrow(
+      'x.jsonl:1: expected {"event", "payload"}',
+    );
+  });
+});

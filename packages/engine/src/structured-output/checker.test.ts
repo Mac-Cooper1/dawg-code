@@ -71,21 +71,22 @@ describe("the checker's worker", () => {
   });
 
   it("stops a check that needs more memory than the worker has, and the next works", async () => {
-    // A small heap for this test: a failing answer with every problem listed needs more.
-    await outputChecker().setLimits({ maxOldGenerationSizeMb: 12, maxYoungGenerationSizeMb: 4 });
+    // A small heap for this test, with room on both sides: a new worker loads and compiles in
+    // about 11 MB, and this answer, with all 480,000 of its problems listed, needs over 64 MB.
+    // (A 12 MB heap and an answer that needed about 16 MB left a new worker too little room: on a
+    // Linux runner the next check found that the checker could not start.)
+    await outputChecker().setLimits({ maxOldGenerationSizeMb: 24, maxYoungGenerationSizeMb: 4 });
     const schema = await compiled({
       type: "object",
       properties: {
+        // Four problems for each "x": not an integer, too short, too long, and not "y".
         rows: {
           type: "array",
-          items: {
-            type: "object",
-            properties: { a: { type: "integer" }, b: { type: "integer" }, c: { type: "integer" } },
-          },
+          items: { type: "integer", minLength: 2, maxLength: 0, pattern: "^y$" },
         },
       },
     });
-    const rows = Array.from({ length: 18_000 }, () => ({ a: "x", b: "y", c: "z" }));
+    const rows = Array.from({ length: 120_000 }, () => "x");
     const heap = process.memoryUsage().heapUsed;
     const huge = await schema.check({ rows });
     expect(huge.ok ? [] : huge.problems).toEqual([
@@ -93,9 +94,13 @@ describe("the checker's worker", () => {
         /^The answer could not be checked: checking it needed more memory than the checker is allowed\./,
       ),
     ]);
-    // The engine's heap did not take the problems in (54,000 error objects).
+    // The engine's heap did not take the problems in (480,000 error objects).
     expect(process.memoryUsage().heapUsed - heap).toBeLessThan(40 * 1024 * 1024);
-    expect((await schema.check({ rows: [{ a: 1 }] })).ok).toBe(true);
+    expect(await schema.check({ rows: [1] })).toEqual({
+      ok: true,
+      value: { rows: [1] },
+      ms: expect.any(Number),
+    });
   });
 
   it("lists a huge failing answer's problems briefly, with the usual limits", async () => {
