@@ -7,20 +7,31 @@
  * started (a background command's or the terminal's output, confirmed by main), and the entries
  * of the project's launch files. It never opens one by itself. Under the page, the console; lines
  * the person picks go to the composer, for them to send or not.
+ *
+ * Round 9: the page is the session's own, which the agent's preview tools act on too
+ * (state/preview-agent.ts); a worktree session's launch entries are the worktree's. The ⋯ menu
+ * holds the page's size, the project's site data and the auto-verify switch. While a dialog or
+ * menu covers the page, a still image of it shows in its place.
  */
+
+import type { PreviewSize } from "@dawg/protocol";
+import { DropdownMenu } from "radix-ui";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addressFromInput,
   consoleForComposer,
+  PREVIEW_SIZES,
   type PreviewConsoleEntry,
   type PreviewOffer,
   type PreviewServerInfo,
   type PreviewStartResult,
+  previewFolder,
 } from "../../../shared/preview.ts";
+import menu from "../../app/menu.module.css";
 import { getBridge } from "../../bridge/index.ts";
 import { useActions, useAppStore, useAppStoreApi } from "../../state/store.ts";
 import { findMessageField } from "../../ui/focus.ts";
-import { Button, IconButton, Spinner } from "../../ui/index.ts";
+import { Button, ConfirmDialog, Icon, IconButton, Spinner } from "../../ui/index.ts";
 import { PaneEmpty } from "../PaneEmpty.tsx";
 import type { PaneProps } from "../types.ts";
 import { ConsoleDrawer } from "./ConsoleDrawer.tsx";
@@ -39,9 +50,23 @@ export function PreviewPane({ sessionId }: PaneProps) {
     const summary = state.sessions[sessionId]?.summary;
     return summary ? (summary.projectDir ?? summary.cwd) : null;
   });
+  const cwd = useAppStore((state) => state.sessions[sessionId]?.summary.cwd ?? null);
   if (projectDir === null) return <PaneEmpty pane="preview" />;
-  return <PreviewProject key={projectDir} sessionId={sessionId} projectDir={projectDir} />;
+  return (
+    <PreviewProject
+      key={`${sessionId} ${projectDir}`}
+      sessionId={sessionId}
+      projectDir={projectDir}
+      folder={previewFolder(projectDir, cwd ?? projectDir)}
+    />
+  );
 }
+
+const SIZE_NAMES: Record<PreviewSize, string> = {
+  desktop: "The pane's size",
+  tablet: "Tablet",
+  phone: "Phone",
+};
 
 function portOf(url: string | null): string | null {
   if (url === null) return null;
@@ -53,14 +78,29 @@ function portOf(url: string | null): string | null {
   }
 }
 
-function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectDir: string }) {
+function PreviewProject({
+  sessionId,
+  projectDir,
+  folder,
+}: {
+  sessionId: string;
+  projectDir: string;
+  /** Round 9: where the session's launch files are: its worktree, or the project. */
+  folder: string;
+}) {
   const preview = getBridge().preview;
   const actions = useActions();
   const store = useAppStoreApi();
-  const state = usePreviewState(projectDir);
-  const entries = usePreviewConsole(projectDir);
+  const target = useMemo(() => ({ sessionId, projectDir }), [sessionId, projectDir]);
+  const state = usePreviewState(sessionId, projectDir);
+  const entries = usePreviewConsole(sessionId, projectDir);
   const allOffers = usePreviewOffers();
-  const servers = usePreviewServers(projectDir);
+  const servers = usePreviewServers(projectDir, folder);
+  const keepData = useAppStore((app) => app.settings.previewKeepData);
+  const autoVerify = useAppStore((app) => app.settings.previewAutoVerify);
+  const [clearing, setClearing] = useState(false);
+  const [cleared, setCleared] = useState(false);
+  const inWorktree = folder !== projectDir;
   const sessions = useAppStore((app) => app.sessions);
   const [home, setHome] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
@@ -75,7 +115,8 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
   const notice = state?.notice ?? null;
   const pageBlocked = notice?.kind === "failed" || notice?.kind === "crashed";
   const showingStart = url === null || home;
-  usePageBounds(page, projectDir, !showingStart && !pageBlocked);
+  const size = state?.size ?? "desktop";
+  const still = usePageBounds(page, target, !showingStart && !pageBlocked);
 
   useEffect(() => {
     if (!editing) setAddress(url ?? "");
@@ -103,12 +144,12 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
       setAddressError(null);
       setEditing(false);
       try {
-        await preview.navigate({ projectDir, url: target });
+        await preview.navigate({ page: { sessionId, projectDir }, url: target });
       } catch (error) {
         setAddressError(error instanceof Error ? error.message : String(error));
       }
     },
-    [preview, projectDir],
+    [preview, sessionId, projectDir],
   );
 
   const submitAddress = (event: FormEvent) => {
@@ -135,6 +176,7 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
     try {
       const result = await preview.startServer({
         projectDir,
+        ...(inWorktree ? { folder } : {}),
         name: server.name,
         ...(anotherPort ? { anotherPort: true } : {}),
       });
@@ -147,7 +189,7 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
   };
 
   const stop = async (server: PreviewServerInfo) => {
-    await preview.stopServer({ projectDir, name: server.name });
+    await preview.stopServer({ projectDir, ...(inWorktree ? { folder } : {}), name: server.name });
     servers.refresh();
   };
 
@@ -170,6 +212,14 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
 
   const dismissOffer = (offer: PreviewOffer) => void preview.dismissOffer(offer.id);
 
+  const setSize = (next: PreviewSize) => void preview.setSize({ page: target, size: next });
+
+  const clearData = async () => {
+    setClearing(false);
+    await preview.clearData(target).catch(() => {});
+    setCleared(true);
+  };
+
   return (
     <div className={styles.pane}>
       <form className={styles.bar} onSubmit={submitAddress} aria-label="Preview address">
@@ -178,14 +228,14 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
           label="Back"
           size="sm"
           disabled={!state?.canGoBack || showingStart}
-          onClick={() => void preview.back(projectDir)}
+          onClick={() => void preview.back(target)}
         />
         <IconButton
           icon="forward"
           label="Forward"
           size="sm"
           disabled={!state?.canGoForward || showingStart}
-          onClick={() => void preview.forward(projectDir)}
+          onClick={() => void preview.forward(target)}
         />
         <IconButton
           icon="reload"
@@ -194,7 +244,7 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
           disabled={url === null}
           onClick={() => {
             setHome(false);
-            void preview.reload(projectDir);
+            void preview.reload(target);
           }}
         />
         <input
@@ -225,6 +275,18 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
           }}
         />
         {state?.loading && <Spinner size={14} label="Loading" />}
+        {size !== "desktop" && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className={styles.size}
+            aria-label={`Showing at ${SIZE_NAMES[size].toLowerCase()} size, ${PREVIEW_SIZES[size].width} by ${PREVIEW_SIZES[size].height}. Back to the pane's size`}
+            onClick={() => setSize("desktop")}
+          >
+            {SIZE_NAMES[size]} {PREVIEW_SIZES[size].width}×{PREVIEW_SIZES[size].height}
+            <Icon name="close" size={12} />
+          </Button>
+        )}
         <IconButton
           icon="server"
           label={showingStart ? "Back to the page" : "Servers"}
@@ -245,9 +307,109 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
           label="Show developer tools"
           size="sm"
           disabled={url === null}
-          onClick={() => void preview.showDevtools(projectDir)}
+          onClick={() => void preview.showDevtools(target)}
         />
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger asChild>
+            <IconButton icon="more" label="Preview options" size="sm" />
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              className={`${menu.content} ${menu.medium}`}
+              align="end"
+              sideOffset={4}
+            >
+              <DropdownMenu.Label className={menu.label}>Page size</DropdownMenu.Label>
+              <DropdownMenu.RadioGroup
+                value={size}
+                onValueChange={(next) => setSize(next as PreviewSize)}
+              >
+                {(["desktop", "tablet", "phone"] as const).map((option) => (
+                  <DropdownMenu.RadioItem
+                    key={option}
+                    value={option}
+                    className={`${menu.item} ${menu.simple}`}
+                    disabled={url === null}
+                  >
+                    <span className={menu.check}>
+                      <DropdownMenu.ItemIndicator>
+                        <Icon name="check" size={14} />
+                      </DropdownMenu.ItemIndicator>
+                    </span>
+                    <span className={menu.text}>
+                      {SIZE_NAMES[option]}
+                      {option !== "desktop" &&
+                        `, ${PREVIEW_SIZES[option].width} × ${PREVIEW_SIZES[option].height}`}
+                    </span>
+                  </DropdownMenu.RadioItem>
+                ))}
+              </DropdownMenu.RadioGroup>
+              <DropdownMenu.Separator className={menu.separator} />
+              <DropdownMenu.CheckboxItem
+                className={menu.item}
+                checked={autoVerify}
+                onCheckedChange={(on) => void actions.setPreviewSettings({ previewAutoVerify: on })}
+              >
+                <span className={menu.check}>
+                  <DropdownMenu.ItemIndicator>
+                    <Icon name="check" size={14} />
+                  </DropdownMenu.ItemIndicator>
+                </span>
+                <span className={menu.text}>
+                  <span className={menu.title}>Auto-verify changes</span>
+                  <span className={menu.description}>
+                    After dawg edits files, it checks the change here.
+                  </span>
+                </span>
+              </DropdownMenu.CheckboxItem>
+              <DropdownMenu.CheckboxItem
+                className={menu.item}
+                checked={keepData}
+                onCheckedChange={(on) => void actions.setPreviewSettings({ previewKeepData: on })}
+              >
+                <span className={menu.check}>
+                  <DropdownMenu.ItemIndicator>
+                    <Icon name="check" size={14} />
+                  </DropdownMenu.ItemIndicator>
+                </span>
+                <span className={menu.text}>
+                  <span className={menu.title}>Keep cookies after quitting</span>
+                  <span className={menu.description}>
+                    Sign-ins and storage stay for the next launch. Changes apply after a restart.
+                  </span>
+                </span>
+              </DropdownMenu.CheckboxItem>
+              <DropdownMenu.Separator className={menu.separator} />
+              <DropdownMenu.Item
+                className={`${menu.item} ${menu.simple}`}
+                onSelect={() => setClearing(true)}
+              >
+                <Icon name="trash" size={14} className={menu.icon} />
+                Clear site data…
+              </DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
       </form>
+      <ConfirmDialog
+        open={clearing}
+        onOpenChange={setClearing}
+        title="Clear this project's site data?"
+        confirmLabel="Clear"
+        destructive
+        onConfirm={() => void clearData()}
+      >
+        Cookies, storage and the cache of this project's pages go, so its sign-ins end. Its open
+        pages reload.
+      </ConfirmDialog>
+      {cleared && (
+        <div className={styles.notice} role="status" data-kind="cleared">
+          <p className={styles.noticeText}>Cleared this project's site data.</p>
+          <Button size="sm" variant="ghost" onClick={() => setCleared(false)}>
+            Dismiss
+          </Button>
+        </div>
+      )}
       {addressError !== null && (
         <p id="preview-address-error" className={styles.addressError} role="alert">
           {addressError}
@@ -273,7 +435,7 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
               Open in browser
             </Button>
           )}
-          <Button size="sm" variant="ghost" onClick={() => void preview.dismissNotice(projectDir)}>
+          <Button size="sm" variant="ghost" onClick={() => void preview.dismissNotice(target)}>
             Dismiss
           </Button>
         </div>
@@ -331,7 +493,7 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
               <div className={styles.pageNotice} role="status">
                 <p>{notice.text}</p>
                 <div className={styles.pageNoticeActions}>
-                  <Button size="sm" icon="reload" onClick={() => void preview.reload(projectDir)}>
+                  <Button size="sm" icon="reload" onClick={() => void preview.reload(target)}>
                     Reload
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => setHome(true)}>
@@ -339,6 +501,9 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
                   </Button>
                 </div>
               </div>
+            ) : still !== null ? (
+              // Something covers the page: its still image, until it shows again.
+              <img className={styles.still} src={still} alt="" aria-hidden="true" />
             ) : (
               <p className={styles.pagePlaceholder}>{url}</p>
             )}
@@ -351,7 +516,7 @@ function PreviewProject({ sessionId, projectDir }: { sessionId: string; projectD
           pageUrl={url}
           open={consoleOpen}
           onToggle={() => setConsoleOpen((value) => !value)}
-          onClear={() => void preview.clearConsole(projectDir)}
+          onClear={() => void preview.clearConsole(target)}
           onSend={sendToAgent}
         />
       )}

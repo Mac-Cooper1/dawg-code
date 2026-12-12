@@ -16,7 +16,8 @@
  * Both are read-only: the rules are edited in the files, as Claude Code's docs have it. Text from
  * settings files and the model's review are data: a client shows them as plain text.
  *
- * Additive to protocol version 3: two new methods, with schemas of their own.
+ * Additive to protocol version 3: two new methods, with schemas of their own. Round 9 adds an
+ * optional field to `autoMode.inspect`'s result: the model `CLAUDE_CODE_AUTO_MODE_MODEL` names.
  */
 import { z } from "zod";
 
@@ -98,6 +99,13 @@ export type AutoModeIgnoredFile = z.infer<typeof AutoModeIgnoredFileSchema>;
 const ListsSchema = <T extends z.ZodType>(item: T) =>
   z.object({ allow: item, soft_deny: item, hard_deny: item, environment: item });
 
+/** Added (round 9): what `CLAUDE_CODE_AUTO_MODE_MODEL` asks for. */
+export const AutoModeModelAskedSchema = z.object({
+  asked: z.string(),
+  from: z.string().nullable(),
+});
+export type AutoModeModelAsked = z.infer<typeof AutoModeModelAskedSchema>;
+
 export const AutoModeInspectParamsSchema = z.object({
   /** The project whose sessions' rules to show (absolute), or null for only the person's files. */
   projectDir: z.string().min(1).nullable(),
@@ -117,6 +125,13 @@ export const AutoModeInspectResultSchema = z.object({
   classifyAllShell: z.boolean(),
   /** `permissions.disableAutoMode` is set in a file that applies, so no session uses auto mode. */
   disabled: z.boolean(),
+  /**
+   * Added (round 9): the model `CLAUDE_CODE_AUTO_MODE_MODEL` asks the check to run on, cut at 200
+   * characters, and where it is set: one of the person's own files, or null for the engine's
+   * environment. Null when nothing sets it. Mapped, not obeyed: the check runs on the helper model
+   * when there is one, else on the session's own model. Older engines do not send it.
+   */
+  model: AutoModeModelAskedSchema.nullable().optional(),
 });
 
 export const AutoModeCritiqueParamsSchema = z.object({});

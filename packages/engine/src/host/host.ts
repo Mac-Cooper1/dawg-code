@@ -30,12 +30,14 @@ import { type CommandRegistry, createCommandRegistry } from "../commands/index.t
 import { parseSlashCommand } from "../commands/registry.ts";
 import type { EndpointDescription } from "../commands/types.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
+import { lspHandlers } from "../lsp/host-handlers.ts";
 import { withLanguageServers } from "../lsp/report.ts";
 import { mcpHandlers, withMcpPrompts } from "../mcp/host-handlers.ts";
 import { memoryHandlers, withClaudeMemory } from "../memory/host-handlers.ts";
 import { outputStyleHandlers } from "../output-styles/host-handlers.ts";
 import { autoModeHandlers } from "../permissions/auto/host-handlers.ts";
 import { pluginHandlers } from "../plugins/host-handlers.ts";
+import { PreviewChannel } from "../preview/host-handlers.ts";
 import { pullRequestHandlers } from "../pull-request/host-handlers.ts";
 import type { Engine } from "../runtime/engine.ts";
 import { RuntimeError } from "../runtime/errors.ts";
@@ -140,6 +142,8 @@ export function createEngineHost(
   /** Sessions open on this connection, in the order they were opened. */
   const open = new Set<string>();
   let capabilities: ClientCapabilities = { ...ALL_ANSWERABLE };
+  /** Round 9: where this connection's sessions send their preview requests (../preview). */
+  const previewChannel = new PreviewChannel(engine.preview);
 
   // -------------------------------------------------------------------------------------------
 
@@ -195,6 +199,7 @@ export function createEngineHost(
   function attach(runtime: SessionRuntime): SessionSnapshot {
     open.add(runtime.id);
     attachments.attach(runtime, holder, capabilities);
+    previewChannel.attach(runtime.id, () => open.has(runtime.id));
     return snapshotOf(runtime);
   }
 
@@ -335,6 +340,7 @@ export function createEngineHost(
   const handlers: Handlers = {
     initialize: (params) => {
       capabilities = { ...ALL_ANSWERABLE, ...params.capabilities };
+      const channel = previewChannel.initialize(capabilities);
       return {
         protocolVersion: params.protocolVersion,
         engine: options.engineInfo ?? { name: "dawg-engine", version: "0.0.0" },
@@ -342,6 +348,8 @@ export function createEngineHost(
           methods: [...METHOD_NAMES],
           events: [...EVENT_NAMES],
           maxMessageLength: options.maxMessageLength ?? null,
+          // Round 9: the name its sessions' preview requests carry, when it has a preview.
+          ...(channel === null ? {} : { previewChannel: channel }),
         },
       };
     },
@@ -619,8 +627,11 @@ export function createEngineHost(
       // Round 6: language servers say whether they wait, run or failed (../lsp/report.ts).
       const lsp = engine.lsp;
       const dir = params.projectDir;
+      // Round 9: with the file types another server handles first.
       const shown =
-        lsp === null || dir === null ? approved : withLanguageServers(approved, lsp.states(dir));
+        lsp === null || dir === null
+          ? approved
+          : withLanguageServers(approved, lsp.states(dir), lsp.notUsed(dir));
       return { ...report, items: shown, approval };
     },
 
@@ -630,6 +641,8 @@ export function createEngineHost(
         const approved = await engine.trust.decide(params.projectDir, params.hash, params.approved);
         // The project's MCP servers start (or stop) in its open sessions now.
         await engine.mcp.refresh(params.projectDir);
+        // Round 9: so do its language servers, and its sessions' LSP tool (../lsp).
+        await engine.lsp?.refresh(params.projectDir);
         return { approved };
       } catch (error) {
         throw new RuntimeError(
@@ -692,6 +705,9 @@ export function createEngineHost(
     // Settings → MCP servers, the import of Claude Code's, and the composer's (../mcp).
     ...mcpHandlers(engine, requireOpen, () => capabilities),
 
+    // Round 9: restarting a failed language server from Settings (../lsp/host-handlers.ts).
+    ...lspHandlers(engine),
+
     // Round 4: importing Claude Code's auto memory for a project (../memory/import.ts).
     ...memoryHandlers(engine, homeDir),
 
@@ -703,6 +719,8 @@ export function createEngineHost(
 
     // Round 6: the session's pull request and checks, for the header (../pull-request).
     ...pullRequestHandlers(requireOpen, holder),
+    // Round 9: the window's answers to its sessions' preview requests (../preview).
+    ...previewChannel.handlers(requireOpen),
 
     "permission.respond": async (params) => {
       const runtime = await requireOpen(params.sessionId);
@@ -799,6 +817,8 @@ export function createEngineHost(
 
   async function release(sessionId: string): Promise<void> {
     const remaining = attachments.detach(sessionId, holder);
+    // Round 9: its preview requests no longer come here; any waiting fail now.
+    previewChannel.detach(sessionId);
     const runtime = engine.get(sessionId);
     // Review (round 8): a draft in a window that went away holds nothing any more.
     if (runtime !== undefined) setScheduleHold(runtime, holder, false);

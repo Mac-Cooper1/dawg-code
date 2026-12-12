@@ -46,6 +46,19 @@ export {
   type JudgedCall,
 } from "./judge.ts";
 export {
+  boundedMemory,
+  MEMORY_LIMITS,
+  type MemoryFileView,
+  memoryCheckUserText,
+  memoryFilesForCheck,
+} from "./memory.ts";
+export {
+  AUTO_MODE_MODEL_VARIABLE,
+  type AutoModeModelAsked,
+  autoModeModelAsked,
+  autoModeModelNote,
+} from "./model.ts";
+export {
   boundedData,
   type CallView,
   type ClassifierInput,
@@ -59,5 +72,10 @@ export {
   autoModeSandboxProblem,
   type SandboxAvailabilityLike,
 } from "./requirement.ts";
-export { autoModeRules, autoModeSetsAside, isBroadCommandPattern } from "./rules.ts";
+export {
+  autoModeRules,
+  autoModeSetsAside,
+  grantedFrom,
+  isBroadCommandPattern,
+} from "./rules.ts";
 export { parseVerdict, type Verdict } from "./verdict.ts";

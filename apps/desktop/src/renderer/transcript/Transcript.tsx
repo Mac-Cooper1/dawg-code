@@ -12,6 +12,8 @@
  *   (`content-visibility: auto`), so the page lays out and paints about a screenful.
  * - A session that opens draws its newest items first, then the older ones in small steps while
  *   the window is idle.
+ * - Round 9: a session shown again starts where it was left (scroll-memory.ts), drawn from there
+ *   down at once.
  */
 import {
   Fragment,
@@ -310,6 +312,8 @@ const RowGroup = memo(
       <div
         className={styles.group}
         style={{ containIntrinsicBlockSize: `auto ${estimatedHeight(items)}px` }}
+        // Where a scrolled transcript was left is kept by its group (scroll-memory.ts).
+        data-first-item={items[0]?.id}
       >
         {rows}
       </div>
@@ -347,9 +351,11 @@ function whenIdle(callback: () => void): () => void {
 /**
  * The index of the oldest item drawn. A session that opens starts with its newest `FIRST_ROWS`
  * items; older ones follow in steps of `BACKFILL_ROWS` while the window is idle, as transitions,
- * so typing, streaming and scrolling go first. New items are always drawn.
+ * so typing, streaming and scrolling go first. New items are always drawn. Round 9: a session
+ * going back to a kept place (`keptItemId`) draws from that item down at once, so the place is
+ * there to scroll to.
  */
-function useFirstRow(view: TranscriptView): number {
+function useFirstRow(view: TranscriptView, keptItemId: string | null): number {
   const total = view.items.length;
   const [drawn, setDrawn] = useState<{ sessionId: string; first: number } | null>(null);
   let first = total;
@@ -359,6 +365,13 @@ function useFirstRow(view: TranscriptView): number {
     // Opened, or its transcript was replaced: the newest items now, the rest after.
     first = Math.max(0, total - FIRST_ROWS);
     setDrawn({ sessionId: view.sessionId, first });
+  }
+  if (keptItemId !== null && view.loaded) {
+    const kept = view.items.findIndex((item) => item.id === keptItemId);
+    if (kept >= 0 && kept < first) {
+      first = kept;
+      setDrawn({ sessionId: view.sessionId, first });
+    }
   }
 
   useEffect(() => {
@@ -472,12 +485,15 @@ export function Transcript(props: TranscriptProps) {
       fork,
     ],
   );
-  const first = useFirstRow(view);
-
   const reducedMotion = useReducedMotion();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const columnRef = useRef<HTMLDivElement>(null);
-  const follow = useFollowOutput(scrollerRef, columnRef, { reducedMotion, resetKey: sessionId });
+  const follow = useFollowOutput(scrollerRef, columnRef, {
+    reducedMotion,
+    resetKey: sessionId,
+    ready: view.loaded,
+  });
+  const first = useFirstRow(view, follow.keptItemId);
   const announcement = useAnnouncements(view);
 
   const total = view.items.length;

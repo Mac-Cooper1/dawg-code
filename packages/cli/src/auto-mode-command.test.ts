@@ -318,6 +318,16 @@ describe("config", () => {
     expect(run.stderr).toContain("turned off by permissions.disableAutoMode");
   });
 
+  it("round 9: says CLAUDE_CODE_AUTO_MODE_MODEL is mapped, and nothing when it is unset", async () => {
+    expect((await autoMode(["config"])).stderr).not.toContain("CLAUDE_CODE_AUTO_MODE_MODEL");
+    await writeJson(claudeFile(), { env: { CLAUDE_CODE_AUTO_MODE_MODEL: "claude-sonnet-4-6" } });
+    const run = await autoMode(["config"]);
+    expect(run.code).toBe(EXIT.ok);
+    expect(run.stderr).toContain(
+      "CLAUDE_CODE_AUTO_MODE_MODEL “claude-sonnet-4-6” is mapped to the helper model, or to the session's own model when there is no helper: model names are mapped, not obeyed.",
+    );
+  });
+
   it("prints what a terminal would act on as escapes, which read back the same", async () => {
     const tricky = "Trusted: a\u009b31mb\u202ec\u2028d";
     await writeJson(dawgFile(), { autoMode: { environment: [tricky] } });

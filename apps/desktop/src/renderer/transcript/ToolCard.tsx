@@ -29,6 +29,7 @@ import {
   contentText,
   diagnosticOrigin,
   diagnosticPlace,
+  diagnosticShortPlace,
   diagnosticsCount,
   EDIT_TOOLS,
   type MetaPart,
@@ -238,9 +239,7 @@ function DiagnosticsList({ diagnostics }: { diagnostics: EditDiagnostics }) {
                 {error ? "Error" : "Warning"}
               </span>
               <span className={styles.problemPlace}>
-                <span aria-hidden="true">
-                  {problem.line}:{problem.column}
-                </span>
+                <span aria-hidden="true">{diagnosticShortPlace(problem)}</span>
                 <span className={styles.srOnly}>{diagnosticPlace(problem)}</span>
               </span>
               <span className={styles.problemMessage}>

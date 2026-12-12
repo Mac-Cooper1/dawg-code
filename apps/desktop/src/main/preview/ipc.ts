@@ -5,21 +5,26 @@
 import type { WebContents } from "electron";
 import { IPC } from "../../shared/bridge.ts";
 import {
+  type PreviewActionResult,
+  PreviewAgentInputSchema,
   PreviewBoundsInputSchema,
   PreviewCandidateSchema,
   type PreviewConsoleEntry,
   PreviewNavigateInputSchema,
   type PreviewOffer,
   PreviewOfferIdSchema,
-  PreviewProjectSchema,
+  PreviewPageSchema,
   PreviewServerInputSchema,
+  PreviewServersInputSchema,
   type PreviewServersState,
+  PreviewSizeInputSchema,
   type PreviewStartResult,
   type PreviewState,
   PreviewTaskEndedSchema,
 } from "../../shared/preview.ts";
 import type { InvokeHandler, SendHandler } from "../ipc-handlers.ts";
 import { validateInput } from "../validate.ts";
+import type { PreviewAgent } from "./agent.ts";
 import type { OfferService } from "./offers.ts";
 import type { ServerService } from "./servers.ts";
 import type { PreviewViews } from "./views.ts";
@@ -28,42 +33,56 @@ export interface PreviewServices {
   views: PreviewViews;
   offers: OfferService;
   servers: ServerService;
+  /** Round 9: the agent's preview tools. */
+  agent: PreviewAgent;
 }
 
 export function createPreviewInvokeHandlers(
   services: PreviewServices,
 ): Record<string, InvokeHandler<WebContents>> {
-  const { views, offers, servers } = services;
-  const project = (value: unknown) => validateInput(PreviewProjectSchema, value, "project");
+  const { views, offers, servers, agent } = services;
+  const page = (value: unknown) => validateInput(PreviewPageSchema, value, "page");
   return {
-    [IPC.previewState]: async (sender, [projectDir]): Promise<PreviewState> =>
-      views.state(sender, project(projectDir)),
+    [IPC.previewState]: async (sender, [input]): Promise<PreviewState> =>
+      views.state(sender, page(input)),
     [IPC.previewNavigate]: async (sender, [input]): Promise<PreviewState> => {
       const valid = validateInput(PreviewNavigateInputSchema, input, "address");
-      return views.navigate(sender, valid.projectDir, valid.url);
+      return views.navigate(sender, valid.page, valid.url);
     },
-    [IPC.previewReload]: async (sender, [projectDir]) => views.reload(sender, project(projectDir)),
-    [IPC.previewBack]: async (sender, [projectDir]) => views.back(sender, project(projectDir)),
-    [IPC.previewForward]: async (sender, [projectDir]) =>
-      views.forward(sender, project(projectDir)),
-    [IPC.previewShowDevtools]: async (sender, [projectDir]) =>
-      views.showDevtools(sender, project(projectDir)),
-    [IPC.previewDismissNotice]: async (sender, [projectDir]) =>
-      views.dismissNotice(sender, project(projectDir)),
-    [IPC.previewConsole]: async (sender, [projectDir]): Promise<PreviewConsoleEntry[]> =>
-      views.console(sender, project(projectDir)),
-    [IPC.previewClearConsole]: async (sender, [projectDir]) =>
-      views.clearConsole(sender, project(projectDir)),
+    [IPC.previewReload]: async (sender, [input]) => views.reload(sender, page(input)),
+    [IPC.previewBack]: async (sender, [input]) => views.back(sender, page(input)),
+    [IPC.previewForward]: async (sender, [input]) => views.forward(sender, page(input)),
+    [IPC.previewShowDevtools]: async (sender, [input]) => views.showDevtools(sender, page(input)),
+    [IPC.previewDismissNotice]: async (sender, [input]) => views.dismissNotice(sender, page(input)),
+    [IPC.previewConsole]: async (sender, [input]): Promise<PreviewConsoleEntry[]> =>
+      views.console(sender, page(input)),
+    [IPC.previewClearConsole]: async (sender, [input]) => views.clearConsole(sender, page(input)),
+    // Round 9: on the asking window's own page for the session, never another window's.
+    [IPC.previewAct]: async (sender, [input]): Promise<PreviewActionResult> =>
+      agent.act(sender, validateInput(PreviewAgentInputSchema, input, "preview request")),
+    [IPC.previewStill]: async (sender, [input]): Promise<string | null> =>
+      views.still(sender, page(input)),
+    [IPC.previewClearData]: async (sender, [input]) => views.clearData(sender, page(input)),
+    [IPC.previewSetSize]: async (sender, [input]): Promise<PreviewState> => {
+      const valid = validateInput(PreviewSizeInputSchema, input, "size");
+      return views.setSize(sender, valid.page, valid.size);
+    },
     [IPC.previewOffers]: async (): Promise<PreviewOffer[]> => offers.list(),
     [IPC.previewDismissOffer]: async (_sender, [offerId]) =>
       offers.dismiss(validateInput(PreviewOfferIdSchema, offerId, "offer")),
-    [IPC.previewServers]: async (_sender, [projectDir]): Promise<PreviewServersState> =>
-      servers.list(project(projectDir)),
+    [IPC.previewServers]: async (_sender, [input]): Promise<PreviewServersState> => {
+      const valid = validateInput(PreviewServersInputSchema, input, "project");
+      return servers.list(valid.projectDir, valid.folder);
+    },
     [IPC.previewStartServer]: async (_sender, [input]): Promise<PreviewStartResult> =>
       servers.start(validateInput(PreviewServerInputSchema, input, "server")),
     [IPC.previewStopServer]: async (_sender, [input]) => {
       const valid = validateInput(PreviewServerInputSchema, input, "server");
-      await servers.stop({ projectDir: valid.projectDir, name: valid.name });
+      await servers.stop({
+        projectDir: valid.projectDir,
+        ...(valid.folder === undefined ? {} : { folder: valid.folder }),
+        name: valid.name,
+      });
     },
   };
 }
@@ -85,7 +104,7 @@ export function createPreviewSendHandlers(
   return {
     [IPC.previewSetBounds]: guarded(IPC.previewSetBounds, (sender, [input]) => {
       const valid = validateInput(PreviewBoundsInputSchema, input, "bounds");
-      services.views.setBounds(sender, valid.projectDir, valid.rect);
+      services.views.setBounds(sender, valid.page, valid.rect);
     }),
     [IPC.previewReport]: guarded(IPC.previewReport, (_sender, [input]) => {
       services.offers.report(validateInput(PreviewCandidateSchema, input, "server"));

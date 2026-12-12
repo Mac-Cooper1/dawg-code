@@ -25,7 +25,7 @@ import { availability, commandById, dynamicCommands } from "../app/commands/regi
 import { sessionsStore } from "../app/commands/testing.ts";
 import type { CommandContext, PaletteUi } from "../app/commands/types.ts";
 import { createFakeBridge, type FakeBridge } from "./__fixtures__/fake-bridge.ts";
-import { FakeEngine } from "./__fixtures__/fake-engine.ts";
+import { FAKE_PREVIEW_CHANNEL, FakeEngine } from "./__fixtures__/fake-engine.ts";
 import { makeBackgroundTask, makeSubagent, PROJECT } from "./__fixtures__/streams.ts";
 import { makeWorkflowRun } from "./__fixtures__/workflows.ts";
 import { type AppStoreApi, createAppStore } from "./store.ts";
@@ -283,6 +283,11 @@ const REACH: Record<MethodName, Reach> = {
   "session.list": {
     internal: "The connection lists every stored session at each connect to fill the sidebar.",
   },
+  // Round 9: the window answers each preview tool request on its channel (preview-agent.ts).
+  "preview.respond": {
+    internal:
+      "The connection answers every preview.requested on its own channel with what the session's page did.",
+  },
   "project.inspect": {
     // The trust dialog asks on its own when a project's session is first shown, and when the
     // person asks to review the project's code. Settings → Project setup shows the whole report
@@ -306,6 +311,18 @@ const REACH: Record<MethodName, Reach> = {
       },
     ],
     components: [{ file: "trust/TrustDialog.tsx", action: "answerTrustReview" }],
+  },
+  // Round 9: a failed language server's Restart on Settings → Project setup.
+  "lsp.restart": {
+    wire: [
+      {
+        action: "restartLanguageServer",
+        call: (a) => a.restartLanguageServer(PROJECT, "gopls"),
+      },
+    ],
+    components: [
+      { file: "settings/ProjectSetupPageContainer.tsx", action: "restartLanguageServer" },
+    ],
   },
   "autoMode.inspect": {
     wire: [{ action: "inspectAutoMode", call: (a) => a.inspectAutoMode(PROJECT) }],
@@ -1181,6 +1198,31 @@ describe("every request is reachable from the UI", () => {
     expect(engine.callsOf("session.replay")).toContainEqual(
       expect.objectContaining({ sessionId: ID }),
     );
+  });
+
+  it("answers a preview request on its channel with what the session's page did (round 9)", async () => {
+    const { engine, bridge } = await started();
+    expect(engine.callsOf("initialize")[0]).toMatchObject({ capabilities: { preview: true } });
+    const ask = (channel: string, requestId: string) =>
+      engine.emit(ID, "preview.requested", {
+        requestId,
+        toolCallId: "c1",
+        channel,
+        agent: null,
+        action: { kind: "snapshot" },
+      });
+    // Another window's request is not this one's to answer.
+    ask("another-window", "r0");
+    ask(FAKE_PREVIEW_CHANNEL, "r1");
+    await vi.waitFor(() => expect(engine.callsOf("preview.respond")).toHaveLength(1));
+    expect(engine.callsOf("preview.respond")[0]).toMatchObject({
+      sessionId: ID,
+      requestId: "r1",
+      result: { ok: true, note: "Done." },
+    });
+    expect(bridge.fakePreview.acted).toEqual([
+      { sessionId: ID, folder: PROJECT, action: { kind: "snapshot" } },
+    ]);
   });
 
   const wires = Object.entries(REACH).flatMap(([method, reach]) =>

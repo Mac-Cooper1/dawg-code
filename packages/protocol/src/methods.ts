@@ -28,10 +28,12 @@ import {
 } from "./common.ts";
 import * as elicitation from "./elicitation.ts";
 import { PendingRequestSchema, ReplayedEventsSchema } from "./events.ts";
+import * as languageServers from "./language-servers.ts";
 import * as mcp from "./mcp.ts";
 import * as memory from "./memory.ts";
 import * as plugins from "./plugins.ts";
 import * as presentation from "./presentation.ts";
+import * as preview from "./preview.ts";
 import * as pullRequests from "./pull-requests.ts";
 import * as schedules from "./schedules.ts";
 import * as structured from "./structured-output.ts";
@@ -67,6 +69,11 @@ export const ClientCapabilitiesSchema = z
     /** An MCP server's requests for input (form and URL modes); headless runs turn it off. */
     elicitation: z.boolean().default(true),
     /**
+     * Added (Phase 5, round 9): the client acts on a session's browser preview (the app;
+     * preview.ts). Absent or false: its sessions are not offered the preview tools.
+     */
+    preview: z.boolean().optional(),
+    /**
      * Added (Phase 5, round 8): also send the events of the subagents (their own sessions) of the
      * sessions open on this connection, as `@dawg/sdk` turns them into messages. Off by default.
      */
@@ -91,6 +98,11 @@ export const EngineCapabilitiesSchema = z.object({
   events: z.array(z.string()),
   /** Largest message the engine accepts, in characters of JSON. Null when unbounded. */
   maxMessageLength: z.number().int().positive().nullable(),
+  /**
+   * Added (Phase 5, round 9): this connection's name in `preview.requested.channel`, when it said
+   * it has a preview (preview.ts). Absent otherwise.
+   */
+  previewChannel: z.string().min(1).optional(),
 });
 export type EngineCapabilities = z.infer<typeof EngineCapabilitiesSchema>;
 
@@ -530,6 +542,8 @@ export const methods = {
   "workflow.save": workflows.WorkflowSaveMethod,
   "project.inspect": { params: ProjectInspectParamsSchema, result: CompatReportSchema },
   "project.trust": { params: ProjectTrustParamsSchema, result: ProjectTrustResultSchema },
+  // Round 9: a failed language server started again from Settings → Project setup.
+  "lsp.restart": languageServers.LspRestartMethod,
   // Round 8: auto mode's rules for Settings → Permissions, as `dawg auto-mode` shows them.
   "autoMode.inspect": autoModeRules.AutoModeInspectMethod,
   "autoMode.critique": autoModeRules.AutoModeCritiqueMethod,
@@ -593,6 +607,8 @@ export const methods = {
   "pullRequest.status": pullRequests.PullRequestStatusMethod,
   "pullRequest.watch": pullRequests.PullRequestWatchMethod,
   "pullRequest.failedLog": pullRequests.PullRequestFailedLogMethod,
+  // Round 9: the app's answer to the engine's preview.requested (preview.ts).
+  "preview.respond": preview.PreviewRespondMethod,
   "plugins.list": plugins.PluginsListMethod,
   "plugins.preview": plugins.PluginsPreviewMethod,
   "plugins.install": plugins.PluginsInstallMethod,

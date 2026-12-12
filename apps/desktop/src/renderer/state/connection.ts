@@ -11,6 +11,10 @@
  *
  * `session.deleted` is never held back: the session is forgotten at once, and a snapshot or
  * replay still on its way for it is dropped.
+ *
+ * Round 9: `preview.requested` is a request to this window (the agent's preview tools), never
+ * held: when its channel is this connection's, `onPreviewRequest` does it and answers on the same
+ * connection; it reaches the store only for a live session, and is never replayed.
  */
 import {
   type Client,
@@ -23,6 +27,9 @@ import {
   type MethodName,
   type MethodParams,
   type MethodResult,
+  type PreviewActionResult,
+  type PreviewRequestedEvent,
+  type RequestOptions,
   RpcError,
   type SessionId,
   type SessionSnapshot,
@@ -75,6 +82,11 @@ export interface ConnectionHooks {
   onProblem?(problem: ClientProtocolProblem): void;
   /** How many model-bound requests are waiting on the engine, after every change. */
   onModelWaits?(count: number): void;
+  /**
+   * Round 9: does what the agent's preview tool asked of this window. Present: the window says it
+   * has a preview (`preview` capability). Never rejects; its answer goes back to the engine.
+   */
+  onPreviewRequest?(request: PreviewRequestedEvent): Promise<PreviewActionResult>;
 }
 
 export interface EngineConnection {
@@ -84,7 +96,15 @@ export interface EngineConnection {
   stop(): void;
   /** True between a successful `initialize` and the next disconnect. */
   readonly ready: boolean;
-  request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
+  /**
+   * Round 9: `options` (a time limit, a signal that cancels) is for requests that need them; the
+   * methods the connection already times (`session.prompt`, the model-bound ones) keep theirs.
+   */
+  request<M extends MethodName>(
+    method: M,
+    params: MethodParams<M>,
+    options?: RequestOptions,
+  ): Promise<MethodResult<M>>;
   /** Resumes a session and replays it into the store. Deduplicated while one is running. */
   openSession(sessionId: SessionId): Promise<void>;
   /** Applies a snapshot from create, fork or a command, then replays the session. */
@@ -135,6 +155,8 @@ export function createEngineConnection(hooks: ConnectionHooks): EngineConnection
   const unsubscribe: Unsubscribe[] = [];
 
   let client: Client | null = null;
+  /** Round 9: the channel the engine named for this connection's preview requests. */
+  let previewChannel: string | null = null;
   /** Model-bound requests on their way. */
   let modelWaits = 0;
   /** Bumped for every port; work started for an older port stops at its next step. */
@@ -152,12 +174,17 @@ export function createEngineConnection(hooks: ConnectionHooks): EngineConnection
     current: Client,
     method: M,
     params: MethodParams<M>,
+    options?: RequestOptions,
   ): Promise<MethodResult<M>> {
     // UserPromptSubmit hooks see a prompt before it is accepted, for up to their documented 30 s.
     if (method === "session.prompt") {
       return current.request(method, params, { timeoutMs: PROMPT_TIMEOUT_MS });
     }
-    if (!MODEL_BOUND_METHODS.has(method)) return current.request(method, params);
+    if (!MODEL_BOUND_METHODS.has(method)) {
+      return options === undefined
+        ? current.request(method, params)
+        : current.request(method, params, options);
+    }
     modelWaits++;
     hooks.onModelWaits?.(modelWaits);
     return current.request(method, params, { timeoutMs: MODEL_BOUND_TIMEOUT_MS }).finally(() => {
@@ -178,8 +205,31 @@ export function createEngineConnection(hooks: ConnectionHooks): EngineConnection
     syncs.delete(id);
   }
 
+  /** Round 9: one of the agent's preview tools, done here and answered on the same connection. */
+  function previewRequest(request: PreviewRequestedEvent): void {
+    const via = client;
+    const onRequest = hooks.onPreviewRequest;
+    if (via === null || onRequest === undefined || request.channel !== previewChannel) return;
+    void onRequest(request).then((result) => {
+      if (client !== via) return;
+      void send(via, "preview.respond", {
+        sessionId: request.sessionId,
+        requestId: request.requestId,
+        result,
+      }).catch(() => {
+        // The tool call ended (stopped, timed out) before the answer came: nothing waits for it.
+      });
+    });
+  }
+
   function handleEvent(event: EngineEvent): void {
     const id = event.payload.sessionId;
+    if (event.event === "preview.requested") {
+      previewRequest(event.payload);
+      // Live only: the tool call's line shows it while the session is live here, never later.
+      if (live.has(id)) batcher.push({ type: "event", event });
+      return;
+    }
     if (event.event === "session.deleted") {
       forget(id);
       batcher.push({ type: "event", event });
@@ -267,9 +317,15 @@ export function createEngineConnection(hooks: ConnectionHooks): EngineConnection
     try {
       const result = await current.initialize({
         client: { name: "dawg-code", version: hooks.bridge.platform.appVersion },
-        capabilities: { permissionPrompts: true, questions: true, planApproval: true },
+        capabilities: {
+          permissionPrompts: true,
+          questions: true,
+          planApproval: true,
+          ...(hooks.onPreviewRequest ? { preview: true } : {}),
+        },
       });
       engine = result.engine;
+      previewChannel = result.capabilities.previewChannel ?? null;
     } catch (error) {
       if (gen === generation) fail(describeInitError(error));
       return;
@@ -398,9 +454,9 @@ export function createEngineConnection(hooks: ConnectionHooks): EngineConnection
     get ready() {
       return ready;
     },
-    request(method, params) {
+    request(method, params, options) {
       try {
-        return send(connected().current, method, params);
+        return send(connected().current, method, params, options);
       } catch (error) {
         return Promise.reject(error);
       }

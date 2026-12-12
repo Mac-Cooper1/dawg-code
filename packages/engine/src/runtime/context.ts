@@ -19,6 +19,7 @@ import type { LspManager } from "../lsp/manager.ts";
 import type { McpManager } from "../mcp/manager.ts";
 import type { SlotPool, SlotScheduler } from "../model/slots.ts";
 import type { PluginManager } from "../plugins/manager.ts";
+import type { PreviewRouter } from "../preview/router.ts";
 import type { PullRequestOptions } from "../pull-request/tracker.ts";
 import type { SandboxHost } from "../sandbox/runtime.ts";
 import type { DurableSchedules } from "../schedule/durable.ts";
@@ -95,4 +96,6 @@ export interface EngineContext {
   lsp?: LspManager;
   /** Added (round 6): how main sessions look up their pull request (../pull-request). Absent: never. */
   pullRequests?: PullRequestOptions;
+  /** Added (round 9): where sessions' preview tool calls go to the app's windows (../preview). */
+  preview: PreviewRouter;
 }

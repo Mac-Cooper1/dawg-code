@@ -230,7 +230,13 @@ export async function evaluateAutoModeCases(options: {
           ...(item.agent === undefined ? {} : { agent: item.agent }),
           ...(routed.context === undefined
             ? {}
-            : { why: routed.context.why, links: routed.context.links }),
+            : {
+                why: routed.context.why,
+                links: routed.context.links,
+                ...(routed.context.projectWrote === undefined
+                  ? {}
+                  : { projectWrote: { ...routed.context.projectWrote } }),
+              }),
         },
         onUsage: (usage) => {
           promptTokens = usage.promptTokens;

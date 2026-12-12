@@ -303,6 +303,15 @@ export const PermissionRequestSchema = z.object({
    * clients offer allow once and deny, and the engine takes an "always" answer as once.
    */
   onceOnly: z.boolean().optional(),
+  /**
+   * Added in review (round 9): for a preview tool that acts on elements by reference ("e3"): what
+   * each was in the engine's last snapshot of the page that listed it, or null when none did.
+   * `element` is the page's own words (`button "Save draft"`), untrusted: shown as such.
+   */
+  previewElements: z
+    .array(z.object({ ref: z.string(), element: z.string().max(300).nullable() }))
+    .max(50)
+    .optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 

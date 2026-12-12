@@ -587,8 +587,13 @@ describe("what the check is told about a call (review, round 7)", () => {
       ],
     );
     expect(d.behavior === "ask" && d.autoContext?.why).toBe(
-      "no rule of yours allows this command; the project's own settings allow it (Bash(npm test) in .claude/settings.json), but a project's rules do not let a call skip auto mode's check",
+      "no rule of yours allows this command; the project's own settings allow it, but a project's rules do not let a call skip auto mode's check",
     );
+    // Round 9 review: the rule and its file, which the project wrote, come apart.
+    expect(d.behavior === "ask" && d.autoContext?.projectWrote).toEqual({
+      rule: "Bash(npm test)",
+      file: ".claude/settings.json",
+    });
   });
 
   it("keeps offering a rule to save, though it would be saved in the project's personal file", () => {
