@@ -116,6 +116,8 @@ export async function runAcp(options: CliOptions, io: Io): Promise<number> {
           await approve(projectDir, approval.hash);
           // The project's MCP servers start in its open sessions now.
           await engine.mcp.refresh(projectDir);
+          // Round 9: and its language servers, with the LSP tool, in a session resumed first.
+          await engine.lsp?.refresh(projectDir);
           return approval.items.filter((item) => item.status === "needs-approval");
         },
         log,

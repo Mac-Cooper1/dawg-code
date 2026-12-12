@@ -13,6 +13,9 @@
  *   `/opt/homebrew/bin`. A language server reads the project's code, so it waits for consent like
  *   hooks do (the real engine's lsp/trust.ts), and it starts out waiting. It is a project of its
  *   own so the recorded sessions' projects open without a trust dialog.
+ * - Round 9: `~/code/gopher`, a Go project (also picked as a folder), whose gopls is approved but
+ *   failed: it exits as it starts. Settings → Project setup's Restart (`lsp.restart`) starts it
+ *   again, and it runs.
  *
  * The project's code starts approved, as if the person said yes on an earlier day: a dialog that
  * opened by itself on a recorded session would stand in front of every walk through the mock app.
@@ -76,6 +79,10 @@ interface MockLanguageServer {
   path: string;
   args: string[];
   extensions: string[];
+  /** What it may run or fetch, as the real engine's table says (compat's lsp/servers.ts). */
+  runs: string;
+  /** Round 9: why it failed, for one that fails until it is restarted. */
+  failure?: string;
 }
 
 /** ".ts, .tsx and .js" */
@@ -91,7 +98,7 @@ function serverNote(server: MockLanguageServer): string {
 
 /** Round 6 review: the consent's second note, as the real engine writes it for this server. */
 function serverMayNote(server: MockLanguageServer): string {
-  return `A language server may run the project's own code and fetch its dependencies over the network: ${server.server} runs the TypeScript in the project's node_modules when the project has one.`;
+  return `A language server may run the project's own code and fetch its dependencies over the network: ${server.server} ${server.runs}.`;
 }
 
 export class MockTrust {
@@ -100,12 +107,19 @@ export class MockTrust {
   readonly #approved = new Map<string, string>();
   /** Hooks the person turned off, by id. */
   readonly #off = new Set<string>();
+  /** Round 9: failed language servers the person restarted, by project and name. */
+  readonly #restarted = new Set<string>();
 
   constructor(homeDir: string) {
     this.#homeDir = homeDir.replace(/\/+$/, "");
-    const notes = this.#notesCli();
-    const approval = this.#approval(notes);
-    if (approval !== null) this.#approved.set(notes, approval.hash);
+    for (const project of [this.#notesCli(), this.#gopher()]) {
+      const approval = this.#approval(project);
+      if (approval !== null) this.#approved.set(project, approval.hash);
+    }
+  }
+
+  #gopher(): string {
+    return `${this.#homeDir}/code/gopher`;
   }
 
   #notesCli(): string {
@@ -169,13 +183,28 @@ export class MockTrust {
 
   /** Round 6: the language servers a project calls for (only dawg-console's, here). */
   #languageServers(projectDir: string | null): MockLanguageServer[] {
-    if (projectDir?.replace(/\/+$/, "") !== `${this.#homeDir}/code/dawg-console`) return [];
+    const dir = projectDir?.replace(/\/+$/, "");
+    if (dir === this.#gopher()) {
+      return [
+        {
+          server: "gopls",
+          path: "/opt/homebrew/bin/gopls",
+          args: ["serve"],
+          extensions: [".go"],
+          runs: "runs the go command, which may download the project's modules over the network",
+          failure:
+            "It stopped: it exited with code 1. It said: gopls: go.mod requires go >= 1.24 (running go 1.23; GOTOOLCHAIN=local)",
+        },
+      ];
+    }
+    if (dir !== `${this.#homeDir}/code/dawg-console`) return [];
     return [
       {
         server: "typescript-language-server",
         path: "/opt/homebrew/bin/typescript-language-server",
         args: ["--stdio"],
         extensions: [".ts", ".tsx", ".js", ".jsx"],
+        runs: "runs the TypeScript in the project's node_modules when the project has one",
       },
     ];
   }
@@ -206,17 +235,34 @@ export class MockTrust {
   }
 
   /** Round 6: a language server in the report, with its state (the real engine's lsp/report.ts). */
-  #serverItem(server: MockLanguageServer, approved: boolean): CompatItem {
+  #serverItem(
+    projectDir: string | null,
+    server: MockLanguageServer,
+    approved: boolean,
+  ): CompatItem {
     const note = serverNote(server);
+    // Round 9: approved, it ran and failed, until the person restarts it.
+    const failed =
+      approved &&
+      server.failure !== undefined &&
+      !this.#restarted.has(`${projectDir}\0${server.server}`);
+    const restarted = approved && server.failure !== undefined && !failed;
     return {
       kind: "other",
       name: `Language server: ${server.server}`,
       source: { path: server.path, origin: "dawg", scope: "project" },
       status: approved ? "loaded" : "needs-approval",
-      notes: [approved ? `${note}.` : `${note}, so it waits for your approval.`],
+      notes: [
+        ...(failed
+          ? [
+              `It failed. Restart starts it again; so does reopening the project's sessions. ${server.failure}`,
+            ]
+          : []),
+        approved ? `${note}.` : `${note}, so it waits for your approval.`,
+      ],
       languageServer: {
         server: server.server,
-        state: approved ? "ready" : "needs-approval",
+        state: !approved ? "needs-approval" : failed ? "failed" : restarted ? "running" : "ready",
         command: [server.path, ...server.args].join(" "),
         extensions: server.extensions,
       },
@@ -247,7 +293,9 @@ export class MockTrust {
       projectDir,
       items: [
         ...this.#hooks(projectDir).map((hook) => this.#item(hook, approved)),
-        ...this.#languageServers(projectDir).map((server) => this.#serverItem(server, approved)),
+        ...this.#languageServers(projectDir).map((server) =>
+          this.#serverItem(projectDir, server, approved),
+        ),
       ],
       approval,
     };
@@ -265,6 +313,35 @@ export class MockTrust {
     if (approved) this.#approved.set(projectDir, hash);
     else this.#approved.delete(projectDir);
     return { approved };
+  }
+
+  /**
+   * Round 9: `lsp.restart`, as the real engine answers it (lsp/host-handlers.ts): a failed server
+   * starts again, only while the project's code is approved.
+   */
+  restartLanguageServer(projectDir: string, name: string): { state: "running"; failure: null } {
+    const server = this.#languageServers(projectDir).find((s) => s.server === name);
+    const key = `${projectDir.replace(/\/+$/, "")}\0${name}`;
+    if (server === undefined || server.failure === undefined) {
+      throw new RpcError(
+        ErrorCodes.InvalidParams,
+        `No language server named ${name} has run in this project since its sessions opened.`,
+      );
+    }
+    if (!(this.#approval(projectDir)?.approved ?? false)) {
+      throw new RpcError(
+        ErrorCodes.InvalidState,
+        `${name} waits for your approval for this project, so it was not started. Review it first.`,
+      );
+    }
+    if (this.#restarted.has(key)) {
+      throw new RpcError(
+        ErrorCodes.InvalidState,
+        `${name} has not failed (it is running), so there is nothing to restart.`,
+      );
+    }
+    this.#restarted.add(key);
+    return { state: "running", failure: null };
   }
 
   /** `hooks.list`. */

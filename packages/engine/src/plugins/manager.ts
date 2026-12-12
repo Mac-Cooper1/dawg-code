@@ -80,6 +80,11 @@ export interface PluginManagerOptions {
   now?: () => number;
   /** For marketplaces added from a URL to their marketplace.json. Default the global `fetch`. */
   fetch?: typeof fetch;
+  /**
+   * Review (round 9): told after a plugin is approved, turned on or off, updated or removed, so
+   * what runs from it (language servers) is checked again at once. Awaited; never fails the call.
+   */
+  changed?: () => Promise<void>;
 }
 
 /** A plugin fetched and read, waiting for the person to confirm. */
@@ -1033,6 +1038,7 @@ export class PluginManager {
     // Its enabled state stays as it was; changed code waits for approval (resolve.ts).
     const plugin = await this.#info(projectDir, id);
     if (plugin === null) throw refused(`${id} was updated, but could not be read back.`);
+    await this.#changed();
     return { plugin, from, to: staged.version, changed: true };
   }
 
@@ -1077,6 +1083,7 @@ export class PluginManager {
   ): Promise<{ scope: PluginScope }> {
     const record = await this.#record(projectDir, id, scope, "Remove");
     await this.#removeRecord(id, record, keepData);
+    await this.#changed();
     return { scope: record.scope };
   }
 
@@ -1125,6 +1132,7 @@ export class PluginManager {
       throw invalid("Choose a project to change its settings.");
     }
     const written = await this.#writeEnabled(where, projectDir, id, enabled);
+    await this.#changed();
     return { path: written, plugin: await this.#info(projectDir, id) };
   }
 
@@ -1136,7 +1144,13 @@ export class PluginManager {
       throw refused(`${id}'s code changed since you saw it. Look at it again, then approve it.`);
     }
     await this.store.setApproval(id, hash);
+    await this.#changed();
     return (await this.#info(projectDir, id)) ?? before;
+  }
+
+  /** Review (round 9): tells the engine a plugin changed (`changed`). */
+  async #changed(): Promise<void> {
+    await this.#o.changed?.().catch(() => {});
   }
 
   /** The copy a preview made, for tests. */

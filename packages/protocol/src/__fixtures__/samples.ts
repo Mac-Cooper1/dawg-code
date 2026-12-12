@@ -968,6 +968,13 @@ export const methodSamples: MethodSamples = {
     badParams: { projectDir: "/Users/me/tally", hash: "", approved: true },
     badResult: { approved: "yes" },
   },
+  // Round 9: a failed language server started again.
+  "lsp.restart": {
+    params: { projectDir: "/Users/me/tally", server: "gopls" },
+    result: { state: "running", failure: null },
+    badParams: { projectDir: "/Users/me/tally", server: "" },
+    badResult: { state: "stopped", failure: null },
+  },
   // Round 8: auto mode's rules for Settings → Permissions.
   "autoMode.inspect": {
     params: { projectDir: "/Users/me/tally" },
