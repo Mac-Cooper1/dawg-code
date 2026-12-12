@@ -1,12 +1,14 @@
 # dawg-code — build plan
 
-_Drafted 2026-11-20. Status: proposal. Nothing is built yet._
+_Drafted 2026-11-20. Status on 2026-12-09: Phases 0 to 4 are built, and Phase 5 mostly is (each spec lists what is left). Release work waits on signing. Phase 6 is planned._
 
 ## 1. The short version
 
 **What it is.** A Mac desktop coding agent that works the way Claude Code does (same kinds of tools, permission modes, hooks, skills, subagents, MCP, slash commands, plan mode, resumable sessions), where the model is one you download with a single click and run on your own machine.
 
 **The bar.** Claude Code is the standard for features and behaviour. Nothing is scoped down for today's hardware or for small models.
+
+**One step past the bar.** A second tab, **Dawgs**: long-lived helpers that each have a name, a role, a memory and a folder of their own. One chat can direct the others, they can talk in group chats, and they can work while nobody watches. Claude Code has no such thing. It was added to the plan on 2026-12-09, and put in the owner's order on 2026-12-11 (section 3, Phase 6).
 
 **How we build it.**
 
@@ -44,6 +46,7 @@ Community reports on local coding agents repeat the same complaints: malformed t
 - Parity with Claude Code for everything that does not need Anthropic's cloud (section 8).
 - An existing Claude Code setup loads as-is: instructions, skills, agents, commands, hooks, MCP servers.
 - Fully offline after the model download. No account, no telemetry by default.
+- One thing of our own, beyond parity: **Dawgs**, a second tab beside the coding sessions. A dawg is a long-lived helper with its own name, role, instructions, memory and sandboxed folder. The person sees every dawg on one roster and works with each in a chat. A dawg hands work to its teammates, and dawgs talk in group chats. It also runs jobs on a schedule and reports back. It is built on sessions, subagents, scheduled tasks and workflow scripts, not beside them (Phase 6).
 
 **Non-goals**
 
@@ -51,6 +54,7 @@ Community reports on local coding agents repeat the same complaints: malformed t
 - Windows and Linux (the engine stays portable, the app does not target them yet).
 - Hosted closed models as a headline feature. Any OpenAI-compatible endpoint can be attached, but local is the default path.
 - Copying Claude Code's visual design. We match the layout conventions and workflow; the look, icons and wording are our own (section 12).
+- For Dawgs: a computer in the cloud, reaching a dawg from a phone or a chat service, and dawgs shared between people. A dawg lives on this Mac and uses the same local model as the coding sessions.
 
 **Target hardware.** Apple Silicon with 24 GB or more of unified memory, macOS 14 or later. The design target is 64 GB and up, running the strongest open models available. Intel Macs can launch the app and attach to a remote endpoint, but are not an inference target.
 
@@ -63,6 +67,8 @@ Community reports on local coding agents repeat the same complaints: malformed t
 | 24–32 GB       | Real multi-file work with a 20–30B model at 48–64K context.               |
 | 48–64 GB       | A 27B-class model at high precision with 128K–200K context.               |
 | 128 GB         | Full precision, the largest open models that fit, and parallel subagents. |
+
+**Dawgs and the coding side.** Parity with Claude Code stays the goal for coding sessions, and Dawgs change nothing there. Both share one local model, and coding comes first: a turn the person starts goes ahead of work a dawg does alone. A dawg at rest uses no memory. One at work needs a slot of its own beside the coding session's; the aim is one such slot at 64 GB and two or three at 128 GB, to be measured on the reference Mac. The idea is the project owner's (2026-11-24): Claude Code's desktop layout for coding, joined with long-lived helpers, built for local models. The references are xAI's Grok Bot and, since 2026-12-11, Hermes Agent's Bot Mode; the design and the words are our own. What the owner values most sets the order of the work: a dawg that lasts and remembers, one chat directing others, roles the person sets up, a simple view of every dawg, and dawgs working together. Work with nobody watching comes after those. Nothing a person sees calls a dawg a bot or an agent.
 
 ## 4. Key decisions
 
@@ -206,6 +212,8 @@ Priority levels: **P0** the app is unusable without it; **P1** a regular Claude 
 
 **Cannot be replicated locally:** cloud sessions and environments, remote control and mobile, hosted code review, artifact publishing, account-synced skills and connectors, server-managed settings.
 
+**Outside this map:** Dawgs (Phase 6). They are not a Claude Code feature, so they have no row. They reuse the rows above: sessions, permissions, the sandbox, scheduled tasks, subagents and workflow scripts.
+
 ## 9. Roadmap
 
 Each phase has a technical spec in [docs/specs](docs/specs/README.md). Durations are rough estimates for one person working with a coding agent, in focused weeks.
@@ -218,6 +226,9 @@ Each phase has a technical spec in [docs/specs](docs/specs/README.md). Durations
 | **3. Desktop app** (3 wks, overlapping 2) | Everything in the Desktop row at P0 and P1. Worktree per session.                                                                                                                                            | A full day of real work without leaving the app.                                                                                                  |
 | **4. Compatibility** (4 wks)              | Hooks, skills, commands, subagents, MCP, checkpoints, sandbox, web tools, memory.                                                                                                                            | Pointing the app at an existing `~/.claude` and a project's `.claude/` loads and runs all of it; a compat test suite passes.                      |
 | **5. Long tail and release** (ongoing)    | P2 features, MLX engine pack, ACP adapter. Signing, notarization, auto-update, Homebrew cask.                                                                                                                | A signed, notarized download that updates itself.                                                                                                 |
+| **6. Dawgs** (7 wks, 20 pull requests)    | Beyond parity. A second tab of long-lived helpers, each with a name, a role, memory and a sandboxed folder. The roster, chats, handoffs and group chats first; then jobs and unattended runs on one model.   | A dawg remembers after a relaunch. One chat directs two others. A group chat keeps to its limits. A job runs with no window. Coding never waits.  |
+
+Phase 6 builds on Phase 5's scheduled tasks, workflow scripts and auto mode. It does not wait for Phase 5's release work (signing, the MLX pack). Of the five pull requests open on 2026-12-09, two merged on 2026-12-10 (durable scheduled tasks, more of the library). Of the three still open, only handoffs inside workflow scripts wait for one. Its milestones follow the owner's order (section 3): what dawgs do with the person and with each other comes first, and needs neither the unattended runner nor priorities on the model.
 
 First daily-drivable build is the end of Phase 3, roughly 8–10 focused weeks. Release needs an Apple Developer Program membership (99 USD a year) for Developer ID signing and notarization. The app ships outside the Mac App Store, because it must spawn processes and read arbitrary project folders.
 
@@ -273,8 +284,19 @@ Not legal advice; these are the practical rules the project follows.
 | 3   | Licence                                         | Apache-2.0                               |
 | 4   | Smallest memory tier in the catalog             | 24 GB                                    |
 | 5   | Project config directory name                   | `.dawg/`                                 |
+| 6   | Dawgs: what matters most to the owner?          | Answered on 2026-12-11 (below)           |
+| 7   | Dawgs: stay in the menu bar after Quit?         | Off. The app asks once, at the first job |
+| 8   | Dawgs: sandboxed folder or virtual machine?     | Sandboxed folder; a Linux guest later    |
+| 9   | Dawgs: ask and wait, or auto mode?              | Ask and wait                             |
+| 10  | Dawgs: a browser a dawg can drive?              | Not in Phase 6. Its own design note      |
+| 11  | Dawgs: a shared board of tasks?                 | Not in Phase 6. Its own design note      |
+| 12  | Dawgs: may any dawg hand work to any other?     | No. The person grants it at first use    |
 
 Resolved on 2026-11-20: design for a high-memory Apple Silicon Mac and Claude Code parity, not for the current 16 GB machines. No 16 GB models in the catalog.
+
+Resolved on 2026-12-11: what matters most in Dawgs. In the owner's order: a dawg that lasts and remembers, one chat directing others, roles the person sets up, a simple view of every dawg, and dawgs working together. Phase 6's milestones follow that order.
+
+Rows 6 to 10 were added on 2026-12-09 with the Dawgs plan, and rows 11 and 12 on 2026-12-11 with its revision. Each is explained, with the reasons for its default, in the [Phase 6 spec](docs/specs/phase-6-dawgs.md).
 
 ## 14. Sources
 
@@ -293,3 +315,9 @@ Researched on 2026-11-20. Repo facts, licences and model sizes were checked agai
 - Sandbox runtime (Apache-2.0): https://github.com/anthropics/sandbox-runtime
 - Community thread on local coding agents: https://news.ycombinator.com/item?id=48542100
 - Model cards: https://huggingface.co/Qwen/Qwen3.8-27B , https://huggingface.co/unsloth/gpt-oss-20b-GGUF , https://huggingface.co/poolside/Laguna-XS-2.1 , https://huggingface.co/poolside/Laguna-S-2.1
+
+Added on 2026-12-09, for Dawgs. Ideas only; no wording is taken from these.
+
+- xAI, "Designing Grok Bot": https://x.ai/news/designing-grok-bot , and the product's documentation: https://docs.x.ai/grok-bot/overview.md (both now redirect to grok.com)
+- Hermes Agent (Nous Research, MIT), Bot Mode, the nearer reference for Dawgs since 2026-12-11: https://hermesagent.com/docs/user-guide/bot-mode
+- Apple Virtualization framework: https://developer.apple.com/documentation/virtualization , and Containerization (Apache-2.0): https://github.com/apple/containerization
