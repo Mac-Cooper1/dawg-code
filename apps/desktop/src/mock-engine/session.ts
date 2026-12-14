@@ -37,6 +37,8 @@ export interface SessionSettings {
   additionalDirectories: string[];
   /** Round 5: the agent the session runs as (`session.create`'s `agent`); absent for none. */
   agent?: string | null;
+  /** Phase 6: the dawg whose chat this is (dawg-chats.ts); absent for a coding session. */
+  dawg?: { id: string; main: boolean };
 }
 
 const SETTING_KEYS = [
@@ -414,6 +416,7 @@ export class MockSession {
       forkedFrom: this.forkedFrom,
       lastSeq: this.#seq,
       ...(s.agent == null ? {} : { agent: s.agent }),
+      ...(s.dawg === undefined ? {} : { dawg: { ...s.dawg } }),
     };
   }
 

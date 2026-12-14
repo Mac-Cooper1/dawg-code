@@ -42,6 +42,7 @@ import {
 import { realClock } from "./clock.ts";
 import { contextText, helpText } from "./commands.ts";
 import { mockSetupItems, sortReportItems } from "./compat.ts";
+import { MockDawgChats } from "./dawg-chats.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "./dawgs.ts";
 import { asksForElicitation, elicitationTurn } from "./elicitation.ts";
 import { type LoadedScenario, pickBranch } from "./format.ts";
@@ -139,6 +140,7 @@ class Engine implements MockEngine {
   readonly #memory: MockMemory;
   /** Phase 6: dawgs, none to start with (dawgs.ts). */
   readonly #dawgs: MockDawgs;
+  readonly #dawgChats: MockDawgChats;
   readonly #plugins: MockPlugins;
   readonly #outputStyles: MockOutputStyles;
   readonly #autoModeRules: MockAutoModeRules;
@@ -163,6 +165,13 @@ class Engine implements MockEngine {
     this.#agentFiles = new MockSubagentFiles(options.homeDir);
     this.#memory = new MockMemory(options.homeDir, () => this.#clock.now());
     this.#dawgs = new MockDawgs(() => this.#clock.now());
+    this.#dawgChats = new MockDawgChats({
+      dawgs: this.#dawgs,
+      homeDir: options.homeDir,
+      sessions: () => this.#sessions.values(),
+      make: (settings) => this.#newSession(settings),
+      remove: (session) => this.#delete(session),
+    });
     this.#plugins = new MockPlugins(options.homeDir);
     this.#outputStyles = new MockOutputStyles(options.homeDir);
     this.#autoModeRules = new MockAutoModeRules(options.homeDir);
@@ -493,6 +502,10 @@ class Engine implements MockEngine {
         const session = this.#openHere(connection, params.sessionId);
         // Round 9: refused where the mock project has no sandbox (auto-mode.ts).
         if (params.mode === "auto") this.#assertAutoMode(session.settings.projectDir);
+        // Phase 6: a chat's mode is its dawg's, and so every chat's with it (dawg-chats.ts).
+        if (session.settings.dawg !== undefined) {
+          this.#dawgChats.setMode(session.settings.dawg.id, params.mode);
+        }
         if (params.mode !== session.settings.mode)
           session.updateSettings({ mode: params.mode }, ["mode"]);
         return { mode: session.settings.mode };
@@ -641,11 +654,17 @@ class Engine implements MockEngine {
       "dawg.watch": () => this.#dawgs.watch(connection, connection.sendRoster),
       "dawg.get": (params) => this.#dawgs.get(params.dawgId),
       "dawg.create": (params) => this.#dawgs.create(params),
-      "dawg.update": (params) => this.#dawgs.update(params),
+      "dawg.update": (params) => {
+        const answer = this.#dawgs.update(params);
+        if (params.mode !== undefined) this.#dawgChats.setMode(params.dawgId, params.mode);
+        return answer;
+      },
       "dawg.setInstructions": (params) =>
         this.#dawgs.setInstructions(params.dawgId, params.instructions),
-      "dawg.delete": (params) => this.#dawgs.delete(params.dawgId),
+      "dawg.delete": (params) => this.#dawgChats.delete(params.dawgId),
       "dawg.startingRoles": () => ({ roles: [...MOCK_STARTING_ROLES] }),
+      "dawg.chats": (params) => ({ chats: this.#dawgChats.list(params) }),
+      "dawg.openChat": (params) => this.#open(connection, this.#dawgChats.open(params)).snapshot(),
       "memory.importPreview": (params) => this.#memory.preview(params.projectDir),
       "memory.import": (params) => this.#memory.import(params.projectDir, params.hash),
       // Plugins and marketplaces (plugins.ts), round 5.
@@ -726,6 +745,8 @@ class Engine implements MockEngine {
     }
     const all = [...this.#sessions.values()]
       .map((s) => s.summary())
+      // Phase 6: a dawg's chats are under their dawg only.
+      .filter((s) => s.dawg === undefined)
       .filter((s) => projectDir === undefined || s.projectDir === projectDir)
       .filter((s) => params.includeArchived === true || !s.archived)
       .filter((s) => query === "" || (s.title?.toLowerCase().includes(query) ?? false))
@@ -792,8 +813,16 @@ class Engine implements MockEngine {
     const cut = forkCut(parent, point);
     const title =
       params.title ?? (parent.settings.title === null ? null : `${parent.settings.title} (fork)`);
+    const dawg = parent.settings.dawg;
     const child = this.#newSession(
-      { ...parent.settings, title, cwd: params.cwd ?? parent.settings.cwd, archived: false },
+      {
+        ...parent.settings,
+        title,
+        cwd: params.cwd ?? parent.settings.cwd,
+        archived: false,
+        // Phase 6: a copy of a chat is another chat of its dawg.
+        ...(dawg === undefined ? {} : { dawg: { ...dawg, main: false } }),
+      },
       { sessionId: parent.id, point },
     );
     for (const event of parent.log.slice(0, cut)) {
@@ -803,6 +832,7 @@ class Engine implements MockEngine {
       child.load(event, event.payload.time, { applySettings: false });
     }
     child.lastActivityAt = child.createdAt;
+    this.#dawgChats.adopt(child);
     return this.#open(connection, child).snapshot();
   }
 
@@ -1011,6 +1041,8 @@ class Engine implements MockEngine {
         const name = params.args.trim();
         if (name !== "") session.updateSettings({ title: name }, ["title"]);
         const next = this.#newSession({ ...session.settings, title: null, archived: false });
+        this.#dawgChats.adopt(next);
+        this.#dawgChats.succeed(session, next);
         return {
           output: "Started a new conversation. The previous one stays in the list.",
           turnId: null,
@@ -1044,7 +1076,10 @@ class Engine implements MockEngine {
       point: { position: "beforeTurn", turnId: checkpoint.turnId },
       ...(title === null ? {} : { title }),
     });
-    return { ...done, files, session: fork, prompt: checkpoint.prompt };
+    // Phase 6: the main chat goes on in what its rewind opened.
+    this.#dawgChats.succeed(session, this.#get(fork.session.id));
+    const opened = this.#get(fork.session.id).snapshot();
+    return { ...done, files, session: opened, prompt: checkpoint.prompt };
   }
 
   #requireIdle(session: MockSession, what: string): void {

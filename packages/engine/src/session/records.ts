@@ -105,6 +105,13 @@ export const ForkPointSchema = z.object({
 });
 export type ForkPoint = z.infer<typeof ForkPointSchema>;
 
+/**
+ * Added (Phase 6): the dawg a session belongs to, and as what: `chat`, a chat with the person. Any
+ * other kind is a later dawg-code's, so it is read as a string and never taken for a chat.
+ */
+export const SessionDawgSchema = z.object({ id: z.string(), kind: z.string() });
+export type SessionDawg = z.infer<typeof SessionDawgSchema>;
+
 export const MetaRecordSchema = z.object({
   type: z.literal("meta"),
   ...envelope,
@@ -116,6 +123,7 @@ export const MetaRecordSchema = z.object({
   title: z.string().nullable(),
   protocolVersion: z.number().int().positive(),
   forkedFrom: ForkPointSchema.nullable(),
+  dawg: SessionDawgSchema.optional(),
 });
 
 /** A prompt the person sent. */
