@@ -19,7 +19,8 @@
  *
  * The schema is in the tool's description, and its parameters take any object, except that the
  * bundled runtime is sent the schema as the parameters when its grammar can take it, and the
- * call is forced when the turn asks again (round 8, ./decoding.ts); a server that refuses either
+ * call is forced when the turn asks again (round 8, ./decoding.ts); Ollama and LM Studio are
+ * asked again with the schema as `response_format` (round 9); a server that refuses any of these
  * is sent the plain form for the rest of the session. The bounded check (./schema.ts) is the only
  * judge of an answer either way. Only the main conversation can give the answer:
  * subagents never get the tool, and a fork keeps it in its list only because it reuses the
@@ -90,7 +91,7 @@ export class StructuredOutput {
     this.#schema = schema;
     const turnOf = () => this.#turn;
     const decoding = this.#decoding;
-    const constrained = constrainedParameters(schema.schema);
+    const constrained = constrainedParameters(schema.schema, schema.draft);
     this.tool = {
       name: STRUCTURED_OUTPUT_TOOL,
       description: describeTool(schema.text, schema.draft),
@@ -118,7 +119,8 @@ export class StructuredOutput {
 
   /**
    * Round 8: the `tool_choice` for a turn's next request: "required" when the turn asked again
-   * for the answer, to an endpoint known to force a call with it (./decoding.ts).
+   * for the answer, to an endpoint known to hold the answer to the schema (./decoding.ts, which
+   * sends Ollama and LM Studio `response_format` in its place, round 9).
    */
   toolChoice(turn: OutputTurn | null, endpoint: Endpoint): "required" | undefined {
     if (turn === null || !turn.forcing || this.#decoding.fellBack) return undefined;

@@ -105,7 +105,13 @@ Standard output holds the result and nothing else; everything else goes to stand
   session's (totals include earlier runs of a resumed session), in the protocol's `Usage` shape.
 - `stream-json`: every protocol event of the session, one JSON object per line, exactly as the
   protocol sends it: `{"event": "message.delta", "payload": {"sessionId": ..., "seq": ..., ...}}`
-  (see `packages/protocol/README.md`). The last turn event is `turn.finished`.
+  (see `packages/protocol/README.md`). The last turn event is `turn.finished`. Then one result
+  line, `{"type": "result", "subtype": ..., ...}`, in the shape of the Agent SDK's result message
+  (round 9): `session_id`, `is_error`, `num_turns` (this run's model requests), `duration_ms`,
+  `result` or `errors`, `stop_reason`, `usage` and `modelUsage` (this run's tokens),
+  `permission_denials` (the tool calls refused), `structured_output`, and `total_cost_usd` 0.
+  A reader can find it by `type`, as Claude Code's docs advise; it has no `event` field. A run
+  stopped by SIGTERM writes none.
 
 Nobody can answer during a `-p` run: a permission request is denied unless a rule or the mode
 allows it, and the question and plan tools are told that nobody can answer. No title is generated
@@ -136,7 +142,8 @@ kind `invalid_model_output`).
 - `json`: the answer in `structured_output`, the name Claude Code's docs use, absent when there is
   none; `result` is still the final message, and `subtype` is `error_max_structured_output_retries`
   when the attempts ran out.
-- `stream-json`: `turn.finished` carries `structuredOutput: {output?, rejected, limitReached}`.
+- `stream-json`: `turn.finished` carries `structuredOutput: {output?, rejected, limitReached}`,
+  and the result line `structured_output` (and `subtype` as for `json`).
 
 Limits, since the answer is the model's: the schema at most 100,000 characters and 100 levels
 deep, its root an object (the answer is a tool call's input), and at most 10 seconds to compile;
@@ -149,10 +156,14 @@ turn has one second of checking per attempt in all; once that is used, answers a
 a check. Subagents never get the tool. The interactive `dawg`, `dawg serve` and `dawg acp` refuse
 the flag.
 
-With the bundled runtime, a schema simple enough for its grammar (no `pattern`, `allOf`,
-`prefixItems` and the like) is also sent as the tool's parameters, so the model's answer is held to
-it as it is written, and the request after a reply without the answer forces a tool call. If the
-runtime refuses either, the run says so once and goes on without them. Other servers get neither.
+With the bundled runtime, a schema simple enough for its grammar (no `allOf`, `not`,
+`if`/`then` and the like; a `pattern` only when anchored with `^...$` and in the forms its grammar
+reads as JavaScript does; `prefixItems` only in 2020-12 with the length fixed; references nested
+and recursive within limits) is also sent as the tool's parameters, so the model's answer is held
+to it as it is written, and the request after a reply without the answer forces a tool call. With
+Ollama (not its cloud models) and LM Studio, that request instead goes without tools and with the
+schema as `response_format`, and the reply's text is taken as the answer. If the server refuses
+any of these, the run says so once and goes on without them. Other servers get neither.
 
 Two behaviours of the checker to know: OpenAPI's `nullable: true` is honoured next to `type` (null
 is allowed too; without `type` the schema is refused), as Ajv, the checker, always does; and

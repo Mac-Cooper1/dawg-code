@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
@@ -31,13 +31,18 @@ describe("notes appended at safe points", () => {
   it("tells the model when a background command has finished", async () => {
     h = await startHarness({
       script: [
-        toolCall("Bash", { command: "echo from-the-background", run_in_background: true }),
+        // It ends only once the test lets it, so never inside the first turn.
+        toolCall("Bash", {
+          command: "until [ -e go ]; do sleep 0.05; done; echo from-the-background",
+          run_in_background: true,
+        }),
         text("started it"),
         text("noted"),
       ],
     });
     const session = await h.engine.createSession({ cwd: h.project, mode: "bypassPermissions" });
     await session.run(ask("start it"));
+    await writeFile(path.join(h.project, "go"), "");
     const deadline = Date.now() + 10_000;
     while (session.backgroundTasks().some((t) => t.status === "running")) {
       if (Date.now() > deadline) throw new Error("the background command did not finish");
