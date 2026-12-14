@@ -1,6 +1,6 @@
 /**
  * Phase 6, milestone 1: the dawgs' records are protected paths, for the file tools and for
- * commands, in every mode, whatever the rules say, through links and in another case; and nothing
+ * commands, in every mode (bypassPermissions too, which skips the others), whatever the rules say, through links and in another case; and nothing
  * else of the same name is. The data root is inside the project here, where everything would
  * otherwise be allowed.
  */
@@ -64,7 +64,7 @@ function why(decision: PermissionDecision): string {
 }
 
 describe("a dawg's record", () => {
-  it.each(RECORDS)("%s is asked about in every mode that asks, whatever is allowed", (file) => {
+  it.each(RECORDS)("%s needs the person in every mode, whatever is allowed", (file) => {
     for (const mode of PermissionModeSchema.options) {
       const subjects = [
         editing(file),
@@ -76,11 +76,7 @@ describe("a dawg's record", () => {
       for (const subject of subjects) {
         const decision = decide(subject, { mode, allow: ALLOW });
         const told = `${mode}: ${JSON.stringify(subject)}`;
-        // As for every protected path: that mode skips the checks, and says so to whoever picks it.
-        if (mode === "bypassPermissions") {
-          expect(decision.behavior, told).toBe("allow");
-          continue;
-        }
+        // bypassPermissions included, where the other protected paths are not asked about.
         expect(decision.behavior, told).not.toBe("allow");
         if (mode === "dontAsk") expect(decision.behavior, told).toBe("deny");
         if (mode === "plan") continue;

@@ -624,12 +624,21 @@ class Judge {
     return this.readableRoots.some((root) => relativeWithin(c.real as string, root) !== null);
   }
 
-  /** `removal`: what is at the path is removed or moved, with everything inside it. */
-  private protectedReason(c: Candidates, removal = false): PermissionReason | null {
+  /**
+   * Phase 6: why changing a dawg's record needs the person, or null. `removal`: what is at the path
+   * is removed or moved, with everything inside it. Asked about in bypassPermissions too, unlike
+   * the other protected paths: a record outlives the session, and says what a dawg may do later
+   * with nobody watching.
+   */
+  private dawgReason(c: Candidates, removal = false): PermissionReason | null {
+    const { dawgs } = this;
+    if (dawgs === null) return null;
+    const hit = c.all.find((p) => dawgs.holds(p) || (removal && dawgs.isAbove(p)));
+    return hit === undefined ? null : { type: "protected", path: hit, why: "dawgs" };
+  }
+
+  private protectedReason(c: Candidates): PermissionReason | null {
     for (const p of c.all) {
-      if (this.dawgs?.holds(p) === true || (removal && this.dawgs?.isAbove(p) === true)) {
-        return { type: "protected", path: p, why: "dawgs" };
-      }
       const kind = protectedKind(p);
       if (kind !== null) return { type: "protected", path: p, why: kind };
     }
@@ -722,6 +731,10 @@ class Judge {
     // The session's memory folders are the engine's to keep: no prompt (../memory).
     if (all.length > 0 && all.every((c) => this.inMemory(c, true))) {
       return allow({ type: "not_needed" });
+    }
+    for (const c of all) {
+      const record = this.dawgReason(c);
+      if (record !== null) return ask(record);
     }
     if (this.mode === "bypassPermissions") return allow({ type: "mode", mode: this.mode });
     if (all.length === 0) return ask({ type: "mode", mode: this.mode });
@@ -1004,6 +1017,12 @@ class Judge {
       const critical = this.criticalRemoval(t);
       if (critical !== null) return askOf(critical, PRIORITY.critical);
     }
+    for (const t of part.writes) {
+      for (const c of targets(t)) {
+        const record = this.dawgReason(c, t.removal);
+        if (record !== null) return askOf(about(t, record), PRIORITY.protected);
+      }
+    }
     if (part.suspicious !== null) {
       return askOf({ type: "unparseable_command", detail: part.suspicious }, PRIORITY.unparseable);
     }
@@ -1044,7 +1063,7 @@ class Judge {
       // as an edit like any other: only edit rules or the mode approve it.
       const redirect = t.via === "redirect";
       for (const c of targets(t)) {
-        const prot = this.protectedReason(c, t.removal);
+        const prot = this.protectedReason(c);
         if (prot !== null) {
           asked ??= askOf(about(t, prot), PRIORITY.protected);
           continue;

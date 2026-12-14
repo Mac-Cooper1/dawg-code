@@ -523,12 +523,6 @@ that sets `autoMemoryEnabled` sets it false.
 - `/memory` makes the folder and an empty MEMORY.md when there are none, and lists them with the
   instruction files.
 
-## Not here
-
-Slash commands (`session.command`) and their registry; filing worktree sessions under a separate
-`projectDir` (accepted, but sessions are filed under `cwd`); warming the prompt cache through the
-supervisor at session start.
-
 ## Dawgs
 
 Phase 6 (docs/specs/phase-6-dawgs.md); the code is in `../dawgs`.
@@ -544,6 +538,12 @@ Phase 6 (docs/specs/phase-6-dawgs.md); the code is in `../dawgs`.
   output of `dawg dawgs` included. A test there refuses the two words a dawg is never called.
 - **Protected paths** in every session, wherever `storeRoot` is: `dawg.json`, `INSTRUCTIONS.md`,
   `jobs.json`, `group.json`, `ABOUT.md` and `host.lock` at their places under `dawgs/`, and the folders
-  that hold them. The permission check asks (`../permissions/dawgs.ts`), and a sandboxed command cannot
-  write them (`../sandbox/dawgs.ts`): `dawgs/` is closed to it, except in a session that works inside a
-  dawg's folder, where each record is.
+  that hold them. The permission check asks in every mode, bypassPermissions too
+  (`../permissions/dawgs.ts`). A sandboxed command cannot write them (`../sandbox/dawgs.ts`): `dawgs/` is
+  closed to it or, in a session that works inside a dawg's folder, each record is.
+
+## Not here
+
+Slash commands (`session.command`) and their registry; filing worktree sessions under a separate
+`projectDir` (accepted, but sessions are filed under `cwd`); warming the prompt cache through the
+supervisor at session start.
