@@ -219,9 +219,29 @@ export const CHAT = {
   logIs: "  what its long chats were about, one file a day",
   alsoRead: (name: string) => `${name} also reads:`,
   aboutIs: "  (about you, for every dawg)",
+  // In a terminal. -----------------------------------------------------------------------------
+  talkingWith: (chat: { who: string; main: boolean; model: string | null; mode: string }) =>
+    `${chat.main ? "Your main chat" : "A chat"} with ${chat.who}. ${chat.model === null ? "" : `Model: ${chat.model}. `}Mode: ${chat.mode}.`,
+  nameHandle: "Say which dawg: dawg dawgs chat <handle>.",
+  optionsNotHere: (options: readonly string[]) =>
+    `A chat does not take ${options.join(", ")}: a dawg works with its own folder, tools and mode.`,
   whenItCounts:
     "What you change counts from the next chat, and in this one once it is shortened (/compact).",
 } as const;
+
+export const CHAT_HELP = `Usage: dawg dawgs chat <handle> [options] [message]
+
+Talk with a dawg in this terminal. Without --new it is the main chat, the one that goes on from
+last time. What it learns there, it knows in its other chats.
+
+  --new                     Start another chat beside the main one
+  --endpoint <url>          The model to talk to, as dawg takes it. So are --model, --model-file,
+                            --context-size and --effort
+  --verbose                 Diagnostics on standard error
+
+In a chat, /resume lists the others, /memory shows what the dawg remembers, /clear starts a new
+conversation and /help lists every command.
+`;
 
 // ---------------------------------------------------------------------------------------------
 // What is refused, and why

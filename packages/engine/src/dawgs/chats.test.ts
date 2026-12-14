@@ -1,80 +1,41 @@
 /**
  * Phase 6, milestone 2: a chat with a dawg, whole, against the scripted model: it keeps its home
- * and its memory, comes back after a restart with the same bytes, and carries what it learned to
- * the next chat and to no other dawg.
+ * and its memory, comes back after a restart with the same bytes, carries what it learned to the
+ * next chat and to no other dawg, and goes on after it is shortened.
  */
 import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
-import type { PermissionMode } from "@dawg/protocol";
+import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
-import { createCompactor, createTokenEstimator } from "../context/index.ts";
-import { createPromptAssembler } from "../prompt/index.ts";
 import {
-  type Harness,
-  type HarnessOptions,
-  startHarness,
-} from "../runtime/__fixtures__/harness.ts";
-import type { Engine } from "../runtime/engine.ts";
-import type { EngineOptions } from "../runtime/types.ts";
+  type Body,
+  type ChatHarness,
+  MAIN,
+  NEW,
+  say,
+  startChats,
+  startOf,
+  systemOf,
+  toolsOf,
+} from "./__fixtures__/chats.ts";
 import { DAWG_CORE } from "./core.ts";
 
-let h: Harness;
+let h: ChatHarness;
 afterEach(async () => {
   expect(h.problems).toEqual([]);
   await h.close();
 });
 
-const say = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
-const REX = { name: "Rex", role: "Researcher", description: "Finds and reads sources." };
-const MAIN = { kind: "main" } as const;
-
-/** As the command line builds an engine: the real prompt and compaction. */
-const real = (): Partial<EngineOptions> => {
-  const estimator = createTokenEstimator();
-  return {
-    assembler: createPromptAssembler(),
-    estimator,
-    compactor: createCompactor({ estimator }),
-    autoMemory: true,
-    subagents: true,
-    capabilities: { permissionPrompts: false },
-  };
-};
-
-async function start(
-  script: ScriptReply[] = [],
-  options: Omit<HarnessOptions, "script"> = {},
-): Promise<Harness> {
-  h = await startHarness({
-    ...options,
-    mock: { contextWindow: 100_000, ...options.mock },
-    script,
-    engine: { ...real(), ...options.engine },
-  });
-  return h;
-}
-
-interface Body {
-  messages: { role: string; content: unknown }[];
-  tools: unknown[];
-}
-const bodies = () =>
-  h.mock.chatRequests.filter((r) => r.lane === "main").map((r) => r.body as unknown as Body);
-const start_ = (body: Body | undefined) => JSON.stringify([body?.messages[0], body?.tools]);
-const system = (body: Body | undefined) => String(body?.messages[0]?.content);
-const make = async (name = "Rex", engine: Engine = h.engine) =>
-  (await engine.dawgs.store.create({ ...REX, name })).record.id;
-const inDawg = (id: string, ...rest: string[]) => path.join(h.storeRoot, "dawgs", id, ...rest);
-
 describe("a chat with a dawg", () => {
   it("keeps its home and memory, and is back after a restart with the same bytes", async () => {
-    await start();
-    const id = await make();
+    h = await startChats();
+    const id = await h.make();
     await h.engine.dawgs.store.setInstructions(id, "Answer in French.");
     await writeFile(path.join(h.storeRoot, "dawgs", "ABOUT.md"), "I am Ada. I hate jargon.\n");
     const chat = await h.engine.chats.open(id, MAIN);
-    const index = inDawg(id, "memory", "MEMORY.md");
+    // Changed before anything was said, so the chat has it.
+    await h.engine.dawgs.store.update(id, { mode: "acceptEdits" });
+    const index = h.of(id, "memory", "MEMORY.md");
     h.mock.addReplies(
       toolCall("Write", { file_path: "notes.md", content: "Batteries.\n" }),
       toolCall("Write", { file_path: index, content: "- Ada likes short answers\n" }),
@@ -82,16 +43,15 @@ describe("a chat with a dawg", () => {
       text("Noted."),
       text("Encore."),
     );
-    await h.engine.dawgs.store.update(id, { mode: "acceptEdits" });
     await chat.run(say("Remember that I like short answers"));
-    expect(await readFile(inDawg(id, "home", "notes.md"), "utf8")).toBe("Batteries.\n");
+    expect(await readFile(h.of(id, "home", "notes.md"), "utf8")).toBe("Batteries.\n");
     expect(await readFile(index, "utf8")).toContain("short answers");
     await chat.run(say("Go on"));
 
-    const first = bodies()[0];
-    expect(system(first).startsWith(DAWG_CORE)).toBe(true);
+    const first = h.bodies()[0];
+    expect(systemOf(first).startsWith(DAWG_CORE)).toBe(true);
     for (const own of ["You are Rex (@rex)", "Answer in French.", "I am Ada.", chat.cwd]) {
-      expect(system(first)).toContain(own);
+      expect(systemOf(first)).toContain(own);
     }
     const before = JSON.stringify(chat.requestMessages());
     await h.engine.close();
@@ -99,22 +59,21 @@ describe("a chat with a dawg", () => {
     const again = h.newEngine();
     // Meanwhile the person changed what the prompt is made from.
     await again.dawgs.store.setInstructions(id, "Answer in German.");
-    await again.dawgs.store.update(id, { tools: ["Read", "Write", "Edit"], role: "Writer" });
+    await again.dawgs.store.update(id, { tools: ["Read"], role: "Writer" });
     const back = await again.chats.open(id, MAIN);
     expect(back.id).toBe(chat.id);
-    expect(back.summary()).toMatchObject({ dawg: { id, main: true }, cwd: inDawg(id, "home") });
+    expect(back.summary()).toMatchObject({ dawg: { id, main: true }, cwd: h.of(id, "home") });
     expect(JSON.stringify(back.requestMessages())).toBe(before);
     h.mock.addReplies(text("Bonjour."));
     await back.run(say("Are you there?"));
-    const all = bodies();
+    const all = h.bodies();
     expect(all).toHaveLength(6);
-    for (const body of all) expect(start_(body)).toBe(start_(first));
+    for (const body of all) expect(startOf(body)).toBe(startOf(first));
     // Each request goes on from the one before, across the restart too.
     for (let i = 1; i < all.length; i += 1) {
       const earlier = all[i - 1]?.messages ?? [];
-      expect(JSON.stringify(all[i]?.messages.slice(0, earlier.length))).toBe(
-        JSON.stringify(earlier),
-      );
+      const same = all[i]?.messages.slice(0, earlier.length);
+      expect(JSON.stringify(same)).toBe(JSON.stringify(earlier));
     }
     // Its own writing was no news to it.
     expect(JSON.stringify(all.at(-1)?.messages)).not.toContain("changed outside");
@@ -122,60 +81,189 @@ describe("a chat with a dawg", () => {
   });
 
   it("carries a fact to the next chat, and to no other dawg", async () => {
-    await start();
-    const rex = await make("Rex");
-    const scout = await make("Scout");
+    h = await startChats();
+    const rex = await h.make();
+    const scout = await h.make({ name: "Scout" });
     const main = await h.engine.chats.open(rex, MAIN);
-    const index = inDawg(rex, "memory", "MEMORY.md");
+    const index = h.of(rex, "memory", "MEMORY.md");
     h.mock.addReplies(
       toolCall("Write", { file_path: index, content: "- The launch is on 3 May\n" }),
       text("Noted."),
       text("3 May."),
       text("I do not know."),
+      text("Right."),
       text("Yes."),
     );
     await main.run(say("The launch is on 3 May"));
-    const next = await h.engine.chats.open(rex, { kind: "new" });
+    const next = await h.engine.chats.open(rex, NEW);
     expect(next.id).not.toBe(main.id);
     await next.run(say("When is it?"));
-    const other = await h.engine.chats.open(scout, MAIN);
-    await other.run(say("When is it?"));
-    const [first, , inNext, inOther] = bodies();
-    expect(system(first)).toContain("you have noted nothing yet");
-    expect(system(inNext)).toContain("The launch is on 3 May");
-    expect(system(inOther)).not.toContain("3 May");
+    await (await h.engine.chats.open(scout, MAIN)).run(say("When is it?"));
+    const [first, , inNext, inOther] = h.bodies();
+    expect(systemOf(first)).toContain("you have noted nothing yet");
+    expect(systemOf(inNext)).toContain("The launch is on 3 May");
+    expect(systemOf(inOther)).not.toContain("3 May");
 
-    // A chat that is open already hears that its memory changed, once, and its start stays.
+    // A chat already going hears that its memory changed, once, and its start stays.
     await writeFile(index, "- The launch is on 4 May\n");
-    h.mock.addReplies(text("Right."));
     await main.run(say("Any news?"));
     await main.run(say("And now?"));
-    const last = JSON.stringify(bodies().at(-1)?.messages);
+    const last = JSON.stringify(h.bodies().at(-1)?.messages);
     expect(last.match(/changed outside this conversation/g)).toHaveLength(1);
-    expect(start_(bodies().at(-1))).toBe(start_(first));
+    expect(startOf(h.bodies().at(-1))).toBe(startOf(first));
   });
 
   it("shares the start of its prompt with every dawg that has its tools", async () => {
-    await start([text("Hi."), text("Hi."), text("Hi.")]);
-    const rex = await make("Rex");
-    const scout = await make("Scout");
-    await h.engine.dawgs.store.setInstructions(scout, "Be quick.");
-    const alone = (
-      await h.engine.dawgs.store.create({ ...REX, name: "Max", tools: ["Read", "Grep"] })
-    ).record.id;
-    for (const id of [rex, scout, alone]) {
+    h = await startChats([text("Hi."), text("Hi."), text("Hi.")]);
+    await mkdir(path.join(h.home, ".claude", "skills", "greet"), { recursive: true });
+    await writeFile(
+      path.join(h.home, ".claude", "skills", "greet", "SKILL.md"),
+      "---\nname: greet\ndescription: Say hello\n---\nHello.\n",
+    );
+    const rex = await h.make();
+    const scout = await h.make({ name: "Scout", instructions: "Be quick.", role: "Writer" });
+    const max = await h.make({ name: "Max", tools: ["Grep"], skills: [] });
+    for (const id of [rex, scout, max]) {
       await (await h.engine.chats.open(id, MAIN)).run(say("Hello"));
     }
-    const [one, two, three] = bodies();
+    const [one, two, three] = h.bodies();
     expect(JSON.stringify(one?.tools)).toBe(JSON.stringify(two?.tools));
-    const own = (body: Body | undefined) => system(body).indexOf("# Who you are");
+    const own = (body: Body | undefined) => systemOf(body).indexOf("# Who you are");
     expect(own(one)).toBeGreaterThan(DAWG_CORE.length);
-    expect(system(one).slice(0, own(one))).toBe(system(two).slice(0, own(two)));
-    expect(three?.tools.map((t) => (t as { function: { name: string } }).function.name)).toEqual([
-      "Read",
-      "Write",
-      "Edit",
-      "Grep",
+    expect(systemOf(one).slice(0, own(one))).toBe(systemOf(two).slice(0, own(two)));
+    expect(systemOf(one).slice(0, own(one))).toContain("greet: Say hello");
+    // A list only takes away, and never what a memory needs.
+    expect(toolsOf(three)).toEqual(["Read", "Write", "Edit", "Grep"]);
+    expect(toolsOf(one)).toEqual(expect.arrayContaining(["Bash", "Agent", "Skill"]));
+    expect(systemOf(three)).not.toContain("greet: Say hello");
+  });
+
+  it("leaves out the person's coding instructions, and reads a repository's when it works there", async () => {
+    h = await startChats([
+      toolCall("Read", { file_path: "repo/src/a.ts" }),
+      toolCall("Agent", { subagent_type: "general-purpose", description: "x", prompt: "Look" }),
+      text("Found it."),
+      text("Done."),
     ]);
+    await mkdir(path.join(h.home, ".claude"), { recursive: true });
+    await writeFile(path.join(h.home, ".claude", "CLAUDE.md"), "Use tabs everywhere.\n");
+    const id = await h.make();
+    const chat = await h.engine.chats.open(id, MAIN);
+    await mkdir(path.join(chat.cwd, "repo", "src"), { recursive: true });
+    await writeFile(path.join(chat.cwd, "repo", "CLAUDE.md"), "Small functions.\n");
+    await writeFile(path.join(chat.cwd, "repo", "src", "a.ts"), "export {};\n");
+    await chat.run(say("Look at the repository"));
+    const all = JSON.stringify(h.bodies());
+    expect(all).not.toContain("Use tabs everywhere");
+    expect(systemOf(h.bodies()[0])).not.toContain("Small functions");
+    expect(JSON.stringify(h.bodies()[1]?.messages)).toContain("Small functions.");
+    h.mock.assertDone();
+  });
+});
+
+describe("a chat that is shortened", () => {
+  it("puts its summary in the log, goes on, and starts again from its dawg as it is now", async () => {
+    h = await startChats([text("Yes."), text("## Goal\nSort the notes."), text("Still here.")]);
+    const id = await h.make();
+    const chat = await h.engine.chats.open(id, MAIN);
+    await chat.run(say("Sort my notes"));
+    await chat.rename("Sorting notes");
+    await h.engine.dawgs.store.setInstructions(id, "Answer in German.");
+    await h.engine.dawgs.store.update(id, { tools: ["Read", "Write", "Edit", "Grep"] });
+    await writeFile(h.of(id, "memory", "MEMORY.md"), "- Ada sorts by date\n");
+    expect((await chat.compact()).outcome).toBe("completed");
+
+    const [day] = await readdir(h.of(id, "memory", "log"));
+    expect(day).toMatch(/^2026-11-20\.md$/);
+    const log = await readFile(h.of(id, "memory", "log", day ?? ""), "utf8");
+    expect(log).toMatch(/^# \d\d:\d\d Sorting notes\n\n## Goal\nSort the notes\.\n\n$/);
+
+    await chat.run(say("Are you there?"));
+    const [before, , after] = h.bodies();
+    expect(startOf(after)).not.toBe(startOf(before));
+    expect(systemOf(after)).toContain("Answer in German.");
+    expect(systemOf(after)).toContain("Ada sorts by date");
+    expect(systemOf(after)).not.toContain("Sort the notes.");
+    expect(toolsOf(after)).toEqual(["Read", "Write", "Edit", "Grep"]);
+    expect(JSON.stringify(after?.messages)).not.toContain("changed outside");
+
+    // The new start is the one that lasts.
+    await h.engine.close();
+    await h
+      .newEngine()
+      .chats.open(id, MAIN)
+      .then(async (back) => {
+        h.mock.addReplies(text("Yes."));
+        await back.run(say("And now?"));
+      });
+    expect(startOf(h.bodies().at(-1))).toBe(startOf(after));
+  });
+
+  it("goes on when the log cannot be written", async () => {
+    h = await startChats([text("Yes."), text("A summary."), text("Still here.")]);
+    const id = await h.make();
+    const chat = await h.engine.chats.open(id, MAIN);
+    await chat.run(say("Sort my notes"));
+    const elsewhere = path.join(h.root, "elsewhere");
+    await mkdir(elsewhere);
+    await symlink(elsewhere, h.of(id, "memory", "log"));
+    expect((await chat.compact()).outcome).toBe("completed");
+    expect(await readdir(elsewhere)).toEqual([]);
+    await chat.run(say("Are you there?"));
+    h.mock.assertDone();
+  });
+});
+
+describe("a chat's start", () => {
+  it("is made again after an update of dawg-code, whose tools are no longer the old ones", async () => {
+    h = await startChats([text("Yes."), text("Yes.")]);
+    const id = await h.make();
+    const chat = await h.engine.chats.open(id, MAIN);
+    await chat.run(say("Hello"));
+    await h.engine.close();
+    const file = h.of(id, "chats", chat.id, "chat.json");
+    const state = JSON.parse(await readFile(file, "utf8"));
+    const old = { ...state.start, texts: "older", system: "You are an old dawg.", own: 4 };
+    await writeFile(file, JSON.stringify({ ...state, start: old }));
+    const back = await h.newEngine().chats.open(id, MAIN);
+    await back.run(say("Hello again"));
+    expect(startOf(h.bodies()[1])).toBe(startOf(h.bodies()[0]));
+  });
+
+  it.each([
+    ["missing", null],
+    ["no JSON", "{"],
+    ["not what dawg-code writes", JSON.stringify({ v: 1, start: { system: 7 } })],
+    ["newer", JSON.stringify({ v: 2 })],
+  ])("is made again when its file is %s", async (_what, content) => {
+    h = await startChats([text("Yes."), text("Yes.")]);
+    const id = await h.make();
+    const chat = await h.engine.chats.open(id, MAIN);
+    await chat.run(say("Hello"));
+    await h.engine.close();
+    const file = h.of(id, "chats", chat.id, "chat.json");
+    if (content === null) await rm(file);
+    else await writeFile(file, content);
+    const back = await h.newEngine().chats.open(id, MAIN);
+    await back.run(say("Hello again"));
+    expect(startOf(h.bodies()[1])).toBe(startOf(h.bodies()[0]));
+  });
+
+  it("follows a data folder that was moved, and says so once", async () => {
+    h = await startChats([text("Yes."), text("Yes."), text("Yes.")]);
+    const id = await h.make();
+    const chat = await h.engine.chats.open(id, MAIN);
+    await chat.run(say("Hello"));
+    await h.engine.close();
+    const moved = path.join(h.root, "moved");
+    await rename(h.storeRoot, moved);
+    const back = await h.newEngine({ storeRoot: moved }).chats.open(id, MAIN);
+    expect(back.cwd).toBe(path.join(moved, "dawgs", id, "home"));
+    await back.run(say("Where are you?"));
+    await back.run(say("And now?"));
+    const last = h.bodies().at(-1);
+    expect(systemOf(last)).toContain(back.cwd);
+    expect(systemOf(last)).not.toContain(h.storeRoot);
+    expect(JSON.stringify(last?.messages).match(/Your folder was moved/g)).toHaveLength(1);
   });
 });

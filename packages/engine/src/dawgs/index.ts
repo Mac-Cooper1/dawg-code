@@ -1,3 +1,5 @@
+export { type ChatPlace, DawgChats } from "./chats.ts";
+export { DAWG_CORE } from "./core.ts";
 export {
   type DawgRecord,
   DawgRecordSchema,
@@ -6,6 +8,7 @@ export {
   type StoredDawg,
   toDawg,
 } from "./record.ts";
+export { DawgRole } from "./role.ts";
 export { DawgRoster, listResult, type RosterListener } from "./roster.ts";
 export {
   DAWGS_DIR,
@@ -19,4 +22,4 @@ export {
   type NewDawg,
   RECORD_FILE,
 } from "./store.ts";
-export { STARTING_ROLES } from "./words.ts";
+export { CHAT, CHAT_HELP, STARTING_ROLES } from "./words.ts";

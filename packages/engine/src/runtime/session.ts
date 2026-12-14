@@ -4691,22 +4691,41 @@ export class SessionRuntime {
   async #renewDawg(dawg: DawgRole): Promise<void> {
     const ctx = this.#ctx;
     await dawg.refresh();
-    const where = { homeDir: ctx.homeDir, cwd: this.cwd, projectDir: this.projectDir };
-    this.#instructions = await chatInstructions({ ...where, externalImports: ctx.externalImports });
-    const plugins = await ctx.plugins.components(this.cwd, this.projectDir).catch(() => null);
-    const skills = await chatSkills(dawg.record, {
-      ...where,
-      contextWindow: this.#contextWindow(),
-      plugins: plugins?.skills ?? [],
-      noShell: ctx.noSkillShell === true,
+    this.#instructions = await chatInstructions({
+      homeDir: ctx.homeDir,
+      cwd: this.cwd,
+      projectDir: this.projectDir,
+      externalImports: ctx.externalImports,
     });
-    this.#skills.adopt(skills, "its own");
+    const contextWindow = this.#contextWindow();
+    this.#skills.adopt(await this.#dawgSkills({ cwd: this.cwd, contextWindow }), "its own");
     this.#memory = dawg.index;
     this.#takeDawgTools(dawg);
     const fresh = this.#dawgStart(dawg);
     const offered = new Set(fresh.tools.map((tool) => tool.name));
     this.#toolMap = new Map([...this.#toolMap].filter(([name]) => offered.has(name)));
     this.#useDawgStart(dawg.take(fresh));
+  }
+
+  /** The skills of the dawg as it was last read, for the chat or for a subagent it starts. */
+  async #dawgSkills(where: { cwd: string; contextWindow: number }): Promise<SessionSkills> {
+    const ctx = this.#ctx;
+    const dawg = this.#dawg as DawgRole;
+    const plugins = await ctx.plugins.components(where.cwd, this.projectDir).catch(() => null);
+    return chatSkills(dawg.record, {
+      ...where,
+      homeDir: ctx.homeDir,
+      projectDir: this.projectDir,
+      plugins: plugins?.skills ?? [],
+      noShell: ctx.noSkillShell === true,
+    });
+  }
+
+  /** A subagent's role, with no tool and no MCP server its dawg does not have. */
+  #withinDawg(role: SubagentRole): SubagentRole {
+    const dawg = this.#dawg;
+    if (dawg === null) return role;
+    return { ...role, mcp: null, tools: (offered) => role.tools(dawg.tools(offered)) };
   }
 
   /** Before a turn's prompt is written: a new chat's start, or what changed since the last turn. */
@@ -5006,8 +5025,13 @@ export class SessionRuntime {
             // Its agents share the session's own MCP servers (and `--strict-mcp-config`).
             ...(this.#ownMcp.servers === undefined ? {} : { mcpServers: this.#ownMcp.servers }),
             strictMcpConfig: this.#ownMcp.strict,
-            // Phase 6: the person's coding instructions are no more for a dawg's subagents.
-            ...(this.#dawg === null ? {} : { loadInstructions: chatInstructions }),
+            // Phase 6: what is not for a dawg is not for its subagents either.
+            ...(this.#dawg === null
+              ? {}
+              : {
+                  loadInstructions: chatInstructions,
+                  loadSkills: (where) => this.#dawgSkills(where),
+                }),
           },
           connection: this.#connection,
           // Its permission prompts go to whoever answers the parent's; nobody answers its
@@ -5021,7 +5045,7 @@ export class SessionRuntime {
           childId: input.childId,
           cwd: input.cwd,
           create: input.create,
-          role: input.role,
+          role: this.#withinDawg(input.role),
         }),
     };
     agents.bind(host);

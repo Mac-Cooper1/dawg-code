@@ -3,6 +3,7 @@ import { runAcp } from "./acp/run.ts";
 import { HELP, parseArgs } from "./args.ts";
 import { runAutoMode } from "./auto-mode-command.ts";
 import { runCompat } from "./compat.ts";
+import { runDawgsChat } from "./dawgs-chat.ts";
 import { cliVersion } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
 import { runHeadless } from "./headless.ts";
@@ -86,6 +87,8 @@ function hangUp(closers: readonly (() => Promise<void>)[]): void {
 export async function main(argv: readonly string[], io: Io): Promise<number> {
   // Round 5: `dawg plugin …` has its own commands and options (plugin.ts).
   if (argv[0] === "plugin" || argv[0] === "plugins") return runPlugin(argv.slice(1), io);
+  // Phase 6: `dawg dawgs chat …`, a chat with a dawg (dawgs-chat.ts).
+  if (argv[0] === "dawgs" && argv[1] === "chat") return runDawgsChat(argv.slice(2), io);
   // Round 7 follow-up: `dawg auto-mode …` shows, reviews and resets auto mode's rules.
   if (argv[0] === "auto-mode") return runAutoMode(argv.slice(1), io);
   const parsed = parseArgs(argv);

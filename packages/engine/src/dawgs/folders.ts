@@ -12,16 +12,24 @@
  */
 import { lstat, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
+import { DAWG_ID_PATTERN } from "@dawg/protocol";
 import { realPathOf } from "../agents/memory.ts";
 import { SessionStoreError } from "../session/errors.ts";
 import { acquireLock, type LockHandle } from "../session/lock.ts";
 import { errorCode } from "./files.ts";
+import { DAWGS_DIR } from "./store.ts";
 
 export const HOME_DIR = "home";
 export const MEMORY_DIR = "memory";
 /** In the memory folder. */
 export const LOG_DIR = "log";
 export const CHATS_DIR = "chats";
+
+/** Whether a folder is some dawg's home, by its name: no project, whatever is in it. */
+export function isHome(dataRoot: string, folder: string): boolean {
+  const [dawgs, id = "", home, ...more] = path.relative(dataRoot, folder).split(path.sep);
+  return dawgs === DAWGS_DIR && DAWG_ID_PATTERN.test(id) && home === HOME_DIR && more.length === 0;
+}
 
 /** Whether `folder`, under the data root, is where its name says: no link on the way to it. */
 export function isItself(dataRoot: string, folder: string): boolean {
