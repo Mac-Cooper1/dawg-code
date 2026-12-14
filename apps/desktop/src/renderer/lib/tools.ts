@@ -141,6 +141,19 @@ const RUNNING_VERB: Record<string, string> = {
   EnterPlanMode: "Entering plan mode",
   ExitPlanMode: "Proposing a plan",
   AskUserQuestion: "Asking",
+  // Round 9: the agent's preview tools.
+  PreviewServers: "Listing preview servers",
+  PreviewStart: "Starting in the preview",
+  PreviewStop: "Stopping a preview server",
+  PreviewNavigate: "Opening in the preview",
+  PreviewSnapshot: "Reading the preview",
+  PreviewScreenshot: "Capturing the preview",
+  PreviewClick: "Clicking in the preview",
+  PreviewType: "Typing in the preview",
+  PreviewFill: "Filling in the preview",
+  PreviewPress: "Pressing a key in the preview",
+  PreviewConsole: "Reading the preview's console",
+  PreviewResize: "Resizing the preview",
 };
 
 const DONE_VERB: Record<string, string> = {
@@ -162,6 +175,18 @@ const DONE_VERB: Record<string, string> = {
   EnterPlanMode: "Entered plan mode",
   ExitPlanMode: "Proposed a plan",
   AskUserQuestion: "Asked",
+  PreviewServers: "Listed preview servers",
+  PreviewStart: "Started in the preview",
+  PreviewStop: "Stopped a preview server",
+  PreviewNavigate: "Opened in the preview",
+  PreviewSnapshot: "Read the preview",
+  PreviewScreenshot: "Captured the preview",
+  PreviewClick: "Clicked in the preview",
+  PreviewType: "Typed in the preview",
+  PreviewFill: "Filled in the preview",
+  PreviewPress: "Pressed a key in the preview",
+  PreviewConsole: "Read the preview's console",
+  PreviewResize: "Resized the preview",
 };
 
 /** The card's first column. `display` lets a Write that created a file read "Created". */

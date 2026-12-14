@@ -2,9 +2,11 @@
  * The Preview pane's isolation, as functions over the session and page they apply to, so tests
  * can check every rule without Electron.
  *
- * Each project's pages get a session of their own that lives only in memory (a partition name
- * without "persist:"): no cookies, storage or cache shared with the app, other projects, or the
- * next run. In it every permission is refused (camera, microphone, location, notifications,
+ * Each project's pages get a session of their own: no cookies, storage or cache shared with the
+ * app or other projects. Round 9: it is kept on disk under dawg's data folder
+ * (`<data root>/preview/<hash>`), so a sign-in lasts from one launch to the next, unless the person
+ * turned that off (Preview pane, ⋯, "Keep cookies after quitting"): then it lives only in memory
+ * (a partition name without "persist:"). In it every permission is refused (camera, microphone, location, notifications,
  * clipboard, HID, serial, USB, MIDI…), downloads are cancelled, and a request that would put a
  * page or frame outside this Mac is cancelled at the network layer too, behind the navigation
  * events views.ts handles.
@@ -14,6 +16,7 @@
  * (`confirm` false, `prompt` null), and the console says the page tried one.
  */
 import { createHash } from "node:crypto";
+import path from "node:path";
 import type { Session, WebPreferences } from "electron";
 import {
   PREVIEW_CONSOLE_TEXT_LIMIT,
@@ -27,11 +30,28 @@ export function partitionFor(projectDir: string): string {
   return `dawg-preview-${createHash("sha256").update(projectDir).digest("hex").slice(0, 24)}`;
 }
 
+/** Round 9: where a project's kept site data lives: one folder per project under dawg's data. */
+export function partitionPath(storeRoot: string, projectDir: string): string {
+  return path.join(storeRoot, partitionFor(projectDir));
+}
+
+/** Round 9: a request that failed, or was answered with 400 or over, for the console. */
+export interface FailedRequest {
+  method: string;
+  url: string;
+  webContentsId: number | null;
+  /** Chromium's error ("net::ERR_CONNECTION_REFUSED"), or null when the server answered. */
+  error: string | null;
+  status: number | null;
+}
+
 export interface SessionHooks {
   /** A page or frame request outside this Mac was cancelled. */
   refused(url: string, reason: string, webContentsId: number | null): void;
   /** A download was cancelled. */
   downloadRefused(url: string, filename: string, webContentsId: number | null): void;
+  /** Round 9: a request failed, for the console the agent reads (`PreviewConsole`). */
+  failed?(request: FailedRequest): void;
   log(message: string): void;
 }
 
@@ -78,6 +98,51 @@ export function hardenPreviewSession(target: HardenedSession, hooks: SessionHook
     }
     callback({ cancel: decision.cancel });
   });
+  const failed = hooks.failed;
+  if (failed === undefined) return;
+  target.webRequest.onErrorOccurred({ urls: ["<all_urls>"] }, (details) => {
+    // A request the page or this file stopped (a navigation away, the rule above) is no failure.
+    if (details.error === "net::ERR_ABORTED" || details.error === "net::ERR_BLOCKED_BY_CLIENT") {
+      return;
+    }
+    failed({
+      method: details.method,
+      url: details.url,
+      webContentsId: details.webContentsId ?? null,
+      error: details.error,
+      status: null,
+    });
+  });
+  target.webRequest.onCompleted({ urls: ["<all_urls>"] }, (details) => {
+    if (details.statusCode < 400) return;
+    failed({
+      method: details.method,
+      url: details.url,
+      webContentsId: details.webContentsId ?? null,
+      error: null,
+      status: details.statusCode,
+    });
+  });
+}
+
+/** Round 9: the console's line for a failed request. */
+export function failedRequestEntry(
+  request: FailedRequest,
+  at: number,
+): Omit<PreviewConsoleEntry, "id"> {
+  const what =
+    request.status !== null
+      ? `answered ${request.status}`
+      : `failed: ${request.error ?? "unknown"}`;
+  const url = request.url.length > 1000 ? `${request.url.slice(0, 1000)}…` : request.url;
+  return {
+    kind: "message",
+    level: "error",
+    text: `${request.method} ${url} ${what}`.slice(0, PREVIEW_CONSOLE_TEXT_LIMIT),
+    source: "network",
+    line: 0,
+    at,
+  };
 }
 
 /**

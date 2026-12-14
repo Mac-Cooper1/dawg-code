@@ -6,12 +6,21 @@
  * every start, so what runs is what was approved.
  *
  * The command runs as an argument list through the person's login shell, so it finds what their
- * PATH finds without any of the entry being read as shell text. The shell's script is fixed
- * (`SERVER_SCRIPT`): once the shell has read its startup files, it exports the entry's variables
- * and PORT, given as words, then becomes the command. So no variable of the entry's (ZDOTDIR,
- * BASH_ENV, ...) can point the shell's startup at the project's files; and every variable is
- * shown to the person before they approve the entry. It runs in the entry's folder, resolved
- * through links and refused when it leads outside the project.
+ * PATH finds without any of the entry being read as shell text. Round 9: the shell is interactive
+ * too (`-i`), so it also reads `.zshrc` (or bash's interactive files through its profile), where
+ * version managers are often set up. Startup files that never finish (one that waits for input,
+ * or starts another program) stop the server after `shellTimeoutMs`: the script prints a marker
+ * once they are done, which the server's output leaves out. The shell's script is fixed
+ * (`SERVER_SCRIPT`): once the shell has read its startup files, it prints the marker, goes back to
+ * the entry's folder (a `.zshrc` may change folder), exports the entry's variables and PORT, given
+ * as words, then becomes the command. So no variable of the entry's (ZDOTDIR, BASH_ENV, ...) can
+ * point the shell's startup at the project's files; and every variable is shown to the person
+ * before they approve the entry. It runs in the entry's folder, resolved through links and refused
+ * when it leads outside the project; the shell starts there too.
+ *
+ * Round 9: a worktree session's servers come from the worktree's own launch files and run in the
+ * worktree (`folder`); the entries still need the project's approval (the hash names the file
+ * relative to its folder, so an entry the worktree has unchanged is the approved one).
  *
  * Each server leads a process group of its own. Stop and quitting signal the whole group, also
  * after its leader has ended: SIGTERM, then SIGKILL to whatever is left after `killAfterMs`. A
@@ -23,6 +32,7 @@
  * not start; unset, the pane asks ("Start on another port").
  */
 import { spawn as spawnProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
@@ -63,8 +73,8 @@ export type SpawnServer = (
 ) => ServerProcess;
 
 export interface ServerServiceOptions {
-  /** The project's launch files, read now. */
-  readSetup(projectDir: string): Promise<LaunchSetup>;
+  /** The launch files of a folder (the project's, or a worktree's), read now. */
+  readSetup(folder: string): Promise<LaunchSetup>;
   /** Whether the person approved this exact entry for the project. Fails closed. */
   allowed(config: LaunchConfiguration, projectDir: string): Promise<boolean>;
   spawn?: SpawnServer;
@@ -84,15 +94,20 @@ export interface ServerServiceOptions {
   groupPollMs?: number;
   /** The entry's folder through links, inside the project's (`checkFolder` by default). */
   checkFolder?(folder: string, projectDir: string): Promise<FolderCheck>;
+  /** Round 9: how long the shell's startup files may take before the command runs. */
+  shellTimeoutMs?: number;
+  /** Round 9: the marker the shell prints once its startup files are done (random by default). */
+  marker?: () => string;
 }
 
 export interface ServerService {
-  list(projectDir: string): Promise<PreviewServersState>;
+  /** The entries of `folder`'s launch files (the project's when left out), approved for the project. */
+  list(projectDir: string, folder?: string): Promise<PreviewServersState>;
   /** Starts an entry (or answers an entry's url when it runs nothing). Never rejects. */
   start(input: PreviewServerInput): Promise<PreviewStartResult>;
-  stop(input: { projectDir: string; name: string }): Promise<void>;
-  /** A project's servers changed (started, listening, ended). */
-  onChange(listener: (projectDir: string) => void): Unsubscribe;
+  stop(input: { projectDir: string; folder?: string; name: string }): Promise<void>;
+  /** A folder's servers changed (started, listening, ended): the folder they run from. */
+  onChange(listener: (folder: string) => void): Unsubscribe;
   /**
    * Quitting: no start begins any more, and every group gets SIGTERM, then SIGKILL after
    * `killAfterMs`. Resolves once they are gone, or soon after the SIGKILL. Never rejects.
@@ -104,7 +119,8 @@ export interface ServerService {
 
 interface Server {
   key: string;
-  projectDir: string;
+  /** The folder whose launch files it is from: the project's, or a worktree's. */
+  folder: string;
   name: string;
   status: "starting" | "running" | "stopped" | "failed";
   port: number;
@@ -124,6 +140,9 @@ interface Server {
   /** Checks what is left of the group after its leader ended. */
   watchTimer: NodeJS.Timeout | null;
   settled: boolean;
+  /** Round 9: the shell's marker, and whether it came (its startup files are done). */
+  marker: string;
+  shellReady: boolean;
 }
 
 /** A start on its way, before its process exists: a second start shares it, Stop cancels it. */
@@ -132,6 +151,8 @@ interface Attempt {
   cancelled: boolean;
 }
 
+/** How long a server may take to listen. PreviewStart then opens its page, within the engine's wait. */
+export const SERVER_READY_MS = 120_000;
 const OUTPUT_LINES = 40;
 const LINE_CHARS = 500;
 const SHELLS = /\/(zsh|bash|sh|ksh|dash)$/;
@@ -143,25 +164,61 @@ export function serverShell(env: NodeJS.ProcessEnv): string {
 }
 
 /**
- * The login shell's whole script. Its words come after it: `NAME=value` pairs, `--`, then the
- * command and its arguments. It runs after the shell's startup files: it exports each pair, then
- * becomes the command. It reads only its positional words, so no variable it exports changes what
- * it does; a pair always holds "=", so none is the `--`.
+ * The login shell's whole script. Its words come after it: the marker, the entry's folder,
+ * `NAME=value` pairs, `--`, then the command and its arguments. It runs after the shell's startup
+ * files: it prints the marker on a line of its own (round 9), goes back to the folder, exports
+ * each pair, then becomes the command. It reads only its positional words, so no variable it
+ * exports changes what it does; a pair always holds "=", so none is the `--`.
+ *
+ * Going back (review, round 9): startup files may change folder (`cd ~/code` is common), and the
+ * approved command must run in the folder the person was shown. They may also replace `cd` with a
+ * function or an alias, so the script asks for the shell's own: `command cd` in bash, dash and
+ * ksh, and in zsh, where that names a program, `cd` without its function (the backslashes keep
+ * aliases out). What counts is the check after it: unless the shell is in that very folder
+ * (`-ef`), nothing runs.
  */
-export const SERVER_SCRIPT =
-  'while [ "$1" != "--" ]; do export "$1"; shift; done; shift; exec "$@"';
+export const SERVER_SCRIPT = [
+  `printf '\\n%s\\n' "$1" >&2`,
+  '[ . -ef "$2" ] || \\command \\cd -- "$2" 2>/dev/null',
+  '[ . -ef "$2" ] || { \\unset -f cd 2>/dev/null; \\cd -- "$2"; }',
+  `[ . -ef "$2" ] || { printf '%s\\n' "The shell could not go back to $2 after its startup files." >&2; exit 1; }`,
+  "shift 2",
+  'while [ "$1" != "--" ]; do export "$1"; shift; done',
+  "shift",
+  'exec "$@"',
+].join("; ");
 
-/** The argument list for the shell: the variables, the command and its arguments stay words. */
+/**
+ * Round 9: the folder whose launch files a start uses: the project's own, or one of its session
+ * worktrees (`<project>/.dawg/worktrees/<name>`, workspace/worktrees.ts). Anything else is null:
+ * the window names the folder, and its approval is the project's.
+ */
+export function serverHome(projectDir: string, folder: string | undefined): string | null {
+  if (folder === undefined || folder === projectDir) return projectDir;
+  const parent = path.join(projectDir, ".dawg", "worktrees");
+  return path.dirname(folder) === parent && path.basename(folder) !== ".." ? folder : null;
+}
+
+/**
+ * The argument list for the shell: the folder, the variables, the command and its arguments stay
+ * words. A login shell that is interactive too (round 9), so it reads `.zshrc` as a terminal's
+ * would. `folder` is the entry's checked folder (`checkFolder`), where the command runs.
+ */
 export function shellArgs(
   command: { executable: string; args: string[] },
+  folder: string,
   env: Record<string, string> = {},
+  marker = "dawg-preview-ready",
 ): string[] {
   const pairs = Object.entries(env).map(([name, value]) => `${name}=${value}`);
   return [
     "-l",
+    "-i",
     "-c",
     SERVER_SCRIPT,
     "dawg-preview",
+    marker,
+    folder,
     ...pairs,
     "--",
     command.executable,
@@ -359,22 +416,26 @@ export function createServerService(options: ServerServiceOptions): ServerServic
   const portInUse = options.portInUse ?? loopbackPortInUse;
   const freePort = options.freePort ?? findFreePort;
   const resolveFolder = options.checkFolder ?? checkFolder;
-  const readyTimeoutMs = options.readyTimeoutMs ?? 120_000;
+  const readyTimeoutMs = options.readyTimeoutMs ?? SERVER_READY_MS;
   const pollMs = options.pollMs ?? 250;
   const killAfterMs = options.killAfterMs ?? 3000;
   const groupPollMs = options.groupPollMs ?? 250;
+  const shellTimeoutMs = options.shellTimeoutMs ?? 20_000;
+  const newMarker =
+    options.marker ?? (() => `dawg-preview-ready-${randomBytes(8).toString("hex")}`);
   const servers = new Map<string, Server>();
   const attempts = new Map<string, Attempt>();
-  const listeners = new Set<(projectDir: string) => void>();
+  const listeners = new Set<(folder: string) => void>();
   /** Quitting: nothing starts any more. */
   let closing = false;
 
-  const keyOf = (projectDir: string, name: string) => `${projectDir}\u0000${name}`;
+  /** By the folder its launch file is in: a worktree's servers are its own. */
+  const keyOf = (folder: string, name: string) => `${folder}\u0000${name}`;
 
-  function changed(projectDir: string): void {
+  function changed(folder: string): void {
     for (const listener of listeners) {
       try {
-        listener(projectDir);
+        listener(folder);
       } catch (error) {
         log(`A servers listener failed: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -386,6 +447,11 @@ export function createServerService(options: ServerServiceOptions): ServerServic
     server.partial = (lines.pop() ?? "").slice(-LINE_CHARS);
     for (const line of lines) {
       if (line.trim() === "") continue;
+      // Round 9: the shell's startup files are done; the line is the app's, not the server's.
+      if (!server.shellReady && line.trim() === server.marker) {
+        server.shellReady = true;
+        continue;
+      }
       server.output.push(line.slice(0, LINE_CHARS));
     }
     if (server.output.length > OUTPUT_LINES)
@@ -463,24 +529,26 @@ export function createServerService(options: ServerServiceOptions): ServerServic
       Object.assign(server, { status: "failed", message: `It ended ${server.leaderEnded}.` });
     }
     log(`The preview server "${server.name}" ended (${server.status}).`);
-    changed(server.projectDir);
+    changed(server.folder);
   }
 
   async function startProcess(
     config: LaunchConfiguration & { command: NonNullable<LaunchConfiguration["command"]> },
-    projectDir: string,
+    /** The folder the entry's launch file is in: a worktree's, or the project. */
+    home: string,
     port: number,
     cwd: string,
   ): Promise<PreviewStartResult> {
-    const key = keyOf(projectDir, config.name);
+    const key = keyOf(home, config.name);
     const url = urlOnPort(config.url, config.port, port);
     const args = rewritePortArgs(config.command.args, config.port, port);
     const env = serverEnv(options.env ?? process.env, port);
     const shell = serverShell(options.env ?? process.env);
     let resolveReady: (result: PreviewStartResult) => void = () => {};
+    const marker = newMarker();
     const server: Server = {
       key,
-      projectDir,
+      folder: home,
       name: config.name,
       status: "starting",
       port,
@@ -498,19 +566,26 @@ export function createServerService(options: ServerServiceOptions): ServerServic
       killTimer: null,
       watchTimer: null,
       settled: false,
+      marker,
+      shellReady: false,
     };
     servers.set(key, server);
     let child: ServerProcess;
     try {
       child = spawn(
         shell,
-        shellArgs({ executable: config.command.executable, args }, exportedEnv(config.env, port)),
+        shellArgs(
+          { executable: config.command.executable, args },
+          cwd,
+          exportedEnv(config.env, port),
+          marker,
+        ),
         { cwd, env },
       );
     } catch (error) {
       const message = `It could not start: ${error instanceof Error ? error.message : String(error)}.`;
       Object.assign(server, { status: "failed", message, settled: true });
-      changed(projectDir);
+      changed(home);
       return { ok: false, reason: "failed", message };
     }
     server.group = child;
@@ -535,11 +610,26 @@ export function createServerService(options: ServerServiceOptions): ServerServic
           message: server.failure ?? "It was stopped before it listened.",
         });
         endGroup(server);
-        changed(projectDir);
+        changed(home);
       }
       settle(server);
     });
-    changed(projectDir);
+    changed(home);
+
+    // Round 9: startup files that never finish (they wait for input, or start another program)
+    // stop it, rather than leaving it to the longer wait for its port.
+    const shellTimer = setTimeout(() => {
+      if (server.shellReady || server.status !== "starting" || servers.get(key) !== server) return;
+      const seconds = Math.max(1, Math.round(shellTimeoutMs / 1000));
+      const message = `The login shell's startup files (such as ~/.zshrc) did not finish within ${seconds} second${seconds === 1 ? "" : "s"}, so it was stopped.`;
+      server.failure = message;
+      stopServer(server);
+      Object.assign(server, { status: "failed", message });
+      changed(home);
+      resolveReady({ ok: false, reason: "failed", message });
+    }, shellTimeoutMs);
+    shellTimer.unref?.();
+    void server.ready.finally(() => clearTimeout(shellTimer));
 
     // Ready once something answers on its port.
     const started = Date.now();
@@ -548,7 +638,7 @@ export function createServerService(options: ServerServiceOptions): ServerServic
       if (await portInUse(port)) {
         if (server.status !== "starting") return;
         server.status = "running";
-        changed(projectDir);
+        changed(home);
         resolveReady({ ok: true, url });
         return;
       }
@@ -557,7 +647,7 @@ export function createServerService(options: ServerServiceOptions): ServerServic
         server.failure = message;
         stopServer(server);
         Object.assign(server, { status: "failed", message });
-        changed(projectDir);
+        changed(home);
         resolveReady({ ok: false, reason: "failed", message });
         return;
       }
@@ -577,9 +667,17 @@ export function createServerService(options: ServerServiceOptions): ServerServic
     input: PreviewServerInput,
     attempt: Attempt,
   ): Promise<PreviewStartResult> {
+    const home = serverHome(input.projectDir, input.folder);
+    if (home === null) {
+      return {
+        ok: false,
+        reason: "invalid",
+        message: "That folder is not the project's or one of its worktrees.",
+      };
+    }
     let setup: LaunchSetup;
     try {
-      setup = await options.readSetup(input.projectDir);
+      setup = await options.readSetup(home);
     } catch (error) {
       const message = `The launch files could not be read: ${error instanceof Error ? error.message : String(error)}.`;
       return { ok: false, reason: "invalid", message };
@@ -600,7 +698,7 @@ export function createServerService(options: ServerServiceOptions): ServerServic
       };
     }
     if (config.command === null) return { ok: true, url: config.url };
-    const existing = servers.get(keyOf(input.projectDir, config.name));
+    const existing = servers.get(keyOf(home, config.name));
     if (existing?.status === "running") return { ok: true, url: existing.url };
     if (existing?.status === "starting") return existing.ready;
     if (existing !== undefined && groupAlive(existing)) {
@@ -617,7 +715,7 @@ export function createServerService(options: ServerServiceOptions): ServerServic
         message: "It runs the project’s code, so it waits for your approval of the project.",
       };
     }
-    const folder = await resolveFolder(config.cwd, input.projectDir);
+    const folder = await resolveFolder(config.cwd, home);
     if (!folder.ok) return { ok: false, reason: "invalid", message: folder.message };
     let port = config.port;
     if (await portInUse(port)) {
@@ -638,17 +736,19 @@ export function createServerService(options: ServerServiceOptions): ServerServic
       return { ok: false, reason: "failed", message: "It was stopped before it started." };
     }
     const { command } = config;
-    return startProcess({ ...config, command }, input.projectDir, port, folder.path);
+    return startProcess({ ...config, command }, home, port, folder.path);
   }
 
   return {
-    async list(projectDir) {
+    async list(projectDir, from) {
+      const folder = serverHome(projectDir, from) ?? projectDir;
       let setup: LaunchSetup;
       try {
-        setup = await options.readSetup(projectDir);
+        setup = await options.readSetup(folder);
       } catch (error) {
         return {
           projectDir,
+          folder,
           servers: [],
           problems: [
             `The launch files could not be read: ${error instanceof Error ? error.message : String(error)}.`,
@@ -668,7 +768,7 @@ export function createServerService(options: ServerServiceOptions): ServerServic
             ? await options.allowed(config, projectDir).catch(() => false)
             : false;
         const entry = info(config, allowed);
-        const server = servers.get(keyOf(projectDir, config.name));
+        const server = servers.get(keyOf(folder, config.name));
         if (server && entry.status !== "invalid") {
           list.push({
             ...entry,
@@ -683,13 +783,13 @@ export function createServerService(options: ServerServiceOptions): ServerServic
           list.push(entry);
         }
       }
-      return { projectDir, servers: list, problems };
+      return { projectDir, folder, servers: list, problems };
     },
 
     start(input) {
       // Recorded before the first wait, so a second start (another window, the pane again)
       // shares this one instead of spawning a process nothing would stop.
-      const key = keyOf(input.projectDir, input.name);
+      const key = keyOf(serverHome(input.projectDir, input.folder) ?? "", input.name);
       const current = attempts.get(key);
       if (current) return current.result;
       if (closing) {
@@ -717,7 +817,9 @@ export function createServerService(options: ServerServiceOptions): ServerServic
     },
 
     async stop(input) {
-      const key = keyOf(input.projectDir, input.name);
+      const home = serverHome(input.projectDir, input.folder);
+      if (home === null) return;
+      const key = keyOf(home, input.name);
       const attempt = attempts.get(key);
       if (attempt) attempt.cancelled = true;
       const server = servers.get(key);

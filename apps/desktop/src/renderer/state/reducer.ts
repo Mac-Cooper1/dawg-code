@@ -36,6 +36,7 @@ import {
   writeSession,
 } from "./draft.ts";
 import { emptyInternals } from "./internals.ts";
+import { previewRequested } from "./preview-agent.ts";
 import * as items from "./transcript-events.ts";
 import type { CommandOutputItem, EngineSlice, PendingRef, Reducer, ReducerInput } from "./types.ts";
 
@@ -416,6 +417,10 @@ function applyEvent(draft: Draft, event: EngineEvent, live: boolean): void {
       return;
     case "pullRequest.updated":
       session.pullRequest = event.payload.status;
+      return;
+    // Round 9: the agent's preview tool at work; the call's line says what it does.
+    case "preview.requested":
+      previewRequested(draft, session, event.payload);
       return;
     case "schedules.updated": {
       const { tasks, active, inactiveReason } = event.payload;

@@ -7,6 +7,9 @@
  * answers its own card from the keyboard. The app quits and launches again with the same data
  * folder: the split, its sessions, the side with focus and the divider come back. ⇧⌘\ closes
  * the side with focus, ⌘\ opens the next session beside again, and a side's header closes it.
+ *
+ * Round 9: the sidebar marks both sessions, the one with focus as selected; and a transcript
+ * scrolled up keeps its place when the sides swap.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -33,6 +36,18 @@ const SESSIONS = {
 } as const;
 type SessionKey = keyof typeof SESSIONS;
 
+/** Each answer ends in this many lines, so a side's transcript is taller than the side. */
+const ANSWER_LINES = 60;
+const lastLine = (key: SessionKey) => `Line ${ANSWER_LINES} of the ${key} answer.`;
+
+function answer(key: SessionKey): string {
+  const lines = Array.from(
+    { length: ANSWER_LINES },
+    (_, index) => `Line ${index + 1} of the ${key} answer.`,
+  );
+  return [`Wrote the ${key} note.`, ...lines].join("\n\n");
+}
+
 function lane(key: SessionKey) {
   return {
     match: { bodyIncludes: `kw-${key}` },
@@ -42,7 +57,7 @@ function lane(key: SessionKey) {
           { name: "Write", arguments: { file_path: `${key}.md`, content: `The ${key} note.\n` } },
         ],
       },
-      { text: `Wrote the ${key} note.` },
+      { text: answer(key) },
     ],
   };
 }
@@ -191,6 +206,11 @@ test("a session opens beside the one that shows, from the sidebar's menu", async
   await expect(card(right())).toBeVisible();
   await expect(left().getByText("Needs you", { exact: true })).toBeVisible();
   await expect(right().getByText("Needs you", { exact: true })).toHaveCount(0);
+  // The sidebar marks both: the side with focus as selected, the other as shown beside.
+  await expect(row("alpha")).toHaveAttribute("aria-current", "true");
+  await expect(row("beta")).not.toHaveAttribute("aria-current");
+  await expect(row("beta")).toHaveAccessibleDescription("Shown beside");
+  await expect(row("alpha")).toHaveAccessibleDescription("");
 });
 
 test("focus moves between the sides by keyboard, and each side answers its own card", async () => {
@@ -216,6 +236,47 @@ test("focus moves between the sides by keyboard, and each side answers its own c
   );
   expect(await readFile(path.join(folderOf("beta"), "beta.md"), "utf8")).toBe("The beta note.\n");
   await expect(left().getByText("Needs you", { exact: true })).toHaveCount(0);
+  // Focus moved with the keyboard: so did the sidebar's marks.
+  await expect(row("alpha")).toHaveAttribute("aria-current", "true");
+  await expect(row("beta")).toHaveAccessibleDescription("Shown beside");
+});
+
+test("a side's transcript keeps its place when the sides swap (round 9)", async () => {
+  const log = (side: Locator) => side.getByRole("log", { name: "Transcript" });
+  const scrollTop = (side: Locator) => log(side).evaluate((element) => element.scrollTop);
+  const jump = (side: Locator) => side.getByRole("button", { name: "Jump to latest" });
+  // Both sides follow their newest output.
+  await expect(right().getByText(lastLine("alpha"))).toBeInViewport();
+  await expect(left().getByText(lastLine("beta"))).toBeInViewport();
+
+  // Alpha's side scrolls up, part of the way.
+  await log(right()).evaluate((element) => {
+    element.scrollTop = 300;
+  });
+  await expect(jump(right())).toBeVisible();
+  await expect(right().getByText(lastLine("alpha"))).not.toBeInViewport();
+  expect(await scrollTop(right())).toBe(300);
+
+  await right().getByRole("button", { name: "Swap the sides" }).click();
+  await expect(left()).toHaveAccessibleName(new RegExp(`^Left side: ${SESSIONS.alpha.title}`));
+  // Alpha, now on the left, is where it was left; beta, left at the bottom, follows its end.
+  await expect.poll(() => scrollTop(left())).toBe(300);
+  await expect(jump(left())).toBeVisible();
+  await expect(left().getByText(lastLine("alpha"))).not.toBeInViewport();
+  await expect(right().getByText(lastLine("beta"))).toBeInViewport();
+  await expect(jump(right())).toHaveCount(0);
+  // Focus stayed with alpha, and the sidebar's marks with it.
+  await expect(left()).toHaveAttribute("aria-current", "true");
+  await expect(row("alpha")).toHaveAttribute("aria-current", "true");
+  await expect(row("beta")).toHaveAccessibleDescription("Shown beside");
+
+  // Back as they were, for the tests that follow: alpha keeps its place again.
+  await left().getByRole("button", { name: "Swap the sides" }).click();
+  await expect(right()).toHaveAccessibleName(new RegExp(`^Right side: ${SESSIONS.alpha.title}`));
+  await expect(right()).toHaveAttribute("aria-current", "true");
+  await expect.poll(() => scrollTop(right())).toBe(300);
+  await jump(right()).click();
+  await expect(right().getByText(lastLine("alpha"))).toBeInViewport();
 });
 
 test("the divider moves from the keyboard", async () => {

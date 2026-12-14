@@ -1,5 +1,5 @@
 import { ContextMenu, DropdownMenu } from "radix-ui";
-import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useId, useRef, useState } from "react";
 import menu from "../app/menu.module.css";
 import { endSessionDrag, startSessionDrag } from "../app/session-drag.ts";
 import type { SidebarRow } from "../state/types.ts";
@@ -94,6 +94,7 @@ export function SessionRow(props: SessionRowProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const rowButton = useRef<HTMLButtonElement>(null);
   const rowRef = useRef<HTMLDivElement>(null);
+  const besideId = useId();
   useFocusFallback(rowRef, focusCurrentRow);
   // Rename and the delete dialog start once their menu has closed. While a menu is open it traps
   // focus, so a field that mounted earlier would lose focus to it; and the closing menu must not
@@ -166,6 +167,9 @@ export function SessionRow(props: SessionRowProps) {
               className={styles.rowButton}
               aria-label={rowName(row)}
               aria-current={row.selected ? "true" : undefined}
+              // Round 9: the split view's other side; the selected row is the side with focus.
+              aria-describedby={row.shownBeside ? besideId : undefined}
+              data-beside={row.shownBeside ? "true" : undefined}
               data-session-row={row.sessionId}
               tabIndex={tabbable ? 0 : -1}
               onClick={onClick}
@@ -185,6 +189,11 @@ export function SessionRow(props: SessionRowProps) {
               </span>
               <span className={styles.rowTime}>{row.timeLabel}</span>
             </button>
+          )}
+          {row.shownBeside && (
+            <span id={besideId} hidden>
+              Shown beside
+            </span>
           )}
           {!editing && (
             <DropdownMenu.Root>

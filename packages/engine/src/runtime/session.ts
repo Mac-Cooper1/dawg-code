@@ -77,6 +77,7 @@ import type { ClientAccess } from "../contracts/client-access.ts";
 import type { Message } from "../contracts/messages.ts";
 import type { ModelClient, ModelReply, ModelRequest } from "../contracts/model.ts";
 import type { PermissionState } from "../contracts/permissions.ts";
+import type { PreviewAccess } from "../contracts/preview.ts";
 import type { ModelProfile, PromptPrefix, SystemNote } from "../contracts/prompt.ts";
 import type {
   AnyTool,
@@ -147,6 +148,8 @@ import {
   resolveAutoModeLists,
 } from "../permissions/auto/index.ts";
 import { readDeniedBy } from "../permissions/index.ts";
+import { AutoVerify } from "../preview/auto-verify.ts";
+import { PREVIEW_TOOL_NAMES, previewElements } from "../preview/tools.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
 import { PullRequestTracker } from "../pull-request/tracker.ts";
 import { trafficOffInSettings } from "../pull-request/traffic.ts";
@@ -317,6 +320,11 @@ export interface RuntimeInit {
    * tool, and an answer owed by every turn. Ignored for a subagent.
    */
   output?: StructuredOutput;
+  /**
+   * Added (round 9): the page its preview tools act on (../preview). A subagent is handed its
+   * parent's; a main session makes its own when its client has a preview. Absent: no preview tools.
+   */
+  preview?: PreviewAccess;
 }
 
 interface PendingEntry {
@@ -558,6 +566,10 @@ export class SessionRuntime {
   #lspTool: AnyTool | null = null;
   /** Added (round 6): a main session's pull request and checks (../pull-request); else null. */
   #pullRequest: PullRequestTracker | null = null;
+  /** Added (round 9): the session's preview page (../preview); null without preview tools. */
+  #preview: PreviewAccess | null = null;
+  /** Added (round 9): a main session's check of its edits in the preview (`autoVerify`). */
+  #autoVerify: AutoVerify | null = null;
   /** Added (round 8): where the file tools and Bash work when not here (`setClientAccess`). */
   #clientAccess: ClientAccess | null = null;
 
@@ -678,6 +690,19 @@ export class SessionRuntime {
     const lspTool = this.#tools.find((t) => t.name === LSP_TOOL_NAME) ?? null;
     if (this.#lsp?.offersTool !== true) {
       this.#tools = this.#tools.filter((t) => t.name !== LSP_TOOL_NAME);
+    }
+    // Round 9: the preview tools (../preview), only where a window can act on the page.
+    this.#preview =
+      init.preview ??
+      (init.subagent === undefined && init.capabilities.preview === true
+        ? ctx.preview.access(this.id, (fields) => this.#emit("preview.requested", fields))
+        : null);
+    if (this.#preview === null) {
+      this.#tools = this.#tools.filter((t) => !PREVIEW_TOOL_NAMES.has(t.name));
+    } else if (init.subagent === undefined) {
+      this.#autoVerify = new AutoVerify(this.#preview, {
+        vision: () => this.#connection.client.endpoint.capabilities.vision,
+      });
     }
     // Skills (../skills): the Skill tool when the agent may load one, and their listing.
     this.#skills = init.skills ?? new SessionSkills([], null);
@@ -3506,6 +3531,8 @@ export class SessionRuntime {
 
   /** Instruction files made relevant by the files a batch read or changed, as notes. */
   async #afterToolBatch(executed: readonly ExecutedCall[]): Promise<void> {
+    // Round 9: whether a file tool changed files this turn, for `autoVerify` (../preview).
+    this.#autoVerify?.noteBatch(this.activeTurnId, executed);
     for (const e of executed) {
       for (const file of [...e.touched.read, ...e.touched.written]) {
         const batch = await this.#instructions.forFile(file);
@@ -3922,8 +3949,22 @@ export class SessionRuntime {
       lastMessage: turn.lastText,
       signal: turn.signal,
     });
-    if (note === null || turn.signal.aborted) return false;
+    if (turn.signal.aborted) return false;
+    if (note === null) return this.#verifyInPreview(turn);
     // No calls wait for results here, so this is a safe point for the note.
+    await this.#appendNote({ type: "text", text: note });
+    return true;
+  }
+
+  /**
+   * Added (round 9): `autoVerify` (../preview/auto-verify.ts). Once per turn that changed files,
+   * with a page open in the session's preview, the model is asked to check its change there
+   * before it finishes.
+   */
+  async #verifyInPreview(turn: { turnId: string; signal: AbortSignal }): Promise<boolean> {
+    if (this.#autoVerify === null) return false;
+    const note = await this.#autoVerify.atStop(turn);
+    if (note === null || turn.signal.aborted) return false;
     await this.#appendNote({ type: "text", text: note });
     return true;
   }
@@ -4219,6 +4260,8 @@ export class SessionRuntime {
       services: this.#ctx.services(),
       utility: this.#utilityModel(),
       ...(this.#lsp === null ? {} : { lsp: this.#lsp }),
+      // Round 9: the session's preview page, for the preview tools.
+      ...(this.#preview === null ? {} : { preview: this.#preview }),
       // Round 8: an editor's buffers and terminal, when a client lends them.
       ...(this.#clientAccess?.files === undefined ? {} : { files: this.#clientAccess.files }),
       ...(this.#clientAccess?.terminal === undefined
@@ -4358,10 +4401,14 @@ export class SessionRuntime {
       // Round 7: auto mode's judge, asked only about calls auto mode leaves to it.
       autoMode: this.#autoModeJudge(),
       // A subagent's prompts are raised in its parent, labelled with it.
-      askPermission: (request, turnId, signal) =>
-        this.#role !== null
+      askPermission: (asked, turnId, signal) => {
+        // Review (round 9): what a preview call's references name, for the card.
+        const elements = previewElements(asked.toolName, asked.input, this.#preview);
+        const request = elements === undefined ? asked : { ...asked, previewElements: elements };
+        return this.#role !== null
           ? this.#role.askPermission(request, turnId, signal)
-          : this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal),
+          : this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal);
+      },
       restoredPermission: (toolCallId) => {
         const restored = this.#takeRestored("permission", toolCallId);
         if (restored === null || restored.ask.kind !== "permission") return null;
@@ -4681,7 +4728,20 @@ export class SessionRuntime {
       open: (input) =>
         openChildRuntime({
           ctx,
-          start: (init) => SessionRuntime.start(init),
+          // Round 9: its preview tools act on this session's page, labelled as its calls.
+          start: (init) =>
+            SessionRuntime.start(
+              this.#preview === null
+                ? init
+                : {
+                    ...init,
+                    preview: this.#ctx.preview.access(
+                      this.id,
+                      (fields) => this.#emit("preview.requested", fields),
+                      input.role.label,
+                    ),
+                  },
+            ),
           parent: {
             sessionId: this.id,
             sessionDir: this.#sessionDir,

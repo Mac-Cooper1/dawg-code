@@ -49,6 +49,21 @@ export function toolIcon(toolName: string): IconName {
     case LIST_MCP_RESOURCES:
     case READ_MCP_RESOURCE:
       return "server";
+    // Round 9: the agent's preview tools.
+    case "PreviewServers":
+    case "PreviewStart":
+    case "PreviewStop":
+      return "server";
+    case "PreviewNavigate":
+    case "PreviewSnapshot":
+    case "PreviewScreenshot":
+    case "PreviewClick":
+    case "PreviewType":
+    case "PreviewFill":
+    case "PreviewPress":
+    case "PreviewConsole":
+    case "PreviewResize":
+      return "globe";
     default:
       return toolName === MCP_DISPATCHER || toolName.startsWith("mcp__") ? "server" : "model";
   }

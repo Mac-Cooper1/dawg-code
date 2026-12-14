@@ -17,8 +17,17 @@ export function launchItemName(config: Pick<LaunchConfiguration, "name">): strin
 /** The report's name for a launch file that cannot be used as a whole. */
 export const LAUNCH_FILE_ITEM_NAME = "Preview servers";
 
-export const AUTO_VERIFY_NOTE =
-  "autoVerify is read but does nothing: dawg's agent has no preview tools yet.";
+/**
+ * Round 9: what `autoVerify` does in dawg. A note, not a limit: the entry stays supported. On (or
+ * left out), after a turn in which the agent edited files with a page open in the session's
+ * preview, it is told to check its change there; the Preview pane's "Auto-verify changes" can
+ * turn that off for every project.
+ */
+export function autoVerifyNote(on: boolean): string {
+  return on
+    ? "autoVerify: after the agent edits files with a page open in the session's preview, it checks its change there (with the Preview pane's Auto-verify changes on)."
+    : "autoVerify is false: the agent is not told to check its changes in the preview.";
+}
 
 /** What an entry does, as its first note: "Runs npm run dev in apps/web, then opens …". */
 export function launchSummary(config: LaunchConfiguration): string {
@@ -40,24 +49,25 @@ export async function launchReportItems(context: ReportContext): Promise<CompatI
   const items: CompatItem[] = [];
   for (const file of setup.files) {
     const fileNotes = [...file.notes];
-    if (file.autoVerify !== null) fileNotes.push(AUTO_VERIFY_NOTE);
+    // Round 9: autoVerify is supported, so its note says what it does and limits nothing.
+    const infoNotes = file.autoVerify === null ? [] : [autoVerifyNote(file.autoVerify)];
     if (file.error !== null) {
       items.push({
         kind: "other",
         name: LAUNCH_FILE_ITEM_NAME,
         source: file.source,
         status: "invalid",
-        notes: [file.error, ...fileNotes],
+        notes: [file.error, ...fileNotes, ...infoNotes],
       });
       continue;
     }
-    if (file.configurations.length === 0 && fileNotes.length > 0) {
+    if (file.configurations.length === 0 && fileNotes.length + infoNotes.length > 0) {
       items.push({
         kind: "other",
         name: LAUNCH_FILE_ITEM_NAME,
         source: file.source,
-        status: "partly-supported",
-        notes: fileNotes,
+        status: fileNotes.length > 0 ? "partly-supported" : "loaded",
+        notes: [...fileNotes, ...infoNotes],
       });
     }
     file.configurations.forEach((config, index) => {
@@ -70,7 +80,7 @@ export async function launchReportItems(context: ReportContext): Promise<CompatI
         );
       }
       // The file's own notes go with its first entry, so none is lost.
-      if (index === 0) notes.push(...fileNotes);
+      if (index === 0) notes.push(...fileNotes, ...infoNotes);
       const status =
         config.status === "loaded" && index === 0 && fileNotes.length > 0
           ? "partly-supported"

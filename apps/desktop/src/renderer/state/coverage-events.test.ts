@@ -597,6 +597,31 @@ const COVERAGE: Record<EventName, Scenario[]> = {
         }),
     },
   ],
+  // Round 9: the agent's preview tool at work, on its call's line (the window also acts on it).
+  "preview.requested": [
+    {
+      shows: { view: "transcript", what: "the preview tool's card says what it does in the page" },
+      before: (s) => {
+        running(s);
+        replyWithCall(s, "PreviewClick");
+        s.emit("tool.started", {
+          turnId: "t1",
+          messageId: "m1",
+          toolCallId: "c1",
+          toolName: "PreviewClick",
+          input: { ref: "e3" },
+        });
+      },
+      event: (s) =>
+        s.emit("preview.requested", {
+          requestId: "r1",
+          toolCallId: "c1",
+          channel: "window-1",
+          agent: null,
+          action: { kind: "click", ref: "e3" },
+        }),
+    },
+  ],
   // Round 7: a workflow run, its phases and their agents.
   "workflow.updated": [
     {

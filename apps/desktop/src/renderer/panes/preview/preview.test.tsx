@@ -43,12 +43,33 @@ async function settle() {
   });
 }
 
-async function setup(theme: ResolvedTheme, prepare?: (bridge: FakeBridge) => void) {
+const WORKTREE = `${PROJECT}/.dawg/worktrees/fix-login`;
+
+/** Round 9: "s1" in the project folder, and "s2" in one of its worktrees. */
+function twoSessions() {
+  const one = openSession(makeSummary("s1"));
+  const two = openSession(makeSummary("s2", { cwd: WORKTREE }));
+  return {
+    projects: { ...one.projects, ...two.projects },
+    sessions: { ...one.sessions, ...two.sessions },
+    transcripts: { ...one.transcripts, ...two.transcripts },
+    pending: { ...one.pending, ...two.pending },
+  };
+}
+
+async function setup(
+  theme: ResolvedTheme,
+  prepare?: (bridge: FakeBridge) => void,
+  sessionId = "s1",
+) {
   bridge = createFakeBridge({ engine: { serve() {} } });
   prepare?.(bridge);
   setBridgeForTests(bridge);
-  const test = createTestStore(() => openSession(makeSummary("s1")));
-  const rendered = renderWithStore(<PreviewPane sessionId="s1" />, { theme, store: test.store });
+  const test = createTestStore(twoSessions);
+  const rendered = renderWithStore(<PreviewPane sessionId={sessionId} />, {
+    theme,
+    store: test.store,
+  });
   await settle();
   return { ...test, bridge, rendered };
 }
@@ -149,9 +170,9 @@ describe.each(THEMES)("PreviewPane (%s)", (theme) => {
   it("tells main where the page goes, and hides it when covered or gone", async () => {
     layOutPageArea();
     const harness = await setup(theme);
-    expect(harness.bridge.fakePreview.bounds.get(PROJECT) ?? null).toBeNull();
+    expect(harness.bridge.fakePreview.bounds.get("s1") ?? null).toBeNull();
     await openPage("localhost:5173");
-    expect(harness.bridge.fakePreview.bounds.get(PROJECT)).toEqual(PAGE_RECT);
+    expect(harness.bridge.fakePreview.bounds.get("s1")).toEqual(PAGE_RECT);
 
     // A dialog over the window: the page hides until it goes.
     const dialog = document.createElement("div");
@@ -161,23 +182,23 @@ describe.each(THEMES)("PreviewPane (%s)", (theme) => {
       document.body.appendChild(dialog);
       await new Promise((resolve) => setTimeout(resolve, 80));
     });
-    expect(harness.bridge.fakePreview.bounds.get(PROJECT)).toBeNull();
+    expect(harness.bridge.fakePreview.bounds.get("s1")).toBeNull();
     await act(async () => {
       dialog.remove();
       await new Promise((resolve) => setTimeout(resolve, 80));
     });
-    expect(harness.bridge.fakePreview.bounds.get(PROJECT)).toEqual(PAGE_RECT);
+    expect(harness.bridge.fakePreview.bounds.get("s1")).toEqual(PAGE_RECT);
 
     // Servers instead of the page.
     fireEvent.click(screen.getByRole("button", { name: "Servers" }));
     await settle();
-    expect(harness.bridge.fakePreview.bounds.get(PROJECT)).toBeNull();
+    expect(harness.bridge.fakePreview.bounds.get("s1")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back to the page" }));
     await settle();
-    expect(harness.bridge.fakePreview.bounds.get(PROJECT)).toEqual(PAGE_RECT);
+    expect(harness.bridge.fakePreview.bounds.get("s1")).toEqual(PAGE_RECT);
 
     harness.rendered.unmount();
-    expect(harness.bridge.fakePreview.bounds.get(PROJECT)).toBeNull();
+    expect(harness.bridge.fakePreview.bounds.get("s1")).toBeNull();
   });
 
   it("shows a page that did not load in the pane, with Reload", async () => {
@@ -185,7 +206,7 @@ describe.each(THEMES)("PreviewPane (%s)", (theme) => {
     const harness = await setup(theme);
     await openPage("localhost:5173");
     act(() =>
-      harness.bridge.fakePreview.setState(PROJECT, {
+      harness.bridge.fakePreview.setState("s1", {
         notice: {
           kind: "failed",
           url: "http://localhost:5173/",
@@ -196,7 +217,7 @@ describe.each(THEMES)("PreviewPane (%s)", (theme) => {
     await settle();
     const page = screen.getByRole("region", { name: "Page" });
     expect(within(page).getByText(/Nothing answered/)).toBeInTheDocument();
-    expect(harness.bridge.fakePreview.bounds.get(PROJECT)).toBeNull();
+    expect(harness.bridge.fakePreview.bounds.get("s1")).toBeNull();
     fireEvent.click(within(page).getByRole("button", { name: "Reload" }));
     await settle();
     expect(harness.bridge.fakePreview.navigations).toEqual([
@@ -209,9 +230,9 @@ describe.each(THEMES)("PreviewPane (%s)", (theme) => {
     const harness = await setup(theme);
     await openPage("localhost:5173");
     act(() => {
-      harness.bridge.fakePreview.log(PROJECT, "info", "ready");
+      harness.bridge.fakePreview.log("s1", "info", "ready");
       harness.bridge.fakePreview.log(
-        PROJECT,
+        "s1",
         "error",
         "Uncaught TypeError: x is undefined",
         "http://localhost:5173/src/main.ts",
@@ -303,6 +324,89 @@ describe.each(THEMES)("PreviewPane (%s)", (theme) => {
       name: "web",
       anotherPort: true,
     });
+  });
+  it("shows a still image of the page while something covers it (round 9)", async () => {
+    layOutPageArea();
+    const harness = await setup(theme);
+    await openPage("localhost:5173");
+    harness.bridge.fakePreview.setStill("data:image/jpeg;base64,AAAA");
+    const page = screen.getByRole("region", { name: "Page" });
+    expect(page.querySelector("img")).toBeNull();
+    const dialog = document.createElement("div");
+    dialog.setAttribute("data-test-portal", "");
+    dialog.setAttribute("data-test-cover", "");
+    await act(async () => {
+      document.body.appendChild(dialog);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    const still = page.querySelector("img");
+    expect(still?.getAttribute("src")).toBe("data:image/jpeg;base64,AAAA");
+    // Only a picture: nothing for VoiceOver to read, nothing to click.
+    expect(still?.getAttribute("aria-hidden")).toBe("true");
+    await act(async () => {
+      dialog.remove();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    expect(page.querySelector("img")).toBeNull();
+    expect(harness.bridge.fakePreview.bounds.get("s1")).toEqual(PAGE_RECT);
+  });
+
+  it("keeps each session's page its own (round 9)", async () => {
+    const harness = await setup(theme);
+    await openPage("localhost:5173");
+    expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("http://localhost:5173/");
+    harness.rendered.unmount();
+    renderWithStore(<PreviewPane sessionId="s2" />, { theme, store: harness.store });
+    await settle();
+    // The other session in the same project has no page open yet.
+    expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("");
+    expect(screen.getByText("Nothing to preview yet")).toBeInTheDocument();
+  });
+
+  it("starts a worktree session's servers from the worktree (round 9)", async () => {
+    const harness = await setup(
+      theme,
+      (fake) => fake.fakePreview.setServers(WORKTREE, [WEB]),
+      "s2",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await settle();
+    expect(harness.bridge.fakePreview.started).toEqual([
+      { projectDir: PROJECT, folder: WORKTREE, name: "web" },
+    ]);
+  });
+
+  it("sets the page's size, the switches and the site data from the ⋯ menu, by keyboard (round 9)", async () => {
+    const harness = await setup(theme);
+    await openPage("localhost:5173");
+    const options = screen.getByRole("button", { name: "Preview options" });
+    options.focus();
+    fireEvent.keyDown(options, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Phone/ }));
+    await settle();
+    const size = screen.getByRole("button", {
+      name: "Showing at phone size, 390 by 844. Back to the pane's size",
+    });
+    fireEvent.click(size);
+    await settle();
+    expect(screen.queryByRole("button", { name: /^Showing at/ })).toBeNull();
+
+    fireEvent.keyDown(options, { key: "Enter" });
+    const verify = await screen.findByRole("menuitemcheckbox", { name: /Auto-verify changes/ });
+    expect(verify).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(verify);
+    expect(harness.actions.setPreviewSettings).toHaveBeenCalledWith({ previewAutoVerify: false });
+
+    fireEvent.keyDown(options, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Clear site data…" }));
+    const confirm = await screen.findByRole("alertdialog", {
+      name: "Clear this project's site data?",
+    });
+    expect(harness.bridge.fakePreview.cleared).toEqual([]);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Clear" }));
+    await settle();
+    expect(harness.bridge.fakePreview.cleared).toEqual([PROJECT]);
+    expect(screen.getByText("Cleared this project's site data.")).toBeInTheDocument();
   });
 });
 
