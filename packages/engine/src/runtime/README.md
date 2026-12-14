@@ -528,3 +528,22 @@ that sets `autoMemoryEnabled` sets it false.
 Slash commands (`session.command`) and their registry; filing worktree sessions under a separate
 `projectDir` (accepted, but sessions are filed under `cwd`); warming the prompt cache through the
 supervisor at session start.
+
+## Dawgs
+
+Phase 6 (docs/specs/phase-6-dawgs.md); the code is in `../dawgs`.
+
+- **`engine.dawgs`** is the roster: `store` (`DawgStore`, which `dawg dawgs` uses without an engine),
+  `watch(listener)` (the list, then every change, whichever process made it) and `changed()`, to call
+  after a write through the store so that watchers hear of it at once. While nobody watches there is
+  no timer and nothing is read.
+- **On disk**: `<storeRoot>/dawgs/<id>/dawg.json` and `INSTRUCTIONS.md`. `store.ts` says how several
+  processes share them, `record.ts` what the record holds and how it may grow: a field a version does
+  not know is kept, so a change is written over `StoredDawg.raw`, never from the parsed record.
+- **Words**: every text a person can read about dawgs is in `words.ts`, the starting roles and the
+  output of `dawg dawgs` included. A test there refuses the two words a dawg is never called.
+- **Protected paths** in every session, wherever `storeRoot` is: `dawg.json`, `INSTRUCTIONS.md`,
+  `jobs.json`, `group.json`, `ABOUT.md` and `host.lock` at their places under `dawgs/`, and the folders
+  that hold them. The permission check asks (`../permissions/dawgs.ts`), and a sandboxed command cannot
+  write them (`../sandbox/dawgs.ts`): `dawgs/` is closed to it, except in a session that works inside a
+  dawg's folder, where each record is.

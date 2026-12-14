@@ -722,6 +722,8 @@ export class SessionRuntime {
           settings: () => this.#settings.sandbox,
           rules: () => this.#rules,
           homeDir: ctx.homeDir,
+          // Phase 6: the dawgs' records under it stay closed to every command.
+          dataRoot: ctx.storeRoot,
           // Hosts a project's files list wait for the person's approval, like its hooks.
           allows: (source) => ctx.trust.allows(source, this.projectDir),
         }),
@@ -4079,6 +4081,8 @@ export class SessionRuntime {
       ...this.#projectOnlyDirectories(),
       // Round 7 review: the session's own saved output and workflow results, read without asking.
       readableDirectories: [this.#writer.toolResultsDir, path.join(this.#sessionDir, "workflows")],
+      // Phase 6: the dawgs' records under it are protected paths.
+      dataRoot: this.#ctx.storeRoot,
       // The file tools keep the project's memory folder without asking (../memory); round 5:
       // and the folder of an agent the session runs as.
       memoryDirectories: [

@@ -5,7 +5,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, readdir, rename, rm } from "node:fs/promises";
+import { lstat, open, readdir, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 export type FileProblem =
@@ -21,6 +21,15 @@ export type FileRead = { kind: "ok"; bytes: Buffer } | FileProblem;
 export function errorCode(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : "unknown error";
+}
+
+/**
+ * Whether the name on disk is the name asked for, letter by letter. A disk that ignores case gives
+ * `DAWG.JSON` for `dawg.json`; dawg-code never writes such a name, and the sandbox's rules for the
+ * names it does write need not match it, so a file or folder called that is not one of its own.
+ */
+export async function isNamedAsWritten(p: string): Promise<boolean> {
+  return path.basename(await realpath(p)) === path.basename(p);
 }
 
 /** A regular file of at most `max` bytes, or why it is not that. Never throws. */
@@ -44,6 +53,7 @@ export async function readSmallFile(file: string, max: number): Promise<FileRead
       length += bytesRead;
     }
     if (length > opened.size) return { kind: "unreadable", code: "it changed while it was read" };
+    if (!(await isNamedAsWritten(file))) return { kind: "missing" };
     return { kind: "ok", bytes: buffer.subarray(0, length) };
   } catch (error) {
     const code = errorCode(error);

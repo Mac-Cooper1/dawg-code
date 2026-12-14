@@ -121,7 +121,7 @@ export const DawgRecordSchema = z.object({
   rules: RulesSchema.prefault({}),
   budgets: BudgetsSchema.prefault({}),
   model: entry.nullable().default(null),
-  effort: EffortSchema.nullable().default(null),
+  effort: EffortSchema.and(entry).nullable().default(null),
   paused: z.boolean().default(false),
   createdBy: CreatedBySchema.default({ kind: "person" }),
   createdAt: time,

@@ -108,6 +108,11 @@ export interface PermissionState {
    * results. Never changed without asking; deny and ask rules still apply. Absent: none.
    */
   readableDirectories?: readonly string[];
+  /**
+   * Added (Phase 6, milestone 1): the data root (`~/.dawg`, or wherever `DAWG_HOME` puts it). The
+   * dawgs' records under it are protected paths (../permissions/dawgs.ts). Absent: none are.
+   */
+  dataRoot?: string;
 }
 
 /**
@@ -153,8 +158,8 @@ export type PermissionReason =
   | {
       type: "protected";
       path: string;
-      /** credentials and startup: added in review (round 7). */
-      why: "git" | "settings" | "credentials" | "startup" | "outside_working_directories";
+      /** credentials and startup: added in review (round 7). dawgs: Phase 6, a dawg's record. */
+      why: "git" | "settings" | "credentials" | "startup" | "dawgs" | "outside_working_directories";
     }
   /** One part of a compound shell command decided the outcome. */
   | { type: "command_part"; part: string; reason: PermissionReason }

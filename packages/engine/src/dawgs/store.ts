@@ -46,6 +46,7 @@ import { SessionStoreError } from "../session/errors.ts";
 import { acquireLock, type LockHandle } from "../session/lock.ts";
 import {
   errorCode,
+  isNamedAsWritten,
   readSmallFile,
   removeTemporaryFiles,
   replaceFile,
@@ -220,7 +221,10 @@ export class DawgStore {
       );
     }
     const [only] = found;
-    if (only === undefined) throw invalid(WORDS.noSuchHandle(visibleLine(handle, 40)));
+    if (only === undefined) {
+      if (DAWG_ID_PATTERN.test(written)) throw invalid(WORDS.noSuchId(written));
+      throw invalid(WORDS.noSuchHandle(visibleLine(handle, 40)));
+    }
     return only.read;
   }
 
@@ -422,7 +426,7 @@ export class DawgStore {
   /** Whether the `dawgs` folder is there. Throws when something else is in its place. */
   async #exists(): Promise<boolean> {
     try {
-      if ((await lstat(this.dir)).isDirectory()) return true;
+      if ((await lstat(this.dir)).isDirectory() && (await isNamedAsWritten(this.dir))) return true;
     } catch (error) {
       if (["ENOENT", "ENOTDIR"].includes(errorCode(error))) return false;
       throw error;
@@ -545,7 +549,10 @@ function checkedModel(model: string | null): string | null {
 }
 
 function checkedEffort(effort: string | null): string | null {
-  if (effort !== null && !EffortSchema.safeParse(effort).success) throw invalid(WORDS.effortName);
+  if (effort === null) return null;
+  if (!usableEntry(effort) || !EffortSchema.safeParse(effort).success) {
+    throw invalid(WORDS.effortName);
+  }
   return effort;
 }
 

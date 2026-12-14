@@ -24,6 +24,7 @@ import type {
 } from "../contracts/permissions.ts";
 import { checkedEditKind } from "./auto/ci.ts";
 import { autoModeRules, isProjectRule } from "./auto/rules.ts";
+import { DawgPaths } from "./dawgs.ts";
 import {
   type CompiledPathRule,
   compilePathRule,
@@ -343,6 +344,8 @@ class Judge {
   private readonly memoryRoots: readonly string[];
   /** Review (round 7): the session's own output folders (`PermissionState.readableDirectories`). */
   private readonly readableRoots: readonly string[];
+  /** Phase 6: the dawgs' records (`PermissionState.dataRoot`). */
+  private readonly dawgs: DawgPaths | null;
   /** Added (Phase 4, sandbox): the command runs sandboxed with auto-allow on (`decideCommand`). */
   private sandboxAutoAllow = false;
   /** Round 9: a project's own rules and sandbox auto-allow count, to tell what they would do. */
@@ -408,6 +411,7 @@ class Judge {
     );
     this.readOnlyCommands = options.readOnlyCommandsNeverAsk ?? true;
     this.memoryRoots = new WorkingDirectories(state.memoryDirectories ?? [], this.resolver).list();
+    this.dawgs = state.dataRoot === undefined ? null : new DawgPaths(state.dataRoot, this.resolver);
     this.readableRoots = new WorkingDirectories(
       state.readableDirectories ?? [],
       this.resolver,
@@ -620,8 +624,12 @@ class Judge {
     return this.readableRoots.some((root) => relativeWithin(c.real as string, root) !== null);
   }
 
-  private protectedReason(c: Candidates): PermissionReason | null {
+  /** `removal`: what is at the path is removed or moved, with everything inside it. */
+  private protectedReason(c: Candidates, removal = false): PermissionReason | null {
     for (const p of c.all) {
+      if (this.dawgs?.holds(p) === true || (removal && this.dawgs?.isAbove(p) === true)) {
+        return { type: "protected", path: p, why: "dawgs" };
+      }
       const kind = protectedKind(p);
       if (kind !== null) return { type: "protected", path: p, why: kind };
     }
@@ -1036,7 +1044,7 @@ class Judge {
       // as an edit like any other: only edit rules or the mode approve it.
       const redirect = t.via === "redirect";
       for (const c of targets(t)) {
-        const prot = this.protectedReason(c);
+        const prot = this.protectedReason(c, t.removal);
         if (prot !== null) {
           asked ??= askOf(about(t, prot), PRIORITY.protected);
           continue;

@@ -247,6 +247,10 @@ export const WORDS = {
     `The instructions are ${kilobytes(bytes)}. The most is ${kilobytes(DAWG_LIMITS.instructionsBytes)}.`,
   copyInstructions: (name: string, problem: string) => `${name} cannot be copied. ${problem}`,
 
+  // Changing the files themselves, in any session. A fragment, as the permission check words it.
+  protectedPath: (shown: string) =>
+    `${shown} is where dawg-code keeps your dawgs, which always needs approval to change`,
+
   // Names, roles, handles and lists. -----------------------------------------------------------
   line: lineProblem,
   needsRole: (name: string) =>
@@ -262,7 +266,7 @@ export const WORDS = {
   listEntry: (list: "tools" | "skills") =>
     `The list of ${list} has a name that is empty, too long or holds a character that does not show.`,
   modelName: "The model's name is empty, too long or holds a character that does not show.",
-  effortName: "The effort is empty or too long.",
+  effortName: "The effort is empty, too long or holds a character that does not show.",
 
   // The list as a whole. -----------------------------------------------------------------------
   full: `There are ${DAWG_LIMITS.dawgs} dawgs, the most dawg-code keeps. Delete one first.`,
@@ -273,7 +277,7 @@ export const WORDS = {
   noSuchStartingRole: (shown: string) =>
     `There is no starting role “${shown}”. The starting roles are ${STARTING_ROLES.map((r) => r.id).join(", ")}.`,
   folderNotUsed:
-    "The dawgs folder in dawg-code's data folder is a link or not a folder, so dawg-code does not use it.",
+    "The dawgs folder in dawg-code's data folder is a link, is not a folder or has its name in capitals, so dawg-code does not use it.",
   busy: "Another dawg-code is changing the dawgs. Try again. If no other is running, delete dawgs/dawgs.lock in dawg-code's data folder.",
   lockNotUsed:
     "The dawgs cannot be changed: dawgs/dawgs.lock in dawg-code's data folder is not a file dawg-code made. Delete it, then try again.",
@@ -338,11 +342,13 @@ export const TERMINAL = {
   nameDawg: "Give the dawg a name: dawg dawgs new <name>.",
   oneName: "Give one name. Put a name of several words in quotes.",
   oneHandle: "Give one dawg at a time.",
+  listAlone: "dawg dawgs list takes nothing after it but --json.",
   missing: (name: string, options: readonly string[]) =>
     `Say what ${name} is for: add ${options.join(" and ")}, or --from with a starting role (${STARTING_ROLE_IDS}) or a dawg to copy.`,
   nothingToChange: "Say what to change: --name, --role, --description, --handle or --instructions.",
   noSuchStart: (shown: string) =>
     `There is no starting role or dawg “${shown}”. The starting roles are ${STARTING_ROLE_IDS}.`,
+  noSuchFile: (shown: string) => `There is no file ${shown}.`,
   fileNotRead: (shown: string, code: string) => `${shown} could not be read (${code}).`,
   instructionsOver: `The instructions are more than ${kilobytes(DAWG_LIMITS.instructionsBytes)}, the most a dawg can have.`,
   needsYes: "Nothing was deleted. Add --yes to delete it without being asked.",

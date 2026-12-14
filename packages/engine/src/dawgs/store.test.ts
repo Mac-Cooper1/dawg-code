@@ -260,6 +260,8 @@ describe("what is refused", () => {
     [{ instructions: "a\ud800b" }, "The instructions are not plain text."],
     [{ tools: ["Read", " "] }, "The list of tools has a name that is empty"],
     [{ skills: ["de\u00adploy"] }, "The list of skills has a name that is empty"],
+    [{ effort: "hi\u001bgh" }, "The effort is empty, too long or holds"],
+    [{ model: "q\u202ewen" }, "The model's name is empty, too long or holds"],
     [{ tools: Array.from({ length: 201 }, (_, i) => `T${i}`) }, "more than 200 names"],
   ])("%j", async (change, words) => {
     await expect(store.create({ ...REX, ...change })).rejects.toThrow(words);
@@ -464,6 +466,19 @@ describe("a record that cannot be used", () => {
     });
   });
 
+  it("too deep to write again is read, and a change to it refused", async () => {
+    const { record } = await store.create(REX);
+    const text = JSON.stringify(await readRaw(record.id));
+    const depth = 60_000;
+    const deep = `${text.slice(0, -1)},"later":${"[".repeat(depth)}${"]".repeat(depth)}}`;
+    await writeFile(recordFile(record.id), deep);
+    expect(await names()).toEqual(["Rex"]);
+    await expect(store.update(record.id, { role: "Cook" })).rejects.toThrow(
+      "Rex's dawg.json would be larger than dawg-code can read.",
+    );
+    expect(await readFile(recordFile(record.id), "utf8")).toBe(deep);
+  });
+
   it("is never read, or removed, through a link", async () => {
     const { record } = await store.create(REX);
     const elsewhere = path.join(root, "elsewhere");
@@ -501,7 +516,7 @@ describe("a record that cannot be used", () => {
     const elsewhere = path.join(root, "elsewhere");
     await mkdir(elsewhere);
     await symlink(elsewhere, store.dir);
-    const words = "The dawgs folder in dawg-code's data folder is a link or not a folder";
+    const words = "The dawgs folder in dawg-code's data folder is a link, is not a folder";
     await expect(store.list()).rejects.toThrow(words);
     await expect(store.create(REX)).rejects.toThrow(words);
     expect(await readdir(elsewhere)).toEqual([]);
