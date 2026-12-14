@@ -652,6 +652,11 @@ export const SessionSummarySchema = z.object({
    * `session.create`'s `agent`), by name. Null or absent when it runs as dawg itself.
    */
   agent: z.string().min(1).nullable().optional(),
+  /**
+   * Added (Phase 6, milestone 2): the dawg whose chat this is (dawgs.ts), and whether it is the
+   * dawg's main chat. Absent for a coding session. `session.list` gives no chat; `dawg.chats` does.
+   */
+  dawg: z.object({ id: z.string().min(1), main: z.boolean() }).optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 

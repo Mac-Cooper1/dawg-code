@@ -735,6 +735,12 @@ export function createEngineHost(
 
     // Phase 6: dawgs, for the Dawgs tab (../dawgs/host-handlers.ts).
     ...dawgHandlers(engine.dawgs, rosterChannel),
+    "dawg.chats": () => {
+      throw new RuntimeError("InvalidState", "Chats with dawgs are not built yet.");
+    },
+    "dawg.openChat": () => {
+      throw new RuntimeError("InvalidState", "Chats with dawgs are not built yet.");
+    },
 
     "permission.respond": async (params) => {
       const runtime = await requireOpen(params.sessionId);
