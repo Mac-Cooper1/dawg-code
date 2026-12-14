@@ -791,6 +791,8 @@ const startingRole: DawgStartingRole = {
   description: "Finds and reads sources.",
   instructions: "You find things out.",
   tools: ["Read", "Write", "Edit"],
+  picture: { kind: "drawing", drawing: "hound", color: "blue" },
+  names: ["Scout", "Finn"],
 };
 const dawgList = { dawgs: [dawg], unreadable: [unreadableDawg] };
 const dawgBase = { dawgId: dawg.id, seq: 1, time: 1_700_000_000_000 };
@@ -848,6 +850,33 @@ const dawgSamples = {
     result: { roles: [startingRole] },
     badParams: [],
     badResult: { roles: [{ ...startingRole, tools: "none" }] },
+  },
+  // Milestone 4 (dawg-tab.ts).
+  "dawg.settings": {
+    params: {},
+    result: { settings: { order: [dawg.id] }, problem: null },
+    badParams: [],
+    badResult: { settings: { order: ["rex"] }, problem: null },
+  },
+  "dawg.setSettings": {
+    params: { order: [dawg.id] },
+    result: { settings: { order: [dawg.id] }, problem: null },
+    badParams: { order: ["../../etc"] },
+    badResult: { settings: {} },
+  },
+  "dawg.setPicture": {
+    params: { dawgId: dawg.id, image: "iVBORw0KGgo=" },
+    result: {
+      dawg: { ...dawg, picture: { kind: "image" as const, id: "0123456789abcdef" } },
+    },
+    badParams: { dawgId: dawg.id, image: "<svg/>" },
+    badResult: { dawg: { ...dawg, picture: { kind: "image", id: "../x" } } },
+  },
+  "dawg.picture": {
+    params: { dawgId: dawg.id },
+    result: { image: "iVBORw0KGgo=" },
+    badParams: { dawgId: "rex" },
+    badResult: { image: "" },
   },
 };
 

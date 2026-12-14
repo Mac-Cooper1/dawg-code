@@ -3,8 +3,10 @@
  *
  *   <data root>/dawgs/
  *     dawgs.lock            present while a process changes anything here
+ *     settings.json         what holds for every dawg: the roster's order (./settings.ts)
  *     <id>/dawg.json        the record (./record.ts)
  *     <id>/INSTRUCTIONS.md  at most 32 KB of plain text
+ *     <id>/picture.png      when the person chose an image (./png.ts)
  *
  * Several processes use it at once: the app's engine, and every `dawg dawgs` in a terminal.
  *
@@ -12,7 +14,9 @@
  *   session's lock (../session/lock.ts), taken over when its holder is dead.
  * - A dawg is built in a folder beside the others (`.new-…`) and renamed into place; a deleted one
  *   is renamed out of the way (`.gone-…`) and then removed. So a crash leaves no half of a dawg on
- *   the list, and the next write removes what it did leave.
+ *   the list, and the next write removes what it did leave. Where the store was given somewhere to
+ *   put a deleted dawg (the app's Trash), its folder goes there whole, under its own name, so
+ *   putting it back brings the dawg back.
  * - A change to a dawg replaces one file in one step. Files are 0600 and folders 0700.
  * - Reading takes no lock and creates nothing. At most 24 small files need no index or cache.
  * - A link is never followed, read or removed through: the `dawgs` folder, a dawg's folder and its
@@ -20,7 +24,7 @@
  * - A record that is newer or broken (./record.ts) is listed as that, and only deleting the dawg
  *   touches its folder. Its handle, where one can be told, stays taken.
  */
-import { randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, opendir, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
@@ -28,15 +32,18 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   checkDawgLine,
   DAWG_ID_PATTERN,
+  DAWG_IMAGE_MAX_BYTES,
   DAWG_LIMITS,
+  type DawgField,
   type DawgList,
-  type DawgPictureInput,
+  type DawgPicture,
+  type DawgSettings,
   dawgHandleFromName,
   dawgHandleProblem,
   EffortSchema,
+  freeDawgColor,
   hiddenCharacter,
   type ParsedParams,
-  type SubagentColor,
   type UnreadableDawg,
   visibleLine,
   writtenDawgHandle,
@@ -53,6 +60,7 @@ import {
   utf8,
   writeNewFile,
 } from "./files.ts";
+import { checkedPicture } from "./png.ts";
 import {
   broken,
   changedRecord,
@@ -66,12 +74,20 @@ import {
   recordText,
   type StoredDawg,
 } from "./record.ts";
+import {
+  MAX_SETTINGS_BYTES,
+  parseSettings,
+  SETTINGS_FILE,
+  type StoredSettings,
+  settingsText,
+} from "./settings.ts";
 import { type DawgLineName, STARTING_ROLES, WORDS } from "./words.ts";
 
 /** The folder under the data root. */
 export const DAWGS_DIR = "dawgs";
 export const RECORD_FILE = "dawg.json";
 export const INSTRUCTIONS_FILE = "INSTRUCTIONS.md";
+export const PICTURE_FILE = "picture.png";
 const LOCK_FILE = "dawgs.lock";
 
 /** How long a write waits for another process's before giving up. */
@@ -88,7 +104,9 @@ export class DawgError extends RuntimeError {
   override name = "DawgError";
 }
 
-const invalid = (message: string) => new DawgError("InvalidParams", message);
+/** `field`: the one it is about, for a form to say it there (`refusedDawgField`). */
+const invalid = (message: string, field?: DawgField) =>
+  new DawgError("InvalidParams", message, field === undefined ? {} : { data: { field } });
 const refused = (message: string) => new DawgError("InvalidState", message);
 
 export type NewDawg = ParsedParams<"dawg.create">;
@@ -120,22 +138,13 @@ export interface DawgStoreOptions {
   now?: () => number;
   /** For tests: the next id. */
   newId?: () => string;
+  /**
+   * Added (milestone 4): takes the folder of a deleted dawg away, whole, by its id: the app moves
+   * it to the Trash. Rejects, or leaves it where it is, when it could not. Absent: the folder is
+   * removed for good, as `dawg dawgs rm` says.
+   */
+  takeAway?: (id: string) => Promise<void>;
 }
-
-/**
- * The colour of a new dawg is the one fewest have; among equals, the first here. Red comes last:
- * it is the colour of something that failed.
- */
-const COLORS: readonly SubagentColor[] = [
-  "blue",
-  "green",
-  "purple",
-  "orange",
-  "cyan",
-  "pink",
-  "yellow",
-  "red",
-];
 
 const ID_CHARACTERS = "0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -150,11 +159,13 @@ export class DawgStore {
   readonly dir: string;
   readonly #now: () => number;
   readonly #newId: () => string;
+  readonly #takeAway: DawgStoreOptions["takeAway"];
 
   constructor(options: DawgStoreOptions) {
     this.dir = path.join(options.dataRoot, DAWGS_DIR);
     this.#now = options.now ?? Date.now;
     this.#newId = options.newId ?? randomId;
+    this.#takeAway = options.takeAway;
   }
 
   /** A dawg's folder. Throws for anything that is not an id, since ids come from outside. */
@@ -241,6 +252,25 @@ export class DawgStore {
     return { text, problem: null };
   }
 
+  /** What holds for every dawg, or the defaults and why the file cannot be used. */
+  async settings(): Promise<StoredSettings> {
+    if (!(await this.#exists())) return parseSettings({ kind: "missing" });
+    return parseSettings(
+      await readSmallFile(path.join(this.dir, SETTINGS_FILE), MAX_SETTINGS_BYTES),
+    );
+  }
+
+  /** The image a dawg has, checked again; null when it has none that can be used. */
+  async picture(id: string): Promise<Buffer | null> {
+    const { record } = await this.get(id);
+    if (record.picture.kind !== "image") return null;
+    const read = await readSmallFile(
+      path.join(this.folder(id), PICTURE_FILE),
+      DAWG_IMAGE_MAX_BYTES,
+    );
+    return read.kind === "ok" ? checkedPicture(read.bytes) : null;
+  }
+
   /** What to compare to tell whether anything changed, for whoever watches (./roster.ts). */
   async stamps(): Promise<Map<string, DawgStamp>> {
     const ids = await this.#ids();
@@ -290,8 +320,10 @@ export class DawgStore {
       );
     }
     if (from === undefined) {
-      if (given.role === undefined) throw invalid(WORDS.needsRole(name));
-      if (given.description === undefined) throw invalid(WORDS.needsDescription(name));
+      if (given.role === undefined) throw invalid(WORDS.needsRole(name), "role");
+      if (given.description === undefined) {
+        throw invalid(WORDS.needsDescription(name), "description");
+      }
     }
 
     return this.#write(async () => {
@@ -317,7 +349,7 @@ export class DawgStore {
 
       const taken = handlesOf(dawgs, unreadable);
       if (given.handle !== undefined && taken.has(given.handle)) {
-        throw invalid(WORDS.handleTaken(given.handle));
+        throw invalid(WORDS.handleTaken(given.handle), "handle");
       }
       let id = this.#newId();
       while (ids.includes(id)) id = this.#newId();
@@ -331,7 +363,7 @@ export class DawgStore {
         name,
         role: given.role ?? source.role,
         description: given.description ?? source.description,
-        picture: input.picture ?? newPicture(dawgs),
+        picture: input.picture ?? newPicture(dawgs, startingRole?.picture),
         tools: given.tools ?? source.tools,
         skills: given.skills ?? source.skills,
         model: given.model,
@@ -381,7 +413,9 @@ export class DawgStore {
       const stored = await this.get(id);
       const { handle } = change;
       if (handle !== undefined && handle !== stored.record.handle) {
-        if (handlesOf(dawgs, unreadable).has(handle)) throw invalid(WORDS.handleTaken(handle));
+        if (handlesOf(dawgs, unreadable).has(handle)) {
+          throw invalid(WORDS.handleTaken(handle), "handle");
+        }
       }
       let rewrite = false;
       if (instructions !== undefined) {
@@ -393,6 +427,10 @@ export class DawgStore {
       const record = textOf(next);
       if (rewrite) await this.#replace(id, INSTRUCTIONS_FILE, instructions ?? "");
       await this.#replace(id, RECORD_FILE, record);
+      if (stored.record.picture.kind === "image" && next.record.picture.kind !== "image") {
+        // A drawing took its place: the person's image is not kept.
+        await rm(path.join(this.folder(id), PICTURE_FILE), { force: true }).catch(() => {});
+      }
       return next;
     });
   }
@@ -402,6 +440,38 @@ export class DawgStore {
     return this.update(id, { instructions });
   }
 
+  /** Puts an image in place of a dawg's picture: the picture itself, never the file it came in. */
+  async setPicture(id: string, bytes: Uint8Array): Promise<StoredDawg> {
+    const png = checkedPicture(bytes);
+    if (png === null) throw invalid(WORDS.pictureNotUsed, "picture");
+    const picture: DawgPicture = {
+      kind: "image",
+      id: createHash("sha256").update(png).digest("hex").slice(0, 16),
+    };
+    await this.get(id);
+    return this.#write(async () => {
+      const stored = await this.get(id);
+      const next = changedRecord(stored, { picture }, this.#now(), false);
+      if (next === null) return stored;
+      const record = textOf(next);
+      // The image first: a record never names one that is not there.
+      await this.#replace(id, PICTURE_FILE, png);
+      await this.#replace(id, RECORD_FILE, record);
+      return next;
+    });
+  }
+
+  /** Changes what holds for every dawg. Nothing is written over a file that cannot be read. */
+  async setSettings(change: Partial<DawgSettings>): Promise<StoredSettings> {
+    return this.#write(async () => {
+      const { raw, problem } = await this.settings();
+      if (raw === null) throw refused(problem ?? WORDS.settingsBroken);
+      await removeTemporaryFiles(this.dir);
+      await replaceFile(path.join(this.dir, SETTINGS_FILE), settingsText(raw, change));
+      return this.settings();
+    });
+  }
+
   /** Deletes a dawg's whole folder, or whatever is in its place. */
   async delete(id: string): Promise<void> {
     const missing = () => invalid(WORDS.noSuchId(visibleLine(id, 40)));
@@ -409,14 +479,25 @@ export class DawgStore {
     await this.#write(async () => {
       const read = await this.#read(id);
       if (read === null) throw missing();
+      const folder = this.folder(id);
+      const isFolder = (await lstat(folder)).isDirectory();
+      // A link, or a file in the folder's place, holds nothing worth putting back.
+      if (this.#takeAway !== undefined && isFolder) {
+        await this.#takeAway(id).catch(() => {});
+        const there = await lstat(folder).then(
+          () => true,
+          (error) => errorCode(error) !== "ENOENT",
+        );
+        if (there) throw refused(WORDS.notTrashed(nameOf(read)));
+        return;
+      }
       const aside = `.gone-${randomBytes(6).toString("hex")}`;
-      await rename(this.folder(id), path.join(this.dir, aside));
+      await rename(folder, path.join(this.dir, aside));
       try {
         // A link is removed, never what it leads to.
         await rm(path.join(this.dir, aside), { recursive: true, force: true });
       } catch {
-        const name = read.kind === "ok" ? read.dawg.record.name : (read.dawg.name ?? id);
-        throw refused(WORDS.deletedInPart(name, `${DAWGS_DIR}/${aside}`));
+        throw refused(WORDS.deletedInPart(nameOf(read), `${DAWGS_DIR}/${aside}`));
       }
     });
   }
@@ -458,10 +539,10 @@ export class DawgStore {
     return parseRecord(id, read);
   }
 
-  async #replace(id: string, file: string, text: string): Promise<void> {
+  async #replace(id: string, file: string, content: string | Uint8Array): Promise<void> {
     const folder = this.folder(id);
     await removeTemporaryFiles(folder);
-    await replaceFile(path.join(folder, file), text);
+    await replaceFile(path.join(folder, file), content);
   }
 
   async #write<T>(change: () => Promise<T>): Promise<T> {
@@ -507,23 +588,25 @@ const LINE_LIMITS: Readonly<Record<DawgLineName, number>> = {
 
 function checkedLine(line: DawgLineName, text: string): string {
   const checked = checkDawgLine(text, LINE_LIMITS[line]);
-  if (!checked.ok) throw invalid(WORDS.line(line, checked.problem));
+  if (!checked.ok) throw invalid(WORDS.line(line, checked.problem), line);
   return checked.line;
 }
 
 function checkedHandle(text: string): string {
   const handle = writtenDawgHandle(text);
   const problem = dawgHandleProblem(handle);
-  if (problem === "form") throw invalid(WORDS.handleForm(visibleLine(text, 40)));
-  if (problem === "reserved") throw invalid(WORDS.handleReserved(handle));
+  if (problem === "form") throw invalid(WORDS.handleForm(visibleLine(text, 40)), "handle");
+  if (problem === "reserved") throw invalid(WORDS.handleReserved(handle), "handle");
   return handle;
 }
 
 function checkedInstructions(text: string): string {
   const bytes = Buffer.byteLength(text, "utf8");
-  if (bytes > DAWG_LIMITS.instructionsBytes) throw invalid(WORDS.instructionsTooLong(bytes));
+  if (bytes > DAWG_LIMITS.instructionsBytes) {
+    throw invalid(WORDS.instructionsTooLong(bytes), "instructions");
+  }
   // Half a character would be written as something else.
-  if (/\0|\p{Cs}/u.test(text)) throw invalid(WORDS.instructionsNotText);
+  if (/\0|\p{Cs}/u.test(text)) throw invalid(WORDS.instructionsNotText, "instructions");
   return text;
 }
 
@@ -537,9 +620,9 @@ function usableEntry(text: string): boolean {
 
 function checkedList(kind: "tools" | "skills", list: DawgList): DawgList {
   if (list === "all") return list;
-  if (list.length > DAWG_LIMITS.listEntries) throw invalid(WORDS.listTooLong(kind));
+  if (list.length > DAWG_LIMITS.listEntries) throw invalid(WORDS.listTooLong(kind), kind);
   const names = [...new Set(list.map((name) => name.trim()))];
-  if (!names.every(usableEntry)) throw invalid(WORDS.listEntry(kind));
+  if (!names.every(usableEntry)) throw invalid(WORDS.listEntry(kind), kind);
   return names;
 }
 
@@ -566,12 +649,24 @@ function handlesOf(dawgs: readonly StoredDawg[], unreadable: readonly Unreadable
   return new Set(handles.filter((handle) => handle !== null));
 }
 
-function newPicture(dawgs: readonly StoredDawg[]): DawgPictureInput {
-  const count = (color: SubagentColor) =>
-    dawgs.filter(({ record: { picture } }) => picture.kind === "drawing" && picture.color === color)
-      .length;
-  const [color = "blue"] = [...COLORS].sort((a, b) => count(a) - count(b));
-  return { kind: "drawing", drawing: "mark", color };
+/** A dawg as a person knows it, one that cannot be used too. */
+function nameOf(read: RecordRead): string {
+  return read.kind === "ok" ? read.dawg.record.name : (read.dawg.name ?? read.dawg.id);
+}
+
+/** The picture of a dawg made with none: its starting role's, or the app's own mark. */
+function newPicture(
+  dawgs: readonly StoredDawg[],
+  role?: Extract<DawgPicture, { kind: "drawing" }>,
+): DawgPicture {
+  const used = dawgs.flatMap(({ record: { picture } }) =>
+    picture.kind === "drawing" ? [picture.color] : [],
+  );
+  return {
+    kind: "drawing",
+    drawing: role?.drawing ?? "mark",
+    color: freeDawgColor(used, role?.color),
+  };
 }
 
 function textOf({ record, raw }: StoredDawg): string {

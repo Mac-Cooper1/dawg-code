@@ -75,29 +75,30 @@ export function utf8(bytes: Uint8Array): string | null {
 }
 
 /** A new file, private to the person, on disk before this resolves. */
-export async function writeNewFile(file: string, text: string): Promise<void> {
+export async function writeNewFile(file: string, content: string | Uint8Array): Promise<void> {
   const handle = await open(file, "wx", 0o600);
   try {
-    await handle.writeFile(text, "utf8");
+    await handle.writeFile(content, "utf8");
     await handle.sync();
   } finally {
     await handle.close();
   }
 }
 
-const TEMPORARY = /^\.(?:dawg\.json|INSTRUCTIONS\.md)\.[0-9a-f]{12}\.tmp$/;
+const TEMPORARY =
+  /^\.(?:dawg\.json|INSTRUCTIONS\.md|picture\.png|settings\.json)\.[0-9a-f]{12}\.tmp$/;
 
 /**
- * Puts `text` at `file` in one step, so a reader sees the old text or the new one. The rename
+ * Puts `content` at `file` in one step, so a reader sees the old file or the new one. The rename
  * replaces whatever is at the name, a link included, without following it.
  */
-export async function replaceFile(file: string, text: string): Promise<void> {
+export async function replaceFile(file: string, content: string | Uint8Array): Promise<void> {
   const temporary = path.join(
     path.dirname(file),
     `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`,
   );
   try {
-    await writeNewFile(temporary, text);
+    await writeNewFile(temporary, content);
     await rename(temporary, file);
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => {});

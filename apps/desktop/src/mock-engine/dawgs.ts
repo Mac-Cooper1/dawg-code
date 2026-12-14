@@ -32,50 +32,56 @@ export const MOCK_STARTING_ROLES: readonly DawgStartingRole[] = [
   {
     id: "lead",
     role: "Lead",
-    description:
-      "Splits a piece of work into parts and brings the results together in one answer. Ask it when a job is bigger than one task.",
+    description: "Splits work among the others and brings the answers together.",
     instructions: "You split a piece of work, see it through and bring back one answer.\n",
     tools: "all",
+    picture: { kind: "drawing", drawing: "shepherd", color: "orange" },
+    names: ["Rex", "Duke", "Sadie"],
   },
   {
     id: "researcher",
     role: "Researcher",
-    description:
-      "Finds and reads sources, and says where each fact came from. Ask it when you need facts you can check.",
+    description: "Finds and reads sources, and says where each fact came from.",
     instructions: "You find things out, and you say how you know.\n",
     tools: FILES_AND_WEB,
+    picture: { kind: "drawing", drawing: "hound", color: "blue" },
+    names: ["Scout", "Finn", "Nell"],
   },
   {
     id: "writer",
     role: "Writer",
-    description:
-      "Drafts and edits letters, posts and pages. Ask it for a first draft, or to tidy one you have.",
+    description: "Drafts and edits in your voice: release notes, posts, emails.",
     instructions: "You draft and edit text so that it sounds like the person who will sign it.\n",
     tools: FILES_AND_WEB,
+    picture: { kind: "drawing", drawing: "spaniel", color: "yellow" },
+    names: ["Biscuit", "Poppy", "Wren"],
   },
   {
     id: "reviewer",
     role: "Reviewer",
-    description:
-      "Reads work and says what is wrong with it, the most serious first. Ask it before something goes out.",
+    description: "Reads work and says what is wrong with it, the most serious first.",
     instructions: "You read work and say what is wrong with it.\n",
     tools: [...FILES_AND_WEB, "Bash"],
+    picture: { kind: "drawing", drawing: "terrier", color: "purple" },
+    names: ["Juniper", "Olive", "Tilly"],
   },
   {
     id: "planner",
     role: "Planner",
-    description:
-      "Turns a goal into steps and keeps the list up to date. Ask it when a goal needs a plan, or a plan has slipped.",
+    description: "Turns a goal into steps, and keeps the list up to date.",
     instructions: "You turn a goal into steps someone can follow, and you keep the list true.\n",
     tools: FILES_AND_WEB,
+    picture: { kind: "drawing", drawing: "poodle", color: "pink" },
+    names: ["Hazel", "Otis", "June"],
   },
   {
     id: "builder",
     role: "Builder",
-    description:
-      "Writes and runs code, and tests it before it reports. Ask it to build, fix or change something.",
+    description: "Writes and runs code in its own folder, and tests it before it reports.",
     instructions: "You write code, and you run it.\n",
     tools: "all",
+    picture: { kind: "drawing", drawing: "bulldog", color: "green" },
+    names: ["Moose", "Tank", "Daisy"],
   },
 ];
 

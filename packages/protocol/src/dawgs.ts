@@ -60,8 +60,22 @@ export const RESERVED_DAWG_HANDLES: readonly string[] = ["all", "you"];
 export const DawgModeSchema = PermissionModeSchema.exclude(["bypassPermissions"]);
 export type DawgMode = z.infer<typeof DawgModeSchema>;
 
-/** The drawings that come with dawg-code. `mark` is the app's own mark. */
-export const DAWG_DRAWINGS = ["mark"] as const;
+/**
+ * The drawings that come with dawg-code: `mark`, the app's own (shown as the bulldog), and since
+ * milestone 4 one head for each of these breeds.
+ */
+export const DAWG_DRAWINGS = [
+  "mark",
+  "bulldog",
+  "hound",
+  "shepherd",
+  "terrier",
+  "poodle",
+  "spaniel",
+  "husky",
+  "dachshund",
+] as const;
+export type DawgDrawing = (typeof DAWG_DRAWINGS)[number];
 
 /**
  * A drawing in one of the eight subagent colours. `drawing` is a name rather than an enum, so a
@@ -73,10 +87,17 @@ export const DawgDrawingSchema = z.object({
   color: SubagentColorSchema,
 });
 
-/** `image`: a picture the person chose, kept in the dawg's folder. None can be set yet. */
+/** `image`: a picture the person chose, kept in the dawg's folder (`dawg.picture`, dawg-tab.ts). */
 export const DawgPictureSchema = z.discriminatedUnion("kind", [
   DawgDrawingSchema,
-  z.object({ kind: z.literal("image") }),
+  z.object({
+    kind: z.literal("image"),
+    /** Added (milestone 4): tells one image from another, so a client knows when to ask again. */
+    id: z
+      .string()
+      .regex(/^[0-9a-f]{16}$/)
+      .optional(),
+  }),
 ]);
 export type DawgPicture = z.infer<typeof DawgPictureSchema>;
 
@@ -163,6 +184,10 @@ export const DawgStartingRoleSchema = z.object({
   description: z.string(),
   instructions: z.string(),
   tools: DawgListSchema,
+  /** Added (milestone 4): its drawing, and the colour it has while no dawg has that one. */
+  picture: DawgDrawingSchema.optional(),
+  /** Added (milestone 4): names to suggest, the first that is free. */
+  names: z.array(z.string()).optional(),
 });
 export type DawgStartingRole = z.infer<typeof DawgStartingRoleSchema>;
 
@@ -226,7 +251,10 @@ export const DawgCreateMethod = {
     /** Made from the name when absent. One given must be free. */
     handle: z.string().optional(),
     instructions: z.string().optional(),
-    /** Absent: the drawing `mark`, in the colour fewest dawgs have. */
+    /**
+     * Absent: the starting role's drawing, in its colour while no dawg has that one; else the
+     * drawing `mark`, in the colour fewest dawgs have.
+     */
     picture: DawgPictureInputSchema.optional(),
     tools: DawgListSchema.optional(),
     skills: DawgListSchema.optional(),
@@ -261,7 +289,10 @@ export const DawgSetInstructionsMethod = {
   result: DawgResultSchema,
 };
 
-/** Deletes a dawg's whole folder, for good. Works on one that cannot be read, too. */
+/**
+ * Deletes a dawg's whole folder, for good, or to the Trash where the engine was given one to use
+ * (the app's was). Works on one that cannot be read, too.
+ */
 export const DawgDeleteMethod = { params: DawgIdParamsSchema, result: z.object({}) };
 
 export const DawgStartingRolesMethod = {

@@ -17,9 +17,16 @@ export type RuntimeErrorCode =
 export class RuntimeError extends Error {
   override name = "RuntimeError";
   readonly code: RuntimeErrorCode;
+  /** Added (Phase 6, milestone 4): what a client gets beside the message. Never a path. */
+  readonly data?: Readonly<Record<string, unknown>>;
 
-  constructor(code: RuntimeErrorCode, message: string, options?: { cause?: unknown }) {
+  constructor(
+    code: RuntimeErrorCode,
+    message: string,
+    options?: { cause?: unknown; data?: Readonly<Record<string, unknown>> },
+  ) {
     super(message, options);
     this.code = code;
+    if (options?.data !== undefined) this.data = options.data;
   }
 }

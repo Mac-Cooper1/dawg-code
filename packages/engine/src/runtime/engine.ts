@@ -141,7 +141,11 @@ export class Engine {
       ...(options.durability === undefined ? {} : { durability: options.durability }),
     });
     this.dawgs = new DawgRoster({
-      store: new DawgStore({ dataRoot: options.storeRoot, now: clock }),
+      store: new DawgStore({
+        dataRoot: options.storeRoot,
+        now: clock,
+        ...(options.takeDawgAway === undefined ? {} : { takeAway: options.takeDawgAway }),
+      }),
       now: clock,
     });
     this.#ctx = {

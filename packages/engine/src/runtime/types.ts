@@ -99,6 +99,11 @@ export const DEFAULT_RUNTIME_LIMITS: Omit<RuntimeLimits, keyof LoopLimits> = {
 export interface EngineOptions {
   /** The data root, normally `~/.dawg`. Tests use a temporary directory. */
   storeRoot: string;
+  /**
+   * Added (Phase 6, milestone 4): takes a deleted dawg's folder away by its id, in place of
+   * removing it for good: the app moves it to the Trash (../dawgs/store.ts).
+   */
+  takeDawgAway?: (dawgId: string) => Promise<void>;
   /** The person's home directory: user settings, instruction files and `~` in rules. */
   homeDir: string;
   models: ModelProvider;

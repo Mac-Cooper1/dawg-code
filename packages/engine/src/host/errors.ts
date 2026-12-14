@@ -61,7 +61,7 @@ export function toRpcError(error: unknown, context: ErrorContext): RpcError {
     return new RpcError(error.code, clean(error.message), error.data);
   }
   if (error instanceof RuntimeError) {
-    return new RpcError(RUNTIME_CODES[error.code], clean(error.message));
+    return new RpcError(RUNTIME_CODES[error.code], clean(error.message), error.data);
   }
   if (error instanceof CommandError) {
     return new RpcError(

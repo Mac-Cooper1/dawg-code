@@ -6,6 +6,7 @@
 import type { Handlers, MethodResult, RosterEvent } from "@dawg/protocol";
 import { toDawg } from "./record.ts";
 import { type DawgRoster, listResult } from "./roster.ts";
+import type { StoredSettings } from "./settings.ts";
 import { STARTING_ROLES } from "./words.ts";
 
 /** One connection's watch. */
@@ -62,7 +63,15 @@ type DawgHandlers = Pick<
   | "dawg.setInstructions"
   | "dawg.delete"
   | "dawg.startingRoles"
+  | "dawg.settings"
+  | "dawg.setSettings"
+  | "dawg.setPicture"
+  | "dawg.picture"
 >;
+
+function settingsResult({ settings, problem }: StoredSettings): MethodResult<"dawg.settings"> {
+  return { settings, problem };
+}
 
 export function dawgHandlers(roster: DawgRoster, channel: RosterChannel): DawgHandlers {
   const { store } = roster;
@@ -99,5 +108,16 @@ export function dawgHandlers(roster: DawgRoster, channel: RosterChannel): DawgHa
       return {};
     },
     "dawg.startingRoles": () => ({ roles: [...STARTING_ROLES] }),
+    // Milestone 4: the roster's order, and pictures the person chose.
+    "dawg.settings": async () => settingsResult(await store.settings()),
+    "dawg.setSettings": async (change) => settingsResult(await store.setSettings(change)),
+    "dawg.setPicture": async ({ dawgId, image }) => {
+      const dawg = toDawg(await store.setPicture(dawgId, Buffer.from(image, "base64")));
+      await roster.changed();
+      return { dawg };
+    },
+    "dawg.picture": async ({ dawgId }) => ({
+      image: (await store.picture(dawgId))?.toString("base64") ?? null,
+    }),
   };
 }

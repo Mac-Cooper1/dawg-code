@@ -3,8 +3,9 @@
  * data root is: what a dawg is told to do and may do must change only by the person's act.
  *
  * Protected, under `<data root>/dawgs/`:
- * - each file a person's word is kept in, at its own place: `ABOUT.md` and `host.lock`,
- *   `<id>/dawg.json`, `<id>/INSTRUCTIONS.md` and `<id>/jobs.json`, `groups/<id>/group.json`;
+ * - each file a person's word is kept in, at its own place: `ABOUT.md`, `settings.json` and
+ *   `host.lock`, `<id>/dawg.json`, `<id>/INSTRUCTIONS.md`, `<id>/picture.png` and `<id>/jobs.json`,
+ *   `groups/<id>/group.json`;
  * - the folders that hold them, as entries: making, renaming or removing one makes, swaps or
  *   removes a dawg. What else is in them is not: a file of the same name inside a dawg's home, its
  *   memory or a chat is an ordinary file, and so is one anywhere outside `dawgs/`.
@@ -15,7 +16,16 @@ import path from "node:path";
 import { comparable, type PathResolver } from "./paths.ts";
 
 const FILES: ReadonlySet<string> = new Set(
-  ["dawg.json", "INSTRUCTIONS.md", "ABOUT.md", "group.json", "jobs.json", "host.lock"].map(folded),
+  [
+    "dawg.json",
+    "INSTRUCTIONS.md",
+    "picture.png",
+    "ABOUT.md",
+    "settings.json",
+    "group.json",
+    "jobs.json",
+    "host.lock",
+  ].map(folded),
 );
 const GROUPS = "groups";
 
