@@ -84,7 +84,7 @@ describe("output formats", () => {
     expect(out.usage.totals.requests).toBe(2);
   });
 
-  it("stream-json prints every protocol event as one line, and nothing else", async () => {
+  it("stream-json prints every protocol event as one line, then the result line", async () => {
     h = await startHarness({ script: [text(["Hel", "lo"])] });
     const result = await h.run([
       "-p",
@@ -94,7 +94,31 @@ describe("output formats", () => {
       ...endpointArgs(),
     ]);
     expect(result.code).toBe(EXIT.ok);
-    const events = jsonLines(result.stdout);
+    const lines = jsonLines(result.stdout);
+    // Round 9: the last line is the result, in the Agent SDK's shape; every other is an event.
+    const last = lines.at(-1) as unknown as Record<string, unknown>;
+    expect(last).toMatchObject({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: "Hello",
+      num_turns: 1,
+      stop_reason: "end_turn",
+      total_cost_usd: 0,
+      permission_denials: [],
+    });
+    expect(last.uuid).toMatch(/^[0-9a-f-]{36}$/);
+    expect(Object.keys(last.usage as object)).toEqual([
+      "input_tokens",
+      "output_tokens",
+      "cache_read_input_tokens",
+      "cache_creation_input_tokens",
+    ]);
+    expect(last).not.toHaveProperty("event");
+    expect(last).not.toHaveProperty("structured_output");
+    const events = lines.slice(0, -1);
+    expect(events.every((e) => typeof e.event === "string" && "payload" in e)).toBe(true);
+    expect(last.session_id).toBe(events[0]?.payload.sessionId);
     const names = events.map((e) => e.event);
     expect(names).toEqual(
       expect.arrayContaining([
@@ -156,7 +180,15 @@ describe("exit codes", () => {
     child.process.kill("SIGINT");
     const result = await child.exited;
     expect(result.code).toBe(EXIT.interrupted);
-    const events = jsonLines(result.stdout);
+    const lines = jsonLines(result.stdout);
+    // Round 9: the result line says it was interrupted; the events before it end as before.
+    expect(lines.at(-1)).toMatchObject({
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      errors: ["The turn was interrupted."],
+    });
+    const events = lines.slice(0, -1);
     expect(events.at(-1)?.event).toBe("session.status");
     expect(events.find((e) => e.event === "turn.finished")?.payload).toMatchObject({
       stopReason: "interrupted",
@@ -177,6 +209,21 @@ describe("termination", () => {
     const result = await child.exited;
     expect(result.code).toBe(EXIT.terminated);
     expect(JSON.parse(result.stdout)).toMatchObject({ stopReason: "interrupted", isError: true });
+  }, 60_000);
+
+  it("writes no result line to stream-json after SIGTERM", async () => {
+    h = await startHarness({ script: [stalled(text("never ends"))] });
+    const harness = h;
+    const child = h.spawn(["-p", "wait", "--output-format", "stream-json", ...endpointArgs()]);
+    child.process.stdin?.end();
+    await until(() => harness.mock.chatRequests.length > 0, "the model's request", 25_000);
+    child.process.kill("SIGTERM");
+    const result = await child.exited;
+    expect(result.code).toBe(EXIT.terminated);
+    // Round 9: as the docs say of a turn stopped that way, it records no result.
+    const lines = jsonLines(result.stdout) as unknown as Record<string, unknown>[];
+    expect(lines.some((line) => line.event === "turn.finished")).toBe(true);
+    expect(lines.some((line) => line.type === "result")).toBe(false);
   }, 60_000);
 });
 
@@ -199,6 +246,18 @@ describe("unattended permissions", () => {
     const finished = jsonLines(denied.stdout).find((e) => e.event === "tool.finished");
     expect(finished?.payload).toMatchObject({ toolName: "Write", outcome: "denied" });
     expect(jsonLines(denied.stdout).some((e) => e.event === "permission.requested")).toBe(false);
+    // Round 9: the result line lists the refused call, as the SDK's result does.
+    expect(jsonLines(denied.stdout).at(-1)).toMatchObject({
+      type: "result",
+      subtype: "success",
+      permission_denials: [
+        {
+          tool_name: "Write",
+          tool_use_id: finished?.payload.toolCallId,
+          tool_input: { file_path: "out.txt", content: "written\n" },
+        },
+      ],
+    });
     await expect(readFile(path.join(h.project, "out.txt"), "utf8")).rejects.toThrow();
 
     const allowed = await h.run(["-p", "write", "--allowedTools", "Write", ...endpointArgs()]);
