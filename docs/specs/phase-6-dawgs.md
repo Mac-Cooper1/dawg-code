@@ -1,6 +1,6 @@
 # Phase 6 — Dawgs
 
-_Draft spec, 2026-12-09. Revised 2026-12-11 after the owner answered question 1 (Open questions). Roadmap: [PLAN.md](../../PLAN.md) section 9. Shared conventions: [README](README.md)._
+_Drafted 2026-12-09. Revised 2026-12-11 after the owner answered question 1 (Open questions). Approved by the owner on 2026-12-14, and being built: each milestone's note is under As built. Roadmap: [PLAN.md](../../PLAN.md) section 9. Shared conventions: [README](README.md)._
 
 ## Outcome
 
@@ -727,6 +727,50 @@ What each stretch gives:
 - **17 to 20:** the rest, and the release.
 
 The tab is whole after milestone 5, 6, 8 or 9: the phase can pause at any of them. Milestones 10 and 11 are about the model, not the tab, so they can be built beside 4 to 9. If a change of speaker proves too slow (Open questions), the saved prefix of milestone 11 moves ahead of milestone 7.
+
+### As built
+
+One note per milestone: what settled or changed something above, and what is left.
+
+#### Milestone 1: records and roles
+
+Not built yet.
+
+#### Milestone 2: chats and memory
+
+Not built yet.
+
+#### Milestone 3: confinement
+
+Not built yet.
+
+#### Milestone 4: the tab
+
+Not built yet.
+
+#### Milestone 5: memory in the tab
+
+Not built yet.
+
+#### Milestone 6: handoffs that wait
+
+Not built yet.
+
+#### Milestone 7: group chats
+
+Not built yet.
+
+#### Milestone 8: group chats in the tab
+
+Not built yet.
+
+#### Milestone 9: making a dawg by asking
+
+Not built yet.
+
+#### Milestone 10: priorities
+
+Not built yet.
 
 ## Testing
 
