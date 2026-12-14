@@ -2,9 +2,14 @@
  * Auto mode's classifier: one request per action to the helper model when there is one, or the
  * main model otherwise, through the session's side client (never the conversation's own slots or
  * cache). It returns allow or ask; every way it can fail returns ask, with `answered: false`.
+ *
+ * Round 9: when the session has memory files (CLAUDE.md), an allow is followed by a second
+ * request that gives the check those files, which can only turn the allow into an ask
+ * (./memory.ts says why and how). One time limit covers both.
  */
 import type { ModelClient, ModelUsage } from "../../contracts/model.ts";
 import type { AutoModeLists } from "./defaults.ts";
+import { boundedMemory, type MemoryFileView, memoryCheckUserText } from "./memory.ts";
 import {
   boundedData,
   type ClassifierInput,
@@ -46,6 +51,13 @@ export interface ClassifyOptions {
   onUsage?(usage: ModelUsage): void;
   /** For tests: the fence token. */
   token?: string;
+  /**
+   * Round 9: the session's memory files, the person's first. After an allow they are given in a
+   * second request, which can only turn it into an ask (./memory.ts). None: one request.
+   */
+  memory?: readonly MemoryFileView[];
+  /** For tests: the memory files' fence token. */
+  memoryToken?: string;
 }
 
 /** One check's time limit. A local helper answers a short request well inside it. */
@@ -98,18 +110,15 @@ export async function classify(options: ClassifyOptions): Promise<AutoVerdict> {
       : {}),
   };
 
-  const request = async (): Promise<AutoVerdict> => {
+  const system = classifierSystemText(options.lists);
+  const ask1 = async (userText: string): Promise<AutoVerdict> => {
     let content: string | null = null;
     let finish: string | null = null;
     let toolCalls = 0;
     for await (const event of target.client.stream({
       messages: [
-        { role: "system", content: classifierSystemText(options.lists) },
-        {
-          role: "user",
-          kind: "prompt",
-          content: [{ type: "text", text: classifierUserText(data, token) }],
-        },
+        { role: "system", content: system },
+        { role: "user", kind: "prompt", content: [{ type: "text", text: userText }] },
       ],
       tools: [],
       maxOutputTokens: MAX_OUTPUT_TOKENS,
@@ -135,6 +144,18 @@ export async function classify(options: ClassifyOptions): Promise<AutoVerdict> {
     const verdict = parseVerdict(content);
     if (verdict === null) return ask(NOT_IN_FORM);
     return { ...verdict, answered: true };
+  };
+
+  const memory = options.memory ?? [];
+  const request = async (): Promise<AutoVerdict> => {
+    const first = await ask1(classifierUserText(data, token));
+    // Round 9: the memory files can only take an allow back, so an ask needs no second look.
+    if (first.decision !== "allow" || memory.length === 0) return first;
+    const second = await ask1(
+      memoryCheckUserText(data, token, boundedMemory(memory), options.memoryToken ?? freshToken()),
+    );
+    if (second.decision === "ask") return second;
+    return first;
   };
 
   // The first of: the answer, the time limit, the turn stopping. The limit holds even against a

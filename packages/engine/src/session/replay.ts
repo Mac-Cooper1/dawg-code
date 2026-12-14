@@ -16,6 +16,8 @@ export interface SessionState {
   archived: boolean;
   tasks: TaskItem[];
   additionalDirectories: string[];
+  /** Added (round 9): the working directories the person added; absent in older sessions. */
+  personDirectories?: string[];
   /** Added (Phase 4, round 5): the agent the session runs as; absent or null for none. */
   agent?: string | null;
   /** Added (round 5, review): the mode is the agent's, worked out again at each opening. */

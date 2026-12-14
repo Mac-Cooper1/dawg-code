@@ -26,7 +26,7 @@
  */
 import type { AgentDefinition, HookDefinition } from "@dawg/compat";
 import { agentInitialPromptNeedsConsent, mainSessionAgentHooks, toolNameOf } from "@dawg/compat";
-import type { PermissionMode } from "@dawg/protocol";
+import type { CompatSource, PermissionMode } from "@dawg/protocol";
 import type { AnyTool } from "../contracts/tools.ts";
 import { CORE_INSTRUCTIONS } from "../prompt/core.ts";
 import { NOTE_CLOSE, NOTE_OPEN } from "../prompt/notes.ts";
@@ -47,6 +47,11 @@ export interface MainAgent {
   agentTypes: readonly string[] | null;
   /** Allow rules its tools grant while it runs (entries with a specifier). */
   grants: readonly string[];
+  /**
+   * Round 9 review: the file it comes from (null for a built-in), so a project's agent's grants
+   * count as the project's rules in auto mode (../permissions/auto/rules.ts, `grantedFrom`).
+   */
+  source?: CompatSource | null;
   /** Its own mode, when it may take effect; null for none. */
   permissionMode: PermissionMode | null;
   /** `effort` as written; the engine maps it onto the model's levels. */
@@ -213,6 +218,7 @@ export async function resolveMainAgent(input: {
     spawns,
     agentTypes: spawns ? agentTypesOf(listed ?? []) : null,
     grants: approved || !spec.projectCode ? spec.grants : [],
+    source: spec.source,
     permissionMode:
       mode === null || (spec.projectCode && !approved && !spec.readOnly) ? null : mode,
     effort: spec.effort ?? null,

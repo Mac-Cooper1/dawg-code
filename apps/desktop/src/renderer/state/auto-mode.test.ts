@@ -50,6 +50,34 @@ describe("Shift+Tab and auto mode", () => {
     expect(engine.callsOf("session.setMode").at(-1)).toEqual({ sessionId: "s1", mode: "default" });
   });
 
+  it("moves one mode on for each press, however quick", async () => {
+    const engine = new FakeEngine();
+    engine.addSession("s1", { mode: "default" });
+    const h = await started(engine);
+    await vi.waitFor(() => expect(h.store.getState().sessions.s1?.summary.mode).toBe("default"));
+    const { cycleMode } = h.store.getState().actions;
+    await Promise.all([cycleMode("s1"), cycleMode("s1")]);
+    expect(engine.callsOf("session.setMode").map((call) => call.mode)).toEqual([
+      "acceptEdits",
+      "plan",
+    ]);
+    expect(h.store.getState().sessions.s1?.summary.mode).toBe("plan");
+  });
+
+  it("goes past a refused auto mode when the next press comes before the refusal", async () => {
+    const engine = new FakeEngine();
+    engine.addSession("s1", { mode: "plan" });
+    engine.overrides["session.setMode"] = (params) => {
+      if (params.mode === "auto") throw new RpcError(ErrorCodes.InvalidState, REFUSAL);
+      return { mode: params.mode };
+    };
+    const h = await started(engine);
+    await vi.waitFor(() => expect(h.store.getState().sessions.s1?.summary.mode).toBe("plan"));
+    const { cycleMode } = h.store.getState().actions;
+    await Promise.all([cycleMode("s1"), cycleMode("s1")]);
+    expect(engine.callsOf("session.setMode").map((call) => call.mode)).toEqual(["auto", "default"]);
+  });
+
   it("says why auto mode was refused, keeps the mode, and goes past auto next time", async () => {
     const engine = new FakeEngine();
     engine.addSession("s1", { mode: "plan" });

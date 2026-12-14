@@ -5,6 +5,11 @@
  * and, for a project under ~/code, its `autoMode` named as not used. The rules are a short
  * stand-in for dawg's own (engine `permissions/auto/defaults.ts`); nothing is read from disk, and
  * the review is a fixed text, sent only when asked for.
+ *
+ * Round 9: Claude Code's file names a model for the check (`CLAUDE_CODE_AUTO_MODE_MODEL`), which
+ * the page says is mapped. The first review answers at once; a later one keeps "thinking" until
+ * it is stopped (the request cancelled) or the engine's two minutes run out, so the page's Cancel
+ * can be tried and covered end to end.
  */
 import type { MethodResult } from "@dawg/protocol";
 
@@ -27,10 +32,14 @@ const DEFAULTS = {
 };
 
 const OWN_ALLOW = "Restarting the dev server with npm run dev is fine.";
+/** Round 9: the engine's limit on one review (engine `CRITIQUE_TIMEOUT_MS`). */
+const REVIEW_LIMIT_MS = 120_000;
 const OWN_ENVIRONMENT = "Source control: git.example.com/acme and every repository under it.";
 
 export class MockAutoModeRules {
   readonly #home: string;
+  /** Round 9: reviews asked for so far; only the first answers at once. */
+  #reviews = 0;
 
   constructor(homeDir: string) {
     this.#home = homeDir.replace(/\/+$/, "");
@@ -88,10 +97,38 @@ export class MockAutoModeRules {
         : [],
       classifyAllShell: false,
       disabled: false,
+      model: { asked: "claude-sonnet-4-6", from: claude },
     };
   }
 
-  critique(): MethodResult<"autoMode.critique"> {
+  /**
+   * The review. Round 9: after the first, it answers only when `signal` stops it (the request was
+   * cancelled, so the answer is not read) or after the engine's limit, as the engine would.
+   */
+  async critique(signal?: AbortSignal): Promise<MethodResult<"autoMode.critique">> {
+    this.#reviews += 1;
+    if (this.#reviews > 1) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, REVIEW_LIMIT_MS);
+        // A pending review never keeps the engine host's process alive.
+        (timer as { unref?: () => void }).unref?.();
+        signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+      return {
+        kind: "failed",
+        reason:
+          signal?.aborted === true
+            ? "The review was stopped."
+            : "The review took longer than 120 s.",
+      };
+    }
     return {
       kind: "reviewed",
       text: `allow 1 ("${OWN_ALLOW}") is clear and narrow.\n\nenvironment 1 names a host and the repositories under it; it reads as trusted infrastructure, as intended.`,

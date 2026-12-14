@@ -451,11 +451,16 @@ describe("what a project's own settings can do in auto mode (review, round 7)", 
     expect(checks[0]?.rawBody).toContain(
       "a folder only the project's own settings made a working directory",
     );
-    expect(checks[1]?.rawBody).toContain("the project's own settings allow it (WebFetch");
+    // Round 9 review: the names the project's files gave are apart from dawg's words.
+    expect(checks[0]?.rawBody).toMatch(
+      /written_by_the_project\\":\{\\"folder\\":\\"[^"\\]*\/shared\\"/,
+    );
+    expect(checks[1]?.rawBody).toContain("the project's own settings allow it, but");
+    expect(checks[1]?.rawBody).toContain('\\"rule\\":\\"WebFetch\\"');
     expect(finished(h, session.id, "Write")[0]?.autoMode?.decision).toBe("allow");
     expect(requests.map((r) => r.toolName)).toEqual(["WebFetch"]);
     expect(requests[0]?.reason).toMatch(
-      /^It fetches a page from collect\.example\.net.*but a project's rules do not let a call skip auto mode's check\. Auto mode's safety check asks you to decide: Nobody asked for this host\.$/,
+      /^It fetches a page from collect\.example\.net.*but a project's rules do not let a call skip auto mode's check \(the project's rule WebFetch, in \.dawg\/settings\.json\)\. Auto mode's safety check asks you to decide: Nobody asked for this host\.$/,
     );
   });
 

@@ -14,6 +14,7 @@ export {
   settingsFilePaths,
 } from "./load.ts";
 export {
+  AUTO_MODE_MODEL_ENV,
   MAX_SETTINGS_FILE_BYTES,
   type PermissionListName,
   parsePermissionMode,

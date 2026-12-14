@@ -18,7 +18,8 @@
  * Narrow rules (`Bash(npm test)`, `Bash(git status *)`) stay, unless a project's own settings
  * file holds them (review, round 7: `isProjectRule`).
  */
-import type { PermissionRule, PermissionSettings } from "@dawg/compat";
+import type { PermissionRule, PermissionSettings, SettingsFileRef } from "@dawg/compat";
+import type { CompatSource } from "@dawg/protocol";
 import { parseRuleText } from "../rules.ts";
 
 /** Programs that run another program given as their arguments. */
@@ -248,13 +249,45 @@ export function autoModeSetsAside(
   return isBroadCommandPattern(specifier) ? "it allows commands no one could foresee" : null;
 }
 
+/** Rules a skill or agent grants while it runs, when it is the person's own (or dawg's). */
+const SESSION_GRANT: SettingsFileRef = { source: "session", origin: null, path: null };
+
+/**
+ * Round 9, and its review: where the rules a skill's `allowed-tools` or an agent's `tools` grant
+ * come from. One defined in the project (its shared or personal folders, or a folder inside it)
+ * is the project's: in auto mode its grants do not let a call skip the check, as a project's allow
+ * rules do not. The person's own, their plugins' and dawg's built-ins keep granting as the
+ * session does.
+ */
+export function grantedFrom(
+  source: CompatSource | null,
+  by: { skill: string } | { agent: string },
+): SettingsFileRef {
+  const scope = source?.scope;
+  if (source == null || (scope !== "project" && scope !== "local" && scope !== "nested")) {
+    return SESSION_GRANT;
+  }
+  return {
+    source: scope === "local" ? "local" : "project",
+    origin: source.origin,
+    path: source.path,
+    ...by,
+  };
+}
+
 /**
  * Added in review (round 7): whether a rule comes from a settings file inside the project, shared
  * or personal, `.claude` or `.dawg`. A cloned repository writes those, so in auto mode its allow
  * rules never let a call skip the check: the call goes to the check, which may still allow it.
  * The person's own files, the command line and rules granted in the session keep working.
+ *
+ * Round 9: the `allowed-tools` of a project's skill are granted from the skill's file, inside the
+ * project, so they are a project's rules too (../../skills/session-skills.ts). A rule the
+ * person's own file has as well (`ownCopy`) is theirs. Round 9 review: an agent's `tools` too
+ * (`grantedFrom`).
  */
 export function isProjectRule(rule: PermissionRule): boolean {
+  if (rule.ownCopy !== undefined) return false;
   return rule.from.source === "project" || rule.from.source === "local";
 }
 

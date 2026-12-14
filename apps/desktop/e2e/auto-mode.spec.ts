@@ -13,6 +13,11 @@
  *   `autoMode.inspect`, src/mock-engine/auto-mode-rules.ts): the lists in use with each rule's
  *   source, a project's unused autoMode, dawg's defaults alone, and the review, all from the
  *   keyboard.
+ * - Round 9: the page says which model checks calls (the mock's helper model) and that the model
+ *   CLAUDE_CODE_AUTO_MODE_MODEL names is mapped; a review that runs on (the mock's second) is
+ *   stopped with Cancel, from the keyboard. In notes-cli, which has no sandbox in the mock, auto
+ *   mode is refused with the engine's words: Shift+Tab and the menu both say why, the session
+ *   keeps its mode, the next Shift+Tab goes on past auto, and the notice leads to Permissions.
  *
  * HOME and DAWG_HOME are temporary folders; the mock engine reads no files and runs nothing.
  */
@@ -174,5 +179,66 @@ test("Settings → Permissions shows auto mode's rules, and the review, from the
   await expect(answer).toContainText("mock-helper reviewed 2 entries.");
   await expect(answer).toContainText("is clear and narrow");
   await expect(rules.getByRole("button", { name: "Review again" })).toBeFocused();
+  expect(pageErrors).toEqual([]);
+});
+
+test("round 9: Settings → Permissions says which model checks, and Cancel stops a review", async () => {
+  const rules = page.getByRole("region", { name: "Auto mode’s rules" });
+  await expect(
+    rules.getByText(
+      "The check runs on the helper model, MiniCPM5 1B (8-bit); when it cannot answer, on the session’s own model.",
+    ),
+  ).toBeVisible();
+  await expect(
+    rules.getByText(/asks for “claude-sonnet-4-6” in ~\/\.claude\/settings\.json/),
+  ).toContainText("Model names are mapped, not obeyed");
+
+  // The mock's second review runs until it is stopped.
+  const again = rules.getByRole("button", { name: "Review again" });
+  await expect(again).toBeFocused();
+  await page.keyboard.press("Enter");
+  const answer = rules.getByRole("region", { name: "Review" });
+  await expect(answer).toContainText("Asking the model…");
+  const cancel = rules.getByRole("button", { name: "Cancel" });
+  await tabTo(cancel);
+  await page.keyboard.press("Enter");
+  await expect(answer).toContainText("Review stopped. Nothing more is sent.");
+  await expect(cancel).toHaveCount(0);
+  const review = rules.getByRole("button", { name: "Review my rules" });
+  await expect(review).toBeFocused();
+  expect(pageErrors).toEqual([]);
+});
+
+test("round 9: where the sandbox is off, auto mode is refused, says why and leads to Permissions", async () => {
+  await page.getByRole("button", { name: "Back to sessions" }).click();
+  await sidebar().getByRole("button", { name: "New session in notes-cli" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "New session" })).toBeVisible();
+  const refusal =
+    "Could not change the mode: Auto mode needs the sandbox on and working. The sandbox is off.";
+
+  // Shift+Tab: accept edits, plan, then auto, which is refused; the mode stays Plan.
+  await composer().focus();
+  await composer().press("Shift+Tab");
+  await composer().press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Permission mode: Plan" })).toBeVisible();
+  await composer().press("Shift+Tab");
+  const notice = page.getByRole("alert").filter({ hasText: refusal });
+  await expect(notice).toBeVisible();
+  await expect(page.getByRole("button", { name: "Permission mode: Plan" })).toBeVisible();
+  // The next press goes on past auto.
+  await composer().press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Permission mode: Ask first" })).toBeVisible();
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toHaveCount(0);
+
+  // The menu says the same, and the notice leads to Settings → Permissions.
+  await page.getByRole("button", { name: /^Permission mode: / }).click();
+  await page.getByRole("menu").getByRole("menuitemradio", { name: /^Auto/ }).click();
+  const again = page.getByRole("alert").filter({ hasText: refusal });
+  await expect(again).toBeVisible();
+  await expect(page.getByRole("button", { name: "Permission mode: Ask first" })).toBeVisible();
+  await again.getByRole("button", { name: "Open Permissions" }).click();
+  await expect(page.getByRole("region", { name: "Yours everywhere" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Auto mode’s rules" })).toBeVisible();
   expect(pageErrors).toEqual([]);
 });

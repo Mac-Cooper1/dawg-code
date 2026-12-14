@@ -23,12 +23,25 @@ export interface SettingsFileRef {
   origin: SettingsOrigin | null;
   /** Absolute path, or null for sources that are not files. */
   path: string | null;
+  /**
+   * Added (Phase 5, round 9): set on a rule a skill's `allowed-tools` grants, by the skill's
+   * name, so a project's skill is named as such (engine `permissions/auto/rules.ts`).
+   */
+  skill?: string;
+  /** Round 9 review: set on a rule an agent's `tools` grant, by the agent's name, likewise. */
+  agent?: string;
 }
 
 /** One permission rule exactly as written, for example `Bash(npm run test *)`. */
 export interface PermissionRule {
   rule: string;
   from: SettingsFileRef;
+  /**
+   * Added (Phase 5, round 9): the person's own file (or the command line) that has the same rule
+   * too, when `from` is a project's file, which is found first. The rule is then the person's
+   * own: auto mode lets it work as their rules do (engine `permissions/auto/rules.ts`).
+   */
+  ownCopy?: SettingsFileRef;
 }
 
 export interface PermissionSettings {
@@ -115,6 +128,14 @@ export interface AutoModeSettings {
    * dawg does not have; since it only takes a mode away, any file may set it.
    */
   disabled: boolean;
+  /**
+   * Added (Phase 5, round 9): `CLAUDE_CODE_AUTO_MODE_MODEL` from the command line's `env` or the
+   * person's own files, and the file it is in (`"<command line>"` for the flags); null when
+   * neither sets it. A project's file is not read for it. The name is mapped, not obeyed: the
+   * check runs on the helper model, else the session's (engine `permissions/auto/model.ts`).
+   * Absent where settings were built by hand: none.
+   */
+  model?: { name: string; from: string } | null;
 }
 
 export interface SchedulingSwitches {

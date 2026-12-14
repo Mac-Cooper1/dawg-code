@@ -4,6 +4,8 @@
  * directory, with the Bash tool's default timeout; its output replaces the placeholder. A
  * non-zero exit fails the whole invocation, except exit 1 from commands that use it for "no
  * match" or "differs" (grep, rg, diff and the like). Permission is checked by the caller.
+ * Round 9 review: when the session's sandbox is on, the caller passes `wrap`, and the command
+ * runs inside it as the Bash tool's commands do (../tools/bash/bash.ts).
  */
 import { buildShellEnv, findBash } from "../tools/bash/shell.ts";
 import { delay, type OutputStream, spawnInGroup } from "../tools/exec/process.ts";
@@ -18,6 +20,11 @@ export interface InjectedCommand {
   /** Characters of output kept; more is cut with a note. */
   maxChars: number;
   signal: AbortSignal;
+  /**
+   * Round 9 review: wraps the command for the session's sandbox, given the shell that runs it.
+   * Its `release` is called once the command has ended. A failure to wrap means it never runs.
+   */
+  wrap?(shell: string): Promise<{ command: string; release(): void }>;
 }
 
 export type InjectedResult =
@@ -44,13 +51,41 @@ const DRAIN_GRACE_MS = 1000;
 
 export async function runInjectedCommand(input: InjectedCommand): Promise<InjectedResult> {
   const env = buildShellEnv(process.env, input.env, input.cwd);
+  const shell = findBash(env.PATH);
+  let wrapped: { command: string; release(): void } | null = null;
+  if (input.wrap !== undefined) {
+    try {
+      wrapped = await input.wrap(shell);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        reason: "start",
+        output: `the sandbox could not start: ${why}`,
+        code: null,
+      };
+    }
+  }
+  try {
+    return await run(input, env, shell, wrapped?.command ?? input.command);
+  } finally {
+    wrapped?.release();
+  }
+}
+
+async function run(
+  input: InjectedCommand,
+  env: NodeJS.ProcessEnv,
+  shell: string,
+  line: string,
+): Promise<InjectedResult> {
   const strippers: Record<OutputStream, EscapeStripper> = {
     stdout: new EscapeStripper(),
     stderr: new EscapeStripper(),
   };
   let output = "";
   let cut = false;
-  const handle = spawnInGroup(findBash(env.PATH), ["-c", input.command], {
+  const handle = spawnInGroup(shell, ["-c", line], {
     cwd: input.cwd,
     env,
     onOutput: (stream, text) => {

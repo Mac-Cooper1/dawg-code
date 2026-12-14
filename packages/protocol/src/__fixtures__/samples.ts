@@ -1030,6 +1030,7 @@ export const methodSamples: MethodSamples = {
       ],
       classifyAllShell: false,
       disabled: false,
+      model: { asked: "claude-sonnet-4-6", from: "/Users/me/.claude/settings.json" },
     },
     badParams: { projectDir: "" },
     badResult: {

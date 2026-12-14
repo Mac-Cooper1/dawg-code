@@ -56,6 +56,7 @@ describe("autoMode settings", () => {
       hardDeny: null,
       classifyAllShell: false,
       disabled: false,
+      model: null,
     });
   });
 
@@ -79,6 +80,7 @@ describe("autoMode settings", () => {
       hardDeny: null,
       classifyAllShell: true,
       disabled: false,
+      model: null,
     });
     expect(s.problems).toEqual([]);
   });

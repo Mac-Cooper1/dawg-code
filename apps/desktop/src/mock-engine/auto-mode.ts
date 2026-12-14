@@ -4,12 +4,30 @@
  * through (`tool.finished` carries its reason), then writes a CI workflow, which the check sends
  * to the person (`permission.requested` carries what it said). The answer ends the turn as any
  * answer no recording covers does (generate.ts, `genericContinuation`). Nothing on disk changes.
+ * Round 9: notes-cli refuses auto mode, as the engine does without a working sandbox.
  */
 import type { AutoModeCheck } from "@dawg/protocol";
 import { WORKING } from "./generate.ts";
 import type { Step } from "./player.ts";
 import { scaledDelay } from "./player.ts";
 import type { MockSession } from "./session.ts";
+
+/**
+ * Round 9: the engine's refusal when the sandbox is off (engine `permissions/auto/requirement.ts`),
+ * word for word.
+ */
+export const AUTO_MODE_REFUSAL =
+  'Auto mode needs the sandbox on and working. The sandbox is off. Turn the sandbox on (Settings → Permissions in the app, or "sandbox": { "enabled": true } in your settings), then choose auto mode again.';
+
+/**
+ * Round 9: the mock's notes-cli project (and its worktrees) has no sandbox, so a session there is
+ * refused auto mode with the engine's words, whether it is chosen later or asked for at the
+ * start. An e2e covers the app's refusal path with it; every other project takes auto mode.
+ */
+export function autoModeRefusal(projectDir: string, homeDir: string): string | null {
+  const notes = `${homeDir.replace(/\/+$/, "")}/code/notes-cli`;
+  return projectDir === notes || projectDir.startsWith(`${notes}/`) ? AUTO_MODE_REFUSAL : null;
+}
 
 /** Whether a prompt gets the scripted auto mode turn: any prompt while the session is in it. */
 export function asksForAutoMode(session: MockSession): boolean {

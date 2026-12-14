@@ -23,6 +23,7 @@ import {
   type MethodName,
   type MethodParams,
   type MethodResult,
+  type RequestOptions,
   RpcError,
   type SessionId,
   type SessionSnapshot,
@@ -84,7 +85,15 @@ export interface EngineConnection {
   stop(): void;
   /** True between a successful `initialize` and the next disconnect. */
   readonly ready: boolean;
-  request<M extends MethodName>(method: M, params: MethodParams<M>): Promise<MethodResult<M>>;
+  /**
+   * Round 9: `options` (a time limit, a signal that cancels) is for requests that need them; the
+   * methods the connection already times (`session.prompt`, the model-bound ones) keep theirs.
+   */
+  request<M extends MethodName>(
+    method: M,
+    params: MethodParams<M>,
+    options?: RequestOptions,
+  ): Promise<MethodResult<M>>;
   /** Resumes a session and replays it into the store. Deduplicated while one is running. */
   openSession(sessionId: SessionId): Promise<void>;
   /** Applies a snapshot from create, fork or a command, then replays the session. */
@@ -152,12 +161,17 @@ export function createEngineConnection(hooks: ConnectionHooks): EngineConnection
     current: Client,
     method: M,
     params: MethodParams<M>,
+    options?: RequestOptions,
   ): Promise<MethodResult<M>> {
     // UserPromptSubmit hooks see a prompt before it is accepted, for up to their documented 30 s.
     if (method === "session.prompt") {
       return current.request(method, params, { timeoutMs: PROMPT_TIMEOUT_MS });
     }
-    if (!MODEL_BOUND_METHODS.has(method)) return current.request(method, params);
+    if (!MODEL_BOUND_METHODS.has(method)) {
+      return options === undefined
+        ? current.request(method, params)
+        : current.request(method, params, options);
+    }
     modelWaits++;
     hooks.onModelWaits?.(modelWaits);
     return current.request(method, params, { timeoutMs: MODEL_BOUND_TIMEOUT_MS }).finally(() => {
@@ -398,9 +412,9 @@ export function createEngineConnection(hooks: ConnectionHooks): EngineConnection
     get ready() {
       return ready;
     },
-    request(method, params) {
+    request(method, params, options) {
       try {
-        return send(connected().current, method, params);
+        return send(connected().current, method, params, options);
       } catch (error) {
         return Promise.reject(error);
       }

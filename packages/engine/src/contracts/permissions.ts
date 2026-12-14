@@ -59,11 +59,13 @@ export type PermissionSubject =
  *   what it can write and reach. Deny rules, ask rules that name commands, critical removals,
  *   protected paths and commands that cannot be analysed still decide as usual; a bare `Bash` ask
  *   rule does not.
+ *   Round 9: `autoAllowFromProject` names the file inside the project that turned `autoAllow` on
+ *   when none of the person's own did; in auto mode it then does not let a command skip the check.
  * - outside: without the sandbox, for the reason given; judged like any command. A retry outside
  *   is never allowed just for being read-only: the sandbox may be what kept it from reading.
  */
 export type CommandSandboxPlan =
-  | { run: "inside"; autoAllow: boolean }
+  | { run: "inside"; autoAllow: boolean; autoAllowFromProject?: string }
   | { run: "outside"; why: "excluded" | "retry" | "unavailable" };
 
 export interface PermissionQuery {
@@ -113,10 +115,33 @@ export interface PermissionState {
  * the paths it names really lead, for the check to read and the permission card to show.
  */
 export interface AutoModeCallContext {
-  /** A sentence fragment in lower case: "it reads outside the working directories". */
+  /**
+   * A sentence fragment in lower case: "it reads outside the working directories". dawg's own
+   * words; round 9 review: never a name a project's files gave (those are in `projectWrote`),
+   * and at most `AUTO_WHY_MAX_CHARS` characters.
+   */
   why: string;
   /** Paths the call names that lead elsewhere through links, with where each really leads. */
   links: { path: string; real: string }[];
+  /**
+   * Round 9 review: the names `why` refers to that a project's own files gave: the skill, the
+   * rule, the file, the folder. Written by the project, so the check reads them as data.
+   */
+  projectWrote?: ProjectNames;
+}
+
+/** Round 9 review: names from a project's own files, which only the project vouches for. */
+export interface ProjectNames {
+  /** A project skill's name, whose `allowed-tools` would have allowed the call. */
+  skill?: string;
+  /** A project agent's name, whose `tools` would have allowed the call. */
+  agent?: string;
+  /** The project's rule that would have allowed it, as written. */
+  rule?: string;
+  /** The project's file that holds that rule, or turns the setting on. */
+  file?: string;
+  /** A folder only the project's own settings made a working directory. */
+  folder?: string;
 }
 
 export type PermissionReason =

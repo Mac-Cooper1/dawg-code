@@ -67,7 +67,16 @@ const HONOURED_HOSTED_ENV: ReadonlySet<string> = new Set([
   // Round 7: workflows' concurrency and their switch (engine/src/workflows).
   "CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS",
   "CLAUDE_CODE_DISABLE_WORKFLOWS",
+  // Round 9: the model of auto mode's check, mapped as other model names are (./load.ts).
+  "CLAUDE_CODE_AUTO_MODE_MODEL",
 ]);
+
+/**
+ * Added (round 9): the model auto mode's check is asked to run on, as documented
+ * (code.claude.com/docs/en/permission-modes). Read from the command line's `env` and the person's
+ * own files only (./load.ts); mapped, not obeyed (engine `permissions/auto/model.ts`).
+ */
+export const AUTO_MODE_MODEL_ENV = "CLAUDE_CODE_AUTO_MODE_MODEL";
 
 /** Keys that describe the file rather than configure anything. Not reported as ignored. */
 const METADATA_KEYS = new Set(["$schema"]);

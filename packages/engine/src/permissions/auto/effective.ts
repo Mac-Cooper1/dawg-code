@@ -34,6 +34,7 @@ import {
 } from "@dawg/protocol";
 import { DEFAULT_LISTS, DEFAULTS_MARKER } from "./defaults.ts";
 import { AUTO_MODE_LIST_KEYS, autoModeListsAsDocumented } from "./inspect.ts";
+import { AUTO_MODE_MODEL_VARIABLE, autoModeModelAsked } from "./model.ts";
 
 export type AutoModeInspection = ResultInput<"autoMode.inspect">;
 
@@ -205,10 +206,15 @@ export async function ownAutoModeSettings(homeDir: string): Promise<AutoModeSett
   return combine(await readOwnFiles(homeDir)).settings;
 }
 
-/** What `autoMode.inspect` answers for a project folder (absolute), or null for none. */
+/**
+ * What `autoMode.inspect` answers for a project folder (absolute), or null for none. `env` is the
+ * engine's environment, read for `CLAUDE_CODE_AUTO_MODE_MODEL` when no file of the person's sets
+ * it (round 9); default `process.env`.
+ */
 export async function inspectAutoMode(options: {
   homeDir: string;
   projectDir: string | null;
+  env?: Readonly<Record<string, string | undefined>>;
 }): Promise<AutoModeInspection> {
   const homeDir = path.resolve(options.homeDir);
   const projectDir = options.projectDir === null ? null : path.resolve(options.projectDir);
@@ -262,5 +268,36 @@ export async function inspectAutoMode(options: {
     ignored,
     classifyAllShell: own.settings.classifyAllShell,
     disabled,
+    model: checkModel(reads, options.env ?? process.env),
   };
 }
+
+/**
+ * Round 9: what `CLAUDE_CODE_AUTO_MODE_MODEL` asks for, as a session reads it: the first of the
+ * person's own files whose `env` sets it, else the engine's environment. A project's files are not
+ * read for it (compat `settings/load.ts`).
+ */
+function checkModel(
+  reads: readonly OwnRead[],
+  env: Readonly<Record<string, string | undefined>>,
+): AutoModeInspection["model"] {
+  let model: { name: string; from: string } | null = null;
+  for (const read of reads) {
+    const name = read.parsed?.env[AUTO_MODE_MODEL_VARIABLE]?.trim() ?? "";
+    if (name !== "") {
+      model = { name, from: read.spec.path };
+      break;
+    }
+  }
+  const asked = autoModeModelAsked({ autoMode: { ...EMPTY_AUTO_MODE, model } }, env);
+  return asked === null ? null : { asked: asked.name, from: asked.from };
+}
+
+const EMPTY_AUTO_MODE: AutoModeSettings = {
+  environment: null,
+  allow: null,
+  softDeny: null,
+  hardDeny: null,
+  classifyAllShell: false,
+  disabled: false,
+};

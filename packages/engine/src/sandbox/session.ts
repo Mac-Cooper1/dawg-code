@@ -162,7 +162,14 @@ export class SessionSandbox {
     if (isExcludedCommand(command, s.excludedCommands, { cwd, homeDir: this.#options.homeDir })) {
       return { run: "outside", why: "excluded" };
     }
-    return { run: "inside", autoAllow: s.autoAllowBashIfSandboxed };
+    return {
+      run: "inside",
+      autoAllow: s.autoAllowBashIfSandboxed,
+      // Round 9: auto mode does not let a project's own settings skip its check.
+      ...(s.autoAllowBashIfSandboxed && s.autoAllowFromProject !== undefined
+        ? { autoAllowFromProject: s.autoAllowFromProject }
+        : {}),
+    };
   }
 
   /**

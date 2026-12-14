@@ -117,6 +117,25 @@
   margin: 0;
 }
 
+/* Round 9: "Review my rules" and, while it runs, Cancel. */
+.reviewButtons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Round 9: which model checks calls. */
+.model {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.model p {
+  margin: 0;
+}
+
 .reviewText {
   margin: 0;
   padding: 10px 12px;
