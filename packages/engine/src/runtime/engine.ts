@@ -36,6 +36,7 @@ import { type SlotPool, SlotScheduler, scheduledClient } from "../model/slots.ts
 import { autoModeRefusal, type ClassifierTarget } from "../permissions/auto/index.ts";
 import { createPermissionEngine } from "../permissions/index.ts";
 import { PluginManager } from "../plugins/manager.ts";
+import { createPluginSecretStore, PluginValues } from "../plugins/values.ts";
 import { PreviewRouter } from "../preview/router.ts";
 import { PREVIEW_TOOLS } from "../preview/tools.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
@@ -116,6 +117,15 @@ export class Engine {
       homeDir: options.homeDir,
       storeRoot: options.storeRoot,
       ...(options.plugins?.git === undefined ? {} : { git: options.plugins.git }),
+      // Round 9: npm for npm sources, and where plugins' sensitive values are kept.
+      ...(options.plugins?.npm === undefined ? {} : { npm: options.plugins.npm }),
+      values: new PluginValues({
+        storeRoot: options.storeRoot,
+        secrets: createPluginSecretStore({
+          dataRoot: options.storeRoot,
+          ...(options.plugins?.env === undefined ? {} : { env: options.plugins.env }),
+        }),
+      }),
       // Review (round 9): a plugin's language servers are checked again once it changes.
       changed: async () => {
         await lsp?.refreshAll();

@@ -159,11 +159,12 @@ export function createEngineHost(
   /**
    * Each session's commands: dawg's own, then its skills and custom commands (../skills). Round 8:
    * with the version of its saved workflows they were made with, so a workflow saved or added
-   * while it is open becomes a command.
+   * while it is open becomes a command. Round 9: and the version of its skills, which
+   * `/reload-plugins` changes.
    */
   const sessionCommands = new WeakMap<
     SessionRuntime,
-    { registry: CommandRegistry; version: number }
+    { registry: CommandRegistry; version: number; skills: number }
   >();
   /**
    * Round 7 follow-up: the saved and plugin workflows a session can run as commands, only where it
@@ -178,14 +179,15 @@ export function createEngineHost(
 
   function commandsOf(runtime: SessionRuntime): CommandRegistry {
     const version = runtime.agents?.workflows.version ?? 0;
+    const skills = runtime.skills.version;
     let cached = sessionCommands.get(runtime);
-    if (cached === undefined || cached.version !== version) {
+    if (cached === undefined || cached.version !== version || cached.skills !== skills) {
       const registry = sessionCommandRegistry(
         commands,
         runtime.skills,
         workflowCommandsOf(runtime),
       );
-      cached = { registry, version };
+      cached = { registry, version, skills };
       sessionCommands.set(runtime, cached);
     }
     // The prompts of its MCP servers, which may connect after it opened (../mcp).

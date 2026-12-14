@@ -56,11 +56,8 @@ export const MANIFEST_KEYS: ReadonlySet<string> = new Set([
  * Each is named in the plugin's notes when its manifest sets it.
  */
 export const UNSUPPORTED_FIELDS: Readonly<Record<string, string>> = {
-  userConfig:
-    "userConfig is not supported yet: dawg does not ask for its values, so ${user_config.*} stays as written.",
+  // Round 9: userConfig (./user-config.ts) and dependencies (./dependencies.ts) are read.
   channels: "channels are not supported: dawg has no message channels.",
-  dependencies:
-    "dependencies are not installed by dawg: install the plugins it depends on yourself.",
   engines:
     "engines is not checked: dawg does not compare its version with what the plugin asks for.",
   network:

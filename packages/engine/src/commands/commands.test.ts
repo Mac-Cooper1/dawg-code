@@ -110,6 +110,7 @@ describe("registry", () => {
       "permissions",
       "plan",
       "plugin",
+      "reload-plugins",
       "rename",
       "resume",
       "rewind",

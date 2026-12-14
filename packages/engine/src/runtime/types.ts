@@ -29,6 +29,7 @@ import type { IdKind, LoopLimits } from "../loop/types.ts";
 import type { LspManagerOptions } from "../lsp/manager.ts";
 import type { McpManagerOptions } from "../mcp/manager.ts";
 import type { SlotPool } from "../model/slots.ts";
+import type { NpmOptions } from "../plugins/fetch-archives.ts";
 import type { GitOptions } from "../plugins/git.ts";
 import type { PullRequestOptions } from "../pull-request/tracker.ts";
 import type { Durability } from "../session/index.ts";
@@ -198,8 +199,16 @@ export interface EngineOptions {
    * restarts, the idle time; `false` for none at all.
    */
   lsp?: Partial<Omit<LspManagerOptions, "homeDir" | "trust">> | false;
-  /** Added (round 5): how plugins are fetched: git's timeout and environment (../plugins). */
-  plugins?: { git?: GitOptions };
+  /**
+   * Added (round 5): how plugins are fetched: git's timeout and environment (../plugins). Round 9:
+   * npm's (a fake one in tests), and the environment whose `DAWG_CREDENTIAL_STORE` picks where
+   * plugins' sensitive values are kept (default `process.env`).
+   */
+  plugins?: {
+    git?: GitOptions;
+    npm?: NpmOptions;
+    env?: Readonly<Record<string, string | undefined>>;
+  };
   /**
    * Added (round 6): how a main session's pull request is looked up with gh (../pull-request):
    * tests give a fake runner, finder or environment; `false` for no lookups at all.

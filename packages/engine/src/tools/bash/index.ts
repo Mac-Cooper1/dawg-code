@@ -31,6 +31,7 @@ export {
   getShellState,
   NON_INTERACTIVE_ENV,
   nextCommandCwd,
+  PLUGIN_BIN_STATE_KEY,
   SHELL_STATE_KEY,
   type ShellState,
   sessionEnvFiles,

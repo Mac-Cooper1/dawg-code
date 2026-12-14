@@ -169,34 +169,76 @@ describe("dawg plugin: folders and marketplaces", () => {
     expect(marketplace.stdout).toContain("Marketplace acme-tools: 1 plugins.");
   });
 
-  it("adds a marketplace kept in a folder, installs from it by name, and removes it", async () => {
-    h = await startHarness();
-    const market = path.join(h.root, "market");
-    await put(
-      path.join(market, ".claude-plugin", "marketplace.json"),
-      json({
-        name: "acme-tools",
-        owner: { name: "Acme" },
-        plugins: [{ name: "lint", source: "./plugins/lint", description: "Lints" }],
-      }),
-    );
-    await writePlugin(path.join(market, "plugins", "lint"), path.join(h.root, "m.txt"), "lint");
-    const added = await h.run(["plugin", "marketplace", "add", market]);
-    expect(added.code).toBe(EXIT.ok);
-    expect(added.stdout).toContain("Added marketplace acme-tools.");
-    expect((await h.run(["plugin", "marketplace", "list"])).stdout).toContain("acme-tools");
-    expect((await h.run(["plugin", "marketplace", "browse", "acme-tools"])).stdout).toContain(
-      "lint@acme-tools: Lints",
-    );
-    const installed = await h.run(["plugin", "install", "lint@acme-tools", "-y", "-s", "project"]);
-    expect(installed.stdout).toContain("Installed lint@acme-tools (scope: project).");
-    expect(
-      JSON.parse(await readFile(path.join(h.project, ".dawg", "settings.json"), "utf8")),
-    ).toEqual({ enabledPlugins: { "lint@acme-tools": true } });
-    const removed = await h.run(["plugin", "marketplace", "remove", "acme-tools"]);
-    expect(removed.stdout).toContain("Uninstalled its plugins: lint@acme-tools.");
-    expect((await h.run(["plugin", "marketplace", "list"])).stdout).toContain(
-      "No marketplaces configured.",
-    );
-  });
+  it(
+    "adds a marketplace kept in a folder, installs from it by name, and removes it",
+    async () => {
+      h = await startHarness();
+      const market = path.join(h.root, "market");
+      await put(
+        path.join(market, ".claude-plugin", "marketplace.json"),
+        json({
+          name: "acme-tools",
+          owner: { name: "Acme" },
+          plugins: [{ name: "lint", source: "./plugins/lint", description: "Lints" }],
+        }),
+      );
+      await writePlugin(path.join(market, "plugins", "lint"), path.join(h.root, "m.txt"), "lint");
+      const added = await h.run(["plugin", "marketplace", "add", market]);
+      expect(added.code).toBe(EXIT.ok);
+      expect(added.stdout).toContain("Added marketplace acme-tools.");
+      expect((await h.run(["plugin", "marketplace", "list"])).stdout).toContain("acme-tools");
+      expect((await h.run(["plugin", "marketplace", "browse", "acme-tools"])).stdout).toContain(
+        "lint@acme-tools: Lints",
+      );
+      const installed = await h.run([
+        "plugin",
+        "install",
+        "lint@acme-tools",
+        "-y",
+        "-s",
+        "project",
+      ]);
+      expect(installed.stdout).toContain("Installed lint@acme-tools (scope: project).");
+      expect(
+        JSON.parse(await readFile(path.join(h.project, ".dawg", "settings.json"), "utf8")),
+      ).toEqual({ enabledPlugins: { "lint@acme-tools": true } });
+      const removed = await h.run(["plugin", "marketplace", "remove", "acme-tools"]);
+      expect(removed.stdout).toContain("Uninstalled its plugins: lint@acme-tools.");
+      expect((await h.run(["plugin", "marketplace", "list"])).stdout).toContain(
+        "No marketplaces configured.",
+      );
+    },
+    MANY_RUNS,
+  );
+
+  it(
+    "offers a project's inline catalogue with its file, and the command it prints adds it",
+    async () => {
+      h = await startHarness();
+      const declared = path.join(h.project, ".dawg", "settings.json");
+      await put(
+        declared,
+        json({
+          extraKnownMarketplaces: {
+            partner: {
+              source: {
+                source: "settings",
+                name: "partner",
+                plugins: [{ name: "helper", source: { source: "npm", package: "partner-helper" } }],
+              },
+            },
+          },
+        }),
+      );
+      const { stdout } = await h.run(["plugin", "list"]);
+      const offer = /^- Marketplace partner \(from (.+)\): dawg (.+)$/m.exec(stdout);
+      expect(offer?.[1]).toMatch(/\.dawg\/settings\.json$/);
+      const added = await h.run((offer?.[2] ?? "").split(" "));
+      expect(added.stdout).toContain("Added marketplace partner.");
+      expect((await h.run(["plugin", "marketplace", "browse", "partner"])).stdout).toContain(
+        "helper@partner",
+      );
+    },
+    MANY_RUNS,
+  );
 });

@@ -353,9 +353,10 @@ describe("marketplaces", () => {
     const browse = await engine.plugins.marketplaceBrowse(h.project, "acme-tools");
     expect(browse.entries.map((e) => [e.id, e.fetchable, e.installed])).toEqual([
       ["lint@acme-tools", true, false],
-      ["pkg@acme-tools", false, false],
+      // Round 9: npm packages are fetched with the person's own npm.
+      ["pkg@acme-tools", true, false],
     ]);
-    expect(browse.entries[1]?.reason).toContain("npm");
+    expect(browse.entries[1]?.reason).toBeNull();
     await refusal(engine.plugins.preview(h.project, "pkg@acme-tools"));
 
     // A bare name is looked up in the known marketplaces.

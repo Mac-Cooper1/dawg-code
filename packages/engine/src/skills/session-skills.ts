@@ -161,9 +161,20 @@ function textOf(message: Message): string {
 
 export class SessionSkills {
   /** The skills found when the session opened: the listing and the `/` commands come from these. */
-  readonly initial: readonly SkillDefinition[];
+  get initial(): readonly SkillDefinition[] {
+    return this.#initial;
+  }
   /** The static prompt's skills segment, or "" when no skill is listed. */
-  readonly listing: string;
+  get listing(): string {
+    return this.#listing;
+  }
+  /** Round 9: changes each time `/reload-plugins` gives the session other skills. */
+  get version(): number {
+    return this.#version;
+  }
+  #initial: readonly SkillDefinition[];
+  #listing: string;
+  #version = 0;
   #definitions: SkillDefinition[];
   #host: SkillHost | null = null;
   #grants: { allow: PermissionRule[]; deny: PermissionRule[] } = { allow: [], deny: [] };
@@ -183,6 +194,9 @@ export class SessionSkills {
   /** Added (round 8): skills' `!` commands do not run; a note takes each one's place. */
   readonly #noShell: boolean;
 
+  /** The listing's budget in characters, from the context window it was made for. */
+  readonly #budget: number;
+
   constructor(
     definitions: readonly SkillDefinition[],
     contextWindow: number | null,
@@ -191,14 +205,33 @@ export class SessionSkills {
   ) {
     this.#only = only === null ? null : new Set(only.map((name) => key(name.trim())));
     this.#noShell = noShell;
+    this.#budget = listingBudgetChars(contextWindow);
     const kept = definitions.filter((skill) => this.#allowed(skill));
-    this.initial = kept;
+    this.#initial = kept;
     this.#definitions = [...kept];
-    this.listing = renderSkillListing(kept, listingBudgetChars(contextWindow));
+    this.#listing = renderSkillListing(kept, this.#budget);
   }
 
   #allowed(skill: SkillDefinition): boolean {
     return this.#only === null || this.#only.has(key(skill.name));
+  }
+
+  /**
+   * Round 9 (`/reload-plugins`): takes the skills of `fresh`, loaded again with the plugins in
+   * force now, keeping those found inside the project since the session opened. The session's
+   * own limits stay: only the skills it may have (round 8's `only`) are taken.
+   */
+  adopt(fresh: SessionSkills): void {
+    const kept = fresh.initial.filter((skill) => this.#allowed(skill));
+    const known = new Set(this.#initial.map((def) => def.path));
+    const names = new Set(kept.map((def) => def.name.toLowerCase()));
+    const nested = this.#definitions.filter(
+      (def) => !known.has(def.path) && !names.has(def.name.toLowerCase()),
+    );
+    this.#initial = [...kept];
+    this.#definitions = [...kept, ...nested];
+    this.#listing = renderSkillListing(kept, fresh.#budget);
+    this.#version += 1;
   }
 
   /** Loads a session's skills: the person's, then the project's from its root to `cwd`. */

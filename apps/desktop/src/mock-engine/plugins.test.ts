@@ -63,13 +63,13 @@ describe("installing a plugin", () => {
       projectDir: TALLY,
       name: "acme",
     });
-    const deploy = browsed.entries.find((entry) => entry.name === "deploy");
-    expect(deploy).toMatchObject({ fetchable: false });
+    const bundle = browsed.entries.find((entry) => entry.name === "bundle");
+    expect(bundle).toMatchObject({ fetchable: false });
     const refused = await peer.failure("plugins.preview", {
       projectDir: TALLY,
-      source: "deploy@acme",
+      source: "bundle@acme",
     });
-    expect(refused.message).toBe(deploy?.reason);
+    expect(refused.message).toBe(bundle?.reason);
 
     // An entry picked from a list is looked up by name, whatever `source` says.
     const picked = await peer.request("plugins.preview", {
@@ -158,5 +158,46 @@ describe("marketplaces", () => {
     expect(removed.removedPlugins).toEqual(["formatter@acme"]);
     const listed = await peer.request("plugins.list", { projectDir: null });
     expect(listed.marketplaces.map((m) => m.name).sort()).toEqual(["team-tools", "tools"]);
+  });
+});
+
+describe("a plugin's values (round 9)", () => {
+  it("asks for deploy's values, keeps a sensitive one as set only, and checks them", async () => {
+    h = harness();
+    const peer = await h.connect();
+    const preview = await peer.request("plugins.preview", {
+      projectDir: TALLY,
+      source: "deploy@acme",
+    });
+    expect(preview).toMatchObject({
+      defaultEnabled: false,
+      config: { options: 3, missing: ["Region", "API token"] },
+      commands: ["deploy-cli"],
+    });
+    expect(preview.dependencies?.[0]).toMatchObject({ id: "formatter@acme", satisfied: true });
+    await peer.request("plugins.install", {
+      projectDir: TALLY,
+      previewId: preview.previewId,
+      scope: "user",
+    });
+    const before = await peer.request("plugins.config", { projectDir: TALLY, id: "deploy@acme" });
+    expect(before.config.groups[0]?.missing).toEqual(["region", "token"]);
+
+    const refused = await peer.failure("plugins.configure", {
+      projectDir: TALLY,
+      id: "deploy@acme",
+      values: { region: "mars" },
+    });
+    expect(refused.code).toBe(ErrorCodes.InvalidParams);
+    const token = ["made", "up"].join("-");
+    const saved = await peer.request("plugins.configure", {
+      projectDir: TALLY,
+      id: "deploy@acme",
+      values: { region: "eu", token },
+    });
+    expect(saved.config.groups[0]?.missing).toEqual([]);
+    expect(JSON.stringify(saved)).not.toContain(token);
+    const listed = await peer.request("plugins.list", { projectDir: TALLY });
+    expect(listed.plugins.find((p) => p.id === "deploy@acme")?.config?.missing).toEqual([]);
   });
 });

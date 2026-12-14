@@ -212,6 +212,14 @@ function readMarketplaceRecordSource(value: unknown): MarketplaceSource | null {
     case "file": {
       return sub === null ? null : { source: value.source, path: sub };
     }
+    // Round 9 review: a catalogue a project's settings wrote inline, added by the person: dawg
+    // keeps the copy it was shown, so a later edit of the project's file changes nothing.
+    case "settings": {
+      const name = str("name");
+      return name === null || !Array.isArray(value.plugins)
+        ? null
+        : { source: "settings", name, plugins: value.plugins };
+    }
     default:
       return null;
   }

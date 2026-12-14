@@ -880,4 +880,56 @@ describe("in a whole engine", () => {
     expect(existsSync(marker)).toBe(false);
     await session.close();
   });
+
+  it("a plugin left waiting for a value stops its server at once, and a value brings it back", async () => {
+    h = await startHarness({
+      files: { "a.toy": "x\n" },
+      script: [toolCall("Read", { file_path: "a.toy" }), text("ok")],
+      engine: { lsp: { find, known: [] } },
+    });
+    const engine = h.engine;
+    const src = path.join(root, "toys-src");
+    const fake = JSON.stringify(pathToFileURL(FAKE).href);
+    await mkdir(path.join(src, ".claude-plugin"), { recursive: true });
+    await writeFile(
+      path.join(src, ".claude-plugin", "plugin.json"),
+      JSON.stringify({
+        name: "toys",
+        version: "1.0.0",
+        userConfig: {
+          label: { type: "string", title: "Label", description: "A name", required: true },
+        },
+      }),
+    );
+    await writeFile(
+      path.join(src, ".lsp.json"),
+      JSON.stringify({
+        "toy-ls": {
+          command: process.execPath,
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: a plugin variable dawg fills in.
+          args: ["${CLAUDE_PLUGIN_ROOT}/server.mjs", `--log=${log}`],
+          extensionToLanguage: { ".toy": "toy" },
+        },
+      }),
+    );
+    await writeFile(path.join(src, "server.mjs"), `await import(${fake});\n`);
+    const preview = await engine.plugins.preview(h.project, src);
+    await engine.plugins.install(h.project, preview.previewId);
+    await engine.plugins.configure(h.project, "toys@direct", { values: { label: "mine" } });
+    const session = await engine.createSession({ cwd: h.project });
+    const names = () => session.prefix.tools.map((t) => t.name);
+    expect(names()).toContain("LSP");
+    await session.run({ content: [{ type: "text", text: "read it" }] });
+    await until(() => engine.lsp?.states(h?.project ?? "").get("toy-ls")?.state === "running");
+
+    // Its one required value is taken away: the plugin waits, so none of its parts runs.
+    await engine.plugins.configure(h.project, "toys@direct", { values: {}, clear: ["label"] });
+    expect(engine.lsp?.states(h.project).get("toy-ls")).toBeUndefined();
+    expect(names()).not.toContain("LSP");
+    expect(await engine.lsp?.restart(h.project, "toy-ls")).toEqual({ kind: "not-found" });
+
+    await engine.plugins.configure(h.project, "toys@direct", { values: { label: "again" } });
+    expect(names()).toContain("LSP");
+    await session.close();
+  });
 });

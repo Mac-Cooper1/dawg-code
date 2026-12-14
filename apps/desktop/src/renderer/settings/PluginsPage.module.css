@@ -430,3 +430,12 @@
     transition: none;
   }
 }
+
+/* Round 9: a plugin another one needs, with its install button. */
+.dependency {
+  margin-top: 4px;
+}
+
+.dependency > span {
+  margin-right: 8px;
+}

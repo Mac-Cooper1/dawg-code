@@ -2,8 +2,9 @@
  * Review (round 9): a plugin's language server runs only while its plugin is on, usable and
  * approved with the code it had when the session opened. A plugin updated in place (an unchanged
  * version, a local folder) keeps its path, so without this a restart, from Settings or after a
- * crash, would run the new, unapproved program. The manager asks before every start
- * (./manager.ts, `mayStart`).
+ * crash, would run the new, unapproved program. Nor does it run while its plugin waits (a value
+ * it needs, or a plugin it depends on): such a plugin runs none of its parts. The manager asks
+ * before every start (./manager.ts, `mayStart`).
  */
 import type { PluginComponents } from "@dawg/compat";
 import type { PluginCode } from "./manager.ts";
@@ -24,6 +25,7 @@ export function pluginCode(
       return (
         plugin?.enabled === true &&
         plugin.read.problems.length === 0 &&
+        plugin.waiting.length === 0 &&
         plugin.consent !== "needs-approval" &&
         plugin.read.codeHash === codeHash
       );

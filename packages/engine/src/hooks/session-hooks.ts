@@ -466,7 +466,7 @@ function elicitationAnswer(ran: readonly Ran[]): ElicitationResponse | null {
 }
 
 export class SessionHooks {
-  readonly #o: SessionHooksOptions;
+  #o: SessionHooksOptions;
   readonly #timeouts: HookTimeouts;
   #loaded: LoadedHooks | null = null;
   /** Keys of the skip notices already sent this session. */
@@ -491,6 +491,11 @@ export class SessionHooks {
     this.#watchCwd = options.cwd;
     this.#callbacks = (options.callbackHooks ?? []).map(callbackDefinition);
     this.#isCallback = new Set(this.#callbacks);
+  }
+
+  /** Round 9 (`/reload-plugins`): the plugins' hook files from now on; `reload` reads them. */
+  setPluginHooks(files: readonly HookFile[]): void {
+    this.#o = { ...this.#o, pluginHooks: files };
   }
 
   /** Reads the hooks from the settings files. Called at start and when they change. */

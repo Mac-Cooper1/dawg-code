@@ -31,6 +31,7 @@ import { PendingRequestSchema, ReplayedEventsSchema } from "./events.ts";
 import * as languageServers from "./language-servers.ts";
 import * as mcp from "./mcp.ts";
 import * as memory from "./memory.ts";
+import * as pluginValues from "./plugin-values.ts";
 import * as plugins from "./plugins.ts";
 import * as presentation from "./presentation.ts";
 import * as preview from "./preview.ts";
@@ -616,6 +617,8 @@ export const methods = {
   "plugins.remove": plugins.PluginsRemoveMethod,
   "plugins.setEnabled": plugins.PluginsSetEnabledMethod,
   "plugins.approve": plugins.PluginsApproveMethod,
+  "plugins.config": pluginValues.PluginsConfigMethod,
+  "plugins.configure": pluginValues.PluginsConfigureMethod,
   "plugins.marketplaceAdd": plugins.MarketplaceAddMethod,
   "plugins.marketplaceUpdate": plugins.MarketplaceUpdateMethod,
   "plugins.marketplaceRemove": plugins.MarketplaceRemoveMethod,

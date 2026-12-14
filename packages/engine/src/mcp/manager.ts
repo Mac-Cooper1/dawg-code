@@ -32,10 +32,11 @@ import {
   effectiveDefinitions,
   type McpDefinition,
   type McpScope,
+  type McpSourcesOptions,
   readMcpSettings,
   readMcpSources,
 } from "@dawg/compat";
-import type { CompatSource, McpServerInfo, McpServerState } from "@dawg/protocol";
+import type { McpServerInfo, McpServerState } from "@dawg/protocol";
 import type { CodeTrust } from "../trust/index.ts";
 import { McpConnection } from "./connection.ts";
 import { credentialId, type McpCredentialStore, MemoryCredentialStore } from "./credentials.ts";
@@ -75,12 +76,13 @@ export interface McpManagerOptions {
   signInTimeoutMs?: number;
   /**
    * Added (round 5): the MCP servers of the plugins in force for a session in `cwd` (of
-   * `projectDir`), already approved (../plugins). Absent: none.
+   * `projectDir`), already approved (../plugins). Absent: none. Round 9: with each one's values,
+   * which fill its `${user_config.*}`.
    */
   plugins?: (input: {
     cwd: string | null;
     projectDir: string | null;
-  }) => Promise<readonly { name: string; source: CompatSource; raw: unknown }[]>;
+  }) => Promise<NonNullable<McpSourcesOptions["plugins"]>>;
 }
 
 /** A server that applies to a session or a project, and whether it may start. */
