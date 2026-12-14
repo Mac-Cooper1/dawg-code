@@ -39,8 +39,8 @@ export async function chatInstructions(options: LoadInstructionsOptions): Promis
 }
 
 /**
- * The person's skills, after the dawg's list. A dawg without Bash runs no command through a skill
- * either.
+ * The person's skills, after the dawg's list, and the embedding program's when it has one. A dawg
+ * without Bash runs no command through a skill either.
  */
 export function chatSkills(
   record: DawgRecord,
@@ -50,14 +50,18 @@ export function chatSkills(
     projectDir: string;
     contextWindow: number | null;
     plugins: readonly SkillDefinition[];
+    /** The embedding program's list (`@dawg/sdk`'s `skills`), if it has one. */
+    only: readonly string[] | undefined;
     /** Where the embedding program turned skills' commands off. */
     noShell: boolean;
   },
 ): Promise<SessionSkills> {
   const { tools, skills } = record;
+  const { only, ...where } = input;
+  const both = skills === "all" ? only : skills.filter((name) => only?.includes(name) ?? true);
   return SessionSkills.load({
-    ...input,
-    ...(skills === "all" ? {} : { only: skills }),
+    ...where,
+    ...(both === undefined ? {} : { only: both }),
     noShell: input.noShell || (tools !== "all" && !tools.includes("Bash")),
   });
 }

@@ -17,6 +17,7 @@ import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import { createCommandRegistry } from "../commands/index.ts";
+import { createPromptAssembler } from "../prompt/index.ts";
 import { rewindSession } from "../runtime/rewind.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import {
@@ -214,6 +215,12 @@ describe("opening a chat", () => {
       await symlink(elsewhere, h.of(id, folder));
       expect(await refusal(h.engine.chats.open(id, MAIN))).toContain(`its folder “${folder}”`);
     }
+    // A chat that lies where the link leads is no chat, and looking for one leaves nothing there.
+    for (const id of await h.engine.dawgs.store.ids()) {
+      expect(await h.engine.chats.list(id)).toEqual([]);
+    }
+    await h.engine.dawgs.list();
+    expect(await readdir(elsewhere)).toEqual(["MEMORY.md"]);
     // Without its memory it can still chat. It says so, and reads and keeps nothing there.
     const id = await h.make({ name: "Max" });
     await symlink(elsewhere, h.of(id, "memory"));
@@ -450,6 +457,37 @@ describe("a dawg's tools", () => {
     h.mock.assertDone();
   });
 
+  it("are no more than the program that opens it offers, which its prompt outlasts", async () => {
+    h = await startChats([text("Yes."), toolCall("Bash", { command: "touch made" }), text("No.")]);
+    const id = await h.make();
+    const chat = await h.engine.chats.open(id, MAIN);
+    await chat.run(say("Hello"));
+    await h.engine.close();
+    const kept = await readFile(h.of(id, "chats", chat.id, "chat.json"), "utf8");
+    // As `@dawg/sdk`'s `tools` and `skills` leave some out.
+    const base = createPromptAssembler();
+    const program = h.newEngine({
+      skillNames: ["greet"],
+      assembler: {
+        ...base,
+        prefix: (input) =>
+          base.prefix({ ...input, tools: input.tools.filter(({ name }) => name === "Read") }),
+      },
+    });
+    const back = await program.chats.open(id, MAIN);
+    expect(startOf({ messages: back.requestMessages(), tools: [] } as never)).toContain("Rex");
+    await back.run(say("Make a file"));
+    expect(startOf(h.bodies()[1])).toBe(startOf(h.bodies()[0]));
+    expect(JSON.stringify(h.bodies().at(-1)?.messages)).toContain("Bash is not available");
+    expect(await readdir(back.cwd)).toEqual([]);
+    // Shortened there, it has a start of that program's: the dawg's own stays for the next.
+    h.mock.addReplies(text("A summary."));
+    expect((await back.compact()).outcome).toBe("completed");
+    await program.close();
+    const now = JSON.parse(await readFile(h.of(id, "chats", chat.id, "chat.json"), "utf8"));
+    expect(now.start).toEqual(JSON.parse(kept).start);
+  });
+
   it("can be fewer from the next opening on, though its prompt still names them", async () => {
     h = await startChats([text("Yes."), toolCall("Bash", { command: "touch made" }), text("No.")]);
     const id = await h.make();
@@ -463,6 +501,29 @@ describe("a dawg's tools", () => {
     expect(startOf(h.bodies()[1])).toBe(startOf(h.bodies()[0]));
     expect(JSON.stringify(h.bodies().at(-1)?.messages)).toContain("Bash is not available");
     expect(await readdir(back.cwd)).toEqual([]);
+  });
+});
+
+describe("a dawg's home", () => {
+  it("is an ordinary folder to its file tools, though it is in the data root", async () => {
+    h = await startChats([
+      toolCall("Write", { file_path: "notes.md", content: "Batteries.\n" }),
+      toolCall("Write", { file_path: ".dawg/settings.json", content: "{}" }),
+      toolCall("Write", { file_path: "../memory/one.md", content: "One.\n" }),
+      toolCall("Write", { file_path: "../dawg.json", content: "{}" }),
+      toolCall("Write", { file_path: "../chats/x.jsonl", content: "{}" }),
+      text("Done."),
+    ]);
+    // Where a person has it: everything else in a `.dawg` folder is a protected path.
+    const storeRoot = path.join(h.home, ".dawg");
+    const engine = h.newEngine({ storeRoot });
+    const id = await h.make({}, engine);
+    await engine.dawgs.store.update(id, { mode: "acceptEdits" });
+    const chat = await engine.chats.open(id, MAIN);
+    await chat.run(say("Write it down"));
+    const outcomes = h.ofType(chat.id, "tool.finished").map((e) => e.payload.outcome);
+    expect(outcomes).toEqual(["success", "denied", "success", "denied", "denied"]);
+    expect(await readdir(chat.cwd)).toEqual(["notes.md"]);
   });
 });
 

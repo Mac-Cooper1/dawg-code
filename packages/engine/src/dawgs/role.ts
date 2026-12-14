@@ -10,7 +10,9 @@
  */
 import path from "node:path";
 import type { Dawg } from "@dawg/protocol";
+import { SubagentManager } from "../agents/manager.ts";
 import { MEMORY_TOOLS, realPathOf } from "../agents/memory.ts";
+import { AgentRegistry } from "../agents/registry.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool } from "../contracts/tools.ts";
 import type { MemoryIndex } from "../memory/index.ts";
@@ -34,8 +36,9 @@ export const ABOUT_FILE = "ABOUT.md";
 const MAX_ABOUT_BYTES = 8 * 1024;
 
 let texts: string | null = null;
-/** Which of dawg-code's own texts and tools this version has. */
+/** Which of dawg-code's own texts and tools this version has: the same on every Mac. */
 function ownTexts(): string {
+  if (texts !== null) return texts;
   const tools = [
     ...CORE_TOOLS,
     ...INTERACTIVE_TOOLS,
@@ -44,8 +47,9 @@ function ownTexts(): string {
     ...CODE_TOOLS,
     ...PREVIEW_TOOLS,
     skillTool,
+    ...new SubagentManager(new AgentRegistry([])).tools,
   ];
-  texts ??= digestOf(JSON.stringify([DAWG_CORE, ALL_GUIDANCE_TEXT, tools.map(toToolSchema)]));
+  texts = digestOf(JSON.stringify([DAWG_CORE, ALL_GUIDANCE_TEXT, tools.map(toToolSchema)]));
   return texts;
 }
 

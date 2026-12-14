@@ -1,0 +1,65 @@
+/**
+ * Phase 6, milestone 2: a program that opens a chat with a dawg by its session id has the dawg,
+ * never a plain session: not with a systemPrompt of its own, and not with `continue`.
+ */
+import path from "node:path";
+import { createEngine, DAWG_CORE } from "@dawg/engine";
+import { text } from "@dawg/mock-model";
+import { afterEach, expect, it } from "vitest";
+import { collect, type Harness, startHarness } from "./__fixtures__/harness.ts";
+import { query } from "./index.ts";
+
+let h: Harness | null = null;
+afterEach(async () => {
+  await h?.close();
+  h = null;
+});
+
+it("a resumed chat is its dawg's, whatever the program asks for", async () => {
+  h = await startHarness({ script: [text("Still Rex."), text("I am dawg.")] });
+  const engine = createEngine({
+    storeRoot: h.dawgHome,
+    homeDir: path.dirname(h.dawgHome),
+    // Only the chat is made here: no request is sent.
+    models: { connect: async () => ({ client: modelless }) },
+  });
+  const { record } = await engine.dawgs.store.create({
+    name: "Rex",
+    role: "Researcher",
+    description: "Finds and reads sources.",
+  });
+  const chat = await engine.chats.open(record.id, { kind: "main" });
+  const { id, cwd } = chat;
+  await engine.close();
+
+  const options = h.options({ resume: id, systemPrompt: "You are a pirate." });
+  const resumed = await collect(query({ prompt: "Who are you?", options }));
+  expect(resumed.result?.session_id).toBe(id);
+  const { mock } = h;
+  const system = (n: number) => String((mock.messages(n)[0] as { content: unknown }).content);
+  expect(system(0).startsWith(DAWG_CORE)).toBe(true);
+  expect(system(0)).toContain("You are Rex (@rex)");
+  expect(system(0)).not.toContain("pirate");
+  expect(h.stderr()).toContain("a chat with a dawg, whose own instructions");
+
+  // Continuing in the dawg's own home starts a session of its own: no listing gave the chat.
+  const next = await collect(
+    query({ prompt: "And you?", options: h.options({ cwd, continue: true }) }),
+  );
+  expect(next.result?.session_id).not.toBe(id);
+  expect(system(1)).not.toContain("You are Rex");
+}, 60_000);
+
+const modelless = {
+  endpoint: {
+    kind: "remote",
+    baseUrl: "http://127.0.0.1:1/v1",
+    model: "none",
+    contextWindow: 100_000,
+    capabilities: { vision: false, reasoning: false },
+  },
+  stream: () => {
+    throw new Error("No model runs here.");
+  },
+  countTokens: async () => null,
+} as never;

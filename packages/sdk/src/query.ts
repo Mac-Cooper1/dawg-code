@@ -867,6 +867,12 @@ class DawgQuery implements Query {
           );
         }
       }
+      // Phase 6: a chat with a dawg is always that dawg's.
+      if (options.systemPrompt !== undefined && snapshot.session.dawg !== undefined) {
+        this.#log(
+          "The resumed session is a chat with a dawg, whose own instructions take the place of systemPrompt.",
+        );
+      }
       if (options.systemPrompt !== undefined && snapshot.session.agent != null) {
         this.#log(
           `The resumed session runs as the agent ${snapshot.session.agent}, whose instructions take the place of systemPrompt.`,

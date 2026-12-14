@@ -187,7 +187,6 @@ export const CHAT = {
   ownSetup: (name: string) =>
     `${name} works with its own setup, so a chat with it takes no MCP servers, helpers or answer format from outside.`,
   bypass: (name: string) => `${name} never works in bypassPermissions mode.`,
-  deleting: (name: string) => `${name} is being deleted.`,
   stillOpen: (name: string) =>
     `A chat with ${name} is open in another dawg-code, so nothing was deleted. Close it there first.`,
 

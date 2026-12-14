@@ -4717,6 +4717,7 @@ export class SessionRuntime {
       homeDir: ctx.homeDir,
       projectDir: this.projectDir,
       plugins: plugins?.skills ?? [],
+      only: ctx.skillNames,
       noShell: ctx.noSkillShell === true,
     });
   }

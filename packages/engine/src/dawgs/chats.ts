@@ -42,7 +42,7 @@ import {
 import { isLocked } from "../session/lock.ts";
 import type { SessionSkills } from "../skills/session-skills.ts";
 import { readChatState, writeChatState } from "./chat-state.ts";
-import { CHATS_DIR, HOME_DIR, MEMORY_DIR, madeFolder } from "./folders.ts";
+import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder } from "./folders.ts";
 import { chatInstructions, chatSkills } from "./parts.ts";
 import type { DawgRecord } from "./record.ts";
 import { DawgRole } from "./role.ts";
@@ -112,7 +112,6 @@ export class DawgChats {
   readonly #host: ChatHost;
   readonly #stores = new Map<string, SessionStore>();
   readonly #queues = new Map<string, Promise<unknown>>();
-  readonly #deleting = new Set<string>();
   readonly #work: DawgWork;
 
   constructor(roster: DawgRoster, host: ChatHost) {
@@ -130,11 +129,24 @@ export class DawgChats {
     if (chat.dawg !== null) this.#work.closed(chat, chat.dawg.id);
   }
 
+  /** A dawg's chats as they are stored. Nothing is read through a link, so none are there. */
+  async #listed(dawgId: string): Promise<StoredSummary[]> {
+    if (!this.#sound(dawgId)) return [];
+    const { store, cwd } = this.#place(dawgId);
+    const stored = await store.list(cwd, { includeArchived: true });
+    return stored.filter(({ dawg }) => dawg?.id === dawgId && dawg.kind === CHAT_KIND);
+  }
+
+  #sound(dawgId: string): boolean {
+    const folder = path.join(this.#roster.store.folder(dawgId), CHATS_DIR);
+    return isItself(this.#host.ctx.storeRoot, folder);
+  }
+
   async #stored(dawgId: string): Promise<StoredChat[]> {
     const { store, cwd } = this.#place(dawgId);
     const chats: StoredChat[] = [];
-    for (const { id, dawg } of await store.list(cwd, { includeArchived: true })) {
-      if (dawg?.kind !== CHAT_KIND || this.#host.get(id) !== undefined) continue;
+    for (const { id } of await this.#listed(dawgId)) {
+      if (this.#host.get(id) !== undefined) continue;
       const { dir, lock } = await store.paths(cwd, id);
       chats.push({ sessionId: id, dir, open: await isLocked(lock).catch(() => false) });
     }
@@ -147,8 +159,7 @@ export class DawgChats {
   async find(sessionId: string): Promise<ChatPlace | null> {
     const { store } = this.#roster;
     for (const id of await store.ids().catch(() => [])) {
-      const file = path.join(store.folder(id), CHATS_DIR, `${sessionId}.jsonl`);
-      if (await isChatOf(file, id, sessionId)) return this.#place(id);
+      if (await this.#has(id, sessionId)) return this.#place(id);
     }
     return null;
   }
@@ -168,8 +179,7 @@ export class DawgChats {
     const { record } = await this.#roster.store.get(dawgId);
     const place = this.#place(dawgId);
     const chats: SessionSummary[] = [];
-    for (const stored of await place.store.list(place.cwd, { includeArchived: true })) {
-      if (stored.dawg?.id !== dawgId || stored.dawg.kind !== CHAT_KIND) continue;
+    for (const stored of await this.#listed(dawgId)) {
       const main = stored.id === record.mainChat;
       if (stored.archived && !includeArchived && !main) continue;
       const summary = await this.#host.summary(place, stored);
@@ -413,6 +423,7 @@ export class DawgChats {
           ...where,
           contextWindow: connection.client.endpoint.contextWindow,
           plugins: plugins?.skills ?? [],
+          only: ctx.skillNames,
           noShell: ctx.noSkillShell === true,
         }),
         memory: dawg.index,
@@ -446,10 +457,6 @@ export class DawgChats {
   /** The dawg, with its folders made and sound. */
   async #ready(dawgId: string) {
     const { store } = this.#roster;
-    if (this.#deleting.has(dawgId)) {
-      const { record } = await store.get(dawgId);
-      throw refused(CHAT.deleting(record.name));
-    }
     return store.hold(dawgId, async (dawg) => {
       const { storeRoot } = this.#host.ctx;
       const made = (name: string) => madeFolder(storeRoot, path.join(store.folder(dawgId), name));
@@ -503,7 +510,8 @@ export class DawgChats {
 
   async #has(dawgId: string, sessionId: string): Promise<boolean> {
     const chats = path.join(this.#roster.store.folder(dawgId), CHATS_DIR);
-    return isChatOf(path.join(chats, `${sessionId}.jsonl`), dawgId, sessionId);
+    const file = path.join(chats, `${sessionId}.jsonl`);
+    return (await isChatOf(file, dawgId, sessionId)) && this.#sound(dawgId);
   }
 
   // What happens to a chat -------------------------------------------------------------------------
@@ -570,17 +578,12 @@ export class DawgChats {
    */
   async delete(dawgId: string): Promise<void> {
     await this.#inTurn(dawgId, async () => {
-      this.#deleting.add(dawgId);
-      try {
-        const name = await this.#openElsewhere(dawgId);
-        if (name !== null) throw refused(CHAT.stillOpen(name));
-        for (const chat of this.#of(dawgId)) await chat.closeDeleted();
-        await this.#roster.store.delete(dawgId);
-        this.#stores.delete(dawgId);
-        this.#work.forget(dawgId);
-      } finally {
-        this.#deleting.delete(dawgId);
-      }
+      const name = await this.#openElsewhere(dawgId);
+      if (name !== null) throw refused(CHAT.stillOpen(name));
+      for (const chat of this.#of(dawgId)) await chat.closeDeleted();
+      await this.#roster.store.delete(dawgId);
+      this.#stores.delete(dawgId);
+      this.#work.forget(dawgId);
     });
   }
 
