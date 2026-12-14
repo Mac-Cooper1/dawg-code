@@ -75,7 +75,7 @@ import type { WorkflowCommandCall } from "../commands/types.ts";
 import { partialSummaryNote } from "../context/summary.ts";
 import type { ClientAccess } from "../contracts/client-access.ts";
 import type { Message } from "../contracts/messages.ts";
-import type { ModelClient, ModelReply, ModelRequest } from "../contracts/model.ts";
+import type { ModelClient, ModelReply, ModelRequest, RequestPriority } from "../contracts/model.ts";
 import type { PermissionState } from "../contracts/permissions.ts";
 import type { PreviewAccess } from "../contracts/preview.ts";
 import type { ModelProfile, PromptPrefix, SystemNote } from "../contracts/prompt.ts";
@@ -131,6 +131,8 @@ import {
   memoryDirectory,
   renderMemoryPrompt,
 } from "../memory/index.ts";
+import { gatedClient, resendingClient, withPriority } from "../model/background.ts";
+import { limitWithoutWaits, type TimeLimit } from "../model/deadline.ts";
 import { scheduledClient } from "../model/slots.ts";
 import {
   DEFAULT_SESSION_STYLE,
@@ -278,6 +280,8 @@ export interface RuntimeInit {
   instructions: InstructionSet;
   connection: ModelConnection;
   capabilities: ClientCapabilities;
+  /** Phase 6, milestone 10: whose work it is, a subagent's its parent's. Default "foreground". */
+  priority?: RequestPriority;
   /** The session's side folder (tool results, events, runtime.json). */
   sessionDir: string;
   sidecar: Sidecar | null;
@@ -411,6 +415,11 @@ export class SessionRuntime {
   /** The session's primary working directory (absolute). */
   readonly cwd: string;
   readonly projectDir: string;
+  /**
+   * Phase 6, milestone 10: "background" for a session that works while nobody watches. Every
+   * request it makes, and everything it starts makes, has it; it never changes.
+   */
+  readonly priority: RequestPriority;
 
   readonly #ctx: EngineContext;
   readonly #writer: SessionWriter;
@@ -609,6 +618,11 @@ export class SessionRuntime {
   readonly #emit: Emit;
   /** Round 9 (review): API time and edited lines, a subagent's passed on to its parent's. */
   readonly #work: SessionWork;
+  /**
+   * Phase 6, milestone 10: how a background session keeps the time limits of hooks and checks that
+   * ask the model: its wait for the model is not their time. Null: limits are just time.
+   */
+  readonly #modelLimit: TimeLimit | null;
 
   private constructor(init: RuntimeInit) {
     const { ctx, writer, records } = init;
@@ -622,7 +636,12 @@ export class SessionRuntime {
     this.projectDir = init.sidecar?.projectDir ?? this.cwd;
     this.#settings = init.settings;
     this.#role = init.subagent ?? null;
-    this.#work = new SessionWork(init.subagent?.work ?? null);
+    this.priority = init.priority ?? "foreground";
+    this.#work = new SessionWork(init.subagent?.work ?? null, () => ctx.gates.clock.now());
+    this.#modelLimit =
+      this.priority === "foreground"
+        ? null
+        : limitWithoutWaits(ctx.gates.clock, () => this.#work.waitedMs);
     this.#mainAgent = init.subagent === undefined ? (init.mainAgent ?? null) : null;
     const mainAgent = this.#mainAgent;
     this.#settingsReloader = new SettingsReloader(
@@ -653,6 +672,7 @@ export class SessionRuntime {
         model: () => this.#utilityModel(),
         agents: () => this.#hookAgents(),
         mcp: () => this.#hookMcp(),
+        ...(this.#modelLimit === null ? {} : { modelLimit: this.#modelLimit }),
       },
       ...(this.#role === null
         ? {}
@@ -2451,7 +2471,9 @@ export class SessionRuntime {
       const result = await ctx.compactor.compact({
         prefix: this.#prefix,
         history: this.#writer.snapshot.view,
-        client,
+        // Phase 6, milestone 10: a summary that gave way to a foreground request is asked for
+        // again, as often as it happens, and the compaction is the same one throughout.
+        client: this.priority === "foreground" ? client : resendingClient(client),
         focus,
         tasks: this.tasks,
         recentFiles: await this.#recentFiles(),
@@ -2908,6 +2930,8 @@ export class SessionRuntime {
     if (this.#closing !== null) return this.#closing;
     // Round 6: nothing scheduled fires once the session is closing (../schedule).
     this.#schedules?.close();
+    // Phase 6, milestone 10: a draft in a window it closed under holds nothing back.
+    this.#ctx.gates.drafts.set(this.id, false);
     this.#closing = (async () => {
       // Its subagents stop first; their requests waiting on the person go with them.
       await this.#agents?.close().catch(() => {});
@@ -3030,6 +3054,7 @@ export class SessionRuntime {
       // Round 9: the memory files the session loaded, which can only make the check ask.
       memory: () => memoryFilesForCheck(this.#instructions.files),
       onUsage: (usage) => this.#usage.recordSide(usage),
+      ...(this.#modelLimit === null ? {} : { limit: this.#modelLimit }),
     });
   }
 
@@ -3148,29 +3173,55 @@ export class SessionRuntime {
    * Points the session's requests at a connection. With a pool, every conversation request
    * (turns and compaction) first takes a slot from the pool's scheduler, and the session shows
    * as queued while it waits; titles do the same on the utility pool, without showing.
+   *
+   * Phase 6, milestone 10: both follow the gate of the server they go to (../model/gate.ts). A
+   * foreground session's requests only tell it they are there; a background one's wait for it.
    */
   #useConnection(connection: ModelConnection): void {
     const pool = connection.pool;
     // Round 9 (review): every request's time is measured where it is sent (./work.ts).
     const sent = timedClient(connection.client, this.#work);
-    this.#client =
+    const gates = this.#ctx.gates;
+    const onQueue = (position: number | null) => this.#queued(position);
+    // A background session's waits are not the time of what asked (`#modelLimit`).
+    const waiting = this.priority === "foreground" ? {} : { waiting: () => this.#work.waiting() };
+    const client =
       pool === undefined
-        ? sent
+        ? gatedClient(sent, {
+            gate: () => gates.of(connection),
+            kind: "reply",
+            onQueue,
+            ...waiting,
+          })
         : scheduledClient(sent, this.#ctx.slots(pool), {
             owner: this.id,
-            onQueue: (position) => this.#queued(position),
+            onQueue,
             // A fork's first request goes to its parent's slot, where its start is cached.
             ...(this.#role?.preferSlotOf ? { prefer: this.#role.preferSlotOf } : {}),
+            gate: gates.of(connection),
+            ...waiting,
           });
+    this.#client = withPriority(client, this.priority);
     const utility = connection.utility ?? { client: connection.client };
     const sideSent = timedClient(utility.client, this.#work);
+    const side = (to: ModelClient) =>
+      withPriority(
+        gatedClient(to, {
+          gate: () => gates.ofSide(connection),
+          kind: "side",
+          ...waiting,
+        }),
+        this.priority,
+      );
     this.#utility =
       utility.pool === undefined
-        ? { ...utility, client: sideSent }
+        ? { ...utility, client: side(sideSent) }
         : {
-            client: scheduledClient(sideSent, this.#ctx.slots(utility.pool), {
-              owner: this.id,
-            }),
+            client: side(
+              scheduledClient(sideSent, this.#ctx.slots(utility.pool), {
+                owner: this.id,
+              }),
+            ),
           };
   }
 
@@ -4512,6 +4563,7 @@ export class SessionRuntime {
       streamed: (kind) => {
         for (const watcher of this.#streamWatchers) watcher(kind);
       },
+      gaveWay: (turnId) => this.#log.dropProgress(turnId),
       ...(this.#outputTurn === null ? {} : { structuredOutput: this.#outputTurn }),
       // A subagent's changes go to its parent's checkpoint (../agents/role.ts).
       fileChanges:
@@ -4629,9 +4681,14 @@ export class SessionRuntime {
   /**
    * Added in review (round 6): holds back the turns the engine starts by itself while the person
    * has something half-typed (the terminal's prompt line), so none starts under their fingers.
+   *
+   * Phase 6, milestone 10: and background sessions' replies, which would be in the way of the
+   * answer to it (../model/gate.ts). A draft in a background session holds nothing back.
    */
   holdScheduledTurns(held: boolean): void {
     this.#schedules?.setHeld(held);
+    if (this.priority === "background" || this.#closing !== null) return;
+    this.#ctx.gates.drafts.set(this.id, held);
   }
 
   /** Added (round 6): cancels a scheduled prompt or loop for the person. False for an unknown id. */
@@ -4737,6 +4794,7 @@ export class SessionRuntime {
       storedEvents: () => this.#log.all(),
       // Round 9 (review): its agents' request time and edits count in this session's totals.
       work: this.#work,
+      priority: this.priority,
       allows: (source) => ctx.trust.allows(source, this.projectDir),
       effortLevels: () => this.#effortLevels(),
       // Round 5: the subagent model and effort variables, with the settings' env laid over.
@@ -4805,6 +4863,7 @@ export class SessionRuntime {
             // Its agents share the session's own MCP servers (and `--strict-mcp-config`).
             ...(this.#ownMcp.servers === undefined ? {} : { mcpServers: this.#ownMcp.servers }),
             strictMcpConfig: this.#ownMcp.strict,
+            priority: this.priority,
           },
           connection: this.#connection,
           // Its permission prompts go to whoever answers the parent's; nobody answers its

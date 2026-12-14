@@ -10,11 +10,11 @@
  */
 import { dropped, text, toolCall } from "@dawg/mock-model";
 import { afterEach, expect, it } from "vitest";
-import type { ModelClient } from "../contracts/model.ts";
 import type { AnyTool } from "../contracts/tools.ts";
 import { createModelClient } from "../model/index.ts";
 import { fakeCompactor } from "./__fixtures__/fakes.ts";
 import { type Harness, type HarnessOptions, startHarness } from "./__fixtures__/harness.ts";
+import { Holds } from "./__fixtures__/holds.ts";
 import type { LoggedEvent } from "./event-log.ts";
 import type { ModelConnection } from "./types.ts";
 
@@ -42,45 +42,6 @@ const echo: AnyTool = {
   permission: () => ({ kind: "none" }),
   execute: async (input: { say: string }) => ({ content: [{ type: "text", text: input.say }] }),
 };
-
-/** Holds requests back, by the text they carry, until the test lets them go. */
-class Holds {
-  readonly #held = new Map<string, { reached: () => void; release: Promise<void> }>();
-
-  /** The next request that carries `mark` waits before it is sent. */
-  hold(mark: string): { reached: Promise<void>; release(): void } {
-    let reached = () => {};
-    let release = () => {};
-    const atGate = new Promise<void>((resolve) => {
-      reached = resolve;
-    });
-    this.#held.set(mark, {
-      reached,
-      release: new Promise<void>((resolve) => {
-        release = resolve;
-      }),
-    });
-    return { reached: atGate, release };
-  }
-
-  wrap(client: ModelClient): ModelClient {
-    const held = this.#held;
-    return {
-      endpoint: client.endpoint,
-      countTokens: (request) => client.countTokens(request),
-      async *stream(request) {
-        const last = JSON.stringify(request.messages.at(-1));
-        for (const [mark, gate] of held) {
-          if (!last.includes(mark)) continue;
-          held.delete(mark);
-          gate.reached();
-          await gate.release;
-        }
-        yield* client.stream(request);
-      },
-    };
-  }
-}
 
 /** An engine whose requests the test can hold back, on slots of its own or on none. */
 async function start(

@@ -33,6 +33,12 @@ export interface SamplingParams {
   seed?: number;
 }
 
+/**
+ * Phase 6, milestone 10: whose work a request is. Background requests wait for foreground ones on
+ * the same model and give way to them (../model/gate.ts).
+ */
+export type RequestPriority = "foreground" | "background";
+
 export interface ModelRequest {
   messages: readonly Message[];
   tools: readonly ToolSchema[];
@@ -54,6 +60,8 @@ export interface ModelRequest {
   /** Extra top-level body fields, merged last. For grammars and template options. */
   extraBody?: Readonly<Record<string, unknown>>;
   signal?: AbortSignal;
+  /** Phase 6, milestone 10: never sent to the server. Absent: "foreground". */
+  priority?: RequestPriority;
 }
 
 /** A tool call exactly as the model streamed it. `arguments` may not be valid JSON. */
@@ -129,7 +137,12 @@ export type ModelErrorKind =
    * Whatever provides the model could not make it available (none installed, the runtime
    * restarting). The message is written for the person and is shown as it is.
    */
-  | "unavailable";
+  | "unavailable"
+  /**
+   * Phase 6, milestone 10: a background reply was stopped for a foreground request. Not a
+   * failure: whoever asked sends the same request again, as often as it happens.
+   */
+  | "preempted";
 
 export interface ModelErrorOptions {
   status?: number;

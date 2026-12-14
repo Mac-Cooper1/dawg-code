@@ -239,6 +239,17 @@ export class EventLog {
     return logged;
   }
 
+  /**
+   * Phase 6, milestone 10: a turn's request gave way and is sent again from the start: how far its
+   * prompt was read is no longer so, and would otherwise gather here until the turn ends. Its text
+   * goes as any finished message's does.
+   */
+  dropProgress(turnId: string): void {
+    this.#streaming = this.#streaming.filter(
+      (e) => e.event !== "prompt.progress" || e.payload.turnId !== turnId,
+    );
+  }
+
   /** Events with `seq > afterSeq`, ascending. */
   after(afterSeq: number, limit?: number): ReplayPage {
     const merged =

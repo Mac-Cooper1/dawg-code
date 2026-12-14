@@ -35,7 +35,7 @@ import type {
   SubagentLabel,
 } from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
-import { ModelError } from "../contracts/model.ts";
+import { ModelError, type RequestPriority } from "../contracts/model.ts";
 import type { PermissionQuery, PermissionState } from "../contracts/permissions.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool, ElicitationRequest, ToolContext, ToolOutput } from "../contracts/tools.ts";
@@ -162,6 +162,8 @@ export interface AgentHost {
   storedEvents(): readonly LoggedEvent[];
   /** Added (round 9, review): the parent's totals, which its agents' work adds to. */
   readonly work?: SessionWork;
+  /** Phase 6, milestone 10: the session's priority, which its agents have too. */
+  readonly priority?: RequestPriority;
   /** Whether project code from this file may take effect (the trust store). */
   allows(source: CompatSource): Promise<boolean>;
   /**
@@ -445,8 +447,8 @@ export class SubagentManager {
     // A main conversation holds a seat while its turn runs (./seats.ts).
     const seats = seatsFor(host.scheduler());
     this.#stopEvents = host.subscribe((event) => {
-      if (event.event === "turn.started") seats?.setActive(host.sessionId, true);
-      if (event.event === "turn.finished") seats?.setActive(host.sessionId, false);
+      if (event.event === "turn.started") seats?.setActive(host.sessionId, true, host.priority);
+      if (event.event === "turn.finished") seats?.setActive(host.sessionId, false, host.priority);
     });
     // Round 7: the session's workflows start their agents here (../workflows).
     this.workflows.bind(
@@ -1441,11 +1443,19 @@ export class SubagentManager {
     try {
       const seats = seatsFor(host.scheduler());
       if (seats !== null) {
-        seat = await seats.admit({
-          owner: agent.info.sessionId,
-          signal,
-          onQueue: (position) => this.#update(agent, { status: "queued", queuePosition: position }),
-        });
+        // Phase 6, milestone 10: a background session's agent waits for the model here too.
+        const waited = host.priority === "background" ? host.work?.waiting() : undefined;
+        try {
+          seat = await seats.admit({
+            owner: agent.info.sessionId,
+            signal,
+            onQueue: (position) =>
+              this.#update(agent, { status: "queued", queuePosition: position }),
+            ...(host.priority === undefined ? {} : { priority: host.priority }),
+          });
+        } finally {
+          waited?.();
+        }
       }
       result = await this.#work(agent, prompt, signal);
     } catch (error) {

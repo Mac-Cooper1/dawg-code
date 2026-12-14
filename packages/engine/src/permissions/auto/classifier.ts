@@ -8,6 +8,7 @@
  * (./memory.ts says why and how). One time limit covers both.
  */
 import type { ModelClient, ModelUsage } from "../../contracts/model.ts";
+import type { TimeLimit } from "../../model/deadline.ts";
 import type { AutoModeLists } from "./defaults.ts";
 import { boundedMemory, type MemoryFileView, memoryCheckUserText } from "./memory.ts";
 import {
@@ -46,6 +47,11 @@ export interface ClassifyOptions {
   input: ClassifierInput;
   /** How long one check may take. Default `CLASSIFIER_TIMEOUT_MS`. */
   timeoutMs?: number;
+  /**
+   * Phase 6, milestone 10: how the limit is kept in a background session, whose wait for the
+   * model it leaves out (../../model/deadline.ts). Absent: as time.
+   */
+  limit?: TimeLimit;
   /** Stops the check (the turn was interrupted); the answer is then ask. */
   signal?: AbortSignal;
   onUsage?(usage: ModelUsage): void;
@@ -165,17 +171,21 @@ export async function classify(options: ClassifyOptions): Promise<AutoVerdict> {
     const finish = (verdict: AutoVerdict) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      stopTimer();
       options.signal?.removeEventListener("abort", onStop);
       controller.abort();
       resolve(verdict);
     };
     const onStop = () => finish(ask("Auto mode's safety check was stopped."));
-    const timer = setTimeout(
-      () =>
-        finish(ask(`Auto mode's safety check took longer than ${Math.round(timeoutMs / 1000)} s.`)),
-      timeoutMs,
-    );
+    const tooLong = () =>
+      finish(ask(`Auto mode's safety check took longer than ${Math.round(timeoutMs / 1000)} s.`));
+    let stopTimer: () => void;
+    if (options.limit === undefined) {
+      const timer = setTimeout(tooLong, timeoutMs);
+      stopTimer = () => clearTimeout(timer);
+    } else {
+      stopTimer = options.limit(timeoutMs, tooLong);
+    }
     options.signal?.addEventListener("abort", onStop, { once: true });
     request().then(finish, () => {
       if (options.signal?.aborted === true) onStop();

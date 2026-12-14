@@ -27,6 +27,7 @@ export {
   type ModelStreamEvent,
   type ModelUsage,
   type RawToolCall,
+  type RequestPriority,
   type SamplingParams,
   type ToolSchema,
 } from "./model.ts";
