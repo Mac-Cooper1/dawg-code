@@ -9,7 +9,7 @@
  * There are no stream events for subagents, as documented: only the main session streams.
  */
 import { randomUUID } from "node:crypto";
-import type { EngineEvent, EventPayload, Usage } from "@dawg/protocol";
+import type { EventPayload, SessionEvent, Usage } from "@dawg/protocol";
 import type {
   AssistantContentBlock,
   MessageUsage,
@@ -107,7 +107,7 @@ export class SubagentMessages {
    * Notes who works for whom, from the main session's events and its subagents' (a subagent's
    * own `subagent.updated`, for one it started).
    */
-  observe(event: EngineEvent): void {
+  observe(event: SessionEvent): void {
     switch (event.event) {
       case "subagent.updated": {
         const info = event.payload.agent;
@@ -162,7 +162,7 @@ export class SubagentMessages {
   }
 
   /** An event of a subagent's session, as messages. */
-  handle(event: EngineEvent): void {
+  handle(event: SessionEvent): void {
     const child = this.#children.get(event.payload.sessionId);
     if (child === undefined) return;
     if (event.event === "usage.updated") {

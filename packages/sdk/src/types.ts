@@ -4,7 +4,7 @@
  * apply to a local engine, so code written for it ports with few changes. What dawg adds is under
  * `Options.dawg` and in the `dawg_event` message; README.md lists the differences.
  */
-import type { EngineEvent, PermissionMode } from "@dawg/protocol";
+import type { SessionEvent as EngineEvent, PermissionMode } from "@dawg/protocol";
 import type { HookCallbackMatcher, HookEvent } from "./hook-types.ts";
 
 export type { EngineEvent, PermissionMode };

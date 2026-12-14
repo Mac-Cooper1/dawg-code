@@ -1,6 +1,8 @@
 /**
  * Events: notifications from the engine to the client. The notification's method is the event
- * name and its params are the payload. Every payload carries `sessionId`, `seq` and `time`.
+ * name and its params are the payload. Every payload carries `seq` and `time`, and a `sessionId`,
+ * but for the roster's events (Phase 6, dawgs.ts), which belong to a dawg and carry its `dawgId`:
+ * `isSessionEvent` tells the two apart.
  *
  * Ordering rules a client can rely on are listed in this package's README.
  */
@@ -30,6 +32,7 @@ import {
   ToolProgressSchema,
   UsageSchema,
 } from "./common.ts";
+import * as dawgs from "./dawgs.ts";
 import * as elicitation from "./elicitation.ts";
 import * as library from "./library.ts";
 import * as presentation from "./presentation.ts";
@@ -43,7 +46,7 @@ import * as workflows from "./workflows.ts";
 
 const IdSchema = z.string().min(1);
 
-/** Fields every event carries. */
+/** Fields every event of a session carries. */
 export const EventBaseSchema = z.object({
   sessionId: SessionIdSchema,
   /** Starts at 1 for a session's first event and grows by one per event, across resumes. */
@@ -431,6 +434,9 @@ export const events = {
   "pullRequest.updated": pullRequests.PullRequestUpdatedEventSchema,
   // Round 9: the engine asks the app to act on a session's preview page (preview.ts).
   "preview.requested": preview.PreviewRequestedEventSchema,
+  // Phase 6: the roster's events, of no session, only after `dawg.watch` (dawgs.ts).
+  "dawg.updated": dawgs.DawgUpdatedEventSchema,
+  "dawg.removed": dawgs.DawgRemovedEventSchema,
   error: ErrorEventSchema,
 } as const satisfies Record<string, z.ZodType>;
 
@@ -455,6 +461,35 @@ export function isEventName(name: string): name is EventName {
   return Object.hasOwn(events, name);
 }
 
+/**
+ * Phase 6: the events of a session, told from the roster's by what their payloads carry, so code
+ * that reads a `sessionId` must ask `isSessionEvent` first or it does not compile.
+ */
+export type SessionEventName = {
+  [E in EventName]: EventMap[E] extends EventBase ? E : never;
+}[EventName];
+export type SessionEvent = Extract<EngineEvent, { event: SessionEventName }>;
+
+/** Phase 6: the events that belong to a dawg. Sent only to a connection that asked for them. */
+export type RosterEventName = Exclude<EventName, SessionEventName>;
+export type RosterEvent = Extract<EngineEvent, { event: RosterEventName }>;
+
+/** An entry for each, so one added to the registry without its line here does not compile. */
+const ROSTER_EVENTS: Readonly<Record<RosterEventName, true>> = {
+  "dawg.updated": true,
+  "dawg.removed": true,
+};
+export const ROSTER_EVENT_NAMES = Object.keys(ROSTER_EVENTS) as RosterEventName[];
+
+export function isRosterEventName(name: string): name is RosterEventName {
+  return Object.hasOwn(ROSTER_EVENTS, name);
+}
+
+/** Whether an event belongs to a session, and so carries its `sessionId`. */
+export function isSessionEvent(event: EngineEvent): event is SessionEvent {
+  return !isRosterEventName(event.event);
+}
+
 export type EventParseResult =
   | { ok: true; event: EngineEvent }
   | { ok: false; reason: "unknown"; name: string }
@@ -473,16 +508,18 @@ export function parseEvent(name: string, payload: unknown): EventParseResult {
 
 /**
  * A stored or replayed event: `{ event, payload }`. Parsing drops events whose names this version
- * does not know, and fails on known events with bad payloads.
+ * does not know, and fails on known events with bad payloads. A roster event is in no session's
+ * log, so one found there is dropped as well.
  */
 export const ReplayedEventsSchema = z
   .array(z.object({ event: z.string(), payload: z.unknown() }))
-  .transform((items, ctx): EngineEvent[] => {
-    const out: EngineEvent[] = [];
+  .transform((items, ctx): SessionEvent[] => {
+    const out: SessionEvent[] = [];
     items.forEach((item, index) => {
+      if (isRosterEventName(item.event)) return;
       const parsed = parseEvent(item.event, item.payload);
       if (parsed.ok) {
-        out.push(parsed.event);
+        if (isSessionEvent(parsed.event)) out.push(parsed.event);
       } else if (parsed.reason === "invalid") {
         for (const issue of parsed.error.issues) {
           ctx.issues.push({

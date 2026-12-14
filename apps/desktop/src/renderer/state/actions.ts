@@ -9,6 +9,7 @@ import {
   type ContentPart,
   type EngineEvent,
   ErrorCodes,
+  isSessionEvent,
   type MethodResult,
   type PermissionMode,
   type QuestionResponse,
@@ -189,7 +190,7 @@ function countLiveBatches(
 ): Record<SessionId, number> {
   let next = counts;
   for (const input of inputs) {
-    if (input.type !== "event") continue;
+    if (input.type !== "event" || !isSessionEvent(input.event)) continue;
     const id = input.event.payload.sessionId;
     const session = after.sessions[id];
     // A duplicate event changes nothing, and one batch counts once.

@@ -20,6 +20,7 @@ import {
   type Client,
   type EngineEvent,
   type EventPayload,
+  isSessionEvent,
   type PendingRequest,
   type PermissionRequest,
   type PermissionResponse,
@@ -420,7 +421,8 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
     const finished = new Set<string>();
     let wake = () => {};
     client.onEvent((event) => {
-      if (event.payload.sessionId !== current?.session.id) return;
+      // Phase 6: only a session's events; this client asks for no dawg's.
+      if (!isSessionEvent(event) || event.payload.sessionId !== current?.session.id) return;
       if (event.event === "statusLine.updated") {
         statusLine = event.payload.statusLine;
         followPullRequest();

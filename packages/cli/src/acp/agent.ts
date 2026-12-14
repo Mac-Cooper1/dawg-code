@@ -43,10 +43,11 @@ import type { ClientAccess } from "@dawg/engine";
 import {
   type Client,
   type CompatItem,
-  type EngineEvent,
+  isSessionEvent,
   type MethodParams,
   type PermissionMode,
   PermissionModeSchema,
+  type SessionEvent,
   type SessionSnapshot,
   type SessionSummary,
 } from "@dawg/protocol";
@@ -115,7 +116,7 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
   /** Sessions being closed here, until they are. */
   const closing = new Map<string, Promise<void>>();
   /** Events of sessions being loaded, until their `AcpSession` exists. */
-  const early = new Map<string, EngineEvent[]>();
+  const early = new Map<string, SessionEvent[]>();
   let capabilities: ClientCapabilities = {};
   let images = false;
   let connection: AgentConnection | null = null;
@@ -139,6 +140,8 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
   };
 
   const stopEvents = client.onEvent((event) => {
+    // Phase 6: an editor follows sessions, not dawgs.
+    if (!isSessionEvent(event)) return;
     const id = event.payload.sessionId;
     const session = sessions.get(id);
     if (session !== undefined) session.handle(event);

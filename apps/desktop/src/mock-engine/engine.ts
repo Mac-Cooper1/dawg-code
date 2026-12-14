@@ -21,6 +21,7 @@ import {
   type ParsedParams,
   type PendingRequest,
   type Prompt,
+  type RosterEvent,
   RpcError,
   type Server,
   type SessionSnapshot,
@@ -41,6 +42,7 @@ import {
 import { realClock } from "./clock.ts";
 import { contextText, helpText } from "./commands.ts";
 import { mockSetupItems, sortReportItems } from "./compat.ts";
+import { MOCK_STARTING_ROLES, MockDawgs } from "./dawgs.ts";
 import { asksForElicitation, elicitationTurn } from "./elicitation.ts";
 import { type LoadedScenario, pickBranch } from "./format.ts";
 import {
@@ -97,6 +99,8 @@ interface Connection {
   readonly transport: Transport;
   readonly open: Set<string>;
   readonly subscriber: Subscriber;
+  /** Phase 6: sends an event of the roster, for a connection that watches it. */
+  readonly sendRoster: (event: RosterEvent) => void;
 }
 
 export interface EngineOptions extends MockEngineOptions {
@@ -133,6 +137,8 @@ class Engine implements MockEngine {
   readonly #agentFiles: MockSubagentFiles;
   /** Claude Code's auto memory, to import (memory.ts, round 4). */
   readonly #memory: MockMemory;
+  /** Phase 6: dawgs, none to start with (dawgs.ts). */
+  readonly #dawgs: MockDawgs;
   readonly #plugins: MockPlugins;
   readonly #outputStyles: MockOutputStyles;
   readonly #autoModeRules: MockAutoModeRules;
@@ -156,6 +162,7 @@ class Engine implements MockEngine {
     this.#mcp = new MockMcp(options.homeDir);
     this.#agentFiles = new MockSubagentFiles(options.homeDir);
     this.#memory = new MockMemory(options.homeDir, () => this.#clock.now());
+    this.#dawgs = new MockDawgs(() => this.#clock.now());
     this.#plugins = new MockPlugins(options.homeDir);
     this.#outputStyles = new MockOutputStyles(options.homeDir);
     this.#autoModeRules = new MockAutoModeRules(options.homeDir);
@@ -214,11 +221,13 @@ class Engine implements MockEngine {
           }
         },
       },
+      sendRoster: ({ event, payload }) => server?.notify(event, payload),
     };
     server = createServer(transport, this.#handlers(connection), { onProblem: () => {} });
     this.#connections.add(connection);
     transport.onClose(() => {
       this.#connections.delete(connection);
+      this.#dawgs.unwatch(connection);
       for (const id of connection.open)
         this.#sessions.get(id)?.subscribers.delete(connection.subscriber);
       connection.open.clear();
@@ -627,6 +636,16 @@ class Engine implements MockEngine {
       "mcp.session": (params) =>
         this.#mcp.session(this.#openHere(connection, params.sessionId).summary().cwd),
       // Importing Claude Code's auto memory (memory.ts).
+      // Phase 6: dawgs (dawgs.ts).
+      "dawg.list": () => this.#dawgs.list(),
+      "dawg.watch": () => this.#dawgs.watch(connection, connection.sendRoster),
+      "dawg.get": (params) => this.#dawgs.get(params.dawgId),
+      "dawg.create": (params) => this.#dawgs.create(params),
+      "dawg.update": (params) => this.#dawgs.update(params),
+      "dawg.setInstructions": (params) =>
+        this.#dawgs.setInstructions(params.dawgId, params.instructions),
+      "dawg.delete": (params) => this.#dawgs.delete(params.dawgId),
+      "dawg.startingRoles": () => ({ roles: [...MOCK_STARTING_ROLES] }),
       "memory.importPreview": (params) => this.#memory.preview(params.projectDir),
       "memory.import": (params) => this.#memory.import(params.projectDir, params.hash),
       // Plugins and marketplaces (plugins.ts), round 5.

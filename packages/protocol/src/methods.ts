@@ -26,6 +26,7 @@ import {
   TaskItemSchema,
   UsageSchema,
 } from "./common.ts";
+import * as dawgs from "./dawgs.ts";
 import * as elicitation from "./elicitation.ts";
 import { PendingRequestSchema, ReplayedEventsSchema } from "./events.ts";
 import * as languageServers from "./language-servers.ts";
@@ -623,6 +624,15 @@ export const methods = {
   "plugins.marketplaceUpdate": plugins.MarketplaceUpdateMethod,
   "plugins.marketplaceRemove": plugins.MarketplaceRemoveMethod,
   "plugins.marketplaceBrowse": plugins.MarketplaceBrowseMethod,
+  // Phase 6, milestone 1: dawgs (dawgs.ts).
+  "dawg.list": dawgs.DawgListMethod,
+  "dawg.watch": dawgs.DawgWatchMethod,
+  "dawg.get": dawgs.DawgGetMethod,
+  "dawg.create": dawgs.DawgCreateMethod,
+  "dawg.update": dawgs.DawgUpdateMethod,
+  "dawg.setInstructions": dawgs.DawgSetInstructionsMethod,
+  "dawg.delete": dawgs.DawgDeleteMethod,
+  "dawg.startingRoles": dawgs.DawgStartingRolesMethod,
 } as const satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 export type MethodName = keyof typeof methods;

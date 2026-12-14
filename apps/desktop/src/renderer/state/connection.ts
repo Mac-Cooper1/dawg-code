@@ -23,6 +23,7 @@ import {
   createMessagePortTransport,
   type EngineEvent,
   ErrorCodes,
+  isSessionEvent,
   type MessagePortLike,
   type MethodName,
   type MethodParams,
@@ -223,6 +224,8 @@ export function createEngineConnection(hooks: ConnectionHooks): EngineConnection
   }
 
   function handleEvent(event: EngineEvent): void {
+    // Phase 6: this window asks for no dawg's events, and would hold them for a session to come.
+    if (!isSessionEvent(event)) return;
     const id = event.payload.sessionId;
     if (event.event === "preview.requested") {
       previewRequest(event.payload);

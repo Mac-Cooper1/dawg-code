@@ -35,12 +35,12 @@ import {
   writeSync,
 } from "node:fs";
 import path from "node:path";
-import type { BackgroundTask, EventName } from "@dawg/protocol";
+import type { BackgroundTask, SessionEventName } from "@dawg/protocol";
 import type { EventFields } from "../loop/types.ts";
 
 /** An event as stored and replayed: `{ event, payload }`, the payload carrying its `seq`. */
 export interface LoggedEvent {
-  event: EventName;
+  event: SessionEventName;
   payload: { sessionId: string; seq: number; time: number } & Record<string, unknown>;
 }
 
@@ -132,7 +132,7 @@ function load(file: string): Loaded {
     ) {
       continue;
     }
-    events.push({ event: record.event as EventName, payload });
+    events.push({ event: record.event as SessionEventName, payload });
     highest = Math.max(highest, payload.seq);
     closedAt = null;
   }
@@ -204,7 +204,7 @@ export class EventLog {
   }
 
   /** Emits one event: numbers it, stores it, and hands it to every listener. */
-  emit<E extends EventName>(event: E, fields: EventFields<E>, time?: number): LoggedEvent {
+  emit<E extends SessionEventName>(event: E, fields: EventFields<E>, time?: number): LoggedEvent {
     const seq = this.#lastSeq + 1;
     const payload = {
       sessionId: this.sessionId,

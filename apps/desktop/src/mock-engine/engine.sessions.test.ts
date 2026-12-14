@@ -4,6 +4,7 @@ import {
   createMemoryTransportPair,
   ErrorCodes,
   EVENT_NAMES,
+  isSessionEvent,
   METHOD_NAMES,
 } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
@@ -573,8 +574,10 @@ describe("connections", () => {
     const snapA = await a.request("session.resume", { sessionId: "fix-split" });
     await b.request("session.resume", { sessionId: "receipt-pdf" });
     await h.advance(5_000);
-    expect(new Set(a.events.map((e) => e.payload.sessionId))).toEqual(new Set(["fix-split"]));
-    expect(new Set(b.events.map((e) => e.payload.sessionId))).toEqual(new Set(["receipt-pdf"]));
+    const of = (events: typeof a.events) =>
+      new Set(events.map((e) => (isSessionEvent(e) ? e.payload.sessionId : e.event)));
+    expect(of(a.events)).toEqual(new Set(["fix-split"]));
+    expect(of(b.events)).toEqual(new Set(["receipt-pdf"]));
     expect(a.events[0]?.payload.seq).toBe(snapA.session.lastSeq + 1);
     a.close();
     await h.advance(90_000);

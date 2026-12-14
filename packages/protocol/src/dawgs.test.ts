@@ -1,0 +1,170 @@
+/**
+ * Phase 6, milestone 1: the rules of a dawg's line and handle that every client shares, and how
+ * the roster's events are told from a session's.
+ */
+import { describe, expect, expectTypeOf, it } from "vitest";
+import { eventSamples } from "./__fixtures__/samples.ts";
+import {
+  checkDawgLine,
+  countCharacters,
+  DAWG_LIMITS,
+  DawgModeSchema,
+  dawgHandleFromName,
+  dawgHandleProblem,
+  writtenDawgHandle,
+} from "./dawgs.ts";
+import {
+  type EngineEvent,
+  EVENT_NAMES,
+  isRosterEventName,
+  isSessionEvent,
+  parseEvent,
+  ReplayedEventsSchema,
+  ROSTER_EVENT_NAMES,
+  type RosterEventName,
+  type SessionEvent,
+} from "./events.ts";
+import { methods } from "./methods.ts";
+
+const NONE: ReadonlySet<string> = new Set();
+
+describe("checkDawgLine", () => {
+  it("trims, and refuses a line with nothing in it", () => {
+    expect(checkDawgLine("  Rex \n", 64)).toEqual({ ok: true, line: "Rex" });
+    expect(checkDawgLine(" \t\n", 64)).toEqual({ ok: false, problem: { kind: "empty" } });
+  });
+
+  it("counts characters as a person does", () => {
+    // Four code units each, and one character to a person.
+    const flag = "\u{1F1EB}\u{1F1F7}";
+    expect(countCharacters(flag.repeat(48))).toBe(48);
+    expect(checkDawgLine(flag.repeat(48), 48)).toEqual({ ok: true, line: flag.repeat(48) });
+    expect(checkDawgLine(flag.repeat(49), 48)).toEqual({
+      ok: false,
+      problem: { kind: "too-long", characters: 49, max: 48 },
+    });
+    // An accent written as a character of its own adds nothing to the count.
+    expect(checkDawgLine("e\u0301".repeat(48), 48).ok).toBe(true);
+    expect(checkDawgLine("e".repeat(49), 48).ok).toBe(false);
+  });
+
+  it("refuses what visibleText writes out, and a line break, and says where", () => {
+    expect(checkDawgLine("Re\u200bx", 64)).toEqual({
+      ok: false,
+      problem: { kind: "hidden", character: "\u200b", before: "Re" },
+    });
+    for (const character of [
+      "\u202e",
+      "\u2066",
+      "\u00ad",
+      "\ufeff",
+      "\u001b",
+      "\n",
+      "\t",
+      "\ud800",
+    ])
+      expect(checkDawgLine(`Re${character}x`, 64)).toEqual({
+        ok: false,
+        problem: { kind: "hidden", character, before: "Re" },
+      });
+  });
+
+  it("refuses a pile of marks on one letter, and text too long to count", () => {
+    expect(checkDawgLine(`Re\u0301x${"\u0301".repeat(40)}`, 64)).toEqual({
+      ok: false,
+      problem: { kind: "marks", before: "Re\u0301x" },
+    });
+    expect(checkDawgLine("a".repeat(1_000_000), 64)).toEqual({
+      ok: false,
+      problem: { kind: "too-long", characters: 1_000_000, max: 64 },
+    });
+  });
+});
+
+describe("handles", () => {
+  it("takes one as a person writes it", () => {
+    expect(writtenDawgHandle(" @Rex-2 ")).toBe("rex-2");
+    expect(dawgHandleProblem("rex-2")).toBeNull();
+    expect(dawgHandleProblem("a")).toBeNull();
+    expect(dawgHandleProblem("a".repeat(32))).toBeNull();
+    for (const bad of ["", "-rex", "rex-", "Rex", "re x", "réx", "rex\n", "@rex", "../rex"])
+      expect(dawgHandleProblem(bad)).toBe("form");
+    expect(dawgHandleProblem("a".repeat(33))).toBe("form");
+    expect(dawgHandleProblem("all")).toBe("reserved");
+    expect(dawgHandleProblem("you")).toBe("reserved");
+  });
+
+  it("makes one from a name", () => {
+    expect(dawgHandleFromName("Rex", NONE)).toBe("rex");
+    expect(dawgHandleFromName("Renée O’Hara, the 2nd!", NONE)).toBe("renee-o-hara-the-2nd");
+    expect(dawgHandleFromName("日本語", NONE)).toBe("dawg");
+    // Cut to fit, and never ending in a hyphen.
+    expect(dawgHandleFromName(`${"a".repeat(31)} b`, NONE)).toBe("a".repeat(31));
+    expect(dawgHandleFromName("All", NONE)).toBe("all-2");
+    expect(dawgHandleFromName("You", new Set(["you-2"]))).toBe("you-3");
+  });
+
+  it("numbers one that is taken, still within the limit", () => {
+    const long = "a".repeat(32);
+    expect(dawgHandleFromName("Rex", new Set(["rex", "rex-2"]))).toBe("rex-3");
+    expect(dawgHandleFromName(long, new Set([long]))).toBe(`${"a".repeat(30)}-2`);
+    const taken = new Set<string>();
+    for (let i = 0; i < DAWG_LIMITS.dawgs * 2; i += 1) {
+      const handle = dawgHandleFromName("★", taken);
+      expect(dawgHandleProblem(handle)).toBeNull();
+      taken.add(handle);
+    }
+    expect(taken.size).toBe(DAWG_LIMITS.dawgs * 2);
+  });
+});
+
+describe("the protocol", () => {
+  it("has no way to say bypassPermissions", () => {
+    expect(DawgModeSchema.options).not.toContain("bypassPermissions");
+    const { dawg } = eventSamples["dawg.updated"].payload;
+    expect(parseEvent("dawg.updated", eventSamples["dawg.updated"].payload).ok).toBe(true);
+    expect(
+      parseEvent("dawg.updated", {
+        ...eventSamples["dawg.updated"].payload,
+        dawg: { ...dawg, mode: "bypassPermissions" },
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("takes only ids it made, so one can never step out of the dawgs folder", () => {
+    for (const method of ["dawg.get", "dawg.delete"] as const) {
+      for (const dawgId of ["", ".", "..", "d-../../xx", "d-ABCDEFGH", "d-abcdefgh/x", "groups"]) {
+        expect(methods[method].params.safeParse({ dawgId }).success).toBe(false);
+      }
+      expect(methods[method].params.safeParse({ dawgId: "d-abcdefgh" }).success).toBe(true);
+    }
+  });
+});
+
+describe("roster events", () => {
+  it("are told from a session's by their payloads, for every event there is", () => {
+    for (const name of EVENT_NAMES) {
+      const parsed = parseEvent(name, eventSamples[name].payload);
+      if (!parsed.ok) throw new Error(`${name}'s sample does not parse`);
+      expect(isSessionEvent(parsed.event)).toBe("sessionId" in parsed.event.payload);
+      expect(isRosterEventName(name)).toBe(!("sessionId" in parsed.event.payload));
+    }
+    expect(ROSTER_EVENT_NAMES).toEqual(["dawg.updated", "dawg.removed"]);
+    expectTypeOf<RosterEventName>().toEqualTypeOf<"dawg.updated" | "dawg.removed">();
+  });
+
+  it("must be ruled out before a sessionId is read", () => {
+    expectTypeOf<SessionEvent["payload"]["sessionId"]>().toEqualTypeOf<string>();
+    // @ts-expect-error A roster event has none.
+    type _Any = EngineEvent["payload"]["sessionId"];
+  });
+
+  it("are dropped from a session's replay, where they cannot be", () => {
+    const events = ReplayedEventsSchema.parse([
+      { event: "dawg.removed", payload: eventSamples["dawg.removed"].payload },
+      { event: "dawg.updated", payload: { nonsense: true } },
+      { event: "message.delta", payload: eventSamples["message.delta"].payload },
+    ]);
+    expect(events.map((event) => event.event)).toEqual(["message.delta"]);
+  });
+});
