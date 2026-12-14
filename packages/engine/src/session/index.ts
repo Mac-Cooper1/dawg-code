@@ -27,6 +27,7 @@ export {
   type RecordInput,
   type ReplyInfo,
   SESSION_FORMAT_VERSION,
+  type SessionDawg,
   type SessionRecord,
   SessionRecordSchema,
   type SessionRecordType,

@@ -1,7 +1,8 @@
 /**
  * Dawgs (Phase 6, milestone 1): long-lived helpers, each with a name, a handle, a role, its own
  * instructions and its own folder under the data root (docs/specs/phase-6-dawgs.md). Additive to
- * protocol version 3: eight methods and two events, all new.
+ * protocol version 3: eight methods and two events, all new. Milestone 2 adds its chats: two
+ * methods, and `dawg` on a session's summary.
  *
  * - The methods change records on disk, which other processes change too (`dawg dawgs` in a
  *   terminal while the app is open). `dawg.watch` answers with the list, then sends this
@@ -15,7 +16,13 @@
  * line count as the engine does. What a person reads about them is the engine's (dawgs/words.ts).
  */
 import { z } from "zod";
-import { EffortSchema, PermissionModeSchema, TimestampSchema } from "./common.ts";
+import {
+  EffortSchema,
+  PermissionModeSchema,
+  SessionIdSchema,
+  SessionSummarySchema,
+  TimestampSchema,
+} from "./common.ts";
 import { SubagentColorSchema } from "./subagents.ts";
 import { hiddenCharacter } from "./visible-text.ts";
 
@@ -111,8 +118,10 @@ export type DawgList = z.infer<typeof DawgListSchema>;
 
 /**
  * What a dawg is doing. Every state the roster will show is named now, since one added later
- * would break older clients. Only `resting` and `paused` occur until dawgs can work.
+ * would break older clients. The last three come with work nobody watches (milestone 12).
  *
+ * - working: a chat with it is at work;
+ * - needs-you: a chat waits on the person;
  * - finished: work nobody watched has ended, and its report has not been read;
  * - failed: the same, ended by an error;
  * - waiting-for-model: it has work, and the model is busy with someone else's.
@@ -140,8 +149,16 @@ export const DawgSchema = z.object({
   description: z.string(),
   picture: DawgPictureSchema,
   state: DawgStateSchema,
-  /** One line about the state, for a person: what it is doing, or why it needs them. */
+  /**
+   * One line about the state, for a person: what it is doing ("Reading notes.md"), or what it
+   * needs, worded to follow "Needs you: " ("run a command").
+   */
   stateDetail: z.string().nullable(),
+  /**
+   * Its mode, and that of every chat with it. `session.setMode` on a chat changes this, so it
+   * reaches the dawg's other open chats (as `session.updated`) and those opened later. Only a chat
+   * that planned by itself is in plan mode alone, until its plan is answered.
+   */
   mode: DawgModeSchema,
   tools: DawgListSchema,
   skills: DawgListSchema,
@@ -298,6 +315,50 @@ export const DawgDeleteMethod = { params: DawgIdParamsSchema, result: z.object({
 export const DawgStartingRolesMethod = {
   params: z.object({}),
   result: z.object({ roles: z.array(DawgStartingRoleSchema) }),
+};
+
+// ---------------------------------------------------------------------------------------------
+// Chats (milestone 2)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Which chat with a dawg. A chat is a session that belongs to a dawg, so once it is open every
+ * `session.*` method works on it. Its main chat is made the first time it is opened, and again
+ * when its file is gone.
+ */
+export const DawgChatChoiceSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("main") }),
+  /** Another chat beside the main one. */
+  z.object({ kind: z.literal("new") }),
+  /** One that `dawg.chats` listed. */
+  z.object({ kind: z.literal("saved"), sessionId: SessionIdSchema }),
+]);
+export type DawgChatChoice = z.infer<typeof DawgChatChoiceSchema>;
+
+/**
+ * Opens a chat on this connection and answers as `session.resume` does. `session.resume` with a
+ * chat's id opens the same chat as the same dawg's; `session.create` never makes one, and
+ * `session.fork` of one makes another chat of its dawg. What `/clear` or a rewind of the main chat
+ * opens is the main chat from then on.
+ */
+export const DawgOpenChatParamsSchema = z.object({
+  dawgId: DawgIdSchema,
+  /** Absent: the main chat. */
+  chat: DawgChatChoiceSchema.optional(),
+});
+
+/**
+ * A dawg's chats, newest activity first. `dawg.main` marks the main one; it is missing until it
+ * was opened once. A `title` is the chat's own, or the start of its first message while it has
+ * none, and null only when nothing has been said in it.
+ */
+export const DawgChatsMethod = {
+  params: z.object({
+    dawgId: DawgIdSchema,
+    /** Archived ones too (the main chat always is). Default false. */
+    includeArchived: z.boolean().optional(),
+  }),
+  result: z.object({ chats: z.array(SessionSummarySchema) }),
 };
 
 // ---------------------------------------------------------------------------------------------

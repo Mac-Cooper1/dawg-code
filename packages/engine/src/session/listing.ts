@@ -19,8 +19,8 @@ import { type SessionStatus, SessionStatusSchema } from "@dawg/protocol";
 import { z } from "zod";
 import { readSessionFile } from "./file.ts";
 import { isLocked } from "./lock.ts";
-import { isErrno, sessionPaths, sessionsDir } from "./paths.ts";
-import { ForkPointSchema } from "./records.ts";
+import { isErrno, type SessionsAt, sessionPaths, sessionsDir } from "./paths.ts";
+import { ForkPointSchema, SessionDawgSchema } from "./records.ts";
 import { replay, type SessionSnapshot } from "./replay.ts";
 
 const INDEX_VERSION = 1;
@@ -38,6 +38,8 @@ export const SessionSummarySchema = z.object({
   messageCount: z.number().int().nonnegative(),
   archived: z.boolean(),
   forkedFrom: ForkPointSchema.nullable(),
+  /** Added (Phase 6): the dawg it belongs to; absent for a project's session. */
+  dawg: SessionDawgSchema.optional(),
   /** Set when the file could not be read; says why. */
   damaged: z.string().nullable(),
 });
@@ -54,12 +56,12 @@ const IndexFileSchema = z.object({
   sessions: z.array(IndexEntrySchema),
 });
 
-export function indexPath(projectDir: string): string {
+export function indexPath(projectDir: SessionsAt): string {
   return path.join(sessionsDir(projectDir), "index.json");
 }
 
 /** Reads the index, or an empty one when it is missing, damaged or from another version. */
-export async function readIndex(projectDir: string): Promise<Map<string, IndexEntry>> {
+export async function readIndex(projectDir: SessionsAt): Promise<Map<string, IndexEntry>> {
   let text: string;
   try {
     text = await readFile(indexPath(projectDir), "utf8");
@@ -76,7 +78,7 @@ export async function readIndex(projectDir: string): Promise<Map<string, IndexEn
   return new Map();
 }
 
-async function writeIndex(projectDir: string, entries: Map<string, IndexEntry>): Promise<void> {
+async function writeIndex(projectDir: SessionsAt, entries: Map<string, IndexEntry>): Promise<void> {
   const file = indexPath(projectDir);
   const sessions = [...entries.values()].sort((a, b) => a.id.localeCompare(b.id));
   const body = `${JSON.stringify({ v: INDEX_VERSION, sessions }, null, 1)}\n`;
@@ -95,7 +97,7 @@ async function writeIndex(projectDir: string, entries: Map<string, IndexEntry>):
 const queues = new Map<string, Promise<unknown>>();
 
 async function withIndex<T>(
-  projectDir: string,
+  projectDir: SessionsAt,
   update: (entries: Map<string, IndexEntry>) => Promise<{ changed: boolean; result: T }>,
 ): Promise<T> {
   const key = indexPath(projectDir);
@@ -130,6 +132,7 @@ function entryFromSnapshot(
     messageCount: snapshot.messageCount,
     archived: snapshot.state.archived,
     forkedFrom: snapshot.meta.forkedFrom,
+    ...(snapshot.meta.dawg === undefined ? {} : { dawg: snapshot.meta.dawg }),
     damaged: null,
     size,
     mtimeMs,
@@ -138,7 +141,7 @@ function entryFromSnapshot(
 
 /** Records a writer's view of its session. `status` defaults to what the index already says. */
 export async function updateIndexEntry(
-  projectDir: string,
+  projectDir: SessionsAt,
   snapshot: SessionSnapshot,
   status?: SessionStatus,
 ): Promise<void> {
@@ -163,7 +166,7 @@ export async function updateIndexEntry(
   });
 }
 
-export async function removeIndexEntry(projectDir: string, sessionId: string): Promise<void> {
+export async function removeIndexEntry(projectDir: SessionsAt, sessionId: string): Promise<void> {
   await withIndex(projectDir, async (entries) => ({
     changed: entries.delete(sessionId),
     result: undefined,
@@ -171,7 +174,7 @@ export async function removeIndexEntry(projectDir: string, sessionId: string): P
 }
 
 async function summariseFile(
-  projectDir: string,
+  projectDir: SessionsAt,
   id: string,
   previous: IndexEntry | undefined,
   size: number,
@@ -203,7 +206,7 @@ async function summariseFile(
 const SESSION_FILE = /^([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.jsonl$/;
 
 /** Brings the index in line with the session files and returns every entry. */
-export async function refreshIndex(projectDir: string): Promise<SessionSummary[]> {
+export async function refreshIndex(projectDir: SessionsAt): Promise<SessionSummary[]> {
   return withIndex(projectDir, async (entries) => {
     let names: string[];
     try {

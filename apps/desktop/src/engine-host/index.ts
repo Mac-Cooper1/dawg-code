@@ -13,6 +13,8 @@
  * - DAWG_MOCK_SPEED: the mock engine's playback speed.
  * - DAWG_MOCK_LONG_SESSION: with the mock engine, adds a synthetic session of that many
  *   transcript items, for the performance tests (`src/mock-engine/long-session.ts`).
+ * - DAWG_MOCK_DAWGS: with the mock engine, starts with a team of dawgs: "five", "twenty" or
+ *   "unreadable" (`src/mock-engine/dawg-team.ts`).
  *
  * Main stops the host with SIGTERM: the engine closes its sessions (a running turn is
  * interrupted, transcripts are flushed, locks released) before the process exits, within
@@ -23,6 +25,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolveDawgHome, setOutputCheckWorker, setWorkflowWorkerEntry } from "@dawg/engine";
+import { parseMockTeam } from "../mock-engine/dawg-team.ts";
 import { parseLongSession } from "../mock-engine/long-session.ts";
 import { createHostedEngine, type EngineConfig, parseEngineKind, parseSpeed } from "./engine.ts";
 import { startEngineHost } from "./host.ts";
@@ -72,6 +75,7 @@ function engineConfig(): EngineConfig {
       homeDir,
       speed: parseSpeed(env.DAWG_MOCK_SPEED, log),
       longSession: parseLongSession(env.DAWG_MOCK_LONG_SESSION, log),
+      dawgs: parseMockTeam(env.DAWG_MOCK_DAWGS, log),
     };
   }
   const resources = env.DAWG_RESOURCES_DIR;
