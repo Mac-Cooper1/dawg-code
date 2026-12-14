@@ -473,7 +473,7 @@ So handoffs that wait and group chats need no priorities: they are the person's 
 
 1. No new background request starts.
 2. Those in flight are stopped at once. Each stream ends with a new error kind, "preempted", which the turn loop does not count as a failure: nothing of the half-written reply was stored, so the request is simply sent again later.
-3. Background work resumes when no foreground request has run for 30 seconds, and no composer of a foreground session holds a draft (the signal `schedules.hold` carries). A person in a back-and-forth is then not interleaved with it.
+3. Background work resumes when no foreground request has run for 30 seconds, and no composer of a foreground session holds a draft (the signal `schedules.hold` carries). A person in a back-and-forth is then not interleaved with it. A draft counts for 5 minutes from when it was first reported, so a message left half-typed overnight holds nothing back.
 
 A setting offers two other behaviours: finish the reply in flight first, or run side by side at lower speed. What preemption costs depends on the slots.
 
@@ -482,7 +482,7 @@ A setting offers two other behaviours: finish the reply in flight first, or run 
 - The layout grows from `twoSlotLayout` to one with background slots: `SlotPool` gains `background`. Background requests use only those. Foreground requests use the others.
 - With a background slot, preempting a run costs only its half-written reply; its cache stays where it is.
 - How many: what the memory rule (`MEMORY_BUDGET_FRACTION`, weights + cache + 2 GB within 70%) leaves after the conversation window. A background slot's window may be smaller than the conversation's. At 64 GB the aim is one, at 128 GB two or three. These are also the slots PLAN.md section 6 promises subagents. Foreground subagents, waiting handoffs and a group chat's members may use a background slot nothing is running on.
-- With no background slot (too little memory, or a server whose slots are not ours), background work shares the conversation slot at low priority, and a run in flight is left to finish its reply before the foreground request goes: stopping it would throw away its cache as well.
+- With no background slot (too little memory, or a server whose slots are not ours) the rule is the same: background work shares the conversation slot, or the server, and a reply in flight is stopped at once. Its cache may go with it, and then it reads its prompt again later. The person never waits for unattended work.
 - **Parked caches.** Before a background slot is given to another dawg, its cache is saved to disk (`saveSlot`), and restored when that dawg works again (`restoreSlot`). Every dawg's prefix is saved once and restored when a slot turns to that dawg: at the start of a run, a handoff, or its turn in a group chat. This is the first use of the cache hooks by the engine; coding sessions get the same warm start PLAN.md section 7 describes.
 
 **Changing speaker.** A handoff or a group chat moves the conversation slot from one dawg to the next, and each move costs a read of the new speaker's prompt. Two things keep that small. The prompt's order puts what dawgs share first, so a model that can reuse part of a cache reuses it. And a parked prefix is restored, not read again. Handoffs and group chats are built before parked caches, so at first only the first of the two helps. The cost is measured before milestone 7 (Open questions).
@@ -770,7 +770,26 @@ Not built yet.
 
 #### Milestone 10: priorities
 
-Not built yet.
+Built 2026-12-14, in the engine only. Nothing opens a background session yet: the runner of milestone 12 will. How it works is in the engine's `runtime/README.md`, "Background sessions".
+
+- **A session has the priority, not a turn.** `priority` is an option of the engine's `createSession`, `resumeSession` and `forkSession`, fixed while the session is open and not stored. No protocol method or flag sets it. A fork, a rewind or `/clear` of an open background session is background too, unless the opener says otherwise.
+- **Where the rule lives.** One gate per server (`model/gate.ts`): per pool of slots, or per address where the slots are not ours. It counts foreground requests from their arrival to their end, side requests to the same server included. The scheduler orders the line.
+- **A stopped reply's slot** is given back only when its stream has ended. On the pinned runtime (b12359), checked with the test model, the server also makes the next request wait until it has let go of the slot. That takes milliseconds while it writes, and up to one batch of the prompt while it reads one.
+- **What a watcher sees.** The stopped message ends with no text, which clients already put in place of its deltas, and the reply written again has an id of its own. Progress through a prompt is set back to nothing.
+- **Asking again goes to the back.** A stopped request waits behind the background requests already in line.
+- **Side requests** of a background session wait only while a foreground request is on the same server: not the 30 seconds, not a draft.
+- **Time limits leave the wait out.** In a background session, the limits on prompt and agent hooks and on auto mode's check do not count the wait for the model. Otherwise a hook that guards a call would time out, and not guard it, whenever the person works.
+- **Seats.** A foreground agent is seated as if background conversations and agents held none, and goes ahead of background agents in line.
+- **The setting** is `EngineOptions.backgroundWork.behaviour`, a function asked at each decision: `stop`, `finish` or `share`. One that fails or says something else is `stop`. A change applies from the next decision, not to a wait already timed.
+
+Left:
+
+- Each engine keeps its own count. A `dawg` in a terminal and the app on one server, or a `dawg` that a background session's command runs, do not see each other.
+- A foreground side request waits for a background one already on the side slot or the helper model: one short reply. A background side request that falls back from a failed helper to the main model is not held.
+- What is not the model is not ordered: an MCP or language server that sessions share, the sandbox's queue for wrapping a command, the one worker that checks structured output.
+- A durable task made in a background session runs with the priority of the session it fires in.
+- Each stop adds a few short events to the session's log (its place in line, a message with no text), and never text. The tokens of a stopped reply are in no total, which the token budget of milestone 12 has to decide about.
+- A terminal or an editor over ACP cannot take back text it has printed. If one ever shows a background session as it works, it will show a stopped reply and then the whole one.
 
 ## Testing
 
