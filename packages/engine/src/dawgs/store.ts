@@ -91,7 +91,8 @@ const invalid = (message: string) => new DawgError("InvalidParams", message);
 const refused = (message: string) => new DawgError("InvalidState", message);
 
 export type NewDawg = ParsedParams<"dawg.create">;
-export type DawgEdit = Omit<ParsedParams<"dawg.update">, "dawgId">;
+/** The fields to change, and the instructions with them where both change at once. */
+export type DawgEdit = Omit<ParsedParams<"dawg.update">, "dawgId"> & { instructions?: string };
 
 export interface DawgListing {
   /** In the order they were made. */
@@ -368,6 +369,7 @@ export class DawgStore {
       mode: edit.mode,
       paused: edit.paused,
     };
+    const instructions = optional(edit.instructions, checkedInstructions);
     // Looked for first, so a change to no dawg leaves nothing behind.
     await this.get(id);
     return this.#write(async () => {
@@ -377,29 +379,23 @@ export class DawgStore {
       if (handle !== undefined && handle !== stored.record.handle) {
         if (handlesOf(dawgs, unreadable).has(handle)) throw invalid(WORDS.handleTaken(handle));
       }
-      const next = changedRecord(stored, change, this.#now());
+      let rewrite = false;
+      if (instructions !== undefined) {
+        const before = await this.instructions(id);
+        rewrite = before.problem !== null || before.text !== instructions;
+      }
+      const next = changedRecord(stored, change, this.#now(), rewrite);
       if (next === null) return stored;
-      await this.#replace(id, RECORD_FILE, textOf(next));
+      const record = textOf(next);
+      if (rewrite) await this.#replace(id, INSTRUCTIONS_FILE, instructions ?? "");
+      await this.#replace(id, RECORD_FILE, record);
       return next;
     });
   }
 
   /** Replaces a dawg's instructions. */
-  async setInstructions(id: string, text: string): Promise<StoredDawg> {
-    const instructions = checkedInstructions(text);
-    await this.get(id);
-    return this.#write(async () => {
-      const stored = await this.get(id);
-      const before = await this.instructions(id);
-      if (before.problem === null && before.text === instructions) return stored;
-      const now = this.#now();
-      const raw = { ...stored.raw, updatedAt: now };
-      const next: StoredDawg = { record: { ...stored.record, updatedAt: now }, raw };
-      const record = textOf(next);
-      await this.#replace(id, INSTRUCTIONS_FILE, instructions);
-      await this.#replace(id, RECORD_FILE, record);
-      return next;
-    });
+  setInstructions(id: string, instructions: string): Promise<StoredDawg> {
+    return this.update(id, { instructions });
   }
 
   /** Deletes a dawg's whole folder, or whatever is in its place. */

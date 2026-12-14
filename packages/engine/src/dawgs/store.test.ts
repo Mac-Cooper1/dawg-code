@@ -173,6 +173,18 @@ describe("making a dawg", () => {
     ]);
   });
 
+  it("keeps an emoji in a name, and makes the handle from the rest", async () => {
+    const name = `Rex ${String.fromCodePoint(0x1f415, 0x200d, 0x1f9ba)}`;
+    const { record } = await store.create({ ...REX, name });
+    expect((await store.get(record.id)).record).toMatchObject({ name, handle: "rex" });
+    expect((await store.list()).unreadable).toEqual([]);
+    // A joiner that joins no emoji is refused, and the emoji before it shown whole.
+    const loose = `${name}${String.fromCodePoint(0x200d)}x`;
+    await expect(store.update(record.id, { name: loose })).rejects.toThrow(
+      `The name has a zero-width joiner (U+200D) after “${name}”.`,
+    );
+  });
+
   it("gives the colour fewest dawgs have", async () => {
     const colours: string[] = [];
     for (let i = 0; i < 8; i += 1) {

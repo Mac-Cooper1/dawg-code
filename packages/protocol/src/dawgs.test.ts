@@ -28,6 +28,16 @@ import { methods } from "./methods.ts";
 
 const NONE: ReadonlySet<string> = new Set();
 
+const SELECTOR = String.fromCodePoint(0xfe0f);
+const JOINER = String.fromCodePoint(0x200d);
+/** As the macOS picker inserts them. */
+const EMOJI = {
+  tools: `\u{1f6e0}${SELECTOR}`,
+  heart: `\u2764${SELECTOR}`,
+  serviceDog: `\u{1f415}${JOINER}\u{1f9ba}`,
+  technologist: `\u{1f469}${JOINER}\u{1f4bb}`,
+};
+
 describe("checkDawgLine", () => {
   it("trims, and refuses a line with nothing in it", () => {
     expect(checkDawgLine("  Rex \n", 64)).toEqual({ ok: true, line: "Rex" });
@@ -69,6 +79,45 @@ describe("checkDawgLine", () => {
       });
   });
 
+  it("takes an emoji whole, with the selector or the joiner that belongs to it", () => {
+    for (const emoji of Object.values(EMOJI)) {
+      expect(checkDawgLine(`Rex ${emoji}`, 64)).toEqual({ ok: true, line: `Rex ${emoji}` });
+      expect(checkDawgLine(`${emoji}${emoji}`, 2)).toEqual({ ok: true, line: emoji + emoji });
+      // One character each, however many it is made of.
+      expect(checkDawgLine(emoji.repeat(48), 48).ok).toBe(true);
+      expect(checkDawgLine(emoji.repeat(49), 48)).toEqual({
+        ok: false,
+        problem: { kind: "too-long", characters: 49, max: 48 },
+      });
+    }
+  });
+
+  it("refuses the same selectors and joiners anywhere else", () => {
+    const refusedAt = (line: string, before: string, character: string) =>
+      expect(checkDawgLine(line, 64)).toEqual({
+        ok: false,
+        problem: { kind: "hidden", character, before },
+      });
+    for (const hidden of [SELECTOR, JOINER]) {
+      refusedAt(`Rex${hidden}`, "Rex", hidden);
+      refusedAt(`R${hidden}ex`, "R", hidden);
+      refusedAt(`${hidden}Rex`, "", hidden);
+      // One more than the emoji has, and one that joins or styles what is no emoji of the set.
+      for (const emoji of Object.values(EMOJI)) {
+        refusedAt(`${emoji}${hidden}`, emoji, hidden);
+        refusedAt(`${emoji}${hidden}Rex`, emoji, hidden);
+      }
+    }
+    const [dog = ""] = EMOJI.serviceDog;
+    refusedAt(`${dog}${JOINER}${JOINER}${dog}`, dog, JOINER);
+    refusedAt(`${dog}${JOINER}${dog}`, dog, JOINER);
+    // A right-to-left mark or a zero-width space between two emoji.
+    for (const code of [0x202e, 0x200b]) {
+      const character = String.fromCodePoint(code);
+      refusedAt(`${EMOJI.heart}${character}${EMOJI.heart}`, EMOJI.heart, character);
+    }
+  });
+
   it("refuses a pile of marks on one letter, and text too long to count", () => {
     expect(checkDawgLine(`Re\u0301x${"\u0301".repeat(40)}`, 64)).toEqual({
       ok: false,
@@ -102,6 +151,14 @@ describe("handles", () => {
     expect(dawgHandleFromName(`${"a".repeat(31)} b`, NONE)).toBe("a".repeat(31));
     expect(dawgHandleFromName("All", NONE)).toBe("all-2");
     expect(dawgHandleFromName("You", new Set(["you-2"]))).toBe("you-3");
+  });
+
+  it("makes one from what is beside the emoji", () => {
+    expect(dawgHandleFromName(`Rex ${EMOJI.serviceDog}`, NONE)).toBe("rex");
+    expect(dawgHandleFromName(`${EMOJI.tools}Rex${EMOJI.heart}Max`, NONE)).toBe("rex-max");
+    expect(dawgHandleFromName(EMOJI.technologist, NONE)).toBe("dawg");
+    // The key "1" and the sign "TM" are emoji here, not a digit and two letters.
+    expect(dawgHandleFromName(`Rex 1${SELECTOR}\u20e3 \u2122${SELECTOR}`, NONE)).toBe("rex");
   });
 
   it("numbers one that is taken, still within the limit", () => {

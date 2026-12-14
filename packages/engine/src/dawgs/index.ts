@@ -19,4 +19,4 @@ export {
   type NewDawg,
   RECORD_FILE,
 } from "./store.ts";
-export { STARTING_ROLES } from "./words.ts";
+export { DAWGS_HELP, STARTING_ROLES, TERMINAL, WORDS } from "./words.ts";

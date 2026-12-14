@@ -216,19 +216,20 @@ export type DawgChange = Partial<
 
 /**
  * A record with a change written over it, and everything else in it as it was read. Null when the
- * change changes nothing.
+ * change changes nothing, unless something beside the record did (`touched`).
  */
 export function changedRecord(
   stored: StoredDawg,
   change: DawgChange,
   now: number,
+  touched: boolean,
 ): StoredDawg | null {
   const given = Object.entries(change).filter(([, value]) => value !== undefined);
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const record: Record<string, unknown> = stored.record;
   const next: Record<string, unknown> = {};
   for (const [field, value] of given) if (!same(record[field], value)) next[field] = value;
-  if (Object.keys(next).length === 0) return null;
+  if (Object.keys(next).length === 0 && !touched) return null;
   // A field of the picture this version does not know stays, while it is the same kind.
   const before = stored.raw.picture;
   if (isObject(next.picture) && isObject(before) && before.kind === next.picture.kind) {

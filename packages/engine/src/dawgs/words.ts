@@ -4,7 +4,14 @@
  * (words.test.ts) holds all of it to the rule: a dawg is a dawg, or is called by its name, and the
  * app is "dawg-code".
  */
-import { DAWG_LIMITS, type DawgLineProblem, type DawgStartingRole } from "@dawg/protocol";
+import {
+  DAWG_LIMITS,
+  type Dawg,
+  type DawgLineProblem,
+  type DawgList,
+  type DawgStartingRole,
+  type DawgState,
+} from "@dawg/protocol";
 import type { FileProblem } from "./files.ts";
 
 // ---------------------------------------------------------------------------------------------
@@ -165,7 +172,8 @@ function described(character: string): string {
 
 /** Where in a line: after its last few characters before the place. */
 function after(before: string): string {
-  const characters = [...before];
+  // By what a person counts as one, so an emoji is never cut in two.
+  const characters = [...new Intl.Segmenter("en").segment(before)].map(({ segment }) => segment);
   const shown = characters.slice(-20).join("");
   return `after “${characters.length > 20 ? "…" : ""}${shown}”`;
 }
@@ -271,4 +279,105 @@ export const WORDS = {
     "The dawgs cannot be changed: dawgs/dawgs.lock in dawg-code's data folder is not a file dawg-code made. Delete it, then try again.",
   deletedInPart: (name: string, folder: string) =>
     `${name} is deleted, but some of its files could not be removed. They are in ${folder} in dawg-code's data folder.`,
+} as const;
+
+// ---------------------------------------------------------------------------------------------
+// The terminal: `dawg dawgs` (packages/cli/src/dawgs.ts)
+// ---------------------------------------------------------------------------------------------
+
+const STARTING_ROLE_IDS = STARTING_ROLES.map((role) => role.id).join(", ");
+
+export const DAWGS_HELP = `Usage: dawg dawgs <command> [options]
+
+A dawg is a long-lived helper with a name, a role and instructions of its own.
+
+Commands:
+  list                      Every dawg, in the order they were made
+  show <handle>             One dawg, with its instructions
+  new <name>                Make a dawg. In a terminal, what is missing is asked for
+    --role <text>             What it is for, in a few words
+    --description <text>      What it does and when to ask it
+    --from <start>            Start from a starting role, or from a copy of a dawg (@rex)
+    --handle <handle>         How it is addressed. Made from the name when left out
+    --instructions <file>     Its instructions: a text file, or - for standard input
+  edit <handle>             Change a dawg: --name <text>, and the options of new but --from
+  rm <handle>               Delete a dawg and everything in its folder. Asks first;
+                            -y (--yes) deletes without asking
+
+Any command takes --json: the result is printed as JSON, and nothing is asked.
+
+Starting roles: ${STARTING_ROLE_IDS}.
+A word that is both a starting role and a handle means the starting role; @word means the dawg.
+A handle works with or without its @, and so does a dawg's id (d-7k2m9x4q).
+`;
+
+/** One line of text about a state, as the roster will word it. */
+const STATES: Readonly<Record<DawgState, string>> = {
+  resting: "resting",
+  working: "working",
+  "needs-you": "needs you",
+  paused: "paused",
+  "waiting-for-model": "waiting for the model",
+  finished: "finished",
+  failed: "failed",
+};
+
+const listed = (list: DawgList) =>
+  list === "all" ? "all" : list.length === 0 ? "none" : list.join(", ");
+
+export const TERMINAL = {
+  // Usage. -------------------------------------------------------------------------------------
+  unknownCommand: (shown: string) =>
+    `There is no command “${shown}”. Run dawg dawgs --help for the commands.`,
+  unknownOption: (shown: string) => `There is no option ${shown}.`,
+  optionNotHere: (option: string, command: string) =>
+    `dawg dawgs ${command} does not take ${option}.`,
+  needsValue: (option: string) => `${option} needs a value after it.`,
+  takesNoValue: (option: string) => `${option} takes no value.`,
+  nameHandle: (command: string) => `Say which dawg: dawg dawgs ${command} <handle>.`,
+  nameDawg: "Give the dawg a name: dawg dawgs new <name>.",
+  oneName: "Give one name. Put a name of several words in quotes.",
+  oneHandle: "Give one dawg at a time.",
+  missing: (name: string, options: readonly string[]) =>
+    `Say what ${name} is for: add ${options.join(" and ")}, or --from with a starting role (${STARTING_ROLE_IDS}) or a dawg to copy.`,
+  nothingToChange: "Say what to change: --name, --role, --description, --handle or --instructions.",
+  noSuchStart: (shown: string) =>
+    `There is no starting role or dawg “${shown}”. The starting roles are ${STARTING_ROLE_IDS}.`,
+  fileNotRead: (shown: string, code: string) => `${shown} could not be read (${code}).`,
+  instructionsOver: `The instructions are more than ${kilobytes(DAWG_LIMITS.instructionsBytes)}, the most a dawg can have.`,
+  needsYes: "Nothing was deleted. Add --yes to delete it without being asked.",
+  notChanged: (code: string) => `The dawgs could not be read or changed (${code}).`,
+
+  // Questions. ---------------------------------------------------------------------------------
+  askName: "Name: ",
+  askRole: "Role, in a few words: ",
+  askDescription: "What it does, and when to ask it: ",
+  askDelete: (who: string) => `Delete ${who}? This cannot be undone. [y/N] `,
+
+  // Answers. -----------------------------------------------------------------------------------
+  none: "There are no dawgs yet. Make one: dawg dawgs new <name>",
+  row: (dawg: Dawg) => `@${dawg.handle}  ${dawg.name}, ${dawg.role}, ${STATES[dawg.state]}`,
+  unusable: "These cannot be used:",
+  made: (dawg: Dawg) => `Made ${dawg.name}. To see it: dawg dawgs show @${dawg.handle}`,
+  changed: (dawg: Dawg) => `Changed ${dawg.name}. To see it: dawg dawgs show @${dawg.handle}`,
+  willDelete: (who: string, folder: string) =>
+    `This deletes ${who}: its record, its instructions and everything else in ${folder}`,
+  deleted: (who: string) => `Deleted ${who}`,
+  notDeleted: "Nothing was deleted.",
+  card: (dawg: Dawg, folder: string): string[] => [
+    `${dawg.name} (@${dawg.handle})`,
+    dawg.role,
+    dawg.description,
+    "",
+    `State: ${STATES[dawg.state]}`,
+    `Mode: ${dawg.mode}`,
+    `Tools: ${listed(dawg.tools)}`,
+    `Skills: ${listed(dawg.skills)}`,
+    `Model: ${dawg.model ?? "the main model"}`,
+    `Effort: ${dawg.effort ?? "the model's default"}`,
+    `Folder: ${folder}`,
+    "",
+  ],
+  instructions: "Instructions:",
+  noInstructions: "It has no instructions.",
 } as const;
