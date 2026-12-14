@@ -527,7 +527,16 @@ Three levels, each a step further from the person.
 
 ### The Dawgs tab
 
-Designed dark first, with light beside it, as every screen is (Phase 3, Visual design). A clickable mockup of the roster, All dawgs, the "New dawg" form, a dawg's page, a group chat and the cards, in both themes, is approved before milestone 4 is built.
+Designed dark first, with light beside it, as every screen is (Phase 3, Visual design). Approved on 2026-12-14 from a clickable mockup of every screen, each in dark and light: https://claude.ai/artifact/Rg3HjfauminKGetBUvm1wN (private to the project owner). What it settled:
+
+- **All dawgs is the front page.** Its headline says who needs the person and who is working: "Scout needs you. Rex and Biscuit are working." With more than eleven dawgs the cards get smaller.
+- **Pictures** are eight line-drawn heads in the style of the logo: Shepherd, Hound, Spaniel, Bulldog, Terrier, Poodle, Husky and Dachshund. Each starting role has one, and a colour. The owner's own drawings may replace them.
+- **"Ask first"** (`default` mode) means one thing for a dawg: it works freely in its own folder, and asks before anything else.
+- **The mode** is set in the dawg's header. It belongs to the dawg, not to a chat.
+- **Chats.** The Chat view's button opens the list of a dawg's chats, its main chat first, with "New chat" at the end.
+- **Handoffs.** A line runs from the sender's picture to each teammate it handed work to.
+- **About you** (`ABOUT.md`) is a page in Memory, apart from the dawg's own notes.
+- **"Show work"** is on a group chat's message only when there is work behind it.
 
 **Navigation.** `Layout.view` gains `"dawgs"`. A two-part switch at the top of the sidebar, **Code** and **Dawgs**, with ⌘1 and ⌘2. The Dawgs part carries a count of dawgs and group chats that need the person. The choice, the selected dawg or group chat and its page are saved with the window's state (optional fields, so an older file still reads). The title bar, the theme switch and Settings stay where they are.
 
