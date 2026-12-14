@@ -546,12 +546,14 @@ Model (one of):
 Output (with -p):
   --output-format <format>         text (default): the final message
                                    json: one object with the result, usage and session id
-                                   stream-json: every protocol event, one JSON object per line
+                                   stream-json: every protocol event, one JSON object per line,
+                                   then a result line ("type": "result")
   --json-schema <JSON|@file>       Structured output: the answer must be a JSON object that
                                    follows this JSON Schema (draft-07 unless $schema names
                                    2019-09 or 2020-12), given inline or read from a file with
                                    @path. Printed as JSON with text, in "structured_output" with
-                                   json, and on turn.finished with stream-json
+                                   json, and on turn.finished and the result line with
+                                   stream-json
 
 Permissions:
   --permission-mode <mode>         default, acceptEdits, plan, dontAsk, bypassPermissions or

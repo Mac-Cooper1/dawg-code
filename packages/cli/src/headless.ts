@@ -12,9 +12,16 @@ import { type Io, readAll } from "./io.ts";
 import { agentLine, autoModeLine, sandboxLine, toolLine, workflowLines } from "./render.ts";
 import { openSession, RunError, runErrorFrom } from "./session.ts";
 import { type Running, start } from "./start.ts";
+import { type Denial, type ResultLineInput, resultLine, subtypeFor } from "./stream-result.ts";
 import { approveProjectCode, hookLine, skippedLine } from "./trust.ts";
 
 type TurnFinished = EventPayload<"turn.finished">;
+
+/** What the result line needs that is known once the session is open. */
+type ResultFacts = Omit<ResultLineInput, "end" | "output" | "failure" | "after" | "durationMs"> & {
+  startedAt: number;
+  totals: () => ResultLineInput["after"];
+};
 
 const NOBODY = {
   permissionPrompts: false,
@@ -40,20 +47,6 @@ async function promptText(options: CliOptions, io: Io): Promise<string> {
   return text;
 }
 
-/**
- * Added (round 8): the result's `subtype`, as code.claude.com/docs/en/headless and the Agent SDK
- * name it (the SDK's result message has the same, packages/sdk/src/query.ts).
- */
-function subtypeFor(
-  stopReason: TurnFinished["stopReason"],
-  answer: TurnFinished["structuredOutput"],
-): string {
-  if (stopReason === "completed") return "success";
-  if (stopReason === "turn_limit") return "error_max_turns";
-  if (answer?.limitReached === true) return "error_max_structured_output_retries";
-  return "error_during_execution";
-}
-
 function exitFor(stopReason: TurnFinished["stopReason"]): number {
   switch (stopReason) {
     case "completed":
@@ -74,6 +67,20 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
   let turn: { sessionId: string; turnId: string } | null = null;
   let terminated = false;
   let signals = 0;
+  // Round 9: what `stream-json`'s result line needs once the session is open (./stream-result.ts),
+  // so a run that fails after that still ends with one.
+  let resultFacts: ResultFacts | null = null;
+  const writeResult = (fields: Pick<ResultLineInput, "end" | "output" | "failure">) => {
+    if (options.outputFormat !== "stream-json" || resultFacts === null || terminated) return;
+    const { startedAt, totals, ...facts } = resultFacts;
+    const line = resultLine({
+      ...facts,
+      ...fields,
+      after: totals(),
+      durationMs: Date.now() - startedAt,
+    });
+    io.stdout.write(`${JSON.stringify(line)}\n`);
+  };
   const stopSignals = io.onSignal((signal) => {
     signals += 1;
     terminated ||= signal === "SIGTERM";
@@ -145,6 +152,18 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
     let wake = () => {};
     const started = new Map<string, { toolName: string; input: Record<string, unknown> }>();
     const workflows = new Map<string, WorkflowRun>();
+    const denials: Denial[] = [];
+    const zero = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
+    resultFacts = {
+      sessionId,
+      model: snapshot.session.model,
+      contextWindow: snapshot.usage?.contextWindow ?? 0,
+      before: snapshot.usage?.totals ?? zero,
+      denials,
+      maxTurns: options.maxTurns,
+      startedAt: Date.now(),
+      totals: () => usage?.totals ?? zero,
+    };
 
     handle = (event: EngineEvent) => {
       if (event.payload.sessionId !== sessionId) return;
@@ -198,6 +217,14 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
           break;
         case "tool.finished": {
           verbose(toolLine(started.get(event.payload.toolCallId), event.payload, cwd));
+          // Round 9: for the result line's `permission_denials`, as the SDK lists them.
+          if (event.payload.outcome === "denied") {
+            denials.push({
+              tool_name: event.payload.toolName,
+              tool_use_id: event.payload.toolCallId,
+              tool_input: started.get(event.payload.toolCallId)?.input ?? {},
+            });
+          }
           // Round 7: what auto mode's check let run, and why.
           const allowed = autoModeLine(event.payload);
           if (allowed !== null) verbose(allowed);
@@ -230,6 +257,7 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
         args: command.args,
       });
       if (result.openedSession !== null) sessionId = result.openedSession.session.id;
+      resultFacts.sessionId = sessionId;
       output = result.output;
       turnId = result.turnId;
     } else {
@@ -317,11 +345,15 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
           ...(answer === undefined ? {} : { structured_output: answer }),
         })}\n`,
       );
+    } else {
+      // Round 9: after the events, the result line (./stream-result.ts).
+      writeResult({ end, output, failure: null });
     }
     return code;
   } catch (error) {
     const failure = runErrorFrom(error);
     log(`Error: ${failure.message}`);
+    writeResult({ end: null, output: null, failure: failure.message });
     return failure.exitCode;
   } finally {
     turn = null;

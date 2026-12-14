@@ -280,6 +280,25 @@ describe("buildChatBody", () => {
     ]);
   });
 
+  test("a response format goes as response_format's json_schema, after the tools (round 9)", () => {
+    const schema = { type: "object", properties: { name: { type: "string" } } };
+    const body = buildChatBody(
+      endpoint("ollama"),
+      request({ tools: [], responseFormat: { name: "StructuredOutput", schema } }),
+      send,
+    );
+    expect(body.response_format).toEqual({
+      type: "json_schema",
+      json_schema: { name: "StructuredOutput", strict: true, schema },
+    });
+    expect(body).not.toHaveProperty("tools");
+    const keys = Object.keys(body);
+    expect(keys.indexOf("response_format")).toBe(keys.indexOf("stream") - 1);
+    expect(buildChatBody(endpoint("ollama"), request(), send)).not.toHaveProperty(
+      "response_format",
+    );
+  });
+
   test("optional fields are sent only when set", () => {
     const bare = buildChatBody(endpoint(), request(), { ...send, includeUsage: false });
     for (const field of [

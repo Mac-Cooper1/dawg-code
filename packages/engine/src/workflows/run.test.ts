@@ -300,11 +300,12 @@ describe("a run", () => {
       { launcher: fake.launcher, concurrency: 2 },
     );
     const done = start();
-    // Stopped once both slots are taken. A fixed 30 ms raced slow runners, where neither agent
-    // had started yet.
+    // Stopped once both slots are taken and c waits for one. The calls arrive from the
+    // interpreter's thread one by one, so on a slow runner a and b were working, and the run was
+    // stopped, before c was made: an agent the run never had.
     const deadline = Date.now() + 10_000;
-    while (run.working < 2) {
-      if (Date.now() > deadline) throw new Error("a and b did not start");
+    while (run.working < 2 || run.snapshot().phases[0]?.counts.pending !== 1) {
+      if (Date.now() > deadline) throw new Error("a and b did not start, or c did not arrive");
       await new Promise((r) => setTimeout(r, 5));
     }
     expect(run.working).toBe(2);
