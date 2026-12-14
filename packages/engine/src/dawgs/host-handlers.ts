@@ -4,8 +4,8 @@
  * dawgs, and one that closes stops its watch with it.
  */
 import type { Handlers, MethodResult, RosterEvent } from "@dawg/protocol";
-import { toDawg } from "./record.ts";
-import { type DawgRoster, listResult } from "./roster.ts";
+import type { DawgChats } from "./chats.ts";
+import type { DawgRoster } from "./roster.ts";
 import { STARTING_ROLES } from "./words.ts";
 
 /** One connection's watch. */
@@ -64,34 +64,40 @@ type DawgHandlers = Pick<
   | "dawg.startingRoles"
 >;
 
-export function dawgHandlers(roster: DawgRoster, channel: RosterChannel): DawgHandlers {
+export function dawgHandlers(
+  roster: DawgRoster,
+  channel: RosterChannel,
+  /** Milestone 2: the dawgs' chats, which a changed mode reaches and a deletion closes. */
+  chats: DawgChats,
+): DawgHandlers {
   const { store } = roster;
   return {
-    "dawg.list": async () => listResult(await store.list()),
+    "dawg.list": () => roster.list(),
     "dawg.watch": () => channel.watch(),
     "dawg.get": async ({ dawgId }) => {
-      const dawg = toDawg(await store.get(dawgId));
+      const dawg = roster.show(await store.get(dawgId));
       const { text, problem } = await store.instructions(dawgId);
       return { dawg, instructions: text, instructionsProblem: problem };
     },
     "dawg.create": async (params) => {
-      const dawg = toDawg(await store.create(params));
+      const dawg = roster.show(await store.create(params));
       await roster.changed();
       return { dawg };
     },
     "dawg.update": async ({ dawgId, ...edit }) => {
-      const dawg = toDawg(await store.update(dawgId, edit));
+      const dawg = roster.show(await store.update(dawgId, edit));
+      if (edit.mode !== undefined) chats.modeChanged(dawgId, dawg.mode);
       await roster.changed();
       return { dawg };
     },
     "dawg.setInstructions": async ({ dawgId, instructions }) => {
-      const dawg = toDawg(await store.setInstructions(dawgId, instructions));
+      const dawg = roster.show(await store.setInstructions(dawgId, instructions));
       await roster.changed();
       return { dawg };
     },
     "dawg.delete": async ({ dawgId }) => {
       try {
-        await store.delete(dawgId);
+        await chats.delete(dawgId);
       } finally {
         // Some of its files may be left, and it is off the list all the same.
         await roster.changed();

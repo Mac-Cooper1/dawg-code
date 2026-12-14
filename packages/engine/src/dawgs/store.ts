@@ -5,6 +5,7 @@
  *     dawgs.lock            present while a process changes anything here
  *     <id>/dawg.json        the record (./record.ts)
  *     <id>/INSTRUCTIONS.md  at most 32 KB of plain text
+ *     <id>/home/, memory/, chats/   made by its first chat (milestone 2, ./folders.ts)
  *
  * Several processes use it at once: the app's engine, and every `dawg dawgs` in a terminal.
  *
@@ -52,6 +53,7 @@ import {
   utf8,
   writeNewFile,
 } from "./files.ts";
+import { lockChats } from "./folders.ts";
 import {
   broken,
   changedRecord,
@@ -65,7 +67,7 @@ import {
   recordText,
   type StoredDawg,
 } from "./record.ts";
-import { type DawgLineName, STARTING_ROLES, WORDS } from "./words.ts";
+import { CHAT, type DawgLineName, STARTING_ROLES, WORDS } from "./words.ts";
 
 /** The folder under the data root. */
 export const DAWGS_DIR = "dawgs";
@@ -162,6 +164,11 @@ export class DawgStore {
   }
 
   // Reading --------------------------------------------------------------------------------------
+
+  /** Every dawg's id, those that cannot be used included. */
+  ids(): Promise<string[]> {
+    return this.#ids();
+  }
 
   /** Every dawg. One that cannot be used is in `unreadable`, and the others are listed still. */
   async list(): Promise<DawgListing> {
@@ -402,20 +409,50 @@ export class DawgStore {
     });
   }
 
-  /** Deletes a dawg's whole folder, or whatever is in its place. */
+  /**
+   * Milestone 2: runs `work` while no process can change or delete the dawg, for what has to hold
+   * of its record and its chats together: a chat is made only for a dawg that is there, and two
+   * processes opening the main chat for the first time make one. `nameMain` writes which chat is
+   * the main one. No person changed anything by it, so `updatedAt` stays.
+   */
+  async hold<T>(
+    id: string,
+    work: (dawg: StoredDawg, nameMain: (sessionId: string) => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    await this.get(id);
+    return this.#write(async () => {
+      const { record, raw } = await this.get(id);
+      return work({ record, raw }, (mainChat) => {
+        const next = { record: { ...record, mainChat }, raw: { ...raw, mainChat } };
+        return this.#replace(id, RECORD_FILE, textOf(next));
+      });
+    });
+  }
+
+  /**
+   * Deletes a dawg's whole folder, or whatever is in its place. Refused while a chat with it is
+   * open (milestone 2): the engine closes its own first (./chats.ts).
+   */
   async delete(id: string): Promise<void> {
     const missing = () => invalid(WORDS.noSuchId(visibleLine(id, 40)));
     if (!(await this.#ids()).includes(id)) throw missing();
     await this.#write(async () => {
       const read = await this.#read(id);
       if (read === null) throw missing();
+      const name = read.kind === "ok" ? read.dawg.record.name : (read.dawg.name ?? id);
+      const chats = await lockChats(this.folder(id));
+      if (chats === null) throw refused(CHAT.stillOpen(name));
       const aside = `.gone-${randomBytes(6).toString("hex")}`;
-      await rename(this.folder(id), path.join(this.dir, aside));
+      try {
+        await rename(this.folder(id), path.join(this.dir, aside));
+      } catch (error) {
+        await chats.release();
+        throw error;
+      }
       try {
         // A link is removed, never what it leads to.
         await rm(path.join(this.dir, aside), { recursive: true, force: true });
       } catch {
-        const name = read.kind === "ok" ? read.dawg.record.name : (read.dawg.name ?? id);
         throw refused(WORDS.deletedInPart(name, `${DAWGS_DIR}/${aside}`));
       }
     });

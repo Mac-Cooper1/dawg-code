@@ -88,6 +88,9 @@ import type {
   ToolProbeContext,
 } from "../contracts/tools.ts";
 import type { UtilityModel } from "../contracts/web.ts";
+import { chatInstructions, chatSkills } from "../dawgs/parts.ts";
+import type { DawgRole } from "../dawgs/role.ts";
+import { CHAT } from "../dawgs/words.ts";
 import type { HookAgents } from "../hooks/agent.ts";
 import { ifRuleMatches } from "../hooks/if-rule.ts";
 import { instructionLoads } from "../hooks/instructions.ts";
@@ -161,7 +164,7 @@ import {
   setScheduleRunner,
   switchOn,
 } from "../schedule/runner.ts";
-import type { SessionRecord, SessionWriter, StateChanges } from "../session/index.ts";
+import type { SessionRecord, SessionStore, SessionWriter, StateChanges } from "../session/index.ts";
 import {
   SessionSkills,
   SKILLS_STATE_KEY,
@@ -326,6 +329,12 @@ export interface RuntimeInit {
    * parent's; a main session makes its own when its client has a preview. Absent: no preview tools.
    */
   preview?: PreviewAccess;
+  /**
+   * Added (Phase 6, milestone 2): the dawg whose chat this is (../dawgs/role.ts). With it come the
+   * skills, the memory and the output style to use, and a context whose store is the dawg's chats
+   * and which has nothing a chat does without (../dawgs/chats.ts). Never with `subagent`.
+   */
+  dawg?: DawgRole;
 }
 
 interface PendingEntry {
@@ -456,6 +465,10 @@ export class SessionRuntime {
   #agents: SubagentManager | null = null;
   /** Added (round 5): the agent a main session runs as; null for dawg itself and in a subagent. */
   readonly #mainAgent: MainAgent | null;
+  /** Phase 6: the dawg whose chat this is (../dawgs/role.ts); null for every other session. */
+  readonly #dawg: DawgRole | null;
+  /** Phase 6: what a chat's tools are taken from, each time its dawg is read again. */
+  #dawgOffer: { base: readonly AnyTool[]; agents: readonly AnyTool[] } = { base: [], agents: [] };
   /** Added (round 5): its `initialPrompt`, until the first turn of a new session takes it. */
   #initialPrompt: string | null = null;
   /** The tools a subagent's subset is taken from: those offered before the agent tools. */
@@ -467,9 +480,12 @@ export class SessionRuntime {
   /** Files as they were before each prompt, for rewinding them (../checkpoints). */
   readonly #checkpoints: CheckpointStore;
   /** The project's memory as the session opened, or null when auto memory is off (../memory). */
-  readonly #memory: MemoryIndex | null;
-  /** The memory segment of the prefix: fixed for the session's life, so the cache holds. */
-  readonly #memoryPrompt: string;
+  #memory: MemoryIndex | null;
+  /**
+   * The memory segment of the prefix: fixed for the session's life, so the cache holds. (Phase 6:
+   * a dawg's chat loads its memory again when it is shortened.)
+   */
+  #memoryPrompt: string;
   #checkpointErrorShown = false;
   /** SessionStart hooks, started when the session opened; the first prompt waits for them. */
   #sessionStart: Promise<void> = Promise.resolve();
@@ -618,7 +634,9 @@ export class SessionRuntime {
     this.#log = init.log;
     this.#sessionDir = init.sessionDir;
     this.id = writer.sessionId;
-    this.cwd = snapshot.meta.cwd;
+    this.#dawg = init.dawg ?? null;
+    // Phase 6: a chat works in its dawg's home as it is now, wherever the data root was before.
+    this.cwd = this.#dawg?.home ?? snapshot.meta.cwd;
     this.projectDir = init.sidecar?.projectDir ?? this.cwd;
     this.#settings = init.settings;
     this.#role = init.subagent ?? null;
@@ -727,6 +745,7 @@ export class SessionRuntime {
         }),
     );
     this.#toolMap = ctx.toolMap;
+    const dawgBase = this.#tools;
     if (this.#skills.offersTool && !this.#tools.some((t) => t.name === skillTool.name)) {
       this.#tools = [...this.#tools, skillTool];
       this.#toolMap = new Map([...ctx.toolMap, [skillTool.name, skillTool]]);
@@ -780,9 +799,23 @@ export class SessionRuntime {
     }
     // Round 9: a main session follows consent for its language servers while it is open; a
     // subagent keeps what it opened with (a server no longer allowed still answers nothing).
-    if (role === null && lspTool !== null && (mainAgent?.tools([lspTool]).length ?? 1) > 0) {
+    // Phase 6: nor does a dawg's chat, whose prompt keeps the tools it was made with.
+    const dawg = this.#dawg;
+    if (
+      role === null &&
+      dawg === null &&
+      lspTool !== null &&
+      (mainAgent?.tools([lspTool]).length ?? 1) > 0
+    ) {
       this.#lspTool = lspTool;
       this.#lsp?.onOfferChange((offers) => this.#offerLsp(offers));
+    }
+    // Phase 6: a chat has the tools of its dawg's list, for itself and for what it starts; its
+    // MCP servers come later.
+    if (dawg !== null) {
+      this.#mcpSettled = true;
+      this.#dawgOffer = { base: dawgBase, agents: this.#tools.slice(this.#baseTools.length) };
+      this.#takeDawgTools(dawg);
     }
     // Round 7 follow-up: the main conversation answers through StructuredOutput; it comes last,
     // so the tools before it keep their order.
@@ -811,6 +844,7 @@ export class SessionRuntime {
     this.#styleFolders = init.pluginParts?.outputStyleFolders ?? [];
     this.#prefix =
       role?.fork?.prefix ??
+      (dawg === null ? null : this.#settleDawg(dawg)) ??
       ctx.assembler.prefix({
         tools: this.#tools,
         instructions: this.#instructionsText,
@@ -871,7 +905,7 @@ export class SessionRuntime {
 
   /** Opens a runtime on a writer the engine has prepared. Repairs what a crash left behind. */
   static async start(init: RuntimeInit): Promise<SessionRuntime> {
-    const cwd = init.writer.snapshot.meta.cwd;
+    const cwd = init.dawg?.home ?? init.writer.snapshot.meta.cwd;
     // Round 5: the plugins in force, read once for the session (../plugins). Their MCP servers
     // join through the MCP manager; their other parts feed the loaders below.
     const plugins =
@@ -975,6 +1009,7 @@ export class SessionRuntime {
     });
     runtime.#bindAgents();
     opened = runtime;
+    await init.dawg?.keep();
     // MCP servers start with the session; its first request waits a little for them. A typed
     // subagent sees only what its role allows, and one with no MCP access opens none (../agents).
     const role = init.subagent;
@@ -983,7 +1018,8 @@ export class SessionRuntime {
     const main = runtime.#mainAgent;
     const noMcp =
       (role !== undefined && role.fork === null && (role.mcp ?? null) === null) ||
-      main?.noMcp === true;
+      main?.noMcp === true ||
+      init.dawg !== undefined;
     const sessionServers =
       main?.mcp == null || Object.keys(main.mcp.servers).length === 0
         ? init.mcpServers
@@ -1025,6 +1061,16 @@ export class SessionRuntime {
       runtime.#emit("error", { turnId: null, error: errorInfo("other", text, null, false) });
     }
     return runtime;
+  }
+
+  /** Phase 6: the dawg whose chat this is; null for every other session (../dawgs). */
+  get dawg(): DawgRole | null {
+    return this.#dawg;
+  }
+
+  /** Phase 6: where the session is kept: with the projects' sessions, or in its dawg's chats. */
+  get store(): SessionStore {
+    return this.#ctx.store;
   }
 
   /** Added (round 5): the agent the session runs as, by name; null for dawg itself. */
@@ -1381,6 +1427,8 @@ export class SessionRuntime {
       archived: this.#archived,
       // Round 5: the agent it runs as, when it runs as one.
       ...(this.#mainAgent === null ? {} : { agent: this.#mainAgent.name }),
+      // Phase 6: the dawg whose chat it is.
+      ...(this.#dawg === null ? {} : { dawg: { id: this.#dawg.id, main: this.#dawg.main } }),
       forkedFrom:
         snap.meta.forkedFrom === null
           ? null
@@ -1538,6 +1586,8 @@ export class SessionRuntime {
       const workflowNotes = await this.#workflowNotes(prompt, options);
       // UserPromptSubmit hooks see the prompt first and may refuse it (it is then never written).
       const promptNotes = await this.#promptHooks(prompt, options, controller.signal);
+      // Phase 6: what changed for a dawg since its last turn in this chat.
+      if (this.#dawg !== null) await this.#dawgTurn(this.#dawg);
       // The start of a turn is a safe point for notes: they go before the prompt.
       await this.#flushNotes();
       const content = await this.#promptContent(prompt);
@@ -1732,17 +1782,25 @@ export class SessionRuntime {
 
   /** Changes the permission mode. The model is told at the next safe point. */
   setMode(mode: PermissionMode): PermissionMode {
-    this.#assertOpen();
-    if (!this.#modeAllowed(mode)) {
-      throw new RuntimeError(
-        "InvalidState",
-        mode === "auto"
-          ? (this.#autoModeRefusal() ?? "Auto mode is not available in this session.")
-          : "bypassPermissions mode is turned off by permissions.disableBypassPermissionsMode.",
-      );
-    }
+    // Phase 6: a chat's mode is its dawg's (../dawgs/chats.ts, `setMode`).
+    if (this.#dawg !== null) throw new RuntimeError("InvalidState", "A chat has no mode alone.");
+    this.assertMode(mode);
     this.#applyMode(mode);
     return this.#mode;
+  }
+
+  /** Refuses a mode the session may not be in, and any once it is closed. */
+  assertMode(mode: PermissionMode): void {
+    this.#assertOpen();
+    if (this.#modeAllowed(mode)) return;
+    throw new RuntimeError(
+      "InvalidState",
+      mode === "auto"
+        ? (this.#autoModeRefusal() ?? "Auto mode is not available in this session.")
+        : this.#dawg !== null
+          ? CHAT.bypass(this.#dawg.name)
+          : "bypassPermissions mode is turned off by permissions.disableBypassPermissionsMode.",
+    );
   }
 
   /** Switches the model. Not while a turn runs. Resets the effort if the new model lacks it. */
@@ -2077,7 +2135,7 @@ export class SessionRuntime {
               if (this.#pending.has(requestId)) {
                 this.#notify(
                   "permission_prompt",
-                  `dawg needs your permission to use ${toolName}`,
+                  `${this.#who} needs your permission to use ${toolName}`,
                   ask.turnId,
                 );
               }
@@ -2498,6 +2556,12 @@ export class SessionRuntime {
         tokensAfter: after,
       });
       this.#afterViewReplaced(after);
+      // Phase 6: the chat's new start lasts with its new view, and the summary goes in the log.
+      if (this.#dawg !== null) {
+        await this.#dawg.keep();
+        const time = ctx.clock();
+        await this.#dawg.log({ title: this.#title, summary: result.summary, time });
+      }
       this.#emit("compaction.finished", {
         compactionId,
         outcome: "completed",
@@ -2716,15 +2780,18 @@ export class SessionRuntime {
     this.#hooks.setPluginHooks(parts.hooks);
     await this.#hooks.reload();
     this.#pluginBins = parts.binDirs;
-    this.#prefix = this.#ctx.assembler.prefix({
-      tools: this.#tools,
-      instructions: this.#instructionsText,
-      skills: this.#skills.listing,
-      mcp: this.#mcpSegment,
-      memory: this.#memoryPrompt,
-      ...this.#agentPrefix(),
-      ...this.#stylePrefix(),
-    });
+    // Phase 6: the start of a dawg's chat stays; it lists them once the chat is shortened.
+    if (this.#dawg === null) {
+      this.#prefix = this.#ctx.assembler.prefix({
+        tools: this.#tools,
+        instructions: this.#instructionsText,
+        skills: this.#skills.listing,
+        mcp: this.#mcpSegment,
+        memory: this.#memoryPrompt,
+        ...this.#agentPrefix(),
+        ...this.#stylePrefix(),
+      });
+    }
     const running = parts.plugins.filter(
       (p) => p.enabled && p.read.problems.length === 0 && p.waiting.length === 0,
     );
@@ -2740,6 +2807,7 @@ export class SessionRuntime {
 
   async #reloadInstructions(): Promise<void> {
     const ctx = this.#ctx;
+    if (this.#dawg !== null) return this.#renewDawg(this.#dawg);
     this.#instructions = await loadInstructions({
       cwd: this.cwd,
       homeDir: ctx.homeDir,
@@ -2984,6 +3052,8 @@ export class SessionRuntime {
   // -------------------------------------------------------------------------------------------
 
   #modeAllowed(mode: PermissionMode): boolean {
+    // Phase 6: a dawg reads text from outside with nobody watching.
+    if (mode === "bypassPermissions" && this.#dawg !== null) return false;
     // Round 7: auto mode needs the sandbox on and working, and settings may turn it off.
     if (mode === "auto") return this.#autoModeRefusal() === null;
     return mode !== "bypassPermissions" || !this.#settings.permissions.bypassDisabled;
@@ -3491,7 +3561,8 @@ export class SessionRuntime {
 
   async #savePlan(requestId: string, plan: string): Promise<string | null> {
     try {
-      const dir = path.join(this.#ctx.storeRoot, "plans");
+      // Phase 6: everything of a dawg's chat is in the dawg's folder, and goes with it.
+      const dir = path.join(this.#dawg === null ? this.#ctx.storeRoot : this.#sessionDir, "plans");
       await mkdir(dir, { recursive: true });
       const file = path.join(dir, `${this.id}-${requestId.replace(/[^A-Za-z0-9_-]/g, "_")}.md`);
       await writeFile(file, plan.endsWith("\n") ? plan : `${plan}\n`, "utf8");
@@ -3586,6 +3657,10 @@ export class SessionRuntime {
   async #afterToolBatch(executed: readonly ExecutedCall[]): Promise<void> {
     // Round 9: whether a file tool changed files this turn, for `autoVerify` (../preview).
     this.#autoVerify?.noteBatch(this.activeTurnId, executed);
+    // Phase 6: what a dawg reads and writes of its own memory is no news to it.
+    await this.#dawg?.touched(
+      executed.flatMap(({ touched }) => [...touched.read, ...touched.written]),
+    );
     for (const e of executed) {
       for (const file of [...e.touched.read, ...e.touched.written]) {
         const batch = await this.#instructions.forFile(file);
@@ -3837,7 +3912,8 @@ export class SessionRuntime {
         const edit = ruleEditOf(entry);
         if (edit !== null) {
           await this.#applyRuleEdit(edit);
-        } else if (entry.type === "setMode" && this.#role === null) {
+          // Phase 6: no hook changes a dawg's mode: it would change every chat with it.
+        } else if (entry.type === "setMode" && this.#role === null && this.#dawg === null) {
           const mode = entry.mode === "manual" ? "default" : entry.mode;
           const known: readonly PermissionMode[] = [
             "default",
@@ -4037,7 +4113,7 @@ export class SessionRuntime {
     turnId: string | null,
   ): void {
     if (this.#closed || !this.#hooks.has("Notification")) return;
-    void this.#hooks.notification({ type, message, title: "dawg", turnId }).catch(() => {});
+    void this.#hooks.notification({ type, message, title: this.#who, turnId }).catch(() => {});
   }
 
   #clearIdleTimer(): void {
@@ -4050,7 +4126,8 @@ export class SessionRuntime {
     if (this.#closed || this.#closing !== null || !this.#hooks.has("Notification")) return;
     this.#idleTimer = setTimeout(() => {
       this.#idleTimer = null;
-      if (this.#busy === null) this.#notify("idle_prompt", "dawg is waiting for your input", null);
+      if (this.#busy === null)
+        this.#notify("idle_prompt", `${this.#who} is waiting for your input`, null);
     }, this.#ctx.limits.idleNotificationMs);
     this.#idleTimer.unref?.();
   }
@@ -4083,8 +4160,10 @@ export class SessionRuntime {
       // and the folder of an agent the session runs as.
       memoryDirectories: [
         // Round 5 (review): an agent's folder counts only while it leads to itself alone.
+        // Phase 6: and so does a dawg's.
         ...(this.#memory === null ||
-        (this.#role?.memory != null && !stillAgentMemory(this.#memory.directory))
+        (this.#role?.memory != null && !stillAgentMemory(this.#memory.directory)) ||
+        (this.#dawg !== null && this.#dawg.memoryFolder() === null)
           ? []
           : [this.#memory.directory]),
         ...(this.#mainAgent?.memory == null ||
@@ -4134,6 +4213,9 @@ export class SessionRuntime {
     return {
       getMode: () => this.#mode,
       setMode: (mode) => {
+        // Phase 6: a dawg may go into plan mode by itself, in this chat alone, and no other way.
+        if (this.#dawg !== null && (mode !== "plan" || this.#mode === "plan")) return;
+        void this.#dawg?.setPlanning(true);
         if (this.#modeAllowed(mode)) this.#applyMode(mode);
       },
       setTasks: (tasks) => this.#setTasks(tasks),
@@ -4191,6 +4273,8 @@ export class SessionRuntime {
         const next = this.#modeAfterPlan(response.mode);
         this.#applyMode(next);
         this.#planApprovedInto = next;
+        // Phase 6: a mode the person chose with the plan is the dawg's, in every chat.
+        if (this.#dawg !== null) await this.#answeredPlan(this.#dawg, next);
         return { approved: true };
       },
       // An MCP server's request for input during this call (../mcp/elicitation.ts). A
@@ -4239,7 +4323,11 @@ export class SessionRuntime {
       };
       const byHook = await this.#hooks.elicitation(hooked);
       if (byHook !== null) {
-        this.#notify("elicitation_response", `dawg answered ${request.server}'s request`, turnId);
+        this.#notify(
+          "elicitation_response",
+          `${this.#who} answered ${request.server}'s request`,
+          turnId,
+        );
         return byHook;
       }
       if (!this.#capabilities.elicitation) throw new NoOneToAskError();
@@ -4280,7 +4368,11 @@ export class SessionRuntime {
         completed?.removeEventListener("abort", onCompleted),
       );
       const final = await this.#hooks.elicitationResult(hooked, answer);
-      this.#notify("elicitation_response", `dawg answered ${request.server}'s request`, turnId);
+      this.#notify(
+        "elicitation_response",
+        `${this.#who} answered ${request.server}'s request`,
+        turnId,
+      );
       return final;
     } finally {
       if (stop !== null) this.#agentAsks.delete(stop);
@@ -4546,6 +4638,115 @@ export class SessionRuntime {
     return text === null ? {} : { agent: text };
   }
 
+  // -------------------------------------------------------------------------------------------
+  // Internals: a dawg's chat (Phase 6, milestone 2: ../dawgs)
+  // -------------------------------------------------------------------------------------------
+
+  /** Who speaks in this session, to the person: the dawg by its name, or dawg. */
+  get #who(): string {
+    return this.#dawg?.name ?? "dawg";
+  }
+
+  #takeDawgTools(dawg: DawgRole): void {
+    const { base, agents } = this.#dawgOffer;
+    const own = [
+      ...base.filter((t) => t !== skillTool),
+      ...(this.#skills.offersTool ? [skillTool] : []),
+    ];
+    this.#baseTools = dawg.tools(own);
+    this.#tools = dawg.tools([...own, ...agents]);
+    this.#toolMap = new Map(this.#tools.map((t) => [t.name, t] as const));
+  }
+
+  /** The start of the prompt from the dawg as it was last read. */
+  #dawgStart(dawg: DawgRole): PromptPrefix {
+    return this.#ctx.assembler.prefix({
+      tools: this.#tools,
+      agent: dawg.systemText,
+      skills: this.#skills.listing,
+      instructions: dawg.own,
+      memory: dawg.memory,
+    });
+  }
+
+  /** As the chat opens: the start it always sent, and the tools that can run now. */
+  #settleDawg(dawg: DawgRole): PromptPrefix {
+    const fresh = this.#dawgStart(dawg);
+    // What the embedding program leaves out of the prompt cannot run, whatever the start lists.
+    const offered = new Set(fresh.tools.map((tool) => tool.name));
+    const whole = this.#tools.every((tool) => offered.has(tool.name));
+    if (!whole) this.#toolMap = new Map([...this.#toolMap].filter(([name]) => offered.has(name)));
+    return this.#useDawgStart(dawg.settle(fresh, whole));
+  }
+
+  #useDawgStart({ prefix, own }: { prefix: PromptPrefix; own: string }): PromptPrefix {
+    // Counted as the instruction files and the memory are, in the context breakdown.
+    this.#instructionsText = own;
+    this.#memoryPrompt = "";
+    this.#prefix = prefix;
+    return prefix;
+  }
+
+  /** Reads the dawg again and makes the start from it: before anything was said, or shortened. */
+  async #renewDawg(dawg: DawgRole): Promise<void> {
+    const ctx = this.#ctx;
+    await dawg.refresh();
+    const where = { homeDir: ctx.homeDir, cwd: this.cwd, projectDir: this.projectDir };
+    this.#instructions = await chatInstructions({ ...where, externalImports: ctx.externalImports });
+    const plugins = await ctx.plugins.components(this.cwd, this.projectDir).catch(() => null);
+    const skills = await chatSkills(dawg.record, {
+      ...where,
+      contextWindow: this.#contextWindow(),
+      plugins: plugins?.skills ?? [],
+      noShell: ctx.noSkillShell === true,
+    });
+    this.#skills.adopt(skills, "its own");
+    this.#memory = dawg.index;
+    this.#takeDawgTools(dawg);
+    const fresh = this.#dawgStart(dawg);
+    const offered = new Set(fresh.tools.map((tool) => tool.name));
+    this.#toolMap = new Map([...this.#toolMap].filter(([name]) => offered.has(name)));
+    this.#useDawgStart(dawg.take(fresh));
+  }
+
+  /** Before a turn's prompt is written: a new chat's start, or what changed since the last turn. */
+  async #dawgTurn(dawg: DawgRole): Promise<void> {
+    if (!dawg.used) {
+      await this.#renewDawg(dawg);
+      await dawg.begin();
+    } else {
+      for (const text of await dawg.news()) this.#queuedNotes.push({ type: "text", text });
+    }
+    if (dawg.newMode !== null) this.takeMode(dawg.newMode, "elsewhere");
+  }
+
+  /**
+   * The dawg's mode, as the person chose it here or elsewhere. A chat that planned by itself stays
+   * in plan mode until its plan is answered, unless it was chosen here.
+   */
+  takeMode(mode: PermissionMode, chosen: "here" | "elsewhere"): void {
+    const dawg = this.#dawg;
+    if (dawg === null || this.#closed) return;
+    if (mode !== "bypassPermissions") dawg.tookMode(mode);
+    if (dawg.planning && chosen === "elsewhere") {
+      this.#modeBeforePlan = mode;
+      return;
+    }
+    void dawg.setPlanning(false);
+    const allowed = this.#modeAllowed(mode);
+    if (!allowed && mode === "auto") this.notice(this.#autoModeRefusal() ?? "");
+    this.#applyMode(allowed ? mode : "default");
+  }
+
+  async #answeredPlan(dawg: DawgRole, next: PermissionMode): Promise<void> {
+    await dawg.setPlanning(false);
+    if (next === dawg.record.mode || next === "bypassPermissions") return;
+    await dawg
+      .chooseMode(next)
+      .catch((error: unknown) => this.notice(error instanceof Error ? error.message : ""));
+  }
+
+  // -------------------------------------------------------------------------------------------
   // Internals: output style and status line (round 5: ../output-styles, ../status-line)
   // -------------------------------------------------------------------------------------------
 
@@ -4805,6 +5006,8 @@ export class SessionRuntime {
             // Its agents share the session's own MCP servers (and `--strict-mcp-config`).
             ...(this.#ownMcp.servers === undefined ? {} : { mcpServers: this.#ownMcp.servers }),
             strictMcpConfig: this.#ownMcp.strict,
+            // Phase 6: the person's coding instructions are no more for a dawg's subagents.
+            ...(this.#dawg === null ? {} : { loadInstructions: chatInstructions }),
           },
           connection: this.#connection,
           // Its permission prompts go to whoever answers the parent's; nobody answers its

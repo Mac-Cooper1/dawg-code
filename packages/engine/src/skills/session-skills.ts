@@ -189,10 +189,10 @@ export class SessionSkills {
   #checked = new Set<string>();
 
   /** Added (round 8): the only skills the session may have (`@dawg/sdk`'s `skills`), or null. */
-  readonly #only: ReadonlySet<string> | null;
+  #only: ReadonlySet<string> | null;
 
   /** Added (round 8): skills' `!` commands do not run; a note takes each one's place. */
-  readonly #noShell: boolean;
+  #noShell: boolean;
 
   /** The listing's budget in characters, from the context window it was made for. */
   readonly #budget: number;
@@ -219,9 +219,14 @@ export class SessionSkills {
   /**
    * Round 9 (`/reload-plugins`): takes the skills of `fresh`, loaded again with the plugins in
    * force now, keeping those found inside the project since the session opened. The session's
-   * own limits stay: only the skills it may have (round 8's `only`) are taken.
+   * own limits stay: only the skills it may have (round 8's `only`) are taken. Phase 6: unless
+   * `limits` says otherwise: a dawg's chat that was shortened takes its dawg's lists as they are now.
    */
-  adopt(fresh: SessionSkills): void {
+  adopt(fresh: SessionSkills, limits: "kept" | "its own" = "kept"): void {
+    if (limits === "its own") {
+      this.#only = fresh.#only;
+      this.#noShell = fresh.#noShell;
+    }
     const kept = fresh.initial.filter((skill) => this.#allowed(skill));
     const known = new Set(this.#initial.map((def) => def.path));
     const names = new Set(kept.map((def) => def.name.toLowerCase()));

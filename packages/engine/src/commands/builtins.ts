@@ -15,6 +15,7 @@ import {
   type Usage,
 } from "@dawg/protocol";
 import { agentsCommand } from "../agents/command.ts";
+import { CHAT } from "../dawgs/words.ts";
 import { keybindingsCommand } from "../keybindings/command.ts";
 import { mcpCommand } from "../mcp/command.ts";
 import { outputStyleCommand } from "../output-styles/command.ts";
@@ -184,10 +185,13 @@ const status: SlashCommand = {
     const info = s.modelInfo();
     const summary = s.summary();
     const endpoint = ctx.describeEndpoint(s);
-    const paths = await ctx.engine.store.paths(s.cwd, s.id);
+    const paths = await s.store.paths(s.cwd, s.id);
     const usage = s.snapshot().usage;
     const show = (p: string) => showPath(p, s.cwd, ctx.homeDir);
+    const dawg = s.dawg?.record;
     const lines = [
+      // Phase 6: the dawg whose chat it is.
+      ...(dawg === undefined ? [] : [`Dawg: ${CHAT.who(dawg.name, dawg.handle, dawg.role)}`]),
       `Session: ${s.id}${summary.title === null ? "" : ` (${summary.title})`}`,
       `Transcript: ${show(paths.file)}`,
       `Model: ${info.id}`,
@@ -359,7 +363,7 @@ const mode: SlashCommand = {
   name: "mode",
   description: "Show or change the permission mode",
   argumentHint: "[mode]",
-  run(ctx) {
+  async run(ctx) {
     const s = ctx.session;
     if (ctx.args === "") {
       return output(
@@ -372,7 +376,7 @@ const mode: SlashCommand = {
     if (words.length !== 1) throw new CommandError(ctx.name, "Usage: /mode <mode>");
     const next = parseMode(ctx, words[0] as string);
     if (next === s.mode) return output(`Already in ${next} mode.`);
-    s.setMode(next);
+    await ctx.engine.setMode(s, next);
     return output(`Mode: ${s.mode}.`);
   },
 };
@@ -381,10 +385,10 @@ const plan: SlashCommand = {
   name: "plan",
   description: "Switch to plan mode, optionally starting on a task",
   argumentHint: "[task]",
-  run(ctx) {
+  async run(ctx) {
     const s = ctx.session;
     if (ctx.args !== "") assertIdle(s, "Starting a task");
-    if (s.mode !== "plan") s.setMode("plan");
+    if (s.mode !== "plan") await ctx.engine.setMode(s, "plan");
     if (ctx.args === "")
       return output(
         "Plan mode: the model reads and plans, and changes nothing until you approve its plan.",
@@ -646,7 +650,7 @@ const exportCommand: SlashCommand = {
     }
     const refused = forbiddenExportTarget(file);
     if (refused !== null) throw new CommandError(ctx.name, `Not writing ${file}: ${refused}.`);
-    const markdown = await ctx.engine.store.exportMarkdown(s.cwd, s.id);
+    const markdown = await s.store.exportMarkdown(s.cwd, s.id);
     await mkdir(path.dirname(file), { recursive: true });
     try {
       await writeFile(file, markdown, { encoding: "utf8", flag: "wx" });

@@ -15,14 +15,16 @@
  * so what changes after that list reaches it as an event, and nothing before it does.
  */
 import type {
+  Dawg,
   DawgListResult,
   EventPayload,
   MethodResult,
   RosterEvent,
   RosterEventName,
 } from "@dawg/protocol";
-import { toDawg } from "./record.ts";
+import { type StoredDawg, toDawg } from "./record.ts";
 import type { DawgListing, DawgStamp, DawgStore } from "./store.ts";
+import type { Shown } from "./work.ts";
 
 /** How often the files are looked at while somebody watches. */
 export const ROSTER_LOOK_MS = 1000;
@@ -40,6 +42,12 @@ interface Seen {
 }
 
 export type RosterListener = (event: RosterEvent) => void;
+
+/** Milestone 2: what the dawgs' chats say they are doing (./work.ts). */
+export interface RosterWork {
+  shown(dawgId: string): Shown | null;
+  look(dawgIds: readonly string[]): Promise<boolean>;
+}
 
 /** The list as the protocol gives it. */
 export function listResult({ dawgs, unreadable }: DawgListing): DawgListResult {
@@ -70,11 +78,38 @@ export class DawgRoster {
   } | null = null;
   #queue: Promise<unknown> = Promise.resolve();
   #timer: ReturnType<typeof setTimeout> | null = null;
+  #work: RosterWork | null = null;
+  /** A dawg's work changed since the last look, which no file shows. */
+  #stale = false;
 
   constructor(options: DawgRosterOptions) {
     this.store = options.store;
     this.#now = options.now ?? Date.now;
     this.#lookMs = options.lookMs ?? ROSTER_LOOK_MS;
+  }
+
+  /** Milestone 2: from now on a dawg's state comes from its chats too. */
+  follow(work: RosterWork): void {
+    this.#work = work;
+  }
+
+  /** What a dawg does changed. Called at each step of its work, so one look serves many. */
+  workChanged(): void {
+    if (this.#stale) return;
+    this.#stale = true;
+    if (this.watching) void this.changed();
+  }
+
+  /** A dawg as the protocol gives it, with what it is doing now. */
+  show(stored: StoredDawg): Dawg {
+    return { ...toDawg(stored), ...this.#work?.shown(stored.record.id) };
+  }
+
+  /** Every dawg, as `dawg.list` answers. */
+  async list(): Promise<DawgListResult> {
+    const { dawgs, unreadable } = await this.store.list();
+    await this.#work?.look(dawgs.map(({ record }) => record.id));
+    return { dawgs: dawgs.map((dawg) => this.show(dawg)), unreadable };
   }
 
   /** Whether anybody watches, and so whether anything is being looked at. */
@@ -146,8 +181,14 @@ export class DawgRoster {
     // Taken first: what changes while the records are read differs again at the next look.
     const stamps = await this.store.stamps();
     const known = this.#known;
-    if (known !== null && sameStamps(known.stamps, stamps)) return known;
-    const list = listResult(await this.store.list());
+    const worked = this.#stale;
+    this.#stale = false;
+    const found = (await this.#work?.look([...stamps.keys()])) === true;
+    if (known !== null && !worked && !found && sameStamps(known.stamps, stamps)) return known;
+    const list = await this.list().catch((error: unknown) => {
+      this.#stale = worked;
+      throw error;
+    });
     const seen = new Map<string, Seen>();
     const see = (id: string, now: Seen["now"]) =>
       seen.set(id, { now, instructions: stamps.get(id)?.instructions ?? "" });

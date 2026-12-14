@@ -83,5 +83,7 @@ export async function rewindSession(
     ...(title === null ? {} : { title }),
     ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
   });
+  // Phase 6: a dawg's main chat goes on in the fork.
+  await engine.chats.succeed(runtime, fork);
   return { ...none, files, session: fork, prompt: checkpoint.prompt };
 }

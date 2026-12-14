@@ -36,6 +36,8 @@ export interface OpenChildRuntimeInput {
     mcpServers?: Readonly<Record<string, unknown>>;
     /** The parent takes only its own servers (`--strict-mcp-config`). */
     strictMcpConfig?: boolean;
+    /** Phase 6: how the parent reads instruction files, when not all of them are for it. */
+    loadInstructions?: typeof loadInstructions;
   };
   connection: ModelConnection;
   capabilities: ClientCapabilities;
@@ -120,7 +122,7 @@ export async function openChildRuntime(input: OpenChildRuntimeInput): Promise<Se
     const instructions =
       input.role.omitClaudeMd === true
         ? NO_INSTRUCTIONS
-        : await loadInstructions({
+        : await (parent.loadInstructions ?? loadInstructions)({
             cwd,
             homeDir: ctx.homeDir,
             projectDir: cwd,

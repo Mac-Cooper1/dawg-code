@@ -127,15 +127,19 @@ export async function loadMemoryIndex(
   directory: string,
   limits: { maxLines?: number; maxBytes?: number } = {},
 ): Promise<MemoryIndex> {
+  const raw = await readFile(path.join(directory, MEMORY_INDEX), "utf8").catch(() => null);
+  return memoryIndexOf(directory, raw, limits);
+}
+
+/** The start of an index within the caps, from its text; null when there is no file. */
+export function memoryIndexOf(
+  directory: string,
+  raw: string | null,
+  limits: { maxLines?: number; maxBytes?: number } = {},
+): MemoryIndex {
   const maxLines = limits.maxLines ?? MEMORY_MAX_LINES;
   const maxBytes = limits.maxBytes ?? MEMORY_MAX_BYTES;
   const indexPath = path.join(directory, MEMORY_INDEX);
-  let raw: string | null;
-  try {
-    raw = await readFile(indexPath, "utf8");
-  } catch {
-    raw = null;
-  }
   if (raw === null) {
     return {
       directory,
