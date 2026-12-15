@@ -20,6 +20,7 @@ import { createCommandRegistry } from "../commands/index.ts";
 import { createPromptAssembler } from "../prompt/index.ts";
 import { rewindSession } from "../runtime/rewind.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
+import { SandboxHost } from "../sandbox/runtime.ts";
 import {
   type ChatHarness,
   MAIN,
@@ -33,6 +34,12 @@ import {
 import { chatCommands } from "./chat-commands.ts";
 import { DAWG_CORE } from "./core.ts";
 import { DawgError, DawgStore } from "./store.ts";
+
+/**
+ * Milestone 3: a dawg's file tools read and write only in its sandbox. Where it cannot run (Linux
+ * without bubblewrap), they fail; what these tests check of the rest holds there too.
+ */
+const sandboxRuns = new SandboxHost().availability().available;
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -292,12 +299,14 @@ describe("what a chat becomes", () => {
     const index = h.of(id, "memory", "MEMORY.md");
     h.mock.addReplies(
       text("Hello."),
-      toolCall("Write", { file_path: index, content: "- Ada is here\n" }),
+      // Its own note where its file tools can write; else the person's, in the same turn's wake.
+      ...(sandboxRuns ? [toolCall("Write", { file_path: index, content: "- Ada is here\n" })] : []),
       text("Noted."),
       text("From the fork."),
     );
     await chat.run(say("Hello"));
     await chat.run(say("I am here"));
+    if (!sandboxRuns) await writeFile(index, "- Ada is here\n");
     const [second] = h.ofType(chat.id, "turn.started").slice(1);
     const turnId = String(second?.payload.turnId);
     const fork = await h.engine.forkSession(chat.id, {
@@ -537,8 +546,10 @@ describe("a dawg's home", () => {
     const chat = await engine.chats.open(id, MAIN);
     await chat.run(say("Write it down"));
     const outcomes = h.ofType(chat.id, "tool.finished").map((e) => e.payload.outcome);
-    expect(outcomes).toEqual(["success", "denied", "success", "denied", "denied"]);
-    expect(await readdir(chat.cwd)).toEqual(["notes.md"]);
+    // What is not its own is refused anyway; what is, is written where its sandbox runs.
+    const written = sandboxRuns ? "success" : "error";
+    expect(outcomes).toEqual([written, "denied", written, "denied", "denied"]);
+    expect(await readdir(chat.cwd)).toEqual(sandboxRuns ? ["notes.md"] : []);
   });
 
   it("is so to what its chat starts, and to nobody else", async () => {
@@ -563,12 +574,15 @@ describe("a dawg's home", () => {
       text("I could not."),
     );
     await chat.run(say("Write it down"));
-    expect(await readdir(path.join(chat.cwd, "sub"))).toEqual(["notes.md"]);
+    // Written where its sandbox runs (a subagent's file tools are held as its own are).
+    const kept = sandboxRuns ? ["notes.md"] : [];
+    const sub = () => readdir(path.join(chat.cwd, "sub")).catch(() => []);
+    expect(await sub()).toEqual(kept);
     // A coding session there, in the same mode, has to ask.
     const coding = await engine.createSession({ cwd: chat.cwd, mode: "acceptEdits" });
     await coding.run(say("Write the instructions"));
     expect(h.ofType(coding.id, "tool.finished")[0]?.payload.outcome).toBe("denied");
-    expect(await readdir(path.join(chat.cwd, "sub"))).toEqual(["notes.md"]);
+    expect(await sub()).toEqual(kept);
   });
 });
 
