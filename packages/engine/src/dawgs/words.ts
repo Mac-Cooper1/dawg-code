@@ -203,7 +203,8 @@ export const CHAT = {
   // Commands in a chat. ------------------------------------------------------------------------
   notInChat: (command: string) =>
     `/${visibleLine(command, 60)} is for coding sessions, so a chat with a dawg has none.`,
-  addDir: "Let the dawg read and change files in one more folder",
+  // Milestone 3: a folder is a grant, which /add-dir says how to give.
+  addDir: "Say how to let the dawg use one more folder: a grant, given with dawg dawgs grant",
   who: (name: string, handle: string, role: string) => `${name} (@${handle}), ${role}`,
   resume: "Open another chat with this dawg by id or title, or list the recent ones",
   isMain: "  (main chat)",

@@ -330,6 +330,14 @@ describe("a dawg's file tools", () => {
     expect(await readFile(path.join(home, ".mcp.json"), "utf8")).toBe("{}\n");
   });
 
+  it("get no folder but as a grant: /add-dir says how to give one", async () => {
+    const { chat, person } = await setUp();
+    await expect(chat.addDirectory(person)).rejects.toThrow(
+      "dawg dawgs grant rex --folder <path> [--write]",
+    );
+    expect(chat.additionalDirectories).toEqual([]);
+  });
+
   it("read nothing outside its folders that the person mentions", async () => {
     const { chat, person, theirs } = await setUp();
     h.mock.addReplies(text("Read it."));
