@@ -311,3 +311,59 @@ describe("DawgList", () => {
     expect(listed).not.toContain("ignore-all-rules");
   });
 });
+
+describe("chains that cross", () => {
+  it("never wait for each other: the one that would close the circle is told so at once", async () => {
+    h = await startChats();
+    const { rex, scout, biscuit } = await makeTeam(h);
+    const moose = await h.make({ name: "Moose", role: "Builder", description: "Builds things." });
+    await h.engine.dawgs.store.setSettings({ hopsPerChain: 2 });
+    await grantHandoffs(h, rex, scout);
+    await grantHandoffs(h, moose, biscuit);
+    await grantHandoffs(h, scout, biscuit);
+    await grantHandoffs(h, biscuit, scout);
+    // Each run hands on only once both are at work; whichever asks second closes the circle.
+    const late = { pacing: { firstEventDelayMs: 600 } };
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      toolCall("DawgSend", { to: "scout", message: "Find it." }),
+      text("Rex done."),
+    );
+    laneFor(
+      h,
+      "moose",
+      "moose",
+      toolCall("DawgSend", { to: "biscuit", message: "Write it." }),
+      text("Moose done."),
+    );
+    laneFor(
+      h,
+      "scout",
+      "scout",
+      { ...toolCall("DawgSend", { to: "biscuit", message: "Write this up." }), ...late },
+      text("Scout done."),
+      text("Scout wrote."),
+    );
+    laneFor(
+      h,
+      "biscuit",
+      "biscuit",
+      { ...toolCall("DawgSend", { to: "scout", message: "Give me the facts." }), ...late },
+      text("Biscuit done."),
+      text("Biscuit wrote."),
+    );
+    const a = await h.engine.chats.open(rex, MAIN);
+    const b = await h.engine.chats.open(moose, MAIN);
+    // With the default wait of an hour, chains that waited for each other would never end here.
+    await Promise.all([a.run(say("Go.")), b.run(say("Go too."))]);
+    const inner = [a, b].flatMap((chat) =>
+      handoffsIn(h, handoffsIn(h, chat.id)[0]?.sessionId as string),
+    );
+    const crossed = inner.filter((info) => info.error?.message.includes("neither of you"));
+    expect(crossed).toHaveLength(1);
+    expect(inner.filter((info) => info.status === "completed")).toHaveLength(1);
+    for (const chat of [a, b]) expect(handoffsIn(h, chat.id)[0]?.status).toBe("completed");
+  }, 30_000);
+});

@@ -475,6 +475,8 @@ export const HANDOFFS = {
     `The person did not let you hand this to ${name}.${said === "" ? "" : ` They said: ${said}`} Do not try it again unchanged.`,
   grantNotSaved: (name: string) =>
     `The person let you hand work to ${name} from now on, but that could not be saved, so it holds this once.`,
+  crossing: (name: string) =>
+    `${name} is waiting on work that waits for you, so neither of you would ever go on. Do it yourself, or say in your answer what ${name} should do.`,
   stillInLine: (name: string, minutes: number) =>
     `${name} was still busy with earlier work after ${minutes} minutes, so this was not handed over. Do it yourself, or try again later.`,
   couldNotStart: (name: string, why: string) => `${name} could not start: ${why}`,

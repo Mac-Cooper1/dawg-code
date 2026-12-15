@@ -538,7 +538,14 @@ export class DawgHandoffs {
       this.#emit(handoff);
 
       // One at a time for each teammate, in order.
-      const entered = await team.lines.enter(teammate.id, signal, waitMs);
+      // A run holds its own dawg's line while it works: that is what a crossing chain waits for.
+      const holding = host.link?.label.id ?? null;
+      const entered = await team.lines.enter(teammate.id, signal, waitMs, holding);
+      if (entered.kind === "crossing") {
+        const why = HANDOFFS.crossing(teammate.name);
+        this.#end(handoff, { status: "failed", error: why });
+        return text(why, true);
+      }
       if (entered.kind === "late") {
         const why = HANDOFFS.stillInLine(teammate.name, Math.round(waitMs / 60_000));
         this.#end(handoff, { status: "failed", error: why });
