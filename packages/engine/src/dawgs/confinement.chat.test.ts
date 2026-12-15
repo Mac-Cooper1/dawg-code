@@ -215,6 +215,21 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
     expect(said(chat)).not.toContain("CARGO-SECRET");
   });
 
+  it("cannot grant itself anything: the command line cannot reach its record", async () => {
+    const { id, chat } = await setUp();
+    const cli = path.resolve(import.meta.dirname, "../../../cli/src/main.ts");
+    const before = await readFile(h.of(id, "dawg.json"), "utf8");
+    await turn(
+      chat,
+      toolCall("Bash", {
+        command: `DAWG_HOME='${h.storeRoot}' node '${cli}' dawgs grant rex --host example.com`,
+      }),
+    );
+    // Run in its sandbox, the command line cannot even list the dawgs.
+    expect(results(chat).at(-1)?.text).toMatch(/EPERM|not permitted/);
+    expect(await readFile(h.of(id, "dawg.json"), "utf8")).toBe(before);
+  });
+
   it("cannot read what its own deny rules name, even where no check can see the path", async () => {
     const { id, chat, home } = await setUp();
     await writeFile(path.join(home, "private-notes.txt"), "NOTES-SECRET\n");
