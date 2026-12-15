@@ -42,17 +42,52 @@ describe("reading the index", () => {
     const secret = path.join(root, "secret.md");
     await writeFile(secret, "- a secret\n");
     await symlink(secret, indexFile());
-    expect(await readIndex(memory)).toMatchObject({ index: { text: "" }, digest: NONE });
+    const linked = await readIndex(memory);
+    expect(linked).toMatchObject({ index: { text: "" }, unreadable: true });
+    expect(linked.digest).not.toBe(NONE);
     await rm(indexFile());
     await mkdir(indexFile());
-    expect((await readIndex(memory)).digest).toBe(NONE);
+    expect(await readIndex(memory)).toMatchObject({ unreadable: true, digest: linked.digest });
     await rm(indexFile(), { recursive: true });
     await writeFile(indexFile(), Buffer.alloc(3 * 1024 * 1024, "a line of text\n"));
     const { index } = await readIndex(memory);
     expect(index.loadedLines).toBe(200);
     expect(index.totalLines).toBeLessThan(80_000);
-    await writeFile(indexFile(), "a\0b");
-    expect((await readIndex(memory)).index.text).toBe("");
+  });
+
+  it("loses nothing to a stray byte or to UTF-16, and tells what is no text from what is not there", async () => {
+    await mkdir(memory);
+    const lines = Array.from({ length: 300 }, (_, i) => `- fact ${i}`).join("\n");
+    await writeFile(
+      indexFile(),
+      Buffer.concat([Buffer.from(`${lines}\n`), Buffer.from([0, 10, 0xff])]),
+    );
+    const stray = await readIndex(memory);
+    expect(stray).toMatchObject({
+      unreadable: false,
+      index: { loadedLines: 200, truncated: true },
+    });
+    expect(stray.index.text.startsWith("- fact 0\n- fact 1\n")).toBe(true);
+    for (const encoding of ["utf16le", "utf16be", "bom"]) {
+      const le = Buffer.from("- Ada likes tea\n- She is in Leeds\n", "utf16le");
+      const bytes =
+        encoding === "utf16le" ? le : encoding === "utf16be" ? Buffer.from(le).swap16() : le;
+      await writeFile(
+        indexFile(),
+        encoding === "bom" ? Buffer.concat([Buffer.from([0xff, 0xfe]), le]) : bytes,
+      );
+      expect((await readIndex(memory)).index.text, encoding).toBe(
+        "- Ada likes tea\n- She is in Leeds",
+      );
+    }
+    // A picture saved over it is not text; a missing file is.
+    await writeFile(
+      indexFile(),
+      Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 7) % 256)),
+    );
+    expect(await readIndex(memory)).toMatchObject({ unreadable: true, index: { text: "" } });
+    await rm(indexFile());
+    expect(await readIndex(memory)).toMatchObject({ unreadable: false, digest: NONE });
   });
 });
 

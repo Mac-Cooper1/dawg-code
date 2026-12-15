@@ -204,6 +204,8 @@ export const CHAT = {
   // Said in a chat when it opens. --------------------------------------------------------------
   noMemory: (name: string) =>
     `${name} cannot use its memory: the folder “memory” is a link, or not a folder of its own. Put a folder there.`,
+  unreadableIndex: (name: string) =>
+    `${name} could not read MEMORY.md in its memory folder, so it starts without what it noted there. Save it as a plain text file.`,
   instructions: (name: string, problem: string) =>
     `${name} works without its instructions. ${problem}`,
   aboutCut: "ABOUT.md is longer than 8 KB, so only its start is used.",

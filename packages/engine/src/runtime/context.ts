@@ -17,6 +17,7 @@ import type { CallbackHook } from "../hooks/callback.ts";
 import type { IdKind } from "../loop/types.ts";
 import type { LspManager } from "../lsp/manager.ts";
 import type { McpManager } from "../mcp/manager.ts";
+import type { BackgroundGates } from "../model/gate.ts";
 import type { SlotPool, SlotScheduler } from "../model/slots.ts";
 import type { PluginManager } from "../plugins/manager.ts";
 import type { PreviewRouter } from "../preview/router.ts";
@@ -60,6 +61,8 @@ export interface EngineContext {
   environment(input: EnvironmentInput): Promise<SessionEnvironment>;
   /** The scheduler of a pool of model slots: one per pool object, shared by every session. */
   slots(pool: SlotPool): SlotScheduler;
+  /** Phase 6, milestone 10: when background requests may go, per server (../model/gate.ts). */
+  gates: BackgroundGates;
   /** Hands an event to the engine's own listeners. */
   publish(event: LoggedEvent): void;
   /** Called once when a session has closed. */

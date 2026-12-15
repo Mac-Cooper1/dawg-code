@@ -33,6 +33,23 @@ export interface SamplingParams {
   seed?: number;
 }
 
+/**
+ * Phase 6, milestone 10: whose work a request is. Background requests wait for foreground ones on
+ * the same model and give way to them (../model/gate.ts).
+ */
+export type RequestPriority = "foreground" | "background";
+
+/**
+ * Phase 6, milestone 10: told of the time a background request did not get, by whoever makes it
+ * wait or stops it, for a time limit on what asked (../model/deadline.ts).
+ */
+export interface RequestWaits {
+  /** The request waits for its turn, until the returned function is called. */
+  waiting(): () => void;
+  /** The request was sent. Returns what says its reply was thrown away and is asked for again. */
+  sent(): () => void;
+}
+
 export interface ModelRequest {
   messages: readonly Message[];
   tools: readonly ToolSchema[];
@@ -54,6 +71,16 @@ export interface ModelRequest {
   /** Extra top-level body fields, merged last. For grammars and template options. */
   extraBody?: Readonly<Record<string, unknown>>;
   signal?: AbortSignal;
+  /** Phase 6, milestone 10: never sent to the server. Absent: "foreground". */
+  priority?: RequestPriority;
+  /** Phase 6, milestone 10: never sent: told of a background request's waits. Absent: nobody. */
+  waits?: RequestWaits;
+  /**
+   * Phase 6, milestone 10: never sent: for a client that picks a server for each request
+   * (`ModelClient.picksServer`). It sends the request through what this makes of the client of
+   * the server it picked, so each server knows of the requests that really go to it.
+   */
+  through?: (client: ModelClient) => ModelClient;
 }
 
 /** A tool call exactly as the model streamed it. `arguments` may not be valid JSON. */
@@ -102,6 +129,11 @@ export type ModelStreamEvent =
 export interface ModelClient {
   readonly endpoint: Endpoint;
   /**
+   * Phase 6, milestone 10: set by a client that picks a server for each request, and may turn to
+   * another when one fails (../model/side.ts). It honours `ModelRequest.through`.
+   */
+  readonly picksServer?: true;
+  /**
    * Sends one request and streams the reply. The iterator ends after a "finished" event, or
    * throws a `ModelError`. Aborting `request.signal` makes it throw a `ModelError` of kind
    * "aborted" promptly.
@@ -129,7 +161,12 @@ export type ModelErrorKind =
    * Whatever provides the model could not make it available (none installed, the runtime
    * restarting). The message is written for the person and is shown as it is.
    */
-  | "unavailable";
+  | "unavailable"
+  /**
+   * Phase 6, milestone 10: a background reply was stopped for a foreground request. Not a
+   * failure: whoever asked sends the same request again, as often as it happens.
+   */
+  | "preempted";
 
 export interface ModelErrorOptions {
   status?: number;

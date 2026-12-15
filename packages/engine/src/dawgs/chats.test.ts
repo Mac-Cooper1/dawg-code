@@ -113,6 +113,63 @@ describe("a chat with a dawg", () => {
     expect(startOf(h.bodies().at(-1))).toBe(startOf(first));
   });
 
+  it("hears no news of what it wrote in its memory with a command", async () => {
+    h = await startChats([], { engine: { capabilities: {} } });
+    const id = await h.make();
+    const chat = await h.engine.chats.open(id, MAIN);
+    const index = h.of(id, "memory", "MEMORY.md");
+    h.mock.addReplies(
+      toolCall("Bash", {
+        command: `printf -- '- Ada likes tea\\n' >> '${index}'`,
+        description: "Note",
+      }),
+      text("Noted."),
+      text("Ok."),
+    );
+    const turn = chat.run(say("Remember I like tea"));
+    const { payload } = await h.waitFor(
+      (e) => e.event === "permission.requested" && e.payload.sessionId === chat.id,
+    );
+    chat.respondPermission((payload.request as { requestId: string }).requestId, {
+      behavior: "allow",
+      scope: "once",
+    });
+    await turn;
+    await chat.run(say("Go on"));
+    expect(await readFile(index, "utf8")).toBe("- Ada likes tea\n");
+    expect(JSON.stringify(h.bodies().at(-1)?.messages)).not.toContain("changed outside");
+  });
+
+  it("reads no memory but its own in what it starts", async () => {
+    h = await startChats([
+      toolCall("Agent", {
+        subagent_type: "scribe",
+        description: "Note",
+        prompt: "Keep a note",
+        run_in_background: false,
+      }),
+      text("Kept."),
+      text("Done."),
+    ]);
+    // The person's agent keeps a memory of its own, which their coding sessions share.
+    const shared = path.join(h.storeRoot, "agent-memory", "scribe");
+    await mkdir(shared, { recursive: true });
+    await writeFile(path.join(shared, "MEMORY.md"), "- from a coding session\n");
+    await mkdir(path.join(h.home, ".dawg", "agents"), { recursive: true });
+    await writeFile(
+      path.join(h.home, ".dawg", "agents", "scribe.md"),
+      "---\nname: scribe\ndescription: Keeps notes\nmemory: user\n---\nYou keep notes.\n",
+    );
+    const chat = await h.engine.chats.open(await h.make(), MAIN);
+    await chat.run(say("Note it"));
+    const child = JSON.stringify(h.bodies()[1]);
+    expect(child).toContain("You keep notes.");
+    expect(child).toContain("Keep a note");
+    expect(child).not.toContain("from a coding session");
+    expect(child).not.toContain(shared);
+    expect(await readdir(shared)).toEqual(["MEMORY.md"]);
+  });
+
   it("shares the start of its prompt with every dawg that has its tools", async () => {
     h = await startChats([text("Hi."), text("Hi."), text("Hi.")]);
     await mkdir(path.join(h.home, ".claude", "skills", "greet"), { recursive: true });

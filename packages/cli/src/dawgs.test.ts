@@ -3,7 +3,8 @@
  * command where that matters (the streams, the exit code, several at once), and called with a
  * pretend terminal where something is asked.
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,7 +12,7 @@ import { PassThrough, Readable } from "node:stream";
 import { DAWGS_HELP, DawgStore, STARTING_ROLES } from "@dawg/engine";
 import type { Dawg } from "@dawg/protocol";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type Harness, startHarness } from "./__fixtures__/harness.ts";
+import { type Harness, MAIN, startHarness } from "./__fixtures__/harness.ts";
 import { runDawgs } from "./dawgs.ts";
 import { EXIT } from "./exit-codes.ts";
 import type { Io } from "./io.ts";
@@ -465,6 +466,47 @@ describe("the real command", () => {
     expect(await snapshot()).toEqual(before);
     expect((await stat(path.join(h.dawgHome, "dawgs"))).mtimeMs).toBe(dir.mtimeMs);
   }, 120_000);
+
+  const PTY = new URL("./__fixtures__/pty-drive.py", import.meta.url).pathname;
+  const python = ["/usr/bin/python3", "/usr/local/bin/python3", "/opt/homebrew/bin/python3"].find(
+    (p) => existsSync(p),
+  );
+
+  /** Runs `dawg` in a pseudo-terminal, typing each answer once its question is on screen. */
+  const atPty = (args: string[], steps: [waitFor: string, type: string][]) =>
+    new Promise<{ code: number | null; output: string; left: unknown[] }>((resolve, reject) => {
+      const plan = JSON.stringify({ argv: [process.execPath, MAIN, ...args], steps, timeout: 60 });
+      execFile(
+        python ?? "python3",
+        ["-I", PTY, plan],
+        { cwd: h.project, env: { ...h.env }, timeout: 90_000 },
+        (error, stdout) => (error === null ? resolve(JSON.parse(stdout)) : reject(error)),
+      );
+    });
+
+  it.skipIf(python === undefined || process.platform === "win32")(
+    "reads --instructions - from the terminal after its questions, to Ctrl+D (review)",
+    async () => {
+      const ran = await atPty(
+        ["dawgs", "new", "--instructions", "-"],
+        [
+          ["Name: ", "Pat\r"],
+          ["Role, in a few words: ", "Writer\r"],
+          ["when to ask it: ", "Writes things.\r"],
+          ["", "line one\rline two\r"],
+          ["line two", String.fromCodePoint(4)],
+        ],
+      );
+      expect(ran.left).toEqual([]);
+      expect(ran.code, ran.output).toBe(EXIT.ok);
+      expect(ran.output).toContain("Made Pat. To see it: dawg dawgs show @pat");
+      const there = new DawgStore({ dataRoot: h.dawgHome });
+      const found = await there.find("pat");
+      if (found.kind !== "ok") throw new Error("Pat cannot be read");
+      expect((await there.instructions(found.dawg.record.id)).text).toBe("line one\nline two\n");
+    },
+    120_000,
+  );
 
   it("shows its commands, and is in dawg --help", async () => {
     const bare = await h.run(["dawgs"]);

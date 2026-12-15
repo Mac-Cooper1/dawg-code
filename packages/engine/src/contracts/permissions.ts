@@ -109,6 +109,12 @@ export interface PermissionState {
    */
   readableDirectories?: readonly string[];
   /**
+   * Added (Phase 6): folders of the session's own in a protected place, inside which only the
+   * names below the folder count as protected (`.git`, `.dawg`...), as in a worktree: a chat's
+   * dawg's home, in the data root. Never a folder that is a link. Absent: none.
+   */
+  ownDirectories?: readonly string[];
+  /**
    * Added (Phase 6, milestone 1): the data root (`~/.dawg`, or wherever `DAWG_HOME` puts it). The
    * dawgs' records under it are protected paths (../permissions/dawgs.ts). Absent: none are.
    */

@@ -523,9 +523,11 @@ export class DawgStore {
     await this.get(id);
     return this.#write(async () => {
       const { record, raw } = await this.get(id);
-      return work({ record, raw }, (mainChat) => {
+      return work({ record, raw }, async (mainChat) => {
         const next = { record: { ...record, mainChat }, raw: { ...raw, mainChat } };
-        return this.#replace(id, RECORD_FILE, textOf(next));
+        const folder = this.folder(id);
+        await removeTemporaryFiles(folder);
+        await replaceFiles([[path.join(folder, RECORD_FILE), textOf(next)]]);
       });
     });
   }

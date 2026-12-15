@@ -45,12 +45,26 @@ export interface DawgUse {
   fills: DawgFill[];
   named: DawgTarget[];
   opaque: boolean;
+  /**
+   * Review: it runs commands written elsewhere in the line: a shell reading its standard input
+   * (`printf '…' | sh`, `sh <<< '…'`), or a git alias that runs one (`git -c alias.x='!…' x`). The
+   * line's text is then read for a `dawgs` command that changes something (`textRunsDawgs`).
+   */
+  feedsShell: boolean;
 }
 
 /** Paths of one part, and of a line's text, looked at; a longer line asks on its own anyway. */
 const MAX_NAMED = 200;
 
-export const NO_DAWG_USE: DawgUse = { runsDawgs: false, fills: [], named: [], opaque: false };
+export const NO_DAWG_USE: DawgUse = {
+  runsDawgs: false,
+  fills: [],
+  named: [],
+  opaque: false,
+  feedsShell: false,
+};
+
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish"]);
 
 /** `dawg dawgs` commands that change nothing, and options that may stand before them. */
 const DAWGS_READS = new Set(["list", "show", "help"]);
@@ -153,6 +167,36 @@ const READERS = new Set([
 
 /** Programs whose arguments are prose more often than paths (commit messages, titles). */
 const PROSE = new Set(["git", "gh", "glab", "hub", "hg", "svn", "jj"]);
+
+/** Whether a part runs commands written as text elsewhere in the line (`DawgUse.feedsShell`). */
+function feedsShell(
+  knownName: string | null,
+  role: DawgUseInput["role"],
+  args: readonly Arg[],
+): boolean {
+  if (knownName === null || role !== "command") return false;
+  const values = args.map((a) => a.value);
+  if (SHELLS.has(knownName)) {
+    // No script file to run: it reads what it runs from its input.
+    const operand = values.find((v) => v === null || !v.startsWith("-") || v === "-s");
+    return operand === undefined || operand === "-s" || operand === "-";
+  }
+  if (knownName === "git") {
+    return (
+      values.some((v) => v === null || /^alias\./i.test(v)) && values.some((v) => v?.includes("!"))
+    );
+  }
+  return false;
+}
+
+/**
+ * Review: whether a line's text holds a `dawgs` command that changes something, wherever it is,
+ * for a part that runs text from elsewhere in the line (`DawgUse.feedsShell`).
+ */
+export function textRunsDawgs(text: string): boolean {
+  const words = text.split(/[\s"'`;|&()<>{}]+/).map((word) => word.replace(/^!/, ""));
+  return words.some((word, i) => word === "dawgs" && dawgsChanges(words.slice(i + 1), false));
+}
 
 /** Whether a word names the `dawg` command: by its base name, or as the package. */
 export function isDawgProgram(value: string | null): boolean {
@@ -284,6 +328,7 @@ export function dawgUse(input: DawgUseInput): DawgUse {
     opaque:
       input.suspicious !== null ||
       input.writes.some((t) => t.unknown !== null && t.globDirs.length === 0),
+    feedsShell: feedsShell(knownName, role, args),
   };
   if (role === "wrapper" || input.readOnly || use.runsDawgs) return use;
   if (knownName !== null && READERS.has(knownName)) return use;
@@ -372,7 +417,9 @@ export function dawgUse(input: DawgUseInput): DawgUse {
     if (v === null) continue;
     const value = /^--[^=]+=/.test(v) ? v.slice(v.indexOf("=") + 1) : v;
     if (value === "" || value === "-") continue;
-    const shown = hasBraceExpansion(arg.word) ? expandBraces(value) : [value];
+    // Review: a value joined to its flag (`7z x e.7z -o/path`), as the path it is too.
+    const joined = /^-[A-Za-z][^-]/.test(value) ? [value.slice(2)] : [];
+    const shown = [...(hasBraceExpansion(arg.word) ? expandBraces(value) : [value]), ...joined];
     for (const one of shown) {
       if (use.named.length < MAX_NAMED) use.named.push(input.target(literal(one)));
     }
@@ -463,6 +510,8 @@ export function pathsInText(
   for (const match of text.matchAll(/[^\s"'`;|&()<>,=]+/g)) {
     let token = match[0];
     token = token
+      // A value joined to its flag: `-o/path`.
+      .replace(/^-[A-Za-z](?=[/~.$])/, "")
       .replace(/^\$\{?HOME\}?(?=\/|$)/, options.homeDir)
       .replace(/^~(?=\/|$)/, options.homeDir);
     if (options.dataRoot !== undefined) {

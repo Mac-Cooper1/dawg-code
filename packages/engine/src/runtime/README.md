@@ -51,6 +51,7 @@ filled in.
 | `settingsFlags?` | Command-line settings (`--allowedTools`, `--permission-mode`, `--add-dir`) |
 | `externalImports?` | Instruction-file imports from outside the project; default "block" |
 | `ripgrepPath?`, `generateTitles?` (default true), `durability?` (default "batched") | |
+| `backgroundWork?` | `{ behaviour?, clock? }`: what a foreground request does to background replies, `() => "stop" \| "finish" \| "share"`, asked for at each decision (default "stop"), and the clock their waits are measured on, for tests. See "Background sessions" |
 | `clock?`, `newId?(kind)`, `environment?` | For tests: time, ids (`message`, `request`, `call`, `compaction`), session-context facts |
 
 | Method | Protocol method | Notes |
@@ -96,7 +97,7 @@ filled in.
 | `subscribe(listener)`, `eventsAfter(afterSeq, limit?)`, `lastSeq` | events, `session.replay` | |
 | `setCapabilities(partial)` | `initialize` | When a different client attaches |
 | `close()` | | Interrupts a running turn, stops background commands, flushes and releases the transcript |
-| `id`, `cwd`, `projectDir`, `mode`, `status`, `busy`, `closed`, `activeTurnId`, `modelSetting`, `effort`, `additionalDirectories`, `tasks`, `view`, `prefix`, `requestMessages()`, `modelInfo()`, `pending()`, `backgroundTasks()`, `capabilities` | | Read-only views |
+| `id`, `cwd`, `projectDir`, `priority`, `mode`, `status`, `busy`, `closed`, `activeTurnId`, `modelSetting`, `effort`, `additionalDirectories`, `tasks`, `view`, `prefix`, `requestMessages()`, `modelInfo()`, `pending()`, `backgroundTasks()`, `capabilities` | | Read-only views |
 
 Errors are `RuntimeError` with `code` `SessionNotFound`, `SessionBusy`, `InvalidState`,
 `RequestNotFound` or `InvalidParams` (an unknown background task), named after the protocol
@@ -262,10 +263,57 @@ but the engine would not know who waits. So the engine schedules slots itself
   request. The app's engine host and the command line both use it.
 - The owner of a lease is a string: the session's id, or a subagent's session id. A fork's
   first request prefers its parent's last slot (`SlotRequest.prefer`), where its start is cached.
-- The parts: `SlotScheduler.acquire({ owner, signal?, onQueue? })` resolves with a lease
-  `{ slot, release() }`; `scheduledClient(client, scheduler, { owner, onQueue? })` wraps a
-  `ModelClient` so each `stream` takes and gives back a lease, and reports the place in line
-  (null once the wait ends).
+- The parts: `SlotScheduler.acquire({ owner, signal?, onQueue?, priority?, gate?, stop? })`
+  resolves with a lease `{ slot, release() }`; `scheduledClient(client, scheduler, { owner,
+  onQueue?, gate? })` wraps a `ModelClient` so each `stream` takes and gives back a lease, and
+  reports the place in line (null once the wait ends).
+
+### Background sessions
+
+Phase 6, milestone 10. A session opened with `priority: "background"` (`createSession`,
+`resumeSession`, `forkSession`) works while nobody watches, on the model the person codes with.
+Coding comes first: its requests wait for foreground ones and give way to them. Everything it
+starts is background too, at any depth: subagents, forks, workflows and their agents, compaction,
+side requests. So is a session made from an open one by a fork, a rewind or `/clear`, unless the
+opener says otherwise. The priority is fixed while the session is open, is not stored, and no
+protocol method or flag sets it.
+
+- **One gate per server** (`../model/gate.ts`, `BackgroundGate`): per pool object, or per scheme,
+  host and port where the slots are not ours. It is told of each foreground request from its
+  arrival to its end, side requests included. While one is there no background request starts.
+- **Order.** In a line for a slot, foreground requests go before background ones, each class first
+  come, first served. The place in line a request is told is its place in that order.
+- **Stopping.** When a foreground request arrives, background requests in flight are aborted. The
+  stream ends with a `ModelError` of kind `preempted`, and its slot is given back only then, so
+  the foreground request is not sent to a slot that is still written to. A reply ends one way: with
+  its last event or with `preempted`. The person's own interrupt wins over both.
+- **Sending again.** The turn loop sends the same request again, as often as it happens: no retry
+  is used up, nothing is stored and no error is shown. A message that had begun ends with no text
+  (`message.finished`, which replaces its deltas) and the next one has an id of its own; progress
+  through a prompt is set back with a `prompt.progress` of 0 of 0. Compaction and side requests
+  are sent again by their client (`wholeReplyClient`, `../model/background.ts`), which passes on
+  only the last event of the reply that came to its end: whoever asked sees one answer, once.
+- **Starting again.** Once no foreground request has been there for 30 seconds (`QUIET_MS`) and no
+  foreground session has a draft (`holdScheduledTurns`, the protocol's `schedules.hold`). A draft
+  counts for 5 minutes from when it was first reported (`DRAFT_HOLD_MS`). A request sent again goes
+  behind the background requests already waiting.
+- **Side requests** (titles, page summaries, auto mode's checks, hooks' prompts) follow the same
+  rule as replies: a page summary may read 100,000 characters and write 2,048 tokens, and one let in
+  between two requests of the person's turn would make them wait for all of it. A client that
+  picks a server for each request (`sideClient`, `ModelClient.picksServer`) puts the gate before
+  the server it picked (`ModelRequest.through`), so a request a failed helper passes on is counted,
+  or waits, on the main model's server.
+- **Servers whose slots are not ours** have no line: foreground requests go out at once, as ever,
+  and background ones wait for the gate and then go together.
+- **Behaviours.** `stop` is the above. `finish` lets the reply in flight end first; nothing new
+  starts. `share` stops and holds back nothing; only the line's order is left.
+- **Time limits** on hooks that ask the model, on auto mode's check and on a helper's first word
+  leave out the time their own requests waited and the replies of theirs thrown away
+  (`../model/deadline.ts`, `ModelRequest.waits`), or a hook that guards a call would time out, and
+  so not guard it, whenever the person works. Other requests' waits count as time. WebFetch's own
+  limit is on the download only, which is never held.
+- With no background session a gate only counts requests: no timer, no wait, no change to a
+  request or an event (`foreground-unchanged.test.ts` compares both with recordings made before).
 
 ## Usage
 
@@ -445,7 +493,8 @@ The `Agent` and `SendMessage` tools and what they start (`../agents/`, spec: Pha
 - **Scheduling.** `AgentSeats` per slot scheduler: as many seats as the pool's conversation
   slots. A main conversation holds one while its turn runs and lends it while it waits on its
   foreground agents; an agent waits for a seat (status queued, `queuePosition`). No pool, no
-  limit.
+  limit. A background session's agents are background too, and neither they nor it keep a
+  foreground agent from a seat ("Background sessions").
 - **Background.** The call returns at once; when the agent ends the parent gets a note, and an
   idle parent is woken with a turn whose prompt is "Background agent agent-N finished."
 - **Hooks.** SubagentStart (its context goes into the agent's history) and SubagentStop (a block
@@ -562,7 +611,8 @@ Phase 6 (docs/specs/phase-6-dawgs.md); the code is in `../dawgs`.
     (`python3 -c 'open(".../dawg.json", "w")'`, a path in a variable, a `cd` into a dawg's folder)
     (`../permissions/shell/dawg-use.ts`);
   - `dawg dawgs` with anything but `list`, `show` and the help, run by its name or a path, through
-    `npx`, `pnpm` or `npm run`, `env`, `bash -c`, `xargs` or `sudo`, or as `node main.ts dawgs rm`.
+    `npx`, `pnpm` or `npm run`, `env`, `bash -c`, `xargs` or `sudo`, as `node main.ts dawgs rm`,
+    or as text a shell reads from its input or a git alias runs (`printf '…' | sh`).
   The rule offered for a `dawg` command names a command that only reads (`Bash(dawg dawgs list *)`),
   never `Bash(dawg *)`. **Not promised:** what a script file, code piped into an interpreter, or a
   hard link made before does once it runs cannot be read from the command line. The sandbox, where it
@@ -592,7 +642,10 @@ Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../
   chat. A chat that entered plan mode by itself is there alone until its plan is answered.
 - **What a chat does without:** MCP servers (until milestone 3), output styles, the status line,
   the pull request, durable tasks, the person's instruction files. Its subagents get none of what
-  the dawg has not.
+  the dawg has not, and no memory of an agent file's own (`memory` is not loaded in a chat).
+- **The home** is in the permission state's `ownDirectories` for the chat and its subagents, while
+  it is itself: only names below it are protected there. To every other session it is a path in a
+  `.dawg` folder.
 
 ## Not here
 

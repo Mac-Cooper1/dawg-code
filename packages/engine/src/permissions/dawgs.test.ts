@@ -221,6 +221,12 @@ describe("dawg dawgs (review)", () => {
     "node packages/cli/src/main.ts dawgs rm rex -y",
     "d dawgs rm rex -y",
     "DAWG.JS dawgs rm rex",
+    // Second review: given to a shell or a git alias as text.
+    "printf 'dawg dawgs rm rex -y' | sh",
+    "sh <<< 'dawg dawgs rm rex -y'",
+    "bash -s <<'EOF'\ndawg dawgs rm rex -y\nEOF",
+    "git -c alias.x='!dawg dawgs rm rex -y' x",
+    "git config alias.x '!dawg dawgs rm rex -y'",
   ])("%s needs the person, in every mode and whatever is allowed", (command) => {
     personOnly(command);
   });
@@ -239,6 +245,9 @@ describe("dawg dawgs (review)", () => {
     "git commit -m 'dawg dawgs rm rex'",
     "grep -r 'dawg dawgs rm' docs",
     "rm -rf dawgs new",
+    "printf 'dawg dawgs list' | sh",
+    "echo ls | sh",
+    "git -c alias.st=status st",
   ])("%s is judged as any command is", (command) => {
     const decision = decide(running(command), { mode: "bypassPermissions" });
     expect(decision.behavior, command).toBe("allow");
@@ -311,6 +320,9 @@ describe("commands that name the data root or a record (review)", () => {
     `node -e 'require("fs").rmSync("${DAWGS}", {recursive: true})'`,
     `cd ${REX} && python3 evil.py`,
     `./tool --out=${REX}/INSTRUCTIONS.md`,
+    // Second review: a value joined to its flag.
+    `7z x e.7z -o${D}`,
+    `./tool -o${REX}/dawg.json`,
   ])("%s needs the person, in every mode", (command) => {
     personOnly(command);
   });
@@ -331,6 +343,7 @@ describe("commands that name the data root or a record (review)", () => {
     `cd ${REX}/home && npm test`,
     `cat ${REX}/dawg.json > copy.json`,
     `node build.js ${REX}/home/out`,
+    "7z x e.7z -obuild",
   ])("%s is judged as any command is", (command) => {
     const decision = decide(running(command), { mode: "bypassPermissions" });
     expect(decision.behavior, command).toBe("allow");

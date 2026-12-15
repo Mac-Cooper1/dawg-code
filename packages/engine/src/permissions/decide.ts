@@ -37,6 +37,7 @@ import {
   isWithin,
   nodeFsProbe,
   PathResolver,
+  type ProtectedKind,
   protectedKind,
   relativeWithin,
   WorkingDirectories,
@@ -347,6 +348,8 @@ class Judge {
   private readonly memoryRoots: readonly string[];
   /** Review (round 7): the session's own output folders (`PermissionState.readableDirectories`). */
   private readonly readableRoots: readonly string[];
+  /** Phase 6: the session's own folders in a protected place (`PermissionState.ownDirectories`). */
+  private readonly ownRoots: readonly { lexical: string; real: string }[];
   /** Phase 6: the dawgs' records (`PermissionState.dataRoot`). */
   private readonly dawgs: DawgPaths | null;
   /** Added (Phase 4, sandbox): the command runs sandboxed with auto-allow on (`decideCommand`). */
@@ -419,6 +422,10 @@ class Judge {
       state.readableDirectories ?? [],
       this.resolver,
     ).list();
+    this.ownRoots = (state.ownDirectories ?? []).map((d) => {
+      const lexical = path.resolve(d);
+      return { lexical, real: this.resolver.real(lexical) ?? lexical };
+    });
   }
 
   decide(): Outcome {
@@ -691,10 +698,19 @@ class Judge {
 
   private protectedReason(c: Candidates): PermissionReason | null {
     for (const p of c.all) {
-      const kind = protectedKind(p);
+      const kind = this.protectedKindOf(p);
       if (kind !== null) return { type: "protected", path: p, why: kind };
     }
     return null;
+  }
+
+  /** Phase 6: inside one of the session's own folders only the names below it count. */
+  private protectedKindOf(p: string): ProtectedKind | null {
+    for (const root of this.ownRoots) {
+      const rel = relativeWithin(p, root.real) ?? relativeWithin(p, root.lexical);
+      if (rel !== null && rel !== "") return protectedKind(`/${rel}`);
+    }
+    return protectedKind(p);
   }
 
   readDenyRule(file: string): PermissionRule | null {

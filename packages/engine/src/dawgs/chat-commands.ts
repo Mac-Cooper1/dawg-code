@@ -9,6 +9,7 @@ import type { SessionSummary } from "@dawg/protocol";
 import { CommandRegistry } from "../commands/registry.ts";
 import { type CommandContext, CommandError, type SlashCommand } from "../commands/types.ts";
 import { LOG_DIR } from "./folders.ts";
+import { readIndex } from "./memory.ts";
 import { ABOUT_FILE, type DawgRole } from "./role.ts";
 import { INSTRUCTIONS_FILE } from "./store.ts";
 import { CHAT } from "./words.ts";
@@ -80,6 +81,7 @@ const memory: SlashCommand = {
       const topics = names.filter((name) => name.endsWith(".md"));
       lines.push(CHAT.memoryIn(dawg.name, folder), ...topics.map((name) => `  ${name}`));
       if (names.includes(LOG_DIR)) lines.push(`  ${LOG_DIR}/${CHAT.logIs}`);
+      if ((await readIndex(folder)).unreadable) lines.push(CHAT.unreadableIndex(dawg.name));
     }
     const own = path.dirname(dawg.home);
     lines.push(

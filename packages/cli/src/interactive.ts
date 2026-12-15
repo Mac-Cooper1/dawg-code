@@ -934,7 +934,6 @@ class View {
   }
 }
 
-/** Round 5: ", as the reviewer agent" for a session run as an agent, for its opening line. */
 /** Phase 6: who the person talks with, in a chat with a dawg; null in a session of dawg's own. */
 function talkingWith(engine: Engine, { session, modelInfo }: SessionSnapshot): string | null {
   const record = engine.get(session.id)?.dawg?.record;
@@ -947,6 +946,7 @@ function talkingWith(engine: Engine, { session, modelInfo }: SessionSnapshot): s
   });
 }
 
+/** Round 5: ", as the reviewer agent" for a session run as an agent, for its opening line. */
 function asAgent(snapshot: SessionSnapshot): string {
   const agent = snapshot.session.agent ?? null;
   return agent === null ? "" : `, as the ${agent} agent`;
