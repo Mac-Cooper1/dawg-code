@@ -461,8 +461,11 @@ export class DawgChats {
           store: this.#roster.store,
           waiting: (dawgId, except) => proposalsWaiting(this.#host.openSessions(), dawgId, except),
           changed: () => this.#roster.changed(),
-          // A ticked box is given as `dawg.grant` gives one.
+          // A ticked box is given as `dawg.grant` gives one, and taken back as `dawg.revoke` does.
+          dataRoot: ctx.storeRoot,
+          checkGrant: (grant) => this.checkGrant(grant),
           grant: (dawgId, grant) => this.grant(dawgId, grant),
+          revoke: (dawgId, grant) => this.revoke(dawgId, grant),
         },
       });
       let { connection } = input;
@@ -652,6 +655,11 @@ export class DawgChats {
   async grant(dawgId: string, grant: DawgGrant): Promise<DawgGrants> {
     const { dawg, changed } = await giveGrant(this.#roster.store, dawgId, grant, this.#places());
     return this.#confined(dawgId, dawg.record, changed);
+  }
+
+  /** Milestone 9: the data root, which no dawg is granted. */
+  get dataRoot(): string {
+    return this.#host.ctx.storeRoot;
   }
 
   /** Milestone 9: confinement's checks of a grant, as `dawg.grant` makes them, giving nothing. */

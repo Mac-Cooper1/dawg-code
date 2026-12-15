@@ -658,7 +658,10 @@ Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../
     written; what is saved is the card as shown, or as the person changed it. A new dawg starts in
     `default` mode, keeps who suggested it in `createdBy`, and gets only the grants ticked,
     each as `dawg.grant` gives one, with confinement's checks (`../dawgs/proposal-grants.ts`); the
-    host refuses a ticked one those checks refuse, with `data.grant`. A change applies from the dawg's next chat or compaction: the
+    host refuses a ticked one those checks refuse, with `data.grant`. A folder box names exactly the
+    folder granted: one asked for through a link, `..` or in the data root cannot be ticked. A
+    change is written only over the text the card showed (`seen`; a newer one is refused with
+    `data.now`), checked under the store's lock. A change applies from the dawg's next chat or compaction: the
     chat under way keeps its start.
   - Limits: 24 dawgs, three proposals of one dawg waiting in this engine, 32 KB of instructions.
     Over one, nothing is asked and the model is told why. In `dontAsk` mode nothing is suggested.

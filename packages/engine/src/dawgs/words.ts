@@ -613,6 +613,23 @@ export const PROPOSALS = {
     `The instructions hold ${described(character)}, which hides or reorders text. Take it out, or write it as text.`,
   grantNotAsked: "Only the grants asked for can be given here.",
   grantRefused: (grant: string, why: string) => `${grant}: ${why}`,
+  hiddenIn: (field: string, character: string) =>
+    `The ${field} holds ${described(character)}, which a card writes out. Take it out, or write it as text.`,
+  changedSince: (field: string) =>
+    `The ${field} changed since this was suggested, so a yes would write over the new text. Its text now is shown: say yes again if you still want to replace it.`,
+  looksLike: (name: string) =>
+    `This looks like ${name}, a dawg you have. Choose a name you can tell apart.`,
+
+  // A folder a card asks for, refused at its box (review). -------------------------------------
+  folderNotWhole: "This is not a whole path, from /, so dawg-code does not grant it.",
+  folderNotPlain: (plain: string) =>
+    `This path holds . or .., or an extra /. The folder it names is ${plain}: only a folder asked for by its own path is granted.`,
+  folderInDataRoot: "This is in dawg-code's data folder, which no dawg is ever granted.",
+  folderMissing: "There is no folder at this path.",
+  folderLeads: (real: string) =>
+    `This path leads to ${real} through a link. Only a folder asked for by its own path is granted.`,
+  folderMoved:
+    "The folder at this path changed as it was granted, so nothing was given. Ask again if it is still wanted.",
   fieldNotSuggested: "Only the fields suggested can change here.",
   pictureNotOurs: "Choose one of dawg-code's drawings.",
 
@@ -775,6 +792,8 @@ export const TERMINAL = {
     `${by} suggests a change to itself. Nothing changes unless you say yes.`,
   proposalCard: (proposal: DawgProposal): string[] => [
     `Name: ${visibleLine(proposal.name)}`,
+    // Review: a name like one of the person's dawgs'.
+    ...(proposal.warnings?.name === undefined ? [] : [`  ${proposal.warnings.name}`]),
     `Handle: @${visibleLine(proposal.handle)}`,
     `Role: ${visibleLine(proposal.role)}`,
     `What it does: ${visibleLine(proposal.description)}`,
@@ -785,9 +804,11 @@ export const TERMINAL = {
       ? []
       : [
           "What it asks for (nothing is given unless you give it):",
-          ...proposal.grants.map(
-            (grant) => `  ${visibleLine(PROPOSALS.grant(grant))}. ${visibleLine(grant.why)}`,
-          ),
+          ...proposal.grants.flatMap((grant, i) => {
+            const line = `  ${visibleLine(PROPOSALS.grant(grant))}. ${visibleLine(grant.why)}`;
+            const problem = proposal.problems[`grants.${i}`];
+            return problem === undefined ? [line] : [line, `    Cannot be given: ${problem}`];
+          }),
         ]),
     "Instructions:",
     "",

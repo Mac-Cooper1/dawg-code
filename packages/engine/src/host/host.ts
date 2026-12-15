@@ -751,6 +751,7 @@ export function createEngineHost(
       // field leaves the card open.
       await checkProposalAnswer(runtime, params.requestId, params.response, {
         store: engine.dawgs.store,
+        dataRoot: engine.chats.dataRoot,
         checkGrant: (grant) => engine.chats.checkGrant(grant),
       });
       runtime.respondPermission(params.requestId, params.response);

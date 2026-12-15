@@ -431,8 +431,31 @@ export class DawgStore {
     });
   }
 
-  /** Changes the fields given. A change that changes nothing writes nothing. */
-  async update(id: string, edit: DawgEdit): Promise<StoredDawg> {
+  /**
+   * Changes the fields given. A change that changes nothing writes nothing. Milestone 9 (review):
+   * `change` gives more fields from the record and the instructions as they are under the lock, or
+   * throws to change nothing, so a change checked against them is written over nothing newer.
+   */
+  async update(
+    id: string,
+    edit: DawgEdit,
+    options: { change?: (record: DawgRecord, instructions: string) => DawgEdit } = {},
+  ): Promise<StoredDawg> {
+    if (options.change !== undefined) {
+      const { change: more } = options;
+      await this.get(id);
+      return this.#write(async () => {
+        const { record } = await this.get(id);
+        const { text } = await this.instructions(id);
+        return this.#update(id, { ...edit, ...more(record, text) });
+      });
+    }
+    await this.get(id);
+    return this.#write(() => this.#update(id, edit));
+  }
+
+  /** `update`, under the lock. */
+  async #update(id: string, edit: DawgEdit): Promise<StoredDawg> {
     const change: DawgChange = {
       name: optional(edit.name, (text) => checkedLine("name", text)),
       role: optional(edit.role, (text) => checkedLine("role", text)),
@@ -447,9 +470,7 @@ export class DawgStore {
       paused: edit.paused,
     };
     const instructions = optional(edit.instructions, checkedInstructions);
-    // Looked for first, so a change to no dawg leaves nothing behind.
-    await this.get(id);
-    return this.#write(async () => {
+    {
       const { dawgs, unreadable } = await this.list();
       const stored = await this.get(id);
       const { handle } = change;
@@ -481,7 +502,7 @@ export class DawgStore {
         await rm(path.join(folder, PICTURE_FILE), { force: true }).catch(() => {});
       }
       return next;
-    });
+    }
   }
 
   /** Replaces a dawg's instructions. */

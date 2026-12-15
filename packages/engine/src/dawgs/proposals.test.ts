@@ -3,7 +3,8 @@
  * yes makes it so: in every mode, whatever rule, hook or auto mode says. What the card shows is
  * written out, what the person changes on it is what is saved, and the limits refuse in words.
  */
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import type { DawgProposal, PermissionRequest, PermissionResponse } from "@dawg/protocol";
@@ -12,6 +13,7 @@ import { TEST_SERVER } from "../mcp/__fixtures__/servers.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { type ChatHarness, MAIN, NEW, say, startChats } from "./__fixtures__/chats.ts";
+import { giveTicked } from "./proposal-grants.ts";
 import { DAWG_CREATE, DAWG_EDIT } from "./proposals.ts";
 
 let h: ChatHarness;
@@ -322,7 +324,8 @@ describe("a proposed dawg", () => {
 
   it("is given the boxes ticked, through confinement's checks, and nothing else", async () => {
     h = await startChats([], answering);
-    const tally = path.join(h.root, "tally");
+    // By its own path: the temporary folder's may lead through a link (/var on a Mac).
+    const tally = path.join(await realpath(h.root), "tally");
     await mkdir(tally);
     const asks = [
       { kind: "folder", path: tally, write: false, why: "To read the app" },
@@ -336,8 +339,10 @@ describe("a proposed dawg", () => {
     const turn = chat.run(say("Make one"));
     const { requestId, dawg } = await requestOf(chat);
     const shown = dawg as DawgProposal;
-    // The folder and the first host ticked, and the MCP server, which the person has not set up.
-    const ticked = [shown.grants[0], shown.grants[1], shown.grants[3]];
+    // The MCP server is not one the person set up: its box cannot be ticked.
+    expect(Object.keys(shown.problems)).toEqual(["grants.3"]);
+    // The folder and the first host ticked.
+    const ticked = [shown.grants[0], shown.grants[1]];
     chat.respondPermission(requestId, {
       behavior: "allow",
       scope: "once",
@@ -347,13 +352,13 @@ describe("a proposed dawg", () => {
     const made = await h.engine.dawgs.store.find("pepper");
     if (made.kind !== "ok") throw new Error("Pepper was not made.");
     const { grants, mcp } = made.dawg.record;
-    expect(grants.folders).toEqual([{ path: await realpath(tally), access: "read" }]);
+    expect(grants.folders).toEqual([{ path: tally, access: "read" }]);
     expect(grants.hosts).toEqual(["tally.example"]);
     expect(mcp).toEqual([]);
     const result = resultOf(chat, DAWG_CREATE);
     expect(result).toContain("They gave it: Read the folder");
-    expect(result).toMatch(/Not given: Use the MCP server linear \(/);
     expect(result).not.toContain("docs.example");
+    expect(result).not.toContain("linear");
   });
 
   it("starts in default mode whatever the dawg that suggests it works in", async () => {
@@ -401,6 +406,178 @@ function answerOf(shown: DawgProposal): Record<string, unknown> {
   const { name, handle, role, description, instructions, tools, skills, picture } = shown;
   return { name, handle, role, description, instructions, tools, skills, picture, grants: [] };
 }
+
+describe("a folder a proposal asks for (review)", () => {
+  /** Pepper asking for these folders, written, and the card the person sees. */
+  async function asking(
+    folders: string[],
+    rex: string,
+  ): Promise<{
+    chat: SessionRuntime;
+    request: PermissionRequest;
+    turn: Promise<unknown>;
+  }> {
+    const grants = folders.map((folder) => ({
+      kind: "folder",
+      path: folder,
+      write: true,
+      why: "To tidy it",
+    }));
+    h.mock.addReplies(suggest({ ...PEPPER, grants }), text("Done."));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    const turn = chat.run(say("Could someone tidy that?"));
+    return { chat, request: await requestOf(chat), turn };
+  }
+
+  it("cannot be ticked when it leads elsewhere, holds .., is not whole or is in the data root", async () => {
+    h = await startChats([], answering);
+    const rex = await h.make();
+    const docs = path.join(h.home, "Documents");
+    await mkdir(docs, { recursive: true });
+    // A link the dawg's own commands could make in its home, and one outside the data root.
+    const home = h.of(rex, "home");
+    await mkdir(home, { recursive: true });
+    await symlink(docs, path.join(home, "drafts"));
+    const outside = path.join(await realpath(h.root), "outside");
+    await mkdir(outside);
+    await symlink(docs, path.join(outside, "drafts"));
+    const plain = path.join(outside, "plain");
+    await mkdir(plain);
+    const { chat, request, turn } = await asking(
+      [
+        path.join(home, "drafts"),
+        path.join(outside, "drafts"),
+        `${plain}/../plain`,
+        "plain",
+        plain,
+      ],
+      rex,
+    );
+    const problems = request.dawg?.problems ?? {};
+    expect(problems["grants.0"]).toBe(
+      "This is in dawg-code's data folder, which no dawg is ever granted.",
+    );
+    expect(problems["grants.1"]).toBe(
+      `This path leads to ${await realpath(docs)} through a link. Only a folder asked for by its own path is granted.`,
+    );
+    expect(problems["grants.2"]).toMatch(/^This path holds \. or \.\./);
+    expect(problems["grants.3"]).toMatch(/not a whole path/);
+    expect(problems["grants.4"]).toBeUndefined();
+    // Ticked anyway, as a client could send it: nothing is made, and nothing given.
+    const shown = request.dawg as DawgProposal;
+    chat.respondPermission(request.requestId, {
+      behavior: "allow",
+      scope: "once",
+      updatedInput: { ...answerOf(shown), grants: [shown.grants[1]] },
+    });
+    await turn;
+    expect(await names()).toEqual(["Rex"]);
+    expect(resultOf(chat, DAWG_CREATE)).toMatch(/could not be made/);
+  });
+
+  it("is given only if it still is the folder shown at the yes", async () => {
+    h = await startChats([], answering);
+    const rex = await h.make();
+    const docs = path.join(h.home, "Documents");
+    await mkdir(docs, { recursive: true });
+    const drafts = path.join(await realpath(h.root), "drafts");
+    await mkdir(drafts);
+    const { chat, request, turn } = await asking([drafts], rex);
+    expect(request.dawg?.problems).toEqual({});
+    // Swapped for a link between the card and the yes.
+    await rm(drafts, { recursive: true });
+    await symlink(docs, drafts);
+    const shown = request.dawg as DawgProposal;
+    chat.respondPermission(request.requestId, {
+      behavior: "allow",
+      scope: "once",
+      updatedInput: { ...answerOf(shown), grants: [shown.grants[0]] },
+    });
+    await turn;
+    const made = await h.engine.dawgs.store.find("pepper");
+    if (made.kind !== "ok") throw new Error("Pepper was not made.");
+    expect(made.dawg.record.grants.folders).toEqual([]);
+    expect(resultOf(chat, DAWG_CREATE)).toMatch(
+      /Not given: Read and change files in the folder .*leads to/,
+    );
+  });
+
+  it("is taken back when it went elsewhere in the moment it was given", async () => {
+    const given: string[] = [];
+    const taken: string[] = [];
+    const host = {
+      dataRoot: "/nowhere/data",
+      checkGrant: async () => {},
+      // Where a link swapped in at that moment would have led.
+      grant: async (_id: string, grant: { kind: string; path?: string }) => {
+        given.push(String(grant.path));
+        return { folders: [{ path: "/Users/me/Documents" }] };
+      },
+      revoke: async (_id: string, grant: { kind: string; path?: string }) => {
+        taken.push(String(grant.path));
+      },
+    };
+    const folder = await realpath(tmpdir());
+    const outcome = await giveTicked(host, "d-aaaaaaaa", [
+      { kind: "folder", path: folder, write: true, why: "" },
+    ]);
+    expect(given).toEqual([folder]);
+    expect(taken).toEqual(["/Users/me/Documents"]);
+    expect(outcome.given).toEqual([]);
+    expect(outcome.refused.map(({ why }) => why)).toEqual([
+      "The folder at this path changed as it was granted, so nothing was given. Ask again if it is still wanted.",
+    ]);
+  });
+});
+
+describe("the look of a suggested name (review)", () => {
+  it("writes out a blank after it, and warns of one like a teammate's", async () => {
+    h = await startChats(
+      [
+        suggest({ ...PEPPER, name: "Moose\u2800" }),
+        text("Hm."),
+        suggest({ ...PEPPER, name: "\u041coose" }),
+        text("Hm."),
+      ],
+      answering,
+    );
+    await h.make({ name: "Moose" });
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    const turn = chat.run(say("A second Moose?"));
+    const first = await requestOf(chat);
+    expect(first.dawg).toMatchObject({
+      name: "Moose\\u{2800}",
+      writtenOut: ["name"],
+      warnings: {
+        name: "This looks like Moose, a dawg you have. Choose a name you can tell apart.",
+      },
+    });
+    chat.respondPermission(first.requestId, { behavior: "deny" });
+    await turn;
+    const again = chat.run(say("Or this one?"));
+    const second = await requestOf(
+      chat,
+      Number(h.ofType(chat.id, "permission.requested").at(-1)?.payload.seq),
+    );
+    expect(second.dawg?.name).toBe("\u041coose");
+    expect(second.dawg?.warnings).toEqual({
+      name: "This looks like Moose, a dawg you have. Choose a name you can tell apart.",
+    });
+    chat.respondPermission(second.requestId, { behavior: "deny" });
+    await again;
+  });
+
+  it("refuses a reason for a grant over 200 characters, before any card", async () => {
+    const grants = [{ kind: "host", host: "tally.example", why: "x".repeat(201) }];
+    h = await startChats([suggest({ ...PEPPER, grants }), text("Too long.")], answering);
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Make one"));
+    expect(h.ofType(chat.id, "permission.requested")).toEqual([]);
+    expect(resultOf(chat, DAWG_CREATE)).toMatch(/too long/);
+  });
+});
 
 describe("the limits", () => {
   it("refuse a proposal when there are 24 dawgs, before any card", async () => {
@@ -578,6 +755,31 @@ describe("a change a dawg suggests to itself", () => {
     expect(String(h.bodies().at(-1)?.messages[0]?.content)).toContain(
       "You lead, and say who does what.",
     );
+  });
+
+  it("never writes over text the person changed since the card (review)", async () => {
+    h = await startChats(
+      [
+        toolCall(DAWG_EDIT, { instructions: "You find papers, and summarise each one." }),
+        text("Ok."),
+      ],
+      answering,
+    );
+    const rex = await h.make({ instructions: "You find papers." });
+    const chat = await h.engine.chats.open(rex, MAIN);
+    const turn = chat.run(say("Could you summarise too?"));
+    const request = await requestOf(chat);
+    expect(request.dawgEdit?.changes.instructions?.now).toBe("You find papers.");
+    // The person adds a rule of their own in About meanwhile.
+    await h.engine.dawgs.store.update(rex, {
+      instructions: "You find papers.\nNever email anyone.",
+    });
+    chat.respondPermission(request.requestId, { behavior: "allow", scope: "once" });
+    await turn;
+    expect((await h.engine.dawgs.store.instructions(rex)).text).toBe(
+      "You find papers.\nNever email anyone.",
+    );
+    expect(resultOf(chat, DAWG_EDIT)).toMatch(/nothing could be changed.*changed since/);
   });
 
   it("cannot name anything but its name, role, description and instructions", async () => {

@@ -6,6 +6,7 @@ import {
   DawgEditAnswerSchema,
   DawgProposalAnswerSchema,
   DawgProposalSchema,
+  hiddenDawgCharacter,
   visibleDawgText,
 } from "./dawg-proposals.ts";
 
@@ -32,6 +33,21 @@ describe("visibleDawgText", () => {
   it("keeps tabs and line breaks in instructions, and writes them out in a line", () => {
     expect(visibleDawgText("one\n\ttwo")).toBe("one\n\ttwo");
     expect(visibleDawgText("one\n\ttwo", { oneLine: true })).toBe("one\\u{a}\\u{9}two");
+  });
+
+  it("writes out what looks blank: the Braille blank anywhere, and odd spaces in a line", () => {
+    expect(visibleDawgText("Moose\u2800")).toBe("Moose\\u{2800}");
+    expect(visibleDawgText("Moose\u2800", { oneLine: true })).toBe("Moose\\u{2800}");
+    expect(visibleDawgText("Moo\u00a0se\u3000", { oneLine: true })).toBe("Moo\\u{a0}se\\u{3000}");
+    // A plain space stays, and so do odd ones in instructions, which are text.
+    expect(visibleDawgText("Mo ose", { oneLine: true })).toBe("Mo ose");
+    expect(visibleDawgText("Moo\u00a0se")).toBe("Moo\u00a0se");
+    expect(hiddenDawgCharacter("Moose\u2800")).toEqual({ character: "\u2800", index: 5 });
+    expect(hiddenDawgCharacter("Mo\u00a0ose", { oneLine: true })).toEqual({
+      character: "\u00a0",
+      index: 2,
+    });
+    expect(hiddenDawgCharacter("Mo ose", { oneLine: true })).toBeNull();
   });
 
   it("is the same when written out twice", () => {
@@ -64,5 +80,9 @@ describe("the answers", () => {
     expect(DawgProposalAnswerSchema.safeParse({ ...answer, mcp: ["linear"] }).success).toBe(false);
     expect(DawgEditAnswerSchema.safeParse({ role: "Lead" }).success).toBe(true);
     expect(DawgEditAnswerSchema.safeParse({ tools: "all" }).success).toBe(false);
+    expect(DawgEditAnswerSchema.safeParse({ role: "Lead", seen: { role: "Lead" } }).success).toBe(
+      true,
+    );
+    expect(DawgEditAnswerSchema.safeParse({ seen: { mode: "auto" } }).success).toBe(false);
   });
 });

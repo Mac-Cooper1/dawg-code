@@ -86,9 +86,16 @@ export const DawgProposalSchema = z.object({
   writtenOut: z.array(z.string()),
   /**
    * What the engine would refuse as it stands, by field (`DawgField` names), in its words for the
-   * person. The card shows each at its field; the answer must mend it.
+   * person. The card shows each at its field; the answer must mend it. `grants.N` is about the
+   * grant at N (a folder that leads elsewhere, one confinement never grants): its box cannot be
+   * ticked.
    */
   problems: z.record(z.string(), z.string()),
+  /**
+   * Review: what the person should know and need not mend, by field, in the engine's words: a name
+   * that looks like a dawg's they have. Absent: none.
+   */
+  warnings: z.record(z.string(), z.string()).optional(),
 });
 export type DawgProposal = z.infer<typeof DawgProposalSchema>;
 
@@ -139,6 +146,20 @@ export const DawgEditAnswerSchema = z
     role: z.string().optional(),
     description: z.string().optional(),
     instructions: z.string().optional(),
+    /**
+     * Review: the text now the person saw beside each field, where it is not the card's: a field
+     * changed since the card was raised is refused with its text as it is now (`data.now`), and the
+     * card shows that. A yes never writes over text the person has not seen.
+     */
+    seen: z
+      .object({
+        name: z.string().optional(),
+        role: z.string().optional(),
+        description: z.string().optional(),
+        instructions: z.string().optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type DawgEditAnswer = z.infer<typeof DawgEditAnswerSchema>;
@@ -150,17 +171,22 @@ export type DawgEditAnswer = z.infer<typeof DawgEditAnswerSchema>;
 // biome-ignore lint/complexity/useRegexLiterals: the literal needs a newer compiler target.
 const EMOJI = new RegExp("\\p{RGI_Emoji}", "gv");
 
+/** Review: what shows as nothing on a line, or as a space, though it is no space. */
+const BLANK_IN_LINE = /[\t\n\u2800\p{Zs}]/gu;
+
 /**
  * Text as a card about a dawg shows it: `visibleText`, except that an emoji is kept whole, though
- * many hold a joiner or a variation selector. `oneLine` writes out tabs and line breaks too, for
- * a name, a role, a description or a handle.
+ * many hold a joiner or a variation selector. The blank Braille pattern is written out too. `oneLine`
+ * writes out tabs, line breaks and every space but the plain one, for a name, a role, a description
+ * or a handle, so that "Moose" and "Moose" with a blank after it cannot pass for each other.
  */
 export function visibleDawgText(text: string, options: { oneLine?: boolean } = {}): string {
+  const escape = (c: string) => `\\u{${c.codePointAt(0)?.toString(16)}}`;
   const shown = (part: string) => {
     const written = visibleText(part);
     return options.oneLine === true
-      ? written.replace(/[\t\n]/g, (c) => `\\u{${c.codePointAt(0)?.toString(16)}}`)
-      : written;
+      ? written.replace(BLANK_IN_LINE, (c) => (c === " " ? c : escape(c)))
+      : written.replace(/\u2800/g, escape);
   };
   let out = "";
   let at = 0;
@@ -181,5 +207,12 @@ export function hiddenDawgCharacter(
 ): { character: string; index: number } | null {
   // Each emoji is covered by as many plain characters, so the places in the text stay theirs.
   const covered = text.replace(EMOJI, (emoji) => "_".repeat(emoji.length));
-  return hiddenCharacter(covered, options);
+  const hidden = hiddenCharacter(covered, options);
+  // Review: and what `visibleDawgText` writes out beside it, whichever comes first.
+  const blank = (options.oneLine === true ? /[\u2800\p{Zs}]/gu : /\u2800/gu).exec(
+    covered.replace(/ /g, "_"),
+  );
+  if (blank === null) return hidden;
+  if (hidden !== null && hidden.index < blank.index) return hidden;
+  return { character: blank[0], index: blank.index };
 }
