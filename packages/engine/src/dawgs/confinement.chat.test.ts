@@ -211,6 +211,19 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
     expect(said(chat)).not.toContain("CARGO-SECRET");
   });
 
+  it("cannot read what its own deny rules name, even where no check can see the path", async () => {
+    const { id, chat, home } = await setUp();
+    await writeFile(path.join(home, "private-notes.txt"), "NOTES-SECRET\n");
+    await h.engine.dawgs.store.confine(id, ({ rules }) => ({
+      rules: { ...rules, deny: ["Read(private-notes.txt)"] },
+    }));
+    await turn(
+      chat,
+      toolCall("Bash", { command: `python3 -c "print(open('private-notes.txt').read())"` }),
+    );
+    expect(said(chat)).not.toContain("NOTES-SECRET");
+  });
+
   it("are judged by the mode and rules once a folder outside is granted for writing", async () => {
     const { id, chat, person } = await setUp({
       engine: { capabilities: { permissionPrompts: false } },

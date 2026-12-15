@@ -751,7 +751,8 @@ export class SessionRuntime {
         new SessionSandbox({
           host: ctx.sandbox,
           settings: () => this.#settings.sandbox,
-          rules: () => this.#rules,
+          // Phase 6, milestone 3: a dawg's own deny rules close what they name to its commands too.
+          rules: () => this.#confined?.now.rules(this.#rules) ?? this.#rules,
           homeDir: ctx.homeDir,
           // Hosts a project's files list wait for the person's approval, like its hooks.
           allows: (source) => ctx.trust.allows(source, this.projectDir),
