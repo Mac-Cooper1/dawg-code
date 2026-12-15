@@ -2,7 +2,13 @@
  * Phase 6, milestone 9: a dawg's proposal at a terminal. Shown whole and written out, never
  * answered "always", and never yes when dawg-code would refuse it as it stands.
  */
-import type { DawgProposal, PermissionRequest } from "@dawg/protocol";
+import {
+  type DawgProposal,
+  ErrorCodes,
+  type PermissionRequest,
+  type PermissionResponse,
+  RpcError,
+} from "@dawg/protocol";
 import { describe, expect, it } from "vitest";
 import {
   isProposal,
@@ -11,6 +17,7 @@ import {
   proposalLines,
   proposalQuestion,
   refreshedProposal,
+  respondToCard,
 } from "./dawg-proposals.ts";
 
 const proposal: DawgProposal = {
@@ -159,5 +166,86 @@ describe("a proposal at a terminal", () => {
       "    Cannot be given: This path leads to /Users/me/Documents.",
     );
     expect(proposalAnswer("y", asked)).toEqual({ behavior: "allow", scope: "once" });
+  });
+});
+
+describe("a card asked again after a refusal (second review)", () => {
+  const change = request({
+    toolName: "DawgEdit",
+    dawgEdit: {
+      by: { dawgId: "d-7k2m9x4q", name: "Rex" },
+      changes: { instructions: { now: "You find papers.", suggested: "You lead." } },
+      writtenOut: [],
+      problems: {},
+    },
+  });
+  const stale = () =>
+    new RpcError(ErrorCodes.InvalidParams, "The instructions changed since this was suggested.", {
+      field: "instructions",
+      now: "You find papers.\nNever email anyone.",
+    });
+
+  it("asks again after a yes refused at a field, showing its text now", async () => {
+    const shown: PermissionRequest[] = [];
+    const said: string[] = [];
+    const sent: PermissionResponse[] = [];
+    await respondToCard(
+      change,
+      async (card) => {
+        shown.push(card);
+        return proposalAnswer("y", card) as PermissionResponse;
+      },
+      async (response) => {
+        sent.push(response);
+        if (sent.length === 1) throw stale();
+      },
+      (line) => said.push(line),
+    );
+    expect(sent).toHaveLength(2);
+    expect(said).toEqual(["The instructions changed since this was suggested."]);
+    expect(shown[1]?.dawgEdit?.changes.instructions?.now).toBe(
+      "You find papers.\nNever email anyone.",
+    );
+  });
+
+  it("stops once the input has ended, however often the engine refuses", async () => {
+    // As the chat answers when its input has ended: a yes was typed, and then nothing more.
+    const typed = ["y"];
+    let sent = 0;
+    const answered = respondToCard(
+      change,
+      async (card) => {
+        const line = typed.shift();
+        return line === undefined
+          ? { behavior: "deny", message: "No answer: the input ended." }
+          : (proposalAnswer(line, card) as PermissionResponse);
+      },
+      async () => {
+        sent += 1;
+        // Without the fix, this goes round for ever: stop it here so the test fails instead.
+        if (sent > 5) throw new Error("It went round and round.");
+        throw stale();
+      },
+      () => {},
+    );
+    await expect(answered).rejects.toThrow("changed since");
+    expect(sent).toBe(2);
+  });
+
+  it("never asks again after a refusal with nothing to mend", async () => {
+    const made = request({ dawg: proposal });
+    let sent = 0;
+    const answered = respondToCard(
+      made,
+      async () => ({ behavior: "allow", scope: "once" }),
+      async () => {
+        sent += 1;
+        if (sent > 5) throw new Error("It went round and round.");
+        throw new RpcError(ErrorCodes.InvalidParams, "There are 24 dawgs.");
+      },
+      () => {},
+    );
+    await expect(answered).rejects.toThrow("There are 24 dawgs.");
+    expect(sent).toBe(1);
   });
 });

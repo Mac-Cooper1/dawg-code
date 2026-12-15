@@ -7,7 +7,12 @@
  * offered. Every word is the engine's (dawgs/words.ts).
  */
 import { TERMINAL } from "@dawg/engine";
-import { type PermissionRequest, type PermissionResponse, visibleLine } from "@dawg/protocol";
+import {
+  type PermissionRequest,
+  type PermissionResponse,
+  RpcError,
+  visibleLine,
+} from "@dawg/protocol";
 
 /** Whether the request carries a proposal: the card is this file's, whatever the tool is called. */
 export function isProposal(request: PermissionRequest): boolean {
@@ -115,4 +120,46 @@ export function refreshedProposal(
     ...request,
     dawgEdit: { ...request.dawgEdit, changes: { ...changes, [field]: { ...texts, now } } },
   };
+}
+
+/**
+ * Second review: whether a card is asked again after the engine refused an answer to it. Only a
+ * yes, and only one refused at something the person can mend here: a field (`data.field`), a text
+ * changed since (`data.now`) or a grant's box (`data.grant`). Never a no, so an answer that ends
+ * input gives (a no) cannot go round for ever if the engine keeps refusing.
+ */
+export function asksAgain(
+  request: PermissionRequest,
+  response: PermissionResponse,
+  error: unknown,
+): boolean {
+  if (!isProposal(request) || response.behavior !== "allow" || !(error instanceof RpcError)) {
+    return false;
+  }
+  const { field, now, grant } = (error.data ?? {}) as Record<string, unknown>;
+  return typeof field === "string" || typeof now === "string" || typeof grant === "number";
+}
+
+/**
+ * Milestone 9: answers a permission request, and a proposal's card again while `asksAgain` says
+ * so: says why, shows the card as it is now, and asks. Anything else refused is thrown.
+ */
+export async function respondToCard(
+  request: PermissionRequest,
+  answerOnce: (request: PermissionRequest) => Promise<PermissionResponse>,
+  respond: (response: PermissionResponse) => Promise<unknown>,
+  say: (line: string) => void,
+): Promise<void> {
+  let shown = request;
+  for (;;) {
+    const response = await answerOnce(shown);
+    try {
+      await respond(response);
+      return;
+    } catch (error) {
+      if (!asksAgain(shown, response, error)) throw error;
+      say((error as RpcError).message);
+      shown = refreshedProposal(shown, (error as RpcError).data) ?? shown;
+    }
+  }
 }
