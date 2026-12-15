@@ -1,15 +1,15 @@
-import type { ErrorInfo, EventName, EventPayloadInput, StopReason } from "@dawg/protocol";
+import type { ErrorInfo, EventPayloadInput, SessionEventName, StopReason } from "@dawg/protocol";
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 /** An event's payload without the fields every event gets from the session (id, seq, time). */
-export type EventFields<E extends EventName> = DistributiveOmit<
+export type EventFields<E extends SessionEventName> = DistributiveOmit<
   EventPayloadInput<E>,
   "sessionId" | "seq" | "time"
 >;
 
 /** Emits one event for the session. Synchronous: events go out in the order emitted. */
-export type Emit = <E extends EventName>(event: E, fields: EventFields<E>) => void;
+export type Emit = <E extends SessionEventName>(event: E, fields: EventFields<E>) => void;
 
 /** What an id is for, so a generator can make readable ids in tests. */
 export type IdKind = "message" | "request" | "call" | "compaction";

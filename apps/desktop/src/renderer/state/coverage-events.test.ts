@@ -9,7 +9,15 @@
  * reducer must not ignore the event either; an event it may ignore would need its reason in
  * `IGNORED`, which is empty.
  */
-import { EVENT_NAMES, type EventName, type SessionSnapshot } from "@dawg/protocol";
+import {
+  EVENT_NAMES,
+  type EventName,
+  ROSTER_EVENT_NAMES,
+  type RosterEvent,
+  type RosterEventName,
+  type SessionEventName,
+  type SessionSnapshot,
+} from "@dawg/protocol";
 import { describe, expect, it } from "vitest";
 import { MOCK_MODELS } from "../../shared/mock-models.ts";
 import {
@@ -142,7 +150,17 @@ const compactionStarted = (s: Stream) =>
 
 // --- The table ---------------------------------------------------------------------------------
 
-const COVERAGE: Record<EventName, Scenario[]> = {
+/**
+ * Phase 6, milestone 1: shown in the Dawgs tab, which milestone 4 builds. Until then the window
+ * asks for none of them and ignores any it is sent. Milestone 4 gives each its scenarios, as
+ * every other event has, and removes this kind of entry.
+ */
+const IN_THE_DAWGS_TAB = { dawgsTab: "milestone 4" } as const;
+
+const COVERAGE: Record<SessionEventName, Scenario[]> &
+  Record<RosterEventName, typeof IN_THE_DAWGS_TAB> = {
+  "dawg.updated": IN_THE_DAWGS_TAB,
+  "dawg.removed": IN_THE_DAWGS_TAB,
   "session.status": [
     {
       shows: { view: "sidebar", what: "the row's status mark: working" },
@@ -823,8 +841,19 @@ describe("every protocol event has a visible representation", () => {
     expect(Object.keys(IGNORED)).toEqual([]);
   });
 
-  const cases = Object.entries(COVERAGE).flatMap(([name, scenarios]) =>
-    scenarios.map((scenario) => ({ name, scenario })),
+  it("leaves the roster's events, and no others, to the milestone that shows them", () => {
+    const waiting = Object.entries(COVERAGE).filter(([, entry]) => entry === IN_THE_DAWGS_TAB);
+    expect(waiting.map(([name]) => name).sort()).toEqual([...ROSTER_EVENT_NAMES].sort());
+    const slice = reduceAll(emptyEngineSlice(), [
+      { type: "snapshot", snapshot: makeSnapshot(makeSummary(ID), {}) },
+    ]);
+    // A dawg's event that came all the same, even one named as the open session, changes nothing.
+    const event = { event: "dawg.removed", payload: { dawgId: ID, seq: 99, time: T0 } };
+    expect(reduceAll(slice, [{ type: "event", event: event as RosterEvent }])).toEqual(slice);
+  });
+
+  const cases = Object.entries(COVERAGE).flatMap(([name, entry]) =>
+    Array.isArray(entry) ? entry.map((scenario: Scenario) => ({ name, scenario })) : [],
   );
   it.each(cases)("$name: $scenario.shows.view shows $scenario.shows.what", ({ name, scenario }) => {
     expect(scenario.event).toBeDefined();

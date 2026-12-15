@@ -10,6 +10,7 @@ import type {
   PermissionReason,
   ProjectNames,
 } from "../contracts/permissions.ts";
+import { WORDS } from "../dawgs/words.ts";
 import { isCiConfigPath } from "./auto/ci.ts";
 
 export interface WordingContext {
@@ -89,8 +90,13 @@ export function describeReason(
       if (reason.why === "startup") {
         return `${shown} is where programs that start by themselves are kept, which always needs approval to change`;
       }
+      // Phase 6: in the words for dawgs, which are kept in one place.
+      if (reason.why === "dawgs") return WORDS.protectedPath(shown);
       return `${shown} is outside the working directories`;
     }
+    // Phase 6 (review).
+    case "dawgs_command":
+      return WORDS.dawgsCommand;
     case "critical_removal": {
       if (reason.path === null) {
         return "it removes recursively a path that is only known when it runs, which always needs approval";

@@ -4,6 +4,7 @@ export * from "./checkpoints/index.ts";
 export * from "./commands/index.ts";
 export * from "./context/index.ts";
 export * from "./contracts/index.ts";
+export * from "./dawgs/index.ts";
 export * from "./hooks/index.ts";
 export * from "./host/index.ts";
 export * from "./loop/index.ts";

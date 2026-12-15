@@ -1,6 +1,6 @@
 # dawg-code — build plan
 
-_Drafted 2026-11-20. Status on 2026-12-09: Phases 0 to 4 are built, and Phase 5 mostly is (each spec lists what is left). Release work waits on signing. Phase 6 is planned._
+_Drafted 2026-11-20. Status on 2026-12-09: Phases 0 to 4 are built, and Phase 5 mostly is (each spec lists what is left). Release work waits on signing. Phase 6 was approved on 2026-12-14 and is being built._
 
 ## 1. The short version
 

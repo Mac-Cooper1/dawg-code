@@ -29,6 +29,7 @@ import { projectSubagents } from "../agents/list.ts";
 import { type CommandRegistry, createCommandRegistry } from "../commands/index.ts";
 import { parseSlashCommand } from "../commands/registry.ts";
 import type { EndpointDescription } from "../commands/types.ts";
+import { dawgHandlers, RosterChannel } from "../dawgs/host-handlers.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
 import { lspHandlers } from "../lsp/host-handlers.ts";
 import { withLanguageServers } from "../lsp/report.ts";
@@ -144,6 +145,14 @@ export function createEngineHost(
   let capabilities: ClientCapabilities = { ...ALL_ANSWERABLE };
   /** Round 9: where this connection's sessions send their preview requests (../preview). */
   const previewChannel = new PreviewChannel(engine.preview);
+  /** Phase 6: what this connection is told about dawgs, once it asks (../dawgs). */
+  const rosterChannel = new RosterChannel(engine.dawgs, ({ event, payload }) => {
+    try {
+      server.notify(event, payload);
+    } catch (error) {
+      report({ kind: "notify_failed", message: `Could not send ${event}`, detail: error });
+    }
+  });
 
   // -------------------------------------------------------------------------------------------
 
@@ -724,6 +733,9 @@ export function createEngineHost(
     // Round 9: the window's answers to its sessions' preview requests (../preview).
     ...previewChannel.handlers(requireOpen),
 
+    // Phase 6: dawgs, for the Dawgs tab (../dawgs/host-handlers.ts).
+    ...dawgHandlers(engine.dawgs, rosterChannel),
+
     "permission.respond": async (params) => {
       const runtime = await requireOpen(params.sessionId);
       runtime.respondPermission(params.requestId, params.response);
@@ -844,6 +856,7 @@ export function createEngineHost(
   const releaseAll = (): Promise<void> => {
     if (releasing !== null) return releasing;
     stopEvents();
+    rosterChannel.close();
     const ids = [...open];
     open.clear();
     releasing = Promise.all(

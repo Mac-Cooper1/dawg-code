@@ -27,6 +27,8 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { childPaths, parentOfChild } from "../agents/store.ts";
 import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/index.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
+import { DawgRoster } from "../dawgs/roster.ts";
+import { DawgStore } from "../dawgs/store.ts";
 import { AppWorktreeHooks } from "../hooks/app-worktrees.ts";
 import { DEFAULT_LOOP_LIMITS, type IdKind } from "../loop/types.ts";
 import { DEFAULT_LSP_OPTIONS, LspManager } from "../lsp/manager.ts";
@@ -77,6 +79,8 @@ function defaultNewId(kind: IdKind): string {
 
 export class Engine {
   readonly store: SessionStore;
+  /** Added (Phase 6): the dawgs, and who watches them (../dawgs). */
+  readonly dawgs: DawgRoster;
   readonly #ctx: EngineContext;
   readonly #open = new Map<string, SessionRuntime>();
   readonly #listeners = new Set<(event: LoggedEvent) => void>();
@@ -135,6 +139,10 @@ export class Engine {
       root: options.storeRoot,
       now: () => new Date(clock()),
       ...(options.durability === undefined ? {} : { durability: options.durability }),
+    });
+    this.dawgs = new DawgRoster({
+      store: new DawgStore({ dataRoot: options.storeRoot, now: clock }),
+      now: clock,
     });
     this.#ctx = {
       store: this.store,

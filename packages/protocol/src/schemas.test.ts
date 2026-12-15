@@ -1,11 +1,17 @@
 import { describe, expect, test } from "vitest";
 import { eventSamples, methodSamples, usage } from "./__fixtures__/samples.ts";
 import { ErrorInfoSchema, PromptSchema } from "./common.ts";
-import { EVENT_NAMES, type EventName, events, parseEvent } from "./events.ts";
+import {
+  EVENT_NAMES,
+  events,
+  parseEvent,
+  ROSTER_EVENT_NAMES,
+  type SessionEventName,
+} from "./events.ts";
 import { METHOD_NAMES, methods } from "./methods.ts";
 
 /** The `sessionId`, `seq` and `time` of an event's sample. */
-function baseOf(name: EventName) {
+function baseOf(name: SessionEventName) {
   const { sessionId, seq, time } = eventSamples[name].payload;
   return { sessionId, seq, time };
 }
@@ -77,10 +83,13 @@ describe("events", () => {
     expect(schema.safeParse(sample.bad).success).toBe(false);
   });
 
-  test.each(EVENT_NAMES)("%s requires sessionId and a positive seq", (name) => {
+  // Phase 6: a session's id, or the dawg's for the roster's events, which have no session.
+  test.each(EVENT_NAMES)("%s requires whose it is and a positive seq", (name) => {
     const payload = eventSamples[name].payload as Record<string, unknown>;
-    const { sessionId: _sessionId, ...withoutSession } = payload;
-    expect(events[name].safeParse(withoutSession).success).toBe(false);
+    const owner = (ROSTER_EVENT_NAMES as string[]).includes(name) ? "dawgId" : "sessionId";
+    const { [owner]: _owner, ...withoutOwner } = payload;
+    expect(_owner).toBeTypeOf("string");
+    expect(events[name].safeParse(withoutOwner).success).toBe(false);
     expect(events[name].safeParse({ ...payload, seq: 0 }).success).toBe(false);
     expect(events[name].safeParse({ ...payload, seq: 1.5 }).success).toBe(false);
   });

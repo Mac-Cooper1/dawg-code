@@ -33,6 +33,23 @@ export function visibleText(text: string): string {
 }
 
 /**
+ * Phase 6: the first character `visibleText` would write out, and where it is, for a name that is
+ * refused rather than shown written out; null when there is none. With `oneLine`, a tab or a line
+ * feed counts too.
+ */
+export function hiddenCharacter(
+  text: string,
+  options: { oneLine?: boolean } = {},
+): { character: string; index: number } | null {
+  for (const match of text.matchAll(HIDDEN)) {
+    const character = match[0];
+    if (options.oneLine !== true && (character === "\t" || character === "\n")) continue;
+    return { character, index: match.index };
+  }
+  return null;
+}
+
+/**
  * One line of text, written out first so folding white space cannot hide anything, then folded
  * and cut to `max` characters (with "…").
  */

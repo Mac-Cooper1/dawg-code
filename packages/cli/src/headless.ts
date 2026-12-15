@@ -5,7 +5,14 @@
  */
 import path from "node:path";
 import { compileOutputSchema, parseSlashCommand } from "@dawg/engine";
-import type { EngineEvent, EventPayload, SessionStatus, Usage, WorkflowRun } from "@dawg/protocol";
+import {
+  type EventPayload,
+  isSessionEvent,
+  type SessionEvent,
+  type SessionStatus,
+  type Usage,
+  type WorkflowRun,
+} from "@dawg/protocol";
 import type { CliOptions } from "./args.ts";
 import { EXIT } from "./exit-codes.ts";
 import { type Io, readAll } from "./io.ts";
@@ -122,11 +129,14 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
     const cwd = path.resolve(io.cwd, options.cwd ?? ".");
     // Events that come while the session opens (a resumed session's mode or model being set)
     // are held until its id is known.
-    const early: EngineEvent[] = [];
-    let handle = (event: EngineEvent) => {
+    const early: SessionEvent[] = [];
+    let handle = (event: SessionEvent) => {
       early.push(event);
     };
-    client.onEvent((event) => handle(event));
+    client.onEvent((event) => {
+      // Phase 6: a run follows its session, not dawgs.
+      if (isSessionEvent(event)) handle(event);
+    });
     // Unapproved project code never runs here; the flag approves it before the session opens,
     // so its SessionStart hooks run too.
     if (options.approveProjectCode && options.resume === null) {
@@ -165,7 +175,7 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
       totals: () => usage?.totals ?? zero,
     };
 
-    handle = (event: EngineEvent) => {
+    handle = (event: SessionEvent) => {
       if (event.payload.sessionId !== sessionId) return;
       if (options.outputFormat === "stream-json") io.stdout.write(`${JSON.stringify(event)}\n`);
       switch (event.event) {

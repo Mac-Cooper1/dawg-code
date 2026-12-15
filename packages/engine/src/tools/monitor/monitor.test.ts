@@ -304,7 +304,9 @@ describe("before it starts", () => {
         script: [
           toolCall("Monitor", {
             description: "escape",
-            command: `echo hi > '${target}' 2>/dev/null; echo done; sleep 30`,
+            // The group's stderr is silenced, so the shell's own refusal of the write is too:
+            // "done" is then the only line, and never comes in a batch after the refusal's.
+            command: `{ echo hi > '${target}'; } 2>/dev/null; echo done; sleep 30`,
           }),
           text("Watching."),
           text("Done."),

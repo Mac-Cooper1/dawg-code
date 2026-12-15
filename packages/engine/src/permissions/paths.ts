@@ -185,7 +185,7 @@ const SETTINGS_FILES = new Set([
  * A file name as the file system compares it: case folded (macOS and Windows ignore case by
  * default) and without the invisible characters some file systems ignore.
  */
-function comparable(name: string): string {
+export function comparable(name: string): string {
   return name.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "").toLowerCase();
 }
 

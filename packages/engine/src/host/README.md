@@ -55,6 +55,10 @@ connection (created, resumed or forked here), unchanged and in `seq` order. A se
 from the moment its snapshot is taken, so a client that applies the snapshot and then every event
 with a greater `seq` misses nothing. `session.replay` works on any stored session, open or not.
 
+The roster's events (Phase 6, `../dawgs/host-handlers.ts`) belong to no session. A connection gets
+them from its first `dawg.watch` until it closes, and one that never asked gets none. The answer's
+list is taken in the same step as the connection joins, and events wait until that answer is sent.
+
 ## Errors
 
 Runtime errors keep their protocol code (`SessionNotFound`, `SessionBusy`, `InvalidState`,

@@ -2,7 +2,7 @@
  * Round 8 review: model-written text as every client shows it before the person approves it.
  */
 import { describe, expect, it } from "vitest";
-import { scriptLines, visibleLine, visibleText } from "./visible-text.ts";
+import { hiddenCharacter, scriptLines, visibleLine, visibleText } from "./visible-text.ts";
 
 const HIDDEN = [
   // Controls, direction marks and overrides, the Arabic letter mark.
@@ -42,6 +42,20 @@ describe("visibleText", () => {
     expect(visibleText(text)).toBe(text);
     // Written out once, it stays as it is: the escapes are plain characters.
     expect(visibleText(visibleText("a\u200bb"))).toBe("a\\u{200b}b");
+  });
+});
+
+describe("hiddenCharacter", () => {
+  it("finds what visibleText would write out, and nothing else", () => {
+    for (const cp of HIDDEN) {
+      const character = String.fromCodePoint(cp);
+      expect(hiddenCharacter(`ab${character}c`)).toEqual({ character, index: 2 });
+    }
+    const text = "tabs\tand\nlines, café, 日本語, a pair of hands 👍🏽";
+    expect(hiddenCharacter(text)).toBeNull();
+    expect(hiddenCharacter(text, { oneLine: true })).toEqual({ character: "\t", index: 4 });
+    // Asked twice, it answers the same: the shared pattern keeps no place.
+    expect(hiddenCharacter("a\u200b")).toEqual(hiddenCharacter("a\u200b"));
   });
 });
 
