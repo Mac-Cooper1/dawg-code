@@ -404,7 +404,10 @@ describe("hook callbacks", () => {
       );
       expect(result?.subtype).toBe("success");
       expect(seen.seen).toHaveLength(1);
-      expect(results(messages)[0]?.text).toBe("5");
+      // Phase 6, milestone 3: what the server said, as data.
+      expect(results(messages)[0]?.text).toMatch(
+        /<mcp-result server="calc" tool="add">\n5\n<\/mcp-result>$/,
+      );
       expect(proxied).toBe(0);
     } finally {
       await new Promise<void>((resolve) => proxy.close(() => resolve()));
