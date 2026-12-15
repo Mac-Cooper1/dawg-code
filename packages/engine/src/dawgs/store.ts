@@ -3,7 +3,7 @@
  *
  *   <data root>/dawgs/
  *     dawgs.lock            present while a process changes anything here
- *     settings.json         what holds for every dawg: the roster's order (./settings.ts)
+ *     settings.json         what holds for every dawg: the roster's order (./shared-settings.ts)
  *     <id>/dawg.json        the record (./record.ts)
  *     <id>/INSTRUCTIONS.md  at most 32 KB of plain text
  *     <id>/picture.png      when the person chose an image (./png.ts)
@@ -68,6 +68,7 @@ import {
   broken,
   changedRecord,
   type DawgChange,
+  type DawgRecord,
   DawgRecordSchema,
   MAX_RECORD_BYTES,
   MAX_TIME,
@@ -83,7 +84,7 @@ import {
   SETTINGS_FILE,
   type StoredSettings,
   settingsText,
-} from "./settings.ts";
+} from "./shared-settings.ts";
 import { CHAT, type DawgLineName, STARTING_ROLES, WORDS } from "./words.ts";
 
 /** The folder under the data root. */
@@ -113,6 +114,8 @@ const invalid = (message: string, field?: DawgField) =>
 const refused = (message: string) => new DawgError("InvalidState", message);
 
 export type NewDawg = ParsedParams<"dawg.create">;
+/** Milestone 3: what confines a dawg, as `confine` changes it. */
+export type Confining = Partial<Pick<DawgRecord, "grants" | "mcp" | "rules">>;
 /** The fields to change, and the instructions with them where both change at once. */
 export type DawgEdit = Omit<ParsedParams<"dawg.update">, "dawgId"> & { instructions?: string };
 
@@ -533,6 +536,36 @@ export class DawgStore {
   }
 
   /**
+   * Milestone 3: changes what confines a dawg (its grants, its MCP servers, its rules) as `change`
+   * makes it from the record under the lock. Only the person's acts call it (./grants.ts, "always
+   * allow"). Null from `change` writes nothing. What a newer version keeps in them stays.
+   */
+  async confine(
+    id: string,
+    change: (record: DawgRecord) => Promise<Confining | null> | Confining | null,
+  ): Promise<StoredDawg> {
+    await this.get(id);
+    return this.#write(async () => {
+      const stored = await this.get(id);
+      const next = await change(stored.record);
+      if (next === null) return stored;
+      const { raw } = stored;
+      const kept = (field: string) => (isPlain(raw[field]) ? (raw[field] as object) : {});
+      const fields = {
+        ...(next.grants === undefined ? {} : { grants: { ...kept("grants"), ...next.grants } }),
+        ...(next.rules === undefined ? {} : { rules: { ...kept("rules"), ...next.rules } }),
+        ...(next.mcp === undefined ? {} : { mcp: next.mcp }),
+      };
+      const changed = { ...raw, ...fields, updatedAt: this.#now() };
+      const written: StoredDawg = { record: DawgRecordSchema.parse(changed), raw: changed };
+      const folder = this.folder(id);
+      await removeTemporaryFiles(folder);
+      await replaceFiles([[path.join(folder, RECORD_FILE), textOf(written)]]);
+      return written;
+    });
+  }
+
+  /**
    * Deletes a dawg's whole folder, or whatever is in its place. Refused while a chat with it is
    * open (milestone 2): the engine closes its own first (./chats.ts). The app's engine moves it to
    * the Trash instead (`takeAway`, milestone 4), unless `forGood`. When the Trash cannot take it,
@@ -730,6 +763,10 @@ function checkedEffort(effort: string | null): string | null {
 }
 
 // Small parts -------------------------------------------------------------------------------------
+
+function isPlain(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function handlesOf(dawgs: readonly StoredDawg[], unreadable: readonly UnreadableDawg[]) {
   const handles = [

@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createPromptAssembler } from "../prompt/assembler.ts";
 import { type Harness, startHarness } from "../runtime/__fixtures__/harness.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
+import { fromServer } from "./__fixtures__/as-data.ts";
 import { startUrlTestServer, type UrlTestServer } from "./__fixtures__/url-server.ts";
 import { nobodyNote, stillRequiredNote, unfinishedNote, unusableNote } from "./elicitation.ts";
 
@@ -55,7 +56,8 @@ function resultText(harness: Harness, sessionId: string, index = -1): string {
   const payload = harness.ofType(sessionId, "tool.finished").at(index)?.payload as
     | { content?: { type: string; text?: string }[] }
     | undefined;
-  return (payload?.content ?? []).map((p) => p.text ?? "").join("\n");
+  // Phase 6, milestone 3: what the server said, as data.
+  return fromServer((payload?.content ?? []).map((p) => p.text ?? "").join("\n"));
 }
 
 const asked = (sessionId: string) => (e: LoggedEvent) =>

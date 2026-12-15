@@ -71,6 +71,12 @@ export interface SessionMcpOptions {
   settingsEnv?: () => Readonly<Record<string, string>>;
   /** Added (round 3, subagents): only these servers and tools, for a typed subagent (../agents/mcp.ts). */
   filter?: McpToolFilter;
+  /**
+   * Added (Phase 6, milestone 3): the only servers that apply at all, asked at each refresh: a
+   * dawg's are the person's own that it was granted (../dawgs/confinement.ts). The others are
+   * never started for the session. Absent: every one.
+   */
+  only?: (plan: McpServerPlan) => boolean;
 }
 
 /** Which of the session's servers and tools a view offers. */
@@ -162,7 +168,9 @@ export class SessionMcp {
       return; // Unreadable configuration: keep what runs.
     }
     if (this.#closed) return;
-    this.#plans = plans;
+    const { only } = this.#options;
+    this.#plans = only === undefined ? plans : plans.filter((plan) => only(plan));
+    plans = this.#plans;
     const wanted = new Set<string>();
     for (const plan of plans) {
       if (plan.blocked !== null) continue;
@@ -219,6 +227,14 @@ export class SessionMcp {
       }
     }
     return out.sort((a, b) => compare(a.fullName, b.fullName));
+  }
+
+  /**
+   * Added (Phase 6, milestone 3): waits up to `waitMs` for servers still starting, for a session
+   * whose tools reach them by search alone (a dawg's chat), where nothing else waits for them.
+   */
+  async ready(waitMs = MCP_START_WAIT_MS): Promise<void> {
+    await Promise.all([...this.#held.values()].map((h) => h.connection.whenSettled(waitMs)));
   }
 
   /**

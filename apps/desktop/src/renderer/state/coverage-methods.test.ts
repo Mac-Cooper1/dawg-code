@@ -1221,6 +1221,14 @@ const REACH: Record<MethodName, Reach> = {
       { file: "dawgs/ChatsMenu.tsx", action: "openDawgChat" },
     ],
   },
+  "dawg.grant": {
+    notByTheWindow:
+      "Until a dawg's page shows its grants, they are given from the command line (dawg dawgs grant).",
+  },
+  "dawg.revoke": {
+    notByTheWindow:
+      "Until a dawg's page shows its grants, they are taken back from the command line (dawg dawgs revoke).",
+  },
 };
 
 // --- Runtime harness -----------------------------------------------------------------------------

@@ -1,4 +1,3 @@
-import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { ToolContext, ToolDefinition, ToolOutput } from "../../contracts/index.ts";
 import { withDiagnostics } from "../../lsp/after-edit.ts";
@@ -16,6 +15,7 @@ import {
   hashBytes,
   LINE_NUMBER_SEPARATOR,
   listNumbers,
+  makeParents,
   plural,
   probePath,
   readWholeFile,
@@ -226,7 +226,8 @@ async function createFile(
   ctx: ToolContext,
 ): Promise<ToolOutput> {
   try {
-    await mkdir(path.dirname(filePath), { recursive: true });
+    // Phase 6, milestone 3: a dawg's through its sandbox.
+    await makeParents(ctx, path.dirname(filePath));
   } catch (error) {
     const code = errorCode(error);
     if (code === "EEXIST" || code === "ENOTDIR") {

@@ -12,6 +12,7 @@
  */
 import type { ContentPart, McpDisplay } from "@dawg/protocol";
 import type { AnyTool, ToolContext, ToolDefinition, ToolOutput } from "../contracts/tools.ts";
+import { fenceSafe as fenceSafeAs } from "./as-data.ts";
 import type { McpConnection } from "./connection.ts";
 import { callerFor, withNotes } from "./elicitation.ts";
 import { MCP_RESULT_PREVIEW_CHARS } from "./result.ts";
@@ -28,9 +29,12 @@ function sessionOf(ctx: ToolContext): SessionMcp | null {
   return ctx.state.get<SessionMcp | null>(MCP_STATE_KEY, () => null);
 }
 
-/** Keeps a server's text from closing the wrapper it is shown in. */
+/**
+ * Keeps a server's text from closing the wrapper it is shown in. Phase 6, milestone 3: whatever
+ * hides between the tag's letters (./as-data.ts).
+ */
 function fenceSafe(text: string): string {
-  return text.replace(/<(\/?)(mcp-resource)\b/gi, "<$1 $2");
+  return fenceSafeAs(text, "mcp-resource");
 }
 
 function attribute(value: string): string {

@@ -14,8 +14,8 @@ export interface EnvironmentInput {
   /** Milliseconds since the epoch; gives the session's date. */
   now: number;
   /**
-   * Phase 6: false for a dawg's chat. Git runs commands a repository's own config names (an
-   * fsmonitor, filters), and a dawg may write `.git` in its home: nothing runs git there.
+   * Added (Phase 6, milestone 3): false asks git nothing. A dawg's folders are written by its
+   * sandboxed commands, and git run there as the person would run what they set up.
    */
   git?: boolean;
 }
@@ -82,7 +82,7 @@ function capLines(text: string, max: number): string {
 export async function gatherEnvironment(input: EnvironmentInput): Promise<SessionEnvironment> {
   const [os, git] = await Promise.all([
     osVersion(),
-    input.git === false ? null : gitFacts(input.cwd),
+    input.git === false ? Promise.resolve(null) : gitFacts(input.cwd),
   ]);
   return {
     cwd: input.cwd,

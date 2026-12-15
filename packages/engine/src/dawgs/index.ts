@@ -1,5 +1,12 @@
 export { type ChatPlace, DawgChats } from "./chats.ts";
+export {
+  Confinement,
+  type ConfinementPlaces,
+  TOOLCHAIN_FOLDERS,
+  TOOLCHAIN_SECRETS,
+} from "./confinement.ts";
 export { DAWG_CORE } from "./core.ts";
+export { CREDENTIAL_FOLDERS, giveGrant, takeGrant } from "./grants.ts";
 export {
   type DawgRecord,
   DawgRecordSchema,
@@ -22,4 +29,13 @@ export {
   type NewDawg,
   RECORD_FILE,
 } from "./store.ts";
-export { CHAT, CHAT_HELP, DAWGS_HELP, STARTING_ROLES, TERMINAL, WORDS } from "./words.ts";
+export {
+  CHAT,
+  CHAT_HELP,
+  DAWGS_HELP,
+  GRANT_HELP,
+  GRANTS,
+  STARTING_ROLES,
+  TERMINAL,
+  WORDS,
+} from "./words.ts";
