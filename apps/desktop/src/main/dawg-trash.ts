@@ -6,14 +6,13 @@
  * moves nothing else. The folder goes whole and under its own name, so Finder's "Put Back" brings
  * the dawg back with its chats and its memory.
  *
- * A test never reaches the person's Trash: with a test variable set (updates/support.ts has the
- * same rule), the folder goes to `trash/` in the test's own data root.
+ * A test never reaches the person's Trash: with the end-to-end tests' model server set, or the
+ * mock engine running, the folder goes to `trash/` in the test's own data root. `DAWG_ENGINE=real`
+ * (the default spelled out) is the person's own app, and their Trash.
  */
 import { lstat, mkdir, rename } from "node:fs/promises";
 import path from "node:path";
 import { HostToMainSchema, type MainToHost } from "../shared/engine-host-messages.ts";
-
-const TEST_VARIABLES = ["DAWG_TEST_SERVER_URL", "DAWG_ENGINE"];
 
 export interface DawgTrashOptions {
   dataRoot: string;
@@ -26,7 +25,7 @@ export interface DawgTrashOptions {
 /** Answers the engine host's `dawg-trash`; null for every other message. */
 export function createDawgTrash(options: DawgTrashOptions) {
   const { dataRoot, env } = options;
-  const testing = TEST_VARIABLES.some((name) => (env[name] ?? "") !== "");
+  const testing = (env.DAWG_TEST_SERVER_URL ?? "") !== "" || env.DAWG_ENGINE === "mock";
   const take = async (file: string): Promise<void> => {
     if (!testing) return options.trashItem(file);
     const trash = path.join(dataRoot, "trash");

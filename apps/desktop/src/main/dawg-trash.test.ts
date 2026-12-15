@@ -70,6 +70,17 @@ describe("a deleted dawg's folder", () => {
     expect(await readFile(path.join(dataRoot, "trash", ID, "dawg.json"), "utf8")).toBe("{}");
   });
 
+  it("reaches the person's Trash with the real engine named, and a test's folder with the mock", async () => {
+    const message = { type: "dawg-trash", requestId: "t", dawgId: ID };
+    expect(await answer(message, { env: { DAWG_ENGINE: "real" } })).toMatchObject({ ok: true });
+    expect(trashed).toEqual([path.join(dataRoot, "dawgs", ID)]);
+    // The person's Trash took it here; the mock engine's tests keep theirs in the data root.
+    await mkdir(path.join(dataRoot, "dawgs", ID), { recursive: true });
+    trashed = [];
+    expect(await answer(message, { env: { DAWG_ENGINE: "mock" } })).toMatchObject({ ok: true });
+    expect(trashed).toEqual([]);
+  });
+
   it("leaves every other message to whom it is for", async () => {
     expect(await answer({ type: "model-request", requestId: "1", modelId: null })).toBeNull();
     expect(await answer("nonsense")).toBeNull();

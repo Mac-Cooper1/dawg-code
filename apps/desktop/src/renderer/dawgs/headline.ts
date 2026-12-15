@@ -81,9 +81,19 @@ export function headline(team: readonly Member[]): HeadlinePart[] {
     parts.push({ text: atWork(members, team.length, parts.length > 0, doing) });
   }
 
+  // Nothing going on: who is paused, by name, then who rests. While others work, a paused dawg is
+  // not news (the mockup's headline leaves Juniper out).
   if (parts.length === 0) {
-    const doing = team.every(({ state }) => state === "paused") ? "paused" : "resting";
-    parts.push({ text: `${team.length === 1 ? only.name : "Everyone"} is ${doing}.` });
+    const paused = inState("paused");
+    const resting = team.filter(({ state }) => state !== "paused");
+    if (paused.length === 0 || resting.length === 0) {
+      const doing = resting.length === 0 ? "paused" : "resting";
+      parts.push({ text: `${team.length === 1 ? only.name : "Everyone"} is ${doing}.` });
+    } else {
+      parts.push(...named(paused, undefined, "is paused", "are paused"));
+      if (resting.length > ALL_NAMED) parts.push({ text: "The others are resting." });
+      else parts.push(...named(resting, undefined, "is resting", "are resting"));
+    }
   }
   const last = parts.at(-1);
   if (last !== undefined) last.text = last.text.trimEnd();

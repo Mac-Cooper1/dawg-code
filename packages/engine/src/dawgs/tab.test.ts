@@ -16,12 +16,13 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { type RpcError, refusedDawgField } from "@dawg/protocol";
+import { dawgNotTrashed, type RpcError, refusedDawgField } from "@dawg/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Setup, setup } from "../host/__fixtures__/setup.ts";
+import type { RuntimeError } from "../runtime/errors.ts";
 import { png, pngChunk } from "./__fixtures__/pictures.ts";
 import { checkedPicture } from "./png.ts";
-import { DawgStore, type NewDawg } from "./store.ts";
+import { DawgStore, type NewDawg, type TakenAway } from "./store.ts";
 import { STARTING_ROLES } from "./words.ts";
 
 const REX: NewDawg = { name: "Rex", role: "Builder", description: "Builds things." };
@@ -85,8 +86,30 @@ describe("the roster's order", () => {
   });
 });
 
+/** 256 rows of `length` bytes, each starting with `filter` (the last with `last`). */
+function rowsOf(length: number, filter = 0, last = filter): Buffer {
+  const rows = Buffer.alloc(length * 256, 0x7f);
+  for (let row = 0; row < 256; row++) rows[row * length] = row === 255 ? last : filter;
+  return rows;
+}
+
 describe("a picture of the person's own", () => {
   const text = (words: string) => pngChunk("tEXt", Buffer.from(`Comment\0${words}`, "latin1"));
+
+  it("takes RGB as well as RGBA, and every filter PNG has", () => {
+    expect(checkedPicture(png({ color: 2, rows: rowsOf(1 + 256 * 3) }))).not.toBeNull();
+    for (const filter of [0, 1, 2, 3, 4]) {
+      expect(checkedPicture(png({ rows: rowsOf(1 + 256 * 4, filter) }))).not.toBeNull();
+    }
+  });
+
+  it("leaves an animation's other frames behind", () => {
+    const frames = png({
+      before: [pngChunk("acTL", Buffer.alloc(8)), pngChunk("fcTL", Buffer.alloc(26))],
+    });
+    const kept = checkedPicture(frames);
+    expect(kept?.equals(checkedPicture(png()) ?? Buffer.alloc(0))).toBe(true);
+  });
 
   it("keeps the picture and nothing that came with it", () => {
     const plain = checkedPicture(png()) ?? Buffer.alloc(0);
@@ -111,6 +134,18 @@ describe("a picture of the person's own", () => {
     ["interlacing", png({ interlace: 1 })],
     ["a depth no PNG has", png({ depth: 7 })],
     ["a palette that is missing", png({ color: 3 })],
+    // Only what the window's canvas writes: 8-bit RGB or RGBA, no palette, every filter known.
+    ["16 bits a channel", png({ depth: 16, rows: rowsOf(1 + 256 * 8) })],
+    ["grey", png({ color: 0, rows: rowsOf(1 + 256) })],
+    [
+      "a palette image",
+      png({ color: 3, rows: rowsOf(1 + 256), before: [pngChunk("PLTE", Buffer.alloc(3))] }),
+    ],
+    ["a palette in an RGBA image", png({ before: [pngChunk("PLTE", Buffer.alloc(3))] })],
+    ["transparency it does not need", png({ before: [pngChunk("tRNS", Buffer.alloc(200))] })],
+    ["a chunk it cannot be shown without", png({ before: [pngChunk("ZZZZ", Buffer.alloc(4))] })],
+    ["a row's filter PNG does not have", png({ rows: rowsOf(1 + 256 * 4, 5) })],
+    ["a last row's filter PNG does not have", png({ rows: rowsOf(1 + 256 * 4, 0, 0xee) })],
     ["a checksum that is wrong", Buffer.from(png()).fill(0, 30, 33)],
     ["no end", png().subarray(0, -12)],
     ["more than a picture can be", Buffer.concat([png(), Buffer.alloc(600_000)])],
@@ -183,13 +218,17 @@ describe("a starting role's drawing", () => {
 
 describe("the Trash", () => {
   const trash = () => path.join(root, "trash");
-  const given = (takeAway: (id: string) => Promise<void>) =>
-    new DawgStore({ dataRoot: root, takeAway });
+  const given = (takeAway: (id: string) => Promise<TakenAway>) =>
+    new DawgStore({ dataRoot: root, takeAway, lateLookMs: 1000 });
+  const intoTrash = async (id: string) => {
+    await mkdir(trash(), { recursive: true });
+    await rename(path.join(root, "dawgs", id), path.join(trash(), id));
+  };
 
   it("gets the folder whole, and putting it back brings the dawg back", async () => {
     const inApp = given(async (id) => {
-      await mkdir(trash(), { recursive: true });
-      await rename(path.join(root, "dawgs", id), path.join(trash(), id));
+      await intoTrash(id);
+      return "taken";
     });
     const { record } = await inApp.create(REX);
     const notes = path.join(inApp.folder(record.id), "home", "notes.md");
@@ -205,14 +244,55 @@ describe("the Trash", () => {
   });
 
   it.each([
-    ["it says no", () => Promise.reject(new Error("no"))],
-    ["it did nothing", () => Promise.resolve()],
-  ])("leaves the dawg as it was when %s", async (_, takeAway) => {
-    const inApp = given(takeAway);
+    ["it fails", () => Promise.reject(new Error("no"))],
+    ["it says no", () => Promise.resolve<TakenAway>("refused")],
+    ["it says yes but did nothing", () => Promise.resolve<TakenAway>("taken")],
+  ])("leaves the dawg as it was when %s, and says the Trash could not take it", async (_, take) => {
+    const inApp = given(take);
     const { record } = await inApp.create(REX);
-    await expect(inApp.delete(record.id)).rejects.toThrow(
-      "Rex could not be moved to the Trash. Nothing was deleted.",
-    );
+    const refusal = await inApp.delete(record.id).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({
+      message: "The Trash could not take Rex, so nothing was deleted.",
+    });
+    expect(dawgNotTrashed((refusal as RuntimeError).data)).toBe(true);
+    expect((await inApp.get(record.id)).record).toEqual(record);
+  });
+
+  it("deletes for good when asked to, as the command line does, without the Trash", async () => {
+    const asked: string[] = [];
+    const inApp = given(async (id) => {
+      asked.push(id);
+      return "refused";
+    });
+    const { record } = await inApp.create(REX);
+    await inApp.delete(record.id, { forGood: true });
+    expect(asked).toEqual([]);
+    expect((await inApp.list()).dawgs).toEqual([]);
+    expect(
+      (await readdir(path.join(root, "dawgs"))).filter((name) => name.startsWith("d-")),
+    ).toEqual([]);
+  });
+
+  it("looks again when the answer came late, and says it went once it has", async () => {
+    const inApp = given(async (id) => {
+      setTimeout(() => void intoTrash(id), 300);
+      return "late";
+    });
+    const { record } = await inApp.create(REX);
+    await inApp.delete(record.id);
+    expect(await readdir(trash())).toEqual([record.id]);
+  });
+
+  it("says it cannot tell when the answer came late and the folder stayed", async () => {
+    const inApp = given(async () => "late");
+    const { record } = await inApp.create(REX);
+    const refusal = await inApp.delete(record.id).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({
+      message:
+        "dawg-code could not tell whether the Trash took Rex: its folder is still in its place. Look in the Trash, then try again.",
+    });
+    // Not offered for good: it may yet arrive in the Trash.
+    expect(dawgNotTrashed((refusal as RuntimeError).data)).toBe(false);
     expect((await inApp.get(record.id)).record).toEqual(record);
   });
 
@@ -220,6 +300,7 @@ describe("the Trash", () => {
     const asked: string[] = [];
     const inApp = given(async (id) => {
       asked.push(id);
+      return "taken";
     });
     await inApp.create(REX);
     const elsewhere = path.join(root, "elsewhere");
@@ -290,5 +371,24 @@ describe("over the protocol", () => {
     // One about the dawgs as a whole is about no field.
     const gone = refusal(client.request("dawg.delete", { dawgId: "d-00000000" }));
     expect(await gone).toMatchObject({ field: null });
+  });
+});
+
+describe("a delete the Trash cannot take, over the protocol", () => {
+  it("says so in its data, and deletes for good when asked", async () => {
+    const s = await setup({ engine: { takeDawgAway: async () => "refused" } });
+    try {
+      const { client } = await s.connect();
+      const { dawg } = await client.request("dawg.create", REX);
+      const said = await client
+        .request("dawg.delete", { dawgId: dawg.id })
+        .catch((error: RpcError) => error);
+      expect(dawgNotTrashed((said as RpcError).data)).toBe(true);
+      expect((await client.request("dawg.list", {})).dawgs).toHaveLength(1);
+      await client.request("dawg.delete", { dawgId: dawg.id, forGood: true });
+      expect((await client.request("dawg.list", {})).dawgs).toEqual([]);
+    } finally {
+      await s.close();
+    }
   });
 });

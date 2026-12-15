@@ -143,13 +143,22 @@ export interface DawgStoreOptions {
   newId?: () => string;
   /**
    * Added (milestone 4): takes the folder of a deleted dawg away, whole, by its id: the app moves
-   * it to the Trash. Rejects, or leaves it where it is, when it could not. Absent: the folder is
-   * removed for good, as `dawg dawgs rm` says.
+   * it to the Trash. "refused" (or a rejection) when it could not; "late" when the answer did not
+   * come in time, so the folder may still be on its way. Absent: the folder is removed for good,
+   * as `dawg dawgs rm` says.
    */
-  takeAway?: (id: string) => Promise<void>;
+  takeAway?: (id: string) => Promise<TakenAway>;
+  /** After a "late" answer, how long to look for the folder to go. Default 10 seconds. */
+  lateLookMs?: number;
   /** How long a write waits for another process's to end. Default 10 seconds. */
   lockWaitMs?: number;
 }
+
+/** What came of asking for a folder to be taken away. */
+export type TakenAway = "taken" | "refused" | "late";
+
+const LATE_LOOK_MS = 10_000;
+const LOOK_EVERY_MS = 250;
 
 const ID_CHARACTERS = "0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -165,6 +174,7 @@ export class DawgStore {
   readonly #now: () => number;
   readonly #newId: () => string;
   readonly #takeAway: DawgStoreOptions["takeAway"];
+  readonly #lateLookMs: number;
   readonly #lockWaitMs: number;
 
   constructor(options: DawgStoreOptions) {
@@ -172,6 +182,7 @@ export class DawgStore {
     this.#now = options.now ?? Date.now;
     this.#newId = options.newId ?? randomId;
     this.#takeAway = options.takeAway;
+    this.#lateLookMs = options.lateLookMs ?? LATE_LOOK_MS;
     this.#lockWaitMs = options.lockWaitMs ?? LOCK_WAIT_MS;
   }
 
@@ -522,9 +533,10 @@ export class DawgStore {
   /**
    * Deletes a dawg's whole folder, or whatever is in its place. Refused while a chat with it is
    * open (milestone 2): the engine closes its own first (./chats.ts). The app's engine moves it to
-   * the Trash instead (`takeAway`, milestone 4).
+   * the Trash instead (`takeAway`, milestone 4), unless `forGood`. When the Trash cannot take it,
+   * nothing is deleted and the refusal says so in its data (`dawgNotTrashed`).
    */
-  async delete(id: string): Promise<void> {
+  async delete(id: string, options: { forGood?: boolean } = {}): Promise<void> {
     const missing = () => invalid(WORDS.noSuchId(visibleLine(id, 40)));
     if (!(await this.#ids()).includes(id)) throw missing();
     await this.#write(async () => {
@@ -535,18 +547,29 @@ export class DawgStore {
       if (chats === null) throw refused(CHAT.stillOpen(nameOf(read)));
       const isFolder = (await lstat(folder)).isDirectory();
       // A link, or a file in the folder's place, holds nothing worth putting back.
-      if (this.#takeAway !== undefined && isFolder) {
+      if (this.#takeAway !== undefined && isFolder && options.forGood !== true) {
         // The Trash keeps what it is given, and a folder put back with its chats' locks in it would
         // look open for good: they go first. The engine has closed its own chats; another process
         // opening one in this moment is the narrow window left.
         await chats.release();
-        await this.#takeAway(id).catch(() => {});
-        const there = await lstat(folder).then(
-          () => true,
-          (error) => errorCode(error) !== "ENOENT",
-        );
-        if (there) throw refused(WORDS.notTrashed(nameOf(read)));
-        return;
+        const answer = await this.#takeAway(id).catch((): TakenAway => "refused");
+        const gone = () =>
+          lstat(folder).then(
+            () => false,
+            (error) => errorCode(error) === "ENOENT",
+          );
+        // No answer in time: it may still be on its way, so look again before saying either.
+        let isGone = await gone();
+        for (let waited = 0; !isGone && answer === "late" && waited < this.#lateLookMs; ) {
+          await delay(LOOK_EVERY_MS);
+          waited += LOOK_EVERY_MS;
+          isGone = await gone();
+        }
+        if (isGone) return;
+        if (answer === "late") throw refused(WORDS.trashLate(nameOf(read)));
+        throw new DawgError("InvalidState", WORDS.notTrashed(nameOf(read)), {
+          data: { notTrashed: true },
+        });
       }
       const aside = `.gone-${randomBytes(6).toString("hex")}`;
       try {

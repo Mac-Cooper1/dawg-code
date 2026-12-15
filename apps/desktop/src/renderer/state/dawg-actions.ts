@@ -13,6 +13,7 @@ import {
   type DawgChatChoice,
   type DawgFrom,
   type DawgMode,
+  dawgNotTrashed,
   ErrorCodes,
   type MethodName,
   type MethodParams,
@@ -29,12 +30,15 @@ import {
   applyList,
   applyRosterEvent,
   changedFields,
+  createFields,
   type DawgFields,
   type DawgPage,
   type DawgPlace,
   type DawgsState,
   emptyForm,
+  imageKey,
   isFormTouched,
+  keptOrder,
   movedTo,
   type NewDawgForm,
   nameOf,
@@ -69,8 +73,13 @@ export interface DawgActions {
   moveDawg(dawgId: string, place: number): Promise<void>;
   setDawgMode(dawgId: string, mode: DawgMode): Promise<void>;
   setDawgPaused(dawgId: string, paused: boolean): Promise<void>;
-  /** Deletes a dawg and its folder, once the person has confirmed. False when it failed. */
-  deleteDawg(dawgId: string): Promise<boolean>;
+  /**
+   * Deletes a dawg and its folder, once the person has confirmed: to the Trash, or for good when
+   * asked. False when it failed. When the Trash could not take it, asks about for good.
+   */
+  deleteDawg(dawgId: string, options?: { forGood?: boolean }): Promise<boolean>;
+  /** Keeps a dawg the Trash could not take, rather than deleting it for good. */
+  keepDawg(): void;
   /** Changes a field in About. Nothing is sent until `saveDawg`. */
   editDawg(dawgId: string, change: Partial<DawgFields>): void;
   putBackDawg(dawgId: string): void;
@@ -86,7 +95,14 @@ export interface DawgActions {
 type Request = <M extends MethodName>(
   method: M,
   params: MethodParams<M>,
+  options?: { timeoutMs?: number },
 ) => Promise<MethodResult<M>>;
+
+/**
+ * A delete waits for the Trash: main has a minute to answer, then the engine looks for a while.
+ * Past that, the window looks for itself before it says anything.
+ */
+export const DELETE_TIMEOUT_MS = 2 * 60_000;
 
 export interface DawgRuntimeDeps {
   get(): AppStore;
@@ -121,6 +137,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   const opening = new Set<string>();
   const reading = new Set<string>();
   const picturing = new Set<string>();
+  /** Pictures that could not be read since the engine was last reached. */
+  const unread = new Set<string>();
   /** Dawgs this window is deleting: their going away is no news. */
   const deleting = new Set<string>();
 
@@ -155,6 +173,13 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
 
   async function read(): Promise<void> {
     early = [];
+    // The engine is back: a picture it could not give, or had none of, is asked for again.
+    unread.clear();
+    change((state) => {
+      const asked = Object.entries(state.images);
+      const kept = asked.filter(([, image]) => image !== "");
+      return kept.length === asked.length ? state : { ...state, images: Object.fromEntries(kept) };
+    });
     const before = get().dawgs;
     const [list, settings, roles] = await Promise.allSettled([
       request("dawg.watch", {}),
@@ -224,10 +249,20 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
 
   async function readPicture(dawgId: string, key: string): Promise<void> {
     picturing.add(key);
-    const { image } = await request("dawg.picture", { dawgId }).catch(() => ({ image: null }));
-    picturing.delete(key);
+    let image: string | null;
+    try {
+      ({ image } = await request("dawg.picture", { dawgId }));
+    } catch {
+      // Not asked again until the engine is back: the drawing stands in meanwhile.
+      unread.add(key);
+      return;
+    } finally {
+      picturing.delete(key);
+    }
     // With none to show, the drawing stands in; the empty text says it was asked for.
-    change((state) => ({ ...state, images: { ...state.images, [key]: image ?? "" } }));
+    change((state) =>
+      dawgId in state.dawgs ? { ...state, images: { ...state.images, [key]: image ?? "" } } : state,
+    );
   }
 
   // Chats -----------------------------------------------------------------------------------------
@@ -298,7 +333,9 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     for (const { id, picture } of Object.values(dawgs.dawgs)) {
       if (picture.kind !== "image") continue;
       const key = imageKey(id, picture.id);
-      if (!(key in dawgs.images) && !picturing.has(key)) void readPicture(id, key);
+      if (!(key in dawgs.images) && !picturing.has(key) && !unread.has(key)) {
+        void readPicture(id, key);
+      }
     }
     const { place } = layout.dawgs;
     if (place.kind !== "dawg" || !(place.dawgId in dawgs.dawgs)) return;
@@ -389,13 +426,12 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     async makeDawg() {
       const { form } = get().dawgs;
       if (form === null || form.busy) return;
-      const { name, role, description, instructions, tools, skills, picture, handle } = form;
+      const { picture, handle } = form;
       changeForm((now) => ({ ...now, busy: true, refusal: null }));
       let made: MethodResult<"dawg.create">["dawg"];
       try {
-        const params = { name, role, description, instructions, tools, skills };
         const answer = await request("dawg.create", {
-          ...params,
+          ...createFields(form),
           ...(picture.kind === "drawing" ? { picture } : {}),
           ...(handle === null || handle.trim() === "" ? {} : { handle }),
         });
@@ -426,7 +462,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     },
     async moveDawg(dawgId, place) {
       const before = get().dawgs.order;
-      const order = movedTo(rosterOrder(get().dawgs), dawgId, place);
+      // Ids of dawgs that are gone stay where they were: one put back from the Trash comes back there.
+      const order = keptOrder(before, movedTo(rosterOrder(get().dawgs), dawgId, place));
       change((state) => ({ ...state, order }));
       try {
         await request("dawg.setSettings", { order });
@@ -437,13 +474,49 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     },
     setDawgMode: (dawgId, mode) => update({ dawgId, mode }),
     setDawgPaused: (dawgId, paused) => update({ dawgId, paused }),
-    async deleteDawg(dawgId) {
+    async deleteDawg(dawgId, options = {}) {
       const before = get().dawgs;
       const name = nameOf(before, dawgId) ?? WORDS.unnamed;
+      const forGood = options.forGood === true;
       deleting.add(dawgId);
+      change((state) => (state.forGood === dawgId ? { ...state, forGood: null } : state));
+      const gone = () => {
+        const event = { dawgId, seq: Number.POSITIVE_INFINITY, time: 0 };
+        change((state) => applyRosterEvent(state, { event: "dawg.removed", payload: event }));
+        leaveGone(before);
+        deleting.delete(dawgId);
+        return true;
+      };
       try {
-        await request("dawg.delete", { dawgId });
+        const params = forGood ? { dawgId, forGood } : { dawgId };
+        await request("dawg.delete", params, { timeoutMs: DELETE_TIMEOUT_MS });
+        return gone();
       } catch (error) {
+        if (error instanceof RpcError && dawgNotTrashed(error.data) && !forGood) {
+          deleting.delete(dawgId);
+          // The question says what happened; nothing else need.
+          change((state) =>
+            dawgId in state.dawgs || dawgId in state.unreadable
+              ? { ...state, forGood: dawgId }
+              : state,
+          );
+          return false;
+        }
+        // No answer: it may have gone all the same. Look before saying either way.
+        if (error instanceof RpcError && UNANSWERED.has(error.code)) {
+          const looked = await request("dawg.get", { dawgId }).then(
+            () => "here" as const,
+            (again: unknown) =>
+              again instanceof RpcError && again.code === ErrorCodes.InvalidParams
+                ? ("gone" as const)
+                : ("unknown" as const),
+          );
+          if (looked === "gone") return gone();
+          deleting.delete(dawgId);
+          const said = looked === "here" ? WORDS.deleteUnanswered(name) : WORDS.deleteUnknown(name);
+          deps.notice(said, "error");
+          return false;
+        }
         deleting.delete(dawgId);
         // The engine's refusals say that nothing was deleted, and why; anything else is said after
         // what failed.
@@ -456,11 +529,9 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
         );
         return false;
       }
-      const gone = { dawgId, seq: Number.POSITIVE_INFINITY, time: 0 };
-      change((state) => applyRosterEvent(state, { event: "dawg.removed", payload: gone }));
-      leaveGone(before);
-      deleting.delete(dawgId);
-      return true;
+    },
+    keepDawg() {
+      change((state) => (state.forGood === null ? state : { ...state, forGood: null }));
     },
 
     editDawg(dawgId, fields) {
@@ -588,7 +659,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
 
 const savedChoice = (sessionId: SessionId): DawgChatChoice => ({ kind: "saved", sessionId });
 
-/** Where an image is kept in `DawgsState.images`: by the picture, so a new one is asked for. */
-export function imageKey(dawgId: string, pictureId: string | undefined): string {
-  return pictureId ?? dawgId;
-}
+/** Errors that say only that no answer came. */
+const UNANSWERED: ReadonlySet<number> = new Set([
+  ErrorCodes.RequestTimeout,
+  ErrorCodes.ConnectionClosed,
+]);

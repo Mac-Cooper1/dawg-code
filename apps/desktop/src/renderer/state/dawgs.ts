@@ -9,6 +9,7 @@
  *   meanwhile shows its new text in every field not changed here, and saving sends only the others.
  */
 import {
+  DAWG_ORDER_MAX,
   type Dawg,
   type DawgDrawing,
   type DawgField,
@@ -102,6 +103,13 @@ export interface DawgFields {
   skills: DawgList;
 }
 
+/** What a copy takes from the dawg it copies, as the spec has it, and nothing else. */
+export type CopiedFields = Pick<
+  DawgFields,
+  "role" | "description" | "instructions" | "tools" | "skills"
+>;
+const COPIED = ["role", "description", "instructions", "tools", "skills"] as const;
+
 /** What the engine refused, where it is about. */
 export interface Refusal {
   field: DawgField | null;
@@ -111,6 +119,8 @@ export interface Refusal {
 export interface NewDawgForm extends DawgFields {
   /** The starting role picked, or the dawg it is a copy of. Null: the person's own role. */
   from: DawgFrom | null;
+  /** For a copy: what the copied dawg brought, so only what the person changed is sent with it. */
+  copied: CopiedFields | null;
   /** Null: made from the name, and shown as it will be. Empty: the person cleared it, and the
    * engine makes one from the name. */
   handle: string | null;
@@ -165,6 +175,8 @@ export interface DawgsState {
   chatOwners: Readonly<Record<SessionId, string>>;
   form: NewDawgForm | null;
   edits: Readonly<Record<string, DawgEdits>>;
+  /** A dawg the Trash could not take: the person is asked whether to delete it for good. */
+  forGood: string | null;
 }
 
 export const NO_DAWGS: DawgsState = {
@@ -184,6 +196,7 @@ export const NO_DAWGS: DawgsState = {
   chatOwners: {},
   form: null,
   edits: {},
+  forGood: null,
 };
 
 function byId<T extends { id: string }>(list: readonly T[]): Record<string, T> {
@@ -196,6 +209,25 @@ function without<T>(record: Readonly<Record<string, T>>, id: string): Readonly<R
   return rest;
 }
 
+/**
+ * Where an image is kept in `DawgsState.images`: by its dawg and its picture, so a new picture is
+ * asked for and a dawg's go with it.
+ */
+export function imageKey(dawgId: string, pictureId: string | undefined): string {
+  return `${dawgId}/${pictureId ?? ""}`;
+}
+
+/** The images kept, less a dawg's, but for the one it shows now. */
+function imagesWithout(
+  images: Readonly<Record<string, string>>,
+  dawgId: string,
+  keep: string | null = null,
+): Readonly<Record<string, string>> {
+  const mine = Object.keys(images).filter((key) => key.startsWith(`${dawgId}/`) && key !== keep);
+  if (mine.length === 0) return images;
+  return Object.fromEntries(Object.entries(images).filter(([key]) => !mine.includes(key)));
+}
+
 /** A dawg is gone: everything kept for it goes, but its place in the order. */
 function forget(state: DawgsState, id: string): DawgsState {
   const owners = Object.entries(state.chatOwners).filter(([, dawgId]) => dawgId !== id);
@@ -206,11 +238,13 @@ function forget(state: DawgsState, id: string): DawgsState {
     made: state.made.filter((other) => other !== id),
     seqs: without(state.seqs, id),
     details: without(state.details, id),
+    images: imagesWithout(state.images, id),
     chats: without(state.chats, id),
     chatProblems: without(state.chatProblems, id),
     mainChats: without(state.mainChats, id),
     chatOwners: Object.fromEntries(owners),
     edits: without(state.edits, id),
+    forGood: state.forGood === id ? null : state.forGood,
   };
 }
 
@@ -233,9 +267,12 @@ export function applyList(state: DawgsState, list: MethodResult<"dawg.watch">): 
 /** What a dawg is now, from an event or the answer to a change made here. */
 export function applyDawg(state: DawgsState, dawg: Dawg): DawgsState {
   if (state.dawgs[dawg.id] === dawg) return state;
+  const { picture } = dawg;
+  const shown = picture.kind === "image" ? imageKey(dawg.id, picture.id) : null;
   return {
     ...state,
     dawgs: { ...state.dawgs, [dawg.id]: dawg },
+    images: imagesWithout(state.images, dawg.id, shown),
     unreadable: without(state.unreadable, dawg.id),
     made: state.made.includes(dawg.id) ? state.made : [...state.made, dawg.id],
   };
@@ -264,6 +301,31 @@ export function rosterOrder(state: Pick<DawgsState, "made" | "order">): string[]
   const placed = state.order.filter((id) => known.has(id));
   const named = new Set(placed);
   return [...placed, ...state.made.filter((id) => !named.has(id))];
+}
+
+/**
+ * The order to keep, from the roster's as it now shows: each place a dawg of the roster had takes
+ * the one shown there now, and an id it does not know (one in the Trash, which may come back)
+ * stays where it was. Dawgs made since come last. Over the limit, unknown ids go first.
+ */
+export function keptOrder(saved: readonly string[], shown: readonly string[]): string[] {
+  const known = new Set(shown);
+  const queue = [...shown];
+  const seen = new Set<string>();
+  const order: string[] = [];
+  for (const id of saved) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const next = known.has(id) ? queue.shift() : id;
+    if (next !== undefined) order.push(next);
+  }
+  order.push(...queue);
+  let over = order.length - DAWG_ORDER_MAX;
+  return order.filter((id) => {
+    if (over <= 0 || known.has(id)) return true;
+    over -= 1;
+    return false;
+  });
 }
 
 /** The order with one dawg moved to a place among them all, counted without it. */
@@ -344,6 +406,7 @@ export function emptyForm(state: DawgsState): NewDawgForm {
     tools: OWN_ROLE_TOOLS,
     skills: "all",
     from: null,
+    copied: null,
     handle: null,
     suggested: null,
     more: false,
@@ -367,6 +430,7 @@ export function withStartingRole(
   return {
     ...form,
     from: { kind: "startingRole", id: role.id },
+    copied: null,
     name: typed ? form.name : (suggested ?? ""),
     suggested,
     role: role.role,
@@ -394,6 +458,7 @@ export function withCopy(
   return {
     ...form,
     from: { kind: "dawg", dawgId: dawg.id },
+    copied: { role, description, instructions, tools, skills },
     name: form.name === form.suggested ? "" : form.name,
     suggested: null,
     role,
@@ -453,4 +518,27 @@ export function withEdit(edits: DawgEdits | undefined, change: Partial<DawgField
     fields: { ...before.fields, ...change },
     refusal: answered ? null : refusal,
   };
+}
+
+/**
+ * What `dawg.create` is sent for the form's words and lists. A copy names the dawg it copies, so the
+ * engine copies what a copy takes, and sends only what the person changed on top of it.
+ */
+export function createFields(form: NewDawgForm): {
+  from?: DawgFrom;
+  name: string;
+} & Partial<CopiedFields> {
+  const { name, copied, from } = form;
+  const all = {
+    role: form.role,
+    description: form.description,
+    instructions: form.instructions,
+    tools: form.tools,
+    skills: form.skills,
+  };
+  if (from?.kind !== "dawg" || copied === null) return { name, ...all };
+  const changed = COPIED.filter(
+    (field) => JSON.stringify(all[field]) !== JSON.stringify(copied[field]),
+  );
+  return { name, from, ...Object.fromEntries(changed.map((field) => [field, all[field]])) };
 }

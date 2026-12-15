@@ -423,8 +423,9 @@ export const WORDS = {
   busy: "Another dawg-code is changing the dawgs. Try again. If no other is running, delete dawgs/dawgs.lock in dawg-code's data folder.",
   lockNotUsed:
     "The dawgs cannot be changed: dawgs/dawgs.lock in dawg-code's data folder is not a file dawg-code made. Delete it, then try again.",
-  notTrashed: (name: string) =>
-    `${name} could not be moved to the Trash. Nothing was deleted. Try again.`,
+  notTrashed: (name: string) => `The Trash could not take ${name}, so nothing was deleted.`,
+  trashLate: (name: string) =>
+    `dawg-code could not tell whether the Trash took ${name}: its folder is still in its place. Look in the Trash, then try again.`,
   deletedInPart: (name: string, folder: string) =>
     `${name} is deleted, but some of its files could not be removed. They are in ${folder} in dawg-code's data folder.`,
 } as const;

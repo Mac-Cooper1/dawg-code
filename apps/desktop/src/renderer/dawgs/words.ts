@@ -155,6 +155,7 @@ export const WORDS = {
   pictureKinds: "That file is not a picture dawg-code can use. Choose a PNG or a JPEG.",
   pictureTooLarge: "That picture is too large. Choose one under 20 MB.",
   pictureBroken: "That picture could not be opened. Choose another.",
+  pictureTooWide: "That picture is more than 8,192 pixels on a side. Choose a smaller one.",
   pictureAfter: (name: string, why: string) =>
     `${name} is made, but your picture was not kept. ${why}`,
 
@@ -210,6 +211,14 @@ export const WORDS = {
   // What went wrong, before the engine's own sentence. --------------------------------------------
   notChanged: (name: string) => `${name} was not changed`,
   notDeleted: (name: string) => `${name} was not deleted`,
+  deleteUnanswered: (name: string) =>
+    `There was no answer about deleting ${name}, and it is still here. Try again in a moment.`,
+  deleteUnknown: (name: string) =>
+    `There was no answer about deleting ${name}. Look for it in a moment before trying again.`,
+  forGoodTitle: (name: string) => `Delete ${name} for good?`,
+  forGoodText: (name: string) => `The Trash could not take ${name}, so nothing was deleted yet.`,
+  forGoodGoes: "Its chats, its memory and its folder are removed, and cannot be put back.",
+  forGoodConfirm: "Delete for good",
   notMoved: "The order was not saved",
 
   // The palette, the shortcuts and the menu bar. --------------------------------------------------

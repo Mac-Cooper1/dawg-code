@@ -11,9 +11,12 @@ import { createFakeBridge, type FakeBridge } from "./fake-bridge.ts";
 
 const open: { stop(): void }[] = [];
 
+/** The mock engine, or the fake one (which serves the mock engine's dawgs and records calls). */
+export type EngineLike = MockEngine | { serve(port: MessagePort): void };
+
 /** A store connected to `engine`, started, with the roster read. */
 export async function connectedStore(
-  engine: MockEngine,
+  engine: EngineLike,
   windowState: Partial<WindowState> = {},
   theme: ResolvedTheme = "dark",
 ): Promise<{ store: AppStoreApi; bridge: FakeBridge }> {
@@ -21,7 +24,8 @@ export async function connectedStore(
     settings: { appearance: theme },
     engine: {
       serve: (port) => {
-        engine.connect(createMessagePortTransport(port as unknown as MessagePortLike));
+        if ("serve" in engine) engine.serve(port);
+        else engine.connect(createMessagePortTransport(port as unknown as MessagePortLike));
       },
     },
     windowState,

@@ -1159,7 +1159,10 @@ const REACH: Record<MethodName, Reach> = {
   },
   "dawg.delete": {
     wire: [{ action: "deleteDawg", setup: team, call: (a) => a.deleteDawg(REX) }],
-    components: [{ file: "dawgs/DeleteDawg.tsx", action: "deleteDawg" }],
+    components: [
+      { file: "dawgs/DeleteDawg.tsx", action: "deleteDawg" },
+      { file: "dawgs/DeleteForGood.tsx", action: "deleteDawg" },
+    ],
   },
   "dawg.setSettings": {
     wire: [{ action: "moveDawg", setup: team, call: (a) => a.moveDawg(REX, 2) }],

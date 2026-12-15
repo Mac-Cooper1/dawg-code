@@ -104,9 +104,9 @@ export function dawgHandlers(
       await roster.changed();
       return { dawg };
     },
-    "dawg.delete": async ({ dawgId }) => {
+    "dawg.delete": async ({ dawgId, forGood }) => {
       try {
-        await chats.delete(dawgId);
+        await chats.delete(dawgId, { forGood: forGood === true });
       } finally {
         // Some of its files may be left, and it is off the list all the same.
         await roster.changed();

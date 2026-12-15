@@ -577,12 +577,12 @@ export class DawgChats {
    * Deletes a dawg: its chats here are closed first, a turn in one interrupted. Refused, with
    * nothing closed, while another process has one open.
    */
-  async delete(dawgId: string): Promise<void> {
+  async delete(dawgId: string, options: { forGood?: boolean } = {}): Promise<void> {
     await this.#inTurn(dawgId, async () => {
       const name = await this.#openElsewhere(dawgId);
       if (name !== null) throw refused(CHAT.stillOpen(name));
       for (const chat of this.#of(dawgId)) await chat.closeDeleted();
-      await this.#roster.store.delete(dawgId);
+      await this.#roster.store.delete(dawgId, options);
       this.#stores.delete(dawgId);
       this.#work.forget(dawgId);
     });

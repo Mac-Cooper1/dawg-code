@@ -847,7 +847,7 @@ const dawgSamples = {
     badResult: {},
   },
   "dawg.delete": {
-    params: { dawgId: dawg.id },
+    params: { dawgId: dawg.id, forGood: true },
     result: {},
     badParams: { dawgId: "rex" },
     badResult: null,

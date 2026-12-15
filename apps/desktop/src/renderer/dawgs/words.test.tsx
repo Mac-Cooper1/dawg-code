@@ -54,7 +54,8 @@ describe("the words of the Dawgs tab", () => {
     expect(words.filter((text) => text.includes("!"))).toEqual([]);
   });
 
-  it("say neither on any screen", async () => {
+  // It walks through eight screens: more than the default time on a busy machine.
+  it("say neither on any screen", { timeout: 30_000 }, async () => {
     const { store, user } = await dawgsWindow("dark", "five");
     const { actions } = store.getState();
     const seen: string[] = [pageWords()];

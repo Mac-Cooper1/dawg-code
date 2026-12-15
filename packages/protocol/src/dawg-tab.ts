@@ -115,6 +115,14 @@ export type DawgField = z.infer<typeof DawgFieldSchema>;
  * The field a refused `dawg.*` request is about, from the error's `data`, so a form can say it
  * there. Null when it is about no field, or one this version does not know.
  */
+/**
+ * True when a refused `dawg.delete` says the Trash could not take the dawg's folder, so nothing was
+ * deleted and `forGood` may be offered. Its error's `data` is `{ notTrashed: true }`.
+ */
+export function dawgNotTrashed(data: unknown): boolean {
+  return (data as { notTrashed?: unknown } | null | undefined)?.notTrashed === true;
+}
+
 export function refusedDawgField(data: unknown): DawgField | null {
   const field = (data as { field?: unknown } | null | undefined)?.field;
   const parsed = DawgFieldSchema.safeParse(field);

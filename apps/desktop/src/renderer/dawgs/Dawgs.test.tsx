@@ -3,8 +3,10 @@
  * screen and state: the switch, the roster and its menu, All dawgs (five, twenty, one that cannot be
  * read), the first visit, New dawg with a refusal, a dawg's page with its chat and About, deleting.
  */
+import { ErrorCodes, RpcError } from "@dawg/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { FakeEngine } from "../state/__fixtures__/fake-engine.ts";
 import { THEMES } from "../test/render.tsx";
 import { dawgsWindow } from "./testing.tsx";
 
@@ -233,6 +235,44 @@ describe.each(THEMES)("the Dawgs tab (%s)", (theme) => {
     expect(store.getState().layout.dawgs.place).toEqual({ kind: "all" });
     // Deleted here: no note about it.
     expect(store.getState().notices.map(({ text }) => text)).not.toContain("Rex was deleted.");
+  });
+
+  it("offers to delete for good when the Trash cannot take a dawg, behind its own question", async () => {
+    const engine = new FakeEngine();
+    engine.startWithTeam("five");
+    engine.overrides["dawg.delete"] = (params) => {
+      if (params.forGood === true) return engine.dawgs.delete(params.dawgId);
+      throw new RpcError(ErrorCodes.InvalidState, "The Trash could not take Moose.", {
+        notTrashed: true,
+      });
+    };
+    const { user } = await dawgsWindow(theme, "five", {}, engine);
+    await user.click(within(sidebar()).getByRole("button", { name: "More for Moose" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+    await user.click(
+      within(screen.getByRole("alertdialog", { name: "Delete Moose?" })).getByRole("button", {
+        name: "Delete",
+      }),
+    );
+    const again = await screen.findByRole("alertdialog", { name: "Delete Moose for good?" });
+    expect(again).toHaveTextContent("The Trash could not take Moose, so nothing was deleted yet.");
+    expect(again).toHaveTextContent("cannot be put back");
+    // Cancel has focus: Enter and Esc keep the dawg.
+    expect(within(again).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(row("Moose")).toBeInTheDocument();
+
+    await user.click(within(sidebar()).getByRole("button", { name: "More for Moose" }));
+    await user.click(screen.getByRole("menuitem", { name: "Delete…" }));
+    await user.click(
+      within(screen.getByRole("alertdialog", { name: "Delete Moose?" })).getByRole("button", {
+        name: "Delete",
+      }),
+    );
+    const question = await screen.findByRole("alertdialog", { name: "Delete Moose for good?" });
+    await user.click(within(question).getByRole("button", { name: "Delete for good" }));
+    await waitFor(() => expect(order()).not.toContain("Moose"));
+    expect(engine.callsOf("dawg.delete").at(-1)).toEqual({ dawgId: "d-moose000", forGood: true });
   });
 
   it("goes to All dawgs with a note when the open dawg is deleted elsewhere", async () => {

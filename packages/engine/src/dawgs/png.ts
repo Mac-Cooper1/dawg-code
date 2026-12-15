@@ -3,22 +3,21 @@
  * draws it afresh as a PNG of 256 by 256 pixels; this makes sure that is what arrives, and what is
  * read back later from a file anything may have written.
  *
- * What is kept is what makes up the image: the header, the palette, transparency and the pixels,
- * each put down again with a checksum of its own. Text, times, a colour profile or a place a photo
- * was taken never get through, and neither does anything after the end.
+ * Only what the window's canvas writes is taken: 8 bits a channel, colour with or without alpha,
+ * no palette, not interlaced, and every row's filter one of the five PNG has. What is kept is the
+ * header and the pixels, each put down again with a checksum of its own. Text, times, a colour
+ * profile, a place a photo was taken, frames of an animation, and anything after the end never
+ * get through.
  */
 import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { DAWG_IMAGE_MAX_BYTES, DAWG_IMAGE_PIXELS } from "@dawg/protocol";
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-/** What each colour type may have: its channels, and the bit depths a PNG allows it. */
-const COLOR_TYPES: Readonly<Record<number, { channels: number; depths: readonly number[] }>> = {
-  0: { channels: 1, depths: [1, 2, 4, 8, 16] },
-  2: { channels: 3, depths: [8, 16] },
-  3: { channels: 1, depths: [1, 2, 4, 8] },
-  4: { channels: 2, depths: [8, 16] },
-  6: { channels: 4, depths: [8, 16] },
-};
+/** The colour types a canvas writes, by their channels: RGB and RGBA, 8 bits each. */
+const CHANNELS: Readonly<Record<number, number>> = { 2: 3, 6: 4 };
+const DEPTH = 8;
+/** None, Sub, Up, Average, Paeth. */
+const FILTERS = 5;
 
 function chunk(type: string, data: Uint8Array): Buffer {
   const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
@@ -36,8 +35,6 @@ export function checkedPicture(bytes: Uint8Array): Buffer | null {
   if (!png.subarray(0, SIGNATURE.length).equals(SIGNATURE)) return null;
 
   let header: Buffer | null = null;
-  let palette: Buffer | null = null;
-  let transparency: Buffer | null = null;
   const pixels: Buffer[] = [];
   let at = SIGNATURE.length;
   let ended = false;
@@ -52,30 +49,26 @@ export function checkedPicture(bytes: Uint8Array): Buffer | null {
     const data = body.subarray(4);
     if ((type === "IHDR") !== (header === null)) return null;
     if (type === "IHDR") header = data;
-    else if (type === "PLTE") palette = data;
-    else if (type === "tRNS") transparency = data;
     else if (type === "IDAT") pixels.push(data);
     else if (type === "IEND") ended = true;
+    // A palette, transparency, or any other chunk the image cannot be shown without: a canvas
+    // writes none. The rest (text, times, profiles) is left behind.
+    else if (isCritical(type) || type === "tRNS") return null;
     at = end;
   }
 
-  if (header === null || header.length !== 13) return null;
+  if (header === null || header.length !== 13 || pixels.length === 0) return null;
   const size = DAWG_IMAGE_PIXELS;
   if (header.readUInt32BE(0) !== size || header.readUInt32BE(4) !== size) return null;
-  const depth = header.readUInt8(8);
-  const color = COLOR_TYPES[header.readUInt8(9)];
-  if (color === undefined || !color.depths.includes(depth)) return null;
-  // Compression, filter and interlacing: the app writes none of the others.
+  const channels = CHANNELS[header.readUInt8(9)];
+  if (header.readUInt8(8) !== DEPTH || channels === undefined) return null;
+  // Compression, filter method and interlacing: the app writes none of the others.
   if (header.readUInt8(10) !== 0 || header.readUInt8(11) !== 0 || header.readUInt8(12) !== 0) {
     return null;
   }
-  if (header.readUInt8(9) === 3 && palette === null) return null;
-  if (palette !== null && (palette.length === 0 || palette.length > 768 || palette.length % 3 > 0))
-    return null;
-  if (transparency !== null && transparency.length > 256) return null;
 
   // Every row: a filter's byte, then its pixels. Nothing less, and never more than that.
-  const row = 1 + Math.ceil((size * color.channels * depth) / 8);
+  const row = 1 + size * channels;
   let rows: Buffer;
   try {
     rows = inflateSync(Buffer.concat(pixels), { maxOutputLength: row * size });
@@ -83,13 +76,20 @@ export function checkedPicture(bytes: Uint8Array): Buffer | null {
     return null;
   }
   if (rows.length !== row * size) return null;
+  for (let at = 0; at < rows.length; at += row) {
+    if ((rows[at] ?? FILTERS) >= FILTERS) return null;
+  }
   return Buffer.concat([
     SIGNATURE,
     chunk("IHDR", header),
-    ...(palette === null ? [] : [chunk("PLTE", palette)]),
-    ...(transparency === null ? [] : [chunk("tRNS", transparency)]),
     // Packed again, so nothing can ride along behind the pixels.
     chunk("IDAT", deflateSync(rows)),
     chunk("IEND", Buffer.alloc(0)),
   ]);
+}
+
+/** A chunk whose name starts with a capital is one a reader must understand to show the image. */
+function isCritical(type: string): boolean {
+  const first = type.charCodeAt(0);
+  return first >= 0x41 && first <= 0x5a;
 }

@@ -16,12 +16,12 @@ describe("asking main for the Trash", () => {
     const [one, two] = sent.map(({ requestId }) => requestId);
     trash.receive({ type: "dawg-trashed", requestId: two ?? "", ok: false });
     trash.receive({ type: "dawg-trashed", requestId: one ?? "", ok: true });
-    await expect(first).resolves.toBeUndefined();
-    await expect(second).rejects.toThrow("could not be moved to the Trash");
+    await expect(first).resolves.toBe("taken");
+    await expect(second).resolves.toBe("refused");
   });
 
-  it("gives up when main never answers", async () => {
+  it("says the answer is late when main does not answer in time, so the engine looks itself", async () => {
     const trash = createDawgTrash(() => {}, 5);
-    await expect(trash.take("d-7k2m9x4q")).rejects.toThrow();
+    await expect(trash.take("d-7k2m9x4q")).resolves.toBe("late");
   });
 });

@@ -12,7 +12,7 @@ import type { ResolvedTheme, WindowState } from "../../shared/bridge.ts";
 import { App } from "../app/App.tsx";
 import { PlatformProvider } from "../app/platform.tsx";
 import { setBridgeForTests } from "../bridge/index.ts";
-import { connectedStore, stopConnected } from "../state/__fixtures__/connected.ts";
+import { connectedStore, type EngineLike, stopConnected } from "../state/__fixtures__/connected.ts";
 import type { FakeBridge } from "../state/__fixtures__/fake-bridge.ts";
 import { HOME } from "../state/__fixtures__/streams.ts";
 import { type AppStoreApi, AppStoreProvider } from "../state/store.ts";
@@ -29,7 +29,7 @@ afterEach(() => {
 export interface DawgsWindow {
   store: AppStoreApi;
   bridge: FakeBridge;
-  engine: MockEngine;
+  engine: EngineLike;
   user: ReturnType<typeof userEvent.setup>;
   /** Runs `change` on the engine as another window would: a second connection of its own. */
   elsewhere(): Promise<AppStoreApi>;
@@ -40,9 +40,12 @@ export async function dawgsWindow(
   theme: ResolvedTheme,
   team: MockTeamName | null,
   windowState: Partial<WindowState> = {},
+  /** Another engine in place of the mock one, as the fake engine with a team. */
+  given?: EngineLike,
 ): Promise<DawgsWindow> {
-  const engine = createMockEngine({ homeDir: HOME, speed: Number.POSITIVE_INFINITY, dawgs: team });
-  engines.push(engine);
+  const mock = createMockEngine({ homeDir: HOME, speed: Number.POSITIVE_INFINITY, dawgs: team });
+  engines.push(mock);
+  const engine = given ?? mock;
   const { store, bridge } = await connectedStore(
     engine,
     {

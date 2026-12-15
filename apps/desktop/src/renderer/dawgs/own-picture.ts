@@ -20,21 +20,76 @@ export class PictureRefused extends Error {
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG = [0xff, 0xd8, 0xff];
 
-async function kindOf(file: Blob): Promise<"image/png" | "image/jpeg" | null> {
-  const head = new Uint8Array(await file.slice(0, PNG.length).arrayBuffer());
-  const begins = (bytes: readonly number[]) => bytes.every((byte, index) => head[index] === byte);
+/** The most pixels on a side decoded: past that, a small file can still take a great deal. */
+export const MAX_PICTURE_SIDE = 8192;
+
+type Kind = "image/png" | "image/jpeg";
+
+function kindOf(bytes: Uint8Array): Kind | null {
+  const begins = (head: readonly number[]) => head.every((byte, index) => bytes[index] === byte);
   return begins(PNG) ? "image/png" : begins(JPEG) ? "image/jpeg" : null;
+}
+
+const u16 = (bytes: Uint8Array, at: number) => ((bytes[at] ?? 0) << 8) | (bytes[at + 1] ?? 0);
+const u32 = (bytes: Uint8Array, at: number) => u16(bytes, at) * 65_536 + u16(bytes, at + 2);
+
+/**
+ * The picture's size as its header gives it, read before anything decodes it. Null when the header
+ * cannot be read: a PNG's IHDR comes first, a JPEG's frame header after its other segments.
+ */
+export function sizeOf(bytes: Uint8Array, kind: Kind): { width: number; height: number } | null {
+  if (kind === "image/png") {
+    const ihdr = String.fromCharCode(...bytes.subarray(12, 16));
+    return bytes.length < 24 || ihdr !== "IHDR"
+      ? null
+      : { width: u32(bytes, 16), height: u32(bytes, 20) };
+  }
+  let at = 2;
+  while (at + 4 <= bytes.length) {
+    if (bytes[at] !== 0xff) return null;
+    const marker = bytes[at + 1] ?? 0;
+    // Fill bytes, and markers that stand alone.
+    if (marker === 0xff) {
+      at += 1;
+      continue;
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      at += 2;
+      continue;
+    }
+    // A start of frame (any but the three that are not): height, then width.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      if (at + 9 > bytes.length) return null;
+      return { width: u16(bytes, at + 7), height: u16(bytes, at + 5) };
+    }
+    // The pixels begin, or the file ends, before any frame says its size.
+    if (marker === 0xda || marker === 0xd9) return null;
+    at += 2 + u16(bytes, at + 2);
+  }
+  return null;
 }
 
 /** The picture in base64, as `dawg.setPicture` takes it. Rejects with `PictureRefused`. */
 export async function preparePicture(file: Blob): Promise<string> {
   if (file.size > MAX_IMAGE_BYTES) throw new PictureRefused(WORDS.pictureTooLarge);
-  const type = await kindOf(file).catch(() => null);
-  if (type === null) throw new PictureRefused(WORDS.pictureKinds);
+  const bytes = await file
+    .arrayBuffer()
+    .then((buffer) => new Uint8Array(buffer))
+    .catch(() => null);
+  const type = bytes === null ? null : kindOf(bytes);
+  if (bytes === null || type === null) throw new PictureRefused(WORDS.pictureKinds);
+  // Its size from its header, before anything decodes it.
+  const size = sizeOf(bytes, type);
+  if (size === null || size.width === 0 || size.height === 0) {
+    throw new PictureRefused(WORDS.pictureBroken);
+  }
+  if (size.width > MAX_PICTURE_SIDE || size.height > MAX_PICTURE_SIDE) {
+    throw new PictureRefused(WORDS.pictureTooWide);
+  }
   let bitmap: ImageBitmap;
   try {
     // Named by what it is, so the browser decodes it as that and nothing else.
-    bitmap = await createImageBitmap(new Blob([file], { type }));
+    bitmap = await createImageBitmap(new Blob([bytes], { type }));
   } catch {
     throw new PictureRefused(WORDS.pictureBroken);
   }

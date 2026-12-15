@@ -1,8 +1,7 @@
 import type { DawgState, SubagentColor } from "@dawg/protocol";
-import type { CSSProperties } from "react";
+import { type CSSProperties, useState } from "react";
 import { agentColorValue } from "../lib/agents.ts";
-import { imageKey } from "../state/dawg-actions.ts";
-import type { FormPicture } from "../state/dawgs.ts";
+import { type FormPicture, imageKey } from "../state/dawgs.ts";
 import { useAppStore } from "../state/store.ts";
 import styles from "./DawgPicture.module.css";
 import { HEADS, headName } from "./heads.ts";
@@ -43,7 +42,10 @@ export function DawgPicture(props: DawgPictureProps) {
   const saved = useAppStore((store) =>
     picture.kind === "image" ? store.dawgs.images[imageKey(dawgId, picture.id)] : undefined,
   );
-  const image = picture.kind === "chosen" ? picture.image : saved;
+  const given = picture.kind === "chosen" ? picture.image : saved;
+  // One the browser cannot show is the drawing instead, as one on its way is.
+  const [broken, setBroken] = useState<string | null>(null);
+  const image = given !== undefined && given !== "" && given !== broken ? given : undefined;
   // An image on its way, or one that cannot be read, is the app's own head meanwhile.
   const color = picture.kind === "drawing" ? picture.color : "blue";
   const mark = MARKS[state];
@@ -57,7 +59,12 @@ export function DawgPicture(props: DawgPictureProps) {
       aria-hidden="true"
     >
       {image ? (
-        <img className={styles.image} src={`data:image/png;base64,${image}`} alt="" />
+        <img
+          className={styles.image}
+          src={`data:image/png;base64,${image}`}
+          alt=""
+          onError={() => setBroken(image)}
+        />
       ) : (
         <Head name={picture.kind === "drawing" ? picture.drawing : "bulldog"} size={size} />
       )}

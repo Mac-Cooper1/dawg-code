@@ -8,8 +8,11 @@ import type { HostToMain, MainToHost } from "../shared/engine-host-messages.ts";
 const TRASH_TIMEOUT_MS = 60_000;
 
 export interface DawgTrash {
-  /** Resolves once the folder is in the Trash. Rejects when main could not move it. */
-  take(dawgId: string): Promise<void>;
+  /**
+   * "taken" once the folder is in the Trash, "refused" when main could not move it, "late" when
+   * main did not answer in time: the engine then looks for itself (engine dawgs/store.ts).
+   */
+  take(dawgId: string): Promise<"taken" | "refused" | "late">;
   receive(message: Extract<MainToHost, { type: "dawg-trashed" }>): void;
 }
 
@@ -17,24 +20,23 @@ export function createDawgTrash(
   send: (message: HostToMain) => void,
   timeoutMs = TRASH_TIMEOUT_MS,
 ): DawgTrash {
-  const waiting = new Map<string, (ok: boolean) => void>();
+  const waiting = new Map<string, (answer: "taken" | "refused" | "late") => void>();
   let asked = 0;
   return {
     take(dawgId) {
       asked += 1;
       const requestId = `trash-${asked}`;
-      return new Promise((resolve, reject) => {
-        const done = (ok: boolean) => {
+      return new Promise((resolve) => {
+        const done = (answer: "taken" | "refused" | "late") => {
           clearTimeout(timer);
           waiting.delete(requestId);
-          if (ok) resolve();
-          else reject(new Error("The dawg's folder could not be moved to the Trash."));
+          resolve(answer);
         };
-        const timer = setTimeout(() => done(false), timeoutMs);
+        const timer = setTimeout(() => done("late"), timeoutMs);
         waiting.set(requestId, done);
         send({ type: "dawg-trash", requestId, dawgId });
       });
     },
-    receive: ({ requestId, ok }) => waiting.get(requestId)?.(ok),
+    receive: ({ requestId, ok }) => waiting.get(requestId)?.(ok ? "taken" : "refused"),
   };
 }

@@ -259,6 +259,7 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     setDawgMode: vi.fn(done),
     setDawgPaused: vi.fn(done),
     deleteDawg: vi.fn(async () => true),
+    keepDawg: vi.fn(),
     editDawg: vi.fn(),
     putBackDawg: vi.fn(),
     saveDawg: vi.fn(done),

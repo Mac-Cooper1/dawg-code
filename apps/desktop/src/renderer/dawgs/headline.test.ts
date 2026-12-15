@@ -27,7 +27,31 @@ const CASES: readonly [what: string, states: DawgState[], text: string][] = [
   ["one that waits", ["waiting-for-model"], "Rex is waiting for the model."],
   ["everybody resting", many(5, "resting"), "Everyone is resting."],
   ["everybody paused", many(5, "paused"), "Everyone is paused."],
-  ["some paused, the rest resting", ["paused", "resting", "paused"], "Everyone is resting."],
+  // Paused ones are named or counted, never called resting.
+  ["one paused, one resting", ["paused", "resting"], "Rex is paused. Scout is resting."],
+  [
+    "some paused, the rest resting",
+    ["paused", "resting", "paused"],
+    "Rex and Biscuit are paused. Scout is resting.",
+  ],
+  [
+    "one paused, many resting",
+    ["paused", ...many(4, "resting")],
+    "Rex is paused. The others are resting.",
+  ],
+  [
+    "many paused, one resting",
+    [...many(5, "paused"), "resting"],
+    "Rex, Scout and three more are paused. Pepper is resting.",
+  ],
+  [
+    "many paused, many resting",
+    [...many(4, "paused"), ...many(4, "resting")],
+    "Rex, Scout and two more are paused. The others are resting.",
+  ],
+  // While others work, a paused one is not news: the mockup leaves it out.
+  ["paused beside one at work", ["paused", "working"], "Scout is working."],
+  ["paused beside one that needs you", ["needs-you", "paused"], "Rex needs you."],
   ["two at work", ["working", "working"], "Rex and Scout are working."],
   ["one of several at work", ["resting", "working", "paused"], "Scout is working."],
   ["three at work", many(3, "working"), "Rex, Scout and Biscuit are working."],
@@ -75,7 +99,17 @@ const CASES: readonly [what: string, states: DawgState[], text: string][] = [
     ],
     "Scout and Olive need you. Four more are working.",
   ],
+  [
+    "one at work, four waiting for the model",
+    ["working", ...many(4, "waiting-for-model")],
+    "Rex is working. Four more are waiting for the model.",
+  ],
   ["twenty, all resting", many(20, "resting"), "Everyone is resting."],
+  [
+    "twenty, two of them paused",
+    [...many(2, "paused"), ...many(18, "resting")],
+    "Rex and Scout are paused. The others are resting.",
+  ],
   ["twenty, fourteen at work", [...many(14, "working"), ...many(6, "resting")], "14 are working."],
 ];
 

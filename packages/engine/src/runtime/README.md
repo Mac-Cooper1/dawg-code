@@ -537,10 +537,13 @@ Phase 6 (docs/specs/phase-6-dawgs.md); the code is in `../dawgs`.
 - **The Dawgs tab** (milestone 4): `settings.json` beside the dawgs' folders holds the person's order
   (`settings.ts`: version 1, read with a size limit and a schema, fields it does not know kept, a
   newer or broken file left alone and said). A picture of the person's own is `picture.png` in the
-  dawg's folder: `png.ts` takes only a 256 by 256 PNG, checks every chunk, and writes it again with
-  only the chunks it needs, so nothing else the file held is kept. `dawg.delete` hands the folder to
-  `EngineOptions.takeDawgAway` when the app gives one (the desktop moves it to the Trash), and
-  refuses if the folder is still there afterwards. A refusal of one field says which in its error's
+  dawg's folder: `png.ts` takes only what the window's canvas writes (a 256 by 256 PNG, 8-bit RGB or
+  RGBA, no palette or transparency chunk, every row's filter one PNG has), checks every chunk, and
+  writes it again with only the header and the pixels, so nothing else the file held is kept. `dawg.delete` hands the folder to
+  `EngineOptions.takeDawgAway` when the app gives one (the desktop moves it to the Trash). If the
+  folder is still there afterwards, nothing is deleted and the refusal's `data` is
+  `{ notTrashed: true }`; `forGood` then removes it as the command line does. When the app's answer
+  came late, the engine looks for the folder to go for a while before saying either. A refusal of one field says which in its error's
   `data.field`.
 - **Words**: every text a person can read about dawgs is in `words.ts`, the starting roles and the
   output of `dawg dawgs` included. A test there refuses the two words a dawg is never called.

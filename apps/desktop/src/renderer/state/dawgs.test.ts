@@ -3,11 +3,18 @@
  * order, the forms; and, on the mock engine, what the window keeps when the engine goes away, what
  * it keeps across a launch, and that looking runs nothing.
  */
-import type { Dawg, DawgStartingRole, RosterEvent } from "@dawg/protocol";
+import {
+  type Dawg,
+  type DawgStartingRole,
+  ErrorCodes,
+  type RosterEvent,
+  RpcError,
+} from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockEngine, type MockEngine } from "../../mock-engine/index.ts";
 import { WindowStateSchema } from "../../shared/bridge.ts";
 import { connectedStore, stopConnected } from "./__fixtures__/connected.ts";
+import { FakeEngine } from "./__fixtures__/fake-engine.ts";
 import { HOME } from "./__fixtures__/streams.ts";
 import {
   ALL_DAWGS,
@@ -16,6 +23,7 @@ import {
   changedFields,
   type DawgsState,
   emptyForm,
+  imageKey,
   isFormTouched,
   movedTo,
   NO_DAWGS,
@@ -258,5 +266,139 @@ describe("on the mock engine", () => {
     expect(state.layout.dawgs.place).toMatchObject({ kind: "dawg", dawgId: REX.id, page: "about" });
     expect(state.dawgs.edits[REX.id]?.fields).toEqual({ role: "Organiser" });
     expect(state.dawgs.form).toMatchObject({ name: "Hazel", description: "Plans the week." });
+  });
+});
+
+describe("on the fake engine, which records what is sent", () => {
+  const REX_ID = "d-rex00000";
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAE=";
+  afterEach(() => stopConnected());
+  const fake = () => {
+    const engine = new FakeEngine();
+    engine.startWithTeam("five");
+    return engine;
+  };
+
+  it("asks again for a picture it could not read once the engine is back, and keeps no blank", async () => {
+    const engine = fake();
+    engine.dawgs.setPicture({ dawgId: REX_ID, image: PNG });
+    let fails = true;
+    engine.overrides["dawg.picture"] = (params) => {
+      if (fails) throw new RpcError(ErrorCodes.InternalError, "The disk is busy.");
+      return engine.dawgs.picture(params.dawgId);
+    };
+    const { store, bridge } = await connectedStore(engine);
+    store.getState().actions.setView("dawgs");
+    await vi.waitFor(() => expect(engine.callsOf("dawg.picture")).toHaveLength(1));
+    const { picture } = store.getState().dawgs.dawgs[REX_ID] ?? {};
+    const key = imageKey(REX_ID, picture?.kind === "image" ? picture.id : undefined);
+    // Not taken for "no picture": nothing is kept, and it is not asked again on every change.
+    expect(store.getState().dawgs.images[key]).toBeUndefined();
+    store.getState().actions.searchDawgs("r");
+    expect(engine.callsOf("dawg.picture")).toHaveLength(1);
+    fails = false;
+    bridge.restartEngine();
+    await vi.waitFor(() => expect(store.getState().dawgs.images[key]).toBe(PNG));
+  });
+
+  it("lets a gone dawg's images go with it", async () => {
+    const engine = fake();
+    engine.dawgs.setPicture({ dawgId: REX_ID, image: PNG });
+    const { store } = await connectedStore(engine);
+    store.getState().actions.setView("dawgs");
+    await vi.waitFor(() => expect(Object.values(store.getState().dawgs.images)).toEqual([PNG]));
+    await store.getState().actions.deleteDawg(REX_ID);
+    expect(store.getState().dawgs.images).toEqual({});
+  });
+
+  it("keeps the place of a dawg in the Trash when the order changes", async () => {
+    const engine = fake();
+    const { store } = await connectedStore(engine);
+    const gone = "d-gone0000";
+    const order = [REX_ID, gone, "d-scout000", "d-biscuit0", "d-moose000", "d-juniper0"];
+    store.setState({ dawgs: { ...store.getState().dawgs, order } });
+    await store.getState().actions.moveDawg("d-juniper0", 0);
+    expect(engine.callsOf("dawg.setSettings").at(-1)?.order).toEqual([
+      "d-juniper0",
+      gone,
+      REX_ID,
+      "d-scout000",
+      "d-biscuit0",
+      "d-moose000",
+    ]);
+  });
+
+  it("makes a copy from the dawg it copies, sending only what was changed on top", async () => {
+    const engine = fake();
+    const { store } = await connectedStore(engine);
+    const { actions } = store.getState();
+    const from = { kind: "dawg", dawgId: REX_ID } as const;
+    await actions.newDawg(from);
+    actions.changeNewDawg({ name: "Rexie" });
+    await actions.makeDawg();
+    const [plain] = engine.callsOf("dawg.create");
+    expect(plain).toMatchObject({ name: "Rexie", from });
+    for (const field of ["role", "description", "instructions", "tools", "skills"]) {
+      expect(plain).not.toHaveProperty(field);
+    }
+    await actions.newDawg(from);
+    actions.changeNewDawg({ name: "Rexo", role: "Organiser" });
+    await actions.makeDawg();
+    const changed = engine.callsOf("dawg.create").at(-1);
+    expect(changed).toMatchObject({ name: "Rexo", from, role: "Organiser" });
+    expect(changed).not.toHaveProperty("description");
+  });
+
+  it("asks about deleting for good when the Trash cannot take a dawg, and does so when told", async () => {
+    const engine = fake();
+    engine.overrides["dawg.delete"] = (params) => {
+      if (params.forGood !== true) {
+        throw new RpcError(
+          ErrorCodes.InvalidState,
+          "The Trash could not take Rex, so nothing was deleted.",
+          {
+            notTrashed: true,
+          },
+        );
+      }
+      return engine.dawgs.delete(params.dawgId);
+    };
+    const { store } = await connectedStore(engine);
+    const { actions } = store.getState();
+    expect(await actions.deleteDawg(REX_ID)).toBe(false);
+    expect(store.getState().dawgs.forGood).toBe(REX_ID);
+    expect(store.getState().notices).toEqual([]);
+    expect(REX_ID in store.getState().dawgs.dawgs).toBe(true);
+    actions.keepDawg();
+    expect(store.getState().dawgs.forGood).toBeNull();
+    expect(await actions.deleteDawg(REX_ID, { forGood: true })).toBe(true);
+    expect(engine.callsOf("dawg.delete").at(-1)).toEqual({ dawgId: REX_ID, forGood: true });
+    expect(REX_ID in store.getState().dawgs.dawgs).toBe(false);
+  });
+
+  it("looks again when a delete had no answer, before saying it went or did not", async () => {
+    const engine = fake();
+    let deletes = true;
+    engine.overrides["dawg.delete"] = (params) => {
+      if (deletes) engine.dawgs.delete(params.dawgId);
+      throw new RpcError(ErrorCodes.RequestTimeout, "No answer.");
+    };
+    const { store } = await connectedStore(engine);
+    const { actions } = store.getState();
+    expect(await actions.deleteDawg(REX_ID)).toBe(true);
+    expect(store.getState().notices).toEqual([]);
+    deletes = false;
+    expect(await actions.deleteDawg("d-scout000")).toBe(false);
+    expect(store.getState().notices.map(({ text }) => text)).toEqual([
+      "There was no answer about deleting Scout, and it is still here. Try again in a moment.",
+    ]);
+    // When looking gets no answer either, it says neither.
+    engine.overrides["dawg.get"] = () => {
+      throw new RpcError(ErrorCodes.RequestTimeout, "No answer.");
+    };
+    expect(await actions.deleteDawg("d-moose000")).toBe(false);
+    expect(store.getState().notices.map(({ text }) => text)).toContain(
+      "There was no answer about deleting Moose. Look for it in a moment before trying again.",
+    );
   });
 });

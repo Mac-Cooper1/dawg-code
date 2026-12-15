@@ -1,10 +1,20 @@
 import { useAppStore } from "../state/store.ts";
 import { AllDawgs } from "./AllDawgs.tsx";
 import { DawgPage } from "./DawgPage.tsx";
+import { DeleteForGood } from "./DeleteForGood.tsx";
 import { NewDawg } from "./NewDawg.tsx";
 
 /** The main column on the Dawgs side: everybody, the form for a new one, or one dawg's page. */
 export function DawgsMain() {
+  return (
+    <>
+      <Shown />
+      <DeleteForGood />
+    </>
+  );
+}
+
+function Shown() {
   const place = useAppStore((state) => state.layout.dawgs.place);
   const dawg = useAppStore((state) =>
     place.kind === "dawg" ? state.dawgs.dawgs[place.dawgId] : undefined,

@@ -310,7 +310,16 @@ export const DawgSetInstructionsMethod = {
  * Deletes a dawg's whole folder, for good, or to the Trash where the engine was given one to use
  * (the app's was). Works on one that cannot be read, too.
  */
-export const DawgDeleteMethod = { params: DawgIdParamsSchema, result: z.object({}) };
+export const DawgDeleteMethod = {
+  params: DawgIdParamsSchema.extend({
+    /**
+     * Added (milestone 4): removes the folder as the command line does, where the engine would
+     * move it to the Trash. For after the Trash could not take it (`dawgNotTrashed`).
+     */
+    forGood: z.boolean().optional(),
+  }),
+  result: z.object({}),
+};
 
 export const DawgStartingRolesMethod = {
   params: z.object({}),

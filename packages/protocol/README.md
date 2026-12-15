@@ -130,7 +130,7 @@ or forked on this connection; a connection receives events for the sessions it h
 | `dawg.create` *added* | Makes a dawg. What is given wins over what `from` supplies | `name`, `role?` and `description?` (required unless `from` supplies them), `from?` (`{kind: "startingRole", id}` or `{kind: "dawg", dawgId}`), `handle?`, `instructions?`, `picture?`, `tools?`, `skills?`, `effort?`, `model?` | `dawg`. `InvalidParams` in words for a line or a handle that cannot be used, `InvalidState` when there are 24 |
 | `dawg.update` *added* | Changes the fields given | `dawgId`, and any of `name`, `handle`, `role`, `description`, `picture`, `tools`, `skills`, `effort`, `model`, `mode` (never `bypassPermissions`), `paused` | `dawg`. `InvalidState` for one that cannot be read |
 | `dawg.setInstructions` *added* | Replaces a dawg's instructions (at most 32 KB) | `dawgId`, `instructions` | `dawg` |
-| `dawg.delete` *added* | Deletes a dawg's whole folder, one that cannot be read too: for good, or to the Trash where the engine was given one (the app's is) | `dawgId` | `{}` |
+| `dawg.delete` *added* | Deletes a dawg's whole folder, one that cannot be read too: for good, or to the Trash where the engine was given one (the app's is). When the Trash cannot take it, nothing is deleted and the error's `data` is `{ notTrashed: true }` (`dawgNotTrashed`); `forGood` then removes it as the command line does | `dawgId`, `forGood?` | `{}` |
 | `dawg.startingRoles` *added* | The roles that come with dawg-code | none | `roles: {id, role, description, instructions, tools, picture?, names?}[]` |
 | `dawg.settings` *added* | What holds for every dawg (milestone 4: `dawg-tab.ts`): the order the person gave the roster | none | `settings: {order}` (ids; a dawg not in it comes last), `problem` (why the saved ones cannot be read) or null |
 | `dawg.setSettings` *added* | Changes the settings given | `order?` | as `dawg.settings`. `InvalidState` while the saved ones cannot be read |
@@ -365,5 +365,6 @@ received before the first listener is added are held for it.
 - For dawgs: `DAWG_LIMITS` (every limit on a record), `checkDawgLine` (a name, a role or a
   description, trimmed and counted as a person counts, or what is wrong with it as data), and the
   rules of a handle (`writtenDawgHandle`, `dawgHandleProblem`, `dawgHandleFromName`). Since
-  milestone 4 also `freeDawgColor` (the colour a new dawg gets) and `refusedDawgField`: a refused
-  `dawg.*` request carries the field it is about in its error's `data` (`{ field: "handle" }`).
+  milestone 4 also `freeDawgColor` (the colour a new dawg gets), `dawgNotTrashed` (a delete the
+  Trash could not take) and `refusedDawgField`: a refused `dawg.*` request carries the field it is
+  about in its error's `data` (`{ field: "handle" }`).

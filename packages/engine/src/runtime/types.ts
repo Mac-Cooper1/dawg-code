@@ -103,7 +103,7 @@ export interface EngineOptions {
    * Added (Phase 6, milestone 4): takes a deleted dawg's folder away by its id, in place of
    * removing it for good: the app moves it to the Trash (../dawgs/store.ts).
    */
-  takeDawgAway?: (dawgId: string) => Promise<void>;
+  takeDawgAway?: (dawgId: string) => Promise<"taken" | "refused" | "late">;
   /** The person's home directory: user settings, instruction files and `~` in rules. */
   homeDir: string;
   models: ModelProvider;
