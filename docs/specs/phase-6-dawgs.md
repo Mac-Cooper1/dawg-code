@@ -871,7 +871,28 @@ Not built yet.
 
 #### Milestone 6: handoffs that wait
 
-Not built yet.
+Built 2026-12-15. Engine `dawgs/handoffs.ts` (`DawgSend`, the chain, the card), `team.ts` (the teammates in the prompt, `DawgList`), `line.ts`, and `DawgChats.openRun`; protocol `dawg-handoffs.ts`; desktop `transcript/HandoffRow.tsx`, `cards/HandoffGrantCard.tsx`, `dawgs/HandoffGrants.tsx`, `settings/DawgsPage.tsx`; `dawg dawgs grant --dawg`.
+
+What it settled:
+
+- **Fields, no methods.** `turn.started.dawgRun` (`{cause, from}`; all four causes are named now, since one added later would break older clients, and only `handoff` is sent), `SubagentInfo.dawg`, `PermissionRequest.dawg` and `.dawgGrant`, `DawgSettings.hopsPerChain`, a handoff grant (`dawg.grant` with `{kind: "dawg", dawgId}` or `"all"`) and `DawgGrants.dawgs`. A handoff is listed among the sender's subagents as `handoff-N`; `session.replay` reads its run and `subagent.stop` stops it. Pictures are not sent: a client has them from the roster.
+- **A run** is a session in the teammate's `runs/` (meta `dawg: {id, kind: "run"}`), opened as the teammate is, prompt, tools, mode, rules, confinement and memory, with nothing of the sender's. The handoff holds it: it is never in the engine's open sessions, so no connection resumes, forks or deletes it. Its first turn has a note of dawg-code's naming the sender before the sender's words, and begins as holding text from outside (milestone 3's rule for network commands and writing MCP tools). Auto mode's check never reads the run's prompt as the person's; it reads the person's messages of the chat that started the chain, as a subagent's check does.
+- **Asks.** A run's permission requests and its MCP servers' requests for input, its subagents' too, are raised in the chat that started the chain under the teammate's name. Nothing is raised in the run itself; questions and plans are not raised (the tool is told nobody can answer, and the teammate puts what it needs in its answer). One unanswered after the wait limit (60 minutes, or the teammate's `budgets.askWaitMinutes`) is refused and the run goes on.
+- **The card** is raised by `DawgSend` itself, outside the permission check, so no rule, hook, mode or auto mode's check sees it, in any mode, `dontAsk` included. "Always" writes `grants.dawgs` in the sender's record and nothing else; rules in the answer are ignored. The sender's own tool call is judged as `Agent`'s is: only a deny or ask rule naming `DawgSend` touches it. In plan mode nothing is handed over.
+- **A chain** is one turn of a chat and everything it sets off. Its hops are the Dawgs settings' (or the origin dawg's `budgets.hopsPerChain`), at most 4; no dawg is in it twice, the one that started it included, so a dawg handed more than one part gets them in one message; at most eight handoffs, or `budgets.handoffsPerChain`. Each call's checks and card come one at a time in the order of the calls, so the first are handed over at a limit and the person sees one card at a time; the runs then go side by side where the model has seats, the sender lending its own.
+- **In line.** Handoffs to one teammate run one at a time in this engine, in order; one still in line at the wait limit returns to its sender. A paused teammate refuses, at the call and again when its turn comes.
+- **The prompt.** The teammates come after the dawg's instructions and `ABOUT.md`, only when there are others: each one's handle, name, role and description, and "You may hand it work" or "The person is asked first"; a dawg whose tools leave out `DawgSend` is told it cannot hand work. `DawgList` gives the same with each one's state. `DawgList` and `DawgSend` are a sixth tool group, "Hand out work", which the record's list may leave out.
+- **Remembered.** The teammate's work log gets an entry (who asked, the message quoted line by line, how it ended); its chats get one note at their next turn, a new chat included, naming the log.
+- **In the app.** The row and the card as the mockup shows them; "Show work" opens the run in the subagent panel, its first turn drawn as the sender's message; the Tasks pane's "Handed to teammates"; the roster's "Working for Rex", "Waiting for Scout" and "Needs you: hand work to Moose"; About's "May hand work to" (given at once, as the mode is); Settings → Dawgs with the hop limit and the sandbox's honest line.
+
+Left:
+
+- The line, the runs and the roster's lines are per engine: a `dawg` in a terminal and the app do not see each other's runs.
+- A chat's note about runs comes from what this engine ran: after a restart only the work log has it.
+- After a restart a handoff that was at work shows stopped; its run stays in its folder. Run transcripts are kept for good until the runner's retention (milestone 12).
+- Auto mode's check is not given the sender's message as another dawg's words beside the person's; it only never counts as theirs.
+- A grant taken back does not stop a handoff already made.
+- Settings → Dawgs has the hop limit; the limit of handoffs in a chain is the record's budget alone.
 
 #### Milestone 7: group chats
 

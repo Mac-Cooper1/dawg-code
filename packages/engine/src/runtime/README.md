@@ -685,6 +685,41 @@ keeps a `ConfinedSession` (`../dawgs/confined-session.ts`) that it asks at each 
   reached through `ToolSearch` and `CallMcpTool`. `engine.chats.grant` and `revoke` write the record
   and call `confinementChanged()` on the dawg's open chats.
 
+## Handoffs
+
+Phase 6, milestone 6 (docs/specs/phase-6-dawgs.md, "Handoffs"); the code is `../dawgs/handoffs.ts`,
+with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a time per teammate).
+
+- **The tools.** A dawg's chat and its runs offer `DawgList` and `DawgSend` (`RuntimeInit.team`),
+  after its list of tools; nothing else does. A subagent never gets them; a fork keeps its parent's
+  tool list for its cache, and its `DawgSend` is refused, as a subagent's `Agent` call is.
+- **A run.** `DawgSend` waits: the work is a run of the teammate, a session the engine opens in the
+  teammate's `runs/` with `DawgChats.openRun` (`dawg: {id, kind: "run"}` in its meta record), as
+  the teammate is: its prompt, tools, mode, rules, confinement and memory. It is held by the handoff
+  (`RuntimeInit.run`), never in the engine's open sessions, so no connection resumes, forks, renames
+  or deletes it; `replay` reads it while it works and from its folder after. Its first turn's note
+  says whose words follow, and `turn.started.dawgRun` marks it; that turn begins as holding text
+  from outside, and auto mode's check reads the person's messages of the chat that started the
+  chain, never the run's prompt.
+- **Asks.** Nothing is raised in a run itself. Its permission requests (and its subagents') go to
+  the chat that started the chain, labelled `request.dawg`; one unanswered after the wait limit
+  (`limits.handoffWaitMs`, 60 minutes) is refused and the run goes on. An MCP server's request for
+  input goes there too; questions and plans are not raised.
+- **The grant and the card.** A teammate the sender's record does not name in `grants.dawgs` raises
+  `request.dawgGrant` in the chat that started the chain, from the tool itself: no rule, hook, mode or
+  check sees it. "Always" writes the grant to the sender's record. Nobody to ask: refused.
+- **Limits.** A chain is one turn of a chat and everything it sets off. A run at the chain's hops
+  (the Dawgs settings' `hopsPerChain`, or the origin dawg's `budgets.hopsPerChain`, at most 4)
+  cannot hand on; no dawg is in a chain twice; at most `budgets.handoffsPerChain` (8) handoffs. A
+  paused teammate refuses. Each call's checks and card come one at a time, in the order of the
+  calls; the runs then go side by side where the model has seats (`../agents/seats.ts`), the sender
+  lending its own. Handoffs to one teammate run one at a time; one still in line at the wait limit
+  returns to its sender.
+- **Shown.** Each handoff is a `subagent.updated` in the sender's session with `agent.dawg`; the
+  subagent manager leaves those to the handoffs. The roster says "Working for Rex" for the teammate
+  and "Waiting for Scout" for the sender. When a run ends, the teammate's work log gets an entry
+  (`DawgChats.ran`), and its chats a note at their next turn, from what this engine ran.
+
 ## Not here
 
 Slash commands (`session.command`) and their registry; filing worktree sessions under a separate

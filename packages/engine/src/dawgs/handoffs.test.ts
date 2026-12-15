@@ -3,19 +3,12 @@
  * two teammates and brings back both answers; each run is the teammate's own, and nothing of the
  * sender's is lent.
  */
-import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LoggedEvent } from "../runtime/event-log.ts";
-import {
-  type Body,
-  type ChatHarness,
-  MAIN,
-  say,
-  startChats,
-  systemOf,
-} from "./__fixtures__/chats.ts";
+import { type ChatHarness, MAIN, say, startChats, systemOf } from "./__fixtures__/chats.ts";
 import * as fixtures from "./__fixtures__/handoffs.ts";
 
 let h: ChatHarness;
@@ -41,13 +34,25 @@ describe("a handoff that waits", () => {
     const { rex, scout, biscuit } = await team();
     await grant(rex, scout, biscuit);
     await h.engine.dawgs.store.update(biscuit, { mode: "acceptEdits" });
+    // Rex's own rules close writing to it, and Biscuit's to Biscuit: each run has its own.
+    const denyWrites = (id: string) =>
+      h.engine.dawgs.store.confine(id, (record) => ({
+        rules: { ...record.rules, deny: ["Write"] },
+      }));
+    await denyWrites(rex);
+    await denyWrites(biscuit);
     lane(
       "scout",
       "scout",
       toolCall("Write", { file_path: "found.md", content: "Nine changes.\n" }),
       text("Nine changes people will notice."),
     );
-    lane("biscuit", "biscuit", text("One page, in the past tense."));
+    lane(
+      "biscuit",
+      "biscuit",
+      toolCall("Write", { file_path: "notes.md", content: "Notes.\n" }),
+      text("One page, in the past tense."),
+    );
     h.mock.addReplies(
       {
         toolCalls: [
@@ -99,9 +104,14 @@ describe("a handoff that waits", () => {
     expect(systemOf(toScout)).toContain(h.of(scout, "home"));
     expect(systemOf(toScout)).not.toContain(h.of(rex, "home"));
     expect(systemOf(bodiesOf("biscuit")[0])).toContain("Biscuit's own rule: past tense only.");
-    // What Scout wrote is in its home, not Rex's.
+    // What Scout wrote is in its home, not Rex's: Rex's rule against writing is not Scout's.
     expect(await readFile(h.of(scout, "home", "found.md"), "utf8")).toBe("Nine changes.\n");
     expect(await readdir(h.of(rex, "home"))).not.toContain("found.md");
+    // Biscuit's own rule holds in its run, though Biscuit's mode would have let it write.
+    expect(JSON.stringify(h.ofType(biscuitRun as string, "tool.finished")[0]?.payload)).toContain(
+      '"outcome":"denied"',
+    );
+    expect(await readdir(h.of(biscuit, "home"))).not.toContain("notes.md");
     // Each run has its dawg's mode, whatever Rex's is.
     const firstState = async (id: string, run: string) =>
       (await readFile(h.of(id, "runs", `${run}.jsonl`), "utf8"))
@@ -185,7 +195,7 @@ describe("who may hand work to whom", () => {
 
   it("is never answered by a mode that asks nobody, and once is once", async () => {
     h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
-    const { rex, scout } = await team();
+    const { rex } = await team();
     await h.engine.dawgs.store.update(rex, { mode: "dontAsk" });
     lane("scout", "scout", text("Done."));
     h.mock.addReplies(

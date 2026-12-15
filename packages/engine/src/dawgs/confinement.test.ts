@@ -80,7 +80,7 @@ describe("a dawg's confinement", () => {
     expect(c.hosts).toEqual([]);
     expect(c.commandsHeld).toBe(true);
     expect(c.allowsServer("github")).toBe(false);
-    expect(c.grants()).toEqual({ folders: [], hosts: [], mcp: [] });
+    expect(c.grants()).toEqual({ folders: [], hosts: [], mcp: [], dawgs: [] });
     const part = c.permission({ output: ["/out"], outsideText: false });
     expect(part).toMatchObject({ own: [c.home], closed: [dataRoot], reachesHosts: false });
     expect(part.open).toContain(c.home);

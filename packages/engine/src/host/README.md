@@ -65,6 +65,10 @@ dawg's (`../dawgs/chat-commands.ts`). `session.setMode` on a chat changes the da
 connection with one of its chats open gets `session.updated`. `dawg.delete` closes the dawg's chats
 first: their connections get `session.deleted`.
 
+Milestone 6: a handoff is listed among the session's subagents (`subagent.updated` with
+`agent.dawg`); `subagent.stop` with its `agentId` (`handoff-N`) stops its run, and `session.replay`
+with the run's id reads it. A run is never open on a connection.
+
 `dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
 (`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their
 next call. `dawg.get` answers with the grants, a folder that is gone or became a link marked

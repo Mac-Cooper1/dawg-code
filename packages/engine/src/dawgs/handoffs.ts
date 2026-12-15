@@ -468,6 +468,9 @@ export class DawgHandoffs {
     if (ctx.signal.aborted) controller.abort();
     else ctx.signal.addEventListener("abort", forward, { once: true });
     const { signal } = controller;
+    // The teammate's own limit on waiting, where the person set one.
+    const minutes = teammate.budgets.askWaitMinutes;
+    const waitMs = minutes === undefined ? host.waitMs : minutes * 60_000;
     const link: DawgRunLink = {
       chain,
       depth: (host.link?.depth ?? 0) + 1,
@@ -475,7 +478,7 @@ export class DawgHandoffs {
       note: HANDOFFS.fromTeammate({ name: sender.name, handle: sender.handle }),
       label: labelOf(teammate),
       asked,
-      waitMs: host.waitMs,
+      waitMs,
     };
     // The sender waits from now on, so its seat is lent: the run takes it when its turn comes.
     const seats = seatsFor(host.scheduler());
@@ -526,9 +529,9 @@ export class DawgHandoffs {
       this.#emit(handoff);
 
       // One at a time for each teammate, in order.
-      const entered = await team.lines.enter(teammate.id, signal, host.waitMs);
+      const entered = await team.lines.enter(teammate.id, signal, waitMs);
       if (entered.kind === "late") {
-        const why = HANDOFFS.stillInLine(teammate.name, Math.round(host.waitMs / 60_000));
+        const why = HANDOFFS.stillInLine(teammate.name, Math.round(waitMs / 60_000));
         this.#end(handoff, { status: "failed", error: why });
         return text(why, true);
       }
