@@ -15,7 +15,7 @@
  */
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { parseSlashCommand } from "@dawg/engine";
+import { CHAT, type Engine, parseSlashCommand } from "@dawg/engine";
 import {
   type Client,
   type EngineEvent,
@@ -52,7 +52,7 @@ import {
   workflowLines,
 } from "./render.ts";
 import { editorCommand, openInEditor, rewindInteractively } from "./rewind.ts";
-import { openSession, runErrorFrom } from "./session.ts";
+import { openChat, openSession, runErrorFrom, type Talk } from "./session.ts";
 import { type Running, start } from "./start.ts";
 import { redrawStatusRows, statusLineRows } from "./status-line.ts";
 import { approveProjectCode, askProjectCode, hookLine, skippedLine } from "./trust.ts";
@@ -147,7 +147,12 @@ class RequestClosed extends Error {
   override name = "RequestClosed";
 }
 
-export async function runInteractive(options: CliOptions, io: Io): Promise<number> {
+export async function runInteractive(
+  options: CliOptions,
+  io: Io,
+  /** Phase 6: the chat with a dawg to open, in place of a session (./dawgs-chat.ts). */
+  talk: Talk | null = null,
+): Promise<number> {
   const err = (line: string) => io.stderr.write(`${line}\n`);
   const out = (text: string) => io.stdout.write(text);
   const verbose = options.verbose ? err : () => {};
@@ -343,7 +348,7 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
         });
       }
     };
-    if (options.resume === null) await consent(cwd);
+    if (options.resume === null && talk === null) await consent(cwd);
     // Round 5: the first turn of each session, to follow one an agent's initialPrompt starts.
     const firstTurns = new Map<string, string>();
     const stopFirstTurns = client.onEvent((event) => {
@@ -351,11 +356,15 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
         firstTurns.set(event.payload.sessionId, event.payload.turnId);
       }
     });
-    current = await openSession(client, options, cwd, err, io.cwd);
-    if (options.resume !== null) await consent(current.session.projectDir);
+    current =
+      talk === null
+        ? await openSession(client, options, cwd, err, io.cwd)
+        : await openChat(client, options, talk, err);
+    if (options.resume !== null || talk !== null) await consent(current.session.projectDir);
     err(
-      `dawg ${cliVersion()}: ${current.modelInfo?.id ?? "model"} in ${current.session.cwd}, ` +
-        `session ${current.session.id}, ${current.session.mode} mode${asAgent(current)}.`,
+      talkingWith(running.engine, current) ??
+        `dawg ${cliVersion()}: ${current.modelInfo?.id ?? "model"} in ${current.session.cwd}, ` +
+          `session ${current.session.id}, ${current.session.mode} mode${asAgent(current)}.`,
     );
     err("Type /help for commands, /exit to quit. Ctrl+C interrupts a turn.");
     schedules = current.schedules;
@@ -538,7 +547,11 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
           return;
         }
         // `/memory import` shows what it would copy and asks here (round 4, ./memory-import.ts).
-        if (command !== null && command.name === "memory" && /^import$/i.test(command.args)) {
+        if (
+          command?.name === "memory" &&
+          /^import$/i.test(command.args) &&
+          session.session.dawg === undefined
+        ) {
           await importMemoryInteractively(client, session.session, {
             line: (text) => view.line(text),
             ask: async (question) => {
@@ -592,7 +605,10 @@ export async function runInteractive(options: CliOptions, io: Io): Promise<numbe
           if (result.openedSession !== null) {
             current = result.openedSession;
             schedules = current.schedules;
-            err(`Session ${current.session.id} in ${current.session.cwd}${asAgent(current)}.`);
+            err(
+              (running && talkingWith(running.engine, current)) ??
+                `Session ${current.session.id} in ${current.session.cwd}${asAgent(current)}.`,
+            );
           }
           if (result.turnId !== null) await follow(sessionId, result.turnId);
           else if (compacting) await follow(sessionId, "compaction");
@@ -916,6 +932,18 @@ class View {
         break;
     }
   }
+}
+
+/** Phase 6: who the person talks with, in a chat with a dawg; null in a session of dawg's own. */
+function talkingWith(engine: Engine, { session, modelInfo }: SessionSnapshot): string | null {
+  const record = engine.get(session.id)?.dawg?.record;
+  if (record === undefined) return null;
+  return CHAT.talkingWith({
+    who: CHAT.who(record.name, record.handle, record.role),
+    main: session.dawg?.main === true,
+    model: modelInfo?.id ?? null,
+    mode: session.mode,
+  });
 }
 
 /** Round 5: ", as the reviewer agent" for a session run as an agent, for its opening line. */

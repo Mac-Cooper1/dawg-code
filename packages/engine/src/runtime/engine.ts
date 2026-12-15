@@ -28,6 +28,8 @@ import { childPaths, parentOfChild } from "../agents/store.ts";
 import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/index.ts";
 import type { RequestPriority } from "../contracts/model.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
+import { DawgChats } from "../dawgs/chats.ts";
+import type { DawgRole } from "../dawgs/role.ts";
 import { DawgRoster } from "../dawgs/roster.ts";
 import { DawgStore } from "../dawgs/store.ts";
 import { AppWorktreeHooks } from "../hooks/app-worktrees.ts";
@@ -61,7 +63,7 @@ import type { EngineContext } from "./context.ts";
 import { gatherEnvironment } from "./environment.ts";
 import { RuntimeError } from "./errors.ts";
 import { EventLog, type LoggedEvent, type ReplayPage } from "./event-log.ts";
-import { SessionRuntime } from "./session.ts";
+import { type RuntimeInit, SessionRuntime } from "./session.ts";
 import { loadSessionSettings } from "./settings-reload.ts";
 import { readSidecar, type Sidecar, writeSidecar } from "./sidecar.ts";
 import { eventsFromRecords, promptSeqOf, promptSeqs } from "./transcript.ts";
@@ -80,10 +82,21 @@ function defaultNewId(kind: IdKind): string {
   return `${kind}-${randomUUID()}`;
 }
 
+/** Phase 6: where a stored session is kept: with its project's sessions, or with its dawg's chats. */
+interface Place {
+  store: SessionStore;
+  /** What it is filed under there: its working directory. */
+  cwd: string;
+  /** The dawg whose chat it is, or null. */
+  dawgId: string | null;
+}
+
 export class Engine {
   readonly store: SessionStore;
   /** Added (Phase 6): the dawgs, and who watches them (../dawgs). */
   readonly dawgs: DawgRoster;
+  /** Added (Phase 6, milestone 2): their chats (../dawgs/chats.ts). */
+  readonly chats: DawgChats;
   readonly #ctx: EngineContext;
   readonly #open = new Map<string, SessionRuntime>();
   readonly #listeners = new Set<(event: LoggedEvent) => void>();
@@ -138,11 +151,12 @@ export class Engine {
         await lsp?.refreshAll();
       },
     });
-    this.store = new SessionStore({
+    const storeOptions = {
       root: options.storeRoot,
       now: () => new Date(clock()),
       ...(options.durability === undefined ? {} : { durability: options.durability }),
-    });
+    };
+    this.store = new SessionStore(storeOptions);
     this.dawgs = new DawgRoster({
       store: new DawgStore({ dataRoot: options.storeRoot, now: clock }),
       now: clock,
@@ -230,9 +244,18 @@ export class Engine {
       },
       onClosed: (runtime) => {
         if (this.#open.get(runtime.id) === runtime) this.#open.delete(runtime.id);
+        this.chats.closed(runtime);
       },
       services: () => ({ searchProvider: webSearch() }),
     };
+    this.chats = new DawgChats(this.dawgs, {
+      ctx: this.#ctx,
+      newStore: (folder) => new SessionStore({ ...storeOptions, folder }),
+      get: (sessionId) => this.#open.get(sessionId),
+      openSessions: () => this.openSessions(),
+      start: ({ writer, ...init }) => this.#start(writer, init.dawg.home, init),
+      summary: (place, stored) => this.#summaryOf(place, stored),
+    });
   }
 
   /** Events of every session open in this engine. Returns a function that stops them. */
@@ -608,8 +631,8 @@ export class Engine {
       if (options.capabilities !== undefined) live.setCapabilities(options.capabilities);
       return live;
     }
-    const cwd = await this.#locate(sessionId);
-    return this.#openStored(cwd, sessionId, options, null);
+    const place = await this.#locate(sessionId);
+    return this.#openStored(place, sessionId, options, null);
   }
 
   /**
@@ -618,40 +641,47 @@ export class Engine {
    */
   async forkSession(sessionId: string, options: ForkSessionOptions = {}): Promise<SessionRuntime> {
     this.#assertNotDeleting(sessionId);
-    const cwd = await this.#locate(sessionId);
+    const place = await this.#locate(sessionId);
+    const { store, cwd } = place;
     if (options.cwd !== undefined && path.resolve(options.cwd) !== cwd) {
       throw new RuntimeError(
         "InvalidState",
         "A fork runs in its parent's working directory; a different one is not supported yet.",
       );
     }
-    const parent = await this.store.read(cwd, sessionId);
+    const parent = await store.read(cwd, sessionId);
     const point: ForkPoint = options.point ?? { position: "end" };
     const live = this.#open.get(sessionId);
     const atSeq = forkSeq(parent.records, point, live?.activePromptSeq ?? null);
     const parentTitle = parent.snapshot.state.title;
     const title = options.title ?? (parentTitle === null ? null : `${parentTitle} (fork)`);
-    const id = await this.store.fork(cwd, sessionId, { atSeq, title });
+    const id = await store.fork(cwd, sessionId, { atSeq, title });
     // The fork's file history is its parent's: turns it did not copy come along hidden, so
     // restoring files still undoes them (../checkpoints).
     await live?.checkpointsIdle();
     await CheckpointStore.copy(
-      path.join((await this.store.paths(cwd, sessionId)).dir, "file-history"),
-      path.join((await this.store.paths(cwd, id)).dir, "file-history"),
+      path.join((await store.paths(cwd, sessionId)).dir, "file-history"),
+      path.join((await store.paths(cwd, id)).dir, "file-history"),
       (turnId) => {
         const seq = promptSeqOf(turnId);
         return seq !== null && seq <= atSeq;
       },
     ).catch(() => {});
+    // Phase 6: a fork of a chat is another chat of the same dawg.
+    const { dawgId } = place;
+    if (dawgId !== null) {
+      await this.chats.forked({ ...place, dawgId }, sessionId, id);
+      return this.chats.resume(dawgId, id, options, point);
+    }
     // A fork belongs to its parent's project.
     const parentProject =
       live?.projectDir ??
-      (await readSidecar((await this.store.paths(cwd, sessionId)).dir))?.projectDir ??
+      (await readSidecar((await store.paths(cwd, sessionId)).dir))?.projectDir ??
       cwd;
     // Phase 6, milestone 10: what is made from background work is background work.
     const priority = options.priority ?? live?.priority;
     return this.#openStored(
-      cwd,
+      place,
       id,
       { ...options, ...(priority === undefined ? {} : { priority }) },
       point,
@@ -673,7 +703,9 @@ export class Engine {
         .list(project, { includeArchived: options.includeArchived ?? false })
         .catch(() => [] as StoredSummary[]);
       for (const s of stored) {
-        const summary = await this.#summaryOf(project, s);
+        // Phase 6: whatever is filed here, a dawg's chat is listed under its dawg only.
+        if (s.dawg !== undefined) continue;
+        const summary = await this.#summaryOf({ store: this.store, cwd: project }, s);
         if (summary !== null) all.push(summary);
       }
     }
@@ -696,18 +728,18 @@ export class Engine {
     this.#assertNotDeleting(sessionId);
     const live = this.#open.get(sessionId);
     if (live !== undefined) return live.rename(title);
-    const cwd = await this.#locate(sessionId);
-    await this.#withStoreErrors(() => this.store.rename(cwd, sessionId, title));
-    return this.#storedSummary(cwd, sessionId);
+    const { store, cwd, dawgId } = await this.#locate(sessionId);
+    await this.#withStoreErrors(() => store.rename(cwd, sessionId, title));
+    return this.#storedSummary({ store, cwd, dawgId }, sessionId);
   }
 
   async archiveSession(sessionId: string, archived = true): Promise<ProtocolSummary> {
     this.#assertNotDeleting(sessionId);
     const live = this.#open.get(sessionId);
     if (live !== undefined) return live.setArchived(archived);
-    const cwd = await this.#locate(sessionId);
-    await this.#withStoreErrors(() => this.store.archive(cwd, sessionId, archived));
-    return this.#storedSummary(cwd, sessionId);
+    const { store, cwd, dawgId } = await this.#locate(sessionId);
+    await this.#withStoreErrors(() => store.archive(cwd, sessionId, archived));
+    return this.#storedSummary({ store, cwd, dawgId }, sessionId);
   }
 
   /**
@@ -728,10 +760,10 @@ export class Engine {
   }
 
   async #delete(sessionId: string): Promise<void> {
-    const cwd = await this.#locate(sessionId);
+    const { store, cwd } = await this.#locate(sessionId);
     await this.#open.get(sessionId)?.closeDeleted();
     try {
-      await this.store.delete(cwd, sessionId);
+      await store.delete(cwd, sessionId);
     } catch (error) {
       if (error instanceof SessionStoreError && error.code === "not-found") {
         throw new RuntimeError("SessionNotFound", `No session ${sessionId}.`, { cause: error });
@@ -763,12 +795,12 @@ export class Engine {
     if (live !== undefined) return live.eventsAfter(afterSeq, limit);
     const child = await this.#replayChild(sessionId, afterSeq, limit);
     if (child !== null) return child;
-    const cwd = await this.#locate(sessionId);
-    const paths = await this.store.paths(cwd, sessionId);
+    const { store, cwd } = await this.#locate(sessionId);
+    const paths = await store.paths(cwd, sessionId);
     const file = path.join(paths.dir, EVENTS_FILE);
     if (EventLog.hasEvents(file)) return EventLog.read(file, afterSeq, limit);
     // No log yet: describe the transcript, numbered as opening the session would number it.
-    const { records } = await this.store.read(cwd, sessionId);
+    const { records } = await store.read(cwd, sessionId);
     const events = eventsFromRecords(records).map((e, i) => ({
       event: e.event,
       payload: { sessionId, seq: i + 1, time: e.time, ...(e.fields as Record<string, unknown>) },
@@ -783,6 +815,16 @@ export class Engine {
   }
 
   /**
+   * Phase 6: the person changes a session's mode. A chat's is its dawg's, so it changes in the
+   * dawg's record and in every chat with it.
+   */
+  async setMode(runtime: SessionRuntime, mode: PermissionMode): Promise<PermissionMode> {
+    if (runtime.dawg === null) return runtime.setMode(mode);
+    await this.chats.setMode(runtime, runtime.dawg, mode);
+    return runtime.mode;
+  }
+
+  /**
    * `/clear`: closes the session and opens a new one in the same directory with the same mode,
    * model, effort and directories. The old session stays stored and resumable.
    */
@@ -791,6 +833,8 @@ export class Engine {
     if (old === undefined)
       throw new RuntimeError("InvalidState", `Session ${sessionId} is not open.`);
     if (old.busy) throw new RuntimeError("SessionBusy", "A turn is running.");
+    // Phase 6: a chat is followed by another chat of its dawg, in its place.
+    if (old.dawg !== null) return this.chats.clear(old, old.dawg);
     const model = old.modelSetting;
     const effort = old.effort;
     const options: NewSessionOptions = {
@@ -830,7 +874,7 @@ export class Engine {
   // -------------------------------------------------------------------------------------------
 
   async #openStored(
-    cwd: string,
+    { cwd, dawgId }: Place,
     sessionId: string,
     options: ResumeSessionOptions,
     forkPoint: ForkPoint | null,
@@ -838,6 +882,11 @@ export class Engine {
     projectFallback: string = cwd,
   ): Promise<SessionRuntime> {
     this.#assertNotDeleting(sessionId);
+    // Phase 6: a chat is opened as its dawg's, whoever asks for it by its id (../dawgs/chats.ts).
+    if (dawgId !== null) {
+      await this.chats.assertOwnSetup(dawgId, options);
+      return this.chats.resume(dawgId, sessionId, options, forkPoint);
+    }
     const ctx = this.#ctx;
     // Added (round 4): `--agents` with `--resume`, read whole before the session opens.
     const sessionAgents = sessionAgentsOf(options.agents);
@@ -954,14 +1003,17 @@ export class Engine {
       startNotices?: string[];
       /** Added (round 7 follow-up): its structured output, for this opening. */
       output?: StructuredOutput;
-    },
+      /** Added (Phase 6): a dawg's chat: its role, what it replaces, and where it is kept. */
+      dawg?: DawgRole;
+      ctx?: EngineContext;
+    } & Pick<RuntimeInit, "memory" | "skills" | "pluginParts" | "outputStyle">,
   ): Promise<SessionRuntime> {
-    const ctx = this.#ctx;
+    const ctx = init.ctx ?? this.#ctx;
     const sessionId = writer.sessionId;
     let log: EventLog | null = null;
     try {
-      const { records } = await this.store.read(cwd, sessionId);
-      const paths = await this.store.paths(cwd, sessionId);
+      const { records } = await ctx.store.read(cwd, sessionId);
+      const paths = await ctx.store.paths(cwd, sessionId);
       log = EventLog.open(path.join(paths.dir, EVENTS_FILE), sessionId, ctx.clock);
       if (log.lastSeq === 0 && records.length > 1) {
         // A fork, or a session written without events: describe its transcript once.
@@ -1000,6 +1052,11 @@ export class Engine {
         ...(init.mainAgent === undefined ? {} : { mainAgent: init.mainAgent }),
         ...(init.startNotices === undefined ? {} : { startNotices: init.startNotices }),
         ...(init.output === undefined ? {} : { output: init.output }),
+        ...(init.dawg === undefined ? {} : { dawg: init.dawg }),
+        ...(init.memory === undefined ? {} : { memory: init.memory }),
+        ...(init.skills === undefined ? {} : { skills: init.skills }),
+        ...(init.pluginParts === undefined ? {} : { pluginParts: init.pluginParts }),
+        ...(init.outputStyle === undefined ? {} : { outputStyle: init.outputStyle }),
       });
       this.#open.set(sessionId, runtime);
       return runtime;
@@ -1027,8 +1084,8 @@ export class Engine {
     if (live !== undefined) return live.eventsAfter(afterSeq, limit);
     let dir: string;
     try {
-      const cwd = await this.#locate(parent.parentId);
-      dir = (await this.store.paths(cwd, parent.parentId)).dir;
+      const { store, cwd } = await this.#locate(parent.parentId);
+      dir = (await store.paths(cwd, parent.parentId)).dir;
     } catch {
       return null;
     }
@@ -1043,19 +1100,25 @@ export class Engine {
     return { events: [], lastSeq: 0, hasMore: false };
   }
 
-  /** The working directory a stored session is filed under. */
-  async #locate(sessionId: string): Promise<string> {
+  /** Where a stored session is, and the working directory it is filed under there. */
+  async #locate(sessionId: string): Promise<Place> {
     const live = this.#open.get(sessionId);
-    if (live !== undefined) return live.cwd;
+    if (live !== undefined) {
+      return { store: live.store, cwd: live.cwd, dawgId: live.dawg?.id ?? null };
+    }
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(sessionId)) {
       throw new RuntimeError("SessionNotFound", `No session ${sessionId}.`);
     }
+    // Phase 6: looked for first, so a copy of a chat among the projects' sessions never stands in
+    // for it.
+    const chat = await this.chats.find(sessionId);
+    if (chat !== null) return chat;
     const root = path.join(this.#ctx.storeRoot, "projects");
     const folders = await readdir(root).catch(() => [] as string[]);
     for (const folder of folders) {
       const file = path.join(root, folder, "sessions", `${sessionId}.jsonl`);
       const cwd = await readMetaCwd(file);
-      if (cwd !== null) return cwd;
+      if (cwd !== null) return { store: this.store, cwd, dawgId: null };
     }
     throw new RuntimeError("SessionNotFound", `No session ${sessionId}.`);
   }
@@ -1076,17 +1139,22 @@ export class Engine {
     return out;
   }
 
-  async #summaryOf(project: string, s: StoredSummary): Promise<ProtocolSummary | null> {
+  async #summaryOf(
+    place: Omit<Place, "dawgId">,
+    s: StoredSummary,
+  ): Promise<ProtocolSummary | null> {
     const live = this.#open.get(s.id);
     if (live !== undefined) return live.summary();
     if (s.cwd === null || s.damaged !== null) return null;
-    const paths = await this.store.paths(project, s.id);
+    const paths = await place.store.paths(place.cwd, s.id);
     const sidecar = await readSidecar(paths.dir);
+    // Phase 6: a chat is in its dawg's home as it is now, wherever the data root was before.
+    const chat = s.dawg !== undefined;
     return {
       id: s.id,
       title: s.title,
-      cwd: s.cwd,
-      projectDir: sidecar?.projectDir ?? s.cwd,
+      cwd: chat ? place.cwd : s.cwd,
+      projectDir: chat ? place.cwd : (sidecar?.projectDir ?? s.cwd),
       createdAt: Date.parse(s.createdAt),
       lastActivityAt: Date.parse(s.lastActivity),
       status: storedStatus(sidecar, s.status === "error"),
@@ -1105,9 +1173,14 @@ export class Engine {
     };
   }
 
-  async #storedSummary(cwd: string, sessionId: string): Promise<ProtocolSummary> {
-    const { snapshot } = await this.store.read(cwd, sessionId);
-    const paths = await this.store.paths(cwd, sessionId);
+  async #storedSummary({ store, cwd, dawgId }: Place, sessionId: string): Promise<ProtocolSummary> {
+    if (dawgId !== null) {
+      const chats = await this.chats.list(dawgId, true);
+      const chat = chats.find(({ id }) => id === sessionId);
+      if (chat !== undefined) return chat;
+    }
+    const { snapshot } = await store.read(cwd, sessionId);
+    const paths = await store.paths(cwd, sessionId);
     const sidecar = await readSidecar(paths.dir);
     return {
       id: sessionId,
@@ -1189,7 +1262,9 @@ async function readMetaCwd(file: string): Promise<string | null> {
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     const text = buffer.subarray(0, bytesRead).toString("utf8");
     const line = text.slice(0, text.indexOf("\n") === -1 ? text.length : text.indexOf("\n"));
-    const meta = JSON.parse(line) as { type?: unknown; cwd?: unknown };
+    const meta = JSON.parse(line) as { type?: unknown; cwd?: unknown; dawg?: unknown };
+    // Phase 6: a dawg's chat that lies here was copied, and is never opened as a plain session.
+    if (meta.dawg !== undefined) return null;
     return meta.type === "meta" && typeof meta.cwd === "string" ? meta.cwd : null;
   } catch {
     return null;

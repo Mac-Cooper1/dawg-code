@@ -20,7 +20,8 @@ export function sidebarOrder(
 ): SidebarOrderGroup[] {
   const query = search.trim().toLowerCase();
   const ordered = Object.values(sessions)
-    .filter((session) => !session.summary.archived)
+    // Phase 6: a chat with a dawg belongs to the Dawgs tab, however it was opened.
+    .filter((session) => !session.summary.archived && session.summary.dawg === undefined)
     .sort(
       (a, b) => b.summary.lastActivityAt - a.summary.lastActivityAt || a.id.localeCompare(b.id),
     );

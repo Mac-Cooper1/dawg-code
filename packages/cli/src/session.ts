@@ -8,6 +8,7 @@ import {
 } from "@dawg/engine";
 import {
   type Client,
+  type DawgChatChoice,
   ErrorCodes,
   type MethodParams,
   RpcError,
@@ -167,6 +168,32 @@ export async function openSession(
   if (options.effort !== null && options.effort !== snapshot.session.effort) {
     const { effort } = await client.request("session.setEffort", {
       sessionId: id,
+      effort: options.effort,
+    });
+    snapshot = { ...snapshot, session: { ...snapshot.session, effort } };
+  }
+  const warning = contextWindowWarning(snapshot.modelInfo?.contextWindow ?? 0);
+  if (warning !== null) log(warning);
+  return snapshot;
+}
+
+/** Phase 6 (./dawgs-chat.ts): which chat an interactive run is in, in place of a session of its own. */
+export interface Talk {
+  dawgId: string;
+  chat: DawgChatChoice;
+}
+
+/** Phase 6: opens the chat, as `openSession` opens a session. */
+export async function openChat(
+  client: Client,
+  options: CliOptions,
+  { dawgId, chat }: Talk,
+  log: (line: string) => void,
+): Promise<SessionSnapshot> {
+  let snapshot = await client.request("dawg.openChat", { dawgId, chat });
+  if (options.effort !== null && options.effort !== snapshot.session.effort) {
+    const { effort } = await client.request("session.setEffort", {
+      sessionId: snapshot.session.id,
       effort: options.effort,
     });
     snapshot = { ...snapshot, session: { ...snapshot.session, effort } };

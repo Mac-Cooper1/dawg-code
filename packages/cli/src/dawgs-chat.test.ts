@@ -1,0 +1,139 @@
+/**
+ * Phase 6, milestone 2: `dawg dawgs chat`, through the real command against the scripted model: who
+ * the person talks with, the same main chat the next time, what the dawg learned in the next chat,
+ * and no way around its role from `--resume` or `--continue`.
+ */
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { DawgStore } from "@dawg/engine";
+import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
+import { afterEach, describe, expect, it } from "vitest";
+import { type Harness, startHarness } from "./__fixtures__/harness.ts";
+import { EXIT } from "./exit-codes.ts";
+
+let h: Harness;
+afterEach(() => h?.close());
+
+const REX = { name: "Rex", role: "Researcher", description: "Finds and reads sources." };
+/** Titles have a lane of their own. */
+const script = (...replies: ScriptReply[]) => ({
+  replies,
+  lanes: { title: { match: { hasTools: false }, replies: Array(6).fill(text("Batteries")) } },
+});
+
+async function start(...replies: ScriptReply[]) {
+  h = await startHarness({ script: script(...replies), mock: { contextWindow: 100_000 } });
+  const { record } = await new DawgStore({ dataRoot: h.dawgHome }).create(REX);
+  const folder = path.join(h.dawgHome, "dawgs", record.id);
+  const chat = (args: string[], stdin = "") =>
+    h.run(["dawgs", "chat", ...args, "--endpoint", h.mock.baseUrl], { stdin });
+  const chats = async () =>
+    (await readdir(path.join(folder, "chats"))).filter((name) => name.endsWith(".jsonl"));
+  return { id: record.id, folder, chat, chats };
+}
+
+const main = () => h.mock.chatRequests.filter((request) => request.lane === "main");
+/** The system message of the main conversation's request `n`, from 0; -1 is the last. */
+const system = (n: number) =>
+  JSON.stringify(h.mock.messages(h.mock.chatRequests.indexOf(main().at(n) as never))[0]);
+
+describe("dawg dawgs chat", () => {
+  it("talks in the main chat, and goes on with it the next time", async () => {
+    const { folder, chat, chats } = await start(text("Hello Ada."), text("You said hello."));
+    const first = await chat(["rex"], "Hello\n");
+    expect(first.code).toBe(EXIT.ok);
+    expect(first.stdout).toContain("Hello Ada.");
+    expect(first.stderr).toContain("Your main chat with Rex (@rex), Researcher.");
+    expect(first.stderr).toContain("Mode: default.");
+
+    const again = await chat(["@rex", "What", "did I say?"]);
+    expect(again.stdout).toContain("You said hello.");
+    const messages = JSON.stringify(main()[1]?.body);
+    expect(messages).toContain("Hello Ada.");
+    expect(messages).toContain("What did I say?");
+    expect(await chats()).toHaveLength(1);
+    // Nothing of it is filed with the coding sessions.
+    expect(await readdir(path.join(h.dawgHome, "projects")).catch(() => [])).toEqual([]);
+    expect(await readdir(path.join(folder, "home"))).toEqual([]);
+  });
+
+  it("knows in a new chat what it noted in the main one, and lists both", async () => {
+    const { id, folder, chat, chats } = await start();
+    const index = path.join(folder, "memory", "MEMORY.md");
+    h.mock.addReplies(
+      toolCall("Write", { file_path: index, content: "- Ada likes short answers\n" }),
+      text("Noted."),
+      text("Short."),
+    );
+    // Its memory needs no permission: nobody is asked, and nothing waits for an answer.
+    const noted = await chat(["rex"], "Remember that I like short answers\n/memory\n/status\n");
+    expect(noted.stdout).not.toContain("Allow?");
+    expect(await readFile(index, "utf8")).toContain("short answers");
+    expect(noted.stdout).toContain(`What Rex remembers is in ${path.join(folder, "memory")}`);
+    expect(noted.stdout).toContain("Dawg: Rex (@rex), Researcher");
+
+    const other = await chat([id, "--new"], "How do I like them?\n/resume\n/init\n");
+    expect(other.stderr).toContain("A chat with Rex (@rex), Researcher.");
+    expect(other.stdout).toContain("Other chats with Rex:");
+    expect(other.stdout).toContain("(main chat)");
+    expect(other.stderr).toContain("/init is for coding sessions");
+    expect(system(-1)).toContain("Ada likes short answers");
+    expect(await chats()).toHaveLength(2);
+  });
+
+  it("opens a chat as its dawg's with --resume, and never with --continue", async () => {
+    const { folder, chat, chats } = await start(
+      text("Hi."),
+      text("Still Rex."),
+      text("I am dawg."),
+    );
+    await chat(["rex"], "Hello\n");
+    const session = (await chats())[0]?.replace(".jsonl", "") ?? "";
+    const endpoint = ["--endpoint", h.mock.baseUrl];
+    const resumed = await h.run(["-p", "--resume", session, ...endpoint, "Who are you?"]);
+    expect(resumed.stdout).toBe("Still Rex.\n");
+    expect(system(1)).toBe(system(0));
+    expect(system(1)).toContain("You are Rex");
+
+    // In the dawg's own home there is still no session to continue.
+    const home = path.join(folder, "home");
+    const fresh = await h.run(["-p", "--continue", "--cwd", home, ...endpoint, "And you?"]);
+    expect(fresh.stderr).toContain("No earlier session");
+    expect(system(2)).not.toContain("You are Rex");
+
+    const asked = [
+      "-p",
+      "--resume",
+      session,
+      "--mcp-config",
+      '{"mcpServers":{}}',
+      ...endpoint,
+      "x",
+    ];
+    const refused = await h.run(asked);
+    expect(refused.code).toBe(EXIT.usage);
+    expect(refused.stderr).toContain("Rex works with its own setup");
+    const bypass = ["-p", "--resume", session, "--dangerously-skip-permissions", ...endpoint, "x"];
+    expect((await h.run(bypass)).stderr).toContain("never works in bypassPermissions mode");
+  });
+
+  it("says at once what it cannot do, before any model starts", async () => {
+    const { chat } = await start();
+    const none = await chat(["scout"]);
+    expect(none).toMatchObject({ code: EXIT.usage, stdout: "" });
+    expect(none.stderr).toBe("dawg dawgs: There is no dawg @scout.\n");
+    expect((await chat([])).stderr).toContain("Say which dawg");
+    const options = await chat(["rex", "--permission-mode", "plan", "--add-dir", h.project]);
+    expect(options.code).toBe(EXIT.usage);
+    expect(options.stderr).toContain("A chat does not take --permission-mode, --add-dir");
+    const help = await h.run(["dawgs", "chat", "--help"]);
+    expect(help.code).toBe(EXIT.ok);
+    expect(help.stdout).toContain("dawg dawgs chat <handle>");
+    expect(h.mock.chatRequests).toHaveLength(0);
+    await mkdir(path.join(h.dawgHome, "dawgs", "d-00000000"), { recursive: true });
+    await writeFile(path.join(h.dawgHome, "dawgs", "d-00000000", "dawg.json"), "{");
+    const broken = await chat(["d-00000000"]);
+    expect(broken.code).toBe(EXIT.error);
+    expect(broken.stderr).toContain("cannot be used");
+  });
+});

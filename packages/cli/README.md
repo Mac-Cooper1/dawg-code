@@ -11,6 +11,7 @@ dawg serve [options]             the engine protocol on standard input and outpu
 dawg acp [options]               the Agent Client Protocol on standard input and output, for editors
 dawg compat [path] [--json]      what dawg makes of a Claude Code setup
 dawg plugin <command>            install and manage plugins and marketplaces
+dawg dawgs chat <handle>         talk with a dawg
 dawg dawgs <command>             make, list, change and delete dawgs
 dawg auto-mode <command>         show, review and reset auto mode's rules
 ```
@@ -387,6 +388,17 @@ Exit code 0 when done (also a declined `rm`), 2 for bad usage, a name or a handl
 used, or an unknown dawg, 1 when a dawg cannot be used (made by a newer dawg-code, or broken), there
 are 24 already, or the disk refused, 130 for Ctrl+C at a question.
 
+## `dawg dawgs chat`
+
+`dawg dawgs chat <handle> [message]` is interactive mode in a chat with a dawg (Phase 6): its main
+chat, the one that goes on from last time, or with `--new` another beside it. The first line says
+who you are talking with. The model options are `dawg`'s (`--endpoint`, `--model`, `--model-file`,
+`--context-size`, `--effort`); what would give the chat a folder, rules or a mode of its own
+(`--cwd`, `--add-dir`, `--permission-mode`, `--allowedTools`, `--resume`, `-p` and the like) is
+refused, since the dawg has its own. `/resume` lists and opens its other chats, `/memory` shows
+where it keeps what it remembers, `/clear` starts a new chat (a new main chat, from the main one),
+and `/init`, `/output-style` and `/statusline` say they are for coding sessions. A chat is also
+opened, as its dawg's, by `dawg --resume <id>`; `--continue` never picks one.
 ## `dawg auto-mode`
 
 Auto mode's rules (Phase 5 spec, "Auto mode"), with the subcommands code.claude.com documents for

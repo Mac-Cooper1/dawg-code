@@ -34,6 +34,7 @@ import {
   resolveDawgHome,
   resolveProjectDir,
   type SessionPaths,
+  type SessionsAt,
   sessionPaths,
   sessionsDir,
 } from "./paths.ts";
@@ -42,6 +43,7 @@ import {
   type MetaRecord,
   MetaRecordSchema,
   SESSION_FORMAT_VERSION,
+  type SessionDawg,
   type SessionRecord,
   type StateChanges,
 } from "./records.ts";
@@ -51,6 +53,12 @@ import { type Durability, SessionWriter } from "./writer.ts";
 export interface SessionStoreOptions {
   /** The data root. Defaults to `$DAWG_HOME`, else `~/.dawg`. Tests always pass one. */
   root?: string;
+  /**
+   * Added (Phase 6): the one folder that holds this store's sessions, in place of the projects
+   * under the root: a dawg's `chats/`. The `cwd` its methods take is then only what a session
+   * records and a message names; it finds nothing.
+   */
+  folder?: string;
   /** Environment used to find the default root. Defaults to `process.env`. */
   env?: Readonly<Record<string, string | undefined>>;
   /** Clock for record times. */
@@ -67,6 +75,8 @@ export interface CreateSessionOptions {
   /** The session's primary working directory; also the project it is filed under. */
   cwd: string;
   title?: string | null;
+  /** Added (Phase 6): the dawg it belongs to. */
+  dawg?: SessionDawg;
   /** Initial state, written as the first `state` record when any is given. */
   initialState?: StateChanges;
   /**
@@ -110,6 +120,7 @@ export interface DeleteResult {
 
 export class SessionStore {
   readonly root: string;
+  readonly #folder: string | null;
   #now: () => Date;
   #newId: () => string;
   #durability: Durability;
@@ -119,6 +130,7 @@ export class SessionStore {
 
   constructor(options: SessionStoreOptions = {}) {
     this.root = options.root ?? resolveDawgHome(options.env ? { env: options.env } : {});
+    this.#folder = options.folder ?? null;
     this.#now = options.now ?? (() => new Date());
     this.#newId = options.newId ?? (() => newSessionId(this.#now().getTime()));
     this.#durability = options.durability ?? "batched";
@@ -130,15 +142,21 @@ export class SessionStore {
     return resolveProjectDir(this.root, cwd, { create });
   }
 
+  /** Where `cwd`'s sessions are: its project's folder, or the store's own. */
+  #at(cwd: string, create = false): Promise<SessionsAt> {
+    if (this.#folder !== null) return Promise.resolve({ folder: this.#folder });
+    return this.projectDir(cwd, create);
+  }
+
   /** Where a session's files are. They may not exist. */
   async paths(cwd: string, sessionId: string): Promise<SessionPaths> {
-    return sessionPaths(await this.projectDir(cwd), sessionId);
+    return sessionPaths(await this.#at(cwd), sessionId);
   }
 
   /** Creates a session and returns it open for appending. */
   async create(options: CreateSessionOptions): Promise<SessionWriter> {
     const cwd = path.resolve(options.cwd);
-    const projectDir = await this.projectDir(cwd, true);
+    const projectDir = await this.#at(cwd, true);
     await mkdir(sessionsDir(projectDir), { recursive: true });
     const id = this.#newId();
     const paths = sessionPaths(projectDir, id);
@@ -154,6 +172,7 @@ export class SessionStore {
         title: options.title ?? null,
         protocolVersion: CURRENT_PROTOCOL_VERSION,
         forkedFrom: null,
+        ...(options.dawg === undefined ? {} : { dawg: options.dawg }),
       };
       MetaRecordSchema.parse(meta);
       await this.#createFile(paths.file, [meta]);
@@ -175,7 +194,7 @@ export class SessionStore {
    * in this process or another, has it open. A torn last line is cut off before the first append.
    */
   async open(cwd: string, sessionId: string): Promise<SessionWriter> {
-    const projectDir = await this.projectDir(cwd);
+    const projectDir = await this.#at(cwd);
     const paths = sessionPaths(projectDir, sessionId);
     if (this.#open.has(paths.file)) {
       throw new SessionStoreError(
@@ -214,7 +233,7 @@ export class SessionStore {
 
   /** Sessions of a project, most recently active first. */
   async list(cwd: string, options: ListOptions = {}): Promise<SessionSummary[]> {
-    const projectDir = await this.projectDir(cwd);
+    const projectDir = await this.#at(cwd);
     const all = await refreshIndex(projectDir);
     return all
       .filter((s) => options.includeArchived || !s.archived)
@@ -232,7 +251,7 @@ export class SessionStore {
    * that name the parent's `tool-results/` files keep doing so; see `delete`.
    */
   async fork(cwd: string, sessionId: string, options: ForkOptions = {}): Promise<string> {
-    const projectDir = await this.projectDir(cwd, true);
+    const projectDir = await this.#at(cwd, true);
     const parent = await readSessionFile(sessionPaths(projectDir, sessionId).file);
     const parentMeta = parent.records[0] as MetaRecord;
     const lastSeq = parent.records[parent.records.length - 1]?.seq ?? 0;
@@ -255,6 +274,7 @@ export class SessionStore {
       title: parentMeta.title,
       protocolVersion: CURRENT_PROTOCOL_VERSION,
       forkedFrom: { sessionId, seq: atSeq },
+      ...(parentMeta.dawg === undefined ? {} : { dawg: parentMeta.dawg }),
     };
     const copied = parent.records.filter((r) => r.type !== "meta" && r.seq <= atSeq);
     const records: SessionRecord[] = [meta, ...copied];
@@ -300,7 +320,7 @@ export class SessionStore {
    * `DeleteResult`). Every delete then removes the kept folders that no remaining session needs.
    */
   async delete(cwd: string, sessionId: string): Promise<DeleteResult> {
-    const projectDir = await this.projectDir(cwd);
+    const projectDir = await this.#at(cwd);
     const paths = sessionPaths(projectDir, sessionId);
     if (this.#open.has(paths.file)) {
       throw new SessionStoreError("locked", `Session ${sessionId} is open in this process.`, {
@@ -393,7 +413,7 @@ export class SessionStore {
   }
 
   async #openWriter(
-    projectDir: string,
+    projectDir: SessionsAt,
     paths: SessionPaths,
     snapshot: SessionSnapshot,
     lock: Awaited<ReturnType<typeof acquireLock>>,
@@ -456,7 +476,7 @@ const DELETED_MARKER = "deleted.json";
  * Folders of deleted sessions kept for their forks, with each one's parent: those with a readable
  * marker and no transcript. A folder with a missing or bad marker is not listed, so it is kept.
  */
-async function readKeptFolders(projectDir: string): Promise<Map<string, string | null>> {
+async function readKeptFolders(projectDir: SessionsAt): Promise<Map<string, string | null>> {
   const kept = new Map<string, string | null>();
   const dir = sessionsDir(projectDir);
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -507,7 +527,7 @@ function ancestors(id: string, parentOf: ReadonlyMap<string, string | null>): Se
  * is removed while a remaining session's transcript cannot be read, since it may need any of them.
  */
 async function removeUnneeded(
-  projectDir: string,
+  projectDir: SessionsAt,
   kept: ReadonlyMap<string, string | null>,
   remaining: readonly SessionSummary[],
 ): Promise<void> {

@@ -327,8 +327,9 @@ What differs from a coding session:
 | Limits            | Requests per turn                    | Budgets                                                                                                                                                                                                                          |
 | Not used          |                                      | Worktree per session, the status line, output styles, the pull-request tracker (until it has a repository)                                                                                                                       |
 
-- Every dawg has a **main chat**, made with it. A click on the roster opens it. It lasts: after a relaunch the person is back in the same conversation, and it compacts when it grows, as any session does. The person can start other chats for other topics. Each is a session, so each compacts by itself.
-- Chats are opened with `dawg.openChat`, which returns a session snapshot. After that every `session.*` method works on it. `session.create` cannot make one.
+- Every dawg has a **main chat**, made the first time it is opened, and again when its file is gone. A click on the roster opens it. It lasts: after a relaunch the person is back in the same conversation, and it compacts when it grows, as any session does. The person can start other chats for other topics. Each is a session, so each compacts by itself.
+- Chats are opened with `dawg.openChat`, which returns a session snapshot. After that every `session.*` method works on it. `session.create` cannot make one, and whatever opens one by its id opens it as its dawg's.
+- The mode is the dawg's: changing it in one chat changes the record and every chat with it. Only a chat that went into plan mode by itself is there alone, until its plan is answered.
 - Runs do not happen inside a chat. A run is its own session (Runs), so a handoff or a job never lands in the middle of what the person is typing and never fills a chat's context. A chat learns what else its dawg did from a note at the start of its next turn: one line per run since the last turn, and one per group chat it spoke in, appended, as the note about changed workflows is.
 - A turn the person starts in a chat is foreground work on the model (Sharing the model).
 
@@ -758,7 +759,29 @@ Left:
 
 #### Milestone 2: chats and memory
 
-Not built yet.
+Built 2026-12-14. Engine `dawgs/` (`chats.ts`, `role.ts`, `core.ts`, `memory.ts`, `work.ts`, `chat-state.ts`), the session store's fixed-folder form, `dawg.openChat`, `dawg.chats`, `SessionSummary.dawg`, `dawg dawgs chat`.
+
+What it settled:
+
+- **One way in.** Every chat is made and opened by `DawgChats`: `dawg.openChat`, and `session.resume`, `session.fork`, `/resume`, `--resume` and the SDK's `resume` by its id. Each gets the dawg's role. A session's meta record says `dawg: {id, kind: "chat"}`, and the folder it lies in must agree. A copy of a chat among the projects' sessions is never opened or listed. A chat takes no MCP servers, subagents or answer format from whoever opens it; a program (`@dawg/sdk`'s `tools`, `skills`) can only take away.
+- **The start of the prompt is kept** beside the transcript (`chats/<session>/chat.json`) and sent as the same bytes across restarts, until the chat is shortened. Before its first message it is made afresh. It is also made again after an update of dawg-code changed its own texts or tools, and when the data root moved; the move is told once.
+- **A changed index.** The session's own auto memory tells an open session nothing. A chat is told in one note at its next turn when `MEMORY.md` is not as the chat last saw it; what the chat read or wrote itself does not count, nor what changed during a batch that ran a command, a skill, a subagent or an MCP tool (the index is read again after one), and a fork hears what its parent learned after their parting.
+- **The mode belongs to the dawg** (the lead, 2026-12-14). `session.setMode` on a chat writes the record and reaches every chat open here; one open in another process takes it at its next turn. A hook cannot change it. A plan answered with a mode named sets the dawg's; a yes with none only ends plan mode. Model and effort stay a chat's own; one the person changed in the record since the chat last took it wins when it opens. A model the server does not offer is the main model, said once.
+- **Memory** is the dawg's, whatever `autoMemoryEnabled` says. `MEMORY.md` is read without following a link, at most 1 MB of it, as an editor would: UTF-16 as such, a NUL dropped and a byte that is no UTF-8 replaced, so a stray byte loses nothing else. One that is there but no text (a link, a folder, no permission, mostly bytes) is shown to the dawg as unreadable, never as empty, and the person is told when the chat opens and by `/memory`.
+- **A dawg reads no memory but its own.** Its subagents keep no memory: an agent file's `memory` scope is not loaded in a chat, so the person's `agent-memory/` folders, shared with coding sessions, are neither read nor written. The log is `memory/log/<local date>.md`, each entry `# HH:MM <title>` and the summary, appended in one write.
+- **The home** is no protected place to a chat of its dawg and the subagents it starts (`PermissionState.ownDirectories`), only while it is itself under the real data root: inside it only the names below it count (`.git`, `.dawg`...), as in a worktree. To any other session, coding ones included, it is in a `.dawg` folder and asks. The record, the chats and (but for the memory rules) the memory are protected to all.
+- **Tools.** The list only takes away. Read, Write and Edit always stay; `Skill` follows the list of skills; without Bash a skill's commands do not run. A dawg's subagents get no tool, skill or MCP server it has not, and none of the person's instruction files. The person's `CLAUDE.md` files are left out; a repository's in the home loads as its files are read.
+- **Everything is in the dawg's folder**: plans, tool results, subagents, checkpoints. Durable tasks are off in a chat until jobs (milestone 15). A dawg's home is no project: nothing is filed for it under `projects/`.
+- **The roster** shows "working" with the call in words ("Reading notes.md") and "needs-you" worded to follow "Needs you: " ("run a command"), at each step and never per token. A chat that still waits after a relaunch is read from its `runtime.json`.
+- **Deleting** a dawg is refused while another process has a chat with it open: the store takes every chat's lock first, so `dawg dawgs rm` refuses too.
+- `/clear` and a rewind of the main chat make the new chat the main one. A chat has no `/init`, `/output-style` or `/statusline`; `/resume` and `/memory` are its dawg's.
+
+Left:
+
+- The roster does not show what a chat open in another process is doing.
+- Until confinement a chat has a coding session's powers in its home, the person's settings files and their rules. "Always allow" saves to the home's `.dawg/settings.local.json`; milestone 3 moves rules to the record.
+- Some notes the engine writes call the app "dawg" (a scheduled turn's, a workflow's); in a chat that reads as the dawg.
+- `dawg dawgs --help` (milestone 1's) needs a line for `chat`.
 
 #### Milestone 3: confinement
 

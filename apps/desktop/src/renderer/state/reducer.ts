@@ -152,6 +152,8 @@ function sameSummary(a: SessionSummary, b: SessionSummary): boolean {
 }
 
 function addProject(draft: Draft, summary: SessionSummary): void {
+  // Phase 6: a dawg's home is no project to start a session in.
+  if (summary.dawg !== undefined) return;
   ensureProject(draft, summary.projectDir, basename(summary.projectDir));
 }
 

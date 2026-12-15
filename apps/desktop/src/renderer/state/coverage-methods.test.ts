@@ -1090,6 +1090,8 @@ const REACH: Record<MethodName, Reach> = {
   "dawg.setInstructions": FROM_THE_DAWGS_TAB,
   "dawg.delete": FROM_THE_DAWGS_TAB,
   "dawg.startingRoles": FROM_THE_DAWGS_TAB,
+  "dawg.chats": FROM_THE_DAWGS_TAB,
+  "dawg.openChat": FROM_THE_DAWGS_TAB,
 };
 
 // --- Runtime harness -----------------------------------------------------------------------------

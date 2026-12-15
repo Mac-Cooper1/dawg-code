@@ -158,11 +158,18 @@ export interface SessionPaths {
   lock: string;
 }
 
-export function sessionsDir(projectDir: string): string {
-  return path.join(projectDir, "sessions");
+/**
+ * A project's folder, which keeps its sessions in `sessions/`. Added (Phase 6): or one folder that
+ * is the sessions' own, for sessions that belong to something other than a project: a dawg's
+ * `chats/` (../dawgs/chats.ts).
+ */
+export type SessionsAt = string | { readonly folder: string };
+
+export function sessionsDir(projectDir: SessionsAt): string {
+  return typeof projectDir === "string" ? path.join(projectDir, "sessions") : projectDir.folder;
 }
 
-export function sessionPaths(projectDir: string, sessionId: string): SessionPaths {
+export function sessionPaths(projectDir: SessionsAt, sessionId: string): SessionPaths {
   assertSessionId(sessionId);
   const base = sessionsDir(projectDir);
   const dir = path.join(base, sessionId);

@@ -216,6 +216,10 @@ for await (const message of query({
 `continue: true` reopens the latest session in `cwd` (or starts one). With `forkSession: true`,
 `resume` or `continue` work in a copy, and the original stays as it was.
 
+Phase 6: a chat with a dawg is never picked by `continue`. Resumed by its id it is that dawg's,
+with the dawg's instructions in place of `systemPrompt` (a line on `stderr` says so); `tools` and
+`skills` can leave some of the dawg's out, and `mcpServers`, `agents` and `outputFormat` are refused.
+
 ## Structured output
 
 ```ts

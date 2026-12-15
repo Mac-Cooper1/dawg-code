@@ -633,6 +633,9 @@ export const methods = {
   "dawg.setInstructions": dawgs.DawgSetInstructionsMethod,
   "dawg.delete": dawgs.DawgDeleteMethod,
   "dawg.startingRoles": dawgs.DawgStartingRolesMethod,
+  // Phase 6, milestone 2: a dawg's chats. Opening one answers as opening any session does.
+  "dawg.chats": dawgs.DawgChatsMethod,
+  "dawg.openChat": { params: dawgs.DawgOpenChatParamsSchema, result: SessionSnapshotSchema },
 } as const satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 export type MethodName = keyof typeof methods;

@@ -65,6 +65,83 @@ export async function readSmallFile(file: string, max: number): Promise<FileRead
   }
 }
 
+/** What `readText` found: the start of a file as text, or why there is none. */
+export type TextRead =
+  | { kind: "text"; text: string; whole: boolean }
+  /** No file there, or a folder on the way is none. */
+  | { kind: "missing" }
+  /** Something is there that is not a text file this can read: a link, no file, no permission. */
+  | { kind: "unreadable" };
+
+/**
+ * The text of a regular file's first `max` bytes, and whether that is all of it (milestone 2).
+ * Read as an editor would, as `textOf` says, so a stray byte loses nothing else.
+ */
+export async function readText(file: string, max: number): Promise<TextRead> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = await handle.stat();
+    if (!info.isFile()) return { kind: "unreadable" };
+    const most = Math.min(info.size, max);
+    const buffer = Buffer.alloc(most + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    const whole = length <= most;
+    const text = textOf(buffer.subarray(0, Math.min(length, most)), whole);
+    return text === null ? { kind: "unreadable" } : { kind: "text", text, whole };
+  } catch (error) {
+    const code = errorCode(error);
+    return code === "ENOENT" || code === "ENOTDIR" ? { kind: "missing" } : { kind: "unreadable" };
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+/** The start of a regular file as text (`readText`); null when there is none to read. */
+export async function readStart(
+  file: string,
+  max: number,
+): Promise<{ text: string; whole: boolean } | null> {
+  const read = await readText(file, max);
+  return read.kind === "text" ? { text: read.text, whole: read.whole } : null;
+}
+
+/**
+ * Bytes as text: UTF-16 as such, with its byte order mark or without, and anything else as UTF-8,
+ * where a byte that is none becomes U+FFFD and a NUL is dropped. `cut` when the bytes stop before
+ * the file does: a character cut in two is left out. Null when they are mostly not text.
+ */
+export function textOf(bytes: Uint8Array, cut = false): string | null {
+  const text = new TextDecoder(encodingOf(bytes)).decode(bytes, { stream: cut });
+  let odd = 0;
+  for (let at = 0; at < text.length; at++) {
+    const code = text.charCodeAt(at);
+    if (code === 0xfffd || (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d)) odd++;
+  }
+  return odd * 10 > text.length ? null : text.replaceAll("\0", "");
+}
+
+/** UTF-16 text has a NUL in most of its first pairs of bytes, always on the same side. */
+function encodingOf(bytes: Uint8Array): "utf-8" | "utf-16le" | "utf-16be" {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  const pairs = Math.floor(Math.min(bytes.length, 4096) / 2);
+  let first = 0;
+  let second = 0;
+  for (let pair = 0; pair < pairs; pair++) {
+    if (bytes[2 * pair] === 0) first++;
+    if (bytes[2 * pair + 1] === 0) second++;
+  }
+  if (second * 2 > pairs && first * 10 <= second) return "utf-16le";
+  if (first * 2 > pairs && second * 10 <= first) return "utf-16be";
+  return "utf-8";
+}
+
 /** Bytes as text, or null when they are not UTF-8. */
 export function utf8(bytes: Uint8Array): string | null {
   try {
@@ -85,7 +162,7 @@ export async function writeNewFile(file: string, text: string): Promise<void> {
   }
 }
 
-const TEMPORARY = /^\.(?:dawg\.json|INSTRUCTIONS\.md)\.[0-9a-f]{12}\.tmp$/;
+const TEMPORARY = /^\.(?:dawg\.json|INSTRUCTIONS\.md|chat\.json)\.[0-9a-f]{12}\.tmp$/;
 
 /**
  * Puts `text` at `file` in one step, so a reader sees the old text or the new one. The rename

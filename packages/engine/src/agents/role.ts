@@ -44,6 +44,8 @@ export interface SubagentRole {
    * judges them: the parent knows which of its folders the person added. Absent: its own.
    */
   projectDirectories?(): readonly string[] | undefined;
+  /** Added (Phase 6): the parent's own folders (`PermissionState.ownDirectories`). Absent: none. */
+  ownDirectories?(): readonly string[];
   /** Whether anyone can answer its permission prompts (the parent's client). */
   canAskPermission(): boolean;
   /**

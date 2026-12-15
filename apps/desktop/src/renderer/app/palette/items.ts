@@ -118,7 +118,8 @@ export function buildSource(
   // First run shows in place of the sessions, until a model runs: nothing to open yet.
   const listed = state.onboarding === null ? Object.values(state.sessions) : [];
   const sessions = listed
-    .filter((session) => !session.summary.archived)
+    // Phase 6: not a chat with a dawg, as in the sidebar (state/sidebar-order.ts).
+    .filter((session) => !session.summary.archived && session.summary.dawg === undefined)
     .sort((a, b) => b.summary.lastActivityAt - a.summary.lastActivityAt || a.id.localeCompare(b.id))
     .map((session): Entry<SessionRow> => {
       const { summary } = session;

@@ -794,6 +794,13 @@ const startingRole: DawgStartingRole = {
 };
 const dawgList = { dawgs: [dawg], unreadable: [unreadableDawg] };
 const dawgBase = { dawgId: dawg.id, seq: 1, time: 1_700_000_000_000 };
+/** Phase 6, milestone 2: a chat's summary: a session's, with its dawg. */
+const chat: SessionSummary = {
+  ...summary,
+  cwd: "/Users/me/.dawg/dawgs/d-7k2m9x4q/home",
+  projectDir: "/Users/me/.dawg/dawgs/d-7k2m9x4q/home",
+  dawg: { id: dawg.id, main: true },
+};
 
 const dawgSamples = {
   "dawg.list": {
@@ -848,6 +855,18 @@ const dawgSamples = {
     result: { roles: [startingRole] },
     badParams: [],
     badResult: { roles: [{ ...startingRole, tools: "none" }] },
+  },
+  "dawg.chats": {
+    params: { dawgId: dawg.id, includeArchived: true },
+    result: { chats: [chat, { ...chat, id: "s-other", dawg: { id: dawg.id, main: false } }] },
+    badParams: { dawgId: "rex" },
+    badResult: { chats: [{ ...chat, dawg: { id: dawg.id } }] },
+  },
+  "dawg.openChat": {
+    params: { dawgId: dawg.id, chat: { kind: "saved" as const, sessionId: chat.id } },
+    result: { ...snapshot, session: chat },
+    badParams: { dawgId: dawg.id, chat: { kind: "saved" } },
+    badResult: { session: chat },
   },
 };
 

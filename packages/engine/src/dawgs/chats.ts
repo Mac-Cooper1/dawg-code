@@ -1,0 +1,649 @@
+/**
+ * The chats of an engine's dawgs (Phase 6, milestone 2; the spec's "Chats"). A chat is an ordinary
+ * session that belongs to a dawg: kept in the dawg's `chats/`, working in its home, with the role
+ * of ./role.ts. This is the one place that makes or opens one, so there is no way to open one
+ * without its role, and no chat is made for a dawg that is not there.
+ *
+ * - The main chat is made the first time it is opened, and again when its file is gone. Two
+ *   processes opening it at once make one (`DawgStore.hold`).
+ * - Work on one dawg's chats goes one step after another in this process, so two windows that open
+ *   the same chat at once get the same one.
+ * - The mode is the dawg's. Choosing one writes the record and reaches every chat open here; a
+ *   chat open in another process takes it at its next turn.
+ */
+import { constants } from "node:fs";
+import { open, unlink } from "node:fs/promises";
+import path from "node:path";
+import type { InstructionSet, PluginComponents } from "@dawg/compat";
+import type {
+  ClientCapabilities,
+  Dawg,
+  DawgChatChoice,
+  ForkPoint,
+  PermissionMode,
+  SessionSummary,
+} from "@dawg/protocol";
+import { mapEffort } from "../agents/manager.ts";
+import type { MemoryIndex } from "../memory/index.ts";
+import { DEFAULT_SESSION_STYLE, type SessionOutputStyle } from "../output-styles/session-style.ts";
+import { autoModeRefusal } from "../permissions/auto/index.ts";
+import type { EngineContext } from "../runtime/context.ts";
+import type { SessionRuntime } from "../runtime/session.ts";
+import { loadSessionSettings } from "../runtime/settings-reload.ts";
+import { readSidecar, type Sidecar } from "../runtime/sidecar.ts";
+import { firstPromptText } from "../runtime/transcript.ts";
+import type { ModelConnection } from "../runtime/types.ts";
+import {
+  type SessionStore,
+  SessionStoreError,
+  type SessionWriter,
+  type SessionSummary as StoredSummary,
+} from "../session/index.ts";
+import { isLocked } from "../session/lock.ts";
+import type { SessionSkills } from "../skills/session-skills.ts";
+import { readChatState, writeChatState } from "./chat-state.ts";
+import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder } from "./folders.ts";
+import { chatInstructions, chatSkills } from "./parts.ts";
+import type { DawgRecord } from "./record.ts";
+import { DawgRole } from "./role.ts";
+import type { DawgRoster } from "./roster.ts";
+import { DawgError } from "./store.ts";
+import { CHAT } from "./words.ts";
+import { DawgWork, type StoredChat } from "./work.ts";
+
+/** What a session is to its dawg, in the meta record. Runs come later. */
+const CHAT_KIND = "chat";
+const MAX_META_BYTES = 64 * 1024;
+
+const refused = (message: string) => new DawgError("InvalidState", message);
+
+/** Where a chat is. */
+export interface ChatPlace {
+  store: SessionStore;
+  cwd: string;
+  dawgId: string;
+}
+
+/** What `SessionRuntime.start` is given of a chat, beside what every session has. */
+export interface ChatStart {
+  writer: SessionWriter;
+  ctx: EngineContext;
+  settings: Awaited<ReturnType<typeof loadSessionSettings>>["settings"];
+  settingsStamp: string;
+  connection: ModelConnection;
+  capabilities: Partial<ClientCapabilities> | undefined;
+  startSource: "startup" | "resume" | "clear" | "fork";
+  sidecar: Sidecar;
+  startNotices: string[];
+  instructions: InstructionSet;
+  pluginParts?: PluginComponents;
+  skills: SessionSkills;
+  memory: MemoryIndex | null;
+  outputStyle: SessionOutputStyle;
+  dawg: DawgRole;
+}
+
+/** What the engine lends its dawgs' chats. */
+export interface ChatHost {
+  ctx: EngineContext;
+  /** A session store of one folder, as the engine's own is in everything else. */
+  newStore(folder: string): SessionStore;
+  get(sessionId: string): SessionRuntime | undefined;
+  openSessions(): SessionRuntime[];
+  start(input: ChatStart): Promise<SessionRuntime>;
+  /** A stored chat as a client sees it; null for one that cannot be read. */
+  summary(place: ChatPlace, stored: StoredSummary): Promise<SessionSummary | null>;
+}
+
+export interface OpenChatOptions {
+  capabilities?: Partial<ClientCapabilities>;
+}
+
+/** What a chat `/clear` starts keeps of the one before. */
+interface Carried {
+  model: string | null;
+  effort: string | null;
+  additionalDirectories: string[];
+  personDirectories: string[];
+}
+
+export class DawgChats {
+  readonly #roster: DawgRoster;
+  readonly #host: ChatHost;
+  readonly #stores = new Map<string, SessionStore>();
+  readonly #queues = new Map<string, Promise<unknown>>();
+  readonly #work: DawgWork;
+
+  constructor(roster: DawgRoster, host: ChatHost) {
+    this.#roster = roster;
+    this.#host = host;
+    this.#work = new DawgWork({
+      stored: (dawgId) => this.#stored(dawgId).catch(() => []),
+      changed: () => roster.workChanged(),
+    });
+    roster.follow(this.#work);
+  }
+
+  /** A chat stopped running here. */
+  closed(chat: SessionRuntime): void {
+    if (chat.dawg !== null) this.#work.closed(chat, chat.dawg.id);
+  }
+
+  /** A dawg's chats as they are stored. Nothing is read through a link, so none are there. */
+  async #listed(dawgId: string): Promise<StoredSummary[]> {
+    if (!this.#sound(dawgId)) return [];
+    const { store, cwd } = this.#place(dawgId);
+    const stored = await store.list(cwd, { includeArchived: true });
+    return stored.filter(({ dawg }) => dawg?.id === dawgId && dawg.kind === CHAT_KIND);
+  }
+
+  #sound(dawgId: string): boolean {
+    const folder = path.join(this.#roster.store.folder(dawgId), CHATS_DIR);
+    return isItself(this.#host.ctx.storeRoot, folder);
+  }
+
+  async #stored(dawgId: string): Promise<StoredChat[]> {
+    const { store, cwd } = this.#place(dawgId);
+    const chats: StoredChat[] = [];
+    for (const { id } of await this.#listed(dawgId)) {
+      if (this.#host.get(id) !== undefined) continue;
+      const { dir, lock } = await store.paths(cwd, id);
+      chats.push({ sessionId: id, dir, open: await isLocked(lock).catch(() => false) });
+    }
+    return chats;
+  }
+
+  // Finding --------------------------------------------------------------------------------------
+
+  /** The place of a stored chat, or null when no dawg has one with this id. */
+  async find(sessionId: string): Promise<ChatPlace | null> {
+    const { store } = this.#roster;
+    for (const id of await store.ids().catch(() => [])) {
+      if (await this.#has(id, sessionId)) return this.#place(id);
+    }
+    return null;
+  }
+
+  #place(dawgId: string): ChatPlace {
+    const folder = this.#roster.store.folder(dawgId);
+    let store = this.#stores.get(dawgId);
+    if (store === undefined) {
+      store = this.#host.newStore(path.join(folder, CHATS_DIR));
+      this.#stores.set(dawgId, store);
+    }
+    return { store, cwd: path.join(folder, HOME_DIR), dawgId };
+  }
+
+  /** A dawg's chats, newest activity first; the main one even when it is archived. */
+  async list(dawgId: string, includeArchived = false): Promise<SessionSummary[]> {
+    const { record } = await this.#roster.store.get(dawgId);
+    const place = this.#place(dawgId);
+    const chats: SessionSummary[] = [];
+    for (const stored of await this.#listed(dawgId)) {
+      const main = stored.id === record.mainChat;
+      if (stored.archived && !includeArchived && !main) continue;
+      const summary = await this.#host.summary(place, stored);
+      if (summary === null) continue;
+      const title = summary.title ?? (await this.#begins(place, stored));
+      // One that is not open has the dawg's mode when it opens.
+      const mode = this.#host.get(stored.id)?.mode ?? record.mode;
+      chats.push({ ...summary, title, mode, dawg: { id: dawgId, main } });
+    }
+    return chats;
+  }
+
+  /** The start of a chat's first message, for one with no title of its own. */
+  async #begins(place: ChatPlace, stored: StoredSummary): Promise<string | null> {
+    if (stored.messageCount === 0) return null;
+    const read = await place.store.read(place.cwd, stored.id).catch(() => null);
+    return read === null ? null : CHAT.begins(firstPromptText(read.records) ?? "");
+  }
+
+  // Opening --------------------------------------------------------------------------------------
+
+  /** `dawg.openChat`. */
+  async open(
+    dawgId: string,
+    choice: DawgChatChoice,
+    options: OpenChatOptions = {},
+  ): Promise<SessionRuntime> {
+    return this.#inTurn(dawgId, async () => {
+      if (choice.kind === "new") return this.#create(dawgId, { main: false, options });
+      const { record } = await this.#roster.store.get(dawgId);
+      if (choice.kind === "saved") {
+        const { sessionId } = choice;
+        const there = await this.#has(dawgId, sessionId);
+        if (there) return this.#reopen(dawgId, sessionId, options);
+        throw new DawgError("SessionNotFound", CHAT.noSuchChat(record.name, sessionId));
+      }
+      const { mainChat } = record;
+      if (mainChat !== undefined && (await this.#has(dawgId, mainChat))) {
+        return this.#reopen(dawgId, mainChat, options);
+      }
+      return this.#create(dawgId, { main: true, options });
+    });
+  }
+
+  /** Opens a stored chat by its id, for whatever opens a session by its id. */
+  resume(
+    dawgId: string,
+    sessionId: string,
+    options: OpenChatOptions,
+    forkPoint: ForkPoint | null = null,
+  ): Promise<SessionRuntime> {
+    return this.#inTurn(dawgId, () => this.#reopen(dawgId, sessionId, options, forkPoint));
+  }
+
+  /** A chat takes nothing from whoever opens it that its dawg was not given by the person. */
+  async assertOwnSetup(dawgId: string, options: object): Promise<void> {
+    const foreign = ["mcpServers", "strictMcpConfig", "agents", "outputFormat"];
+    if (!foreign.some((name) => (options as Record<string, unknown>)[name] !== undefined)) return;
+    const { record } = await this.#roster.store.get(dawgId);
+    throw new DawgError("InvalidParams", CHAT.ownSetup(record.name));
+  }
+
+  async #create(
+    dawgId: string,
+    input: {
+      main: boolean;
+      options: OpenChatOptions;
+      /** It takes the place of a chat with these (`/clear`), so also as the main one. */
+      after?: Carried;
+    },
+  ): Promise<SessionRuntime> {
+    const { store } = this.#roster;
+    const { ctx } = this.#host;
+    const { record } = await this.#ready(dawgId);
+    const place = this.#place(dawgId);
+    const notices: string[] = [];
+    // Everything slow comes before the lock, which every dawg's writers share.
+    const wanted = input.after?.model ?? record.model;
+    const { connection, model } = await this.#connect(record, wanted, notices);
+    const { settings, stamp } = await this.#settings(place.cwd);
+    const mode = this.#modeNow(record.mode, settings, []);
+    const levels = connection.client.endpoint.template?.reasoningEffortLevels ?? [];
+    const level = input.after === undefined ? record.effort : input.after.effort;
+    const effort = level === null ? null : mapEffort(level, levels);
+    const directories = input.after?.additionalDirectories ?? [];
+    const environment = await ctx.environment({
+      cwd: place.cwd,
+      additionalDirectories: directories,
+      now: ctx.clock(),
+    });
+    const context = ctx.assembler.sessionContext(environment);
+    const made = await store.hold(dawgId, async ({ record: now }, nameMain) => {
+      const { mainChat } = now;
+      if (input.main && input.after === undefined && mainChat !== undefined) {
+        // Another process made it while this one got ready.
+        if (await this.#has(dawgId, mainChat)) return mainChat;
+      }
+      const writer = await place.store.create({
+        cwd: place.cwd,
+        dawg: { id: dawgId, kind: CHAT_KIND },
+        initialState: {
+          mode,
+          model,
+          effort,
+          additionalDirectories: directories,
+          ...(input.after === undefined || input.after.personDirectories.length === 0
+            ? {}
+            : { personDirectories: input.after.personDirectories }),
+        },
+        initialMessages: [{ ...context, kind: "note" }],
+      });
+      try {
+        if (input.main) await nameMain(writer.sessionId);
+      } catch (error) {
+        await writer.close().catch(() => {});
+        await unlink(writer.file).catch(() => {});
+        throw error;
+      }
+      return writer;
+    });
+    if (typeof made === "string") return this.#reopen(dawgId, made, input.options);
+    return this.#start(made, place, {
+      record,
+      main: input.main,
+      connection,
+      settings,
+      stamp,
+      notices,
+      capabilities: input.options.capabilities,
+      startSource: input.after === undefined ? "startup" : "clear",
+      lastSeq: 0,
+      forkPoint: null,
+      lastTurnFailed: false,
+    });
+  }
+
+  async #reopen(
+    dawgId: string,
+    sessionId: string,
+    options: OpenChatOptions,
+    forkPoint: ForkPoint | null = null,
+  ): Promise<SessionRuntime> {
+    const live = this.#host.get(sessionId);
+    if (live !== undefined && !live.closed) {
+      if (options.capabilities !== undefined) live.setCapabilities(options.capabilities);
+      return live;
+    }
+    const { record } = await this.#ready(dawgId);
+    const place = this.#place(dawgId);
+    const writer = await place.store.open(place.cwd, sessionId).catch((error: unknown) => {
+      if (!(error instanceof SessionStoreError)) throw error;
+      if (error.code === "locked") throw refused(CHAT.openElsewhere(record.name));
+      if (error.code === "not-found") {
+        throw new DawgError("SessionNotFound", CHAT.noSuchChat(record.name, sessionId));
+      }
+      throw error;
+    });
+    try {
+      const notices: string[] = [];
+      const { dir } = await place.store.paths(place.cwd, sessionId);
+      const sidecar = await readSidecar(dir);
+      const { settings, stamp } = await this.#settings(place.cwd);
+      const { state } = writer.snapshot;
+      const { connection } = await this.#connect(record, state.model, notices);
+      return await this.#start(writer, place, {
+        record,
+        main: record.mainChat === sessionId,
+        connection,
+        settings,
+        stamp,
+        notices,
+        capabilities: options.capabilities,
+        startSource: forkPoint === null ? "resume" : "fork",
+        lastSeq: sidecar?.lastSeq ?? 0,
+        forkPoint: forkPoint ?? sidecar?.forkPoint ?? null,
+        lastTurnFailed: sidecar?.lastTurnFailed ?? false,
+      });
+    } catch (error) {
+      if (!writer.closed) await writer.close().catch(() => {});
+      throw error;
+    }
+  }
+
+  /** From a writer on a chat's transcript to the chat, running as its dawg. */
+  async #start(
+    writer: SessionWriter,
+    place: ChatPlace,
+    input: {
+      record: DawgRecord;
+      main: boolean;
+      connection: ModelConnection;
+      settings: ChatStart["settings"];
+      stamp: string;
+      notices: string[];
+      capabilities: Partial<ClientCapabilities> | undefined;
+      startSource: ChatStart["startSource"];
+      lastSeq: number;
+      forkPoint: ForkPoint | null;
+      lastTurnFailed: boolean;
+    },
+  ): Promise<SessionRuntime> {
+    const { record, settings, notices } = input;
+    const { ctx } = this.#host;
+    const { dir } = await place.store.paths(place.cwd, writer.sessionId);
+    try {
+      const dawg = await DawgRole.open({
+        store: this.#roster.store,
+        dataRoot: ctx.storeRoot,
+        record,
+        sessionDir: dir,
+        main: input.main,
+        used: writer.snapshot.messageCount > 0,
+        chooseMode: (mode) => this.#chooseMode(place.dawgId, mode),
+      });
+      let { connection } = input;
+      const changes: { mode?: PermissionMode; model?: string | null; effort?: string | null } = {};
+      // The person's latest word counts: what they changed of the dawg since, over the chat's own.
+      const chosen = await dawg.takeChoices();
+      if (chosen.model !== undefined) {
+        const taken = await this.#connect(record, chosen.model, notices);
+        connection = taken.connection;
+        changes.model = taken.model;
+      }
+      const levels = connection.client.endpoint.template?.reasoningEffortLevels ?? [];
+      if (chosen.effort !== undefined) {
+        changes.effort = chosen.effort === null ? null : mapEffort(chosen.effort, levels);
+      }
+      const { state } = writer.snapshot;
+      const planning = dawg.planning && state.mode === "plan";
+      const mode = planning ? "plan" : this.#modeNow(record.mode, settings, notices);
+      if (dawg.planning && !planning) await dawg.setPlanning(false);
+      if (mode !== state.mode) changes.mode = mode;
+      if (Object.keys(changes).length > 0) await writer.setState(changes);
+      const where = { homeDir: ctx.homeDir, cwd: place.cwd, projectDir: place.cwd };
+      const plugins = await ctx.plugins.components(place.cwd, place.cwd).catch(() => null);
+      const chat = await this.#host.start({
+        writer,
+        ctx: chatContext(ctx, place.store),
+        instructions: await chatInstructions({ ...where, externalImports: ctx.externalImports }),
+        ...(plugins === null ? {} : { pluginParts: plugins }),
+        skills: await chatSkills(record, {
+          ...where,
+          contextWindow: connection.client.endpoint.contextWindow,
+          plugins: plugins?.skills ?? [],
+          only: ctx.skillNames,
+          noShell: ctx.noSkillShell === true,
+        }),
+        memory: dawg.index,
+        outputStyle: DEFAULT_SESSION_STYLE,
+        settings,
+        settingsStamp: input.stamp,
+        connection,
+        capabilities: input.capabilities,
+        startSource: input.startSource,
+        sidecar: {
+          v: 1,
+          lastSeq: input.lastSeq,
+          projectDir: place.cwd,
+          mode,
+          model: writer.snapshot.state.model,
+          effort: writer.snapshot.state.effort,
+          lastTurnFailed: input.lastTurnFailed,
+          forkPoint: input.forkPoint,
+        },
+        startNotices: [...notices, ...dawg.notices],
+        dawg,
+      });
+      this.#work.follow(chat, place.dawgId);
+      return chat;
+    } catch (error) {
+      if (!writer.closed) await writer.close().catch(() => {});
+      throw error;
+    }
+  }
+
+  /** The dawg, with its folders made and sound. */
+  async #ready(dawgId: string) {
+    const { store } = this.#roster;
+    return store.hold(dawgId, async (dawg) => {
+      const { storeRoot } = this.#host.ctx;
+      const made = (name: string) => madeFolder(storeRoot, path.join(store.folder(dawgId), name));
+      for (const name of [HOME_DIR, CHATS_DIR]) {
+        if (!(await made(name))) throw refused(CHAT.folder(dawg.record.name, name));
+      }
+      // A chat without its memory still works, and says that it has none.
+      await made(MEMORY_DIR).catch(() => false);
+      return dawg;
+    });
+  }
+
+  /**
+   * The model a chat runs on. A name is the person's wish for this dawg, and means something only
+   * where the server offers it: anywhere else the dawg uses the main model, as every dawg does.
+   */
+  async #connect(
+    record: DawgRecord,
+    model: string | null,
+    notices: string[],
+  ): Promise<{ connection: ModelConnection; model: string | null }> {
+    const { models } = this.#host.ctx;
+    if (model === null) return { connection: await models.connect(null), model };
+    try {
+      return { connection: await models.connect(model), model };
+    } catch {
+      const connection = await models.connect(null);
+      notices.push(CHAT.model(record.name, model));
+      return { connection, model: null };
+    }
+  }
+
+  #settings(home: string) {
+    const { homeDir, settingsFlags } = this.#host.ctx;
+    return loadSessionSettings({
+      projectDir: home,
+      localDir: home,
+      homeDir,
+      ...(settingsFlags === undefined ? {} : { flags: settingsFlags }),
+    });
+  }
+
+  /** The dawg's mode, or default mode with a word on why while auto mode cannot run here. */
+  #modeNow(mode: Dawg["mode"], settings: ChatStart["settings"], notices: string[]): PermissionMode {
+    if (mode !== "auto") return mode;
+    const refusal = autoModeRefusal(settings, () => this.#host.ctx.sandbox.availability());
+    if (refusal === null) return mode;
+    notices.push(CHAT.notAuto(refusal));
+    return "default";
+  }
+
+  async #has(dawgId: string, sessionId: string): Promise<boolean> {
+    const chats = path.join(this.#roster.store.folder(dawgId), CHATS_DIR);
+    const file = path.join(chats, `${sessionId}.jsonl`);
+    return (await isChatOf(file, dawgId, sessionId)) && this.#sound(dawgId);
+  }
+
+  // What happens to a chat -------------------------------------------------------------------------
+
+  /** `/clear`: closes the chat and starts another in its place, as the main one if it was that. */
+  async clear(old: SessionRuntime, dawg: DawgRole): Promise<SessionRuntime> {
+    return this.#inTurn(dawg.id, async () => {
+      await this.#ready(dawg.id);
+      const after: Carried = {
+        model: old.modelSetting,
+        effort: old.effort,
+        additionalDirectories: old.additionalDirectories,
+        personDirectories: old.personDirectories,
+      };
+      const options = { capabilities: old.capabilities };
+      await old.close("clear");
+      return this.#create(dawg.id, { main: dawg.main, options, after });
+    });
+  }
+
+  /** Before a fork is opened: it starts from the bytes its parent was sent. */
+  async forked(place: ChatPlace, parentId: string, forkId: string): Promise<void> {
+    const state = await readChatState((await place.store.paths(place.cwd, parentId)).dir);
+    if (state === null) return;
+    const { dir } = await place.store.paths(place.cwd, forkId);
+    await madeFolder(this.#host.ctx.storeRoot, dir);
+    // What the parent learned after the fork's point is news to the fork.
+    const seen = state.start?.index ?? state.seen;
+    await writeChatState(dir, { ...state, seen, planning: false }).catch(() => {});
+  }
+
+  /** Rewinding the main chat goes on in a fork of it, which is the main chat from then on. */
+  async succeed(from: SessionRuntime, to: SessionRuntime): Promise<void> {
+    const before = from.dawg;
+    const after = to.dawg;
+    if (before?.main !== true || after === null) return;
+    await this.#roster.store.hold(before.id, (_dawg, nameMain) => nameMain(to.id));
+    before.main = false;
+    after.main = true;
+  }
+
+  /** `session.setMode` in a chat. */
+  async setMode(chat: SessionRuntime, dawg: DawgRole, mode: PermissionMode): Promise<void> {
+    chat.assertMode(mode);
+    await this.#chooseMode(dawg.id, mode as Dawg["mode"], chat);
+  }
+
+  async #chooseMode(dawgId: string, mode: Dawg["mode"], here?: SessionRuntime): Promise<void> {
+    await this.#roster.store.update(dawgId, { mode });
+    this.modeChanged(dawgId, mode, here);
+    await this.#roster.changed();
+  }
+
+  /** The record's mode changed here: the chats open here have it at once. */
+  modeChanged(dawgId: string, mode: Dawg["mode"], here?: SessionRuntime): void {
+    for (const chat of this.#of(dawgId)) {
+      chat.takeMode(mode, chat === here ? "here" : "elsewhere");
+    }
+  }
+
+  /**
+   * Deletes a dawg: its chats here are closed first, a turn in one interrupted. Refused, with
+   * nothing closed, while another process has one open.
+   */
+  async delete(dawgId: string): Promise<void> {
+    await this.#inTurn(dawgId, async () => {
+      const name = await this.#openElsewhere(dawgId);
+      if (name !== null) throw refused(CHAT.stillOpen(name));
+      for (const chat of this.#of(dawgId)) await chat.closeDeleted();
+      await this.#roster.store.delete(dawgId);
+      this.#stores.delete(dawgId);
+      this.#work.forget(dawgId);
+    });
+  }
+
+  #of(dawgId: string): SessionRuntime[] {
+    return this.#host.openSessions().filter((chat) => chat.dawg?.id === dawgId && !chat.closed);
+  }
+
+  /** The dawg's name when a chat with it is open in another process, else null. */
+  async #openElsewhere(dawgId: string): Promise<string | null> {
+    const stored = await this.#stored(dawgId).catch(() => []);
+    if (!stored.some((chat) => chat.open)) return null;
+    const { dawgs } = await this.#roster.store.list();
+    return dawgs.find(({ record }) => record.id === dawgId)?.record.name ?? dawgId;
+  }
+
+  #inTurn<T>(dawgId: string, work: () => Promise<T>): Promise<T> {
+    const done = (this.#queues.get(dawgId) ?? Promise.resolve()).then(work);
+    const settled = done.catch(() => {});
+    this.#queues.set(dawgId, settled);
+    void settled.then(() => {
+      if (this.#queues.get(dawgId) === settled) this.#queues.delete(dawgId);
+    });
+    return done;
+  }
+}
+
+/**
+ * What a chat's session shares with every other, less what a chat does without: the status line
+ * and the pull request are a project's, and a task that outlives its session is a job, which has
+ * its own place and consent (milestone 15).
+ */
+function chatContext(ctx: EngineContext, store: SessionStore): EngineContext {
+  const { durable: _durable, pullRequests: _pullRequests, ...rest } = ctx;
+  return { ...rest, store, statusLine: false };
+}
+
+/** Whether a file is the transcript of this chat of this dawg, by its first record. */
+async function isChatOf(file: string, dawgId: string, sessionId: string): Promise<boolean> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    if (!(await handle.stat()).isFile()) return false;
+    const buffer = Buffer.alloc(MAX_META_BYTES);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    const [line = ""] = buffer.subarray(0, bytesRead).toString("utf8").split("\n", 1);
+    const meta = JSON.parse(line) as {
+      type?: unknown;
+      sessionId?: unknown;
+      dawg?: { id?: unknown; kind?: unknown };
+    };
+    return (
+      meta.type === "meta" &&
+      meta.sessionId === sessionId &&
+      meta.dawg?.id === dawgId &&
+      meta.dawg.kind === CHAT_KIND
+    );
+  } catch {
+    return false;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}

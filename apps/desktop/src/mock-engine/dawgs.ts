@@ -109,6 +109,8 @@ export class MockDawgs {
   readonly #dawgs = new Map<string, MockDawg>();
   readonly #seqs = new Map<string, number>();
   readonly #watchers = new Map<object, Watcher>();
+  /** Milestone 2: what a dawg with a chat at work is doing, or needs (dawg-chats.ts). */
+  readonly #shown = new Map<string, [Dawg["state"], string]>();
   #made = 0;
 
   constructor(now: () => number) {
@@ -186,7 +188,7 @@ export class MockDawgs {
         role: line("role", next.role, DAWG_LIMITS.roleCharacters),
         description: line("description", next.description, DAWG_LIMITS.descriptionCharacters),
         handle: edit.handle === undefined ? dawg.handle : this.#handle(edit.handle, dawg.handle),
-        state: paused ? "paused" : "resting",
+        ...this.#state(dawgId, paused),
         updatedAt: this.#now(),
       },
       instructions,
@@ -197,9 +199,26 @@ export class MockDawgs {
     return this.#keep({ ...this.#find(dawgId).dawg, updatedAt: this.#now() }, instructions);
   }
 
+  /** A dawg's state from its chats; null when none is at work. Told only when it changes. */
+  show(dawgId: string, shown: [Dawg["state"], string] | null): void {
+    const found = this.#dawgs.get(dawgId);
+    if (found === undefined) return;
+    if (shown === null) this.#shown.delete(dawgId);
+    else this.#shown.set(dawgId, shown);
+    const next = this.#state(dawgId, found.dawg.paused);
+    if (next.state === found.dawg.state && next.stateDetail === found.dawg.stateDetail) return;
+    this.#keep({ ...found.dawg, ...next }, found.instructions);
+  }
+
+  #state(dawgId: string, paused: boolean): Pick<Dawg, "state" | "stateDetail"> {
+    const [state, stateDetail] = this.#shown.get(dawgId) ?? [paused ? "paused" : "resting", null];
+    return { state, stateDetail };
+  }
+
   delete(dawgId: string): Record<string, never> {
     this.#find(dawgId);
     this.#dawgs.delete(dawgId);
+    this.#shown.delete(dawgId);
     this.#tell((base) => ({ event: "dawg.removed", payload: base }), dawgId);
     return {};
   }

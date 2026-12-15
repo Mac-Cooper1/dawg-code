@@ -29,6 +29,7 @@ import { projectSubagents } from "../agents/list.ts";
 import { type CommandRegistry, createCommandRegistry } from "../commands/index.ts";
 import { parseSlashCommand } from "../commands/registry.ts";
 import type { EndpointDescription } from "../commands/types.ts";
+import { assertInChat, chatCommands } from "../dawgs/chat-commands.ts";
 import { dawgHandlers, RosterChannel } from "../dawgs/host-handlers.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
 import { lspHandlers } from "../lsp/host-handlers.ts";
@@ -192,7 +193,7 @@ export function createEngineHost(
     let cached = sessionCommands.get(runtime);
     if (cached === undefined || cached.version !== version || cached.skills !== skills) {
       const registry = sessionCommandRegistry(
-        commands,
+        runtime.dawg === null ? commands : chatCommands(commands),
         runtime.skills,
         workflowCommandsOf(runtime),
       );
@@ -253,7 +254,9 @@ export function createEngineHost(
     turnId: string | null;
     openedSession: SessionSnapshot | null;
   }> {
-    const result = await commandsOf(runtime).run(name, {
+    const known = commandsOf(runtime);
+    if (runtime.dawg !== null) assertInChat(name, known);
+    const result = await known.run(name, {
       args,
       session: runtime,
       engine,
@@ -462,7 +465,7 @@ export function createEngineHost(
 
     "session.setMode": async (params) => {
       const runtime = await requireOpen(params.sessionId);
-      return { mode: runtime.setMode(params.mode) };
+      return { mode: await engine.setMode(runtime, params.mode) };
     },
 
     "session.setModel": async (params) => {
@@ -734,7 +737,12 @@ export function createEngineHost(
     ...previewChannel.handlers(requireOpen),
 
     // Phase 6: dawgs, for the Dawgs tab (../dawgs/host-handlers.ts).
-    ...dawgHandlers(engine.dawgs, rosterChannel),
+    ...dawgHandlers(engine.dawgs, rosterChannel, engine.chats),
+    "dawg.chats": async ({ dawgId, includeArchived }) => ({
+      chats: await engine.chats.list(dawgId, includeArchived === true),
+    }),
+    "dawg.openChat": async ({ dawgId, chat }) =>
+      attach(await engine.chats.open(dawgId, chat ?? { kind: "main" }, { capabilities })),
 
     "permission.respond": async (params) => {
       const runtime = await requireOpen(params.sessionId);
