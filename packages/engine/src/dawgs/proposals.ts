@@ -33,7 +33,6 @@ import {
   type DawgEditAnswer,
   DawgEditAnswerSchema,
   type DawgEditProposal,
-  type DawgGrant,
   type DawgGrantAsk,
   type DawgList,
   type DawgPictureInput,

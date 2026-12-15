@@ -7,7 +7,7 @@ import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
-import type { DawgProposal, PermissionRequest, PermissionResponse } from "@dawg/protocol";
+import type { DawgProposal, PermissionRequest } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { TEST_SERVER } from "../mcp/__fixtures__/servers.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";

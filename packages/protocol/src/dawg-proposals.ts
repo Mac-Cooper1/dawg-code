@@ -181,12 +181,12 @@ const BLANK_IN_LINE = /[\t\n\u2800\p{Zs}]/gu;
  * or a handle, so that "Moose" and "Moose" with a blank after it cannot pass for each other.
  */
 export function visibleDawgText(text: string, options: { oneLine?: boolean } = {}): string {
-  const escape = (c: string) => `\\u{${c.codePointAt(0)?.toString(16)}}`;
+  const spelled = (c: string) => `\\u{${c.codePointAt(0)?.toString(16)}}`;
   const shown = (part: string) => {
     const written = visibleText(part);
     return options.oneLine === true
-      ? written.replace(BLANK_IN_LINE, (c) => (c === " " ? c : escape(c)))
-      : written.replace(/\u2800/g, escape);
+      ? written.replace(BLANK_IN_LINE, (c) => (c === " " ? c : spelled(c)))
+      : written.replace(/\u2800/g, spelled);
   };
   let out = "";
   let at = 0;
