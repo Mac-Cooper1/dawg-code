@@ -40,6 +40,7 @@ import {
 import type { MainToHost } from "../shared/engine-host-messages.ts";
 import { appLocation, appUrl, describeRefusedSender, isTrustedSender } from "./app-url.ts";
 import { checkConfigFile } from "./config-files.ts";
+import { createDawgTrash } from "./dawg-trash.ts";
 import { compatReportSource } from "./diagnostics/compat-report.ts";
 import { startLocalCrashReports } from "./diagnostics/crash.ts";
 import { createDiagnosticsService, llamaServerVersion } from "./diagnostics/export.ts";
@@ -439,6 +440,12 @@ async function start(): Promise<void> {
     supervisor?.post(message);
   });
 
+  const dawgTrash = createDawgTrash({
+    dataRoot,
+    env: process.env,
+    trashItem: (file) => shell.trashItem(file),
+    log,
+  });
   supervisor = createEngineSupervisor<MessagePortMain>({
     spawn: () => {
       const child = spawnEngineHost({
@@ -459,6 +466,10 @@ async function start(): Promise<void> {
     onGaveUp: (reason) => void showEngineFailure(reason),
     onMessage: (message, reply) => {
       void answerHostMessage(models, message, (line) => log(`[models] ${line}`)).then((answer) => {
+        if (answer) reply(answer);
+      });
+      // Phase 6: a deleted dawg's folder, to the Trash.
+      void dawgTrash(message).then((answer) => {
         if (answer) reply(answer);
       });
     },
@@ -617,7 +628,9 @@ async function openSessionInMainWindow(sessionId: string): Promise<void> {
   }
   try {
     const saved = await windowState.load("main");
-    await windowState.save("main", { ...saved, selectedSessionId: sessionId });
+    // Phase 6: a session shows on the sessions side.
+    const dawgs = saved.dawgs === undefined ? {} : { dawgs: { ...saved.dawgs, shown: false } };
+    await windowState.save("main", { ...saved, ...dawgs, selectedSessionId: sessionId });
   } catch (error) {
     log(
       `Could not select the session for the new window: ${error instanceof Error ? error.message : String(error)}`,

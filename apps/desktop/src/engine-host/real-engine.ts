@@ -16,6 +16,7 @@ import {
 } from "@dawg/engine";
 import type { Transport } from "@dawg/protocol";
 import type { HostToMain, WebSearchConfig } from "../shared/engine-host-messages.ts";
+import { createDawgTrash } from "./dawg-trash.ts";
 import type { HostedEngine } from "./engine.ts";
 import {
   createParentModelProvider,
@@ -79,7 +80,10 @@ export function createRealEngine(config: RealEngineConfig): RealHostedEngine {
       config.log(`Web search is off: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+  const dawgTrash = createDawgTrash(config.send);
   const engine = createEngine({
+    // Phase 6: in the app a deleted dawg goes to the Trash, through main.
+    takeDawgAway: (dawgId) => dawgTrash.take(dawgId),
     webSearch: () => search,
     storeRoot: config.dataRoot,
     homeDir: config.homeDir,
@@ -118,6 +122,7 @@ export function createRealEngine(config: RealEngineConfig): RealHostedEngine {
     },
     receive: (message) => {
       if (message.type === "web-config") applySearch(message.search);
+      else if (message.type === "dawg-trashed") dawgTrash.receive(message);
       else models.receive(message);
     },
     get search() {

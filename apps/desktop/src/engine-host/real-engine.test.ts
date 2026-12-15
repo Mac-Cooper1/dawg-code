@@ -66,6 +66,7 @@ function start(): { requests: Request[]; next(): Promise<Request> } {
     homeDir: root,
     ripgrepPath: null,
     send: (message) => {
+      if (message.type !== "model-request") return;
       requests.push(message);
       waiter?.(message);
     },
@@ -156,7 +157,7 @@ describe("the real engine in the engine host", () => {
       dataRoot: path.join(root, "data"),
       homeDir: root,
       ripgrepPath: null,
-      send: (message) => main.push(message),
+      send: (message) => message.type === "model-request" && main.push(message),
       log: () => {},
       createClient: (endpoint): ModelClient => ({
         endpoint,
@@ -203,7 +204,7 @@ describe("the real engine in the engine host", () => {
       dataRoot: path.join(root, "data"),
       homeDir: root,
       ripgrepPath: null,
-      send: (message) => main.push(message),
+      send: (message) => message.type === "model-request" && main.push(message),
       log: () => {},
       createClient: (endpoint): ModelClient => ({
         endpoint,
