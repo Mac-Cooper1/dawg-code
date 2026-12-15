@@ -371,12 +371,13 @@ describe("the changes kept", () => {
       toolCall("Write", { file_path: "../memory-changes/c-000000000000.before", content: "x" }),
       text("Done."),
     );
-    const turn = chat.run(say("Forget it all"));
-    const asked: PermissionRequest[] = [];
-    for (let n = 0; n < 2; n += 1) asked.push(await answer(chat, "deny"));
-    await turn;
-    for (const { reason } of asked) {
-      expect(reason).toMatch(/is where dawg-code keeps your dawgs, which always needs approval/i);
+    await chat.run(say("Forget it all"));
+    // Confinement denies both outright, with no card for anyone to answer.
+    expect(h.ofType(chat.id, "permission.requested")).toEqual([]);
+    const writes = h.ofType(chat.id, "tool.finished").slice(-2);
+    expect(writes.map(({ payload }) => payload.outcome)).toEqual(["denied", "denied"]);
+    for (const { payload } of writes) {
+      expect(JSON.stringify(payload.content)).toContain("memory-changes");
     }
     expect((await readdir(changes)).sort()).toEqual(before);
     await untouched(id);
