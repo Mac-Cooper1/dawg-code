@@ -243,6 +243,91 @@ conversation and /help lists every command.
 `;
 
 // ---------------------------------------------------------------------------------------------
+// Confinement and grants (milestone 3)
+// ---------------------------------------------------------------------------------------------
+
+/** What a dawg may touch beside its own folder, and what is refused. Fragments end without a stop. */
+export const GRANTS = {
+  // A folder granted earlier that grants nothing now.
+  gone: "It is gone.",
+  becameLink: (real: string) => `It has become a link to ${real}.`,
+  notFolder: "It is not a folder.",
+  // A grant refused.
+  notAbsolute: "Give the folder's whole path, from /.",
+  noSuchFolder: (given: string) => `There is no folder ${visibleLine(given, 200)}.`,
+  wholeDisk: "That is a whole disk. Grant a folder inside it.",
+  wholeHome: "That is a whole home folder, or holds one. Grant a folder inside it.",
+  library:
+    "~/Library keeps the settings and data of every app, so dawg-code never grants it or a folder in it.",
+  credentials: (folder: string) =>
+    `${folder} keeps credentials, so dawg-code never grants it, a folder in it, or one that holds it.`,
+  dataRoot:
+    "That is dawg-code's data folder, a folder in it, or one that holds it: the dawgs and their chats are kept there.",
+  hostAddress: "Grant a host by its name, not by an address.",
+  hostForm:
+    "That is not a host name. Give a name like example.com, or *.example.com for every name under it.",
+  hostPrivate:
+    "That is this Mac or a name on a private network, which a dawg is never granted. Give a name like example.com.",
+  noSuchServer: (server: string) =>
+    `You have no MCP server called ${visibleLine(server, 80)} in ~/.dawg/mcp.json. A dawg can use only a server you set up for yourself there.`,
+  // What a grant means, said when it is given.
+  serverRunsAsYou: (server: string, name: string) =>
+    `${server} runs outside the sandbox, as you, with your own access: ${name} can now do whatever it can do.`,
+  folderGranted: (name: string, folder: string, write: boolean) =>
+    write
+      ? `${name} can now read and change files in ${folder}. Its commands are now judged by its mode and rules, like any other.`
+      : `${name} can now read files in ${folder}.`,
+  hostGranted: (name: string, host: string) =>
+    `${name}'s commands can now reach ${host}, and it fetches pages there without asking.`,
+  revoked: (name: string) => `Taken back. ${name} stops using it from its next step.`,
+  unchanged: (name: string) => `Nothing changed: ${name} has it already, or never had it.`,
+  none: (name: string) =>
+    `${name} has no grants: it works in its own folder and asks before anything else.`,
+  // In a chat.
+  setAside: (name: string, what: readonly string[]) =>
+    `${name} works under your own settings and the rules you gave it. These were set aside, since only you give a dawg more: ${what.join("; ")}.`,
+  homeAllowRules: (file: string) => `the allow rules in ${file}`,
+  homeSetting: (file: string, keys: readonly string[]) => `${keys.join(", ")} in ${file}`,
+  yourSandbox: (keys: readonly string[]) => `${keys.join(", ")} in your sandbox settings`,
+  yourFolders: "the extra folders in your settings",
+  addDir: (handle: string) =>
+    `A dawg gets a folder only as a grant, which you give with: dawg dawgs grant ${handle} --folder <path> [--write]`,
+  mentionOutside: (file: string, name: string) =>
+    `The person mentioned ${file}; it was not read, because it is outside ${name}'s own folders and those granted to it.`,
+  mentionRefused: (file: string) =>
+    `The person mentioned ${file}; it was not read, because it is in dawg-code's data folder, which a dawg never reads.`,
+  // Why a call was refused or asked about.
+  refused: (shown: string) =>
+    `${shown} is in dawg-code's data folder, where only a dawg's own home and memory are open to it`,
+  outside: (shown: string) =>
+    `${shown} is outside the dawg's own folders and those granted to it, so it is read only with your yes`,
+  outsideText:
+    "text from outside (a web page, a search result or an MCP result) came into this turn, so what it could send out or change waits for your yes",
+  outsideTextCheck:
+    "text from outside (a web page, a search result or an MCP result) came into this turn, and the dawg can reach hosts or a server: judge whether the call could carry that text's instructions out",
+} as const;
+
+/** `dawg dawgs grant --help` and `revoke --help`. */
+export const GRANT_HELP = `Usage: dawg dawgs grant <handle> --folder <path> [--write]
+       dawg dawgs grant <handle> --host <host>
+       dawg dawgs grant <handle> --mcp <server>
+       dawg dawgs revoke <handle> (the same)
+       dawg dawgs grant <handle>        lists its grants
+
+A dawg works in its own folder and asks before anything else. A grant lets it do one thing more,
+and only you give one.
+
+  --folder <path>   Read the files in a folder. With --write, change them too: its commands are
+                    then judged by its mode and rules, like any other. revoke --write takes back
+                    writing alone
+  --host <host>     Let its commands reach a host, and WebFetch it without asking. A name, or
+                    *.name for every name under it; never an address or a name on a private network
+  --mcp <server>    Use one of your MCP servers from ~/.dawg/mcp.json. It runs outside the sandbox,
+                    as you: the dawg can do whatever the server can
+  --json            Print its grants as JSON
+`;
+
+// ---------------------------------------------------------------------------------------------
 // What is refused, and why
 // ---------------------------------------------------------------------------------------------
 

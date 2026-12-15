@@ -12,6 +12,7 @@ import { setup } from "../host/__fixtures__/setup.ts";
 import { createPromptAssembler } from "../prompt/assembler.ts";
 import { type Harness, startHarness } from "../runtime/__fixtures__/harness.ts";
 import { createTrustStore } from "../trust/index.ts";
+import { fromServer } from "./__fixtures__/as-data.ts";
 import { TEST_SERVER } from "./__fixtures__/servers.ts";
 
 const FAST = { restartDelaysMs: [50], lingerMs: 0, connectTimeoutMs: 10_000 };
@@ -52,7 +53,8 @@ function lastToolText(harness: Harness, sessionId: string, index = -1): string {
   const finished = harness.ofType(sessionId, "tool.finished").at(index);
   const payload = finished?.payload as { content?: { type: string; text?: string }[] } | undefined;
   const content = payload?.content;
-  return (content ?? []).map((p) => p.text ?? "").join("\n");
+  // Phase 6, milestone 3: what the server said, as data.
+  return fromServer((content ?? []).map((p) => p.text ?? "").join("\n"));
 }
 
 const prompt = (words: string) => ({ content: [{ type: "text" as const, text: words }] });
@@ -148,7 +150,8 @@ describe("MCP tools in a session", () => {
       ["CallMcpTool", "denied"],
       ["CallMcpTool", "invalid"],
     ]);
-    const textOf = (i: number) => results[i]?.content.map((p) => p.text ?? "").join("\n") ?? "";
+    const textOf = (i: number) =>
+      fromServer(results[i]?.content.map((p) => p.text ?? "").join("\n") ?? "");
     expect(textOf(0)).toContain('Input schema: {"type":"object"');
     expect(textOf(0)).toContain("mcp__test__echo");
     expect(textOf(1)).toMatch(/do not match its schema.*text/);

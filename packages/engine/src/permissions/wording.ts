@@ -10,6 +10,7 @@ import type {
   PermissionReason,
   ProjectNames,
 } from "../contracts/permissions.ts";
+import { GRANTS } from "../dawgs/words.ts";
 import { isCiConfigPath } from "./auto/ci.ts";
 
 export interface WordingContext {
@@ -123,6 +124,13 @@ export function describeReason(
       return "no permission is needed";
     case "sandbox":
       return "it runs in the sandbox, which is set to allow sandboxed commands without asking";
+    // Phase 6, milestone 3: a dawg's confinement, in the words for dawgs.
+    case "confined":
+      return reason.why === "refused"
+        ? GRANTS.refused(displayPath(reason.path, ctx))
+        : GRANTS.outside(displayPath(reason.path, ctx));
+    case "outside_text":
+      return GRANTS.outsideText;
     // Added in review (round 7).
     case "project_code":
       return `it runs the code in ${displayPath(reason.path, ctx)}, a project file, which always needs approval to run`;

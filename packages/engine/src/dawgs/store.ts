@@ -58,6 +58,7 @@ import {
   broken,
   changedRecord,
   type DawgChange,
+  type DawgRecord,
   DawgRecordSchema,
   MAX_RECORD_BYTES,
   MAX_TIME,
@@ -93,6 +94,8 @@ const invalid = (message: string) => new DawgError("InvalidParams", message);
 const refused = (message: string) => new DawgError("InvalidState", message);
 
 export type NewDawg = ParsedParams<"dawg.create">;
+/** Milestone 3: what confines a dawg, as `confine` changes it. */
+export type Confining = Partial<Pick<DawgRecord, "grants" | "mcp" | "rules">>;
 export type DawgEdit = Omit<ParsedParams<"dawg.update">, "dawgId">;
 
 export interface DawgListing {
@@ -430,6 +433,34 @@ export class DawgStore {
   }
 
   /**
+   * Milestone 3: changes what confines a dawg (its grants, its MCP servers, its rules) as `change`
+   * makes it from the record under the lock. Only the person's acts call it (./grants.ts, "always
+   * allow"). Null from `change` writes nothing. What a newer version keeps in them stays.
+   */
+  async confine(
+    id: string,
+    change: (record: DawgRecord) => Promise<Confining | null> | Confining | null,
+  ): Promise<StoredDawg> {
+    await this.get(id);
+    return this.#write(async () => {
+      const stored = await this.get(id);
+      const next = await change(stored.record);
+      if (next === null) return stored;
+      const { raw } = stored;
+      const kept = (field: string) => (isPlain(raw[field]) ? (raw[field] as object) : {});
+      const fields = {
+        ...(next.grants === undefined ? {} : { grants: { ...kept("grants"), ...next.grants } }),
+        ...(next.rules === undefined ? {} : { rules: { ...kept("rules"), ...next.rules } }),
+        ...(next.mcp === undefined ? {} : { mcp: next.mcp }),
+      };
+      const changed = { ...raw, ...fields, updatedAt: this.#now() };
+      const written: StoredDawg = { record: DawgRecordSchema.parse(changed), raw: changed };
+      await this.#replace(id, RECORD_FILE, textOf(written));
+      return written;
+    });
+  }
+
+  /**
    * Deletes a dawg's whole folder, or whatever is in its place. Refused while a chat with it is
    * open (milestone 2): the engine closes its own first (./chats.ts).
    */
@@ -591,6 +622,10 @@ function checkedEffort(effort: string | null): string | null {
 }
 
 // Small parts -------------------------------------------------------------------------------------
+
+function isPlain(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function handlesOf(dawgs: readonly StoredDawg[], unreadable: readonly UnreadableDawg[]) {
   const handles = [

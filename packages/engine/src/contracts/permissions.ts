@@ -49,6 +49,11 @@ export type PermissionSubject =
        * counts as once, and allow rules from a project's own settings files do not apply.
        */
       onceOnly?: boolean;
+      /**
+       * Added (Phase 6, milestone 3): an MCP tool its server marks read-only. Once text from
+       * outside is in a dawg's turn, allow rules stop covering the others (`PermissionConfinement`).
+       */
+      readOnly?: boolean;
     };
 
 /**
@@ -108,6 +113,35 @@ export interface PermissionState {
    * results. Never changed without asking; deny and ask rules still apply. Absent: none.
    */
   readableDirectories?: readonly string[];
+  /**
+   * Added (Phase 6, milestone 3): the session is a dawg's, or one of its subagents', and confined to
+   * its folders (../dawgs/confinement.ts, ../permissions/confined.ts). Absent: a coding session,
+   * judged as before.
+   */
+  confinement?: PermissionConfinement;
+}
+
+/**
+ * Added (Phase 6, milestone 3): what confines a dawg's session. Every path absolute. Its home and
+ * granted folders for writing are also its working directories (`workingDirectories`), and its
+ * memory its memory directory (`memoryDirectories`).
+ */
+export interface PermissionConfinement {
+  /** Its own folders: the file tools change files there without asking, as in its memory. */
+  own: readonly string[];
+  /** Folders it reads without asking beside its own: granted folders, its session's output. */
+  readable: readonly string[];
+  /**
+   * Refused to read and write in every mode, whatever a rule or an answer says: the data root, but
+   * for the folders in `open`. Compared without regard to case or how a name is spelled.
+   */
+  closed: readonly string[];
+  /** Inside `closed`, its own: its home, its memory, its session's own folders. */
+  open: readonly string[];
+  /** Text from outside (a web page, a search result, an MCP result) entered the turn. */
+  outsideText: boolean;
+  /** It may reach hosts. With outside text, a command that does more than read then asks. */
+  reachesHosts: boolean;
 }
 
 /**
@@ -173,7 +207,19 @@ export type PermissionReason =
   /** Added (Phase 4, sandbox): it runs in the sandbox, whose settings allow that without asking. */
   | { type: "sandbox" }
   /** Added in review (round 7): it runs code from this project file (`projectCode`). */
-  | { type: "project_code"; path: string };
+  | { type: "project_code"; path: string }
+  /**
+   * Added (Phase 6, milestone 3): a dawg's confinement decided. `refused`: the path is in the data
+   * root and not its own, which nothing opens. `outside`: it reads outside its own and granted
+   * folders, which only the person's yes allows, in every mode that asks.
+   */
+  | { type: "confined"; path: string; why: "refused" | "outside" }
+  /**
+   * Added (Phase 6, milestone 3): text from outside entered a dawg's turn, so no allow rule covers a
+   * command that does more than read while it can reach a host, nor an MCP tool not marked
+   * read-only. Auto mode's check may still answer, told so.
+   */
+  | { type: "outside_text" };
 
 export type PermissionDecision =
   | { behavior: "allow"; reason: PermissionReason }

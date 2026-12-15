@@ -7,7 +7,7 @@
  * are read through a getter, so an edit to the settings files applies from the next turn, like
  * the rest of them.
  */
-import { realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { defaultSandboxSettings, type PermissionRule, type SandboxSettings } from "@dawg/compat";
@@ -34,6 +34,31 @@ export interface SessionSandboxOptions {
    * list only when it says yes. Absent: none of them do.
    */
   allows?(source: CompatSource): Promise<boolean>;
+  /**
+   * Added (Phase 6, milestone 3): a dawg's session, whose commands its confinement places
+   * (../dawgs/confinement.ts) in place of the settings and the working directories. Read at each
+   * call. Absent, or null: every other session, as before.
+   */
+  confined?(): ConfinedCommands | null;
+}
+
+/**
+ * Added (Phase 6, milestone 3): what a dawg's commands may read, write and reach. The person's
+ * own deny lists and rules still close what they close; nothing else opens anything.
+ */
+export interface ConfinedCommands {
+  /** The sandbox's settings: on, failing closed, nothing of the person's that loosens it. */
+  settings: SandboxSettings;
+  /** Where commands write, beside their own temp folder: its home and folders granted for that. */
+  writable: string[];
+  /** Read again inside what `unreadable` closes. */
+  readable: string[];
+  /** Closed to reading, beside the person's own deny lists. */
+  unreadable: string[];
+  /** The only hosts they reach. */
+  hosts: string[];
+  /** The name of its own temp folder inside the sandbox's, which no other dawg's commands read. */
+  temp: string;
 }
 
 /** The hosts a command may reach, and the project's hosts still waiting for approval. */
@@ -132,8 +157,10 @@ export class SessionSandbox {
     this.#options = options;
   }
 
-  /** The settings in force, or the documented defaults (off). */
+  /** The settings in force, or the documented defaults (off). Phase 6: a dawg's, its own. */
   settings(): SandboxSettings {
+    const confined = this.#options.confined?.() ?? null;
+    if (confined !== null) return confined.settings;
     return this.#options.settings() ?? defaultSandboxSettings();
   }
 
@@ -186,6 +213,9 @@ export class SessionSandbox {
   }): Promise<WrappedCommand> {
     const host = this.#options.host;
     await host.start();
+    // Phase 6, milestone 3: a dawg's command is placed by its confinement alone.
+    const confined = this.#options.confined?.() ?? null;
+    if (confined !== null) return this.#wrapConfined(input, confined);
     const s = this.settings();
     const tempDir = host.tempDir;
     const workingDirectories = [...new Set(input.workingDirectories.map(realOr))];
@@ -248,6 +278,9 @@ export class SessionSandbox {
    * once the person has approved the project's setup, like its hooks (Phase 4, principle 3).
    */
   async hosts(): Promise<SandboxHosts> {
+    // Phase 6, milestone 3: a dawg's commands reach the hosts it was granted, and no others.
+    const confined = this.#options.confined?.() ?? null;
+    if (confined !== null) return { allowed: [...confined.hosts], pending: [] };
     const s = this.settings();
     const fromRules = rulesForSandbox(this.#options.rules(), {
       cwd: "/",
@@ -290,6 +323,75 @@ export class SessionSandbox {
     }
     for (const domain of allowed) pending.delete(domain);
     return { allowed: [...allowed], pending: [...pending] };
+  }
+
+  /**
+   * Phase 6, milestone 3: a dawg's command. It writes in its home, folders granted for writing and
+   * a temp folder of its dawg's own; reads what its confinement leaves open, inside the person's
+   * deny lists and rules; reaches its granted hosts; and nothing in the person's settings loosens
+   * any of it.
+   */
+  async #wrapConfined(
+    input: Parameters<SessionSandbox["wrap"]>[0],
+    confined: ConfinedCommands,
+  ): Promise<WrappedCommand> {
+    const host = this.#options.host;
+    const s = confined.settings;
+    const shared = host.tempDir;
+    // Its own temp folder: another dawg's commands, and a coding session's, never see it.
+    const tempDir = shared === null ? null : path.join(shared, confined.temp);
+    if (tempDir !== null) {
+      mkdirSync(tempDir, { recursive: true, mode: 0o700 });
+      // What another session's command put in its place is not used.
+      if (!lstatSync(tempDir).isDirectory()) throw new Error(`${tempDir} is not a folder.`);
+    }
+    const writable = [...new Set(confined.writable.map(realOr))];
+    const fromRules = rulesForSandbox(this.#options.rules(), {
+      cwd: input.cwd,
+      homeDir: this.#options.homeDir,
+    });
+    const denyWrite: (string | { path: string; literal: true })[] = [
+      ...s.filesystem.denyWrite,
+      ...fromRules.denyWrite,
+      ...writable.flatMap(protectedWriteEntries),
+    ];
+    if (host.installDir !== null) denyWrite.push({ path: host.installDir, literal: true });
+    for (const place of runtimeConvenienceWrites()) denyWrite.push({ path: place, literal: true });
+    const script =
+      tempDir === null ? input.script : `export TMPDIR=${shellQuote(tempDir)}; ${input.script}`;
+    const hosts = { allowed: [...confined.hosts], pending: [] };
+    const wrapped = await host.wrap({
+      script,
+      commandText: input.commandText,
+      shell: input.shell,
+      allowWrite: [...writable, ...(tempDir === null ? [] : [tempDir])],
+      denyWrite,
+      denyRead: [
+        ...s.filesystem.denyRead,
+        ...fromRules.denyRead,
+        ...confined.unreadable,
+        ...(shared === null ? [] : [shared]),
+      ],
+      allowRead: [...confined.readable, ...(tempDir === null ? [] : [tempDir])],
+      filesystemDisabled: false,
+      allowedDomains: hosts.allowed,
+      deniedDomains: [...s.network.deniedDomains, ...fromRules.deniedDomains],
+      credentials: s.credentials,
+      switches: {
+        allowLocalBinding: false,
+        allowUnixSockets: [],
+        allowAllUnixSockets: false,
+        allowMachLookup: [],
+        enableWeakerNetworkIsolation: false,
+        enableWeakerNestedSandbox: false,
+        allowAppleEvents: false,
+        allowNestedUserNamespaces: false,
+      },
+      ...(input.signal === undefined ? {} : { signal: input.signal }),
+    });
+    this.#hostsFor.set(wrapped.commandId, hosts);
+    if (this.#hostsFor.size > 64) this.#hostsFor.delete(this.#hostsFor.keys().next().value ?? "");
+    return wrapped;
   }
 
   /**

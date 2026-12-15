@@ -19,6 +19,8 @@ import type {
   ClientCapabilities,
   Dawg,
   DawgChatChoice,
+  DawgGrant,
+  DawgGrants,
   ForkPoint,
   PermissionMode,
   SessionSummary,
@@ -29,7 +31,7 @@ import { DEFAULT_SESSION_STYLE, type SessionOutputStyle } from "../output-styles
 import { autoModeRefusal } from "../permissions/auto/index.ts";
 import type { EngineContext } from "../runtime/context.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
-import { loadSessionSettings } from "../runtime/settings-reload.ts";
+import type { loadSessionSettings } from "../runtime/settings-reload.ts";
 import { readSidecar, type Sidecar } from "../runtime/sidecar.ts";
 import { firstPromptText } from "../runtime/transcript.ts";
 import type { ModelConnection } from "../runtime/types.ts";
@@ -42,11 +44,14 @@ import {
 import { isLocked } from "../session/lock.ts";
 import type { SessionSkills } from "../skills/session-skills.ts";
 import { readChatState, writeChatState } from "./chat-state.ts";
+import { Confinement } from "./confinement.ts";
 import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder } from "./folders.ts";
+import { giveGrant, takeGrant } from "./grants.ts";
 import { chatInstructions, chatSkills } from "./parts.ts";
 import type { DawgRecord } from "./record.ts";
 import { DawgRole } from "./role.ts";
 import type { DawgRoster } from "./roster.ts";
+import { loadDawgSettings } from "./settings.ts";
 import { DawgError } from "./store.ts";
 import { CHAT } from "./words.ts";
 import { DawgWork, type StoredChat } from "./work.ts";
@@ -259,7 +264,7 @@ export class DawgChats {
     // Everything slow comes before the lock, which every dawg's writers share.
     const wanted = input.after?.model ?? record.model;
     const { connection, model } = await this.#connect(record, wanted, notices);
-    const { settings, stamp } = await this.#settings(place.cwd);
+    const { settings, stamp } = await this.#settings(place.cwd, record, notices);
     const mode = this.#modeNow(record.mode, settings, []);
     const levels = connection.client.endpoint.template?.reasoningEffortLevels ?? [];
     const level = input.after === undefined ? record.effort : input.after.effort;
@@ -341,7 +346,7 @@ export class DawgChats {
       const notices: string[] = [];
       const { dir } = await place.store.paths(place.cwd, sessionId);
       const sidecar = await readSidecar(dir);
-      const { settings, stamp } = await this.#settings(place.cwd);
+      const { settings, stamp } = await this.#settings(place.cwd, record, notices);
       const { state } = writer.snapshot;
       const { connection } = await this.#connect(record, state.model, notices);
       return await this.#start(writer, place, {
@@ -388,6 +393,8 @@ export class DawgChats {
       const dawg = await DawgRole.open({
         store: this.#roster.store,
         dataRoot: ctx.storeRoot,
+        homeDir: ctx.homeDir,
+        recordChanged: (changed) => this.recordChanged(place.dawgId, changed),
         record,
         sessionDir: dir,
         main: input.main,
@@ -490,14 +497,21 @@ export class DawgChats {
     }
   }
 
-  #settings(home: string) {
+  /**
+   * Milestone 3: a chat's settings are the person's own, with only what its home may tighten
+   * (./settings.ts). What was set aside is said when the chat opens.
+   */
+  async #settings(home: string, record: DawgRecord, notices: string[]) {
     const { homeDir, settingsFlags } = this.#host.ctx;
-    return loadSessionSettings({
-      projectDir: home,
-      localDir: home,
+    const read = await loadDawgSettings({
+      cwd: home,
+      home,
       homeDir,
       ...(settingsFlags === undefined ? {} : { flags: settingsFlags }),
+      name: record.name,
     });
+    if (read.setAside !== null) notices.push(read.setAside);
+    return read;
   }
 
   /** The dawg's mode, or default mode with a word on why while auto mode cannot run here. */
@@ -564,6 +578,50 @@ export class DawgChats {
     await this.#roster.store.update(dawgId, { mode });
     this.modeChanged(dawgId, mode, here);
     await this.#roster.changed();
+  }
+
+  /**
+   * Milestone 3: `dawg.grant`. Checked, written to the record, and in force at once in the chats
+   * open here; one open elsewhere takes it at its next turn.
+   */
+  async grant(dawgId: string, grant: DawgGrant): Promise<DawgGrants> {
+    const { dawg, changed } = await giveGrant(this.#roster.store, dawgId, grant, this.#places());
+    return this.#confined(dawgId, dawg.record, changed);
+  }
+
+  /** Milestone 3: `dawg.revoke`. It stops working in the chats open here from their next call. */
+  async revoke(dawgId: string, grant: DawgGrant): Promise<DawgGrants> {
+    const { dawg, changed } = await takeGrant(this.#roster.store, dawgId, grant);
+    return this.#confined(dawgId, dawg.record, changed);
+  }
+
+  /** Milestone 3: the grants of a dawg, as they are now. */
+  async grants(dawgId: string): Promise<DawgGrants> {
+    const { record } = await this.#roster.store.get(dawgId);
+    return Confinement.of(record, this.#places()).grants();
+  }
+
+  async #confined(dawgId: string, record: DawgRecord, changed: boolean): Promise<DawgGrants> {
+    if (changed) {
+      this.recordChanged(dawgId, record);
+      await this.#roster.changed();
+    }
+    return Confinement.of(record, this.#places()).grants();
+  }
+
+  #places() {
+    return { dataRoot: this.#host.ctx.storeRoot, homeDir: this.#host.ctx.homeDir };
+  }
+
+  /**
+   * Milestone 3: this engine changed a dawg's record (a grant, an "always allow"): its chats open
+   * here are confined by it from their next call, and look at their MCP servers again.
+   */
+  recordChanged(dawgId: string, record: DawgRecord): void {
+    for (const chat of this.#of(dawgId)) {
+      chat.dawg?.takeRecord(record);
+      chat.confinementChanged();
+    }
   }
 
   /** The record's mode changed here: the chats open here have it at once. */

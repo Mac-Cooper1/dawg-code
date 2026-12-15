@@ -88,8 +88,11 @@ import type {
   ToolProbeContext,
 } from "../contracts/tools.ts";
 import type { UtilityModel } from "../contracts/web.ts";
+import { ConfinedSession } from "../dawgs/confined-session.ts";
+import type { SessionConfinement } from "../dawgs/confinement.ts";
 import { chatInstructions, chatSkills } from "../dawgs/parts.ts";
 import type { DawgRole } from "../dawgs/role.ts";
+import { DAWG_MCP_TOOLS } from "../dawgs/role.ts";
 import { CHAT } from "../dawgs/words.ts";
 import type { HookAgents } from "../hooks/agent.ts";
 import { ifRuleMatches } from "../hooks/if-rule.ts";
@@ -335,6 +338,11 @@ export interface RuntimeInit {
    * and which has nothing a chat does without (../dawgs/chats.ts). Never with `subagent`.
    */
   dawg?: DawgRole;
+  /**
+   * Added (Phase 6, milestone 3): the confinement of the dawg whose chat started this session (a
+   * subagent's, at any depth: ../dawgs/confined-session.ts). A chat's comes with `dawg`.
+   */
+  confinement?: SessionConfinement;
 }
 
 interface PendingEntry {
@@ -469,6 +477,8 @@ export class SessionRuntime {
   readonly #dawg: DawgRole | null;
   /** Phase 6: what a chat's tools are taken from, each time its dawg is read again. */
   #dawgOffer: { base: readonly AnyTool[]; agents: readonly AnyTool[] } = { base: [], agents: [] };
+  /** Phase 6, milestone 3: what confines a dawg's session and all it starts; null for others. */
+  readonly #confined: ConfinedSession | null;
   /** Added (round 5): its `initialPrompt`, until the first turn of a new session takes it. */
   #initialPrompt: string | null = null;
   /** The tools a subagent's subset is taken from: those offered before the agent tools. */
@@ -635,6 +645,9 @@ export class SessionRuntime {
     this.#sessionDir = init.sessionDir;
     this.id = writer.sessionId;
     this.#dawg = init.dawg ?? null;
+    // Phase 6, milestone 3: a chat's confinement is its dawg's; a subagent's comes from its parent.
+    const confinement = init.dawg?.confinement ?? init.confinement;
+    this.#confined = confinement === undefined ? null : new ConfinedSession(confinement);
     // Phase 6: a chat works in its dawg's home as it is now, wherever the data root was before.
     this.cwd = this.#dawg?.home ?? snapshot.meta.cwd;
     this.projectDir = init.sidecar?.projectDir ?? this.cwd;
@@ -742,6 +755,9 @@ export class SessionRuntime {
           homeDir: ctx.homeDir,
           // Hosts a project's files list wait for the person's approval, like its hooks.
           allows: (source) => ctx.trust.allows(source, this.projectDir),
+          // Phase 6, milestone 3: what a dawg's commands touch is its confinement's to say.
+          confined: () =>
+            this.#confined?.commands(this.#settings.sandbox, this.#ownOutput()) ?? null,
         }),
     );
     this.#toolMap = ctx.toolMap;
@@ -1017,10 +1033,10 @@ export class SessionRuntime {
     // Round 5: an agent the session runs as may have servers of its own, or a tools list that
     // names no MCP tools at all.
     const main = runtime.#mainAgent;
+    // Phase 6, milestone 3: a chat has the person's servers it was granted, and no others.
     const noMcp =
       (role !== undefined && role.fork === null && (role.mcp ?? null) === null) ||
-      main?.noMcp === true ||
-      init.dawg !== undefined;
+      main?.noMcp === true;
     const sessionServers =
       main?.mcp == null || Object.keys(main.mcp.servers).length === 0
         ? init.mcpServers
@@ -1035,6 +1051,8 @@ export class SessionRuntime {
         ...(init.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
         ...(role?.mcp == null || role.fork !== null ? {} : { filter: role.mcp }),
         ...(main?.mcp == null ? {} : { filter: main.mcp }),
+        // Phase 6, milestone 3: a dawg's, a fork's of it included, are the person's it was granted.
+        ...(runtime.#confined === null ? {} : runtime.#confined.mcp()),
       }).catch(() => runtime.#mcp);
     }
     runtime.#bag.get(MCP_STATE_KEY, () => runtime.#mcp);
@@ -1699,6 +1717,8 @@ export class SessionRuntime {
     seed?: SeededCall,
   ): Promise<void> {
     let result: LoopResult;
+    // Phase 6, milestone 3: a new turn of a dawg's has read nothing from outside yet.
+    this.#confined?.turnStarts(resume !== undefined);
     // Round 7 follow-up: the answer this turn owes, if the session has an output schema.
     if (this.#output !== null) {
       const started = this.#output.startTurn({ ...process.env, ...this.#settings.env });
@@ -1917,6 +1937,9 @@ export class SessionRuntime {
     options: { source?: "slash_command" } = {},
   ): Promise<string[]> {
     this.#assertOpen();
+    // Phase 6, milestone 3: a dawg gets a folder only as the person's grant, kept in its record.
+    if (this.#confined !== null)
+      throw new RuntimeError("InvalidState", this.#confined.addDirectory());
     const absolute = path.resolve(this.cwd, directory);
     const info = await stat(absolute).catch(() => null);
     if (info === null || !info.isDirectory()) {
@@ -3104,6 +3127,28 @@ export class SessionRuntime {
     });
   }
 
+  /**
+   * Phase 6, milestone 3: a dawg's settings, read again: the person's own, with what its home may
+   * only tighten. What was set aside is said once.
+   */
+  async #confinedSettings(): Promise<Settings> {
+    const read = await (this.#confined as ConfinedSession).settings(
+      this.cwd,
+      this.#ctx.settingsFlags,
+    );
+    if (read.notice !== null) this.notice(read.notice);
+    return read.settings;
+  }
+
+  /**
+   * Phase 6, milestone 3: this engine changed the dawg's record (a grant given or taken back): its
+   * MCP servers are looked at again at once.
+   */
+  confinementChanged(): void {
+    if (this.#confined === null || this.#closed) return;
+    void this.#mcp.refresh();
+  }
+
   /** Picks up changed settings files; see settings-reload.ts for what applies live. */
   async #reloadSettings(signal?: AbortSignal): Promise<void> {
     // ConfigChange hooks (../hooks) are asked first, and may keep the settings in force.
@@ -3123,7 +3168,8 @@ export class SessionRuntime {
       });
       return;
     }
-    const fresh = check.settings;
+    // Phase 6, milestone 3: a dawg's are the person's, with only what its home may tighten.
+    const fresh = this.#confined === null ? check.settings : await this.#confinedSettings();
     this.#settings = fresh;
     // Hooks come from the same files, so they change with them (from this turn on).
     await this.#hooks.reload();
@@ -3538,6 +3584,9 @@ export class SessionRuntime {
     if (denied !== null) {
       return `The person mentioned ${absolute}; it was not read, because the deny rule ${denied.rule} covers it.`;
     }
+    // Phase 6, milestone 3: nor what is outside a dawg's folders.
+    const outside = this.#confined?.mention(absolute, this.#permissionState(), this.#who) ?? null;
+    if (outside !== null) return outside;
     const info = await stat(absolute).catch(() => null);
     if (info === null) return `The person mentioned ${absolute}, which does not exist.`;
     if (info.isDirectory()) return `The person mentioned the directory ${absolute}.`;
@@ -4138,7 +4187,7 @@ export class SessionRuntime {
   // -------------------------------------------------------------------------------------------
 
   #permissionState(): PermissionState {
-    return {
+    const state: PermissionState = {
       // A subagent is judged by its parent's mode and rules, live (../agents).
       mode: this.#role?.mode() ?? this.#mode,
       // A skill's allowed and disallowed tools hold until the person's next message.
@@ -4156,7 +4205,7 @@ export class SessionRuntime {
       // once they no longer do (a resume, a reload, /clear).
       ...this.#projectOnlyDirectories(),
       // Round 7 review: the session's own saved output and workflow results, read without asking.
-      readableDirectories: [this.#writer.toolResultsDir, path.join(this.#sessionDir, "workflows")],
+      readableDirectories: this.#ownOutput(),
       // The file tools keep the project's memory folder without asking (../memory); round 5:
       // and the folder of an agent the session runs as.
       memoryDirectories: [
@@ -4173,6 +4222,13 @@ export class SessionRuntime {
           : [this.#mainAgent.memory.index.directory]),
       ],
     };
+    // Phase 6, milestone 3: a dawg's session is judged within its confinement.
+    return this.#confined?.permissionState(state) ?? state;
+  }
+
+  /** The session's own saved output and workflow results. */
+  #ownOutput(): string[] {
+    return [this.#writer.toolResultsDir, path.join(this.#sessionDir, "workflows")];
   }
 
   /**
@@ -4422,11 +4478,34 @@ export class SessionRuntime {
           state,
         ).behavior,
     };
+    // Phase 6, milestone 3: what a dawg's Glob and Grep find stays within its folders.
+    const confined = this.#confined;
+    if (confined !== null) {
+      const denied = (file: string) =>
+        readDeniedBy(file, state) !== null || confined.readDenied(file, state);
+      return { ...ctx, readDenied: denied };
+    }
     if (state.rules.deny.length === 0) return ctx;
     return { ...ctx, readDenied: (file: string) => readDeniedBy(file, state) !== null };
   }
 
   async #allowAlways(rules: readonly string[]): Promise<void> {
+    // Phase 6, milestone 3: a dawg's "always allow" is kept in its record, never in a file in its
+    // home or in the person's settings.
+    if (this.#confined !== null) {
+      await this.#confined.confinement.allowAlways(rules).catch((error: unknown) => {
+        this.#emit("error", {
+          turnId: this.activeTurnId,
+          error: errorInfo(
+            "storage",
+            "The permission rule could not be saved to the dawg; it was allowed this once.",
+            error instanceof Error ? error.message : String(error),
+            false,
+          ),
+        });
+      });
+      return;
+    }
     const from: SettingsFileRef = {
       source: "local",
       origin: "dawg",
@@ -4576,6 +4655,8 @@ export class SessionRuntime {
       toolContext: (call) => this.#toolContext(call),
       appendResult: async (message, extras) => {
         if (this.#frozen) return;
+        // Phase 6, milestone 3: what a dawg's turn has read from outside.
+        this.#confined?.resultOf(message.toolName);
         await writer.appendMessage(message, extras);
       },
       saveOutput: (name, content) => writer.saveOutput(name, content),
@@ -4657,7 +4738,10 @@ export class SessionRuntime {
       ...(this.#skills.offersTool ? [skillTool] : []),
     ];
     this.#baseTools = dawg.tools(own);
-    this.#tools = dawg.tools([...own, ...agents]);
+    // Phase 6, milestone 3: with an MCP server granted, the tools that reach one. Their schemas
+    // never change, so the start stays the same as the person's servers come and go.
+    const mcp = (this.#confined?.now.mcp.length ?? 0) > 0 ? DAWG_MCP_TOOLS : [];
+    this.#tools = [...dawg.tools([...own, ...agents]), ...mcp];
     this.#toolMap = new Map(this.#tools.map((t) => [t.name, t] as const));
   }
 
@@ -5038,6 +5122,8 @@ export class SessionRuntime {
                   loadInstructions: chatInstructions,
                   loadSkills: (where) => this.#dawgSkills(where),
                 }),
+            // Phase 6, milestone 3: and all it starts is confined as it is.
+            ...(this.#confined === null ? {} : { confinement: this.#confined.confinement }),
           },
           connection: this.#connection,
           // Its permission prompts go to whoever answers the parent's; nobody answers its
