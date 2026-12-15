@@ -227,7 +227,8 @@ async function runInForeground(
     }
   }
   // A sandboxed shell can write only to the sandbox's temp folder, so its scratch lives there.
-  const scratchRoot = inside?.host.tempDir ?? tmpdir();
+  // Phase 6, milestone 3: a dawg's, in its own.
+  const scratchRoot = inside?.tempFolder() ?? tmpdir();
   const scratch = await mkdtemp(path.join(scratchRoot, "dawg-shell-"));
   const cwdFile = path.join(scratch, "cwd");
   const started = Date.now();

@@ -3,7 +3,7 @@
  * ACP editor's buffers, ../../contracts/client-access.ts), or the disk when there is none or it
  * leaves the file to the disk. Without one, these are exactly the calls the tools made before.
  */
-import { readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import type { ToolContext } from "../../contracts/tools.ts";
 import { type AtomicWriteOptions, atomicWriteFile } from "./atomic-write.ts";
 
@@ -33,12 +33,25 @@ export async function writeWholeFile(
   bytes: Uint8Array,
   options: AtomicWriteOptions = {},
 ): Promise<number> {
+  // Phase 6, milestone 3: what takes bytes takes them all (a dawg's sandbox).
+  if ((await ctx.files?.writeBytes?.(filePath, bytes, options.mode, ctx.signal)) === true) {
+    return (await stat(filePath).catch(() => null))?.mtimeMs ?? 0;
+  }
   const text = ctx.files === undefined ? null : utf8Text(bytes);
   if (text !== null && (await ctx.files?.writeText(filePath, text, ctx.signal)) === true) {
     return (await stat(filePath).catch(() => null))?.mtimeMs ?? 0;
   }
   await atomicWriteFile(filePath, bytes, options);
   return (await stat(filePath)).mtimeMs;
+}
+
+/**
+ * Added (Phase 6, milestone 3): makes a missing file's folders: through the session's file access
+ * when it does that (a dawg's sandbox), else on the disk.
+ */
+export async function makeParents(ctx: Where, dir: string): Promise<void> {
+  if ((await ctx.files?.makeDirectory?.(dir, ctx.signal)) === true) return;
+  await mkdir(dir, { recursive: true });
 }
 
 /** The bytes as text, a byte order mark kept as U+FEFF; null when they are not valid UTF-8. */

@@ -169,6 +169,22 @@ export class SessionSandbox {
   }
 
   /**
+   * The folder this session's sandboxed commands use as temp and may write in, its shell's own
+   * files included; null before the runtime has started. Phase 6, milestone 3: a dawg's is its
+   * own, inside the sandbox's, which another dawg's commands never see.
+   */
+  tempFolder(): string | null {
+    const shared = this.#options.host.tempDir;
+    const confined = this.#options.confined?.() ?? null;
+    if (shared === null || confined === null) return shared;
+    const own = path.join(shared, confined.temp);
+    mkdirSync(own, { recursive: true, mode: 0o700 });
+    // What another session's command put in its place is not used.
+    if (!lstatSync(own).isDirectory()) throw new Error(`${own} is not a folder.`);
+    return own;
+  }
+
+  /**
    * Where a command will run. Synchronous and cheap, for the permission check; `execute` asks
    * again and gets the same answer for the same settings.
    */
@@ -338,13 +354,7 @@ export class SessionSandbox {
     const host = this.#options.host;
     const s = confined.settings;
     const shared = host.tempDir;
-    // Its own temp folder: another dawg's commands, and a coding session's, never see it.
-    const tempDir = shared === null ? null : path.join(shared, confined.temp);
-    if (tempDir !== null) {
-      mkdirSync(tempDir, { recursive: true, mode: 0o700 });
-      // What another session's command put in its place is not used.
-      if (!lstatSync(tempDir).isDirectory()) throw new Error(`${tempDir} is not a folder.`);
-    }
+    const tempDir = this.tempFolder();
     const writable = [...new Set(confined.writable.map(realOr))];
     const fromRules = rulesForSandbox(this.#options.rules(), {
       cwd: input.cwd,

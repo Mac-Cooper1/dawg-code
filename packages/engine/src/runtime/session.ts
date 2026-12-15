@@ -4466,8 +4466,13 @@ export class SessionRuntime {
       ...(this.#lsp === null ? {} : { lsp: this.#lsp }),
       // Round 9: the session's preview page, for the preview tools.
       ...(this.#preview === null ? {} : { preview: this.#preview }),
-      // Round 8: an editor's buffers and terminal, when a client lends them.
-      ...(this.#clientAccess?.files === undefined ? {} : { files: this.#clientAccess.files }),
+      // Round 8: an editor's buffers and terminal, when a client lends them. Phase 6, milestone 3:
+      // a dawg's own writes go through its sandbox.
+      ...(this.#clientAccess?.files === undefined
+        ? this.#confined === null
+          ? {}
+          : { files: this.#confined.files(() => getSessionSandbox(this.#bag)) }
+        : { files: this.#clientAccess.files }),
       ...(this.#clientAccess?.terminal === undefined
         ? {}
         : { terminal: this.#clientAccess.terminal }),

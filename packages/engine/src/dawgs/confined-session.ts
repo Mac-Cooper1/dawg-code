@@ -9,11 +9,13 @@
  * that text out, until the next turn (../permissions/confined.ts).
  */
 import type { SandboxSettings, SettingsFlags } from "@dawg/compat";
+import type { FileAccess } from "../contracts/client-access.ts";
 import type { PermissionState } from "../contracts/permissions.ts";
 import type { McpServerPlan } from "../mcp/manager.ts";
 import type { McpToolFilter } from "../mcp/session-mcp.ts";
 import { confinedReadOf } from "../permissions/decide.ts";
-import type { ConfinedCommands } from "../sandbox/session.ts";
+import type { ConfinedCommands, SessionSandbox } from "../sandbox/session.ts";
+import { confinedFiles } from "./confined-files.ts";
 import { bringsOutsideText, type Confinement, type SessionConfinement } from "./confinement.ts";
 import type { DawgSettings } from "./settings.ts";
 import { GRANTS } from "./words.ts";
@@ -76,6 +78,14 @@ export class ConfinedSession {
       only: (plan) => plan.scope === "user" && allows(plan.name),
       filter: { allowsServer: allows, allowsTool: (_tool, server) => allows(server) },
     };
+  }
+
+  /**
+   * How its file tools write: in its own folders, through its sandbox (./confined-files.ts). A
+   * client's file access, where one lends it, comes first.
+   */
+  files(sandbox: () => SessionSandbox | null): FileAccess {
+    return confinedFiles({ sandbox, writable: () => [this.now.home, ...this.now.writeFolders] });
   }
 
   /** Whether Glob and Grep leave a path out of what they find. */
