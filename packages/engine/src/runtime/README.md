@@ -545,9 +545,35 @@ Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../
 - **The mode** is the dawg's: `engine.setMode(runtime, mode)` (what `session.setMode`, `/mode` and
   `/plan` use) writes the record and gives it to every chat open here; `runtime.setMode` refuses a
   chat. A chat that entered plan mode by itself is there alone until its plan is answered.
-- **What a chat does without:** MCP servers (until milestone 3), output styles, the status line,
-  the pull request, durable tasks, the person's instruction files. Its subagents get none of what
+- **What a chat does without:** output styles, the status line, the pull request, durable tasks,
+  the person's instruction files, MCP servers it was not granted. Its subagents get none of what
   the dawg has not.
+
+### Confinement
+
+Milestone 3 (docs/specs/phase-6-dawgs.md, "The workspace"); the code is `../dawgs/confinement.ts`
+and what asks it. A chat's `DawgRole.confinement` (`SessionConfinement`) is handed to every session
+it starts (`RuntimeInit.confinement`, `openChildRuntime`'s `parent.confinement`), and the session
+keeps a `ConfinedSession` (`../dawgs/confined-session.ts`) that it asks at each call:
+
+- **The permission state** gets the record's rules beside the person's (allow rules from files in
+  the home left out), the home and folders granted for writing as its working directories, and a
+  `confinement` the judge reads (`../permissions/confined.ts`): its own folders, those it reads, the
+  data root it is refused, and whether text from outside is in the turn.
+- **The sandbox** (`SessionSandbox`'s `confined`) places every command by the confinement alone:
+  always on and failing closed, writes in the home, its own temp folder and granted folders, reads
+  closed for every home folder, other disks and the data root but its own folders and the
+  toolchains, granted hosts only. `tempFolder()` is where the shell keeps its own files.
+- **Settings** come from `loadDawgSettings` (`../dawgs/settings.ts`) when a chat opens and at each
+  reload: the person's own files, and only the ask and deny rules of the files in the home. What
+  was set aside is said once, as a notice.
+- **Writes** of the file tools in its own folders go through `confinedFiles` (the session's file
+  access, `../contracts/client-access.ts`): a sandboxed shell writes them. Glob, Grep and `@`
+  mentions leave out what it may not read unasked. `addDirectory` is refused; "always allow" saves
+  to the record.
+- **MCP:** the chat's view holds the person's own servers in the record (`SessionMcp`'s `only`),
+  reached through `ToolSearch` and `CallMcpTool`. `engine.chats.grant` and `revoke` write the record
+  and call `confinementChanged()` on the dawg's open chats.
 
 ## Not here
 

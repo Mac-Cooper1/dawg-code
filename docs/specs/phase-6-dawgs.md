@@ -295,11 +295,11 @@ So: the sandboxed home first. It costs nothing at rest, which matters when the m
 | Aspect               | Rule                                                                                                                                                                                                             |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Sandbox              | Always on, `failIfUnavailable` on. Where it cannot run, the dawg's commands do not run. No setting, flag or file in the home turns it off                                                                        |
-| Command writes       | The home and the command's temp folder. Granted folders with write access                                                                                                                                        |
+| Command writes       | The home and a temp folder of the dawg's own. Granted folders with write access                                                                                                                                  |
 | Command reads        | The system, toolchains, the home, granted folders. The person's home folder is otherwise denied (`denyRead` on it, `allowRead` on the exceptions). The data root is denied except the dawg's own home and memory |
 | Command network      | The dawg's granted hosts, through the sandbox's proxy. Default none                                                                                                                                              |
-| Outside the sandbox  | `allowUnsandboxedCommands` is off. A command that needs it is asked of the person every time, as today                                                                                                           |
-| File tool writes     | Outside the home and granted folders: ask, as today                                                                                                                                                              |
+| Outside the sandbox  | `allowUnsandboxedCommands` is off and no command is excluded: a dawg's command never runs outside the sandbox                                                                                                    |
+| File tool writes     | In the home, without asking, as in its memory; protected names ask. Outside the home and granted folders: ask, as today                                                                                          |
 | File tool reads      | New: a read outside the home, the granted folders and the session's own readable folders asks. In a run it waits like any ask                                                                                    |
 | Protected            | `dawgs/**/dawg.json`, `INSTRUCTIONS.md`, `ABOUT.md`, `group.json`, job files and `host.lock` join the protected paths for every session, coding ones included. They change only through `dawg.*`                 |
 | Another dawg's files | Denied to read and write, in commands and file tools. A group chat's transcript is denied too: a member gets its lines from dawg-code                                                                            |
@@ -764,7 +764,26 @@ Left:
 
 #### Milestone 3: confinement
 
-Not built yet.
+Built 2026-12-14. Engine `dawgs/confinement.ts`, the one place that says what a dawg can touch, with `grants.ts`, `settings.ts`, `confined-session.ts` and `confined-files.ts` beside it, `permissions/confined.ts` and `mcp/as-data.ts`; protocol `dawg-grants.ts` (`dawg.grant`, `dawg.revoke`, `grants` on `dawg.get`); `dawg dawgs grant` and `revoke`.
+
+What it settled:
+
+- **One place, read often.** A chat's `DawgRole` holds its dawg's `Confinement`, made from the record when a turn starts and at once when this engine changes the record. The chat's subagents at any depth, forks, workflows' agents, background commands, monitors and skills' commands ask the same one. A change made in another process (`dawg dawgs revoke`) counts from the chat's next turn.
+- **Commands.** Writes: the home, a temp folder of the dawg's own inside the sandbox's (no other session's commands read it), granted folders. Reads are closed for `/Users`, `/Volumes`, the person's home, the data root and the sandbox's shared temp folder, and open again for the home, memory, the session's own output, granted folders, `TOOLCHAIN_FOLDERS` and git's settings files (git stops when it cannot read `~/.gitconfig`), with `TOOLCHAIN_SECRETS` closed inside them. Protected names stay read-only in the home as in every sandboxed session, so `git init` and `git clone` fail there; git works on a repository made outside. A path a held command names in the data root is refused; the sandbox decides the rest.
+- **File tools.** Reading outside the dawg's folders asks in every mode that asks and no rule opens it, the person's or the record's; auto mode's check is not asked. The refused folders are compared as the Mac's disks compare names. What a dawg's file tools write in its home or a granted folder is written by a process its sandbox holds (`confined-files.ts`, through the session's file access), so a folder its own command swaps for a link meanwhile leads nothing out. Glob, Grep and `@` mentions leave out what is outside its folders.
+- **Rules and settings.** The settings files in the home give only ask and deny rules. Their allow rules, mode, folders, `env` and `sandbox`, and the person's own sandbox allow lists, switches and extra folders, are set aside and said when a chat opens. `/add-dir` gives a chat nothing: a folder is a grant. "Always allow" saves to the record's `rules.allow`, and every chat open here has it at once.
+- **Text from outside.** WebFetch, WebSearch, MCP results, `ToolSearch` and a subagent's answer mark the turn. A command that does more than read then asks while the dawg has a granted host, and an MCP tool its server does not mark read-only asks; auto mode's check may answer, told why. A turn carried on after a restart counts as marked.
+- **Grants.** Beside what the spec refuses: a whole disk, anything inside a refused place, and the folders in `CREDENTIAL_FOLDERS` (`~/.cargo`, `~/.gem`, `~/.m2` and the like). A host is a name of two parts or more, or `*.name`, never an address or a name only a private network gives (`.local`, `.internal`, `.lan`...); it is also a `WebFetch(domain:…)` allow rule. An MCP server is one in the person's `~/.dawg/mcp.json`; plugins' servers are not offered. `revoke --folder --write` takes back writing alone.
+- **MCP.** A chat reaches its granted servers through `ToolSearch`, `CallMcpTool` and the resource tools, in the start when it is made with a server granted: their schemas never change, so the start keeps its bytes. A server granted later reaches a chat at its next start; one taken back stops at the next call. Forks see the same servers; a typed subagent, none.
+- **MCP results are data** in every session: one labelled `<mcp-result>` wrapper, with a `<` that would begin the tag's name, in any spelling, written `&lt;`. Images follow the text. The card and a saved result are as the server wrote them. MCP resources use the same fence.
+- **Coding sessions** decide as before: a table of 738 calls (`permissions/__fixtures__/coding-calls.ts`) is decided exactly as the commit this milestone started from decided it.
+
+Left:
+
+- Reads by the file tools, Glob and Grep run in the engine, checked by real path when the call is judged: a folder the dawg's own command swaps at that moment could still let a read through. Writes are held by the sandbox; reads are not yet. Grep's ripgrep runs outside the sandbox.
+- A dawg's commands get the engine's environment variables; a secret in them could reach a granted host.
+- `/private/tmp` and the person's own temp folder stay readable to its commands: git and the compilers need xcrun's cache there.
+- `dawg dawgs show` (milestone 1's) does not list the grants yet; `dawg dawgs grant <handle>` does.
 
 #### Milestone 4: the tab
 
