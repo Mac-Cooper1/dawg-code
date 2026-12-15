@@ -5,7 +5,16 @@
  * elsewhere the person said yes to, written with that one path open (finding 2).
  */
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -119,8 +128,17 @@ describe.skipIf(!sandboxRuns)("a dawg's file access", () => {
     await mkdir(outside);
     await files.writeText(path.join(outside, "report.md"), "done\n");
     expect(await readFile(path.join(outside, "report.md"), "utf8")).toBe("done\n");
+    // Written again, over the file there now.
+    await files.writeText(path.join(outside, "report.md"), "done again\n");
+    expect(await readFile(path.join(outside, "report.md"), "utf8")).toBe("done again\n");
     await files.makeDirectory?.(path.join(outside, "x", "y"));
     expect(existsSync(path.join(outside, "x", "y"))).toBe(true);
+    // Nothing is left beside them.
+    expect((await readdir(outside)).sort()).toEqual(["report.md", "x"]);
+    // A folder in its place is not written over.
+    await mkdir(path.join(outside, "folder"));
+    await expect(files.writeText(path.join(outside, "folder"), "x\n")).rejects.toThrow(/folder/);
+    expect((await readdir(outside)).sort()).toEqual(["folder", "report.md", "x"]);
   });
 
   it("looks through and searches its folders in its sandbox: Glob and Grep", async () => {

@@ -74,7 +74,12 @@ describe("a dawg's mode", () => {
   });
 
   it("is not changed by a hook", async () => {
-    h = await startChats([toolCall("Bash", { command: "touch hi" }), text("Done.")], answering);
+    // A call that asks in a dawg's chat with or without its sandbox (milestone 3): a host it was
+    // not granted. The person's hook answers yes and asks for another mode; neither counts.
+    h = await startChats(
+      [toolCall("WebFetch", { url: "https://example.com/", prompt: "Read it" }), text("Done.")],
+      answering,
+    );
     const decision = {
       hookSpecificOutput: {
         hookEventName: "PermissionRequest",
@@ -90,8 +95,11 @@ describe("a dawg's mode", () => {
     await writeFile(path.join(h.home, ".dawg", "settings.json"), JSON.stringify({ hooks }));
     const id = await h.make();
     const chat = await h.engine.chats.open(id, MAIN);
-    await chat.run(say("Say hi"));
-    expect(h.ofType(chat.id, "tool.finished")[0]?.payload.outcome).toBe("success");
+    const turn = chat.run(say("Read the page"));
+    // The person is still asked, and says no: nothing is fetched.
+    chat.respondPermission(await requestOf(chat, "permission.requested"), { behavior: "deny" });
+    await turn;
+    expect(h.ofType(chat.id, "tool.finished")[0]?.payload.outcome).toBe("denied");
     expect([chat.mode, await recordMode(id)]).toEqual(["default", "default"]);
   });
 
