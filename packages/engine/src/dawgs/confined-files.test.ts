@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { FileAccess } from "../contracts/client-access.ts";
-import { steadyPath } from "../sandbox/inside.ts";
+import { runInside, steadyPath } from "../sandbox/inside.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
 import { SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
 import { createTestToolContext } from "../testing/context.ts";
@@ -30,6 +30,8 @@ let person: string;
 let home: string;
 let files: FileAccess;
 let sandbox: SessionSandbox;
+let memory: string;
+let theirs: string;
 
 beforeAll(async () => {
   host = new SandboxHost();
@@ -55,6 +57,11 @@ beforeEach(async () => {
     createdAt: 1,
     updatedAt: 1,
   });
+  // Its memory folder is there, as dawg-code makes it, and another dawg's.
+  memory = path.join(dataRoot, "dawgs", "d-aaaaaaaa", "memory");
+  theirs = path.join(dataRoot, "dawgs", "d-bbbbbbbb", "memory");
+  await mkdir(path.join(memory, "log"), { recursive: true });
+  await mkdir(theirs, { recursive: true });
   const confinement = Confinement.of(record, { dataRoot, homeDir: person });
   home = confinement.home;
   await mkdir(path.join(home, "a"), { recursive: true });
@@ -137,6 +144,22 @@ describe.skipIf(!sandboxRuns)("a dawg's file access", () => {
       ctx,
     );
     expect(JSON.stringify(mine.content)).toContain("notes.txt");
+  });
+
+  it("lets its commands write its memory, and not its work log or another dawg's memory", async () => {
+    const run = (script: string) => runInside(sandbox, script, { what: "(a command)" });
+    const own = await run(`printf -- '- Likes tea\\n' >> '${memory}/MEMORY.md'`);
+    expect(own.code, own.said).toBe(0);
+    expect(await readFile(path.join(memory, "MEMORY.md"), "utf8")).toBe("- Likes tea\n");
+    const log = await run(`echo forged > '${memory}/log/x.md'`);
+    expect(log.code).not.toBe(0);
+    expect(existsSync(path.join(memory, "log", "x.md"))).toBe(false);
+    // Nor can the log folder be swapped for another.
+    const swap = await run(`mv '${memory}/log' '${memory}/old' && mkdir '${memory}/log'`);
+    expect(swap.code).not.toBe(0);
+    const other = await run(`echo forged >> '${theirs}/MEMORY.md'`);
+    expect(other.code).not.toBe(0);
+    expect(existsSync(path.join(theirs, "MEMORY.md"))).toBe(false);
   });
 
   it("finds where a path leads without following a link in its own folders", async () => {

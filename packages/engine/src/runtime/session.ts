@@ -709,10 +709,13 @@ export class SessionRuntime {
         mcp: () => this.#hookMcp(),
         ...(this.#modelLimit === null ? {} : { modelLimit: this.#modelLimit }),
       },
-      // Phase 6, milestone 3 (review): a dawg's command hooks run in its sandbox.
+      // Phase 6, milestone 3 (review): a dawg's command hooks run in its sandbox, with the
+      // person's HOME, so `~` never names a file the dawg wrote; and (second review) they only
+      // make things stricter.
       ...(this.#confined === null
         ? {}
         : {
+            stricterOnly: true,
             wrap: async (hook: {
               script: string;
               cwd: string;
@@ -734,6 +737,7 @@ export class SessionRuntime {
                 cwd: hook.cwd,
                 workingDirectories: [this.cwd, ...this.#dirs],
                 env: hook.env,
+                home: ctx.homeDir,
                 ...(hook.signal === undefined ? {} : { signal: hook.signal }),
               });
             },

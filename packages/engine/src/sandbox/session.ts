@@ -56,8 +56,13 @@ export interface ConfinedCommands {
   settings: SandboxSettings;
   /** Its home: there its commands write a repository's `.git` too, protected everywhere else. */
   home: string;
-  /** Where commands write, beside their own temp folder: its home and folders granted for that. */
+  /**
+   * Where commands write, beside their own temp folder: its home, its memory and folders granted
+   * for that.
+   */
   writable: string[];
+  /** Closed again inside `writable`: its work log, which dawg-code keeps. */
+  unwritable: string[];
   /** Read again inside what `unreadable` closes. */
   readable: string[];
   /** Closed to reading, beside the person's own deny lists. */
@@ -166,7 +171,9 @@ function realOr(p: string): string {
   try {
     return realpathSync(p);
   } catch {
-    return p;
+    // Not there yet: where it would be, by its folder's real path.
+    const parent = path.dirname(p);
+    return parent === p ? p : path.join(realOr(parent), path.basename(p));
   }
 }
 
@@ -304,6 +311,11 @@ export class SessionSandbox {
      * gets only the variables its confinement passes, whatever the caller gives it.
      */
     env?: NodeJS.ProcessEnv;
+    /**
+     * Second review: HOME for a dawg's command in place of its home: the person's, for a hook,
+     * so that `~` in the person's settings never names a file the dawg wrote.
+     */
+    home?: string;
   }): Promise<WrappedCommand> {
     const host = this.#options.host;
     await host.start();
@@ -456,6 +468,8 @@ export class SessionSandbox {
     ];
     if (host.installDir !== null) denyWrite.push({ path: host.installDir, literal: true });
     for (const place of runtimeConvenienceWrites()) denyWrite.push({ path: place, literal: true });
+    for (const sealed of confined.unwritable)
+      denyWrite.push({ path: realOr(sealed), literal: true });
     const temp = tempDir === null ? "" : `export TMPDIR=${shellQuote(tempDir)}; `;
     const script = `${temp}${input.script}`;
     const hosts = { allowed: run?.writes !== undefined ? [] : [...confined.hosts], pending: [] };
@@ -502,6 +516,7 @@ export class SessionSandbox {
     // Review: only the variables its confinement passes reach the command, HOME its home. The
     // caller's environment ends at `env -i`, before the sandbox starts.
     const env = confined.environment({ ...process.env, ...(input.env ?? {}) });
+    if (input.home !== undefined) env.HOME = input.home;
     const pairs = Object.entries(env)
       .filter(
         (pair): pair is [string, string] => pair[1] !== undefined && /^[A-Za-z_]\w*$/.test(pair[0]),

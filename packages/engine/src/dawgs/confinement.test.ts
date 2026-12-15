@@ -239,7 +239,9 @@ describe("a dawg's confinement", () => {
   it("lets its commands write in its home and read its folders and the toolchains, and close the rest", () => {
     const c = Confinement.of(record(), places);
     const commands = c.commands(undefined, { output: ["/session/out"], outsideText: false });
-    expect(commands.writable).toEqual([c.home]);
+    // Its memory is its own to write, when it is there, but for its work log.
+    expect(commands.writable).toEqual([c.home, ...(c.memory === null ? [] : [c.memory])]);
+    expect(commands.unwritable).toEqual(c.memory === null ? [] : [path.join(c.memory, "log")]);
     expect(commands.unreadable).toEqual(
       expect.arrayContaining(["/Users", "/Volumes", homeDir, dataRoot]),
     );

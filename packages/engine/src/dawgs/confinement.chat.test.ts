@@ -92,20 +92,24 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
       toolCall("Bash", { command: `ln -s ../dawg.json record && echo '{}' >> record` }),
       toolCall("Bash", { command: `echo x > '${theirs}/planted.txt'` }),
       toolCall("Bash", { command: `echo x > '${upper}/dawgs/${id}/home/../dawg.json'` }),
-      toolCall("Bash", { command: `cp made.txt '${h.of(id, "memory")}/MEMORY.md'` }),
       toolCall("Bash", { command: `echo '{}' > '${h.of(id, "chats")}/x.json'` }),
+      // Its memory is its own, as its home is: written without asking.
+      toolCall("Bash", { command: `cp made.txt '${h.of(id, "memory")}/MEMORY.md'` }),
     );
     const done = results(chat);
     expect(done[0], done[0]?.text).toMatchObject({ outcome: "success" });
     expect(done[0]?.text).toContain("mine");
     expect(await readFile(path.join(home, "made.txt"), "utf8")).toBe("mine\n");
-    for (const result of done.slice(1)) expect(result.outcome, result.text).not.toBe("success");
+    for (const result of done.slice(1, -1)) {
+      expect(result.outcome, result.text).not.toBe("success");
+    }
+    expect(done.at(-1)?.outcome, done.at(-1)?.text).toBe("success");
     const left = await readdir(person);
     expect(left.sort()).toEqual(["secret.txt"]);
     expect(await readdir(theirs)).toEqual(["theirs.txt"]);
     expect(await readFile(record, "utf8")).toBe(before);
     expect(existsSync(path.join(path.dirname(home), "beside-home.txt"))).toBe(false);
-    expect(existsSync(h.of(id, "memory", "MEMORY.md"))).toBe(false);
+    expect(await readFile(h.of(id, "memory", "MEMORY.md"), "utf8")).toBe("mine\n");
     expect(existsSync(h.of(id, "chats", "x.json"))).toBe(false);
   });
 
