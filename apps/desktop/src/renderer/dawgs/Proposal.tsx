@@ -41,6 +41,12 @@ type Drawing = { kind: "drawing"; drawing: string; color: SubagentColor };
 /** Text as the person types it, with whatever hides or reorders it written out at once. */
 const typed = (text: string, oneLine = true) => visibleDawgText(text, { oneLine });
 
+/** The notes under a field, said together: written out, and looks like a teammate's name. */
+function noteOf(...notes: (string | null | undefined)[]): string | null {
+  const said = notes.filter((note) => typeof note === "string" && note !== "");
+  return said.length === 0 ? null : said.join(" ");
+}
+
 /** A grant as the card words it. */
 export function grantWords(grant: DawgGrantAsk): string {
   switch (grant.kind) {
@@ -58,15 +64,20 @@ function useProblems(problems: Readonly<Record<string, string>>, refusal: Refusa
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   // A refusal stands until its field changes; the next one stands anew.
   const [answered, setAnswered] = useState<Refusal | null>(null);
+  // A field's, or a grant's (`grants.N`, as the card's own problems name them).
+  const at =
+    refusal === null
+      ? null
+      : (refusal.field ?? (refusal.grant === undefined ? null : `grants.${refusal.grant}`));
   const touch = (field: string) => {
-    if (refusal !== null && refusal.field === field) setAnswered(refusal);
+    if (refusal !== null && at === field) setAnswered(refusal);
     if (!touched.has(field)) setTouched(new Set([...touched, field]));
   };
   const problem = (field: string): string | null => {
-    if (refusal !== null && refusal.field === field && refusal !== answered) return refusal.message;
+    if (refusal !== null && at === field && refusal !== answered) return refusal.message;
     return touched.has(field) ? null : (problems[field] ?? null);
   };
-  const general = refusal !== null && refusal.field === null ? refusal.message : null;
+  const general = refusal !== null && at === null ? refusal.message : null;
   return { touch, problem, general };
 }
 
@@ -166,7 +177,7 @@ export function NewDawgCard(props: NewDawgCardProps) {
             value={name}
             onChange={set("name", setName)}
             problem={problem("name")}
-            note={written("name")}
+            note={noteOf(written("name"), proposal.warnings?.name)}
           />
           <TextField
             label={WORDS.role}
@@ -226,26 +237,37 @@ export function NewDawgCard(props: NewDawgCardProps) {
         <fieldset className={card.fieldset}>
           <legend className={form.label}>{WORDS.asksFor}</legend>
           <div className={styles.boxes}>
-            {proposal.grants.map((grant, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the proposal's grants, in its order
-              <label key={index} className={styles.box}>
-                <input
-                  type="checkbox"
-                  className={card.nativeInput}
-                  checked={ticked[index] === true}
-                  onChange={(event) =>
-                    setTicked(ticked.map((on, i) => (i === index ? event.target.checked : on)))
-                  }
-                />
-                <span className={`${card.mark} ${card.markSquare}`} aria-hidden="true">
-                  {ticked[index] === true && <Icon name="check" size={12} />}
-                </span>
-                <span className={styles.boxLine}>
-                  <span className={styles.boxText}>{grantWords(grant)}</span>
-                  {grant.why !== "" && <span className={styles.why}>{grant.why}</span>}
-                </span>
-              </label>
-            ))}
+            {proposal.grants.map((grant, index) => {
+              // Review: one the card says cannot be given as shown is never ticked.
+              const no = proposal.problems[`grants.${index}`] === undefined ? undefined : "true";
+              return (
+                // biome-ignore lint/suspicious/noArrayIndexKey: the proposal's grants, in its order
+                <label key={index} className={styles.box} data-refused={no}>
+                  <input
+                    type="checkbox"
+                    className={card.nativeInput}
+                    checked={ticked[index] === true}
+                    disabled={no !== undefined}
+                    onChange={(event) => {
+                      setTicked(ticked.map((on, i) => (i === index ? event.target.checked : on)));
+                      touch(`grants.${index}`);
+                    }}
+                  />
+                  <span className={`${card.mark} ${card.markSquare}`} aria-hidden="true">
+                    {ticked[index] === true && <Icon name="check" size={12} />}
+                  </span>
+                  <span className={styles.boxLine}>
+                    <span className={styles.boxText}>{grantWords(grant)}</span>
+                    {grant.why !== "" && <span className={styles.why}>{grant.why}</span>}
+                    {problem(`grants.${index}`) !== null && (
+                      <span className={styles.refused} role="alert">
+                        {problem(`grants.${index}`)}
+                      </span>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
           </div>
           {proposal.writtenOut.includes("grants") && (
             <p className={form.note}>{WORDS.writtenOutHere}</p>
@@ -357,6 +379,21 @@ function ChangeCard(props: {
     Object.fromEntries(fields.map((field) => [field, proposal.changes[field]?.suggested ?? ""])),
   );
   const { touch, problem, general } = useProblems(proposal.problems, props.refusal);
+  // Review: the text now beside each field. A field changed since the card is refused with its
+  // text as it is now, which is shown from then on and sent back, so a yes overwrites only what
+  // the person saw.
+  const [nows, setNows] = useState<Partial<Record<ChangeField, string>>>(() =>
+    Object.fromEntries(fields.map((field) => [field, proposal.changes[field]?.now ?? ""])),
+  );
+  const [heard, setHeard] = useState<Refusal | null>(null);
+  const { refusal } = props;
+  if (refusal !== heard) {
+    setHeard(refusal);
+    const field = refusal?.field;
+    if (refusal?.now !== undefined && field !== undefined && field !== null && field in nows) {
+      setNows({ ...nows, [field]: refusal.now });
+    }
+  }
   const first = useRef<HTMLDivElement>(null);
   const firstInput = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -365,7 +402,7 @@ function ChangeCard(props: {
   useFocusOnAppear(firstInput, props.autoFocus);
   const name = proposal.by.name;
   const change = () => {
-    if (!busy) props.onChange(texts);
+    if (!busy) props.onChange({ ...texts, seen: nows });
   };
   return (
     <DecisionFrame
@@ -393,9 +430,7 @@ function ChangeCard(props: {
             <div className={styles.sides}>
               <div>
                 <span className={form.label}>{WORDS.now}</span>
-                <p className={multi ? styles.textNow : styles.lineNow}>
-                  {proposal.changes[field]?.now ?? ""}
-                </p>
+                <p className={multi ? styles.textNow : styles.lineNow}>{nows[field] ?? ""}</p>
               </div>
               <TextField
                 label={WORDS.suggested}

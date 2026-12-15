@@ -255,6 +255,7 @@ export class MockDawgs {
   proposals(): ProposalDawgs {
     return {
       handles: () => this.#handles(),
+      names: () => [...this.#dawgs.values()].map(({ dawg }) => dawg.name),
       colors: () =>
         [...this.#dawgs.values()].flatMap(({ dawg }) =>
           dawg.picture.kind === "drawing" ? [dawg.picture.color] : [],

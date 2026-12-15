@@ -6,6 +6,7 @@
  */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { HOME } from "../state/__fixtures__/streams.ts";
 import { THEMES } from "../test/render.tsx";
 import { dawgsWindow } from "./testing.tsx";
 
@@ -49,7 +50,7 @@ describe.each(THEMES)("a dawg's suggestion (%s)", (theme) => {
       );
       const boxes = within(suggestion).getAllByRole("checkbox");
       expect(boxes.map((box) => box.closest("label")?.textContent)).toEqual([
-        "Read the folder ~/code/tallyIt could read, not change anything",
+        `Read the folder ${HOME}/code/tallyIt could read, not change anything`,
         "Open the site tally.exampleWhere the download page is",
         "Use the MCP server linearTo file what it finds",
       ]);
@@ -122,6 +123,14 @@ describe.each(THEMES)("a dawg's suggestion (%s)", (theme) => {
       "Some of this held characters that hide or reorder text.",
     );
     expect(within(suggestion).getAllByText(/^Written out:/)).toHaveLength(3);
+    // Review: a folder the card says cannot be given cannot be ticked, and says why.
+    const boxes = within(suggestion).getAllByRole("checkbox");
+    expect(boxes).toHaveLength(4);
+    expect(boxes[3]).toBeDisabled();
+    expect(boxes[3]?.closest("label")).toHaveTextContent(
+      "This is in dawg-code's data folder, which no dawg is ever granted.",
+    );
+    expect(boxes[0]).toBeEnabled();
     await user.clear(field("Name"));
     await user.click(field("Name"));
     await user.paste("Pe‍p⁦per");
@@ -158,6 +167,45 @@ describe.each(THEMES)("a dawg's suggestion (%s)", (theme) => {
       await within(main()).findByText("You changed Moose’s role and instructions"),
     ).toBeInTheDocument();
     await waitFor(() => expect(store.getState().dawgs.dawgs["d-moose000"]?.role).toBe("Lead"));
+  });
+
+  it("refuses a change over text changed since the card, and shows that text", SLOW, async () => {
+    const { user, store, elsewhere } = await dawgsWindow(theme, "five");
+    await say(user, "Can you be the lead from now on?");
+    const change = await screen.findByRole("region", { name: "Moose suggests a change to itself" });
+    // The person changes the instructions in another window meanwhile.
+    const other = await elsewhere();
+    await act(async () => {
+      other.getState().actions.openDawg("d-moose000", "about");
+    });
+    await waitFor(() => expect(other.getState().dawgs.details["d-moose000"]).toBeDefined());
+    await act(async () => {
+      other.getState().actions.editDawg("d-moose000", { instructions: "Never email anyone." });
+      await other.getState().actions.saveDawg("d-moose000");
+    });
+    await user.click(within(change).getByRole("button", { name: /^Change Moose/ }));
+    const instructions = within(change).getByRole("region", { name: "Instructions" });
+    expect(await within(instructions).findByRole("alert")).toHaveTextContent(
+      "The instructions changed since this was suggested",
+    );
+    expect(within(instructions).getByText("Never email anyone.")).toBeInTheDocument();
+    // Seen now, the yes goes through.
+    await user.click(within(change).getByRole("button", { name: /^Change Moose/ }));
+    expect(
+      await within(main()).findByText("You changed Moose’s role and instructions"),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(store.getState().dawgs.dawgs["d-moose000"]?.role).toBe("Lead"));
+  });
+
+  it("warns of a name like one of the person's dawgs'", SLOW, async () => {
+    const { user } = await dawgsWindow(theme, "twenty");
+    await say(user, "Does anyone try the app before we ship it?");
+    const suggestion = await card();
+    expect(suggestion).toHaveTextContent(
+      "This looks like Pepper, a dawg you have. Choose a name you can tell apart.",
+    );
+    // Made from the name, its handle is one that is free.
+    expect(within(suggestion).getByRole("textbox", { name: "Handle" })).toHaveValue("pepper-2");
   });
 });
 

@@ -35,6 +35,7 @@ import {
   writtenDawgHandle,
 } from "@dawg/protocol";
 import { WORKING } from "./generate.ts";
+import { expandHomeText } from "./paths.ts";
 import type { Step } from "./player.ts";
 import { scaledDelay } from "./player.ts";
 import type { MockSession } from "./session.ts";
@@ -42,6 +43,10 @@ import type { MockSession } from "./session.ts";
 /** What the proposals need of the mock's dawgs. */
 export interface ProposalDawgs {
   handles(): Set<string>;
+  /** Every dawg's name, for a look-alike to be warned of. */
+  names(): string[];
+  /** Where "~/" in a folder the fixtures suggest leads: the engine shows whole paths. */
+  homeDir?: string;
   colors(): SubagentColor[];
   count(): number;
   current(dawgId: string): {
@@ -97,7 +102,47 @@ export const HIDDEN_PEPPER: GivenMockDawg = {
   name: "Pep\u200bper",
   role: "Te\u202estr",
   instructions: `${PEPPER.instructions}\nNever\u2066 skip\u2069 a step.`,
+  // Review: and a folder in the data folder, which a card says cannot be given.
+  grants: [
+    ...PEPPER.grants,
+    {
+      kind: "folder",
+      path: "~/.dawg/dawgs/d-rex00000/home/drafts",
+      write: true,
+      why: "Rex's drafts",
+    },
+  ],
 };
+
+/**
+ * Why a folder a card asks for cannot be given as shown, as the engine words it. The mock has no
+ * disk to follow a link on: the path alone is judged.
+ */
+function folderProblem(asked: string): string | null {
+  if (!asked.startsWith("/"))
+    return "This is not a whole path, from /, so dawg-code does not grant it.";
+  if (/\/\.{1,2}(\/|$)|\/\/|.\/$/.test(asked)) {
+    return "This path holds . or .., or an extra /. Only a folder asked for by its own path is granted.";
+  }
+  if (/\/\.dawg(\/|$)/.test(asked)) {
+    return "This is in dawg-code's data folder, which no dawg is ever granted.";
+  }
+  return null;
+}
+
+/** What a name looks like, roughly, as the engine folds it to warn of a look-alike. */
+function folded(name: string): string {
+  const like: Readonly<Record<string, string>> = { а: "a", е: "e", м: "m", о: "o", р: "p", с: "c" };
+  return [
+    ...name
+      .normalize("NFKC")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\p{M}\p{White_Space}\u2800\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, ""),
+  ]
+    .map((c) => like[c] ?? c)
+    .join("");
+}
 
 const refused = (message: string, field?: DawgField): never => {
   throw new RpcError(
@@ -164,7 +209,11 @@ export function mockProposal(
     tools: given.tools,
     skills: given.skills,
     picture: given.picture ?? { kind: "drawing", drawing: "terrier", color: "green" },
-    grants: given.grants,
+    grants: given.grants.map((grant) =>
+      grant.kind === "folder" && dawgs.homeDir !== undefined
+        ? { ...grant, path: expandHomeText(grant.path, dawgs.homeDir) }
+        : grant,
+    ),
     writtenOut: [...writtenOut],
     problems: {},
   };
@@ -181,6 +230,16 @@ export function mockProposal(
   };
   for (const [field, problem] of Object.entries(problems)) {
     if (problem !== null) proposal.problems[field] = problem;
+  }
+  for (const [index, grant] of proposal.grants.entries()) {
+    const problem = grant.kind === "folder" ? folderProblem(grant.path) : null;
+    if (problem !== null) proposal.problems[`grants.${index}`] = problem;
+  }
+  const like = dawgs.names().find((other) => folded(other) === folded(given.name));
+  if (like !== undefined) {
+    proposal.warnings = {
+      name: `This looks like ${like}, a dawg you have. Choose a name you can tell apart.`,
+    };
   }
   return proposal;
 }
@@ -342,9 +401,11 @@ export function checkedMockAnswer(
     const instructionsWrong = instructionsProblem(answer.instructions);
     if (instructionsWrong !== null) refused(instructionsWrong, "instructions");
     for (const grant of answer.grants) {
-      if (!dawg.grants.some((asked) => JSON.stringify(asked) === JSON.stringify(grant))) {
-        refused("Only the grants asked for can be given here.");
-      }
+      const at = dawg.grants.findIndex((asked) => JSON.stringify(asked) === JSON.stringify(grant));
+      if (at === -1) refused("Only the grants asked for can be given here.");
+      const problem = dawg.problems[`grants.${at}`];
+      if (problem !== undefined)
+        throw new RpcError(ErrorCodes.InvalidParams, problem, { grant: at });
     }
     return {
       kind: "create",
@@ -360,17 +421,34 @@ export function checkedMockAnswer(
         ? suggested
         : DawgEditAnswerSchema.safeParse(response.updatedInput).data;
     if (answer === undefined) return refused("The answer does not hold what dawg-code needs.");
-    for (const [field, text] of Object.entries(answer)) {
+    const { seen, ...texts } = answer as typeof answer & { seen?: Record<string, string> };
+    const current = dawgs.current(dawgEdit.by.dawgId);
+    for (const [field, text] of Object.entries(texts) as [string, string | undefined][]) {
       if (text === undefined) continue;
-      if (!(field in dawgEdit.changes))
+      const change = dawgEdit.changes[field as keyof typeof dawgEdit.changes];
+      if (change === undefined) {
         refused("Only the fields suggested can change here.", field as DawgField);
+      }
+      // Review: a yes never writes over text the person changed since the card, as the engine.
+      const now = current?.[field as keyof typeof current] ?? "";
+      const shownNow =
+        field === "instructions"
+          ? visibleDawgText(now)
+          : visibleDawgText(now.trim(), { oneLine: true });
+      if (shownNow !== (seen?.[field] ?? change?.now)) {
+        throw new RpcError(
+          ErrorCodes.InvalidParams,
+          `The ${field} changed since this was suggested, so a yes would write over the new text. Its text now is shown: say yes again if you still want to replace it.`,
+          { field, now: shownNow },
+        );
+      }
       const problem =
         field === "instructions"
           ? instructionsProblem(text)
           : lineProblem(field, text, field === "name" ? 64 : field === "role" ? 48 : 200);
       if (problem !== null) refused(problem, field as DawgField);
     }
-    return { kind: "edit", fields: answer };
+    return { kind: "edit", fields: texts };
   }
   return null;
 }

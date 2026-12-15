@@ -119,6 +119,10 @@ const COPIED = ["role", "description", "instructions", "tools", "skills"] as con
 export interface Refusal {
   field: DawgField | null;
   message: string;
+  /** Milestone 9: the grant of a proposal it is about, by its place in the card's list. */
+  grant?: number;
+  /** Milestone 9: a field of a suggested change, as it is now: it changed since the card. */
+  now?: string;
 }
 
 export interface NewDawgForm extends DawgFields {

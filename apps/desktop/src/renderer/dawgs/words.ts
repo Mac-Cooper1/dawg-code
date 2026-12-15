@@ -257,12 +257,10 @@ export const WORDS = {
     "Some of this held characters that hide or reorder text. Each is written out here, as \\u{…}, and kept that way unless you change it.",
   writtenOutHere: "Written out: it held characters that hide or reorder text.",
   namedTools: (names: string) => `Named: ${names}`,
-  allTools: "All of the tools a dawg can have",
   grantFolder: (path: string, write: boolean) =>
     write ? `Read and change the folder ${path}` : `Read the folder ${path}`,
   grantHost: (host: string) => `Open the site ${host}`,
   grantMcp: (server: string) => `Use the MCP server ${server}`,
-  grantFolderNote: "It could read, not change anything",
   made: (name: string) => `You made ${name}`,
   openTheChat: "Open the chat",
   saidNotNow: "You said not now",

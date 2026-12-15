@@ -198,10 +198,18 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   };
   const changeForm = (next: (form: NewDawgForm) => NewDawgForm) =>
     change((state) => (state.form === null ? state : { ...state, form: next(state.form) }));
-  const refusalOf = (error: unknown): Refusal => ({
-    field: error instanceof RpcError ? refusedDawgField(error.data) : null,
-    message: sentence(error),
-  });
+  const refusalOf = (error: unknown): Refusal => {
+    const data = (error instanceof RpcError ? error.data : null) as {
+      grant?: unknown;
+      now?: unknown;
+    } | null;
+    return {
+      field: error instanceof RpcError ? refusedDawgField(error.data) : null,
+      message: sentence(error),
+      ...(typeof data?.grant === "number" ? { grant: data.grant } : {}),
+      ...(typeof data?.now === "string" ? { now: data.now } : {}),
+    };
+  };
 
   // Reading ---------------------------------------------------------------------------------------
 

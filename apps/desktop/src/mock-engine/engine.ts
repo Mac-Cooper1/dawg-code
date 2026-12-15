@@ -896,7 +896,7 @@ class Engine implements MockEngine {
     const proposing = asksForProposal(session, text);
     if (proposing !== null) {
       // Phase 6, milestone 9: a dawg suggests a dawg, or a change to itself (dawg-proposals.ts).
-      const dawgs = this.#dawgs.proposals();
+      const dawgs = { ...this.#dawgs.proposals(), homeDir: this.#homeDir };
       const { turnId, steps } = proposalTurn(session, this.#pace.speed, text, proposing, dawgs);
       this.#play(session, steps);
       return { turnId };
