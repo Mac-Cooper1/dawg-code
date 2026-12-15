@@ -161,6 +161,11 @@ export type PermissionReason =
       /** credentials and startup: added in review (round 7). dawgs: Phase 6, a dawg's record. */
       why: "git" | "settings" | "credentials" | "startup" | "dawgs" | "outside_working_directories";
     }
+  /**
+   * Added (Phase 6, review): the command runs `dawg dawgs` to make, change or delete a dawg, which
+   * only the person approves, every time.
+   */
+  | { type: "dawgs_command" }
   /** One part of a compound shell command decided the outcome. */
   | { type: "command_part"; part: string; reason: PermissionReason }
   /** The command could not be parsed safely, so it is treated with suspicion. */

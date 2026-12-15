@@ -49,7 +49,7 @@ import {
   isNamedAsWritten,
   readSmallFile,
   removeTemporaryFiles,
-  replaceFile,
+  replaceFiles,
   utf8,
   writeNewFile,
 } from "./files.ts";
@@ -120,6 +120,8 @@ export interface DawgStoreOptions {
   now?: () => number;
   /** For tests: the next id. */
   newId?: () => string;
+  /** How long a write waits for another process's to end. Default 10 seconds. */
+  lockWaitMs?: number;
 }
 
 /**
@@ -150,11 +152,13 @@ export class DawgStore {
   readonly dir: string;
   readonly #now: () => number;
   readonly #newId: () => string;
+  readonly #lockWaitMs: number;
 
   constructor(options: DawgStoreOptions) {
     this.dir = path.join(options.dataRoot, DAWGS_DIR);
     this.#now = options.now ?? Date.now;
     this.#newId = options.newId ?? randomId;
+    this.#lockWaitMs = options.lockWaitMs ?? LOCK_WAIT_MS;
   }
 
   /** A dawg's folder. Throws for anything that is not an id, since ids come from outside. */
@@ -195,6 +199,8 @@ export class DawgStore {
    */
   async find(text: string): Promise<RecordRead> {
     const written = text.trim();
+    // An id with an "@" too, as the help says: no handle can look like one.
+    const bare = written.replace(/^@/, "");
     const { dawgs, unreadable } = await this.list();
     const all: { id: string; handle: string | null; read: RecordRead }[] = [
       ...dawgs.map((dawg) => ({
@@ -208,7 +214,7 @@ export class DawgStore {
         read: { kind: "unreadable" as const, dawg },
       })),
     ];
-    const byId = all.find(({ id }) => id === written);
+    const byId = all.find(({ id }) => id === bare);
     if (byId !== undefined) return byId.read;
     const handle = writtenDawgHandle(written);
     const found = all.filter((dawg) => dawg.handle === handle);
@@ -222,7 +228,7 @@ export class DawgStore {
     }
     const [only] = found;
     if (only === undefined) {
-      if (DAWG_ID_PATTERN.test(written)) throw invalid(WORDS.noSuchId(written));
+      if (DAWG_ID_PATTERN.test(bare)) throw invalid(WORDS.noSuchId(bare));
       throw invalid(WORDS.noSuchHandle(visibleLine(handle, 40)));
     }
     return only.read;
@@ -390,9 +396,17 @@ export class DawgStore {
       }
       const next = changedRecord(stored, change, this.#now(), rewrite);
       if (next === null) return stored;
-      const record = textOf(next);
-      if (rewrite) await this.#replace(id, INSTRUCTIONS_FILE, instructions ?? "");
-      await this.#replace(id, RECORD_FILE, record);
+      const folder = this.folder(id);
+      const files: [string, string][] = [[path.join(folder, RECORD_FILE), textOf(next)]];
+      // The instructions first: a record that says it changed is never left without them.
+      if (rewrite) files.unshift([path.join(folder, INSTRUCTIONS_FILE), instructions ?? ""]);
+      await removeTemporaryFiles(folder);
+      try {
+        await replaceFiles(files);
+      } catch (error) {
+        if (errorCode(error) !== "EISDIR") throw error;
+        throw refused(WORDS.instructionsFile({ kind: "not-a-file" }));
+      }
       return next;
     });
   }
@@ -455,13 +469,10 @@ export class DawgStore {
     if (info.isSymbolicLink()) return broken(id, WORDS.folderIsLink);
     if (!info.isDirectory()) return broken(id, WORDS.folderIsNoFolder);
     const read = await readSmallFile(path.join(folder, RECORD_FILE), MAX_RECORD_BYTES);
+    // Review: a dawg being deleted loses its folder between the two looks. That is no broken
+    // record, only one that is gone.
+    if (read.kind === "missing" && (await lstat(folder).catch(() => null)) === null) return null;
     return parseRecord(id, read);
-  }
-
-  async #replace(id: string, file: string, text: string): Promise<void> {
-    const folder = this.folder(id);
-    await removeTemporaryFiles(folder);
-    await replaceFile(path.join(folder, file), text);
   }
 
   async #write<T>(change: () => Promise<T>): Promise<T> {
@@ -479,7 +490,7 @@ export class DawgStore {
   }
 
   async #lock(): Promise<LockHandle> {
-    const deadline = Date.now() + LOCK_WAIT_MS;
+    const deadline = Date.now() + this.#lockWaitMs;
     for (;;) {
       try {
         return await acquireLock(path.join(this.dir, LOCK_FILE), "The dawgs folder");

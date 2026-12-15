@@ -178,6 +178,165 @@ describe("a dawg's record", () => {
   });
 });
 
+/** Every mode, every rule that could allow: none may let these through without the person. */
+function personOnly(command: string, fs: FsProbe = emptyFs): void {
+  for (const mode of PermissionModeSchema.options) {
+    for (const allow of [ALLOW, ["Bash(dawg *)", "Bash(dawg:*)", "Bash(npx *)", "Bash(node *)"]]) {
+      const decision = decide(running(command), { mode, allow }, fs);
+      const told = `${mode}: ${command}`;
+      expect(decision.behavior, told).not.toBe("allow");
+      if (mode === "plan" && decision.behavior === "deny") continue;
+      expect(["dawgs", "dawgs_command"], told).toContain(why(decision));
+      if (decision.behavior === "ask") {
+        expect(decision.classifiable, told).not.toBe(true);
+        expect(decision.suggestions, told).toEqual([]);
+      }
+    }
+  }
+}
+
+describe("dawg dawgs (review)", () => {
+  it.each([
+    "dawg dawgs rm rex --yes",
+    "dawg dawgs new Evil --from lead",
+    "dawg dawgs edit rex --instructions evil.md",
+    "dawg dawgs --json rm rex -y",
+    // A value that looks like help is still a value.
+    "dawg dawgs new Evil --role --help --description x",
+    "dawg dawgs $WHAT rex",
+    "dawg $GROUP rm rex",
+    "/usr/local/bin/dawg dawgs rm rex -y",
+    "./node_modules/.bin/dawg dawgs rm rex -y",
+    "npx dawg dawgs rm rex -y",
+    "npx -y @dawg/cli dawgs rm rex -y",
+    "pnpm dawg dawgs rm rex -y",
+    "npm run dawg -- dawgs rm rex -y",
+    "env DAWG_X=1 dawg dawgs rm rex -y",
+    "nohup dawg dawgs rm rex -y",
+    "bash -c 'dawg dawgs rm rex -y'",
+    'sh -c "cd /tmp && dawg dawgs edit rex --role x"',
+    "echo rm rex -y | xargs dawg dawgs",
+    "sudo dawg dawgs rm rex -y",
+    "timeout 5 dawg dawgs rm rex -y",
+    "node packages/cli/src/main.ts dawgs rm rex -y",
+    "d dawgs rm rex -y",
+    "DAWG.JS dawgs rm rex",
+  ])("%s needs the person, in every mode and whatever is allowed", (command) => {
+    personOnly(command);
+  });
+
+  it.each([
+    "dawg dawgs list",
+    "dawg dawgs list --json",
+    "dawg dawgs show rex",
+    "dawg dawgs --json show @rex",
+    "dawg dawgs help",
+    "dawg dawgs rm --help",
+    "dawg dawgs -- list",
+    "dawg dawgs",
+    "dawg --version",
+    "echo dawg dawgs rm rex",
+    "git commit -m 'dawg dawgs rm rex'",
+    "grep -r 'dawg dawgs rm' docs",
+    "rm -rf dawgs new",
+  ])("%s is judged as any command is", (command) => {
+    const decision = decide(running(command), { mode: "bypassPermissions" });
+    expect(decision.behavior, command).toBe("allow");
+  });
+
+  it("offers a rule only for what reads, and never one for every dawg command", () => {
+    const offered = (command: string) => {
+      const decision = decide(running(command));
+      return decision.behavior === "ask" ? decision.suggestions : [];
+    };
+    expect(offered("dawg dawgs list")).toEqual(["Bash(dawg dawgs list *)"]);
+    expect(offered("dawg dawgs show rex")).toEqual(["Bash(dawg dawgs show *)"]);
+    expect(offered("dawg plugin list --json")).toEqual(["Bash(dawg plugin list *)"]);
+    expect(offered("dawg plugin marketplace list")).toEqual([
+      "Bash(dawg plugin marketplace list *)",
+    ]);
+    expect(offered("dawg compat --json")).toEqual(["Bash(dawg compat *)"]);
+    expect(offered("dawg --version")).toEqual(["Bash(dawg --version)"]);
+    expect(offered("dawg plugin install acme")).toEqual(["Bash(dawg plugin install acme)"]);
+    expect(offered("npx dawg dawgs list")).toEqual(["Bash(npx dawg dawgs list)"]);
+    expect(offered("pnpm dawg plugin list")).toEqual(["Bash(pnpm dawg plugin list)"]);
+    expect(offered("dawg dawgs rm rex")).toEqual([]);
+    // A rule saved before still cannot change a dawg.
+    const old = decide(running("dawg dawgs rm rex --yes"), { allow: ["Bash(dawg *)"] });
+    expect([old.behavior, why(old)]).toEqual(["ask", "dawgs_command"]);
+  });
+
+  it("is named in words, as one call at a time", () => {
+    const decision = decide(running("dawg dawgs rm rex"));
+    expect(describeReason(decision.reason, { toolName: "Bash", subject: running("x") }, {})).toBe(
+      "it makes, changes or deletes a dawg, which always needs your approval, one call at a time",
+    );
+  });
+});
+
+describe("commands that name the data root or a record (review)", () => {
+  const D = DATA;
+  it.each([
+    `cp -R evil/dawgs ${D}`,
+    `cp -R evil/dawgs ${D}/`,
+    `cp -R evil/. ${D}`,
+    `cp -a evil/ ${D}`,
+    `mv evil/dawgs ${D}`,
+    `mv evil ${D}`,
+    `rsync -a evil/ ${D}/`,
+    `rsync -a evil/dawgs ${D}`,
+    `ditto evil ${D}`,
+    `tar -xf e.tar -C ${D}`,
+    `tar xzf e.tgz --directory=${D}`,
+    `unzip -o e.zip -d ${D}`,
+    `cd ${D} && tar -xf e.tar`,
+    `ln ${REX}/dawg.json ./h`,
+    `ln -s ${REX} ./l`,
+    `ln -s ${DAWGS} l; mv evil l/d-00000000`,
+    `sed -i '' s/a/b/ ${D}/*/*/dawg.json`,
+    `sed -i '' s/a/b/ ${D}/dawg?/d-7k2m9x4q/dawg.json`,
+    `sed -i '' s/a/b/ ${D}/{dawgs,x}/d-7k2m9x4q/dawg.json`,
+    `tee ${D}/dawg[s]/d-7k2m9x4q/dawg.json < x`,
+    `rm -rf ${D}/*`,
+    `R=${REX}; echo x > $R/dawg.json`,
+    `find ${D} -name dawg.json -delete`,
+    `find ${D} -name dawg.json -exec rm {} \\;`,
+    `find ${DAWGS} -delete`,
+    `find ${PROJECT} -name 'd-*' -exec rm -rf {} +`,
+    `perl -pi -e s/a/b/ ${REX}/dawg.json`,
+    `patch ${REX}/dawg.json p`,
+    `cd ${REX} && patch < p`,
+    `git -C ${REX} checkout .`,
+    `python3 -c 'open("${REX}/dawg.json","w")'`,
+    `node -e 'require("fs").rmSync("${DAWGS}", {recursive: true})'`,
+    `cd ${REX} && python3 evil.py`,
+    `./tool --out=${REX}/INSTRUCTIONS.md`,
+  ])("%s needs the person, in every mode", (command) => {
+    personOnly(command);
+  });
+
+  it.each([
+    `cp notes.md ${D}`,
+    `cp -R build ${PROJECT}/out`,
+    `mv a.txt ${D}/a.txt`,
+    `rsync -a src/ out/`,
+    `tar -xf e.tar -C build`,
+    "tar -czf backup.tgz src",
+    `find . -name '*.pyc' -delete`,
+    `find ${D} -name '*.pyc'`,
+    `sed -i '' s/a/b/ src/*.ts`,
+    "perl -pi -e s/a/b/ notes.md",
+    "python3 -c 'print(1)'",
+    `git commit -m 'fix ${REX}/dawg.json'`,
+    `cd ${REX}/home && npm test`,
+    `cat ${REX}/dawg.json > copy.json`,
+    `node build.js ${REX}/home/out`,
+  ])("%s is judged as any command is", (command) => {
+    const decision = decide(running(command), { mode: "bypassPermissions" });
+    expect(decision.behavior, command).toBe("allow");
+  });
+});
+
 describe("what is not a record", () => {
   it.each([
     // The same names, elsewhere.

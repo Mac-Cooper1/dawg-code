@@ -5,6 +5,7 @@
  * app is "dawg-code".
  */
 import {
+  DAWG_ID_PATTERN,
   DAWG_LIMITS,
   type Dawg,
   type DawgLineProblem,
@@ -188,6 +189,10 @@ function lineProblem(line: DawgLineName, problem: DawgLineProblem): string {
       return `The ${line} has ${problem.characters} characters. The most is ${problem.max}.`;
     case "marks":
       return `The ${line} has too many marks on one letter, ${after(problem.before)}.`;
+    case "dense": {
+      const where = problem.before === "" ? "at its start" : after(problem.before);
+      return `The ${line} has a character made of too many parts ${where}.`;
+    }
     case "hidden": {
       const what = described(problem.character);
       const where = problem.before === "" ? "at its start" : after(problem.before);
@@ -251,6 +256,9 @@ export const WORDS = {
   protectedPath: (shown: string) =>
     `${shown} is where dawg-code keeps your dawgs, which always needs approval to change`,
 
+  dawgsCommand:
+    "it makes, changes or deletes a dawg, which always needs your approval, one call at a time",
+
   // Names, roles, handles and lists. -----------------------------------------------------------
   line: lineProblem,
   needsRole: (name: string) =>
@@ -259,7 +267,10 @@ export const WORDS = {
     `Say what ${name} does and when to ask it: give a description.`,
   handleForm: (shown: string) =>
     `“${shown}” cannot be a handle. Use at most ${DAWG_LIMITS.handleCharacters} letters from a to z, digits and hyphens, with a letter or a digit at each end.`,
-  handleReserved: (handle: string) => `@${handle} means something else. Choose another handle.`,
+  handleReserved: (handle: string) =>
+    DAWG_ID_PATTERN.test(handle)
+      ? `@${handle} is shaped like a dawg's id. Choose another handle.`
+      : `@${handle} means something else. Choose another handle.`,
   handleTaken: (handle: string) => `@${handle} is taken. Choose another handle.`,
   listTooLong: (list: "tools" | "skills") =>
     `The list of ${list} has more than ${DAWG_LIMITS.listEntries} names.`,

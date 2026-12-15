@@ -45,25 +45,78 @@ class Interrupted extends Error {}
 /** Asks for one line; null when the input ends instead (Ctrl+D). */
 export type Ask = (question: string) => Promise<string | null>;
 
-/** Asks at the terminal, or null where standard input or output is not one. */
-function terminalAsk(io: Io): Ask | null {
+/**
+ * Asks at the terminal, or null where standard input or output is not one. Review: one reader for
+ * every question of a run, which keeps the lines typed or pasted ahead of a question for it.
+ */
+function terminalAsk(io: Io): { ask: Ask; close: () => void } | null {
   if (io.stdin.isTTY !== true || io.stdout.isTTY !== true) return null;
-  return (question) =>
-    new Promise((resolve, reject) => {
-      const rl = createInterface({ input: io.stdin, output: io.stdout, terminal: true });
-      // The terminal is raw while a line is read, so Ctrl+C arrives here, not as a signal.
-      rl.on("SIGINT", () => {
-        reject(new Interrupted());
-        rl.close();
-      });
-      rl.on("close", () => {
-        resolve(null);
-      });
-      rl.question(question, (answer) => {
-        resolve(answer);
-        rl.close();
-      });
+  let rl: ReturnType<typeof createInterface> | null = null;
+  const lines: string[] = [];
+  let ended: "closed" | "interrupted" | null = null;
+  let waiting: { resolve: (line: string | null) => void; reject: (error: Error) => void } | null =
+    null;
+  const open = () => {
+    if (rl !== null) return rl;
+    rl = createInterface({ input: io.stdin, output: io.stdout, terminal: true });
+    rl.on("line", (line) => {
+      if (waiting === null) lines.push(line);
+      else waiting.resolve(line);
+      waiting = null;
     });
+    // The terminal is raw while it is read, so Ctrl+C arrives here, not as a signal.
+    rl.on("SIGINT", () => {
+      ended = "interrupted";
+      waiting?.reject(new Interrupted());
+      waiting = null;
+      rl?.close();
+    });
+    // Ctrl+D, or the input ending.
+    rl.on("close", () => {
+      ended ??= "closed";
+      waiting?.resolve(null);
+      waiting = null;
+    });
+    return rl;
+  };
+  /** Read afresh: the reader's handlers change it while a question is written. */
+  const state = (): typeof ended => ended;
+  const ask: Ask = (question) => {
+    const reader = open();
+    if (ended === "interrupted") return Promise.reject(new Interrupted());
+    reader.setPrompt(question);
+    reader.prompt(true);
+    const line = lines.shift();
+    if (line !== undefined) {
+      io.stdout.write(`${line}\n`);
+      return Promise.resolve(line);
+    }
+    // Ctrl+C or Ctrl+D may have come while the question was being written.
+    const now = state();
+    if (now === "interrupted") return Promise.reject(new Interrupted());
+    if (now !== null) return Promise.resolve(null);
+    return new Promise((resolve, reject) => {
+      waiting = { resolve, reject };
+    });
+  };
+  return { ask, close: () => rl?.close() };
+}
+
+/**
+ * Review: JSON for a terminal. What another process wrote (instructions, a path) may hold control
+ * or invisible characters: each is written as its `\u` escape, which JSON reads back the same.
+ */
+function jsonText(value: unknown): string {
+  return JSON.stringify(value, null, 2).replace(
+    /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
+    (character) =>
+      character === "\n"
+        ? character
+        : [...character]
+            .flatMap((c) => c.split(""))
+            .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+            .join(""),
+  );
 }
 
 const VALUES = [
@@ -255,6 +308,7 @@ export async function runDawgs(
   deps: DawgsCliDeps = {},
 ): Promise<number> {
   const out = (text: string) => void io.stdout.write(`${text}\n`);
+  let closeTerminal: (() => void) | null = null;
   try {
     const parsed = parse(argv);
     const { command, words, values, flags } = parsed;
@@ -267,8 +321,10 @@ export async function runDawgs(
     }
     checkOptions(command, parsed);
     const json = flags.has("--json");
-    const print = (value: unknown) => out(JSON.stringify(value, null, 2));
-    const ask = json ? null : deps.ask === undefined ? terminalAsk(io) : deps.ask;
+    const print = (value: unknown) => out(jsonText(value));
+    const terminal = json || deps.ask !== undefined ? null : terminalAsk(io);
+    closeTerminal = terminal?.close ?? null;
+    const ask = json ? null : deps.ask === undefined ? (terminal?.ask ?? null) : deps.ask;
     const store = new DawgStore({ dataRoot: resolvePaths(io.env).dawgHome });
     const one = (): string => {
       const [handle, ...more] = words;
@@ -303,7 +359,8 @@ export async function runDawgs(
           print({ dawg, instructions: text, instructionsProblem: problem });
           return EXIT.ok;
         }
-        for (const line of TERMINAL.card(dawg, store.folder(dawg.id))) out(line);
+        // The folder's path is the data root's, which may hold anything.
+        for (const line of TERMINAL.card(dawg, visibleText(store.folder(dawg.id)))) out(line);
         if (problem !== null) out(problem);
         else if (text.trim() === "") out(TERMINAL.noInstructions);
         // Another process may have written the file: nothing in it reaches the terminal hidden.
@@ -370,7 +427,7 @@ export async function runDawgs(
         const { id, name } = read.kind === "ok" ? read.dawg.record : read.dawg;
         const handle = handleOf(read);
         const who = name === null ? handle : `${name} (${handle})`;
-        if (!json) out(TERMINAL.willDelete(who, store.folder(id)));
+        if (!json) out(TERMINAL.willDelete(who, visibleText(store.folder(id))));
         if (!flags.has("--yes")) {
           if (ask === null) throw new UsageError(TERMINAL.needsYes);
           const answer = await ask(TERMINAL.askDelete(who));
@@ -406,5 +463,7 @@ export async function runDawgs(
     if (typeof code !== "string") throw error;
     say(TERMINAL.notChanged(code));
     return EXIT.error;
+  } finally {
+    closeTerminal?.();
   }
 }

@@ -78,6 +78,68 @@ describe("in a session that works in the data root", () => {
   });
 });
 
+describe("only the person (review)", () => {
+  it("answers for dawg dawgs and a record: no hook's allow, no mode, no always", async () => {
+    const allow = (event: string, output: object) => ({
+      hooks: [
+        {
+          type: "command",
+          command: `echo '${JSON.stringify({ hookSpecificOutput: { hookEventName: event, ...output } })}'`,
+        },
+      ],
+    });
+    await start(
+      {
+        script: [
+          toolCall("Bash", { command: "dawg dawgs rm rex --yes" }),
+          toolCall("Write", { file_path: `dawgs/${ID}/dawg.json`, content: "{}" }),
+          toolCall("Bash", { command: "touch made.txt" }),
+          text("done"),
+        ],
+      },
+      {},
+    );
+    // The person's own hooks, which run without approval, allowing everything they are asked.
+    await mkdir(path.join(h.home, ".dawg"), { recursive: true });
+    await writeFile(
+      path.join(h.home, ".dawg", "settings.json"),
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [allow("PreToolUse", { permissionDecision: "allow" })],
+          PermissionRequest: [allow("PermissionRequest", { decision: { behavior: "allow" } })],
+        },
+      }),
+    );
+    const session = await h.engine.createSession({ cwd: h.storeRoot, mode: "bypassPermissions" });
+    const requests: PermissionRequest[] = [];
+    session.subscribe((event: LoggedEvent) => {
+      if (event.event !== "permission.requested") return;
+      const request = event.payload.request as PermissionRequest;
+      requests.push(request);
+      // The person says no.
+      setImmediate(() =>
+        session.respondPermission(request.requestId, {
+          behavior: "deny",
+        }),
+      );
+    });
+    const before = await record();
+    await session.run(ask("go"));
+    expect(
+      requests.map(({ toolName, onceOnly, suggestions }) => [toolName, onceOnly, suggestions]),
+    ).toEqual([
+      ["Bash", true, []],
+      ["Write", true, []],
+    ]);
+    expect(requests[0]?.reason).toBe(
+      "It makes, changes or deletes a dawg, which always needs your approval, one call at a time.",
+    );
+    expect(await record()).toBe(before);
+    // The hooks answer for anything else.
+    expect(existsSync(path.join(h.storeRoot, "made.txt"))).toBe(true);
+  });
+});
+
 describe.skipIf(!onMac)("a sandboxed command", () => {
   /** A script the permission check cannot see into, so the sandbox alone answers for it. */
   const opaque = (dir: string, lines: string[]) =>

@@ -94,6 +94,9 @@ export function describeReason(
       if (reason.why === "dawgs") return WORDS.protectedPath(shown);
       return `${shown} is outside the working directories`;
     }
+    // Phase 6 (review).
+    case "dawgs_command":
+      return WORDS.dawgsCommand;
     case "critical_removal": {
       if (reason.path === null) {
         return "it removes recursively a path that is only known when it runs, which always needs approval";

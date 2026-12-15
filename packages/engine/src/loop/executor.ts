@@ -30,6 +30,7 @@ import type {
 } from "../contracts/permissions.ts";
 import type { AnyTool, ToolContext, ToolOutput, ToolProbeContext } from "../contracts/tools.ts";
 import type { AutoModeJudge, AutoVerdict } from "../permissions/auto/index.ts";
+import { onlyThePerson } from "../permissions/dawgs.ts";
 import { denialMessage, describePermissionRequest } from "../permissions/index.ts";
 import { displayForPlan } from "../sandbox/session.ts";
 import { type PreparedCall, validateToolInput } from "../toolcall/index.ts";
@@ -536,7 +537,12 @@ async function settle(
       }
     }
     // PermissionRequest hooks answer a prompt that would be shown, before the person sees it.
-    if (decision.behavior === "ask" && host.permissionRequest !== undefined) {
+    // Phase 6 (review): not one about a dawg's record, which only the person answers.
+    if (
+      decision.behavior === "ask" &&
+      host.permissionRequest !== undefined &&
+      !onlyThePerson(decision.reason)
+    ) {
       const verdict = await host.permissionRequest(
         {
           turnId: batch.turnId,
@@ -646,7 +652,10 @@ async function settle(
       if (query.subject.kind === "other" && query.subject.workflow !== undefined) {
         request.workflow = query.subject.workflow;
       }
-      if (query.subject.kind === "other" && query.subject.onceOnly === true) {
+      if (
+        (query.subject.kind === "other" && query.subject.onceOnly === true) ||
+        onlyThePerson(decision.reason)
+      ) {
         request.onceOnly = true;
         onceOnly = true;
       }
@@ -737,7 +746,10 @@ async function settle(
         if (changed.subject.kind === "other" && changed.subject.workflow !== undefined) {
           request.workflow = changed.subject.workflow;
         }
-        if (changed.subject.kind === "other" && changed.subject.onceOnly === true) {
+        if (
+          (changed.subject.kind === "other" && changed.subject.onceOnly === true) ||
+          onlyThePerson(again.reason)
+        ) {
           request.onceOnly = true;
           onceOnly = true;
         }
