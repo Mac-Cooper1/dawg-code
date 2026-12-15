@@ -24,6 +24,7 @@ import {
   changedGrants,
   type DawgsState,
   emptyForm,
+  type GrantStep,
   grantSteps,
   imageKey,
   isFormTouched,
@@ -35,6 +36,7 @@ import {
   shownSession,
   withEdit,
   withGrantEdit,
+  withoutGrantStep,
   withStartingRole,
 } from "./dawgs.ts";
 import { initialAppState } from "./store.ts";
@@ -466,6 +468,21 @@ describe("grants in About", () => {
     // What the engine already has, from elsewhere, is not sent again.
     const same = withGrantEdit(undefined, { section: "hosts", host: "docs.python.org", on: true });
     expect(grantSteps(BASE, same.grants ?? NO_GRANT_EDITS)).toEqual([]);
+  });
+
+  it("forgets a step once the engine took it, whatever name it keeps the grant under", () => {
+    const edits = withGrantEdit(undefined, { section: "folders", path: "/var/x", access: "read" });
+    const [step] = grantSteps({ folders: [], hosts: [], mcp: [] }, edits.grants ?? NO_GRANT_EDITS);
+    expect(step).toBeDefined();
+    const left = withoutGrantStep(edits.grants ?? NO_GRANT_EDITS, step as GrantStep);
+    // The engine keeps it as /private/var/x: nothing is left to send, and it shows once.
+    const kept = {
+      folders: [{ path: "/private/var/x", access: "read" as const, broken: null }],
+      hosts: [],
+      mcp: [],
+    };
+    expect(grantSteps(kept, left)).toEqual([]);
+    expect(shownGrants(kept, left).folders).toHaveLength(1);
   });
 
   it("lets a refusal go once its section is changed", () => {

@@ -253,6 +253,21 @@ export function withGrantEdit(edits: DawgEdits | undefined, change: GrantChange)
   };
 }
 
+/**
+ * The edits less a step the engine took. Dropped whatever it answered, since it may keep the grant
+ * under another name (a folder by its real path, through links).
+ */
+export function withoutGrantStep(edits: GrantEdits, step: GrantStep): GrantEdits {
+  const { grant } = step;
+  const drop = <T>(record: Readonly<Record<string, T>>, key: string) => {
+    const { [key]: _done, ...rest } = record;
+    return rest;
+  };
+  if (grant.kind === "folder") return { ...edits, folders: drop(edits.folders, grant.path) };
+  if (grant.kind === "host") return { ...edits, hosts: drop(edits.hosts, grant.host) };
+  return { ...edits, mcp: drop(edits.mcp, grant.server) };
+}
+
 /** What saving would send for a dawg's grants; none before its grants are read. */
 export function changedGrants(state: DawgsState, id: string): GrantStep[] {
   const base = state.details[id]?.grants;

@@ -50,6 +50,7 @@ import {
   withCopy,
   withEdit,
   withGrantEdit,
+  withoutGrantStep,
   withStartingRole,
 } from "./dawgs.ts";
 import type { AppStore, Layout, Notice } from "./types.ts";
@@ -650,9 +651,17 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
           );
           change((state) => {
             const details = state.details[dawgId];
-            return details === undefined
-              ? state
-              : { ...state, details: { ...state.details, [dawgId]: { ...details, grants } } };
+            if (details === undefined) return state;
+            const edits = state.edits[dawgId];
+            const left =
+              edits?.grants === undefined
+                ? {}
+                : { [dawgId]: { ...edits, grants: withoutGrantStep(edits.grants, step) } };
+            return {
+              ...state,
+              details: { ...state.details, [dawgId]: { ...details, grants } },
+              edits: { ...state.edits, ...left },
+            };
           });
         } catch (error) {
           grantRefusal ??= { section: step.section, message: sentence(error) };
