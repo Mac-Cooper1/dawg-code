@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { shownText } from "../state/dawg-memory.ts";
+import { useMemo, useState } from "react";
+import { shownText, shownValue } from "../state/dawg-memory.ts";
 import type { RememberedItem, ToolCallItem } from "../state/types.ts";
 import type { TranscriptEnv } from "../transcript/env.ts";
 import { ToolCard } from "../transcript/ToolCard.tsx";
@@ -31,6 +31,19 @@ export function RememberedLine(props: {
   const undo = env.undoMemory;
   // Written out as cards write model text, though the engine has already: nothing hides here.
   const line = shownText(change.line);
+  // Review: the call opened here shows what it wrote with nothing hidden either.
+  const shownCall = useMemo(
+    () =>
+      call === null
+        ? null
+        : {
+            ...call,
+            input: shownValue(call.input),
+            display: shownValue(call.display),
+            content: shownValue(call.content),
+          },
+    [call],
+  );
   const flip = async () => {
     if (undo === null || busy) return;
     setBusy(true);
@@ -84,9 +97,9 @@ export function RememberedLine(props: {
           {refusal}
         </p>
       )}
-      {call !== null && open && (
+      {shownCall !== null && open && (
         <div className={styles.call}>
-          <ToolCard item={call} open env={env} />
+          <ToolCard item={shownCall} open env={env} />
         </div>
       )}
     </div>

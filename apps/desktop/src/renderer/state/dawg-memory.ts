@@ -169,6 +169,18 @@ export function shownText(text: string): string {
   return shown + visibleText(plain.slice(at));
 }
 
+/** Every text in a value (a call's input, its display, its result) as `shownText` gives it. */
+export function shownValue<T>(value: T): T {
+  if (typeof value === "string") return shownText(value) as T;
+  if (Array.isArray(value)) return value.map(shownValue) as T;
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, inner]) => [key, shownValue(inner)]),
+    ) as T;
+  }
+  return value;
+}
+
 /** Whether a note holds anything `shownText` writes out. */
 export function hidesText(text: string): boolean {
   return shownText(text) !== text.replace(/\r\n/g, "\n");

@@ -251,9 +251,12 @@ export function indexLine(line: string): string {
   return visibleLine(plain === "" ? line : plain, DAWG_MEMORY_LIMITS.lineCharacters);
 }
 
-/** The lines that say something: no blank line and no heading. */
+/**
+ * The lines that say something: every line with text, headings too (review). A heading added with
+ * one fact is two things said, so the line names the note rather than hide the heading.
+ */
 function saying(lines: readonly string[]): string[] {
-  return lines.filter((line) => line.trim() !== "" && !/^\s{0,3}#/.test(line));
+  return lines.filter((line) => line.trim() !== "");
 }
 
 function linesOf(bytes: Buffer | null): string[] | null {

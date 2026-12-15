@@ -38,23 +38,6 @@ function told(chat: SessionRuntime): DawgMemoryChange[] {
   return [...latest.values()];
 }
 
-/** Answers the next permission card of a chat. */
-async function answer(
-  chat: SessionRuntime,
-  behavior: "allow" | "deny",
-): Promise<PermissionRequest> {
-  const seen = h.ofType(chat.id, "permission.requested").length;
-  const { payload } = await h.waitFor(
-    (e) =>
-      e.event === "permission.requested" &&
-      e.payload.sessionId === chat.id &&
-      h.ofType(chat.id, "permission.requested").indexOf(e) >= seen,
-  );
-  const request = (payload as unknown as { request: PermissionRequest }).request;
-  chat.respondPermission(request.requestId, { behavior, scope: "once" });
-  return request;
-}
-
 describe("a chat's changes to memory", () => {
   it.skipIf(!sandboxRuns)(
     "are kept and said, whether Write, Edit or a command made them",

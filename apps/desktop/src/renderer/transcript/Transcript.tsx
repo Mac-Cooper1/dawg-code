@@ -430,18 +430,38 @@ function usePermissions(items: readonly TranscriptItem[]): ReadonlyMap<string, P
 const NOTE_WRITERS = new Set(["Write", "Edit", "MultiEdit"]);
 const NO_CALLS: ReadonlyMap<string, ToolCallItem> = new Map();
 
-/** Whether a finished call wrote the note of this name. */
-function wroteNote(call: ToolCallItem, note: string): boolean {
+/** A path as written, against a folder, with `.` and `..` worked out. */
+function absolutePath(cwd: string, file: string): string {
+  const names: string[] = [];
+  for (const name of `${file.startsWith("/") ? "" : `${cwd}/`}${file}`.split("/")) {
+    if (name === "" || name === ".") continue;
+    if (name === "..") names.pop();
+    else names.push(name);
+  }
+  return `/${names.join("/")}`;
+}
+
+/**
+ * Whether a finished call wrote this note: by its whole path (review), the memory folder beside
+ * the chat's home, not by its name alone.
+ */
+function wroteNote(call: ToolCallItem, note: string, cwd: string): boolean {
   if (call.state === "running" || !NOTE_WRITERS.has(call.toolName)) return false;
   const file = call.input.file_path;
-  return typeof file === "string" && file.split("/").at(-1) === note;
+  if (typeof file !== "string") return false;
+  return absolutePath(cwd, file) === absolutePath(cwd, `../memory/${note}`);
 }
 
 /**
  * Phase 6, milestone 5 (review): a dawg's own Write or Edit of the one note a "Remembered" line
- * is about, by call: the line stands for its card. The same map while they stay the same items.
+ * is about, by call: the line stands for its card only when the line is the whole change (one line
+ * of the index), so nothing the call wrote is hidden behind it. The same map while they stay the
+ * same items.
  */
-function useFoldedCalls(items: readonly TranscriptItem[]): ReadonlyMap<string, ToolCallItem> {
+function useFoldedCalls(
+  items: readonly TranscriptItem[],
+  cwd: string,
+): ReadonlyMap<string, ToolCallItem> {
   const last = useRef<{ pairs: TranscriptItem[]; map: ReadonlyMap<string, ToolCallItem> } | null>(
     null,
   );
@@ -453,9 +473,9 @@ function useFoldedCalls(items: readonly TranscriptItem[]): ReadonlyMap<string, T
     const map = new Map<string, ToolCallItem>();
     for (const item of items) {
       if (item.kind !== "remembered" || item.toolCallId === null) continue;
-      if (item.change.notes !== undefined) continue;
+      if (item.change.notes !== undefined || item.change.about !== "line") continue;
       const call = calls.get(item.toolCallId);
-      if (call === undefined || !wroteNote(call, item.change.note)) continue;
+      if (call === undefined || !wroteNote(call, item.change.note, cwd)) continue;
       map.set(call.toolCallId, call);
       pairs.push(item, call);
     }
@@ -469,7 +489,7 @@ function useFoldedCalls(items: readonly TranscriptItem[]): ReadonlyMap<string, T
     }
     last.current = { pairs, map };
     return map;
-  }, [items]);
+  }, [items, cwd]);
 }
 
 export function Transcript(props: TranscriptProps) {
@@ -515,7 +535,7 @@ export function Transcript(props: TranscriptProps) {
   );
 
   const permissions = usePermissions(view.items);
-  const folded = useFoldedCalls(view.items);
+  const folded = useFoldedCalls(view.items, view.cwd);
   const forkView = props.fork ?? null;
   const hasOpenOriginal = props.onOpenOriginal !== undefined;
   const beforeItemId = useMemo(() => forkPlace(view.items, forkView), [view.items, forkView]);
