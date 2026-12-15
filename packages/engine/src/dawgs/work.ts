@@ -33,6 +33,9 @@ function needs(ask: PendingRequest | undefined): string {
     case "elicitation":
       return CHAT.form;
     case "permission":
+      // Milestone 9: what a dawg suggests, whatever the tool that raised it is called.
+      if (ask.request.dawg !== undefined) return CHAT.newDawg;
+      if (ask.request.dawgEdit !== undefined) return CHAT.dawgChange;
       return CHAT.asking(toolFor(ask.request.toolName), ask.request.input);
     default:
       return CHAT.permission;

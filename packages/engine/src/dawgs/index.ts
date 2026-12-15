@@ -1,6 +1,14 @@
 export { type ChatPlace, DawgChats } from "./chats.ts";
 export { DAWG_CORE } from "./core.ts";
 export {
+  type CheckedNewDawg,
+  checkedNewDawg,
+  DAWG_CREATE,
+  DAWG_EDIT,
+  PROPOSAL_TOOLS,
+  proposalOf,
+} from "./proposals.ts";
+export {
   type DawgRecord,
   DawgRecordSchema,
   RECORD_VERSION,
@@ -22,4 +30,13 @@ export {
   type NewDawg,
   RECORD_FILE,
 } from "./store.ts";
-export { CHAT, CHAT_HELP, DAWGS_HELP, STARTING_ROLES, TERMINAL, WORDS } from "./words.ts";
+export { exportDawg, importPreview } from "./transfer.ts";
+export {
+  CHAT,
+  CHAT_HELP,
+  DAWGS_HELP,
+  PROPOSALS,
+  STARTING_ROLES,
+  TERMINAL,
+  WORDS,
+} from "./words.ts";

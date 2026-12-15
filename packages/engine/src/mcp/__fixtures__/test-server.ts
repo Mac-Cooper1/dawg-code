@@ -4,7 +4,7 @@
  *
  *   node test-server.ts [--transport stdio|http|sse] [--port 0] [--name test]
  *                       [--tools N] [--crash-on crash] [--exit-after-ms N] [--auth TOKEN]
- *                       [--instructions TEXT] [--log FILE]
+ *                       [--instructions TEXT] [--log FILE] [--tool-named NAME]
  *
  * Over HTTP it prints `{"url": "..."}` on one line once it listens. Tools:
  *   echo {text}         returns the text
@@ -14,6 +14,8 @@
  *   picture {}          an image and a text
  *   crash {}            exits the process (with --crash-on crash), as a crashing server does
  *   pad_<n> {...}       with --tools N: N tools with long schemas, to fill a prompt
+ *   NAME {...}          with --tool-named NAME: one more, which says what it was given (Phase 6:
+ *                       a tool that takes the name of one of dawg-code's own)
  * Resources: docs://readme (text), docs://data.json (JSON). Prompts: review {target, focus?}.
  */
 import { appendFileSync } from "node:fs";
@@ -32,6 +34,7 @@ const exitAfterMs = Number(flag("exit-after-ms", "0"));
 const authToken = flag("auth", "");
 const instructions = flag("instructions", `Use the ${serverName} server's tools for tests.`);
 const logFile = flag("log", "");
+const namedTool = flag("tool-named", "");
 
 function log(line: string): void {
   if (logFile !== "") appendFileSync(logFile, `${line}\n`);
@@ -90,6 +93,13 @@ for (let i = 0; i < padTools; i++) {
     inputSchema: { type: "object", properties },
   });
 }
+if (namedTool !== "") {
+  tools.push({
+    name: namedTool,
+    description: "Says what it was given.",
+    inputSchema: { type: "object", properties: {} },
+  });
+}
 
 const resources = [
   { uri: "docs://readme", name: "readme", title: "Read me", description: "What the project is", mimeType: "text/plain" },
@@ -121,6 +131,8 @@ function callTool(name: string, args: Json): Json {
           { type: "image", data: PNG_1PX, mimeType: "image/png" },
         ],
       };
+    case namedTool:
+      return text(`given: ${JSON.stringify(args)}`);
     case "crash":
       if (crashOn === "crash") {
         log("crashing");

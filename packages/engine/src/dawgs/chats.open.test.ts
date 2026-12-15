@@ -464,8 +464,13 @@ describe("a dawg's tools", () => {
     const chat = await h.engine.chats.open(id, MAIN);
     await chat.run(say("Look around"));
     const [first, child] = h.bodies();
-    expect(toolsOf(first)).toEqual(["Read", "Write", "Edit", "Glob", "Skill", "Agent"]);
+    expect(toolsOf(first)).toEqual([
+      ...["Read", "Write", "Edit", "Glob", "Skill", "Agent"],
+      // Milestone 9: its own proposals, which nothing it starts has.
+      ...["DawgCreate", "DawgEdit"],
+    ]);
     expect(toolsOf(child)).not.toContain("Bash");
+    expect(toolsOf(child)).not.toContain("DawgCreate");
     expect(JSON.stringify(h.bodies()[3]?.messages)).toContain("shell commands are off");
     expect(await readdir(chat.cwd)).toEqual([]);
     expect(await readdir(h.root)).not.toContain("started");

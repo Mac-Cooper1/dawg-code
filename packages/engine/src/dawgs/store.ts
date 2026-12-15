@@ -66,6 +66,7 @@ import { lockChats } from "./folders.ts";
 import { checkedPicture } from "./png.ts";
 import {
   broken,
+  type CreatedBy,
   changedRecord,
   type DawgChange,
   DawgRecordSchema,
@@ -322,8 +323,11 @@ export class DawgStore {
 
   // Changing -------------------------------------------------------------------------------------
 
-  /** Makes a dawg. What is given wins over what `from` supplies. */
-  async create(input: NewDawg): Promise<StoredDawg> {
+  /**
+   * Makes a dawg. What is given wins over what `from` supplies. Milestone 9: `createdBy` names the
+   * dawg that suggested it, where the person made it on that dawg's card.
+   */
+  async create(input: NewDawg, options: { createdBy?: CreatedBy } = {}): Promise<StoredDawg> {
     // Everything that needs no look at the others is refused before anything is written.
     const name = checkedLine("name", input.name);
     const given = {
@@ -393,6 +397,7 @@ export class DawgStore {
         skills: given.skills ?? source.skills,
         model: given.model,
         effort: given.effort,
+        ...(options.createdBy === undefined ? {} : { createdBy: options.createdBy }),
         createdAt,
         updatedAt: createdAt,
       });
@@ -676,13 +681,14 @@ const LINE_LIMITS: Readonly<Record<DawgLineName, number>> = {
   description: DAWG_LIMITS.descriptionCharacters,
 };
 
-function checkedLine(line: DawgLineName, text: string): string {
+/** Milestone 9: these checks are a proposal's too (./proposals.ts). Each throws a refusal. */
+export function checkedLine(line: DawgLineName, text: string): string {
   const checked = checkDawgLine(text, LINE_LIMITS[line]);
   if (!checked.ok) throw invalid(WORDS.line(line, checked.problem), line);
   return checked.line;
 }
 
-function checkedHandle(text: string): string {
+export function checkedHandle(text: string): string {
   const handle = writtenDawgHandle(text);
   const problem = dawgHandleProblem(handle);
   if (problem === "form") throw invalid(WORDS.handleForm(visibleLine(text, 40)), "handle");
@@ -690,7 +696,7 @@ function checkedHandle(text: string): string {
   return handle;
 }
 
-function checkedInstructions(text: string): string {
+export function checkedInstructions(text: string): string {
   const bytes = Buffer.byteLength(text, "utf8");
   if (bytes > DAWG_LIMITS.instructionsBytes) {
     throw invalid(WORDS.instructionsTooLong(bytes), "instructions");
@@ -708,7 +714,7 @@ function usableEntry(text: string): boolean {
   );
 }
 
-function checkedList(kind: "tools" | "skills", list: DawgList): DawgList {
+export function checkedList(kind: "tools" | "skills", list: DawgList): DawgList {
   if (list === "all") return list;
   if (list.length > DAWG_LIMITS.listEntries) throw invalid(WORDS.listTooLong(kind), kind);
   const names = [...new Set(list.map((name) => name.trim()))];
@@ -731,7 +737,7 @@ function checkedEffort(effort: string | null): string | null {
 
 // Small parts -------------------------------------------------------------------------------------
 
-function handlesOf(dawgs: readonly StoredDawg[], unreadable: readonly UnreadableDawg[]) {
+export function handlesOf(dawgs: readonly StoredDawg[], unreadable: readonly UnreadableDawg[]) {
   const handles = [
     ...dawgs.map(({ record }) => record.handle),
     ...unreadable.map(({ handle }) => handle),

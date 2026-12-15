@@ -44,6 +44,7 @@ import type { SessionSkills } from "../skills/session-skills.ts";
 import { readChatState, writeChatState } from "./chat-state.ts";
 import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder } from "./folders.ts";
 import { chatInstructions, chatSkills } from "./parts.ts";
+import { proposalsWaiting } from "./proposals.ts";
 import type { DawgRecord } from "./record.ts";
 import { DawgRole } from "./role.ts";
 import type { DawgRoster } from "./roster.ts";
@@ -393,6 +394,14 @@ export class DawgChats {
         main: input.main,
         used: writer.snapshot.messageCount > 0,
         chooseMode: (mode) => this.#chooseMode(place.dawgId, mode),
+        // Milestone 9: the dawg's proposals, counted across this engine's open chats.
+        proposals: {
+          store: this.#roster.store,
+          dataRoot: ctx.storeRoot,
+          homeDir: ctx.homeDir,
+          waiting: (dawgId, except) => proposalsWaiting(this.#host.openSessions(), dawgId, except),
+          changed: () => this.#roster.changed(),
+        },
       });
       let { connection } = input;
       const changes: { mode?: PermissionMode; model?: string | null; effort?: string | null } = {};

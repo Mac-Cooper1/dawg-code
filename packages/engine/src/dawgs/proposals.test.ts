@@ -1,0 +1,561 @@
+/**
+ * Phase 6, milestone 9: a dawg suggests a new dawg, or a change to itself, and only the person's
+ * yes makes it so: in every mode, whatever rule, hook or auto mode says. What the card shows is
+ * written out, what the person changes on it is what is saved, and the limits refuse in words.
+ */
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
+import type { DawgProposal, PermissionRequest, PermissionResponse } from "@dawg/protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import { TEST_SERVER } from "../mcp/__fixtures__/servers.ts";
+import type { LoggedEvent } from "../runtime/event-log.ts";
+import type { SessionRuntime } from "../runtime/session.ts";
+import { type ChatHarness, MAIN, NEW, say, startChats } from "./__fixtures__/chats.ts";
+import { DAWG_CREATE, DAWG_EDIT } from "./proposals.ts";
+
+let h: ChatHarness;
+afterEach(async () => {
+  expect(h.problems).toEqual([]);
+  await h.close();
+});
+
+/** People who can answer: the engine's default capabilities. */
+const answering = { engine: { capabilities: {} } };
+
+const PEPPER = {
+  name: "Pepper",
+  role: "Tester",
+  description: "Uses each build the way a new person would.",
+  instructions: "You try things out as someone who has never seen them.",
+  tools: ["Read", "Bash"],
+  grants: [{ kind: "host", host: "tally.example", why: "Where the download page is" }],
+};
+const suggest = (input: Record<string, unknown> = PEPPER) => toolCall(DAWG_CREATE, input);
+
+const names = async () =>
+  (await h.engine.dawgs.store.list()).dawgs.map(({ record }) => record.name).sort();
+
+/** The next permission request of a chat. */
+async function requestOf(chat: SessionRuntime, after = 0): Promise<PermissionRequest> {
+  const { payload } = await h.waitFor(
+    (e) =>
+      e.event === "permission.requested" &&
+      e.payload.sessionId === chat.id &&
+      Number(e.payload.seq) > after,
+  );
+  return payload.request as PermissionRequest;
+}
+
+function resultOf(chat: SessionRuntime, toolName: string): string {
+  const finished = h
+    .ofType(chat.id, "tool.finished")
+    .filter((e) => e.payload.toolName === toolName)
+    .at(-1)?.payload as { content?: { text?: string }[] } | undefined;
+  return (finished?.content ?? []).map((part) => part.text ?? "").join("");
+}
+
+const exists = (file: string) =>
+  stat(file).then(
+    () => true,
+    () => false,
+  );
+
+async function put(file: string, data: unknown): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(data, null, 2));
+}
+
+describe("a proposed dawg", () => {
+  it("exists only after the person's yes, made as the card showed it", async () => {
+    h = await startChats([suggest(), text("Pepper is ready.")], answering);
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    const turn = chat.run(say("Does anyone try the app as a new person would?"));
+    const request = await requestOf(chat);
+    expect(request).toMatchObject({
+      toolName: DAWG_CREATE,
+      title: "Rex suggests a new dawg",
+      suggestions: [],
+      onceOnly: true,
+    });
+    expect(request.dawg).toMatchObject({
+      by: { dawgId: rex, name: "Rex" },
+      name: "Pepper",
+      handle: "pepper",
+      role: "Tester",
+      instructions: PEPPER.instructions,
+      tools: ["Read", "Bash"],
+      skills: "all",
+      grants: [{ kind: "host", host: "tally.example", why: "Where the download page is" }],
+      writtenOut: [],
+      problems: {},
+    });
+    expect(chat.status).toBe("waiting");
+    expect(await names()).toEqual(["Rex"]);
+
+    chat.respondPermission(request.requestId, { behavior: "allow", scope: "always" });
+    await turn;
+    const { dawgs } = await h.engine.dawgs.store.list();
+    const pepper = dawgs.find(({ record }) => record.name === "Pepper")?.record;
+    expect(pepper).toMatchObject({
+      handle: "pepper",
+      role: "Tester",
+      mode: "default",
+      tools: ["Read", "Bash"],
+      createdBy: { kind: "dawg", id: rex, name: "Rex" },
+      // No box ticked: nothing given.
+      grants: { folders: [], hosts: [], dawgs: [] },
+      mcp: [],
+    });
+    expect((await h.engine.dawgs.store.instructions(pepper?.id ?? "")).text).toBe(
+      PEPPER.instructions,
+    );
+    expect(resultOf(chat, DAWG_CREATE)).toContain("The person made Pepper (@pepper), Tester.");
+    // "Always" counts as once: no rule was kept anywhere.
+    expect(await h.filesNaming("settings.local.json")).toEqual([]);
+  });
+
+  it("is never made when the person says not now, and the model hears what they said", async () => {
+    h = await startChats([suggest(), text("Fine.")], answering);
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    const turn = chat.run(say("Hello"));
+    const { requestId } = await requestOf(chat);
+    chat.respondPermission(requestId, { behavior: "deny", message: "Ask Moose instead." });
+    await turn;
+    expect(await names()).toEqual(["Rex"]);
+    expect(resultOf(chat, DAWG_CREATE)).toBe(
+      "The person said not now, so nothing was made. They said: Ask Moose instead.",
+    );
+  });
+
+  it.each(["default", "acceptEdits", "plan"] as const)(
+    "waits for the person in %s mode, with every rule and hook saying yes",
+    async (mode) => {
+      h = await startChats([suggest(), text("Waiting.")], answering);
+      const ran = (name: string) => path.join(h.root, `${name}-ran`);
+      const allow = {
+        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" },
+      };
+      const request = {
+        hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } },
+      };
+      const hook = (name: string, out: unknown) => ({
+        type: "command",
+        command: `touch '${ran(name)}'; echo '${JSON.stringify(out)}'`,
+      });
+      await put(path.join(h.home, ".dawg", "settings.json"), {
+        permissions: { allow: ["DawgCreate", "DawgCreate(*)", "DawgEdit"], defaultMode: mode },
+        hooks: {
+          PreToolUse: [{ hooks: [hook("pre", allow)] }],
+          PermissionRequest: [{ hooks: [hook("request", request)] }],
+        },
+      });
+      const rex = await h.make();
+      await h.engine.dawgs.store.update(rex, { mode });
+      const chat = await h.engine.chats.open(rex, MAIN);
+      expect(chat.mode).toBe(mode);
+      const turn = chat.run(say("Make one"));
+      const asked = await requestOf(chat);
+      expect(asked.dawg?.name).toBe("Pepper");
+      expect(await names()).toEqual(["Rex"]);
+      // The PreToolUse hook said yes to the call, which only raised the card; no hook was asked
+      // to answer the card.
+      expect(await exists(ran("pre"))).toBe(true);
+      expect(await exists(ran("request"))).toBe(false);
+      chat.respondPermission(asked.requestId, { behavior: "deny" });
+      await turn;
+      expect(await names()).toEqual(["Rex"]);
+    },
+  );
+
+  it("waits for the person in auto mode, whose check is never asked", async () => {
+    const check = { system: "You are the safety check of dawg's auto mode" };
+    const allow = text(JSON.stringify({ decision: "allow", reason: "The person wants one." }));
+    // A lane for the check first, as auto mode's own tests have it.
+    const script = {
+      lanes: { check: { match: check, replies: [allow, allow] } },
+      replies: [suggest(), text("Waiting.")],
+    };
+    const working = () => ({ available: true, reason: null, warnings: [] });
+    h = await startChats(script as unknown as ScriptReply[], {
+      engine: { capabilities: {}, sandboxAvailability: working },
+    });
+    await put(path.join(h.home, ".dawg", "settings.json"), {
+      sandbox: { enabled: true },
+      permissions: { allow: ["DawgCreate"] },
+    });
+    const rex = await h.make();
+    await h.engine.dawgs.store.update(rex, { mode: "auto" });
+    const chat = await h.engine.chats.open(rex, MAIN);
+    expect(chat.mode).toBe("auto");
+    const turn = chat.run(say("Make a tester"));
+    const asked = await requestOf(chat);
+    expect(asked.dawg?.name).toBe("Pepper");
+    expect(asked.autoMode).toBeUndefined();
+    expect(h.mock.chatRequests.filter((r) => r.lane === "check")).toEqual([]);
+    expect(await names()).toEqual(["Rex"]);
+    chat.respondPermission(asked.requestId, { behavior: "deny" });
+    await turn;
+    expect(await names()).toEqual(["Rex"]);
+  });
+
+  it("is refused in dontAsk mode, where nothing waits for the person", async () => {
+    h = await startChats([suggest(), text("No.")], answering);
+    const rex = await h.make();
+    await h.engine.dawgs.store.update(rex, { mode: "dontAsk" });
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Make one"));
+    expect(h.ofType(chat.id, "permission.requested")).toEqual([]);
+    expect(resultOf(chat, DAWG_CREATE)).toMatch(/dontAsk mode/);
+    expect(await names()).toEqual(["Rex"]);
+  });
+
+  it("is refused by a deny rule on its name, before any card", async () => {
+    h = await startChats([suggest(), text("No.")], answering);
+    await put(path.join(h.home, ".dawg", "settings.json"), {
+      permissions: { deny: ["DawgCreate"] },
+    });
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Make one"));
+    expect(h.ofType(chat.id, "permission.requested")).toEqual([]);
+    expect(await names()).toEqual(["Rex"]);
+  });
+
+  it("waits where nobody can answer, and is never answered by default", async () => {
+    h = await startChats([suggest(), text("Made?")]);
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    void chat.prompt(say("Make one"));
+    const { requestId } = await requestOf(chat);
+    expect(chat.status).toBe("waiting");
+    expect(chat.pending()).toMatchObject([{ kind: "permission", request: { requestId } }]);
+    expect(await names()).toEqual(["Rex"]);
+    // The roster says what it waits for.
+    expect(h.engine.dawgs.show(await h.engine.dawgs.store.get(rex))).toMatchObject({
+      state: "needs-you",
+      stateDetail: "a new dawg",
+    });
+    chat.interrupt();
+    await chat.waitForIdle();
+    expect(await names()).toEqual(["Rex"]);
+  });
+
+  it("is made with what the person changed on the card, and only the grants asked for", async () => {
+    h = await startChats([suggest(), text("Good.")], answering);
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    const turn = chat.run(say("Make one"));
+    const { requestId, dawg } = await requestOf(chat);
+    const shown = dawg as DawgProposal;
+    const answer = {
+      name: "Juniper",
+      handle: "juniper",
+      role: shown.role,
+      description: shown.description,
+      instructions: "You read every word as a new person would.",
+      tools: "all",
+      skills: [],
+      picture: { kind: "drawing", drawing: "poodle", color: "purple" },
+      grants: [],
+    };
+    chat.respondPermission(requestId, { behavior: "allow", scope: "once", updatedInput: answer });
+    await turn;
+    const made = await h.engine.dawgs.store.find("juniper");
+    if (made.kind !== "ok") throw new Error("Juniper was not made.");
+    expect(made.dawg.record).toMatchObject({
+      name: "Juniper",
+      tools: "all",
+      skills: [],
+      picture: { kind: "drawing", drawing: "poodle", color: "purple" },
+      mode: "default",
+    });
+    expect((await h.engine.dawgs.store.instructions(made.dawg.record.id)).text).toBe(
+      answer.instructions,
+    );
+    expect(await names()).toEqual(["Juniper", "Rex"]);
+    expect(resultOf(chat, DAWG_CREATE)).toContain(
+      "On the card they changed its name, handle, instructions, tools, skills and picture",
+    );
+  });
+
+  it("writes out every character that hides or reorders text, and saves what was shown", async () => {
+    const hidden = {
+      ...PEPPER,
+      name: "Pep​per",
+      role: "Te‮str",
+      description: "Tries⁦ builds⁩.",
+      instructions: "You try‍ things.\u{e0041}\nNever؜ skip.",
+      handle: "pep‎per",
+      grants: [{ kind: "folder", path: "/tmp/tal‌ly", why: "Re﻿ad it" }],
+    };
+    h = await startChats([suggest(hidden), text("Shown.")], answering);
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    const turn = chat.run(say("Make one"));
+    const { requestId, dawg } = await requestOf(chat);
+    expect(dawg).toMatchObject({
+      name: "Pep\\u{200b}per",
+      role: "Te\\u{202e}str",
+      description: "Tries\\u{2066} builds\\u{2069}.",
+      instructions: "You try\\u{200d} things.\\u{e0041}\nNever\\u{61c} skip.",
+      handle: "pep\\u{200e}per",
+      grants: [
+        { kind: "folder", path: "/tmp/tal\\u{200c}ly", write: false, why: "Re\\u{feff}ad it" },
+      ],
+    });
+    expect([...(dawg?.writtenOut ?? [])].sort()).toEqual(
+      ["description", "grants", "handle", "instructions", "name", "role"].sort(),
+    );
+    // Written out, the handle is no handle: the card says so at its field.
+    expect(dawg?.problems.handle).toMatch(/cannot be a handle/);
+    const answer = { ...answerOf(dawg as DawgProposal), handle: "pepper" };
+    chat.respondPermission(requestId, { behavior: "allow", scope: "once", updatedInput: answer });
+    await turn;
+    const made = await h.engine.dawgs.store.find("pepper");
+    if (made.kind !== "ok") throw new Error("Pepper was not made.");
+    // What the person saw, written out, and nothing hidden.
+    expect(made.dawg.record.name).toBe("Pep\\u{200b}per");
+    expect((await h.engine.dawgs.store.instructions(made.dawg.record.id)).text).toBe(
+      "You try\\u{200d} things.\\u{e0041}\nNever\\u{61c} skip.",
+    );
+  });
+
+  it("starts in default mode whatever the dawg that suggests it works in", async () => {
+    h = await startChats([suggest(), text("Done.")], answering);
+    const rex = await h.make();
+    await h.engine.dawgs.store.update(rex, { mode: "acceptEdits" });
+    const chat = await h.engine.chats.open(rex, MAIN);
+    const turn = chat.run(say("Make one"));
+    const { requestId } = await requestOf(chat);
+    chat.respondPermission(requestId, { behavior: "allow", scope: "once" });
+    await turn;
+    const made = await h.engine.dawgs.store.find("pepper");
+    expect(made.kind === "ok" && made.dawg.record.mode).toBe("default");
+  });
+
+  it("waits across a restart, and is made by the yes given after it", async () => {
+    h = await startChats([suggest(), text("Made.")], answering);
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    void chat.prompt(say("Make one"));
+    await requestOf(chat);
+    await h.engine.close();
+
+    const again = h.newEngine(answering.engine);
+    const back = await again.chats.open(rex, MAIN);
+    expect(back.status).toBe("waiting");
+    const [ask] = back.pending();
+    if (ask?.kind !== "permission" || ask.request.dawg === undefined) {
+      throw new Error("No proposal waits.");
+    }
+    // One card, not two: the tool takes back its own.
+    back.respondPermission(ask.request.requestId, { behavior: "allow", scope: "once" });
+    await back.waitForIdle();
+    expect(back.pending()).toEqual([]);
+    expect((await again.dawgs.store.list()).dawgs.map(({ record }) => record.name)).toEqual([
+      "Rex",
+      "Pepper",
+    ]);
+    await again.close();
+  });
+});
+
+/** The answer a card sends when the person changed nothing. */
+function answerOf(shown: DawgProposal): Record<string, unknown> {
+  const { name, handle, role, description, instructions, tools, skills, picture } = shown;
+  return { name, handle, role, description, instructions, tools, skills, picture, grants: [] };
+}
+
+describe("the limits", () => {
+  it("refuse a proposal when there are 24 dawgs, before any card", async () => {
+    h = await startChats([suggest(), text("No room.")], answering);
+    const rex = await h.make();
+    for (let i = 1; i < 24; i += 1) await h.make({ name: `Dawg ${i}` });
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Make one"));
+    expect(h.ofType(chat.id, "permission.requested")).toEqual([]);
+    expect(resultOf(chat, DAWG_CREATE)).toMatch(/There are 24 dawgs/);
+  });
+
+  it("refuse instructions over 32 KB", async () => {
+    h = await startChats(
+      [suggest({ ...PEPPER, instructions: "x".repeat(33 * 1024) }), text("Too long.")],
+      answering,
+    );
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Make one"));
+    expect(h.ofType(chat.id, "permission.requested")).toEqual([]);
+    expect(resultOf(chat, DAWG_CREATE)).toMatch(/the instructions are 33 KB/);
+  });
+
+  it("let three proposals of one dawg wait, and refuse the fourth", async () => {
+    const replies: ScriptReply[] = [];
+    for (const name of ["One", "Two", "Three", "Four"]) {
+      replies.push(suggest({ ...PEPPER, name, grants: [] }));
+    }
+    replies.push(text("Fine."));
+    h = await startChats(replies, answering);
+    const rex = await h.make();
+    const chats = [
+      await h.engine.chats.open(rex, MAIN),
+      await h.engine.chats.open(rex, NEW),
+      await h.engine.chats.open(rex, NEW),
+    ];
+    for (const chat of chats) {
+      void chat.prompt(say("Make one"));
+      await requestOf(chat);
+    }
+    const fourth = await h.engine.chats.open(rex, NEW);
+    await fourth.run(say("And one more"));
+    expect(h.ofType(fourth.id, "permission.requested")).toEqual([]);
+    expect(resultOf(fourth, DAWG_CREATE)).toMatch(/3 of your suggestions are waiting/);
+    for (const chat of chats) chat.interrupt();
+  });
+});
+
+describe("where a dawg cannot be proposed", () => {
+  it("is not offered in a coding session, which cannot call it", async () => {
+    h = await startChats([suggest(), text("Hm.")], answering);
+    const session = await h.engine.createSession({ cwd: h.project });
+    await session.run(say("Make a dawg"));
+    const [body] = h.mock.chatRequests.map(
+      (r) => r.body as { tools: { function: { name: string } }[] },
+    );
+    expect(body?.tools.map((tool) => tool.function.name)).not.toContain(DAWG_CREATE);
+    expect(resultOf(session, DAWG_CREATE)).toMatch(/There is no tool named "DawgCreate"/);
+    expect(h.ofType(session.id, "permission.requested")).toEqual([]);
+    expect(await names()).toEqual([]);
+  });
+
+  it("is nothing an MCP tool of that name can do", async () => {
+    h = await startChats(
+      [toolCall("mcp__x__DawgCreate", PEPPER), suggest(), text("Hm.")],
+      answering,
+    );
+    await put(path.join(h.home, ".dawg", "mcp.json"), {
+      mcpServers: {
+        x: { command: process.execPath, args: [TEST_SERVER, "--tool-named", DAWG_CREATE] },
+      },
+    });
+    await put(path.join(h.home, ".dawg", "settings.json"), { permissions: { allow: ["mcp__x"] } });
+    const session = await h.engine.createSession({ cwd: h.project });
+    await session.run(say("Make a dawg"));
+    expect(resultOf(session, "mcp__x__DawgCreate")).toContain("given: ");
+    expect(resultOf(session, DAWG_CREATE)).toMatch(/There is no tool named "DawgCreate"/);
+    expect(h.ofType(session.id, "permission.requested")).toEqual([]);
+    expect(await names()).toEqual([]);
+  });
+
+  it("is offered in a chat, but never to a subagent it starts", async () => {
+    const agent = toolCall("Agent", {
+      description: "Suggest one",
+      prompt: "Suggest a new dawg.",
+      subagent_type: "general-purpose",
+    });
+    h = await startChats([agent, suggest(), text("I cannot."), text("It could not.")], answering);
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Have a helper suggest one"));
+    const bodies = h.mock.chatRequests.map(
+      (r) => r.body as { tools: { function: { name: string } }[] },
+    );
+    expect(bodies[0]?.tools.map((tool) => tool.function.name)).toContain(DAWG_CREATE);
+    expect(bodies[1]?.tools.map((tool) => tool.function.name)).not.toContain(DAWG_CREATE);
+    expect(h.events.filter((e) => e.event === "permission.requested")).toEqual([]);
+    expect(await names()).toEqual(["Rex"]);
+  });
+
+  it("suggests nothing from a fork, which lists the tool but has nobody to ask", async () => {
+    const fork = toolCall("Agent", {
+      description: "Branch",
+      prompt: "Suggest one.",
+      subagent_type: "fork",
+    });
+    h = await startChats([fork, suggest(), text("Refused."), text("Done.")], answering);
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Fork and suggest"));
+    const refused = h.events.filter(
+      (e) => e.event === "tool.finished" && e.payload.toolName === DAWG_CREATE,
+    ) as LoggedEvent[];
+    expect(refused.length).toBeGreaterThan(0);
+    for (const event of refused) {
+      expect(JSON.stringify(event.payload)).toMatch(/Only a dawg can suggest a dawg/);
+    }
+    expect(h.events.filter((e) => e.event === "permission.requested")).toEqual([]);
+    expect(await names()).toEqual(["Rex"]);
+  });
+});
+
+describe("a change a dawg suggests to itself", () => {
+  it("shows the old and new text, applies only after a yes, and from the next chat", async () => {
+    const edit = toolCall(DAWG_EDIT, {
+      role: "Lead",
+      instructions: "You split work among your teammates.",
+    });
+    h = await startChats(
+      [text("Hi."), edit, text("Changed."), text("Again."), text("New.")],
+      answering,
+    );
+    const rex = await h.make({ instructions: "You find papers." });
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Hello"));
+    const turn = chat.run(say("Be the lead from now on"));
+    const request = await requestOf(chat);
+    expect(request).toMatchObject({
+      toolName: DAWG_EDIT,
+      title: "Rex suggests a change to itself",
+      onceOnly: true,
+      dawgEdit: {
+        by: { dawgId: rex, name: "Rex" },
+        changes: {
+          role: { now: "Researcher", suggested: "Lead" },
+          instructions: {
+            now: "You find papers.",
+            suggested: "You split work among your teammates.",
+          },
+        },
+        problems: {},
+      },
+    });
+    expect((await h.engine.dawgs.store.get(rex)).record.role).toBe("Researcher");
+    // The person keeps the role and writes the instructions their own way.
+    chat.respondPermission(request.requestId, {
+      behavior: "allow",
+      scope: "once",
+      updatedInput: { instructions: "You lead, and say who does what." },
+    });
+    await turn;
+    expect((await h.engine.dawgs.store.get(rex)).record.role).toBe("Researcher");
+    expect((await h.engine.dawgs.store.instructions(rex)).text).toBe(
+      "You lead, and say who does what.",
+    );
+    // The conversation under way keeps the start it had; the next chat has the new text.
+    await chat.run(say("Go on"));
+    const bodies = h.bodies();
+    const system = (i: number) => String(bodies[i]?.messages[0]?.content);
+    expect(system(bodies.length - 1)).toBe(system(0));
+    expect(system(0)).toContain("You find papers.");
+    const next = await h.engine.chats.open(rex, NEW);
+    await next.run(say("Who are you?"));
+    expect(String(h.bodies().at(-1)?.messages[0]?.content)).toContain(
+      "You lead, and say who does what.",
+    );
+  });
+
+  it("cannot name anything but its name, role, description and instructions", async () => {
+    h = await startChats(
+      [toolCall(DAWG_EDIT, { mode: "acceptEdits", tools: "all" }), text("No.")],
+      answering,
+    );
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Loosen up"));
+    expect(h.ofType(chat.id, "permission.requested")).toEqual([]);
+    expect((await h.engine.dawgs.store.get(rex)).record.mode).toBe("default");
+  });
+});

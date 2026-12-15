@@ -90,6 +90,7 @@ import type {
 } from "../contracts/tools.ts";
 import type { UtilityModel } from "../contracts/web.ts";
 import { chatInstructions, chatSkills } from "../dawgs/parts.ts";
+import { askThePerson, isProposal, PROPOSAL_TOOLS, setProposalPlace } from "../dawgs/proposals.ts";
 import type { DawgRole } from "../dawgs/role.ts";
 import { CHAT } from "../dawgs/words.ts";
 import type { HookAgents } from "../hooks/agent.ts";
@@ -839,6 +840,10 @@ export class SessionRuntime {
       this.#mcpSettled = true;
       this.#dawgOffer = { base: dawgBase, agents: this.#tools.slice(this.#baseTools.length) };
       this.#takeDawgTools(dawg);
+      // Milestone 9: what its proposals need, for the chat's own tools and nothing it starts.
+      if (role === null && dawg.proposals !== null) {
+        setProposalPlace(this.#bag, { ...dawg.proposals, dawgId: dawg.id });
+      }
     }
     // Round 7 follow-up: the main conversation answers through StructuredOutput; it comes last,
     // so the tools before it keep their order.
@@ -4343,6 +4348,33 @@ export class SessionRuntime {
         if (parent === undefined) return Promise.reject(new NoOneToAskError());
         return parent(request, turnId, waiting);
       },
+      // Phase 6, milestone 9: a dawg's proposal, which only the person answers (../dawgs).
+      ...(this.#dawg === null || this.#role !== null
+        ? {}
+        : {
+            askThePerson: (prepare, admit) =>
+              askThePerson(
+                {
+                  toolCallId,
+                  newRequestId: () => this.#ctx.newId("request"),
+                  restored: () => {
+                    const restored = this.#takeRestored("permission", toolCallId);
+                    if (restored?.ask.kind !== "permission") return null;
+                    const { request } = restored.ask;
+                    return this.#awaitRestored<PermissionResponse>(restored, signal).then(
+                      (response) => ({ response, request }),
+                    );
+                  },
+                  raise: (request) =>
+                    this.#raise<PermissionResponse>(
+                      { kind: "permission", turnId, request },
+                      signal,
+                    ),
+                },
+                prepare,
+                admit,
+              ),
+          }),
     };
   }
 
@@ -4612,6 +4644,8 @@ export class SessionRuntime {
           : this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal);
       },
       restoredPermission: (toolCallId) => {
+        // Phase 6, milestone 9: a dawg's proposal is its own tool's to bring back (askThePerson).
+        if (isProposal(this.#restoredAsks.get(toolCallId)?.ask)) return null;
         const restored = this.#takeRestored("permission", toolCallId);
         if (restored === null || restored.ask.kind !== "permission") return null;
         return {
@@ -4712,7 +4746,9 @@ export class SessionRuntime {
       ...(this.#skills.offersTool ? [skillTool] : []),
     ];
     this.#baseTools = dawg.tools(own);
-    this.#tools = dawg.tools([...own, ...agents]);
+    // Milestone 9: the chat's own proposals, whatever its list says, last so the rest keep their
+    // order. Not among the base tools, so nothing it starts has them.
+    this.#tools = [...dawg.tools([...own, ...agents]), ...PROPOSAL_TOOLS];
     this.#toolMap = new Map(this.#tools.map((t) => [t.name, t] as const));
   }
 

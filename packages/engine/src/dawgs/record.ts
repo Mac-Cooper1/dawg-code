@@ -99,7 +99,7 @@ const BudgetsSchema = z.object({
 });
 
 /** Who made it: the person, or the dawg that proposed it and the name it had then. */
-const CreatedBySchema = z.discriminatedUnion("kind", [
+export const CreatedBySchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("person") }),
   z.object({
     kind: z.literal("dawg"),
@@ -107,6 +107,8 @@ const CreatedBySchema = z.discriminatedUnion("kind", [
     name: line(DAWG_LIMITS.nameCharacters),
   }),
 ]);
+
+export type CreatedBy = z.infer<typeof CreatedBySchema>;
 
 export const DawgRecordSchema = z.object({
   v: z.literal(RECORD_VERSION),

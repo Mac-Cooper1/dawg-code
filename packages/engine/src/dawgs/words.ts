@@ -7,7 +7,9 @@
 import {
   DAWG_ID_PATTERN,
   DAWG_LIMITS,
+  DAWG_PROPOSAL_LIMITS,
   type Dawg,
+  type DawgGrantAsk,
   type DawgLineProblem,
   type DawgList,
   type DawgStartingRole,
@@ -182,6 +184,9 @@ export const CHAT = {
   doing: (toolName: string, input: unknown) => call(toolName, input)[0],
   asking: (toolName: string, input: unknown) => call(toolName, input)[1],
   permission: "allow something",
+  /** Milestone 9: what a dawg suggests waits on the person. */
+  newDawg: "a new dawg",
+  dawgChange: "a change to itself",
   question: "answer a question",
   plan: "approve a plan",
   form: "fill in a form",
@@ -431,6 +436,124 @@ export const WORDS = {
   deletedInPart: (name: string, folder: string) =>
     `${name} is deleted, but some of its files could not be removed. They are in ${folder} in dawg-code's data folder.`,
 } as const;
+
+// ---------------------------------------------------------------------------------------------
+// Making and changing a dawg by asking one (milestone 9: ./proposals.ts, ./transfer.ts)
+// ---------------------------------------------------------------------------------------------
+
+export const PROPOSALS = {
+  // The tools, as the model reads them. Short, and clear that only the person decides. ----------
+  createTool: `Suggest a new dawg to the person: a teammate with its own name, role, instructions and folder.
+- This makes nothing. The person sees the whole suggestion on a card, may change any of it, and decides. Only their yes makes the dawg.
+- It starts in "default" mode, asking before it does anything outside its folder.
+- grants: what it would need beside its folder, each with a short reason. Each is a box the person may tick; none is given unless they do.
+- Suggest one only when a teammate would really help. At most ${DAWG_PROPOSAL_LIMITS.waiting} of your suggestions can wait for the person at once.`,
+  createName: `What the person will call it, at most ${DAWG_LIMITS.nameCharacters} characters.`,
+  createRole: `What it is for, in a few words ("Tester"), at most ${DAWG_LIMITS.roleCharacters} characters.`,
+  createDescription: `What it does and when to ask it, in a sentence or two, at most ${DAWG_LIMITS.descriptionCharacters} characters.`,
+  createInstructions: `Its instructions, written to it ("You …"), at most ${DAWG_LIMITS.instructionsBytes / 1024} KB.`,
+  createHandle:
+    "How it is addressed (@pepper): lower-case letters, digits and hyphens. Left out, it is made from the name.",
+  createTools: "The tools it may use, by name. Left out, it has all of yours.",
+  createSkills: "The skills it may use, by name. Left out, it has all of the person's.",
+  createGrants:
+    'kind "folder" with path (absolute) and write (true to change files there too), kind "host" with host (a name its commands may reach), or kind "mcp" with server (one of the person\'s MCP servers). Each with why.',
+  editTool: `Suggest a change to your own name, role, description or instructions.
+- This changes nothing. The person sees the text now and your text side by side, may change it, and decides.
+- Give only the fields to change, each whole: instructions replace all of yours.
+- A change the person approves applies from your next chat or compaction, not to this conversation.`,
+  editField: (field: string) => `Your ${field}, as you suggest it.`,
+
+  // The card. ------------------------------------------------------------------------------------
+  createTitle: (by: string) => `${by} suggests a new dawg`,
+  createReason:
+    "Only you can make a dawg. Nothing is made unless you say yes, and only the grants you tick are given.",
+  editTitle: (by: string) => `${by} suggests a change to itself`,
+  editReason:
+    "Only you can change what a dawg is told. Nothing changes unless you say yes, and it applies from its next chat.",
+
+  // Refused before a card, to the model. ---------------------------------------------------------
+  notHere:
+    "Only a dawg can suggest a dawg, in a chat of its own. Nothing was suggested: this session is not one.",
+  dontAsk:
+    "You work in dontAsk mode, where nothing waits for the person, so nothing was suggested. The person can change the mode.",
+  tooMany: `${DAWG_PROPOSAL_LIMITS.waiting} of your suggestions are waiting for the person already, so this one was not made. Wait for their answers.`,
+  full: `There are ${DAWG_LIMITS.dawgs} dawgs, the most dawg-code keeps, so no other can be suggested. The person can delete one first.`,
+  instructionsOver: (bytes: number) =>
+    `Nothing was suggested: the instructions are ${kilobytes(bytes)}, and the most a dawg can have is ${kilobytes(DAWG_LIMITS.instructionsBytes)}.`,
+  lineOver: (field: string, max: number) =>
+    `Nothing was suggested: the ${field} is far longer than its ${max} characters.`,
+  listOver: (list: string) =>
+    `Nothing was suggested: the list of ${list} is longer than ${DAWG_LIMITS.listEntries} names, or holds one longer than ${DAWG_LIMITS.listEntryCharacters} characters.`,
+  grantsOver: `Nothing was suggested: ask for at most ${DAWG_PROPOSAL_LIMITS.grants} grants.`,
+  grantNeeds: (kind: string, field: string) =>
+    `Nothing was suggested: a grant of the kind “${kind}” needs its ${field}.`,
+  grantOver: "Nothing was suggested: a grant's path, host, server or reason is too long.",
+  nothingToChange:
+    "Nothing was suggested: say which of name, role, description and instructions to change, with text that differs from what you have now.",
+  ownRecord: (problem: string) =>
+    `Nothing was suggested: your own record cannot be read. ${problem}`,
+
+  // What the person said, to the model. ----------------------------------------------------------
+  notNow: (said: string) =>
+    `The person said not now, so nothing was made.${said === "" ? "" : ` They said: ${said}`}`,
+  notNowEdit: (said: string) =>
+    `The person said not now, so nothing changed.${said === "" ? "" : ` They said: ${said}`}`,
+  made: (dawg: { name: string; handle: string; role: string }) =>
+    `The person made ${dawg.name} (@${dawg.handle}), ${dawg.role}. It starts in default mode.`,
+  theyChanged: (fields: readonly string[]) =>
+    `On the card they changed its ${joined(fields)} from what you suggested.`,
+  given: (grants: readonly string[]) => `They gave it: ${grants.join("; ")}.`,
+  notGiven: (grants: readonly string[]) => `Not given: ${grants.join("; ")}.`,
+  notMade: (problem: string) => `The person said yes, but the dawg could not be made. ${problem}`,
+  changedSelf: (fields: readonly string[], edited: boolean) =>
+    `The person changed your ${joined(fields)}${edited ? ", with their own changes to what you suggested" : ""}. It applies from your next chat or compaction; this conversation goes on as it is.`,
+  notChanged: (problem: string) => `The person said yes, but nothing could be changed. ${problem}`,
+
+  // An answer refused, to the person, at the field. ----------------------------------------------
+  answerShape: "The answer does not hold what dawg-code needs. Nothing was made.",
+  instructionsHidden: (character: string) =>
+    `The instructions hold ${described(character)}, which hides or reorders text. Take it out, or write it as text.`,
+  grantNotAsked: "Only the grants asked for can be given here.",
+  fieldNotSuggested: "Only the fields suggested can change here.",
+  pictureNotOurs: "Choose one of dawg-code's drawings.",
+
+  // A grant as the card and the terminal word it. ------------------------------------------------
+  grant: (grant: DawgGrantAsk): string => {
+    switch (grant.kind) {
+      case "folder":
+        return grant.write
+          ? `Read and change files in the folder ${grant.path}`
+          : `Read the folder ${grant.path}`;
+      case "host":
+        return `Open the site ${grant.host}`;
+      case "mcp":
+        return `Use the MCP server ${grant.server}`;
+    }
+  },
+
+  // Export and import. ---------------------------------------------------------------------------
+  exportNotAbsolute: "Choose a folder by its whole path, from /.",
+  exportNoParent: (shown: string) => `There is no folder ${shown} to export into.`,
+  exportNotFolder: (shown: string) => `${shown} is not a folder, or is a link.`,
+  exportTaken: (shown: string) =>
+    `${shown} holds other files, and a folder of the dawg's handle is there already. Choose another folder.`,
+  importNoFolder: (shown: string) => `There is no folder ${shown}, or it is a link.`,
+  importRecord: (problem: FileProblem) =>
+    `This is not a dawg dawg-code exported: ${fileWords("dawg.json", problem)}.`,
+  importNotJson: "This is not a dawg dawg-code exported: its dawg.json is not valid JSON.",
+  importShape: (field: string | null) =>
+    `This is not a dawg dawg-code exported: its dawg.json does not hold what an export holds${field === null ? "" : ` (${field})`}.`,
+  importNewer: "This dawg was exported by a newer dawg-code. Update dawg-code to import it.",
+  importInstructions: (problem: FileProblem) =>
+    `Its instructions cannot be used: ${fileWords("INSTRUCTIONS.md", problem)}.`,
+  importNotText: "Its instructions are not plain text.",
+} as const;
+
+function joined(items: readonly string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
 
 // ---------------------------------------------------------------------------------------------
 // The terminal: `dawg dawgs` (packages/cli/src/dawgs.ts)

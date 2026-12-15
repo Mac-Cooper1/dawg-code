@@ -31,6 +31,7 @@ import { parseSlashCommand } from "../commands/registry.ts";
 import type { EndpointDescription } from "../commands/types.ts";
 import { assertInChat, chatCommands } from "../dawgs/chat-commands.ts";
 import { dawgHandlers, RosterChannel } from "../dawgs/host-handlers.ts";
+import { checkProposalAnswer } from "../dawgs/proposals.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
 import { lspHandlers } from "../lsp/host-handlers.ts";
 import { withLanguageServers } from "../lsp/report.ts";
@@ -746,6 +747,9 @@ export function createEngineHost(
 
     "permission.respond": async (params) => {
       const runtime = await requireOpen(params.sessionId);
+      // Phase 6, milestone 9: a yes to a dawg's proposal is checked first, and one refused at a
+      // field leaves the card open.
+      await checkProposalAnswer(runtime, params.requestId, params.response, engine.dawgs.store);
       runtime.respondPermission(params.requestId, params.response);
       return {};
     },
