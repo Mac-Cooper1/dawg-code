@@ -65,6 +65,39 @@ export async function readSmallFile(file: string, max: number): Promise<FileRead
   }
 }
 
+/**
+ * The text of a regular file's first `max` bytes, and whether that is all of it (milestone 2).
+ * Null when there is no such file, it is a link or it is not text.
+ */
+export async function readStart(
+  file: string,
+  max: number,
+): Promise<{ text: string; whole: boolean } | null> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = await handle.stat();
+    if (!info.isFile()) return null;
+    const most = Math.min(info.size, max);
+    const buffer = Buffer.alloc(most + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    const whole = length <= most;
+    // With `stream`, a character the limit cut in two is left out.
+    const bytes = buffer.subarray(0, Math.min(length, most));
+    const text = new TextDecoder("utf-8").decode(bytes, { stream: !whole });
+    return text.includes("\0") ? null : { text, whole };
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
 /** Bytes as text, or null when they are not UTF-8. */
 export function utf8(bytes: Uint8Array): string | null {
   try {
@@ -86,7 +119,7 @@ export async function writeNewFile(file: string, content: string | Uint8Array): 
 }
 
 const TEMPORARY =
-  /^\.(?:dawg\.json|INSTRUCTIONS\.md|picture\.png|settings\.json)\.[0-9a-f]{12}\.tmp$/;
+  /^\.(?:dawg\.json|INSTRUCTIONS\.md|picture\.png|settings\.json|chat\.json)\.[0-9a-f]{12}\.tmp$/;
 
 /**
  * Puts `content` at `file` in one step, so a reader sees the old file or the new one. The rename

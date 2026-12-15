@@ -16,6 +16,7 @@ export {
   MEMORY_MAX_LINES,
   type MemoryIndex,
   memoryDirectory,
+  memoryIndexOf,
   memoryProjectRoot,
   renderMemoryPrompt,
 } from "./memory.ts";

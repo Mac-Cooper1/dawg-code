@@ -129,6 +129,25 @@ const ROWS: Row[] = [
     subject: { kind: "edit", paths: [`${P}/.dawg/worktrees/abc/src/a.ts`] },
     expect: ["ask", "allow", "deny", "deny", "allow"],
   },
+  // Phase 6: a dawg's home is in the data root, and is ordinary work; what is beside it is not.
+  ...(
+    [
+      ["home/notes.md", ["ask", "allow", "deny", "deny", "allow"]],
+      ["home/repo/.git/config", ["ask", "ask", "deny", "deny", "allow"]],
+      ["home/.dawg/settings.json", ["ask", "ask", "deny", "deny", "allow"]],
+      ["home", ["ask", "ask", "deny", "deny", "allow"]],
+      ["chats/x.jsonl", ["ask", "ask", "deny", "deny", "allow"]],
+      ["memory/MEMORY.md", ["ask", "ask", "deny", "deny", "allow"]],
+    ] as const
+  ).map(
+    ([file, expected]): Row => ({
+      name: `a dawg's ${file}`,
+      tool: "Write",
+      subject: { kind: "edit", paths: [`/Users/me/.dawg/dawgs/d-7k2m9x4q/${file}`] },
+      rules: { workingDirectories: [P, "/Users/me/.dawg/dawgs/d-7k2m9x4q"] },
+      expect: [...expected],
+    }),
+  ),
   {
     name: "read-only command",
     tool: "Bash",

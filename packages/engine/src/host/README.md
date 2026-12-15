@@ -58,6 +58,12 @@ with a greater `seq` misses nothing. `session.replay` works on any stored sessio
 The roster's events (Phase 6, `../dawgs/host-handlers.ts`) belong to no session. A connection gets
 them from its first `dawg.watch` until it closes, and one that never asked gets none. The answer's
 list is taken in the same step as the connection joins, and events wait until that answer is sent.
+`dawg.openChat` opens a chat with a dawg on the connection as `session.resume` does, and every
+`session.*` method then works on it (`../dawgs/chats.ts`). Its snapshot's `commands` leave out what
+only a project has (`/init`, `/output-style`, `/statusline`), and `/resume` and `/memory` are the
+dawg's (`../dawgs/chat-commands.ts`). `session.setMode` on a chat changes the dawg's mode, so every
+connection with one of its chats open gets `session.updated`. `dawg.delete` closes the dawg's chats
+first: their connections get `session.deleted`.
 
 ## Errors
 

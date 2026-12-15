@@ -18,6 +18,7 @@ import { type Sidecar, writeSidecar } from "../runtime/sidecar.ts";
 import type { ModelConnection } from "../runtime/types.ts";
 import { readSessionFile } from "../session/file.ts";
 import type { SessionWriter } from "../session/writer.ts";
+import type { SessionSkills } from "../skills/session-skills.ts";
 import type { SubagentRole } from "./role.ts";
 import { createChild, openChild } from "./store.ts";
 
@@ -36,6 +37,9 @@ export interface OpenChildRuntimeInput {
     mcpServers?: Readonly<Record<string, unknown>>;
     /** The parent takes only its own servers (`--strict-mcp-config`). */
     strictMcpConfig?: boolean;
+    /** Phase 6: how a dawg's chat reads instruction files and skills: not all are for a dawg. */
+    loadInstructions?: typeof loadInstructions;
+    loadSkills?: (input: { cwd: string; contextWindow: number }) => Promise<SessionSkills>;
   };
   connection: ModelConnection;
   capabilities: ClientCapabilities;
@@ -120,7 +124,7 @@ export async function openChildRuntime(input: OpenChildRuntimeInput): Promise<Se
     const instructions =
       input.role.omitClaudeMd === true
         ? NO_INSTRUCTIONS
-        : await loadInstructions({
+        : await (parent.loadInstructions ?? loadInstructions)({
             cwd,
             homeDir: ctx.homeDir,
             projectDir: cwd,
@@ -154,6 +158,14 @@ export async function openChildRuntime(input: OpenChildRuntimeInput): Promise<Se
       // Its own memory, when its file sets one (./memory.ts); never the project's.
       memory: input.role.memory?.index ?? null,
       subagent: input.role,
+      ...(parent.loadSkills === undefined
+        ? {}
+        : {
+            skills: await parent.loadSkills({
+              cwd,
+              contextWindow: input.connection.client.endpoint.contextWindow,
+            }),
+          }),
       // The parent's own servers, then its own (./mcp.ts): a name of its own wins.
       ...mcpServersFor(parent, input.role),
       ...(parent.strictMcpConfig === true ? { strictMcpConfig: true } : {}),

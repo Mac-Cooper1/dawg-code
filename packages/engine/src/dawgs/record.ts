@@ -124,6 +124,12 @@ export const DawgRecordSchema = z.object({
   effort: EffortSchema.and(entry).nullable().default(null),
   paused: z.boolean().default(false),
   createdBy: CreatedBySchema.default({ kind: "person" }),
+  /** Milestone 2: its main chat, by session id. One that cannot be an id is as good as none. */
+  mainChat: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
+    .optional()
+    .catch(undefined),
   createdAt: time,
   updatedAt: time,
 });

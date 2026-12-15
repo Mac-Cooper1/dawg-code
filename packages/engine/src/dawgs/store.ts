@@ -7,6 +7,7 @@
  *     <id>/dawg.json        the record (./record.ts)
  *     <id>/INSTRUCTIONS.md  at most 32 KB of plain text
  *     <id>/picture.png      when the person chose an image (./png.ts)
+ *     <id>/home/, memory/, chats/   made by its first chat (milestone 2, ./folders.ts)
  *
  * Several processes use it at once: the app's engine, and every `dawg dawgs` in a terminal.
  *
@@ -60,6 +61,7 @@ import {
   utf8,
   writeNewFile,
 } from "./files.ts";
+import { lockChats } from "./folders.ts";
 import { checkedPicture } from "./png.ts";
 import {
   broken,
@@ -81,7 +83,7 @@ import {
   type StoredSettings,
   settingsText,
 } from "./settings.ts";
-import { type DawgLineName, STARTING_ROLES, WORDS } from "./words.ts";
+import { CHAT, type DawgLineName, STARTING_ROLES, WORDS } from "./words.ts";
 
 /** The folder under the data root. */
 export const DAWGS_DIR = "dawgs";
@@ -175,6 +177,11 @@ export class DawgStore {
   }
 
   // Reading --------------------------------------------------------------------------------------
+
+  /** Every dawg's id, those that cannot be used included. */
+  ids(): Promise<string[]> {
+    return this.#ids();
+  }
 
   /** Every dawg. One that cannot be used is in `unreadable`, and the others are listed still. */
   async list(): Promise<DawgListing> {
@@ -472,7 +479,31 @@ export class DawgStore {
     });
   }
 
-  /** Deletes a dawg's whole folder, or whatever is in its place. */
+  /**
+   * Milestone 2: runs `work` while no process can change or delete the dawg, for what has to hold
+   * of its record and its chats together: a chat is made only for a dawg that is there, and two
+   * processes opening the main chat for the first time make one. `nameMain` writes which chat is
+   * the main one. No person changed anything by it, so `updatedAt` stays.
+   */
+  async hold<T>(
+    id: string,
+    work: (dawg: StoredDawg, nameMain: (sessionId: string) => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    await this.get(id);
+    return this.#write(async () => {
+      const { record, raw } = await this.get(id);
+      return work({ record, raw }, (mainChat) => {
+        const next = { record: { ...record, mainChat }, raw: { ...raw, mainChat } };
+        return this.#replace(id, RECORD_FILE, textOf(next));
+      });
+    });
+  }
+
+  /**
+   * Deletes a dawg's whole folder, or whatever is in its place. Refused while a chat with it is
+   * open (milestone 2): the engine closes its own first (./chats.ts). The app's engine moves it to
+   * the Trash instead (`takeAway`, milestone 4).
+   */
   async delete(id: string): Promise<void> {
     const missing = () => invalid(WORDS.noSuchId(visibleLine(id, 40)));
     if (!(await this.#ids()).includes(id)) throw missing();
@@ -480,9 +511,15 @@ export class DawgStore {
       const read = await this.#read(id);
       if (read === null) throw missing();
       const folder = this.folder(id);
+      const chats = await lockChats(folder);
+      if (chats === null) throw refused(CHAT.stillOpen(nameOf(read)));
       const isFolder = (await lstat(folder)).isDirectory();
       // A link, or a file in the folder's place, holds nothing worth putting back.
       if (this.#takeAway !== undefined && isFolder) {
+        // The Trash keeps what it is given, and a folder put back with its chats' locks in it would
+        // look open for good: they go first. The engine has closed its own chats; another process
+        // opening one in this moment is the narrow window left.
+        await chats.release();
         await this.#takeAway(id).catch(() => {});
         const there = await lstat(folder).then(
           () => true,
@@ -492,7 +529,12 @@ export class DawgStore {
         return;
       }
       const aside = `.gone-${randomBytes(6).toString("hex")}`;
-      await rename(folder, path.join(this.dir, aside));
+      try {
+        await rename(folder, path.join(this.dir, aside));
+      } catch (error) {
+        await chats.release();
+        throw error;
+      }
       try {
         // A link is removed, never what it leads to.
         await rm(path.join(this.dir, aside), { recursive: true, force: true });

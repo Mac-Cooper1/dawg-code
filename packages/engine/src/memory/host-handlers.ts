@@ -5,6 +5,7 @@
  */
 import path from "node:path";
 import type { CompatItem, Handlers } from "@dawg/protocol";
+import { isHome } from "../dawgs/folders.ts";
 import type { Engine } from "../runtime/engine.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import { claudeMemoryOffer, importMemory, localDate, planMemoryImport } from "./import.ts";
@@ -49,7 +50,8 @@ export async function withClaudeMemory(
   input: { engine: Engine; homeDir: string; projectDir: string | null },
 ): Promise<CompatItem[]> {
   const rest = items.filter((item) => !(item.kind === "other" && item.name === CLAUDE_MEMORY_ITEM));
-  if (input.projectDir === null) return rest;
+  // Phase 6: a dawg's home is no project, so there is nothing of Claude Code's to bring there.
+  if (input.projectDir === null || isHome(input.engine.storeRoot, input.projectDir)) return rest;
   const offer = await claudeMemoryOffer({
     homeDir: input.homeDir,
     storeRoot: input.engine.storeRoot,

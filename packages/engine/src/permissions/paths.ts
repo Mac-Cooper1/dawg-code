@@ -7,6 +7,7 @@
  */
 import { lstatSync, readlinkSync } from "node:fs";
 import path from "node:path";
+import { DAWG_ID_PATTERN } from "@dawg/protocol";
 
 /** The read-only file system calls the engine makes. Injectable for tests. */
 export interface FsProbe {
@@ -228,6 +229,17 @@ export function protectedKind(p: string): ProtectedKind | null {
     ) {
       // Session worktrees are ordinary checkouts: skip to inside the worktree.
       i += 2;
+      continue;
+    }
+    if (
+      seg === ".dawg" &&
+      segs[i + 1] === "dawgs" &&
+      DAWG_ID_PATTERN.test(segs[i + 2] ?? "") &&
+      segs[i + 3] === "home" &&
+      i + 4 < segs.length
+    ) {
+      // Phase 6: so is what a dawg makes in its home, which is in the data root.
+      i += 3;
       continue;
     }
     if (GIT_DIRECTORIES.has(seg)) return "git";

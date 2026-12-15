@@ -136,6 +136,8 @@ or forked on this connection; a connection receives events for the sessions it h
 | `dawg.setSettings` *added* | Changes the settings given | `order?` | as `dawg.settings`. `InvalidState` while the saved ones cannot be read |
 | `dawg.setPicture` *added* | Puts an image in place of a dawg's drawing: a PNG of 256 by 256 pixels, which the engine checks and writes afresh | `dawgId`, `image` (base64) | `dawg`, its `picture` now `{kind: "image", id}` |
 | `dawg.picture` *added* | The image a dawg has | `dawgId` | `image` (base64) or null |
+| `dawg.chats` *added* | A dawg's chats, newest activity first (Phase 6, milestone 2: `dawgs.ts`) | `dawgId`, `includeArchived?` (the main chat is listed either way) | `chats: SessionSummary[]`, each with `dawg: {id, main}`; a `title` is the start of its first message while it has none, null when nothing was said; one not open has the dawg's `mode` |
+| `dawg.openChat` *added* | Opens a chat with a dawg on this connection; then every `session.*` method works on it | `dawgId`, `chat?`: `{kind: "main"}` (default; made the first time, and when its file is gone), `{kind: "new"}` or `{kind: "saved", sessionId}` | `SessionSnapshot`. `InvalidState` in words when another process has the chat open, `SessionNotFound` for a chat the dawg has not |
 
 `SessionSnapshot` is `session: SessionSummary`, `modelInfo`, `additionalDirectories`, `tasks`,
 `usage` (null before the first request), `pending` (unanswered permission/question/plan/elicitation requests,
@@ -169,7 +171,10 @@ once and deny only, and the engine takes an answer with scope `always` as once.
 
 `SessionSummary` is `id`, `title` (null until generated), `cwd`, `projectDir`, `createdAt`,
 `lastActivityAt`, `status`, `queuePosition` (see `session.status`), `mode`, `model`, `effort`,
-`archived`, `forkedFrom {sessionId, point}` or null, and `lastSeq`. A session not open anywhere
+`archived`, `forkedFrom {sessionId, point}` or null, and `lastSeq`. *Added* (Phase 6): `dawg? {id, main}` on a
+chat with a dawg. `session.list` never gives one; `session.resume` and `session.fork` with a chat's
+id open it, or a copy, as its dawg's chat; `session.create` never makes one. `session.setMode` on a
+chat changes its dawg's mode, and with it every chat's (each gets `session.updated`). A session not open anywhere
 reports `idle`, `error` if its last turn failed, or `waiting` if it stopped while its turn waited
 on the person: resuming it brings that turn back with its requests in `pending`, and answering
 one carries the turn on.

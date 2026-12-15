@@ -11,6 +11,7 @@ import {
   type DawgList,
   type DawgStartingRole,
   type DawgState,
+  visibleLine,
 } from "@dawg/protocol";
 import type { FileProblem } from "./files.ts";
 
@@ -135,6 +136,121 @@ Report which files changed, what you ran and what it printed, and what is left t
     names: ["Moose", "Tank", "Daisy"],
   },
 ];
+
+// ---------------------------------------------------------------------------------------------
+// Chats (milestone 2)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * A tool call for the roster: what the dawg is doing, and what it asks to do, which follows "Needs
+ * you: ". `TASK` stands for every tool that gives part of the work to a helper of its own.
+ */
+export const TASK = "Task";
+const CALLS: Readonly<Record<string, (file: string) => readonly [doing: string, asking: string]>> =
+  {
+    Read: (file) => [`Reading ${file}`, `read ${file}`],
+    Write: (file) => [`Writing ${file}`, `write ${file}`],
+    Edit: (file) => [`Editing ${file}`, `change ${file}`],
+    NotebookEdit: (file) => [`Editing ${file}`, `change ${file}`],
+    Bash: () => ["Running a command", "run a command"],
+    Monitor: () => ["Running a command", "run a command"],
+    Grep: () => ["Searching files", "search files"],
+    Glob: () => ["Searching files", "search files"],
+    WebSearch: () => ["Searching the web", "search the web"],
+    WebFetch: () => ["Reading a web page", "read a web page"],
+    [TASK]: () => ["Splitting the work", "split the work"],
+  };
+
+function call(toolName: string, input: unknown): readonly [doing: string, asking: string] {
+  const words = Object.hasOwn(CALLS, toolName) ? CALLS[toolName] : undefined;
+  if (words === undefined) return ["Working", `use ${visibleLine(toolName, 60)}`];
+  const fields = (typeof input === "object" && input !== null ? input : {}) as {
+    file_path?: unknown;
+    notebook_path?: unknown;
+  };
+  const path = fields.file_path ?? fields.notebook_path;
+  const file = typeof path === "string" ? visibleLine(path.split("/").pop() ?? "", 60) : "";
+  return words(file === "" ? "a file" : file);
+}
+
+export const CHAT = {
+  // On the roster. -----------------------------------------------------------------------------
+  working: "Working",
+  shortening: "Shortening the conversation",
+  inLine: "Waiting for the model",
+  doing: (toolName: string, input: unknown) => call(toolName, input)[0],
+  asking: (toolName: string, input: unknown) => call(toolName, input)[1],
+  permission: "allow something",
+  question: "answer a question",
+  plan: "approve a plan",
+  form: "fill in a form",
+
+  // Opening. -----------------------------------------------------------------------------------
+  untitled: "Untitled chat",
+  /** A title for a chat that has none of its own: how its first message begins. */
+  begins: (message: string) => visibleLine(message, 60) || "Untitled chat",
+  noSuchChat: (name: string, id: string) => `${name} has no chat ${visibleLine(id, 60)}.`,
+  openElsewhere: (name: string) =>
+    `This chat with ${name} is open in another dawg-code. Close it there first.`,
+  folder: (name: string, folder: string) =>
+    `${name} cannot chat: its folder “${folder}” is a link, or not a folder of its own. Put a folder there.`,
+  ownSetup: (name: string) =>
+    `${name} works with its own setup, so a chat with it takes no MCP servers, helpers or answer format from outside.`,
+  bypass: (name: string) => `${name} never works in bypassPermissions mode.`,
+  stillOpen: (name: string) =>
+    `A chat with ${name} is open in another dawg-code, so nothing was deleted. Close it there first.`,
+
+  // Said in a chat when it opens. --------------------------------------------------------------
+  noMemory: (name: string) =>
+    `${name} cannot use its memory: the folder “memory” is a link, or not a folder of its own. Put a folder there.`,
+  instructions: (name: string, problem: string) =>
+    `${name} works without its instructions. ${problem}`,
+  aboutCut: "ABOUT.md is longer than 8 KB, so only its start is used.",
+  notAuto: (why: string) => `This chat opens in default mode rather than auto mode. ${why}`,
+  model: (name: string, model: string) =>
+    `${name}'s model “${visibleLine(model, 80)}” cannot be used here, so it uses the main model.`,
+
+  // Commands in a chat. ------------------------------------------------------------------------
+  notInChat: (command: string) =>
+    `/${visibleLine(command, 60)} is for coding sessions, so a chat with a dawg has none.`,
+  addDir: "Let the dawg read and change files in one more folder",
+  who: (name: string, handle: string, role: string) => `${name} (@${handle}), ${role}`,
+  resume: "Open another chat with this dawg by id or title, or list the recent ones",
+  isMain: "  (main chat)",
+  others: (name: string) => `Other chats with ${name}:`,
+  noOthers: (name: string) => `There is no other chat with ${name}. /clear starts one.`,
+  openOne: "Open one with /resume <id>.",
+  several: "Several chats match. Give the id:",
+  thisOne: "That is this chat.",
+  resumed: (title: string | null) => `Back in ${title === null ? "the chat" : `“${title}”`}.`,
+  memory: "Show where this dawg keeps what it remembers, to read and change it",
+  memoryIn: (name: string, folder: string) => `What ${name} remembers is in ${folder}`,
+  logIs: "  what its long chats were about, one file a day",
+  alsoRead: (name: string) => `${name} also reads:`,
+  aboutIs: "  (about you, for every dawg)",
+  // In a terminal. -----------------------------------------------------------------------------
+  talkingWith: (chat: { who: string; main: boolean; model: string | null; mode: string }) =>
+    `${chat.main ? "Your main chat" : "A chat"} with ${chat.who}. ${chat.model === null ? "" : `Model: ${chat.model}. `}Mode: ${chat.mode}.`,
+  nameHandle: "Say which dawg: dawg dawgs chat <handle>.",
+  optionsNotHere: (options: readonly string[]) =>
+    `A chat does not take ${options.join(", ")}: a dawg works with its own folder, tools and mode.`,
+  whenItCounts:
+    "What you change counts from the next chat, and in this one once it is shortened (/compact).",
+} as const;
+
+export const CHAT_HELP = `Usage: dawg dawgs chat <handle> [options] [message]
+
+Talk with a dawg in this terminal. Without --new it is the main chat, the one that goes on from
+last time. What it learns there, it knows in its other chats.
+
+  --new                     Start another chat beside the main one
+  --endpoint <url>          The model to talk to, as dawg takes it. So are --model, --model-file,
+                            --context-size and --effort
+  --verbose                 Diagnostics on standard error
+
+In a chat, /resume lists the others, /memory shows what the dawg remembers, /clear starts a new
+conversation and /help lists every command.
+`;
 
 // ---------------------------------------------------------------------------------------------
 // What is refused, and why
