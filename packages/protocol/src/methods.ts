@@ -27,6 +27,7 @@ import {
   UsageSchema,
 } from "./common.ts";
 import * as dawgTab from "./dawg-tab.ts";
+import * as dawgTransfer from "./dawg-transfer.ts";
 import * as dawgs from "./dawgs.ts";
 import * as elicitation from "./elicitation.ts";
 import { PendingRequestSchema, ReplayedEventsSchema } from "./events.ts";
@@ -642,6 +643,9 @@ export const methods = {
   // Phase 6, milestone 2: a dawg's chats. Opening one answers as opening any session does.
   "dawg.chats": dawgs.DawgChatsMethod,
   "dawg.openChat": { params: dawgs.DawgOpenChatParamsSchema, result: SessionSnapshotSchema },
+  // Phase 6, milestone 9: a dawg as files, and back through the card (dawg-transfer.ts).
+  "dawg.export": dawgTransfer.DawgExportMethod,
+  "dawg.importPreview": dawgTransfer.DawgImportPreviewMethod,
 } as const satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 export type MethodName = keyof typeof methods;

@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import { AutoModeCheckSchema } from "./auto-mode.ts";
+import { DawgEditProposalSchema, DawgProposalSchema } from "./dawg-proposals.ts";
 import {
   EditDiagnosticsSchema,
   LanguageServerStatusSchema,
@@ -312,6 +313,13 @@ export const PermissionRequestSchema = z.object({
     .array(z.object({ ref: z.string(), element: z.string().max(300).nullable() }))
     .max(50)
     .optional(),
+  /**
+   * Added (Phase 6, milestone 9): a dawg suggests a new dawg, shown whole (dawg-proposals.ts).
+   * Only the person answers it; a yes may carry the fields as they left them (`updatedInput`).
+   */
+  dawg: DawgProposalSchema.optional(),
+  /** Added (Phase 6, milestone 9): a dawg suggests a change to itself, old and new side by side. */
+  dawgEdit: DawgEditProposalSchema.optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 
