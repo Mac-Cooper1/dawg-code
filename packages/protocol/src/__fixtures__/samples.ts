@@ -956,6 +956,8 @@ const dawgSamples = {
           about: "note" as const,
           chat: undefined,
           outside: true,
+          undoLeaves:
+            "Undo puts back the others, and leaves n04.md as it is: its text was too long to keep.",
         },
       ],
       problem: null,

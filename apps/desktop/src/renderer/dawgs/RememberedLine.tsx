@@ -92,6 +92,7 @@ export function RememberedLine(props: {
         )}
       </div>
       {change.cannotUndo !== null && <p className={styles.why}>{change.cannotUndo}</p>}
+      {change.undoLeaves != null && <p className={styles.why}>{change.undoLeaves}</p>}
       {refusal !== null && (
         <p className={styles.refusal} role="alert">
           {refusal}

@@ -2,7 +2,7 @@
  * Phase 6, milestone 5: how the notes of a memory folder are looked at and compared, and the one
  * line a person reads for a change.
  */
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -13,6 +13,7 @@ import {
   lookAtNotes,
   type NoteState,
   noteNames,
+  writeNote,
 } from "./memory-notes.ts";
 
 let folder: string;
@@ -123,5 +124,18 @@ describe("a look at the notes", () => {
     ]);
     // Nothing changed, nothing to say.
     expect(compareNotes(after, await lookAtNotes(folder, after))).toEqual([]);
+  });
+});
+
+describe("writing a note (review)", () => {
+  it("gives the stamp of the very file it wrote, taken before the rename", async () => {
+    const file = path.join(folder, "MEMORY.md");
+    await writeFile(file, "- Old.\n");
+    const stamp = await writeNote(file, Buffer.from("- New.\n"));
+    expect(await readFile(file, "utf8")).toBe("- New.\n");
+    const info = await lstat(file, { bigint: true });
+    expect(stamp?.split(":")[1]).toBe(String(info.ino));
+    expect(Number(info.mode) & 0o777).toBe(0o600);
+    expect((await noteNames(folder)).names).toEqual(["MEMORY.md"]);
   });
 });

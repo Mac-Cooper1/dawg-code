@@ -610,3 +610,139 @@ describe("undo and About you (review)", () => {
     }
   });
 });
+
+describe("the second review", () => {
+  /** Rex, with a chat that says yes to every card, and its memory folder. */
+  async function rex(): Promise<{ id: string; chat: SessionRuntime; memory: string }> {
+    h = await startChats([], { engine: { capabilities: {} } });
+    const id = await h.make();
+    await h.engine.dawgs.store.update(id, { mode: "acceptEdits" });
+    const chat = await h.engine.chats.open(id, MAIN);
+    yes(chat);
+    return { id, chat, memory: h.of(id, "memory") };
+  }
+  const run = (memory: string, command: string) =>
+    toolCall("Bash", {
+      command: `mkdir -p '${memory}' && cd '${memory}' && ${command}`,
+      description: "x",
+    });
+
+  it.skipIf(!sandboxRuns)(
+    "keeps a change of more than 100 notes as changes of at most 100, each shown",
+    async () => {
+      const { id, chat, memory } = await rex();
+      h.mock.addReplies(
+        run(
+          memory,
+          `printf 'Ada.\\n' > people.md && for i in $(seq -w 1 98); do echo x > n$i.md; done`,
+        ),
+        text("Ok."),
+        run(memory, `rm *.md && for i in $(seq -w 1 98); do echo y > m$i.md; done`),
+        text("Ok."),
+      );
+      await chat.run(say("One"));
+      await chat.run(say("Two"));
+      const { changes } = await h.engine.chats.memory.view(id);
+      const sizes = changes.slice(0, 2).map((change) => change.notes?.length ?? 1);
+      expect(sizes.reduce((a, b) => a + b, 0)).toBe(99 + 98);
+      for (const size of sizes) expect(size).toBeLessThanOrEqual(100);
+      // Every one shown in the chat, as the protocol takes it, and undone whole.
+      expect(told(chat).length).toBeGreaterThanOrEqual(3);
+      const removal = changes.find((change) => change.notes?.includes("people.md"));
+      await h.engine.chats.memory.undo(id, removal?.id ?? "", false);
+      expect(await readFile(path.join(memory, "people.md"), "utf8")).toBe("Ada.\n");
+    },
+  );
+
+  it.skipIf(!sandboxRuns)(
+    "keeps a removal among 100 notes, and knows no more than 100",
+    async () => {
+      const { id, chat, memory } = await rex();
+      const long = "q".repeat(100);
+      h.mock.addReplies(
+        toolCall("Write", { file_path: path.join(memory, "a-people.md"), content: "Ada.\n" }),
+        text("Ok."),
+        run(memory, `for i in $(seq -w 1 100); do echo x > n$i.md; done`),
+        text("Ok."),
+        run(memory, "rm a-people.md"),
+        text("Ok."),
+        run(memory, `rm -f n*.md; for i in $(seq -w 1 100); do echo x > b${long}$i.md; done`),
+        text("Ok."),
+        run(memory, `rm -f b*.md; for i in $(seq -w 1 100); do echo x > c${long}$i.md; done`),
+        text("Ok."),
+        run(memory, "echo x > 0-first.md"),
+        text("Ok."),
+      );
+      for (const words of ["1", "2", "3"]) await chat.run(say(words));
+      const lines = (await h.engine.chats.memory.view(id)).changes.map(({ line }) => line);
+      expect(lines).toContain("a-people.md was removed");
+      await chat.run(say("4"));
+      await chat.run(say("5"));
+      const known = JSON.parse(await readFile(h.of(id, "memory-changes", "notes.json"), "utf8"));
+      expect(Object.keys(known.notes)).toHaveLength(100);
+      // A note that pushes another past the first 100 says so of it.
+      await chat.run(say("6"));
+      const [pushed] = (await h.engine.chats.memory.view(id)).changes.filter(({ line }) =>
+        line.includes("is past the first 100 notes"),
+      );
+      expect(pushed?.line).toBe(
+        `c${long}100.md is past the first 100 notes, so dawg-code no longer keeps its changes`,
+      );
+    },
+  );
+
+  it.skipIf(!sandboxRuns)(
+    "undoes the short notes of a change whose long ones were not kept",
+    async () => {
+      const { id, chat, memory } = await rex();
+      h.mock.addReplies(
+        toolCall("Write", { file_path: path.join(memory, "people.md"), content: "Ada: nuts.\n" }),
+        text("Ok."),
+        run(
+          memory,
+          "for n in big1 big2 big3; do head -c 30000 /dev/zero | tr '\\0' a > $n.md; done",
+        ),
+        text("Ok."),
+        run(
+          memory,
+          "for n in big1 big2 big3; do echo b >> $n.md; done && printf 'Ada: none.\\n' > people.md",
+        ),
+        text("Ok."),
+      );
+      for (const words of ["1", "2", "3"]) await chat.run(say(words));
+      const [four] = (await h.engine.chats.memory.view(id)).changes;
+      expect(four?.notes).toEqual(["big1.md", "big2.md", "big3.md", "people.md"]);
+      expect(four?.cannotUndo).toBeNull();
+      expect(four?.undoLeaves).toBe(
+        "Undo puts back the others, and leaves big3.md as it is: its text was too long to keep.",
+      );
+      await h.engine.chats.memory.undo(id, four?.id ?? "", false);
+      expect(await readFile(path.join(memory, "people.md"), "utf8")).toBe("Ada: nuts.\n");
+      expect((await readFile(path.join(memory, "big3.md"), "utf8")).endsWith("b\n")).toBe(true);
+    },
+  );
+
+  it.skipIf(!sandboxRuns)(
+    "credits the chat whose background work ran when the view looks first",
+    async () => {
+      const { id, chat, memory } = await rex();
+      const go = h.of(id, "home", "go");
+      h.mock.addReplies(
+        toolCall("Bash", {
+          command: `until [ -e '${go}' ]; do sleep 0.05; done; printf -- '- Later.\\n' >> '${memory}/MEMORY.md'`,
+          description: "Later",
+          run_in_background: true,
+        }),
+        text("Started."),
+      );
+      await chat.run(say("Go"));
+      await writeFile(go, "");
+      await h.waitFor(
+        (e) =>
+          e.event === "background.updated" &&
+          (e.payload as unknown as { task: { status: string } }).task.status !== "running",
+      );
+      expect(await shown(id)).toEqual([{ line: "Later.", where: chat.id }]);
+    },
+  );
+});

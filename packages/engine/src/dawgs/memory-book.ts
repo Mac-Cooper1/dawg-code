@@ -43,6 +43,7 @@ import {
   foldChanges,
   KNOWN_FILE,
   newChangeId,
+  restorable,
   type StoredChange,
   shownChange,
 } from "./memory-changes.ts";
@@ -51,6 +52,7 @@ import {
   compareNotes,
   describeChange,
   digestOfBytes,
+  lookAtNote,
   lookAtNotes,
   NO_NOTE,
   type NoteChange,
@@ -59,6 +61,7 @@ import {
   noteNames,
   noteOf,
   noteStamp,
+  writeNote,
 } from "./memory-notes.ts";
 import { ABOUT_FILE } from "./role.ts";
 import type { DawgRoster } from "./roster.ts";
@@ -202,6 +205,24 @@ export class DawgMemoryBook {
     return false;
   }
 
+  /**
+   * Review: who a look made by no chat (the Memory view, the person's edit or undo) credits with
+   * what it finds: the one chat of the dawg whose background work ran since its last look, while
+   * no other is at work; otherwise nobody it can name. A chat credited so has looked.
+   */
+  #idle(dawgId: string): (note: string) => Place {
+    const now = this.#now();
+    const mine = [...this.#links].filter((link) => link.dawgId === dawgId);
+    const ran = mine.filter((link) => link.backgroundSince(this.#looked.get(link) ?? now));
+    const [link] = ran;
+    if (ran.length !== 1 || link === undefined || this.#othersWorking(dawgId, link)) {
+      return () => OUTSIDE;
+    }
+    this.#looked.set(link, now);
+    const place: Place = { kind: "chat", link, at: { turnId: null, toolCallId: null } };
+    return () => place;
+  }
+
   // Looking --------------------------------------------------------------------------------------
 
   /** A chat's look: what changed since the last look is kept, as the chat's or from outside. */
@@ -251,7 +272,14 @@ export class DawgMemoryBook {
       }
     }
     const now = await lookAtNotes(memory, start);
-    const changes = compareNotes(start, now);
+    const changes = await Promise.all(
+      compareNotes(start, now).map(async (change) =>
+        // Review: one no longer among the first notes but still there was pushed past the limit.
+        change.after === null && (await noteStamp(memory, change.name)) !== null
+          ? { ...change, beyond: true }
+          : change,
+      ),
+    );
     await this.#record(dawgId, changes, fresh ? () => OUTSIDE : placeOf);
     await this.#keepKnown(dawgId, now, file);
     if (changes.length > 0) await this.#roster.memoryChanged();
@@ -292,7 +320,10 @@ export class DawgMemoryBook {
           ? some.map((one) => [one])
           : [
               ...some.filter(({ name }) => name === DAWG_MEMORY_INDEX).map((one) => [one]),
-              some.filter(({ name }) => name !== DAWG_MEMORY_INDEX),
+              ...chunks(
+                some.filter(({ name }) => name !== DAWG_MEMORY_INDEX),
+                DAWG_MEMORY_LIMITS.notes,
+              ),
             ];
       for (const group of groups) {
         const kept = await this.#keep(dawgId, group, place).catch(() => null);
@@ -312,10 +343,20 @@ export class DawgMemoryBook {
     if (changes.length === 0 || !(await madeFolder(this.#dataRoot, folder).catch(() => false))) {
       return null;
     }
-    // At most `undoBytes` kept in all: past that the change cannot be undone.
+    // At most `undoBytes` kept in all, the shortest texts first (review), so that one long note
+    // does not leave a short one with nothing to undo with.
     let room = DAWG_MEMORY_LIMITS.undoBytes;
+    const fits = new Set<number>();
+    const order = changes
+      .map((change, n) => ({ n, size: change.before?.bytes?.length ?? Number.POSITIVE_INFINITY }))
+      .sort((a, b) => a.size - b.size);
+    for (const { n, size } of order) {
+      if (size > room) break;
+      fits.add(n);
+      room -= size;
+    }
     const before: (Buffer | null)[] = [];
-    const items: ChangeItem[] = changes.map(({ name, before: was, after }) => {
+    const items: ChangeItem[] = changes.map(({ name, before: was, after }, n) => {
       let sideBefore = side(was);
       const bytes = was?.bytes ?? null;
       if (sideBefore.state === "kept") {
@@ -323,9 +364,9 @@ export class DawgMemoryBook {
         const size = Number(was?.stamp.split(":")[2] ?? 0);
         if (bytes === null && size <= DAWG_MEMORY_LIMITS.undoBytes) {
           sideBefore = { ...sideBefore, state: "unknown" };
-        } else if (bytes === null || bytes.length > room) {
+        } else if (bytes === null || !fits.has(n)) {
           sideBefore = { ...sideBefore, state: "long" };
-        } else room -= bytes.length;
+        }
       }
       before.push(sideBefore.state === "kept" ? bytes : null);
       return { note: name, before: sideBefore, after: side(after) };
@@ -362,7 +403,7 @@ export class DawgMemoryBook {
   async view(dawgId: string): Promise<MethodResult<"dawg.memory">> {
     const { name, memory } = await this.#dawg(dawgId);
     if (memory !== null && !this.#othersWorking(dawgId, null)) {
-      await this.#inTurn(dawgId, () => this.#look(dawgId, () => OUTSIDE)).catch(() => null);
+      await this.#inTurn(dawgId, () => this.#look(dawgId, this.#idle(dawgId))).catch(() => null);
     }
     const changes = foldChanges(await this.#changes(dawgId).all())
       .slice(0, DAWG_MEMORY_LIMITS.changes)
@@ -434,18 +475,21 @@ export class DawgMemoryBook {
         throw refused(MEMORY.tooManyNotes);
       }
       // Whatever else changed is kept first, so that none of it is taken for the person's.
-      const known = await this.#look(dawgId, () => OUTSIDE).catch(() => null);
+      const known = await this.#look(dawgId, this.#idle(dawgId)).catch(() => null);
       if (known === null) throw refused(MEMORY.noFolder(name));
-      await replaceFile(file, bytes);
-      // What was written, as written: no read after it can take another's change for this one.
-      const after = noteOf(bytes, (await noteStamp(memory, note)) ?? "");
+      // What was written, as written, with the stamp of the very file: no read after it can take
+      // another's change for this one. Another's write that slipped between is left for a look.
+      const stamp = await writeNote(file, bytes);
+      const after = noteOf(bytes, stamp ?? "");
       const before = known.get(note) ?? null;
       const change = await this.#keep(dawgId, [{ name: note, before, after }], { kind: "person" });
-      await this.#keepKnown(
-        dawgId,
-        new Map([...known, [note, after]]),
-        this.#known.get(dawgId)?.file ?? null,
-      );
+      if (stamp !== null) {
+        await this.#keepKnown(
+          dawgId,
+          new Map([...known, [note, after]]),
+          this.#known.get(dawgId)?.file ?? null,
+        );
+      }
       await this.#roster.memoryChanged();
       return {
         written: true,
@@ -475,7 +519,7 @@ export class DawgMemoryBook {
       if (!(await madeFolder(this.#dataRoot, memory).catch(() => false))) {
         throw refused(MEMORY.noFolder(name));
       }
-      const known = await this.#look(dawgId, () => OUTSIDE).catch(() => null);
+      const known = await this.#look(dawgId, this.#idle(dawgId)).catch(() => null);
       if (known === null) throw refused(MEMORY.noFolder(name));
       const chain = chainOf(await store.all(), changeId);
       if (chain === null) throw refused(MEMORY.noSuchChange);
@@ -485,10 +529,12 @@ export class DawgMemoryBook {
       const { last } = chain;
       const why = cannotUndo(last);
       if (why !== null) throw refused(why);
-      // Every note must still be what the change left, and every kept text what it was.
+      // Every note it puts back must still be what the change left, as it is on disk (one past
+      // the first notes is not known), and every kept text what it was. The others stay.
       const back: { note: string; bytes: Buffer | null }[] = [];
       for (const [n, item] of last.items.entries()) {
-        const now = known.get(item.note) ?? null;
+        if (!restorable(item)) continue;
+        const now = await lookAtNote(memory, item.note);
         if ((now?.digest ?? NO_NOTE) !== item.after.digest) {
           throw refused(MEMORY.changedSince(item.note));
         }
@@ -506,12 +552,17 @@ export class DawgMemoryBook {
       const changes: NoteChange[] = [];
       for (const { note, bytes } of back) {
         const file = path.join(memory, note);
+        const was = (await lookAtNote(memory, note)) ?? null;
+        let stamp: string | null = "";
         if (bytes === null) await rm(file, { force: true });
-        else await replaceFile(file, bytes);
-        const after = bytes === null ? null : noteOf(bytes, (await noteStamp(memory, note)) ?? "");
-        changes.push({ name: note, before: known.get(note) ?? null, after });
+        else stamp = await writeNote(file, bytes);
+        const after = bytes === null ? null : noteOf(bytes, stamp ?? "");
+        changes.push({ name: note, before: was, after });
         if (after === null) next.delete(note);
-        else next.set(note, after);
+        else if (stamp !== null && next.has(note)) next.set(note, after);
+        else if (stamp !== null && (await noteNames(memory)).names.includes(note)) {
+          next.set(note, after);
+        }
       }
       await this.#keep(dawgId, changes, { kind: "person", undoes: last.id });
       await this.#keepKnown(dawgId, next, this.#known.get(dawgId)?.file ?? null);
@@ -622,4 +673,11 @@ async function readAbout(file: string): Promise<MethodResult<"dawg.about">> {
 
 function titleOf(title: string | null): string | null {
   return title === null ? null : visibleLine(title, 200);
+}
+
+/** A list in runs of at most `size`. */
+function chunks<T>(list: readonly T[], size: number): T[][] {
+  const runs: T[][] = [];
+  for (let at = 0; at < list.length; at += size) runs.push(list.slice(at, at + size));
+  return runs;
 }

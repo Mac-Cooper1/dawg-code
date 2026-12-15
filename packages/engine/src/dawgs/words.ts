@@ -251,14 +251,22 @@ export const MEMORY = {
   noteAdded: (note: string) => `${shown(note)} is new`,
   noteChanged: (note: string) => `${shown(note)} changed`,
   noteRemoved: (note: string) => `${shown(note)} was removed`,
+  noteBeyond: (note: string) =>
+    `${shown(note)} is past the first 100 notes, so dawg-code no longer keeps its changes`,
 
   // Why a change cannot be undone. -------------------------------------------------------------
   tooBigToKeep: (note: string) =>
     `${shown(note)} was longer than 64 KB, so its text was not kept and this cannot be undone.`,
   notText: (note: string) => `${shown(note)} was not a text file, so this cannot be undone.`,
   notKept: "The text to undo this was not kept, so it cannot be undone.",
-  tooMuchToKeep: (notes: number) =>
-    `These ${notes} notes held more than 64 KB, so their text was not kept and this cannot be undone.`,
+  noneKept: (notes: number) =>
+    `The text of these ${notes} notes was too long to keep, or was no text, so this cannot be undone.`,
+  undoLeaves: (notes: readonly string[]) => {
+    const named = notes.slice(0, 3).map(shown).join(", ");
+    const more = notes.length > 3 ? ` and ${notes.length - 3} more` : "";
+    const one = notes.length === 1;
+    return `Undo puts back the others, and leaves ${named}${more} as ${one ? "it is: its" : "they are: their"} text was too long to keep.`;
+  },
   notesChanged: (notes: number) => `${notes} notes changed`,
 
   // Refused. -----------------------------------------------------------------------------------

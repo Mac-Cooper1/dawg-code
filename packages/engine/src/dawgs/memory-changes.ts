@@ -110,16 +110,32 @@ export function newChangeId(): string {
   return id;
 }
 
-/** Why a change, as its last undo leaves it, cannot be undone; null when it can be tried. */
+/** Whether an undo can put a note of a change back: its text was kept, or it was not there. */
+export function restorable(item: ChangeItem): boolean {
+  return item.before.state === "kept" || item.before.state === "none";
+}
+
+/**
+ * Why a change, as its last undo leaves it, cannot be undone; null when it can be tried. Review: a
+ * change of several notes can be undone while one of them can be put back.
+ */
 export function cannotUndo(change: StoredChange): string | null {
   const { items } = change;
-  const blocked = items.find(({ before }) => !["kept", "none"].includes(before.state));
-  if (blocked === undefined) return null;
+  if (items.some(restorable)) return null;
+  const [blocked] = items;
+  if (blocked === undefined) return MEMORY.notKept;
+  if (items.length > 1) return MEMORY.noneKept(items.length);
   if (blocked.before.state === "unknown") return MEMORY.notKept;
-  if (items.length > 1) return MEMORY.tooMuchToKeep(items.length);
   return blocked.before.state === "long"
     ? MEMORY.tooBigToKeep(blocked.note)
     : MEMORY.notText(blocked.note);
+}
+
+/** Review: what an undo of a change leaves as it is, in words; null when it puts back every note. */
+export function undoLeaves(change: StoredChange): string | null {
+  const left = change.items.filter((item) => !restorable(item)).map(({ note }) => note);
+  if (left.length === 0 || left.length === change.items.length) return null;
+  return MEMORY.undoLeaves(left);
 }
 
 /** A folded change as the protocol gives it. */
@@ -138,6 +154,7 @@ export function shownChange({ first, last, undone }: FoldedChange): DawgMemoryCh
     ...(first.outside === true ? { outside: true } : {}),
     undone,
     cannotUndo: cannotUndo(last),
+    ...(undoLeaves(last) === null ? {} : { undoLeaves: undoLeaves(last) }),
   };
 }
 
@@ -167,6 +184,8 @@ export class ChangeStore {
    * folder must have been made, and be what it claims to be, by the caller.
    */
   async add(change: StoredChange, before: readonly (Buffer | null)[]): Promise<void> {
+    // Review: a record is checked as it would be read, so none is written that reads as nothing.
+    StoredChangeSchema.parse(change);
     // One file for every note of the change, so a change of many notes is saved at once.
     if (before.some((bytes) => bytes !== null)) {
       const kept = before.map((bytes) => (bytes === null ? null : bytes.toString("base64")));

@@ -132,6 +132,11 @@ export const DawgMemoryChangeSchema = z.object({
    * it was too long, or the note was no text. Null when `dawg.memory.undo` can try.
    */
   cannotUndo: z.string().nullable(),
+  /**
+   * Review: what an undo of it would leave as it is, in the engine's words: notes of a change of
+   * several whose text was too long to keep. Absent when an undo puts back every note.
+   */
+  undoLeaves: z.string().nullable().optional(),
 });
 export type DawgMemoryChange = z.infer<typeof DawgMemoryChangeSchema>;
 

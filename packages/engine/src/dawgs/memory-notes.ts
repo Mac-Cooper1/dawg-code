@@ -13,9 +13,9 @@
  * Only text up to `DAWG_MEMORY_LIMITS.undoBytes` is kept, as it is on disk, so an undo puts back
  * the very bytes. A longer note is compared by its digest, and its changes cannot be undone.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, readdir } from "node:fs/promises";
+import { lstat, open, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import {
   DAWG_MEMORY_INDEX,
@@ -83,14 +83,55 @@ export async function noteNames(folder: string): Promise<{ names: string[]; unli
   return { names: names.slice(0, most), unlisted: unlisted + Math.max(0, names.length - most) };
 }
 
+type BigStats = Awaited<ReturnType<typeof lstat>> & {
+  mode: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+};
+
+function stampOfStats(info: BigStats): string {
+  const kind = Number(info.mode) & constants.S_IFMT;
+  return `${kind}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+}
+
 async function stampOf(file: string): Promise<string | null> {
   try {
-    const info = await lstat(file, { bigint: true });
-    const kind = Number(info.mode) & constants.S_IFMT;
-    return `${kind}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+    return stampOfStats((await lstat(file, { bigint: true })) as BigStats);
   } catch {
     return null;
   }
+}
+
+/**
+ * Review: writes a note whole, private to the person, and gives the stamp of what was written,
+ * taken from the file's own handle before it is renamed into place. Null when what is at the name
+ * afterwards is another file: someone wrote between, and the stamp is not this write's.
+ */
+export async function writeNote(file: string, bytes: Uint8Array): Promise<string | null> {
+  const temporary = path.join(
+    path.dirname(file),
+    `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`,
+  );
+  let stamp: string;
+  const handle = await open(temporary, "wx", 0o600);
+  try {
+    await handle.writeFile(bytes);
+    await handle.sync();
+    stamp = stampOfStats((await handle.stat({ bigint: true })) as unknown as BigStats);
+  } finally {
+    await handle.close();
+  }
+  try {
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
+  const now = await stampOf(file);
+  const inode = (one: string) => one.split(":").slice(0, 2).join(":");
+  return now !== null && inode(now) === inode(stamp) ? stamp : null;
 }
 
 /** One note as it is now; null when it is not there. Never throws. */
@@ -207,11 +248,9 @@ export async function lookAtNotes(
     bytes += count;
     notes.set(name, state);
   }
-  // Past the limit on names, or not reached, a note keeps what was known of it.
-  for (const [name, state] of previous) {
-    if (notes.has(name) || names.includes(name)) continue;
-    if (names.length >= DAWG_MEMORY_LIMITS.notes) notes.set(name, state);
-  }
+  // Review: what is known is the first notes by name, and no more. A note that is not among them
+  // now is gone from what dawg-code keeps, deleted or pushed past the limit (`beyond`), so it is
+  // never carried on, and what is known stays as small as the limit.
   return notes;
 }
 
@@ -222,6 +261,8 @@ export interface NoteChange {
   before: NoteState | null;
   /** Null: it is gone. */
   after: NoteState | null;
+  /** Review: gone only from the first notes by name, pushed past the limit; still on disk. */
+  beyond?: boolean;
 }
 
 /** What differs between two looks, by name. */
@@ -273,6 +314,8 @@ function linesOf(bytes: Buffer | null): string[] | null {
  */
 export function describeChange(change: NoteChange): ChangeWords {
   const { name, before, after } = change;
+  if (change.beyond === true)
+    return { kind: "removed", line: MEMORY.noteBeyond(name), about: "note" };
   const whole: ChangeWords =
     before === null
       ? { kind: "added", line: MEMORY.noteAdded(name), about: "note" }
