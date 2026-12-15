@@ -108,9 +108,11 @@ describe("the item index", () => {
       }
       return performance.now() - started;
     };
-    time(2_000);
+    // The best of three runs: one pause of a busy machine must not decide it.
+    const best = (count: number) => Math.min(time(count), time(count), time(count));
+    best(2_000);
     // Quadratic would make 20,000 items take 100 times as long as 2,000; allow 30.
-    const small = Math.max(time(2_000), 1);
-    expect(time(20_000)).toBeLessThan(small * 30);
+    const small = Math.max(best(2_000), 1);
+    expect(best(20_000)).toBeLessThan(small * 30);
   });
 });

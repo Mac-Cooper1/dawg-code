@@ -20,7 +20,13 @@
  *
  * A server whose slots are not ours (no pool) has no seats to count: every agent starts at once
  * and the server queues requests itself.
+ *
+ * Phase 6, milestone 10: a background conversation and its agents never keep a foreground agent
+ * from its seat: their requests give way to it (../model/gate.ts), so it is admitted as if they
+ * were not there, ahead of background agents in line. A background agent waits for a seat nobody
+ * holds.
  */
+import type { RequestPriority } from "../contracts/model.ts";
 import type { SlotScheduler } from "../model/slots.ts";
 
 export interface SeatRequest {
@@ -30,6 +36,8 @@ export interface SeatRequest {
   signal?: AbortSignal;
   /** Told the place in line (1 = next) when it starts to wait and each time it moves. */
   onQueue?: (position: number) => void;
+  /** Phase 6, milestone 10: the priority of the session it works for. Default "foreground". */
+  priority?: RequestPriority;
 }
 
 export interface Seat {
@@ -48,13 +56,15 @@ interface Main {
   active: boolean;
   /** Foreground agents it waits on: while above 0 its seat is lent. */
   lent: number;
+  priority: RequestPriority;
 }
 
 export class AgentSeats {
   readonly capacity: number;
   /** Seats held by agents. */
-  #agents = 0;
+  readonly #agents: Record<RequestPriority, number> = { foreground: 0, background: 0 };
   readonly #mains = new Map<string, Main>();
+  /** Foreground agents, then background ones, each in order of arrival. */
   readonly #queue: Waiter[] = [];
 
   constructor(capacity: number) {
@@ -63,9 +73,21 @@ export class AgentSeats {
 
   /** Seats in use: running agents, and main conversations that run and lend nothing. */
   get taken(): number {
+    return this.#held("foreground") + this.#held("background");
+  }
+
+  #held(priority: RequestPriority): number {
     let mains = 0;
-    for (const main of this.#mains.values()) if (main.active && main.lent === 0) mains += 1;
-    return this.#agents + mains;
+    for (const main of this.#mains.values()) {
+      if (main.priority === priority && main.active && main.lent === 0) mains += 1;
+    }
+    return this.#agents[priority] + mains;
+  }
+
+  /** Whether an agent may have a seat: a foreground one does not see what background work holds. */
+  #seatFor(priority: RequestPriority): boolean {
+    const taken = priority === "foreground" ? this.#held("foreground") : this.taken;
+    return taken < this.capacity;
   }
 
   /** Agents waiting for a seat. */
@@ -74,9 +96,10 @@ export class AgentSeats {
   }
 
   /** A main conversation's turn started or ended. */
-  setActive(owner: string, active: boolean): void {
+  setActive(owner: string, active: boolean, priority: RequestPriority = "foreground"): void {
     const main = this.#main(owner);
     main.active = active;
+    main.priority = priority;
     if (!active && main.lent === 0) this.#mains.delete(owner);
     this.#dispatch();
   }
@@ -101,9 +124,9 @@ export class AgentSeats {
   /** Resolves with a seat once one is free and every agent that asked earlier has one. */
   admit(request: SeatRequest): Promise<Seat> {
     if (request.signal?.aborted) return Promise.reject(stoppedWhileQueued());
-    if (this.#queue.length === 0 && this.taken < this.capacity) {
-      return Promise.resolve(this.#seat());
-    }
+    const priority = request.priority ?? "foreground";
+    const behind = this.#behind(priority);
+    if (behind === 0 && this.#seatFor(priority)) return Promise.resolve(this.#seat(priority));
     return new Promise<Seat>((resolve, reject) => {
       const onAbort = () => {
         const index = this.#queue.indexOf(waiter);
@@ -117,32 +140,39 @@ export class AgentSeats {
         position: 0,
         grant: () => {
           request.signal?.removeEventListener("abort", onAbort);
-          resolve(this.#seat());
+          resolve(this.#seat(priority));
         },
       };
       request.signal?.addEventListener("abort", onAbort, { once: true });
-      this.#queue.push(waiter);
+      this.#queue.splice(behind, 0, waiter);
       this.#announce();
     });
+  }
+
+  /** How many in line an agent of this priority goes behind: its own place, less one. */
+  #behind(priority: RequestPriority): number {
+    if (priority === "background") return this.#queue.length;
+    const first = this.#queue.findIndex((w) => w.request.priority === "background");
+    return first < 0 ? this.#queue.length : first;
   }
 
   #main(owner: string): Main {
     let main = this.#mains.get(owner);
     if (main === undefined) {
-      main = { active: false, lent: 0 };
+      main = { active: false, lent: 0, priority: "foreground" };
       this.#mains.set(owner, main);
     }
     return main;
   }
 
-  #seat(): Seat {
-    this.#agents += 1;
+  #seat(priority: RequestPriority): Seat {
+    this.#agents[priority] += 1;
     let released = false;
     return {
       release: () => {
         if (released) return;
         released = true;
-        this.#agents -= 1;
+        this.#agents[priority] -= 1;
         this.#dispatch();
       },
     };
@@ -150,8 +180,11 @@ export class AgentSeats {
 
   #dispatch(): void {
     let granted = false;
-    while (this.#queue.length > 0 && this.taken < this.capacity) {
-      (this.#queue.shift() as Waiter).grant();
+    while (true) {
+      const next = this.#queue[0];
+      if (next === undefined || !this.#seatFor(next.request.priority ?? "foreground")) break;
+      this.#queue.shift();
+      next.grant();
       granted = true;
     }
     if (granted) this.#announce();

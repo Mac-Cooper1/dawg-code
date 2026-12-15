@@ -26,6 +26,7 @@ import { mapEffort, SubagentManager } from "../agents/manager.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { childPaths, parentOfChild } from "../agents/store.ts";
 import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/index.ts";
+import type { RequestPriority } from "../contracts/model.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
 import { DawgChats } from "../dawgs/chats.ts";
 import type { DawgRole } from "../dawgs/role.ts";
@@ -36,6 +37,8 @@ import { DEFAULT_LOOP_LIMITS, type IdKind } from "../loop/types.ts";
 import { DEFAULT_LSP_OPTIONS, LspManager } from "../lsp/manager.ts";
 import { McpManager } from "../mcp/manager.ts";
 import { autoMemoryEnabled } from "../memory/index.ts";
+import { gatedClient } from "../model/background.ts";
+import { BackgroundGates } from "../model/gate.ts";
 import { type SlotPool, SlotScheduler, scheduledClient } from "../model/slots.ts";
 import { autoModeRefusal, type ClassifierTarget } from "../permissions/auto/index.ts";
 import { createPermissionEngine } from "../permissions/index.ts";
@@ -229,6 +232,7 @@ export class Engine {
         }
         return scheduler;
       },
+      gates: new BackgroundGates(options.backgroundWork),
       publish: (event) => {
         for (const listener of this.#listeners) {
           try {
@@ -301,10 +305,14 @@ export class Engine {
   async sideTarget(): Promise<ClassifierTarget> {
     const connection = await this.#ctx.models.connect(null);
     const side = connection.utility ?? { client: connection.client };
-    const client =
+    const scheduled =
       side.pool === undefined
         ? side.client
         : scheduledClient(side.client, this.#ctx.slots(side.pool), { owner: "settings" });
+    // Phase 6, milestone 10: the person waits for it, so background work gives way to it.
+    const client = gatedClient(scheduled, {
+      gate: (endpoint) => this.#ctx.gates.ofSide(connection, endpoint),
+    });
     const endpoint = side.client.endpoint;
     const weakest = endpoint.template?.reasoningEffortLevels?.[0];
     const kwargs = this.#ctx.profileFor(endpoint).chatTemplateKwargs;
@@ -475,6 +483,7 @@ export class Engine {
       instructions,
       connection,
       capabilities: options.capabilities,
+      ...(options.priority === undefined ? {} : { priority: options.priority }),
       startSource,
       sidecar: {
         v: 1,
@@ -612,6 +621,13 @@ export class Engine {
           "This session is open already, so its output schema stays as it is. Close it to open it with another.",
         );
       }
+      // Phase 6, milestone 10: and whose work it is.
+      if (options.priority !== undefined && options.priority !== live.priority) {
+        throw new RuntimeError(
+          "InvalidState",
+          "This session is open already, so its priority stays as it is. Close it to open it with another.",
+        );
+      }
       if (options.capabilities !== undefined) live.setCapabilities(options.capabilities);
       return live;
     }
@@ -662,7 +678,15 @@ export class Engine {
       live?.projectDir ??
       (await readSidecar((await store.paths(cwd, sessionId)).dir))?.projectDir ??
       cwd;
-    return this.#openStored(place, id, options, point, parentProject);
+    // Phase 6, milestone 10: what is made from background work is background work.
+    const priority = options.priority ?? live?.priority;
+    return this.#openStored(
+      place,
+      id,
+      { ...options, ...(priority === undefined ? {} : { priority }) },
+      point,
+      parentProject,
+    );
   }
 
   /** Stored sessions, newest activity first. */
@@ -826,6 +850,8 @@ export class Engine {
       agent: old.agentName,
       // Round 7 follow-up: and still owes its answers in the same shape.
       ...(old.outputFormat === null ? {} : { outputFormat: old.outputFormat }),
+      // Phase 6, milestone 10: and is the same one's work.
+      priority: old.priority,
     };
     await old.close("clear");
     return this.createSession(options, "clear", {
@@ -941,6 +967,7 @@ export class Engine {
         instructions,
         connection,
         capabilities: options.capabilities,
+        ...(options.priority === undefined ? {} : { priority: options.priority }),
         startSource: forkPoint === null ? "resume" : "fork",
         sidecar,
       });
@@ -959,6 +986,8 @@ export class Engine {
       instructions: Awaited<ReturnType<typeof loadInstructions>>;
       connection: Awaited<ReturnType<EngineContext["models"]["connect"]>>;
       capabilities: Partial<ClientCapabilities> | undefined;
+      /** Phase 6, milestone 10: whose work it is; the person's when left out. */
+      priority?: RequestPriority;
       sidecar: Sidecar;
       /** Why it opened, for SessionStart hooks. */
       startSource: "startup" | "resume" | "clear" | "fork";
@@ -1013,6 +1042,7 @@ export class Engine {
         instructions: init.instructions,
         connection: init.connection,
         capabilities: { ...ctx.capabilities, ...init.capabilities },
+        ...(init.priority === undefined ? {} : { priority: init.priority }),
         sessionDir: paths.dir,
         sidecar: init.sidecar,
         startSource: init.startSource,

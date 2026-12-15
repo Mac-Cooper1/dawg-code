@@ -46,6 +46,7 @@ import {
 } from "@dawg/protocol";
 import type { UtilityModel } from "../contracts/web.ts";
 import type { Emit } from "../loop/types.ts";
+import type { TimeLimit } from "../model/deadline.ts";
 import type { SessionCron } from "../schedule/runner.ts";
 import { canonicalJson, definitionsIn, hookId, needsConsent } from "../trust/definitions.ts";
 import type { CodeTrust } from "../trust/index.ts";
@@ -110,6 +111,11 @@ export interface HookServices {
   mcp?: () => HookMcp | null;
   /** HTTP hooks; for tests. Default the global `fetch`. */
   fetch?: typeof fetch;
+  /**
+   * Phase 6, milestone 10: how prompt and agent hooks' time limits are kept in a background
+   * session: without the hook's own waits for the model (../model/deadline.ts). Absent: as time.
+   */
+  modelLimit?: TimeLimit;
 }
 
 /** After this many Stop-hook continuations in a row, the next block is overridden (documented). */
@@ -1817,6 +1823,7 @@ export class SessionHooks {
         case "prompt": {
           const run = await runPromptHook({
             ...common,
+            ...(services.modelLimit === undefined ? {} : { limit: services.modelLimit }),
             prompt: handler.prompt ?? "",
             input: input.json,
             model: services.model?.() ?? null,
@@ -1826,6 +1833,7 @@ export class SessionHooks {
         case "agent": {
           const run = await runAgentHook({
             ...common,
+            ...(services.modelLimit === undefined ? {} : { limit: services.modelLimit }),
             event,
             prompt: handler.prompt ?? "",
             input: input.json,

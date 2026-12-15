@@ -13,6 +13,10 @@
  * request that fails in a way that may pass (a dropped stream, a lost connection) are each sent
  * again once; a context overflow compacts and sends again once. Notes are only ever appended
  * where they cannot separate a tool call from its result.
+ *
+ * Phase 6, milestone 10: a background session's reply stopped for a foreground request
+ * ("preempted") is no failure and uses none of those up: the same request is sent again, as often
+ * as it happens, and waits for its turn in the model client.
  */
 import type { ErrorInfo } from "@dawg/protocol";
 import type { AssistantMessage, Message } from "../contracts/messages.ts";
@@ -89,6 +93,11 @@ export interface TurnHost extends ExecutorHost {
    * to tell a model still writing from a stalled one, and never times what comes between replies.
    */
   streamed?(kind: "request" | "output" | "ended"): void;
+  /**
+   * Phase 6, milestone 10: told when a reply was stopped for a foreground request, before it is
+   * sent again: what the host keeps of it for clients that come later goes. Absent: nothing.
+   */
+  gaveWay?(turnId: string): void;
   /**
    * Added (round 8): send tool calls' input as the model writes it, on `message.delta`
    * (`toolInput`). Absent: not sent.
@@ -243,7 +252,7 @@ export async function runTurn(
     const room = await host.makeRoom(turnId, signal, requests === 0 ? "turn_start" : "mid_turn");
     if (room === "interrupted" || signal.aborted) return interrupted();
 
-    const messageId = host.newId("message");
+    let messageId = host.newId("message");
     let started = false;
     const ensureStarted = () => {
       if (started) return;
@@ -261,7 +270,21 @@ export async function runTurn(
       });
     };
 
-    const attempt = await requestWithRetries(host, turnId, signal, ensureStarted, messageId);
+    // Phase 6, milestone 10: a reply that gave way ends with no text, which clients put in place
+    // of what they were sent of it (protocol README, rule 7). It is written again as a message of
+    // its own, so nobody watching keeps half a reply, or sees its start twice.
+    const startOver = () => {
+      if (!started) return;
+      finishMessage("", "", []);
+      started = false;
+      messageId = host.newId("message");
+    };
+
+    const attempt = await requestWithRetries(host, turnId, signal, {
+      id: () => messageId,
+      ensureStarted,
+      startOver,
+    });
     if (attempt.kind === "interrupted") {
       const { text, reasoning } = attempt.partial;
       if (text !== "" || reasoning !== "") {
@@ -416,14 +439,22 @@ async function requestWithRetries(
   host: TurnHost,
   turnId: string,
   signal: AbortSignal,
-  ensureStarted: () => void,
-  messageId: string,
+  message: {
+    id(): string;
+    ensureStarted(): void;
+    /** Phase 6, milestone 10: takes back what was sent of a reply that gave way. */
+    startOver(): void;
+  },
 ): Promise<Attempt> {
+  const { ensureStarted } = message;
   let retriedEmpty = false;
   let retriedFailure = false;
   let retriedOverflow = false;
   while (true) {
+    const messageId = message.id();
     const partial: Partial_ = { text: "", reasoning: "" };
+    /** A prompt's progress went out, and no part of the reply after it. */
+    let reading = false;
     const { client, options } = host.model();
     const prefix = host.prefix();
     const request: ModelRequest = {
@@ -438,6 +469,7 @@ async function requestWithRetries(
       for await (const event of client.stream(request)) {
         if (event.type !== "prompt_progress" && event.type !== "finished")
           host.streamed?.("output");
+        reading = event.type === "prompt_progress";
         switch (event.type) {
           case "prompt_progress":
             host.emit("prompt.progress", {
@@ -494,6 +526,13 @@ async function requestWithRetries(
       host.streamed?.("ended");
       if (signal.aborted || (error instanceof ModelError && error.kind === "aborted")) {
         return { kind: "interrupted", partial };
+      }
+      if (error instanceof ModelError && error.kind === "preempted") {
+        host.gaveWay?.(turnId);
+        // It may wait long before it is read again: no client goes on showing how far it was.
+        if (reading) host.emit("prompt.progress", { turnId, total: 0, cached: 0, processed: 0 });
+        message.startOver();
+        continue;
       }
       if (error instanceof ModelError && error.kind === "context_overflow") {
         if (retriedOverflow) return { kind: "error", error, partial };

@@ -7,6 +7,8 @@
  * The subagent is started through the session's subagents (../agents), so it takes a model slot
  * like any other agent, waits as queued when there is none, and its transcript can be opened.
  */
+import type { RequestWaits } from "../contracts/model.ts";
+import { type TimeLimit, timeLimit } from "../model/deadline.ts";
 import { untilAborted } from "./abort.ts";
 import type { HandlerRun } from "./output.ts";
 import { promptWithInput, verdictRun } from "./prompt.ts";
@@ -31,6 +33,8 @@ export interface HookAgents {
     turnId: string | null;
     toolCallId: string | null;
     signal: AbortSignal;
+    /** Phase 6, milestone 10: told of the agent's waits for the model, its seat's included. */
+    waits?: RequestWaits;
   }): Promise<{ text: string } | { error: string }>;
 }
 
@@ -45,6 +49,8 @@ export interface AgentHookSpec {
   input: string;
   agents: HookAgents | null;
   timeoutMs: number;
+  /** Phase 6, milestone 10: as a prompt hook's (./prompt.ts). */
+  limit?: TimeLimit;
   turnId: string | null;
   toolCallId: string | null;
   signal?: AbortSignal;
@@ -64,8 +70,7 @@ export async function runAgentHook(spec: AgentHookSpec): Promise<HandlerRun> {
     };
   }
   const timer = new AbortController();
-  const timeout = setTimeout(() => timer.abort(), Math.max(1, spec.timeoutMs));
-  timeout.unref?.();
+  const deadline = (spec.limit ?? timeLimit)(Math.max(1, spec.timeoutMs), () => timer.abort());
   const signal =
     spec.signal === undefined ? timer.signal : AbortSignal.any([timer.signal, spec.signal]);
   try {
@@ -77,6 +82,7 @@ export async function runAgentHook(spec: AgentHookSpec): Promise<HandlerRun> {
         turnId: spec.turnId,
         toolCallId: spec.toolCallId,
         signal,
+        ...(deadline.waits === undefined ? {} : { waits: deadline.waits }),
       }),
       signal,
     );
@@ -103,6 +109,6 @@ export async function runAgentHook(spec: AgentHookSpec): Promise<HandlerRun> {
       durationMs: elapsed(),
     };
   } finally {
-    clearTimeout(timeout);
+    deadline.cancel();
   }
 }

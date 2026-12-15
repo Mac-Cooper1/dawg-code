@@ -129,10 +129,12 @@ const ROWS: Row[] = [
     subject: { kind: "edit", paths: [`${P}/.dawg/worktrees/abc/src/a.ts`] },
     expect: ["ask", "allow", "deny", "deny", "allow"],
   },
-  // Phase 6: a dawg's home is in the data root, and is ordinary work; what is beside it is not.
+  // Phase 6: a dawg's home is in the data root, and is ordinary work to a chat of that dawg; what
+  // is beside it is not, and nothing there is to any other session.
   ...(
     [
       ["home/notes.md", ["ask", "allow", "deny", "deny", "allow"]],
+      ["home/sub/CLAUDE.md", ["ask", "allow", "deny", "deny", "allow"]],
       ["home/repo/.git/config", ["ask", "ask", "deny", "deny", "allow"]],
       ["home/.dawg/settings.json", ["ask", "ask", "deny", "deny", "allow"]],
       ["home", ["ask", "ask", "deny", "deny", "allow"]],
@@ -141,13 +143,38 @@ const ROWS: Row[] = [
     ] as const
   ).map(
     ([file, expected]): Row => ({
-      name: `a dawg's ${file}`,
+      name: `a dawg's ${file}, to its chat`,
       tool: "Write",
       subject: { kind: "edit", paths: [`/Users/me/.dawg/dawgs/d-7k2m9x4q/${file}`] },
-      rules: { workingDirectories: [P, "/Users/me/.dawg/dawgs/d-7k2m9x4q"] },
+      rules: {
+        workingDirectories: [P, "/Users/me/.dawg/dawgs/d-7k2m9x4q"],
+        ownDirectories: ["/Users/me/.dawg/dawgs/d-7k2m9x4q/home"],
+      },
       expect: [...expected],
     }),
   ),
+  ...[
+    { name: "a dawg's home/sub/CLAUDE.md, to a coding session", own: [] },
+    { name: "a dawg's home/sub/CLAUDE.md, to another dawg's chat", own: ["d-2b3c4d5e"] },
+  ].map(
+    ({ name, own }): Row => ({
+      name,
+      tool: "Write",
+      subject: { kind: "edit", paths: ["/Users/me/.dawg/dawgs/d-7k2m9x4q/home/sub/CLAUDE.md"] },
+      rules: {
+        workingDirectories: [P, "/Users/me/.dawg/dawgs/d-7k2m9x4q"],
+        ownDirectories: own.map((id) => `/Users/me/.dawg/dawgs/${id}/home`),
+      },
+      expect: ["ask", "ask", "deny", "deny", "allow"],
+    }),
+  ),
+  {
+    name: "a folder in a project named like a dawg's home",
+    tool: "Write",
+    subject: { kind: "edit", paths: [`${P}/.dawg/dawgs/d-7k2m9x4q/home/run.sh`] },
+    rules: { ownDirectories: ["/Users/me/.dawg/dawgs/d-7k2m9x4q/home"] },
+    expect: ["ask", "ask", "deny", "deny", "allow"],
+  },
   {
     name: "read-only command",
     tool: "Bash",

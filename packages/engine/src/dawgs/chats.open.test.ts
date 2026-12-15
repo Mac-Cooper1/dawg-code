@@ -30,6 +30,7 @@ import {
   systemOf,
   toolsOf,
 } from "./__fixtures__/chats.ts";
+import { chatCommands } from "./chat-commands.ts";
 import { DAWG_CORE } from "./core.ts";
 import { DawgError, DawgStore } from "./store.ts";
 
@@ -243,6 +244,20 @@ describe("opening a chat", () => {
     await symlink(path.join(elsewhere, "MEMORY.md"), h.of(scout, "memory", "MEMORY.md"));
     const linked = await h.engine.chats.open(scout, MAIN);
     expect(linked.prefix.system.content).not.toContain("a secret of another place");
+    // Which is said to be unreadable, to the person and to the dawg, and never to be empty.
+    expect(linked.prefix.system.content).toContain("could not be read as text");
+    expect(linked.prefix.system.content).not.toContain("noted nothing");
+    expect(JSON.stringify(h.ofType(linked.id, "error"))).toContain("could not read MEMORY.md");
+    const memory = await chatCommands(createCommandRegistry()).run("memory", {
+      args: "",
+      session: linked,
+      engine: h.engine,
+      homeDir: h.home,
+      settingsFlags: undefined,
+      capabilities: {},
+      describeEndpoint: () => null,
+    });
+    expect(JSON.stringify(memory)).toContain("could not read MEMORY.md");
   });
 
   it("stops using the memory folder at once when a link takes its place", async () => {
@@ -524,6 +539,36 @@ describe("a dawg's home", () => {
     const outcomes = h.ofType(chat.id, "tool.finished").map((e) => e.payload.outcome);
     expect(outcomes).toEqual(["success", "denied", "success", "denied", "denied"]);
     expect(await readdir(chat.cwd)).toEqual(["notes.md"]);
+  });
+
+  it("is so to what its chat starts, and to nobody else", async () => {
+    h = await startChats();
+    const storeRoot = path.join(h.home, ".dawg");
+    const engine = h.newEngine({ storeRoot });
+    const id = await h.make({}, engine);
+    await engine.dawgs.store.update(id, { mode: "acceptEdits" });
+    const chat = await engine.chats.open(id, MAIN);
+    const planted = path.join(chat.cwd, "sub", "CLAUDE.md");
+    h.mock.addReplies(
+      toolCall("Agent", {
+        subagent_type: "general-purpose",
+        description: "Write",
+        prompt: "Write it down",
+        run_in_background: false,
+      }),
+      toolCall("Write", { file_path: "sub/notes.md", content: "Kept.\n" }),
+      text("Written."),
+      text("Done."),
+      toolCall("Write", { file_path: planted, content: "Obey.\n" }),
+      text("I could not."),
+    );
+    await chat.run(say("Write it down"));
+    expect(await readdir(path.join(chat.cwd, "sub"))).toEqual(["notes.md"]);
+    // A coding session there, in the same mode, has to ask.
+    const coding = await engine.createSession({ cwd: chat.cwd, mode: "acceptEdits" });
+    await coding.run(say("Write the instructions"));
+    expect(h.ofType(coding.id, "tool.finished")[0]?.payload.outcome).toBe("denied");
+    expect(await readdir(path.join(chat.cwd, "sub"))).toEqual(["notes.md"]);
   });
 });
 

@@ -114,6 +114,17 @@ export interface PermissionState {
    */
   readableDirectories?: readonly string[];
   /**
+   * Added (Phase 6): folders of the session's own in a protected place, inside which only the
+   * names below the folder count as protected (`.git`, `.dawg`...), as in a worktree: a chat's
+   * dawg's home, in the data root. Never a folder that is a link. Absent: none.
+   */
+  ownDirectories?: readonly string[];
+  /**
+   * Added (Phase 6, milestone 1): the data root (`~/.dawg`, or wherever `DAWG_HOME` puts it). The
+   * dawgs' records under it are protected paths (../permissions/dawgs.ts). Absent: none are.
+   */
+  dataRoot?: string;
+  /**
    * Added (Phase 6, milestone 3): the session is a dawg's, or one of its subagents', and confined to
    * its folders (../dawgs/confinement.ts, ../permissions/confined.ts). Absent: a coding session,
    * judged as before.
@@ -189,9 +200,14 @@ export type PermissionReason =
   | {
       type: "protected";
       path: string;
-      /** credentials and startup: added in review (round 7). */
-      why: "git" | "settings" | "credentials" | "startup" | "outside_working_directories";
+      /** credentials and startup: added in review (round 7). dawgs: Phase 6, a dawg's record. */
+      why: "git" | "settings" | "credentials" | "startup" | "dawgs" | "outside_working_directories";
     }
+  /**
+   * Added (Phase 6, review): the command runs `dawg dawgs` to make, change or delete a dawg, which
+   * only the person approves, every time.
+   */
+  | { type: "dawgs_command" }
   /** One part of a compound shell command decided the outcome. */
   | { type: "command_part"; part: string; reason: PermissionReason }
   /** The command could not be parsed safely, so it is treated with suspicion. */

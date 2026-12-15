@@ -384,17 +384,45 @@ export const DawgRemovedEventSchema = DawgEventBaseSchema.extend({});
 export type DawgLineProblem =
   | { kind: "empty" }
   | { kind: "too-long"; characters: number; max: number }
-  /** `before`: the line up to the character, which holds nothing hidden itself. */
+  /** `before`: the line up to the character, which hides nothing itself. */
   | { kind: "hidden"; character: string; before: string }
   /** More marks on one letter than any script uses, which draw over the lines around. */
-  | { kind: "marks"; before: string };
+  | { kind: "marks"; before: string }
+  /**
+   * Review: one character, as a person counts, built from more parts than any script or emoji
+   * needs (`MAX_CHARACTER_PARTS`), so that a line of a few characters could be endless.
+   */
+  | { kind: "dense"; before: string };
+
+/** The most code points in one character: an emoji family or a stacked script needs fewer. */
+export const MAX_CHARACTER_PARTS = 16;
+
+/** What shows nothing on its own: white space, the blank Braille pattern, marks with no base. */
+const BLANK = /[\p{White_Space}\u2800\p{M}]/gu;
 
 /** More than any script stacks on one letter. */
 const MARKS = /\p{M}{9,}/u;
 
+/**
+ * An emoji of the set Unicode recommends, whole. Many hold a variation selector or a joiner, which
+ * are part of that one picture there and hide text anywhere else. Built from text: the compiler's
+ * target is older than the `v` flag, which every runtime here has.
+ */
+// biome-ignore lint/complexity/useRegexLiterals: the literal needs a newer compiler target.
+const EMOJI = new RegExp("\\p{RGI_Emoji}", "gv");
+
+/**
+ * The first hidden character of a line, none of an emoji's own counted. Each emoji is covered by as
+ * many plain characters, so the places in the line stay what they are.
+ */
+function hiddenInLine(line: string): { character: string; index: number } | null {
+  const covered = line.replace(EMOJI, (emoji) => "_".repeat(emoji.length));
+  return hiddenCharacter(covered, { oneLine: true });
+}
+
 let graphemes: Intl.Segmenter | null = null;
 
-/** Characters as a person counts them: an accented letter or a flag is one. */
+/** Characters as a person counts them: an accented letter, a flag or any emoji is one. */
 export function countCharacters(text: string): number {
   graphemes ??= new Intl.Segmenter("en", { granularity: "grapheme" });
   let count = 0;
@@ -408,12 +436,13 @@ export function checkDawgLine(
   max: number,
 ): { ok: true; line: string } | { ok: false; problem: DawgLineProblem } {
   const line = text.trim();
-  if (line === "") return { ok: false, problem: { kind: "empty" } };
+  // Review: a line of nothing that shows is as good as an empty one.
+  if (line.replace(BLANK, "") === "") return { ok: false, problem: { kind: "empty" } };
   // Far over in any script: not worth counting by the character.
   if (line.length > max * 32) {
     return { ok: false, problem: { kind: "too-long", characters: line.length, max } };
   }
-  const hidden = hiddenCharacter(line, { oneLine: true });
+  const hidden = hiddenInLine(line);
   if (hidden !== null) {
     const { character, index } = hidden;
     return { ok: false, problem: { kind: "hidden", character, before: line.slice(0, index) } };
@@ -422,7 +451,14 @@ export function checkDawgLine(
   if (marks !== null) {
     return { ok: false, problem: { kind: "marks", before: line.slice(0, marks.index) } };
   }
-  const characters = countCharacters(line);
+  graphemes ??= new Intl.Segmenter("en", { granularity: "grapheme" });
+  let characters = 0;
+  for (const { segment, index } of graphemes.segment(line)) {
+    characters += 1;
+    if (segment.length > MAX_CHARACTER_PARTS && [...segment].length > MAX_CHARACTER_PARTS) {
+      return { ok: false, problem: { kind: "dense", before: line.slice(0, index) } };
+    }
+  }
   if (characters > max) return { ok: false, problem: { kind: "too-long", characters, max } };
   return { ok: true, line };
 }
@@ -438,17 +474,21 @@ export function writtenDawgHandle(text: string): string {
 /** What is wrong with a handle (as `writtenDawgHandle` gives it), or null. */
 export function dawgHandleProblem(handle: string): "form" | "reserved" | null {
   if (!DAWG_HANDLE_PATTERN.test(handle)) return "form";
+  // Review: nor one shaped like an id, which `@` would make another dawg's.
+  if (DAWG_ID_PATTERN.test(handle)) return "reserved";
   return RESERVED_DAWG_HANDLES.includes(handle) ? "reserved" : null;
 }
 
 /**
- * The handle a name gives: accents dropped, everything else that is not a letter or a digit a
- * single hyphen, cut to fit, "dawg" when nothing is left, then "-2", "-3" and so on while taken.
+ * The handle a name gives: accents and emoji dropped, everything else that is not a letter or a
+ * digit a single hyphen, cut to fit, "dawg" when nothing is left, then "-2", "-3" and so on while taken.
  */
 export function dawgHandleFromName(name: string, taken: ReadonlySet<string>): string {
   const max = DAWG_LIMITS.handleCharacters;
   const cut = (text: string, length: number) => text.slice(0, length).replace(/-+$/, "");
   const plain = name
+    // First: some, such as the key "1", would leave a letter or a digit behind.
+    .replace(EMOJI, " ")
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()

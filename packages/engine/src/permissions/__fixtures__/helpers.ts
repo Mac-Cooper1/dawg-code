@@ -90,6 +90,8 @@ export interface StateInput {
   cwd?: string;
   workingDirectories?: string[];
   homeDir?: string;
+  /** Phase 6: `PermissionState.ownDirectories`. */
+  ownDirectories?: string[];
 }
 
 export function makeState(input: StateInput = {}): PermissionState {
@@ -100,6 +102,7 @@ export function makeState(input: StateInput = {}): PermissionState {
     cwd,
     workingDirectories: input.workingDirectories ?? [cwd],
     homeDir: input.homeDir ?? HOME,
+    ...(input.ownDirectories === undefined ? {} : { ownDirectories: input.ownDirectories }),
   };
 }
 

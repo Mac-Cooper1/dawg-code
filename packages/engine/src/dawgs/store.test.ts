@@ -23,6 +23,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DAWG_ID_PATTERN, DAWG_LIMITS, SubagentColorSchema } from "@dawg/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { replaceFiles } from "./files.ts";
 import { MAX_RECORD_BYTES, toDawg } from "./record.ts";
 import { DawgStore, type NewDawg } from "./store.ts";
 
@@ -173,6 +174,18 @@ describe("making a dawg", () => {
     ]);
   });
 
+  it("keeps an emoji in a name, and makes the handle from the rest", async () => {
+    const name = `Rex ${String.fromCodePoint(0x1f415, 0x200d, 0x1f9ba)}`;
+    const { record } = await store.create({ ...REX, name });
+    expect((await store.get(record.id)).record).toMatchObject({ name, handle: "rex" });
+    expect((await store.list()).unreadable).toEqual([]);
+    // A joiner that joins no emoji is refused, and the emoji before it shown whole.
+    const loose = `${name}${String.fromCodePoint(0x200d)}x`;
+    await expect(store.update(record.id, { name: loose })).rejects.toThrow(
+      `The name has a zero-width joiner (U+200D) after “${name}”.`,
+    );
+  });
+
   it("gives the colour fewest dawgs have", async () => {
     const colours: string[] = [];
     for (let i = 0; i < 8; i += 1) {
@@ -248,6 +261,8 @@ describe("what is refused", () => {
     [{ instructions: "a\ud800b" }, "The instructions are not plain text."],
     [{ tools: ["Read", " "] }, "The list of tools has a name that is empty"],
     [{ skills: ["de\u00adploy"] }, "The list of skills has a name that is empty"],
+    [{ effort: "hi\u001bgh" }, "The effort is empty, too long or holds"],
+    [{ model: "q\u202ewen" }, "The model's name is empty, too long or holds"],
     [{ tools: Array.from({ length: 201 }, (_, i) => `T${i}`) }, "more than 200 names"],
   ])("%j", async (change, words) => {
     await expect(store.create({ ...REX, ...change })).rejects.toThrow(words);
@@ -370,9 +385,9 @@ describe("changing a dawg", () => {
 });
 
 describe("finding a dawg", () => {
-  it("takes a handle with or without its @, in any case, and an id", async () => {
+  it("takes a handle with or without its @, in any case, and an id, with its @ too", async () => {
     const { record } = await store.create(REX);
-    for (const text of ["rex", "@rex", " @REX ", record.id]) {
+    for (const text of ["rex", "@rex", " @REX ", record.id, `@${record.id}`]) {
       expect(await store.find(text)).toMatchObject({ kind: "ok", dawg: { record } });
     }
     await expect(store.find("max")).rejects.toThrow("There is no dawg @max.");
@@ -452,6 +467,19 @@ describe("a record that cannot be used", () => {
     });
   });
 
+  it("too deep to write again is read, and a change to it refused", async () => {
+    const { record } = await store.create(REX);
+    const text = JSON.stringify(await readRaw(record.id));
+    const depth = 60_000;
+    const deep = `${text.slice(0, -1)},"later":${"[".repeat(depth)}${"]".repeat(depth)}}`;
+    await writeFile(recordFile(record.id), deep);
+    expect(await names()).toEqual(["Rex"]);
+    await expect(store.update(record.id, { role: "Cook" })).rejects.toThrow(
+      "Rex's dawg.json would be larger than dawg-code can read.",
+    );
+    expect(await readFile(recordFile(record.id), "utf8")).toBe(deep);
+  });
+
   it("is never read, or removed, through a link", async () => {
     const { record } = await store.create(REX);
     const elsewhere = path.join(root, "elsewhere");
@@ -489,7 +517,7 @@ describe("a record that cannot be used", () => {
     const elsewhere = path.join(root, "elsewhere");
     await mkdir(elsewhere);
     await symlink(elsewhere, store.dir);
-    const words = "The dawgs folder in dawg-code's data folder is a link or not a folder";
+    const words = "The dawgs folder in dawg-code's data folder is a link, is not a folder";
     await expect(store.list()).rejects.toThrow(words);
     await expect(store.create(REX)).rejects.toThrow(words);
     expect(await readdir(elsewhere)).toEqual([]);
@@ -567,6 +595,50 @@ describe("several processes", () => {
     expect(await readdir(kept)).toEqual(["file"]);
   });
 
+  it("read nothing half written while others make, change and delete (review)", async () => {
+    // Two that make, change and delete dawgs as fast as they can, and reads all the while.
+    const workers = [run("forever"), run("forever")];
+    let rounds = 0;
+    for (const worker of workers) {
+      worker.stdout?.on("data", (chunk: Buffer) => {
+        rounds += chunk.toString().split("\n").length - 1;
+      });
+    }
+    let reads = 0;
+    while (rounds < 60) {
+      const { unreadable } = await store.list();
+      expect(unreadable).toEqual([]);
+      reads += 1;
+    }
+    for (const worker of workers) worker.kill("SIGKILL");
+    expect(reads).toBeGreaterThan(60);
+  }, 120_000);
+
+  it("say so when the wait for another's write runs out (review)", async () => {
+    const { record } = await store.create(REX);
+    const before = await snapshot(store.dir);
+    // A lock a live process holds: this one, under another's token.
+    await writeFile(
+      path.join(store.dir, "dawgs.lock"),
+      JSON.stringify({
+        pid: process.pid,
+        hostname: (await import("node:os")).hostname(),
+        since: new Date().toISOString(),
+        token: "another",
+      }),
+    );
+    const impatient = new DawgStore({ dataRoot: root, lockWaitMs: 50 });
+    await expect(impatient.create({ ...REX, name: "Max" })).rejects.toThrow(
+      "Another dawg-code is changing the dawgs. Try again.",
+    );
+    await expect(impatient.update(record.id, { role: "Cook" })).rejects.toThrow(
+      "Another dawg-code is changing the dawgs.",
+    );
+    expect((await snapshot(store.dir)).filter((line) => !line.startsWith("dawgs.lock"))).toEqual(
+      before,
+    );
+  });
+
   it("read nothing half written, and change nothing by reading", async () => {
     // Not even the folders: the first look at a data root that is not there leaves none.
     const nowhere = new DawgStore({ dataRoot: path.join(root, "not", "there") });
@@ -606,6 +678,41 @@ describe("several processes", () => {
     await expect(store.create(REX)).rejects.toThrow(
       "The dawgs cannot be changed: dawgs/dawgs.lock",
     );
+  });
+});
+
+describe("changing two files at once (review)", () => {
+  it("writes both before either takes the other's place", async () => {
+    const folder = path.join(root, "pair");
+    await mkdir(folder);
+    await writeFile(path.join(folder, "a"), "old a");
+    // The second cannot be written: its folder is not there.
+    await expect(
+      replaceFiles([
+        [path.join(folder, "a"), "new a"],
+        [path.join(folder, "missing", "b"), "new b"],
+      ]),
+    ).rejects.toThrow();
+    expect(await readFile(path.join(folder, "a"), "utf8")).toBe("old a");
+    expect(await readdir(folder)).toEqual(["a"]);
+  });
+
+  it("refuses instructions with a folder in their place, and leaves the record as it was", async () => {
+    const { record } = await store.create({ ...REX, instructions: "Build." });
+    const file = path.join(store.dir, record.id, "INSTRUCTIONS.md");
+    await rm(file);
+    await mkdir(file);
+    const before = await readFile(recordFile(record.id), "utf8");
+    await expect(
+      store.update(record.id, { name: "Max", instructions: "Build well." }),
+    ).rejects.toThrow(
+      "The instructions cannot be used: its INSTRUCTIONS.md is not a regular file.",
+    );
+    expect(await readFile(recordFile(record.id), "utf8")).toBe(before);
+    expect((await readdir(path.join(store.dir, record.id))).sort()).toEqual([
+      "INSTRUCTIONS.md",
+      "dawg.json",
+    ]);
   });
 });
 

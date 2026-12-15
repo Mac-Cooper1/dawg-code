@@ -152,7 +152,7 @@ A folder under the data root (Storage) holding a record, its instructions, its m
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id`          | `d-` and 8 characters. Never reused. The folder's name                                                                                                         |
 | `handle`      | How it is addressed: `@rex`, `dawg dawgs chat rex`. Lowercase letters, digits and hyphens, at most 32. Unique without regard to case. Not `all` or `you`       |
-| `name`        | What the person sees. At most 64 characters, none that hide or reorder text                                                                                    |
+| `name`        | What the person sees. At most 64 characters, as a person counts them, none that hide or reorder text. An emoji is welcome                                      |
 | `role`        | What it is for, in a few words: "Researcher". At most 48 characters, under the same rule. Shown under the name, and to its teammates                           |
 | `description` | One or two sentences: what it does and when to ask it. At most 200 characters, under the same rule. Its teammates read it to know whom to ask                  |
 | `picture`     | A drawing from dawg-code's set in one of the eight agent colours, or an image the person chose. The state is a separate mark, so colour is never the only sign |
@@ -166,7 +166,7 @@ A folder under the data root (Storage) holding a record, its instructions, its m
 | `model`       | Optional. Mapped to the main model, except on an attached server that offers the named model beside it                                                         |
 | `effort`      | A reasoning level, or the model's default                                                                                                                      |
 | `paused`      | True: nothing starts by itself, and no teammate can hand it work                                                                                               |
-| `createdBy`   | The person, or the dawg that proposed it                                                                                                                       |
+| `createdBy`   | The person, or the dawg that proposed it. `createdAt` and `updatedAt` stand beside it                                                                          |
 
 **Roles.** The role and the description are the person's words, or words the person approved. They are what makes a team readable: the roster shows them, and every dawg gets them for every other dawg.
 
@@ -301,7 +301,7 @@ So: the sandboxed home first. It costs nothing at rest, which matters when the m
 | Outside the sandbox  | `allowUnsandboxedCommands` is off and no command is excluded: a dawg's command never runs outside the sandbox                                                                                                    |
 | File tool writes     | In the home, without asking, as in its memory; protected names ask. Outside the home and granted folders: ask, as today                                                                                          |
 | File tool reads      | New: a read outside the home, the granted folders and the session's own readable folders asks. In a run it waits like any ask                                                                                    |
-| Protected            | `dawgs/**/dawg.json`, `INSTRUCTIONS.md`, `ABOUT.md`, `group.json`, job files and `host.lock` join the protected paths for every session, coding ones included. They change only through `dawg.*`                 |
+| Protected            | `dawg.json`, `INSTRUCTIONS.md`, `ABOUT.md`, `group.json`, `jobs.json` and `host.lock`, at their own places under `dawgs/`, and the folders that hold them, join the protected paths for every session, coding ones included, and in every mode. They change only through `dawg.*` |
 | Another dawg's files | Denied to read and write, in commands and file tools. A group chat's transcript is denied too: a member gets its lines from dawg-code                                                                            |
 | WebFetch             | As today: each new site asks, private addresses are refused. A granted host is an allow rule for it                                                                                                              |
 | MCP servers          | Only those in `mcp`. They run outside the sandbox, as the person, so granting one is granting what it can do                                                                                                     |
@@ -474,7 +474,7 @@ So handoffs that wait and group chats need no priorities: they are the person's 
 
 1. No new background request starts.
 2. Those in flight are stopped at once. Each stream ends with a new error kind, "preempted", which the turn loop does not count as a failure: nothing of the half-written reply was stored, so the request is simply sent again later.
-3. Background work resumes when no foreground request has run for 30 seconds, and no composer of a foreground session holds a draft (the signal `schedules.hold` carries). A person in a back-and-forth is then not interleaved with it.
+3. Background work resumes when no foreground request has run for 30 seconds, and no composer of a foreground session holds a draft (the signal `schedules.hold` carries). A person in a back-and-forth is then not interleaved with it. A draft counts for 5 minutes from when it was first reported, so a message left half-typed overnight holds nothing back. The app reports a draft again when the person comes back to its session, so the 5 minutes start again then.
 
 A setting offers two other behaviours: finish the reply in flight first, or run side by side at lower speed. What preemption costs depends on the slots.
 
@@ -483,7 +483,7 @@ A setting offers two other behaviours: finish the reply in flight first, or run 
 - The layout grows from `twoSlotLayout` to one with background slots: `SlotPool` gains `background`. Background requests use only those. Foreground requests use the others.
 - With a background slot, preempting a run costs only its half-written reply; its cache stays where it is.
 - How many: what the memory rule (`MEMORY_BUDGET_FRACTION`, weights + cache + 2 GB within 70%) leaves after the conversation window. A background slot's window may be smaller than the conversation's. At 64 GB the aim is one, at 128 GB two or three. These are also the slots PLAN.md section 6 promises subagents. Foreground subagents, waiting handoffs and a group chat's members may use a background slot nothing is running on.
-- With no background slot (too little memory, or a server whose slots are not ours), background work shares the conversation slot at low priority, and a run in flight is left to finish its reply before the foreground request goes: stopping it would throw away its cache as well.
+- With no background slot (too little memory, or a server whose slots are not ours) the rule is the same: background work shares the conversation slot, or the server, and a reply in flight is stopped at once. Its cache may go with it, and then it reads its prompt again later. The person never waits for unattended work.
 - **Parked caches.** Before a background slot is given to another dawg, its cache is saved to disk (`saveSlot`), and restored when that dawg works again (`restoreSlot`). Every dawg's prefix is saved once and restored when a slot turns to that dawg: at the start of a run, a handoff, or its turn in a group chat. This is the first use of the cache hooks by the engine; coding sessions get the same warm start PLAN.md section 7 describes.
 
 **Changing speaker.** A handoff or a group chat moves the conversation slot from one dawg to the next, and each move costs a read of the new speaker's prompt. Two things keep that small. The prompt's order puts what dawgs share first, so a model that can reuse part of a cache reuses it. And a parked prefix is restored, not read again. Handoffs and group chats are built before parked caches, so at first only the first of the two helps. The cost is measured before milestone 7 (Open questions).
@@ -607,7 +607,7 @@ The pane dock works on a chat, a group chat or an open run as it does on a sessi
 | Command                                       | Does                                                                                              | Engine                 |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------- |
 | `list`, `show <handle>`                       | The roster; one dawg. `--json`                                                                    | No                     |
-| `new`, `edit`, `rm`, `pause`, `resume`        | Makes and changes records. `new` takes `--role`, `--description`, `--from`. `rm` asks, or `--yes` | No                     |
+| `new`, `edit`, `rm`, `pause`, `resume`        | Makes and changes records. `new` takes `--role`, `--description`, `--from`, `--handle`, `--instructions`; `edit` the same but `--from`, and `--name`. `rm` asks, or `--yes` | No |
 | `grant`, `revoke`                             | A folder, a host, an MCP server, a handoff                                                        | No                     |
 | `groups [show\|new\|edit\|rm]`                | Lists and manages group chats. `show` prints one as text                                          | No                     |
 | `jobs <handle> [pause\|resume\|rm\|run <id>]` | Lists and manages jobs                                                                            | No                     |
@@ -627,7 +627,7 @@ Commands with no engine use the store from the engine package directly, as `plug
 
 ```
 <data root>/dawgs/
-  index.json            roster cache, v: 1; rebuilt from the folders
+  dawgs.lock            while a process changes a record
   settings.json         defaults, the roster's order, "Pause all"
   host.lock             which process runs unattended work
   ABOUT.md              about the person; every dawg reads it
@@ -654,7 +654,7 @@ Commands with no engine use the store from the engine package directly, as `plug
 - A group chat's id is `g-` and 8 characters, so `groups/` can never be taken for a dawg's folder.
 - **Nothing existing moves.** There is no data to migrate. An older dawg-code never looks in `dawgs/`, and since chats are not under `projects/`, it does not list them: going back a version is safe.
 - A file with a newer `v` is not read: the dawg is listed as made by a newer dawg-code and does not run, as a session record of a newer format is refused.
-- The repository has no migration code today. `dawgs/` starts one small table (version, function), with version 1 as its only entry, so the next change has a place.
+- The repository has no migration code today, and version 1 needs none. The record's `v` is checked in one place (engine `dawgs/record.ts`), where the next version's change goes. A new optional field needs no new version: a field a version does not know is kept when it rewrites a record.
 - Desktop settings gain keys under `desktop.dawgs`, each with a default, read with `parseWithFieldDefaults`.
 - Tokens stay in the Keychain through `McpCredentialStore`. Nothing under `dawgs/` holds a secret, and the diagnostics export lists dawgs by count only.
 - Nothing is written under `.claude/` or `~/.claude/`.
@@ -735,7 +735,27 @@ One note per milestone: what settled or changed something above, and what is lef
 
 #### Milestone 1: records and roles
 
-Not built yet.
+Built 2026-12-14. Engine `dawgs/` (`record.ts`, `store.ts`, `roster.ts`, `words.ts`), protocol `dawgs.ts`, `dawg dawgs list`, `show`, `new`, `edit` and `rm`.
+
+What it settled:
+
+- **No index.** Reading at most 24 small files needs no cache, so there is no `index.json`. The list is in the order the dawgs were made; the person's own order comes with the tab.
+- **One lock for every write** (`dawgs/dawgs.lock`), because a handle must be free across all of them. Reading takes none. A dawg is built in `.new-…` beside the others and renamed into place, and a deleted one is renamed to `.gone-…` before it is removed. The next write clears what a crash left.
+- **The whole format now.** Every field of the record's table is in version 1, with `createdAt` and `updatedAt`. `grants` is `{folders: {path, access}[], hosts, dawgs}`, `rules` is `{allow, ask, deny}`, and each limit in `budgets` is optional: absent means the Dawgs settings' default. A picture is a drawing (one so far, `mark`) or `image`, which nothing sets yet. The protocol leaves out `mcp`, `grants`, `rules` and `budgets` until a method changes them.
+- **A record that cannot be used** (newer or broken) is in the list under `unreadable`, with why. It counts towards the 24, its handle stays taken, and only deleting it touches it.
+- **An emoji** of Unicode's recommended set is taken whole in a name, a role or a description, though many hold a joiner or a variation selector. Those are refused anywhere else.
+- **Roster events** carry a `dawgId` and their own `seq`. In the types `EngineEvent` is every event and `SessionEvent` those of a session, so code that reads a `sessionId` must call `isSessionEvent` first. `dawg.watch` also answers with `lastSeqs`, for a client that may handle an event before the answer.
+- **Changes by another process** are found by comparing the files' stamps once a second while somebody watches, as the durable tasks' file is. Nothing runs while nobody does.
+- **Protected paths** are exact places, not names at any depth: a `jobs.json` in a dawg's home is an ordinary file. The folders that hold the records are protected as entries, so a dawg made elsewhere cannot be moved in. The permission check asks in `bypassPermissions` too, unlike the other protected paths, since a record outlives the session. A sandboxed command cannot write anywhere in `dawgs/`, except in a session that works inside a dawg's folder, where only the records are closed.
+- **Starting roles** name nothing that is not built: the Lead hands a part to a teammate "if you can". No list but the Lead's and the Builder's "all" holds the question or the task list tool.
+
+- **Review (2026-12-14).** Only the person changes a dawg, in every mode: `dawg dawgs` with anything but `list`, `show` and the help, however it is run, and commands that name a record or the data root and may change it (copies, moves, archives, `ln`, `sed -i`, `perl -pi`, `patch`, `find -delete`, interpreters whose line names one) ask every time, and no rule, hook, mode or check answers them, nor is "always" offered. The rule offered for `dawg` names a reading command, never `Bash(dawg *)`. A `dawgs` command a shell reads from the line itself, or a git alias runs, counts too. A script file, piped code from elsewhere or an earlier hard link is out of sight; the sandbox covers those where it is on. Also from the review: a dawg being deleted is never listed as broken; a character may hold at most 16 code points and a line must show something; a handle cannot look like an id, and `@<id>` finds a dawg; text from a file reaches the terminal written out, in JSON too; a change to the record and the instructions writes both before renaming either.
+
+Left:
+
+- The default data root is `~/.dawg`, and everything under a `.dawg` folder is already a protected path. A dawg's home there must be let through, as session worktrees are, before its file tools can write in it without asking (milestone 2 or 3).
+- A dawg granted write access to a folder that holds the data root could move a folder into `dawgs/` with a sandboxed command. Milestone 3's grants should refuse such a folder.
+- `dawg dawgs` run by a model with a Bash rule that allows it changes a record as any allowed command would. The sandbox stops it.
 
 #### Milestone 2: chats and memory
 
@@ -745,10 +765,11 @@ What it settled:
 
 - **One way in.** Every chat is made and opened by `DawgChats`: `dawg.openChat`, and `session.resume`, `session.fork`, `/resume`, `--resume` and the SDK's `resume` by its id. Each gets the dawg's role. A session's meta record says `dawg: {id, kind: "chat"}`, and the folder it lies in must agree. A copy of a chat among the projects' sessions is never opened or listed. A chat takes no MCP servers, subagents or answer format from whoever opens it; a program (`@dawg/sdk`'s `tools`, `skills`) can only take away.
 - **The start of the prompt is kept** beside the transcript (`chats/<session>/chat.json`) and sent as the same bytes across restarts, until the chat is shortened. Before its first message it is made afresh. It is also made again after an update of dawg-code changed its own texts or tools, and when the data root moved; the move is told once.
-- **A changed index.** The session's own auto memory tells an open session nothing. A chat is told in one note at its next turn when `MEMORY.md` is not as the chat last saw it; what the chat read or wrote itself does not count, and a fork hears what its parent learned after their parting.
+- **A changed index.** The session's own auto memory tells an open session nothing. A chat is told in one note at its next turn when `MEMORY.md` is not as the chat last saw it; what the chat read or wrote itself does not count, nor what changed during a batch that ran a command, a skill, a subagent or an MCP tool (the index is read again after one), and a fork hears what its parent learned after their parting.
 - **The mode belongs to the dawg** (the lead, 2026-12-14). `session.setMode` on a chat writes the record and reaches every chat open here; one open in another process takes it at its next turn. A hook cannot change it. A plan answered with a mode named sets the dawg's; a yes with none only ends plan mode. Model and effort stay a chat's own; one the person changed in the record since the chat last took it wins when it opens. A model the server does not offer is the main model, said once.
-- **Memory** is the dawg's, whatever `autoMemoryEnabled` says. `MEMORY.md` is read without following a link, at most 1 MB of it. The log is `memory/log/<local date>.md`, each entry `# HH:MM <title>` and the summary, appended in one write.
-- **The home** is let through the protected-path rule for `.dawg` folders, as session worktrees are, so its file tools can work there in the default data root. The record, the chats and (but for the memory rules) the memory are not.
+- **Memory** is the dawg's, whatever `autoMemoryEnabled` says. `MEMORY.md` is read without following a link, at most 1 MB of it, as an editor would: UTF-16 as such, a NUL dropped and a byte that is no UTF-8 replaced, so a stray byte loses nothing else. One that is there but no text (a link, a folder, no permission, mostly bytes) is shown to the dawg as unreadable, never as empty, and the person is told when the chat opens and by `/memory`.
+- **A dawg reads no memory but its own.** Its subagents keep no memory: an agent file's `memory` scope is not loaded in a chat, so the person's `agent-memory/` folders, shared with coding sessions, are neither read nor written. The log is `memory/log/<local date>.md`, each entry `# HH:MM <title>` and the summary, appended in one write.
+- **The home** is no protected place to a chat of its dawg and the subagents it starts (`PermissionState.ownDirectories`), only while it is itself under the real data root: inside it only the names below it count (`.git`, `.dawg`...), as in a worktree. To any other session, coding ones included, it is in a `.dawg` folder and asks. The record, the chats and (but for the memory rules) the memory are protected to all.
 - **Tools.** The list only takes away. Read, Write and Edit always stay; `Skill` follows the list of skills; without Bash a skill's commands do not run. A dawg's subagents get no tool, skill or MCP server it has not, and none of the person's instruction files. The person's `CLAUDE.md` files are left out; a repository's in the home loads as its files are read.
 - **Everything is in the dawg's folder**: plans, tool results, subagents, checkpoints. Durable tasks are off in a chat until jobs (milestone 15). A dawg's home is no project: nothing is filed for it under `projects/`.
 - **The roster** shows "working" with the call in words ("Reading notes.md") and "needs-you" worded to follow "Needs you: " ("run a command"), at each step and never per token. A chat that still waits after a relaunch is read from its `runtime.json`.
@@ -833,7 +854,26 @@ Not built yet.
 
 #### Milestone 10: priorities
 
-Not built yet.
+Built 2026-12-14, in the engine only. Nothing opens a background session yet: the runner of milestone 12 will. How it works is in the engine's `runtime/README.md`, "Background sessions".
+
+- **A session has the priority, not a turn.** `priority` is an option of the engine's `createSession`, `resumeSession` and `forkSession`, fixed while the session is open and not stored. No protocol method or flag sets it. A fork, a rewind or `/clear` of an open background session is background too, unless the opener says otherwise.
+- **Where the rule lives.** One gate per server (`model/gate.ts`): per pool of slots, or per address where the slots are not ours. It counts foreground requests from their arrival to their end, side requests included, on whichever server they reach: one a failed helper passes on counts on the main model's. The scheduler orders the line.
+- **A stopped reply's slot** is given back only when its stream has ended. On the pinned runtime (b12359), checked with the test model, the server also makes the next request wait until it has let go of the slot. That takes milliseconds while it writes, and up to one batch of the prompt while it reads one.
+- **What a watcher sees.** The stopped message ends with no text, which clients already put in place of its deltas, and the reply written again has an id of its own. Progress through a prompt is set back to nothing.
+- **Asking again goes to the back.** A stopped request waits behind the background requests already in line.
+- **Side requests follow the same rule.** A page summary can read 100,000 characters and write 2,048 tokens, as long as a reply, so a background side request waits as a reply does and is stopped as one. It is sent again where it was made, and whoever asked (a title, a page summary, auto mode's check, a hook) gets one whole answer, once.
+- **Time limits leave the waits out.** In a background session, the limits on prompt and agent hooks, on auto mode's check and on a helper's first word do not count the time their own requests waited, or replies of theirs that were thrown away. Otherwise a hook that guards a call would time out, and not guard it, whenever the person works. What other requests of the session wait counts as time.
+- **Seats.** A foreground agent is seated as if background conversations and agents held none, and goes ahead of background agents in line.
+- **The setting** is `EngineOptions.backgroundWork.behaviour`, a function asked at each decision: `stop`, `finish` or `share`. One that fails or says something else is `stop`. A change applies from the next decision, not to a wait already timed.
+
+Left:
+
+- Each engine keeps its own count. A `dawg` in a terminal and the app on one server, or a `dawg` that a background session's command runs, do not see each other.
+- What is not the model is not ordered: an MCP or language server that sessions share, the sandbox's queue for wrapping a command, the one worker that checks structured output.
+- A durable task made in a background session runs with the priority of the session it fires in.
+- A helper model's gate counts only the side requests that reach it. While the person's turn makes only conversation requests, a dawg's page summary may run on the helper at the same time. Nobody waits for it, but on the bundled runtime the two share the GPU.
+- Each stop adds a few short events to the session's log (its place in line, a message with no text), and never text. The tokens of a stopped reply are in no total, which the token budget of milestone 12 has to decide about.
+- A terminal or an editor over ACP cannot take back text it has printed. If one ever shows a background session as it works, it will show a stopped reply and then the whole one.
 
 ## Testing
 

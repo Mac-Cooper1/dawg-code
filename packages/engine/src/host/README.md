@@ -61,6 +61,9 @@ only a project has (`/init`, `/output-style`, `/statusline`), and `/resume` and 
 dawg's (`../dawgs/chat-commands.ts`). `session.setMode` on a chat changes the dawg's mode, so every
 connection with one of its chats open gets `session.updated`. `dawg.delete` closes the dawg's chats
 first: their connections get `session.deleted`.
+The roster's events (Phase 6, `../dawgs/host-handlers.ts`) belong to no session. A connection gets
+them from its first `dawg.watch` until it closes, and one that never asked gets none. The answer's
+list is taken in the same step as the connection joins, and events wait until that answer is sent.
 
 `dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
 (`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their

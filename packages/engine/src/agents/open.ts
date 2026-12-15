@@ -10,6 +10,7 @@ import path from "node:path";
 import { type InstructionSet, loadInstructions } from "@dawg/compat";
 import type { ClientCapabilities, PermissionMode } from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
+import type { RequestPriority } from "../contracts/model.ts";
 import type { SessionConfinement } from "../dawgs/confinement.ts";
 import type { EngineContext } from "../runtime/context.ts";
 import { EventLog } from "../runtime/event-log.ts";
@@ -46,6 +47,8 @@ export interface OpenChildRuntimeInput {
      * agent's settings, sandbox, rules and MCP servers are then its (../dawgs/confined-session.ts).
      */
     confinement?: SessionConfinement;
+    /** Phase 6, milestone 10: the parent's priority, which every agent of it has. */
+    priority: RequestPriority;
   };
   connection: ModelConnection;
   capabilities: ClientCapabilities;
@@ -175,6 +178,7 @@ export async function openChildRuntime(input: OpenChildRuntimeInput): Promise<Se
               contextWindow: input.connection.client.endpoint.contextWindow,
             }),
           }),
+      priority: parent.priority,
       // The parent's own servers, then its own (./mcp.ts): a name of its own wins.
       ...mcpServersFor(parent, input.role),
       ...(parent.strictMcpConfig === true ? { strictMcpConfig: true } : {}),

@@ -3,6 +3,7 @@ import { runAcp } from "./acp/run.ts";
 import { HELP, parseArgs } from "./args.ts";
 import { runAutoMode } from "./auto-mode-command.ts";
 import { runCompat } from "./compat.ts";
+import { runDawgs } from "./dawgs.ts";
 import { runDawgsChat } from "./dawgs-chat.ts";
 import { runDawgsGrant } from "./dawgs-grants.ts";
 import { cliVersion } from "./engine.ts";
@@ -94,6 +95,8 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
   if (argv[0] === "dawgs" && (argv[1] === "grant" || argv[1] === "revoke")) {
     return runDawgsGrant(argv[1], argv.slice(2), io);
   }
+  // Phase 6: `dawg dawgs …`, the dawgs of this data root (dawgs.ts).
+  if (argv[0] === "dawgs") return runDawgs(argv.slice(1), io);
   // Round 7 follow-up: `dawg auto-mode …` shows, reviews and resets auto mode's rules.
   if (argv[0] === "auto-mode") return runAutoMode(argv.slice(1), io);
   const parsed = parseArgs(argv);

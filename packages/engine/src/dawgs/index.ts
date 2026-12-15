@@ -29,4 +29,13 @@ export {
   type NewDawg,
   RECORD_FILE,
 } from "./store.ts";
-export { CHAT, CHAT_HELP, GRANT_HELP, GRANTS, STARTING_ROLES } from "./words.ts";
+export {
+  CHAT,
+  CHAT_HELP,
+  DAWGS_HELP,
+  GRANT_HELP,
+  GRANTS,
+  STARTING_ROLES,
+  TERMINAL,
+  WORDS,
+} from "./words.ts";

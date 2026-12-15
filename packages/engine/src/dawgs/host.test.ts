@@ -16,6 +16,9 @@ import { type Connection, type Setup, setup } from "../host/__fixtures__/setup.t
 import { STARTING_ROLES } from "./words.ts";
 
 const CHURN = fileURLToPath(new URL("./__fixtures__/churn.ts", import.meta.url));
+/** Waits for what is checked, long enough for a slow machine. */
+const soon = (check: () => void) => vi.waitFor(check, { timeout: 20_000 });
+
 const REX = { name: "Rex", role: "Builder", description: "Builds things." };
 
 let s: Setup;
@@ -130,7 +133,7 @@ describe("dawg.watch", () => {
     const { dawg } = await listed.client.request("dawg.update", { dawgId: rex.id, name: "Max" });
     await listed.client.request("dawg.delete", { dawgId: rex.id });
     const last = () => watcher.roster.at(-1);
-    await vi.waitFor(() => expect(last()).toMatchObject({ event: "dawg.removed" }));
+    await soon(() => expect(last()).toMatchObject({ event: "dawg.removed" }));
     expect(watcher.roster[0]).toEqual({
       event: "dawg.updated",
       payload: { dawgId: rex.id, seq: 1, time: expect.any(Number), dawg, unreadable: null },
@@ -148,7 +151,7 @@ describe("dawg.watch", () => {
     await client.request("dawg.watch", {});
     const child = spawn(process.execPath, [CHURN, s.storeRoot, "make", "1"], { stdio: "inherit" });
     expect(await new Promise((resolve) => child.once("exit", resolve))).toBe(0);
-    await vi.waitFor(() => expect(roster.length).toBeGreaterThan(0), { timeout: 10_000 });
+    await soon(() => expect(roster.length).toBeGreaterThan(0));
     expect(roster[0]).toMatchObject({ payload: { dawg: { name: "Rex", handle: "rex" } } });
   });
 
@@ -171,7 +174,7 @@ describe("dawg.watch", () => {
     await work;
     const { dawgs } = await client.request("dawg.list", {});
     const lastOf = (id: string) => roster.filter((e) => e.payload.dawgId === id).at(-1);
-    await vi.waitFor(() =>
+    await soon(() =>
       expect(dawgs.map((dawg) => lastOf(dawg.id)?.payload)).toMatchObject(
         dawgs.map((dawg) => ({ dawg })),
       ),
