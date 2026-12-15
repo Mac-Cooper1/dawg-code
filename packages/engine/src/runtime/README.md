@@ -523,6 +523,32 @@ that sets `autoMemoryEnabled` sets it false.
 - `/memory` makes the folder and an empty MEMORY.md when there are none, and lists them with the
   instruction files.
 
+## Chats with dawgs
+
+Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../dawgs`.
+
+- **`engine.chats`** (`DawgChats`) makes and opens every chat: `open(dawgId, {kind: "main" |
+  "new" | "saved"})`, `list(dawgId)`, `clear`, `setMode`, `delete`. `resumeSession` and
+  `forkSession` find a chat by its id and hand it there, so it always runs as its dawg; `createSession`
+  never makes one, and `listSessions` never lists one.
+- **Where:** `<storeRoot>/dawgs/<id>/chats/`, through `SessionStore`'s `folder` form (the same
+  records, lock, index and side files). The session's `cwd` is the dawg's home as it is now
+  (`<id>/home`), whatever the meta record says. `runtime.dawg` is the `DawgRole`, `runtime.store`
+  the store it is kept in.
+- **The prompt** is the assembler's, with `DAWG_CORE` in place of the core, the dawg's own part
+  (who it is, `INSTRUCTIONS.md`, `ABOUT.md`) as the instructions and its index as the memory. Its
+  start is kept in `chat.json` and sent as the same bytes until the chat is compacted, across
+  restarts too; before the first message it is made afresh. Later changes reach the model as notes:
+  the index changed elsewhere, the data root moved, the mode changed.
+- **Memory** is the dawg's `memory/` folder in place of auto memory, kept by the file tools without
+  asking while the folder is itself. A compaction appends its summary to `memory/log/<date>.md`.
+- **The mode** is the dawg's: `engine.setMode(runtime, mode)` (what `session.setMode`, `/mode` and
+  `/plan` use) writes the record and gives it to every chat open here; `runtime.setMode` refuses a
+  chat. A chat that entered plan mode by itself is there alone until its plan is answered.
+- **What a chat does without:** MCP servers (until milestone 3), output styles, the status line,
+  the pull request, durable tasks, the person's instruction files. Its subagents get none of what
+  the dawg has not.
+
 ## Not here
 
 Slash commands (`session.command`) and their registry; filing worktree sessions under a separate

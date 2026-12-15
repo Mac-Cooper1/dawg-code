@@ -55,6 +55,13 @@ connection (created, resumed or forked here), unchanged and in `seq` order. A se
 from the moment its snapshot is taken, so a client that applies the snapshot and then every event
 with a greater `seq` misses nothing. `session.replay` works on any stored session, open or not.
 
+`dawg.openChat` opens a chat with a dawg on the connection as `session.resume` does, and every
+`session.*` method then works on it (`../dawgs/chats.ts`). Its snapshot's `commands` leave out what
+only a project has (`/init`, `/output-style`, `/statusline`), and `/resume` and `/memory` are the
+dawg's (`../dawgs/chat-commands.ts`). `session.setMode` on a chat changes the dawg's mode, so every
+connection with one of its chats open gets `session.updated`. `dawg.delete` closes the dawg's chats
+first: their connections get `session.deleted`.
+
 ## Errors
 
 Runtime errors keep their protocol code (`SessionNotFound`, `SessionBusy`, `InvalidState`,

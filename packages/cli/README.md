@@ -11,6 +11,7 @@ dawg serve [options]             the engine protocol on standard input and outpu
 dawg acp [options]               the Agent Client Protocol on standard input and output, for editors
 dawg compat [path] [--json]      what dawg makes of a Claude Code setup
 dawg plugin <command>            install and manage plugins and marketplaces
+dawg dawgs chat <handle>         talk with a dawg
 dawg auto-mode <command>         show, review and reset auto mode's rules
 ```
 
@@ -357,6 +358,18 @@ none, and `--json` prints the list as JSON, never a sensitive value. `install --
 (`server.KEY=VALUE` for a bundled MCP server's) sets values while installing. In a terminal,
 `install` and `enable` ask for values still missing, and `install` offers each plugin this one
 needs.
+
+## `dawg dawgs chat`
+
+`dawg dawgs chat <handle> [message]` is interactive mode in a chat with a dawg (Phase 6): its main
+chat, the one that goes on from last time, or with `--new` another beside it. The first line says
+who you are talking with. The model options are `dawg`'s (`--endpoint`, `--model`, `--model-file`,
+`--context-size`, `--effort`); what would give the chat a folder, rules or a mode of its own
+(`--cwd`, `--add-dir`, `--permission-mode`, `--allowedTools`, `--resume`, `-p` and the like) is
+refused, since the dawg has its own. `/resume` lists and opens its other chats, `/memory` shows
+where it keeps what it remembers, `/clear` starts a new chat (a new main chat, from the main one),
+and `/init`, `/output-style` and `/statusline` say they are for coding sessions. A chat is also
+opened, as its dawg's, by `dawg --resume <id>`; `--continue` never picks one.
 
 ## `dawg auto-mode`
 
