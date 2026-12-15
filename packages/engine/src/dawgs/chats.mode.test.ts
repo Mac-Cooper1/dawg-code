@@ -3,7 +3,8 @@
  * and every chat with the dawg have the same one; only a chat that planned by itself is in plan
  * mode alone, until the person answers its plan. And what the roster says while chats work.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { Dawg, RosterEvent } from "@dawg/protocol";
@@ -205,6 +206,20 @@ describe("the roster while chats work", () => {
     await there.waitForIdle();
     await terminal.close();
     await vi.waitFor(() => expect(told.at(-1)?.state).toBe("resting"), { timeout: 10_000 });
+    stop();
+  });
+
+  it("waits on nothing another program left in a chat's folder", async () => {
+    h = await startChats([text("Yes.")]);
+    const id = await h.make();
+    const chat = await h.engine.chats.open(id, MAIN);
+    await chat.run(say("Hello"));
+    await chat.close();
+    const sidecar = h.of(id, "chats", chat.id, "runtime.json");
+    await rm(sidecar);
+    execFileSync("mkfifo", [sidecar]);
+    const { answer, stop } = await h.newEngine().dawgs.watch(() => {});
+    expect(answer.dawgs[0]?.state).toBe("resting");
     stop();
   });
 

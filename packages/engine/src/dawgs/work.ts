@@ -12,7 +12,8 @@
 import type { Dawg, PendingRequest } from "@dawg/protocol";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
-import { readSidecar, type Sidecar } from "../runtime/sidecar.ts";
+import { type Sidecar, sidecarPath } from "../runtime/sidecar.ts";
+import { readSmallFile, utf8 } from "./files.ts";
 import { CHAT, TASK } from "./words.ts";
 
 type ToolStarted = { toolName: string; input: unknown };
@@ -114,8 +115,11 @@ export class DawgWork {
       const waiting = new Map<string, string>();
       for (const { sessionId, dir, open } of await this.#host.stored(dawgId)) {
         if (open || (known !== undefined && !known.has(sessionId))) continue;
-        const on = (await readSidecar(dir))?.waitingOn;
-        if (on != null && Object.hasOwn(STORED, on)) waiting.set(sessionId, STORED[on]);
+        const on = await waitingOn(dir);
+        const words = on === null ? undefined : (STORED as Readonly<Record<string, string>>)[on];
+        if (on !== null && Object.hasOwn(STORED, on) && words !== undefined) {
+          waiting.set(sessionId, words);
+        }
       }
       this.#waiting.set(dawgId, waiting);
       const before = [...(known?.values() ?? [])].join("\n");
@@ -162,6 +166,21 @@ export class DawgWork {
     else chats.set(sessionId, shown);
     this.#open.set(dawgId, chats);
     this.#host.changed();
+  }
+}
+
+/**
+ * What a chat that is not open waits on, from its `runtime.json`. Read as the roster reads a
+ * record, since it does so by itself: no link followed, nothing waited on, a few KB at most.
+ */
+async function waitingOn(dir: string): Promise<string | null> {
+  const read = await readSmallFile(sidecarPath(dir), 64 * 1024);
+  if (read.kind !== "ok") return null;
+  try {
+    const { waitingOn } = JSON.parse(utf8(read.bytes) ?? "") as { waitingOn?: unknown };
+    return typeof waitingOn === "string" ? waitingOn : null;
+  } catch {
+    return null;
   }
 }
 
