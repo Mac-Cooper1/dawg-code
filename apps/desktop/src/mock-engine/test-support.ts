@@ -7,6 +7,7 @@ import {
   createClient,
   createMemoryTransportPair,
   type EngineEvent,
+  isSessionEvent,
   type MethodName,
   type MethodParams,
   type MethodResult,
@@ -83,7 +84,8 @@ export function harness(
         client,
         events,
         problems,
-        of: (sessionId) => events.filter((e) => e.payload.sessionId === sessionId),
+        of: (sessionId) =>
+          events.filter((e) => isSessionEvent(e) && e.payload.sessionId === sessionId),
         request: (method, params) => client.request(method, params),
         async failure(method, params) {
           try {

@@ -11,6 +11,7 @@ dawg serve [options]             the engine protocol on standard input and outpu
 dawg acp [options]               the Agent Client Protocol on standard input and output, for editors
 dawg compat [path] [--json]      what dawg makes of a Claude Code setup
 dawg plugin <command>            install and manage plugins and marketplaces
+dawg dawgs <command>             make, list, change and delete dawgs
 dawg auto-mode <command>         show, review and reset auto mode's rules
 ```
 
@@ -357,6 +358,34 @@ none, and `--json` prints the list as JSON, never a sensitive value. `install --
 (`server.KEY=VALUE` for a bundled MCP server's) sets values while installing. In a terminal,
 `install` and `enable` ask for values still missing, and `install` offers each plugin this one
 needs.
+
+## `dawg dawgs`
+
+Dawgs (Phase 6 spec): long-lived helpers, each with a name, a role and instructions of its own. They
+are kept under `$DAWG_HOME/dawgs`, and an open app sees a change within about a second. No engine is
+started: the commands use the engine's store directly (`packages/engine/src/dawgs`).
+
+| Command | Does |
+| --- | --- |
+| `list` | Every dawg: its handle, name, role and state, and its description. Then any that cannot be used, with why |
+| `show <handle>` | One dawg, with its instructions |
+| `new <name>` | Makes one, from `--role` and `--description`, or `--from` a starting role (`lead`, `researcher`, `writer`, `reviewer`, `planner`, `builder`) or a dawg to copy. `--handle` and `--instructions <file or ->` are optional |
+| `edit <handle>` | Changes `--name`, `--role`, `--description`, `--handle` or `--instructions` |
+| `rm <handle>` | Says what goes, asks, and deletes the dawg's whole folder |
+
+A handle works as `rex` or `@rex`, and so does a dawg's id. With `--from`, a bare word that is both a
+starting role and a handle means the starting role. In a terminal `new` asks for what is missing and
+`rm` asks first; with nobody to ask, what is missing is bad usage and `rm` needs `-y` (`--yes`). With
+`--json` every command prints one JSON value (the protocol's shapes) and asks nothing. `list` and
+`show` write nothing, not even the data root. What another process wrote (instructions, the data
+root's path) reaches the terminal with control and invisible characters written out: as `\u{…}` in
+text, as `\u` escapes in JSON. Answers typed or pasted ahead of their questions are kept. A model
+that runs `dawg dawgs` to change a dawg is asked about every time, whatever rule or mode it has
+(packages/engine/src/runtime/README.md, "Dawgs").
+
+Exit code 0 when done (also a declined `rm`), 2 for bad usage, a name or a handle that cannot be
+used, or an unknown dawg, 1 when a dawg cannot be used (made by a newer dawg-code, or broken), there
+are 24 already, or the disk refused, 130 for Ctrl+C at a question.
 
 ## `dawg auto-mode`
 

@@ -7,7 +7,13 @@
  * record holding its prompt (`turn-<seq>`). That makes them stable across resume and fork (a
  * fork copies records with their numbers) and lets a fork point name a turn without any index.
  */
-import type { ContentPart, EventName, PermissionMode, ToolOutcome, Usage } from "@dawg/protocol";
+import type {
+  ContentPart,
+  PermissionMode,
+  SessionEventName,
+  ToolOutcome,
+  Usage,
+} from "@dawg/protocol";
 import type { Message, ToolCall } from "../contracts/messages.ts";
 import type { EventFields } from "../loop/types.ts";
 import type { SessionRecord } from "../session/index.ts";
@@ -194,7 +200,7 @@ function intLast(last: Usage["last"]): Usage["last"] {
   };
 }
 
-export interface SynthesizedEvent<E extends EventName = EventName> {
+export interface SynthesizedEvent<E extends SessionEventName = SessionEventName> {
   event: E;
   fields: EventFields<E>;
   time: number;
@@ -217,7 +223,7 @@ function outcomeOf(content: readonly ContentPart[], isError: boolean): ToolOutco
  */
 export function eventsFromRecords(records: readonly SessionRecord[]): SynthesizedEvent[] {
   const out: SynthesizedEvent[] = [];
-  const push = <E extends EventName>(event: E, fields: EventFields<E>, time: number) => {
+  const push = <E extends SessionEventName>(event: E, fields: EventFields<E>, time: number) => {
     out.push({ event, fields, time } as SynthesizedEvent);
   };
   let turn: { id: string; start: number; lastText: string | null } | null = null;

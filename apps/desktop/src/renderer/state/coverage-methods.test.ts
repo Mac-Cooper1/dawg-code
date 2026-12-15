@@ -68,8 +68,16 @@ interface ComponentPath {
   uses?: string;
 }
 
+/**
+ * Phase 6, milestone 1: reached from the Dawgs tab, which milestone 4 builds. Until then nothing
+ * in the window sends these methods. Milestone 4 gives each its own entry, as every other method
+ * has, and removes this kind of entry.
+ */
+const FROM_THE_DAWGS_TAB = { dawgsTab: "milestone 4" } as const;
+
 type Reach =
   | { internal: string }
+  | typeof FROM_THE_DAWGS_TAB
   | { wire: WirePath[]; registry?: RegistryPath[]; components?: ComponentPath[] };
 
 // --- Engine states the actions need --------------------------------------------------------------
@@ -1074,6 +1082,14 @@ const REACH: Record<MethodName, Reach> = {
       { file: "composer/ComposerContainer.tsx", action: "submit" },
     ],
   },
+  "dawg.list": FROM_THE_DAWGS_TAB,
+  "dawg.watch": FROM_THE_DAWGS_TAB,
+  "dawg.get": FROM_THE_DAWGS_TAB,
+  "dawg.create": FROM_THE_DAWGS_TAB,
+  "dawg.update": FROM_THE_DAWGS_TAB,
+  "dawg.setInstructions": FROM_THE_DAWGS_TAB,
+  "dawg.delete": FROM_THE_DAWGS_TAB,
+  "dawg.startingRoles": FROM_THE_DAWGS_TAB,
 };
 
 // --- Runtime harness -----------------------------------------------------------------------------
@@ -1211,11 +1227,20 @@ describe("every request is reachable from the UI", () => {
   it("covers exactly the protocol's methods", () => {
     expect(Object.keys(REACH).sort()).toEqual([...METHOD_NAMES].sort());
     for (const [method, reach] of Object.entries(REACH)) {
-      if ("internal" in reach) continue;
+      if (!("wire" in reach)) continue;
       // A person reaches it from the palette or a control, not only from code.
       const ways = (reach.registry?.length ?? 0) + (reach.components?.length ?? 0);
       expect(ways, method).toBeGreaterThan(0);
     }
+  });
+
+  it("leaves the Dawgs tab's methods, and no others, to the milestone that builds it", async () => {
+    const waiting = Object.entries(REACH).filter(([, reach]) => reach === FROM_THE_DAWGS_TAB);
+    const methods = waiting.map(([method]) => method);
+    expect(methods.sort()).toEqual(METHOD_NAMES.filter((name) => name.startsWith("dawg.")).sort());
+    // So a connection that never asks for dawgs is what every window is today.
+    const { engine } = await started();
+    for (const method of methods) expect(engine.callsOf(method), method).toEqual([]);
   });
 
   it("sends the internal methods by itself when it starts and opens a session", async () => {
@@ -1253,7 +1278,7 @@ describe("every request is reachable from the UI", () => {
   });
 
   const wires = Object.entries(REACH).flatMap(([method, reach]) =>
-    "internal" in reach ? [] : reach.wire.map((wire) => ({ method, wire })),
+    !("wire" in reach) ? [] : reach.wire.map((wire) => ({ method, wire })),
   );
   it.each(wires)("$method is sent by actions.$wire.action", async ({ method, wire }) => {
     const harness = await started(wire.setup);
@@ -1274,10 +1299,10 @@ describe("every request is reachable from the UI", () => {
   });
 
   const commands = Object.entries(REACH).flatMap(([method, reach]) =>
-    "internal" in reach ? [] : (reach.registry ?? []).map((entry) => ({ method, entry, reach })),
+    !("wire" in reach) ? [] : (reach.registry ?? []).map((entry) => ({ method, entry, reach })),
   );
   it.each(commands)("$method: the palette's $entry.id calls $entry.calls", ({ entry, reach }) => {
-    if ("internal" in reach) return;
+    if (!("wire" in reach)) return;
     const { test, command, context, palette } = registryRun(entry);
     expect(availability(command, context.state)).toBe(true);
     command.run?.(context);
@@ -1292,10 +1317,10 @@ describe("every request is reachable from the UI", () => {
   });
 
   const controls = Object.entries(REACH).flatMap(([method, reach]) =>
-    "internal" in reach ? [] : (reach.components ?? []).map((entry) => ({ method, entry, reach })),
+    !("wire" in reach) ? [] : (reach.components ?? []).map((entry) => ({ method, entry, reach })),
   );
   it.each(controls)("$method: $entry.file calls actions.$entry.action", ({ entry, reach }) => {
-    if ("internal" in reach) return;
+    if (!("wire" in reach)) return;
     expect(reach.wire.map((wire) => wire.action)).toContain(entry.action);
     const source = SOURCES[`../${entry.file}`];
     expect(source, entry.file).toBeDefined();

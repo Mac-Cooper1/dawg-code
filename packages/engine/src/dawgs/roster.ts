@@ -1,0 +1,189 @@
+/**
+ * Who watches the dawgs, and what they are told (Phase 6, milestone 1). One per engine.
+ *
+ * Records change on disk, and other processes change them: `dawg dawgs` in a terminal while the
+ * app is open. So while somebody watches, the files' stamps (inode, size, time) are compared once
+ * a second, as the durable scheduled tasks' file is (../schedule/durable.ts), and the records are
+ * read only when one differs. A change made through this engine is looked for at once. While nobody
+ * watches there is no timer and nothing is read.
+ *
+ * Stamps rather than the file watcher the FileChanged hooks use (../hooks/file-watch.ts): dawgs
+ * come and go as folders, the `dawgs` folder itself may not be there yet, and a comparison of the
+ * whole state cannot miss a change between two looks.
+ *
+ * Looks run one after another, and a new watcher joins in the same step that its list is taken,
+ * so what changes after that list reaches it as an event, and nothing before it does.
+ */
+import type {
+  DawgListResult,
+  EventPayload,
+  MethodResult,
+  RosterEvent,
+  RosterEventName,
+} from "@dawg/protocol";
+import { toDawg } from "./record.ts";
+import type { DawgListing, DawgStamp, DawgStore } from "./store.ts";
+
+/** How often the files are looked at while somebody watches. */
+export const ROSTER_LOOK_MS = 1000;
+
+export interface DawgRosterOptions {
+  store: DawgStore;
+  now?: () => number;
+  lookMs?: number;
+}
+
+/** What was last told about one dawg, and what its files looked like then. */
+interface Seen {
+  now: Omit<EventPayload<"dawg.updated">, "dawgId" | "seq" | "time">;
+  instructions: string;
+}
+
+export type RosterListener = (event: RosterEvent) => void;
+
+/** The list as the protocol gives it. */
+export function listResult({ dawgs, unreadable }: DawgListing): DawgListResult {
+  return { dawgs: dawgs.map(toDawg), unreadable };
+}
+
+function sameStamps(a: ReadonlyMap<string, DawgStamp>, b: ReadonlyMap<string, DawgStamp>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, stamp] of a) {
+    const other = b.get(id);
+    if (other?.record !== stamp.record || other.instructions !== stamp.instructions) return false;
+  }
+  return true;
+}
+
+export class DawgRoster {
+  readonly store: DawgStore;
+  readonly #now: () => number;
+  readonly #lookMs: number;
+  readonly #listeners = new Set<RosterListener>();
+  /** The events of each dawg so far, kept for as long as the engine runs. */
+  readonly #seqs = new Map<string, number>();
+  /** The state the watchers know; null while nobody watches. */
+  #known: {
+    stamps: ReadonlyMap<string, DawgStamp>;
+    list: DawgListResult;
+    seen: Map<string, Seen>;
+  } | null = null;
+  #queue: Promise<unknown> = Promise.resolve();
+  #timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(options: DawgRosterOptions) {
+    this.store = options.store;
+    this.#now = options.now ?? Date.now;
+    this.#lookMs = options.lookMs ?? ROSTER_LOOK_MS;
+  }
+
+  /** Whether anybody watches, and so whether anything is being looked at. */
+  get watching(): boolean {
+    return this.#listeners.size > 0;
+  }
+
+  /**
+   * The list, and every change to it from then on. `joined` is called in the step the list is
+   * taken in: no event comes between the two. Calling again with the same listener gives a fresh
+   * list and no second subscription.
+   */
+  watch(
+    listener: RosterListener,
+    joined: () => void = () => {},
+  ): Promise<{ answer: MethodResult<"dawg.watch">; stop: () => void }> {
+    return this.#inTurn(async () => {
+      const { list } = await this.#look();
+      const listed = [...list.dawgs, ...list.unreadable].map(({ id }) => id);
+      const lastSeqs = Object.fromEntries(
+        listed.flatMap((id) => {
+          const seq = this.#seqs.get(id);
+          return seq === undefined ? [] : [[id, seq]];
+        }),
+      );
+      this.#listeners.add(listener);
+      joined();
+      this.#lookAgain();
+      const stop = () => {
+        this.#listeners.delete(listener);
+        if (this.watching) return;
+        if (this.#timer !== null) clearTimeout(this.#timer);
+        this.#timer = null;
+        this.#known = null;
+      };
+      return { answer: { ...list, lastSeqs }, stop };
+    });
+  }
+
+  /** After a change made here: whoever watches is told before this resolves. Never throws. */
+  async changed(): Promise<void> {
+    if (!this.watching) return;
+    await this.#inTurn(() => this.#look()).catch(() => {});
+  }
+
+  #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const done = this.#queue.then(work);
+    this.#queue = done.catch(() => {});
+    return done;
+  }
+
+  #lookAgain(): void {
+    if (this.#timer !== null || !this.watching) return;
+    const timer = setTimeout(() => {
+      // A look that fails (a folder that cannot be read just now) leaves what is known as it is.
+      void this.changed().finally(() => {
+        // Everybody left meanwhile, and somebody else may have come: not this timer's to go on.
+        if (this.#timer !== timer) return;
+        this.#timer = null;
+        this.#lookAgain();
+      });
+    }, this.#lookMs);
+    timer.unref?.();
+    this.#timer = timer;
+  }
+
+  /** Compares the files with what is known, and tells the watchers what differs. */
+  async #look() {
+    // Taken first: what changes while the records are read differs again at the next look.
+    const stamps = await this.store.stamps();
+    const known = this.#known;
+    if (known !== null && sameStamps(known.stamps, stamps)) return known;
+    const list = listResult(await this.store.list());
+    const seen = new Map<string, Seen>();
+    const see = (id: string, now: Seen["now"]) =>
+      seen.set(id, { now, instructions: stamps.get(id)?.instructions ?? "" });
+    for (const dawg of list.dawgs) see(dawg.id, { dawg, unreadable: null });
+    for (const dawg of list.unreadable) see(dawg.id, { dawg: null, unreadable: dawg });
+
+    const next = { stamps, list, seen };
+    // The first look, or everybody left while the records were read: nobody to tell.
+    this.#known = next;
+    if (known === null || !this.watching) return next;
+    for (const id of known.seen.keys()) if (!seen.has(id)) this.#tell("dawg.removed", id, {});
+    for (const [id, { now, instructions }] of seen) {
+      const before = known.seen.get(id);
+      const same =
+        before !== undefined &&
+        before.instructions === instructions &&
+        JSON.stringify(before.now) === JSON.stringify(now);
+      if (!same) this.#tell("dawg.updated", id, now);
+    }
+    return next;
+  }
+
+  #tell<E extends RosterEventName>(
+    event: E,
+    dawgId: string,
+    fields: Omit<EventPayload<E>, "dawgId" | "seq" | "time">,
+  ): void {
+    const seq = (this.#seqs.get(dawgId) ?? 0) + 1;
+    this.#seqs.set(dawgId, seq);
+    const payload = { dawgId, seq, time: this.#now(), ...fields };
+    for (const listener of [...this.#listeners]) {
+      try {
+        listener({ event, payload } as unknown as RosterEvent);
+      } catch {
+        // One failing listener must not affect the others.
+      }
+    }
+  }
+}

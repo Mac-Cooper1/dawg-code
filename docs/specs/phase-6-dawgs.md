@@ -152,7 +152,7 @@ A folder under the data root (Storage) holding a record, its instructions, its m
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id`          | `d-` and 8 characters. Never reused. The folder's name                                                                                                         |
 | `handle`      | How it is addressed: `@rex`, `dawg dawgs chat rex`. Lowercase letters, digits and hyphens, at most 32. Unique without regard to case. Not `all` or `you`       |
-| `name`        | What the person sees. At most 64 characters, none that hide or reorder text                                                                                    |
+| `name`        | What the person sees. At most 64 characters, as a person counts them, none that hide or reorder text. An emoji is welcome                                      |
 | `role`        | What it is for, in a few words: "Researcher". At most 48 characters, under the same rule. Shown under the name, and to its teammates                           |
 | `description` | One or two sentences: what it does and when to ask it. At most 200 characters, under the same rule. Its teammates read it to know whom to ask                  |
 | `picture`     | A drawing from dawg-code's set in one of the eight agent colours, or an image the person chose. The state is a separate mark, so colour is never the only sign |
@@ -166,7 +166,7 @@ A folder under the data root (Storage) holding a record, its instructions, its m
 | `model`       | Optional. Mapped to the main model, except on an attached server that offers the named model beside it                                                         |
 | `effort`      | A reasoning level, or the model's default                                                                                                                      |
 | `paused`      | True: nothing starts by itself, and no teammate can hand it work                                                                                               |
-| `createdBy`   | The person, or the dawg that proposed it                                                                                                                       |
+| `createdBy`   | The person, or the dawg that proposed it. `createdAt` and `updatedAt` stand beside it                                                                          |
 
 **Roles.** The role and the description are the person's words, or words the person approved. They are what makes a team readable: the roster shows them, and every dawg gets them for every other dawg.
 
@@ -301,7 +301,7 @@ So: the sandboxed home first. It costs nothing at rest, which matters when the m
 | Outside the sandbox  | `allowUnsandboxedCommands` is off. A command that needs it is asked of the person every time, as today                                                                                                           |
 | File tool writes     | Outside the home and granted folders: ask, as today                                                                                                                                                              |
 | File tool reads      | New: a read outside the home, the granted folders and the session's own readable folders asks. In a run it waits like any ask                                                                                    |
-| Protected            | `dawgs/**/dawg.json`, `INSTRUCTIONS.md`, `ABOUT.md`, `group.json`, job files and `host.lock` join the protected paths for every session, coding ones included. They change only through `dawg.*`                 |
+| Protected            | `dawg.json`, `INSTRUCTIONS.md`, `ABOUT.md`, `group.json`, `jobs.json` and `host.lock`, at their own places under `dawgs/`, and the folders that hold them, join the protected paths for every session, coding ones included, and in every mode. They change only through `dawg.*` |
 | Another dawg's files | Denied to read and write, in commands and file tools. A group chat's transcript is denied too: a member gets its lines from dawg-code                                                                            |
 | WebFetch             | As today: each new site asks, private addresses are refused. A granted host is an allow rule for it                                                                                                              |
 | MCP servers          | Only those in `mcp`. They run outside the sandbox, as the person, so granting one is granting what it can do                                                                                                     |
@@ -606,7 +606,7 @@ The pane dock works on a chat, a group chat or an open run as it does on a sessi
 | Command                                       | Does                                                                                              | Engine                 |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------- |
 | `list`, `show <handle>`                       | The roster; one dawg. `--json`                                                                    | No                     |
-| `new`, `edit`, `rm`, `pause`, `resume`        | Makes and changes records. `new` takes `--role`, `--description`, `--from`. `rm` asks, or `--yes` | No                     |
+| `new`, `edit`, `rm`, `pause`, `resume`        | Makes and changes records. `new` takes `--role`, `--description`, `--from`, `--handle`, `--instructions`; `edit` the same but `--from`, and `--name`. `rm` asks, or `--yes` | No |
 | `grant`, `revoke`                             | A folder, a host, an MCP server, a handoff                                                        | No                     |
 | `groups [show\|new\|edit\|rm]`                | Lists and manages group chats. `show` prints one as text                                          | No                     |
 | `jobs <handle> [pause\|resume\|rm\|run <id>]` | Lists and manages jobs                                                                            | No                     |
@@ -626,7 +626,7 @@ Commands with no engine use the store from the engine package directly, as `plug
 
 ```
 <data root>/dawgs/
-  index.json            roster cache, v: 1; rebuilt from the folders
+  dawgs.lock            while a process changes a record
   settings.json         defaults, the roster's order, "Pause all"
   host.lock             which process runs unattended work
   ABOUT.md              about the person; every dawg reads it
@@ -653,7 +653,7 @@ Commands with no engine use the store from the engine package directly, as `plug
 - A group chat's id is `g-` and 8 characters, so `groups/` can never be taken for a dawg's folder.
 - **Nothing existing moves.** There is no data to migrate. An older dawg-code never looks in `dawgs/`, and since chats are not under `projects/`, it does not list them: going back a version is safe.
 - A file with a newer `v` is not read: the dawg is listed as made by a newer dawg-code and does not run, as a session record of a newer format is refused.
-- The repository has no migration code today. `dawgs/` starts one small table (version, function), with version 1 as its only entry, so the next change has a place.
+- The repository has no migration code today, and version 1 needs none. The record's `v` is checked in one place (engine `dawgs/record.ts`), where the next version's change goes. A new optional field needs no new version: a field a version does not know is kept when it rewrites a record.
 - Desktop settings gain keys under `desktop.dawgs`, each with a default, read with `parseWithFieldDefaults`.
 - Tokens stay in the Keychain through `McpCredentialStore`. Nothing under `dawgs/` holds a secret, and the diagnostics export lists dawgs by count only.
 - Nothing is written under `.claude/` or `~/.claude/`.
@@ -734,7 +734,27 @@ One note per milestone: what settled or changed something above, and what is lef
 
 #### Milestone 1: records and roles
 
-Not built yet.
+Built 2026-12-14. Engine `dawgs/` (`record.ts`, `store.ts`, `roster.ts`, `words.ts`), protocol `dawgs.ts`, `dawg dawgs list`, `show`, `new`, `edit` and `rm`.
+
+What it settled:
+
+- **No index.** Reading at most 24 small files needs no cache, so there is no `index.json`. The list is in the order the dawgs were made; the person's own order comes with the tab.
+- **One lock for every write** (`dawgs/dawgs.lock`), because a handle must be free across all of them. Reading takes none. A dawg is built in `.new-…` beside the others and renamed into place, and a deleted one is renamed to `.gone-…` before it is removed. The next write clears what a crash left.
+- **The whole format now.** Every field of the record's table is in version 1, with `createdAt` and `updatedAt`. `grants` is `{folders: {path, access}[], hosts, dawgs}`, `rules` is `{allow, ask, deny}`, and each limit in `budgets` is optional: absent means the Dawgs settings' default. A picture is a drawing (one so far, `mark`) or `image`, which nothing sets yet. The protocol leaves out `mcp`, `grants`, `rules` and `budgets` until a method changes them.
+- **A record that cannot be used** (newer or broken) is in the list under `unreadable`, with why. It counts towards the 24, its handle stays taken, and only deleting it touches it.
+- **An emoji** of Unicode's recommended set is taken whole in a name, a role or a description, though many hold a joiner or a variation selector. Those are refused anywhere else.
+- **Roster events** carry a `dawgId` and their own `seq`. In the types `EngineEvent` is every event and `SessionEvent` those of a session, so code that reads a `sessionId` must call `isSessionEvent` first. `dawg.watch` also answers with `lastSeqs`, for a client that may handle an event before the answer.
+- **Changes by another process** are found by comparing the files' stamps once a second while somebody watches, as the durable tasks' file is. Nothing runs while nobody does.
+- **Protected paths** are exact places, not names at any depth: a `jobs.json` in a dawg's home is an ordinary file. The folders that hold the records are protected as entries, so a dawg made elsewhere cannot be moved in. The permission check asks in `bypassPermissions` too, unlike the other protected paths, since a record outlives the session. A sandboxed command cannot write anywhere in `dawgs/`, except in a session that works inside a dawg's folder, where only the records are closed.
+- **Starting roles** name nothing that is not built: the Lead hands a part to a teammate "if you can". No list but the Lead's and the Builder's "all" holds the question or the task list tool.
+
+- **Review (2026-12-14).** Only the person changes a dawg, in every mode: `dawg dawgs` with anything but `list`, `show` and the help, however it is run, and commands that name a record or the data root and may change it (copies, moves, archives, `ln`, `sed -i`, `perl -pi`, `patch`, `find -delete`, interpreters whose line names one) ask every time, and no rule, hook, mode or check answers them, nor is "always" offered. The rule offered for `dawg` names a reading command, never `Bash(dawg *)`. A script file, piped code or an earlier hard link is out of sight; the sandbox covers those where it is on. Also from the review: a dawg being deleted is never listed as broken; a character may hold at most 16 code points and a line must show something; a handle cannot look like an id, and `@<id>` finds a dawg; text from a file reaches the terminal written out, in JSON too; a change to the record and the instructions writes both before renaming either.
+
+Left:
+
+- The default data root is `~/.dawg`, and everything under a `.dawg` folder is already a protected path. A dawg's home there must be let through, as session worktrees are, before its file tools can write in it without asking (milestone 2 or 3).
+- A dawg granted write access to a folder that holds the data root could move a folder into `dawgs/` with a sandboxed command. Milestone 3's grants should refuse such a folder.
+- `dawg dawgs` run by a model with a Bash rule that allows it changes a record as any allowed command would. The sandbox stops it.
 
 #### Milestone 2: chats and memory
 

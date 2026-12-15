@@ -572,6 +572,40 @@ that sets `autoMemoryEnabled` sets it false.
 - `/memory` makes the folder and an empty MEMORY.md when there are none, and lists them with the
   instruction files.
 
+## Dawgs
+
+Phase 6 (docs/specs/phase-6-dawgs.md); the code is in `../dawgs`.
+
+- **`engine.dawgs`** is the roster: `store` (`DawgStore`, which `dawg dawgs` uses without an engine),
+  `watch(listener)` (the list, then every change, whichever process made it) and `changed()`, to call
+  after a write through the store so that watchers hear of it at once. While nobody watches there is
+  no timer and nothing is read.
+- **On disk**: `<storeRoot>/dawgs/<id>/dawg.json` and `INSTRUCTIONS.md`. `store.ts` says how several
+  processes share them, `record.ts` what the record holds and how it may grow: a field a version does
+  not know is kept, so a change is written over `StoredDawg.raw`, never from the parsed record.
+- **Words**: every text a person can read about dawgs is in `words.ts`, the starting roles and the
+  output of `dawg dawgs` included. A test there refuses the two words a dawg is never called.
+- **Protected paths** in every session, wherever `storeRoot` is: `dawg.json`, `INSTRUCTIONS.md`,
+  `jobs.json`, `group.json`, `ABOUT.md` and `host.lock` at their places under `dawgs/`, and the folders
+  that hold them. The permission check asks in every mode, bypassPermissions too
+  (`../permissions/dawgs.ts`). A sandboxed command cannot write them (`../sandbox/dawgs.ts`): `dawgs/` is
+  closed to it or, in a session that works inside a dawg's folder, each record is.
+- **Only the person** changes a dawg (review). These ask every time, in every session and mode, and
+  no rule, PreToolUse or PermissionRequest hook, or auto mode's check answers in the person's place,
+  nor is an "always" offered (`onlyThePerson`):
+  - a file tool's write to a record;
+  - a command that writes one, or names a record or the data root and may change it: a copy, a move
+    or an archive into or onto the data root, `ln`, `sed -i`, `perl -pi`, `patch`, `find -delete`,
+    `git -C`, braces and globs included, or an interpreter or unknown program whose line names one
+    (`python3 -c 'open(".../dawg.json", "w")'`, a path in a variable, a `cd` into a dawg's folder)
+    (`../permissions/shell/dawg-use.ts`);
+  - `dawg dawgs` with anything but `list`, `show` and the help, run by its name or a path, through
+    `npx`, `pnpm` or `npm run`, `env`, `bash -c`, `xargs` or `sudo`, or as `node main.ts dawgs rm`.
+  The rule offered for a `dawg` command names a command that only reads (`Bash(dawg dawgs list *)`),
+  never `Bash(dawg *)`. **Not promised:** what a script file, code piped into an interpreter, or a
+  hard link made before does once it runs cannot be read from the command line. The sandbox, where it
+  is on, closes the records to every command whatever it runs.
+
 ## Not here
 
 Slash commands (`session.command`) and their registry; filing worktree sessions under a separate

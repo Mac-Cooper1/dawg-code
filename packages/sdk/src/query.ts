@@ -18,8 +18,8 @@ import {
   type ClientCapabilities,
   type CommandInfo,
   type ContentPart,
-  type EngineEvent,
   type EventPayload,
+  isSessionEvent,
   type McpServerInfo,
   type MethodName,
   type MethodParams,
@@ -29,6 +29,7 @@ import {
   type PlanResponse,
   type QuestionAnswer,
   type QuestionResponse,
+  type SessionEvent,
   type SessionSnapshot,
   type SessionStatus,
   type ToolInputDelta,
@@ -178,7 +179,7 @@ class DawgQuery implements Query {
   // The session, as its events tell it.
   #sessionId: string | null = null;
   #projectDir = "";
-  #early: EngineEvent[] = [];
+  #early: SessionEvent[] = [];
   #commands: CommandInfo[] = [];
   #status: SessionStatus = "idle";
   #model = "";
@@ -728,7 +729,10 @@ class DawgQuery implements Query {
       stderr: options.stderr ?? null,
     });
     const engine = this.#engine;
-    engine.client.onEvent((event) => this.#onEvent(event));
+    engine.client.onEvent((event) => {
+      // Phase 6: a query follows its session and that session's subagents, not dawgs.
+      if (isSessionEvent(event)) this.#onEvent(event);
+    });
     engine.client.onClose(() => {
       if (this.#stopRequested) return;
       const tail = engine.stderrTail();
@@ -1142,7 +1146,7 @@ class DawgQuery implements Query {
   // Events to messages
   // -------------------------------------------------------------------------------------------
 
-  #onEvent(event: EngineEvent): void {
+  #onEvent(event: SessionEvent): void {
     try {
       if (this.#sessionId === null) {
         if (this.#early.length < EARLY_EVENTS) this.#early.push(event);
@@ -1154,7 +1158,7 @@ class DawgQuery implements Query {
     }
   }
 
-  #handle(event: EngineEvent): void {
+  #handle(event: SessionEvent): void {
     if (event.payload.sessionId !== this.#sessionId) {
       // Round 8: a subagent's own session.
       if (this.#subagents.has(event.payload.sessionId)) {

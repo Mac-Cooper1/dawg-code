@@ -9,7 +9,13 @@
  *
  * It returns violations instead of throwing, so a test can print all of them at once.
  */
-import type { BackgroundTask, EngineEvent, SessionStatus } from "@dawg/protocol";
+import {
+  type BackgroundTask,
+  type EngineEvent,
+  isSessionEvent,
+  type SessionEvent,
+  type SessionStatus,
+} from "@dawg/protocol";
 
 export interface ConformanceOptions {
   /**
@@ -110,6 +116,11 @@ class Checker {
   }
 
   check(event: EngineEvent, index: number): void {
+    if (!isSessionEvent(event)) {
+      // Phase 6: a dawg's, which no session's stream ever has.
+      this.#fail(`#${index} ${event.event} belongs to no session`);
+      return;
+    }
     const p = event.payload;
     this.#label = `#${index} seq ${p.seq} ${event.event}`;
     this.#checkSeq(p.seq, index);
@@ -641,7 +652,7 @@ class Checker {
 }
 
 /** The turn an event belongs to, or null for session-level events. */
-function turnIdOf(event: EngineEvent): string | null {
+function turnIdOf(event: SessionEvent): string | null {
   switch (event.event) {
     case "session.status":
     case "session.updated":

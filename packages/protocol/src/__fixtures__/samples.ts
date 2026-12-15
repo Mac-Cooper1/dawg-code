@@ -15,6 +15,7 @@ import type {
   Usage,
 } from "../common.ts";
 import { PROTOCOL_VERSION } from "../common.ts";
+import type { Dawg, DawgStartingRole, UnreadableDawg } from "../dawgs.ts";
 import type { EventName, EventPayloadInput } from "../events.ts";
 import type { McpServerInfo } from "../mcp.ts";
 import type { PluginConfig } from "../plugin-values.ts";
@@ -758,8 +759,101 @@ const pluginSamples = {
   },
 };
 
+/** Phase 6, milestone 1: dawgs (dawgs.ts). */
+export const dawg: Dawg = {
+  id: "d-7k2m9x4q",
+  handle: "rex",
+  name: "Rex",
+  role: "Researcher",
+  description: "Finds and reads sources. Ask it when you need facts with links.",
+  picture: { kind: "drawing", drawing: "mark", color: "blue" },
+  state: "resting",
+  stateDetail: null,
+  mode: "default",
+  tools: ["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch"],
+  skills: "all",
+  model: null,
+  effort: null,
+  paused: false,
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_000,
+};
+const unreadableDawg: UnreadableDawg = {
+  id: "d-00000000",
+  problem: "newer",
+  message: "Scout was made by a newer dawg-code. Update dawg-code to use it.",
+  name: "Scout",
+  handle: "scout",
+};
+const startingRole: DawgStartingRole = {
+  id: "researcher",
+  role: "Researcher",
+  description: "Finds and reads sources.",
+  instructions: "You find things out.",
+  tools: ["Read", "Write", "Edit"],
+};
+const dawgList = { dawgs: [dawg], unreadable: [unreadableDawg] };
+const dawgBase = { dawgId: dawg.id, seq: 1, time: 1_700_000_000_000 };
+
+const dawgSamples = {
+  "dawg.list": {
+    params: {},
+    result: dawgList,
+    badParams: [],
+    badResult: { dawgs: [{ ...dawg, mode: "bypassPermissions" }], unreadable: [] },
+  },
+  "dawg.watch": {
+    params: {},
+    result: { ...dawgList, lastSeqs: { [dawg.id]: 3 } },
+    badParams: [],
+    badResult: { dawgs: [{ ...dawg, state: "asleep" }], unreadable: [], lastSeqs: {} },
+  },
+  "dawg.get": {
+    params: { dawgId: dawg.id },
+    result: { dawg, instructions: "You find things out.", instructionsProblem: null },
+    badParams: { dawgId: "../../etc" },
+    badResult: { dawg },
+  },
+  "dawg.create": {
+    params: {
+      name: "Rex",
+      description: "Finds papers on batteries.",
+      from: { kind: "startingRole" as const, id: "researcher" },
+      picture: { kind: "drawing" as const, drawing: "mark" as const, color: "blue" as const },
+    },
+    result: { dawg },
+    badParams: { name: "Rex", from: { kind: "startingRole" } },
+    badResult: { dawg: { ...dawg, id: "rex" } },
+  },
+  "dawg.update": {
+    params: { dawgId: dawg.id, role: "Librarian", mode: "acceptEdits" as const, paused: true },
+    result: { dawg: { ...dawg, role: "Librarian", paused: true, state: "paused" as const } },
+    badParams: { dawgId: dawg.id, mode: "bypassPermissions" },
+    badResult: { dawg: null },
+  },
+  "dawg.setInstructions": {
+    params: { dawgId: dawg.id, instructions: "You find papers on batteries." },
+    result: { dawg },
+    badParams: { dawgId: dawg.id },
+    badResult: {},
+  },
+  "dawg.delete": {
+    params: { dawgId: dawg.id },
+    result: {},
+    badParams: { dawgId: "rex" },
+    badResult: null,
+  },
+  "dawg.startingRoles": {
+    params: {},
+    result: { roles: [startingRole] },
+    badParams: [],
+    badResult: { roles: [{ ...startingRole, tools: "none" }] },
+  },
+};
+
 export const methodSamples: MethodSamples = {
   ...pluginSamples,
+  ...dawgSamples,
   initialize: {
     params: {
       protocolVersion: PROTOCOL_VERSION,
@@ -1897,6 +1991,14 @@ export const eventSamples: EventSamples = {
       agent: null,
       action: { kind: "click", ref: "button.save" },
     },
+  },
+  "dawg.updated": {
+    payload: { ...dawgBase, dawg, unreadable: null },
+    bad: { ...dawgBase, dawg },
+  },
+  "dawg.removed": {
+    payload: { ...dawgBase, seq: 2 },
+    bad: { ...dawgBase, dawgId: "" },
   },
   error: {
     payload: { ...base, turnId: null, error: errorInfo },

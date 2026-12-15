@@ -8,16 +8,17 @@
  * a session that is not open, are dropped: the connection holds them back until the session's
  * snapshot and replay are in (the protocol does not order a response against its events).
  */
-import type {
-  BackgroundTask,
-  CommandInfo,
-  EngineEvent,
-  PendingRequest,
-  SessionId,
-  SessionSnapshot,
-  SessionSummary,
-  SubagentInfo,
-  WorkflowRun,
+import {
+  type BackgroundTask,
+  type CommandInfo,
+  type EngineEvent,
+  isSessionEvent,
+  type PendingRequest,
+  type SessionId,
+  type SessionSnapshot,
+  type SessionSummary,
+  type SubagentInfo,
+  type WorkflowRun,
 } from "@dawg/protocol";
 import { basename } from "../lib/format.ts";
 import {
@@ -67,7 +68,9 @@ function applyInput(draft: Draft, input: ReducerInput): void {
       return;
     case "replay": {
       for (const event of input.events) {
-        if (event.payload.sessionId === input.sessionId) applyEvent(draft, event, false);
+        if (isSessionEvent(event) && event.payload.sessionId === input.sessionId) {
+          applyEvent(draft, event, false);
+        }
       }
       if (input.done) {
         const session = readSession(draft, input.sessionId);
@@ -266,6 +269,8 @@ function touch(session: MutableSession, time: number): void {
 }
 
 function applyEvent(draft: Draft, event: EngineEvent, live: boolean): void {
+  // Phase 6: the roster's events belong to no session, and the window shows no dawgs yet.
+  if (!isSessionEvent(event)) return;
   const { sessionId, seq } = event.payload;
   // The session's last event, whether or not it is open here: it is gone.
   if (event.event === "session.deleted") {

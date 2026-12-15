@@ -19,7 +19,8 @@ import {
   type ClientCapabilities,
   createClient,
   createMemoryTransportPair,
-  type EngineEvent,
+  isSessionEvent,
+  type SessionEvent,
 } from "@dawg/protocol";
 import { createModelClient } from "../../model/index.ts";
 import {
@@ -36,11 +37,11 @@ import { createEngineHost, type EngineHost, type EngineHostOptions } from "../ho
 export interface Connection {
   client: Client;
   host: EngineHost;
-  events: EngineEvent[];
+  events: SessionEvent[];
   /** Problems the client reported: events that failed the schema, and the like. */
   problems: string[];
   /** Resolves with the first event (received or still to come) that matches. */
-  waitFor(match: (e: EngineEvent) => boolean, timeoutMs?: number): Promise<EngineEvent>;
+  waitFor(match: (e: SessionEvent) => boolean, timeoutMs?: number): Promise<SessionEvent>;
   /** Events of one session, by name, streaming ones left out. */
   names(sessionId: string): string[];
 }
@@ -121,7 +122,7 @@ export async function setup(
       detachGraceMs: 0,
       ...opts.host,
     });
-    const events: EngineEvent[] = [];
+    const events: SessionEvent[] = [];
     const problems: string[] = [];
     const lastSeq = new Map<string, number>();
     const rpc = createClient(clientEnd, {
@@ -129,6 +130,8 @@ export async function setup(
       onProblem: (p) => problems.push(`${p.kind}: ${p.message}`),
     });
     rpc.onEvent((event) => {
+      // Phase 6: a roster event has no session; a test that wants one asks for it by name.
+      if (!isSessionEvent(event)) return;
       const id = event.payload.sessionId;
       const previous = lastSeq.get(id);
       if (previous !== undefined && event.payload.seq !== previous + 1) {

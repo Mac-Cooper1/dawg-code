@@ -3,17 +3,18 @@
  * connections that have it open. Every event goes through `emit`, which numbers it, folds it into
  * the state and sends it to those connections, in that order.
  */
-import type {
-  BackgroundTask,
-  CommandInfo,
-  EngineEvent,
-  EventName,
-  ModelInfo,
-  PermissionMode,
-  Prompt,
-  SessionSnapshot,
-  SessionSummary,
-  Usage,
+import {
+  type BackgroundTask,
+  type CommandInfo,
+  type EngineEvent,
+  type EventName,
+  isSessionEvent,
+  type ModelInfo,
+  type PermissionMode,
+  type Prompt,
+  type SessionSnapshot,
+  type SessionSummary,
+  type Usage,
 } from "@dawg/protocol";
 import { findMockModel } from "../shared/mock-models.ts";
 import type { MockClock } from "./api.ts";
@@ -221,6 +222,7 @@ export class MockSession {
 
   /** A stored event, already in the transcript when the engine started. */
   load(event: EngineEvent, time: number, options: { applySettings: boolean }): void {
+    if (!isSessionEvent(event)) return;
     const { sessionId: _s, seq: _q, time: _t, ...fields } = event.payload;
     if (event.event === "session.updated" && options.applySettings) {
       this.#takeSettings(event.payload, event.payload.changed);
@@ -260,6 +262,7 @@ export class MockSession {
    * actually sent, settings and usage continued from the current ones, and a decision's result.
    */
   emitRecorded(template: EngineEvent, ctx: RecordedContext): void {
+    if (!isSessionEvent(template)) return;
     const { sessionId: _s, seq: _q, time: _t, ...rest } = template.payload;
     const fields = ctx.scope.remap(rest) as Record<string, unknown>;
     switch (template.event) {

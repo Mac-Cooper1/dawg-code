@@ -1,0 +1,103 @@
+/**
+ * The protocol's methods about dawgs, for the host (../host/host.ts; Phase 6, milestone 1).
+ * Watching belongs to the connection: one that never called `dawg.watch` is sent nothing about
+ * dawgs, and one that closes stops its watch with it.
+ */
+import type { Handlers, MethodResult, RosterEvent } from "@dawg/protocol";
+import { toDawg } from "./record.ts";
+import { type DawgRoster, listResult } from "./roster.ts";
+import { STARTING_ROLES } from "./words.ts";
+
+/** One connection's watch. */
+export class RosterChannel {
+  readonly #roster: DawgRoster;
+  readonly #send: (event: RosterEvent) => void;
+  /** Answers to `dawg.watch` not sent yet, and the events that came after their lists. */
+  #answering = 0;
+  #held: RosterEvent[] = [];
+  #stop: (() => void) | null = null;
+  #closed = false;
+
+  constructor(roster: DawgRoster, send: (event: RosterEvent) => void) {
+    this.#roster = roster;
+    this.#send = send;
+  }
+
+  readonly #listener = (event: RosterEvent): void => {
+    if (this.#closed) return;
+    if (this.#answering > 0) this.#held.push(event);
+    else this.#send(event);
+  };
+
+  /** The list, for the answer to `dawg.watch`. Events go out only once that has been sent. */
+  async watch(): Promise<MethodResult<"dawg.watch">> {
+    const { answer, stop } = await this.#roster.watch(this.#listener, () => {
+      this.#answering += 1;
+    });
+    this.#stop = stop;
+    if (this.#closed) stop();
+    // The server sends the answer as soon as this resolves, before any timer or input.
+    setImmediate(() => {
+      this.#answering -= 1;
+      if (this.#answering > 0) return;
+      for (const event of this.#held.splice(0)) this.#listener(event);
+    });
+    return answer;
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#held = [];
+    this.#stop?.();
+  }
+}
+
+type DawgHandlers = Pick<
+  Handlers,
+  | "dawg.list"
+  | "dawg.watch"
+  | "dawg.get"
+  | "dawg.create"
+  | "dawg.update"
+  | "dawg.setInstructions"
+  | "dawg.delete"
+  | "dawg.startingRoles"
+>;
+
+export function dawgHandlers(roster: DawgRoster, channel: RosterChannel): DawgHandlers {
+  const { store } = roster;
+  return {
+    "dawg.list": async () => listResult(await store.list()),
+    "dawg.watch": () => channel.watch(),
+    "dawg.get": async ({ dawgId }) => {
+      const dawg = toDawg(await store.get(dawgId));
+      const { text, problem } = await store.instructions(dawgId);
+      return { dawg, instructions: text, instructionsProblem: problem };
+    },
+    "dawg.create": async (params) => {
+      const dawg = toDawg(await store.create(params));
+      await roster.changed();
+      return { dawg };
+    },
+    "dawg.update": async ({ dawgId, ...edit }) => {
+      const dawg = toDawg(await store.update(dawgId, edit));
+      await roster.changed();
+      return { dawg };
+    },
+    "dawg.setInstructions": async ({ dawgId, instructions }) => {
+      const dawg = toDawg(await store.setInstructions(dawgId, instructions));
+      await roster.changed();
+      return { dawg };
+    },
+    "dawg.delete": async ({ dawgId }) => {
+      try {
+        await store.delete(dawgId);
+      } finally {
+        // Some of its files may be left, and it is off the list all the same.
+        await roster.changed();
+      }
+      return {};
+    },
+    "dawg.startingRoles": () => ({ roles: [...STARTING_ROLES] }),
+  };
+}
