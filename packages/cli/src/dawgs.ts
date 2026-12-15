@@ -374,7 +374,7 @@ async function withOwn(
   const handle = values["--handle"];
   if (name === undefined && handle === undefined) return proposal;
   const picture = DawgPictureInputSchema.safeParse(proposal.picture);
-  return proposalOf(
+  const again = proposalOf(
     {
       name: name ?? proposal.name,
       handle: handle ?? proposal.handle,
@@ -389,6 +389,10 @@ async function withOwn(
     await store.list(),
     null,
   );
+  // Review: its texts were written out already, so the second look finds nothing to write out.
+  // What the first found stays said.
+  const writtenOut = [...new Set([...proposal.writtenOut, ...again.writtenOut])];
+  return { ...again, writtenOut };
 }
 
 export interface DawgsCliDeps {

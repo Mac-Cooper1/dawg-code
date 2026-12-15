@@ -14,8 +14,13 @@ export function isProposal(request: PermissionRequest): boolean {
   return request.dawg !== undefined || request.dawgEdit !== undefined;
 }
 
+/**
+ * What keeps a yes from being given here. A grant that cannot be given is said beside it on the
+ * card, and blocks nothing: a yes here ticks no box.
+ */
 function problemsOf(request: PermissionRequest): [string, string][] {
-  return Object.entries(request.dawg?.problems ?? request.dawgEdit?.problems ?? {});
+  const all = Object.entries(request.dawg?.problems ?? request.dawgEdit?.problems ?? {});
+  return all.filter(([field]) => !field.startsWith("grants."));
 }
 
 /** The proposal as the terminal shows it, or null for any other request. */
@@ -65,8 +70,21 @@ export function proposalAnswer(
 ): PermissionResponse | null {
   const text = line.trim();
   if (/^y(es)?$/i.test(text)) {
-    // As shown, with no grant ticked: what is not shown here cannot be chosen here.
-    return problemsOf(request).length > 0 ? null : { behavior: "allow", scope: "once" };
+    if (problemsOf(request).length > 0) return null;
+    const change = request.dawgEdit?.changes;
+    if (change === undefined) {
+      // As shown, with no grant ticked: what is not shown here cannot be chosen here.
+      return { behavior: "allow", scope: "once" };
+    }
+    // Review: a change says what text it was seen beside, so none newer is written over.
+    const suggested: Record<string, string> = {};
+    const seen: Record<string, string> = {};
+    for (const [field, texts] of Object.entries(change)) {
+      if (texts === undefined) continue;
+      suggested[field] = texts.suggested;
+      seen[field] = texts.now;
+    }
+    return { behavior: "allow", scope: "once", updatedInput: { ...suggested, seen } };
   }
   const no = /^n(o)?(?:\s+(.*))?$/is.exec(text);
   if (no === null) return null;
@@ -78,4 +96,23 @@ export function proposalAnswer(
 export function proposalAfter(request: PermissionRequest, response: PermissionResponse): string[] {
   const asked = request.dawg?.grants.length ?? 0;
   return response.behavior === "allow" && asked > 0 ? [TERMINAL.grantsLater] : [];
+}
+
+/**
+ * Review: the card after a yes was refused because a field changed since: that field's text now,
+ * as the refusal gave it, so the person sees what a yes would write over. Null for anything else.
+ */
+export function refreshedProposal(
+  request: PermissionRequest,
+  refusal: unknown,
+): PermissionRequest | null {
+  const { field, now } = (refusal ?? {}) as { field?: unknown; now?: unknown };
+  const changes = request.dawgEdit?.changes;
+  if (changes === undefined || typeof field !== "string" || typeof now !== "string") return null;
+  const texts = changes[field as keyof typeof changes];
+  if (texts === undefined || request.dawgEdit === undefined) return null;
+  return {
+    ...request,
+    dawgEdit: { ...request.dawgEdit, changes: { ...changes, [field]: { ...texts, now } } },
+  };
 }

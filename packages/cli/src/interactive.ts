@@ -38,6 +38,7 @@ import {
   proposalAnswer,
   proposalLines,
   proposalQuestion,
+  refreshedProposal,
 } from "./dawg-proposals.ts";
 import { answerElicitation } from "./elicitation.ts";
 import { cliVersion, resolvePaths } from "./engine.ts";
@@ -1122,13 +1123,25 @@ async function answer(
   try {
     switch (request.event) {
       case "permission.requested": {
-        const response = await answerPermission(request.payload, lines, view, signal);
-        await client.request("permission.respond", {
-          sessionId,
-          requestId: request.payload.request.requestId,
-          response,
-        });
-        return;
+        let payload = request.payload;
+        for (;;) {
+          const response = await answerPermission(payload, lines, view, signal);
+          try {
+            await client.request("permission.respond", {
+              sessionId,
+              requestId: payload.request.requestId,
+              response,
+            });
+            return;
+          } catch (error) {
+            // Milestone 9 (review): a yes to a dawg's proposal the engine refuses (a field changed
+            // since) leaves the card open: say why, show it as it is now, and ask again.
+            if (!isProposal(payload.request) || !(error instanceof RpcError)) throw error;
+            view.line(error.message);
+            const refreshed = refreshedProposal(payload.request, error.data);
+            if (refreshed !== null) payload = { ...payload, request: refreshed };
+          }
+        }
       }
       case "question.asked": {
         const response = await answerQuestion(request.payload, lines, view, signal);

@@ -10,6 +10,7 @@ import {
   proposalAnswer,
   proposalLines,
   proposalQuestion,
+  refreshedProposal,
 } from "./dawg-proposals.ts";
 
 const proposal: DawgProposal = {
@@ -127,5 +128,36 @@ describe("a proposal at a terminal", () => {
       "Change Rex? y = yes, n = not now (n <reason> to say why): ",
     );
     expect(proposalAfter(change, { behavior: "allow", scope: "once" })).toEqual([]);
+    // Review: a yes says what text it was seen beside, and a refusal for a newer one shows that.
+    expect(proposalAnswer("y", change)).toEqual({
+      behavior: "allow",
+      scope: "once",
+      updatedInput: {
+        role: "Lead",
+        instructions: "You lead.",
+        seen: { role: "Researcher", instructions: "You find papers." },
+      },
+    });
+    const refreshed = refreshedProposal(change, {
+      field: "instructions",
+      now: "You find papers.\nNever email anyone.",
+    });
+    expect(refreshed?.dawgEdit?.changes.instructions?.now).toBe(
+      "You find papers.\nNever email anyone.",
+    );
+    expect(proposalAnswer("y", refreshed as typeof change)).toMatchObject({
+      updatedInput: { seen: { instructions: "You find papers.\nNever email anyone." } },
+    });
+    expect(refreshedProposal(change, { field: "mode", now: "auto" })).toBeNull();
+  });
+
+  it("says beside a grant that it cannot be given, and still lets the rest be made", () => {
+    const asked = request({
+      dawg: { ...proposal, problems: { "grants.0": "This path leads to /Users/me/Documents." } },
+    });
+    expect(proposalLines(asked)?.join("\n")).toContain(
+      "    Cannot be given: This path leads to /Users/me/Documents.",
+    );
+    expect(proposalAnswer("y", asked)).toEqual({ behavior: "allow", scope: "once" });
   });
 });

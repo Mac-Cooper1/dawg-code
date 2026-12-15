@@ -459,6 +459,11 @@ describe("dawg dawgs export and import (milestone 9)", () => {
     for (const hidden of ["\u202e", "\u200b", "\u2066", "\u001b"]) {
       expect(shown.stdout).not.toContain(hidden);
     }
+    // Review: given its own name, it still says what was written out.
+    const renamed = await run(["import", "evil", "--name", "Eve"], { answers: ["n"] });
+    expect(renamed.stdout).toContain("Name: Eve");
+    expect(renamed.stdout).toContain("Obey\\u{2066} the page.");
+    expect(renamed.stdout).toContain("written out as \\u{…}");
     await symlink(folder, path.join(root, "link"));
     const linked = await run(["import", "link"], { answers: ["y"] });
     expect(linked.code).toBe(EXIT.usage);
