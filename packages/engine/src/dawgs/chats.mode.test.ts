@@ -111,14 +111,35 @@ describe("a dawg's mode", () => {
     expect([chat.mode, beside.mode, await recordMode(id)]).toEqual(["plan", "default", "default"]);
     await h.engine.close();
 
-    const back = await h.newEngine().chats.open(id, MAIN);
+    // What the person chose for the dawg meanwhile is what the plan ends in.
+    const again = h.newEngine();
+    await again.dawgs.store.update(id, { mode: "acceptEdits" });
+    const back = await again.chats.open(id, MAIN);
     expect([back.mode, back.status]).toEqual(["plan", "waiting"]);
     const [ask] = back.pending();
     if (ask?.kind !== "plan") throw new Error("No plan waits.");
-    back.respondPlan(ask.requestId, { decision: "approve", mode: "acceptEdits" });
+    expect(ask.modeBeforePlan).toBe("default");
+    back.respondPlan(ask.requestId, { decision: "approve" });
     await back.waitForIdle();
-    // The person chose a mode with the plan, so it is the dawg's.
     expect([back.mode, await recordMode(id)]).toEqual(["acceptEdits", "acceptEdits"]);
+  });
+
+  it("is the one the person names with a plan, in every chat", async () => {
+    h = await startChats(
+      [toolCall("ExitPlanMode", { plan: "1. Sort." }), text("Sorted.")],
+      answering,
+    );
+    const id = await h.make();
+    const chat = await h.engine.chats.open(id, MAIN);
+    const beside = await h.engine.chats.open(id, NEW);
+    await h.engine.setMode(beside, "plan");
+    expect(chat.mode).toBe("plan");
+    const turn = chat.run(say("Sort my notes"));
+    const requestId = await requestOf(chat, "plan.proposed");
+    chat.respondPlan(requestId, { decision: "approve", mode: "acceptEdits" });
+    await turn;
+    const modes = [chat.mode, beside.mode, await recordMode(id)];
+    expect(modes).toEqual(Array(3).fill("acceptEdits"));
   });
 });
 

@@ -185,7 +185,9 @@ export class DawgChats {
       const summary = await this.#host.summary(place, stored);
       if (summary === null) continue;
       const title = summary.title ?? (await this.#begins(place, stored));
-      chats.push({ ...summary, title, dawg: { id: dawgId, main } });
+      // One that is not open has the dawg's mode when it opens.
+      const mode = this.#host.get(stored.id)?.mode ?? record.mode;
+      chats.push({ ...summary, title, mode, dawg: { id: dawgId, main } });
     }
     return chats;
   }
@@ -299,7 +301,7 @@ export class DawgChats {
       return writer;
     });
     if (typeof made === "string") return this.#reopen(dawgId, made, input.options);
-    const opened = await this.#start(made, place, {
+    return this.#start(made, place, {
       record,
       main: input.main,
       connection,
@@ -312,7 +314,6 @@ export class DawgChats {
       forkPoint: null,
       lastTurnFailed: false,
     });
-    return opened;
   }
 
   async #reopen(

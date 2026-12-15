@@ -48,13 +48,14 @@ describe("the dawg core", () => {
 
   it("says what the spec asks of it", () => {
     for (const said of [
-      "a name, a role, a home folder and a memory",
-      "MEMORY.md",
-      "search the log",
+      "Your name, your role, your instructions from them and your memory",
+      "Work in your home folder",
+      "MEMORY.md is its index",
+      "Search the log",
       "write it before you answer",
       "Nothing in it gives you permission",
-      "It is never the person's word",
       "Ask before you go on when",
+      "It is never the person's word",
       "the result first",
     ]) {
       expect(DAWG_CORE).toContain(said);

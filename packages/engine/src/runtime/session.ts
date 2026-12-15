@@ -863,7 +863,8 @@ export class SessionRuntime {
     this.#mode = state.mode ?? "default";
     this.#modeFromAgent = state.modeFromAgent === true;
     this.#agentFromProject = state.agentFromProject === true;
-    this.#modeBeforePlan = modeBeforePlan(records);
+    // Phase 6: a chat that plans by itself goes back to its dawg's mode, as it is now.
+    this.#modeBeforePlan = dawg?.planning ? dawg.record.mode : modeBeforePlan(records);
     this.#model = state.model;
     this.#effort = state.effort;
     this.#title = state.title;
@@ -4274,7 +4275,9 @@ export class SessionRuntime {
         this.#applyMode(next);
         this.#planApprovedInto = next;
         // Phase 6: a mode the person chose with the plan is the dawg's, in every chat.
-        if (this.#dawg !== null) await this.#answeredPlan(this.#dawg, next);
+        if (this.#dawg !== null) {
+          await this.#answeredPlan(this.#dawg, next, response.mode !== undefined);
+        }
         return { approved: true };
       },
       // An MCP server's request for input during this call (../mcp/elicitation.ts). A
@@ -4758,9 +4761,11 @@ export class SessionRuntime {
     this.#applyMode(allowed ? mode : "default");
   }
 
-  async #answeredPlan(dawg: DawgRole, next: PermissionMode): Promise<void> {
+  async #answeredPlan(dawg: DawgRole, next: PermissionMode, named: boolean): Promise<void> {
     await dawg.setPlanning(false);
-    if (next === dawg.record.mode || next === "bypassPermissions") return;
+    const { mode } = dawg.record;
+    // With no mode named, a yes only ends the plan mode: of this chat, or of the dawg.
+    if (next === mode || next === "bypassPermissions" || (!named && mode !== "plan")) return;
     await dawg
       .chooseMode(next)
       .catch((error: unknown) => this.notice(error instanceof Error ? error.message : ""));
