@@ -1,0 +1,427 @@
+/* A dawg's Memory view (mockup .mem, .mnav, .mn, .mme, .nbk, .nbt, .nt, .lg, .rch, .ch, .chf):
+   the pages on the left, the page in the middle, the recent changes on the right. */
+
+/* The query's container: the grid inside it changes with its width. */
+.frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  container: memory / inline-size;
+}
+
+.memory {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.memory[data-rail="true"] {
+  grid-template-columns: 208px minmax(0, 1fr) 300px;
+}
+
+.nav {
+  min-height: 0;
+  padding: 20px 10px;
+  border-right: 1px solid var(--line);
+  overflow: auto;
+}
+
+.section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin: 0;
+  padding: 0 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.next {
+  margin-top: 18px;
+}
+
+.navItem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: var(--text);
+  text-align: left;
+}
+
+.navItem:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.navItem[data-on="true"] {
+  background: var(--active);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.navItem svg {
+  color: var(--ink-3);
+}
+
+.navText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.you {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.hint {
+  margin: 0;
+  padding: 4px 10px 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* The page. */
+
+.book {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 26px 40px 40px;
+}
+
+.top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.sub {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  font-size: var(--text);
+  text-wrap: pretty;
+}
+
+.notes {
+  max-width: 720px;
+}
+
+.heading {
+  margin: 20px 0 6px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list:first-child,
+.paragraph:first-child {
+  margin-top: 20px;
+}
+
+.list li {
+  position: relative;
+  padding: 5px 0 5px 18px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+/* The dawg's colour, or quiet ink on About you (mockup .c-me). */
+.list li::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 14px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.paragraph {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.code {
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--hover);
+}
+
+.newTag {
+  margin-left: 8px;
+  vertical-align: 1px;
+}
+
+.bare {
+  margin: 22px 0 0;
+  max-width: 520px;
+  font-size: var(--text);
+  line-height: 1.55;
+}
+
+.quiet {
+  color: var(--ink-3);
+}
+
+.away {
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--ink-2);
+}
+
+.away p {
+  margin: 0;
+}
+
+/* A day of the log. */
+
+.log {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 18px 0 0;
+  max-width: 780px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.log dt {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.log dd {
+  margin: 0;
+  padding-bottom: 8px;
+  min-width: 0;
+}
+
+.log .notes .list:first-child,
+.log .notes .paragraph:first-child {
+  margin-top: 2px;
+}
+
+.entryTitle {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* Editing. */
+
+.editor {
+  margin-top: 18px;
+  max-width: 760px;
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.area {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: var(--panel);
+  color: var(--ink);
+  resize: vertical;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.area:focus-visible {
+  outline-offset: 0;
+  border-color: var(--focus);
+}
+
+.buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.refusal {
+  margin: 8px 0 0;
+  font-size: var(--text-sm);
+  color: var(--red);
+}
+
+.stale {
+  margin-top: 16px;
+  max-width: 720px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--amber-bg);
+  color: var(--amber);
+  font-size: var(--text);
+}
+
+.stale p {
+  margin: 0;
+}
+
+.stale details {
+  margin-top: 6px;
+  color: var(--ink-2);
+}
+
+.stale summary {
+  cursor: default;
+}
+
+.draft {
+  margin: 6px 0 0;
+  max-height: 200px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  color: var(--ink);
+}
+
+/* The recent changes. */
+
+.rail {
+  min-height: 0;
+  padding: 20px 18px;
+  border-left: 1px solid var(--line);
+  overflow: auto;
+}
+
+.rail .section {
+  padding-left: 0;
+}
+
+.changes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.change {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.change:first-child {
+  border-top: 0;
+  padding-top: 6px;
+}
+
+.changeText {
+  margin: 0;
+  font-size: var(--text);
+  line-height: 1.5;
+  color: var(--ink);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.verb {
+  margin-right: 1px;
+  color: var(--ink-3);
+}
+
+.off {
+  text-decoration: line-through;
+  color: var(--ink-3);
+}
+
+.changeFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.changeButton {
+  flex: none;
+  margin: 0 -8px 0 auto;
+}
+
+.why {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* Beside the dock, or in a small window, the changes go under the page. */
+@container memory (max-width: 820px) {
+  .memory[data-rail="true"] {
+    grid-template-columns: 180px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .nav {
+    grid-row: 1 / span 2;
+  }
+
+  .rail {
+    max-height: 40%;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .book {
+    padding: 22px 24px 32px;
+  }
+}

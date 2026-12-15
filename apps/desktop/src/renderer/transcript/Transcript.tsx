@@ -32,6 +32,7 @@ import { ElicitationCard } from "../cards/ElicitationCard.tsx";
 import { PermissionCard } from "../cards/PermissionCard.tsx";
 import { PlanCard } from "../cards/PlanCard.tsx";
 import { QuestionCard } from "../cards/QuestionCard.tsx";
+import { RememberedLine } from "../dawgs/RememberedLine.tsx";
 import { hookLine, hookTone, skippedLine } from "../lib/hooks.ts";
 import { useReducedMotion } from "../markdown/index.ts";
 import type {
@@ -245,6 +246,8 @@ function renderItem(item: TranscriptItem, context: RowContext, env: TranscriptEn
       return <HookView item={item} open={opened ?? false} env={env} />;
     case "hook-skipped":
       return <HookSkippedView item={item} env={env} />;
+    case "remembered":
+      return <RememberedLine item={item} env={env} />;
   }
 }
 
@@ -263,6 +266,7 @@ const ESTIMATED_HEIGHT: Partial<Record<TranscriptItem["kind"], number>> = {
   "turn-summary": 24,
   hook: 24,
   "hook-skipped": 28,
+  remembered: 30,
 };
 const DEFAULT_HEIGHT = 120;
 /** The column's gap between items, as in Transcript.module.css. */
@@ -426,6 +430,7 @@ export function Transcript(props: TranscriptProps) {
   const hasOpenInChanges = props.onOpenInChanges !== undefined;
   const hasReview = props.onReviewProjectCode !== undefined;
   const hasSubagents = props.onOpenSubagent !== undefined;
+  const hasUndoMemory = props.onUndoMemory !== undefined;
   const env = useMemo<TranscriptEnv>(
     () => ({
       cwd: view.cwd,
@@ -447,8 +452,12 @@ export function Transcript(props: TranscriptProps) {
         ? (projectDir) => latest.current.onReviewProjectCode?.(projectDir)
         : null,
       openSubagent: hasSubagents ? (agentId) => latest.current.onOpenSubagent?.(agentId) : null,
+      undoMemory: hasUndoMemory
+        ? (dawgId, changeId) =>
+            latest.current.onUndoMemory?.(dawgId, changeId) ?? Promise.resolve(null)
+        : null,
     }),
-    [view.cwd, homeDir, hasOpenInChanges, hasReview, hasSubagents],
+    [view.cwd, homeDir, hasOpenInChanges, hasReview, hasSubagents, hasUndoMemory],
   );
 
   const permissions = usePermissions(view.items);

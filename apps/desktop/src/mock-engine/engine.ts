@@ -43,6 +43,7 @@ import { realClock } from "./clock.ts";
 import { contextText, helpText } from "./commands.ts";
 import { mockSetupItems, sortReportItems } from "./compat.ts";
 import { MockDawgChats } from "./dawg-chats.ts";
+import { rememberTurn, toRemember } from "./dawg-memory.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "./dawgs.ts";
 import { asksForElicitation, elicitationTurn } from "./elicitation.ts";
 import { type LoadedScenario, pickBranch } from "./format.ts";
@@ -165,6 +166,11 @@ class Engine implements MockEngine {
     this.#agentFiles = new MockSubagentFiles(options.homeDir);
     this.#memory = new MockMemory(options.homeDir, () => this.#clock.now());
     this.#dawgs = new MockDawgs(() => this.#clock.now(), options.dawgs ?? null);
+    // Phase 6, milestone 5: an undo is told in the chat where the change was made.
+    this.#dawgs.tellChat = (sessionId, dawgId, change) =>
+      this.#sessions
+        .get(sessionId)
+        ?.emit("memory.changed", { turnId: null, toolCallId: null, dawgId, change });
     this.#dawgChats = new MockDawgChats({
       dawgs: this.#dawgs,
       homeDir: options.homeDir,
@@ -669,6 +675,13 @@ class Engine implements MockEngine {
       "dawg.picture": (params) => this.#dawgs.picture(params.dawgId),
       "dawg.chats": (params) => ({ chats: this.#dawgChats.list(params) }),
       "dawg.openChat": (params) => this.#open(connection, this.#dawgChats.open(params)).snapshot(),
+      // Phase 6, milestone 5: a dawg's memory, and About you (dawg-memory.ts).
+      "dawg.memory": (params) => this.#dawgs.memory.view(params.dawgId),
+      "dawg.memory.read": (params) => this.#dawgs.memory.read(params),
+      "dawg.memory.write": (params) => this.#dawgs.memory.write(params),
+      "dawg.memory.undo": (params) => this.#dawgs.memory.undo(params),
+      "dawg.about": () => this.#dawgs.memory.about(),
+      "dawg.setAbout": (params) => this.#dawgs.memory.setAbout(params),
       "memory.importPreview": (params) => this.#memory.preview(params.projectDir),
       "memory.import": (params) => this.#memory.import(params.projectDir, params.hash),
       // Plugins and marketplaces (plugins.ts), round 5.
@@ -865,6 +878,12 @@ class Engine implements MockEngine {
     const ran = this.#trust.promptHookRan(session.settings.projectDir, 24);
     if (ran !== null) session.emit("hook.ran", ran);
     const text = promptText(prompt);
+    if (session.settings.dawg !== undefined && toRemember(text) !== null) {
+      // Phase 6, milestone 5: a dawg told to remember something writes it down (dawg-memory.ts).
+      const { turnId, steps } = rememberTurn(session, this.#pace.speed, text, this.#dawgs.memory);
+      this.#play(session, steps);
+      return { turnId };
+    }
     if (asksForWorkflow(text)) {
       // Round 7: a scripted Workflow call; the run goes on in the background (workflows.ts).
       const { turnId, steps } = this.#workflows.turn(session, text);
