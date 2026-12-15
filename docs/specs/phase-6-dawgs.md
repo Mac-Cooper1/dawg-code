@@ -783,6 +783,7 @@ Left:
 - Reads by the file tools, Glob and Grep run in the engine, checked by real path when the call is judged: a folder the dawg's own command swaps at that moment could still let a read through. Writes are held by the sandbox; reads are not yet. Grep's ripgrep runs outside the sandbox.
 - A dawg's commands get the engine's environment variables; a secret in them could reach a granted host.
 - `/private/tmp` and the person's own temp folder stay readable to its commands: git and the compilers need xcrun's cache there.
+- The sandbox runtime's own profile lets every sandboxed command reach the Keychain's service: one can list the names of items, and ask macOS to show the person a Keychain prompt, though not read a secret unasked. Closing it needs a change to the runtime.
 - `dawg dawgs show` (milestone 1's) does not list the grants yet; `dawg dawgs grant <handle>` does.
 
 #### Milestone 4: the tab
