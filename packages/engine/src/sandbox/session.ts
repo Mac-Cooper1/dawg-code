@@ -367,8 +367,8 @@ export class SessionSandbox {
     ];
     if (host.installDir !== null) denyWrite.push({ path: host.installDir, literal: true });
     for (const place of runtimeConvenienceWrites()) denyWrite.push({ path: place, literal: true });
-    const script =
-      tempDir === null ? input.script : `export TMPDIR=${shellQuote(tempDir)}; ${input.script}`;
+    const temp = tempDir === null ? "" : `export TMPDIR=${shellQuote(tempDir)}; `;
+    const script = `${temp}${input.script}`;
     const hosts = { allowed: [...confined.hosts], pending: [] };
     const wrapped = await host.wrap({
       script,
