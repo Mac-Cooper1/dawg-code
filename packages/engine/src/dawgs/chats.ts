@@ -46,7 +46,7 @@ import type { SessionSkills } from "../skills/session-skills.ts";
 import { readChatState, writeChatState } from "./chat-state.ts";
 import { Confinement } from "./confinement.ts";
 import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder } from "./folders.ts";
-import { checkedGrant, giveGrant, takeGrant } from "./grants.ts";
+import { checkedGrant, type GrantOptions, giveGrant, takeGrant } from "./grants.ts";
 import { DawgMemoryBook } from "./memory-book.ts";
 import { chatInstructions, chatSkills } from "./parts.ts";
 import { proposalsWaiting } from "./proposals.ts";
@@ -473,7 +473,7 @@ export class DawgChats {
           // A ticked box is given as `dawg.grant` gives one, and taken back as `dawg.revoke` does.
           dataRoot: ctx.storeRoot,
           checkGrant: (grant) => this.checkGrant(grant),
-          grant: (dawgId, grant) => this.grant(dawgId, grant),
+          grant: (dawgId, grant, leadsTo) => this.grant(dawgId, grant, { leadsTo }),
           revoke: (dawgId, grant) => this.revoke(dawgId, grant),
         },
         book: this.memory,
@@ -664,8 +664,15 @@ export class DawgChats {
    * Milestone 3: `dawg.grant`. Checked, written to the record, and in force at once in the chats
    * open here; one open elsewhere takes it at its next turn.
    */
-  async grant(dawgId: string, grant: DawgGrant): Promise<DawgGrants> {
-    const { dawg, changed } = await giveGrant(this.#roster.store, dawgId, grant, this.#places());
+  async grant(dawgId: string, grant: DawgGrant, options: GrantOptions = {}): Promise<DawgGrants> {
+    const { dawg, changed } = await giveGrant(
+      this.#roster.store,
+      dawgId,
+      grant,
+      this.#places(),
+      undefined,
+      options,
+    );
     return this.#confined(dawgId, dawg.record, changed);
   }
 

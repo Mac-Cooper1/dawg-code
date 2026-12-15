@@ -10,7 +10,8 @@
  * the card would show one place while the grant went to another. So a folder asked for by a path
  * that is not whole, holds `.` or `..`, or leads elsewhere through a link, or lies in the data root
  * by either path, is refused at its box when the card is built. At the yes it is looked at again,
- * and once given, a grant that went anywhere but the folder shown is taken back.
+ * and the look that decides where the grant goes must find the folder shown. Once given, no
+ * folder may be left with more than the person ticked for it: one that is is taken back.
  */
 import { realpath } from "node:fs/promises";
 import path from "node:path";
@@ -25,8 +26,15 @@ export interface GrantHost {
   dataRoot: string;
   /** Confinement's checks of a grant, as `dawg.grant` makes them. Throws a `DawgError`. */
   checkGrant(grant: DawgGrant): Promise<unknown>;
-  /** Gives one as `dawg.grant` does; the folders the dawg has then, by the paths kept. */
-  grant(dawgId: string, grant: DawgGrant): Promise<{ folders: readonly { path: string }[] }>;
+  /**
+   * Gives one as `dawg.grant` does; the folders the dawg has then, by the paths kept. A folder is
+   * given only if its path still leads to `leadsTo` at the look that decides where it goes.
+   */
+  grant(
+    dawgId: string,
+    grant: DawgGrant,
+    leadsTo?: string,
+  ): Promise<{ folders: readonly { path: string; access: "read" | "write" }[] }>;
   /** Takes one back as `dawg.revoke` does. */
   revoke(dawgId: string, grant: DawgGrant): Promise<unknown>;
 }
@@ -104,8 +112,8 @@ export async function giveTicked(
   grants: readonly DawgGrantAsk[],
 ): Promise<TickedOutcome> {
   const outcome: TickedOutcome = { given: [], refused: [] };
-  /** The folders given so far, each where the card showed it. */
-  const shown = new Set<string>();
+  /** Each folder given so far, where the card showed it, with the most ticked for it. */
+  const ticked = new Map<string, "read" | "write">();
   for (const grant of grants) {
     // Looked at again: a link may have been put in its way since the card.
     const problem = await grantProblem(grant, host);
@@ -114,16 +122,30 @@ export async function giveTicked(
       continue;
     }
     try {
-      const { folders } = await host.grant(dawgId, grantOf(grant));
+      const leadsTo = grant.kind === "folder" ? grant.path : undefined;
+      const { folders } = await host.grant(dawgId, grantOf(grant), leadsTo);
       if (grant.kind === "folder") {
-        shown.add(grant.path);
-        // Swapped in the moment between the look and the grant: taken back at once.
-        const elsewhere = folders.filter((folder) => !shown.has(folder.path));
-        if (elsewhere.length > 0 || !folders.some((folder) => folder.path === grant.path)) {
-          for (const folder of elsewhere) {
+        const before = ticked.get(grant.path);
+        ticked.set(grant.path, grant.write || before === "write" ? "write" : "read");
+        // Whatever happened in the moment it was given, no folder keeps more than was ticked.
+        const wider = folders.filter(({ path: kept, access }) => {
+          const most = ticked.get(kept);
+          return most === undefined || (access === "write" && most === "read");
+        });
+        if (wider.length > 0 || !folders.some((folder) => folder.path === grant.path)) {
+          for (const folder of wider) {
             await host.revoke(dawgId, { kind: "folder", path: folder.path });
+            ticked.delete(folder.path);
+            // A box given before for that folder is given no more.
+            for (const earlier of outcome.given.filter(
+              (given) => given.kind === "folder" && given.path === folder.path,
+            )) {
+              outcome.given.splice(outcome.given.indexOf(earlier), 1);
+              outcome.refused.push({ grant: earlier, why: PROPOSALS.folderMoved });
+            }
           }
-          shown.delete(grant.path);
+          if (before === undefined || !ticked.has(grant.path)) ticked.delete(grant.path);
+          else ticked.set(grant.path, before);
           outcome.refused.push({ grant, why: PROPOSALS.folderMoved });
           continue;
         }

@@ -335,6 +335,8 @@ export const GRANTS = {
   becameLink: (real: string) => `It has become a link to ${real}.`,
   notFolder: "It is not a folder.",
   // A grant refused.
+  notWhereShown: (shown: string) =>
+    `This path no longer leads to ${visibleLine(shown, 200)}, the folder that was shown, so nothing was given.`,
   notAbsolute: "Give the folder's whole path, from /.",
   noSuchFolder: (given: string) => `There is no folder ${visibleLine(given, 200)}.`,
   wholeDisk: "That is a whole disk. Grant a folder inside it.",

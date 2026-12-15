@@ -3,11 +3,11 @@
  * yes makes it so: in every mode, whatever rule, hook or auto mode says. What the card shows is
  * written out, what the person changes on it is what is saved, and the limits refuse in words.
  */
-import { mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
-import type { DawgProposal, PermissionRequest } from "@dawg/protocol";
+import type { DawgGrant, DawgProposal, PermissionRequest } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { TEST_SERVER } from "../mcp/__fixtures__/servers.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
@@ -511,7 +511,7 @@ describe("a folder a proposal asks for (review)", () => {
       // Where a link swapped in at that moment would have led.
       grant: async (_id: string, grant: { kind: string; path?: string }) => {
         given.push(String(grant.path));
-        return { folders: [{ path: "/Users/me/Documents" }] };
+        return { folders: [{ path: "/Users/me/Documents", access: "write" as const }] };
       },
       revoke: async (_id: string, grant: { kind: string; path?: string }) => {
         taken.push(String(grant.path));
@@ -526,6 +526,80 @@ describe("a folder a proposal asks for (review)", () => {
     expect(outcome.given).toEqual([]);
     expect(outcome.refused.map(({ why }) => why)).toEqual([
       "The folder at this path changed as it was granted, so nothing was given. Ask again if it is still wanted.",
+    ]);
+  });
+
+  it("never makes a folder ticked to read writable, though a link is swapped in as it is given", async () => {
+    h = await startChats([], answering);
+    const pepper = await h.make({ name: "Pepper" });
+    const work = path.join(await realpath(h.root), "work");
+    const taxes = path.join(work, "taxes");
+    const drafts = path.join(work, "drafts");
+    await mkdir(taxes, { recursive: true });
+    await mkdir(drafts, { recursive: true });
+    const chats = h.engine.chats;
+    const host = {
+      dataRoot: chats.dataRoot,
+      checkGrant: (grant: DawgGrant) => chats.checkGrant(grant),
+      revoke: (id: string, grant: DawgGrant) => chats.revoke(id, grant),
+      grant: async (id: string, grant: DawgGrant, leadsTo?: string) => {
+        // The race, won: drafts becomes a link to taxes after the last look before the grant.
+        if (grant.kind === "folder" && grant.path === drafts) {
+          await rename(drafts, `${drafts}.old`);
+          await symlink(taxes, drafts);
+        }
+        return chats.grant(id, grant, { leadsTo });
+      },
+    };
+    const outcome = await giveTicked(host, pepper, [
+      { kind: "folder", path: taxes, write: false, why: "To read your taxes" },
+      { kind: "folder", path: drafts, write: true, why: "To tidy the drafts" },
+    ]);
+    expect(outcome.given.map((grant) => grant.kind === "folder" && grant.path)).toEqual([taxes]);
+    expect(
+      outcome.refused.map(({ grant, why }) => [grant.kind === "folder" && grant.path, why]),
+    ).toEqual([
+      [
+        drafts,
+        `This path no longer leads to ${drafts}, the folder that was shown, so nothing was given.`,
+      ],
+    ]);
+    const { record } = await h.engine.dawgs.store.get(pepper);
+    expect(record.grants.folders).toEqual([{ path: taxes, access: "read" }]);
+  });
+
+  it("takes back a folder left with more than was ticked for it, and says so of its box", async () => {
+    const taken: string[] = [];
+    const folder = await realpath(tmpdir());
+    const host = {
+      dataRoot: "/nowhere/data",
+      checkGrant: async () => {},
+      // The second grant widened the first folder, whatever its own path led to.
+      grant: async (_id: string, grant: DawgGrant) => ({
+        folders: [
+          {
+            path: folder,
+            access:
+              grant.kind === "folder" && grant.path !== folder
+                ? ("write" as const)
+                : ("read" as const),
+          },
+        ],
+      }),
+      revoke: async (_id: string, grant: DawgGrant) => {
+        taken.push(grant.kind === "folder" ? grant.path : "");
+      },
+    };
+    const outcome = await giveTicked(host, "d-aaaaaaaa", [
+      { kind: "folder", path: folder, write: false, why: "" },
+      { kind: "host", host: "tally.example", why: "" },
+      { kind: "folder", path: path.dirname(folder), write: true, why: "" },
+    ]);
+    expect(taken).toEqual([folder]);
+    expect(outcome.given).toEqual([{ kind: "host", host: "tally.example", why: "" }]);
+    expect(outcome.refused.map(({ grant }) => grant.kind === "folder" && grant.path)).toEqual([
+      folder,
+      path.dirname(folder),
     ]);
   });
 });
