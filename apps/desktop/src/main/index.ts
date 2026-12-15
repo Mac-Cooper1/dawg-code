@@ -240,6 +240,7 @@ const worktrees = createWorktreeService({
   log: (message) => log(`[worktrees] ${message}`),
 });
 const terminals = createTerminalService({
+  isDawgFolder,
   spawn: createNodePtySpawner((message) => log(`[terminal] ${message}`)),
   resolveDirectory: (sessionId, dir) => workspace.resolveDirectory(sessionId, dir),
   log: (message) => log(`[terminal] ${message}`),

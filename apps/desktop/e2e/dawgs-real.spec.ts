@@ -8,7 +8,7 @@
  *
  * Last, nothing runs git in a dawg's folder (confinement review): a repository planted in a
  * dawg's home, whose config names a command, is never asked anything when its chat opens and its
- * Files, Changes and Terminal panes show.
+ * Files, Changes and Terminal panes show, and no shell starts there, from the pane or from main.
  *
  * The first run is dark, the relaunch light. A screenshot of each screen goes to
  * e2e/screenshots/dawgs (DAWG_SHOTS names another folder), named `real-…`.
@@ -373,7 +373,7 @@ test("deleting the dawg whose chat the app has open closes it first", async () =
   expect(problems).toEqual([]);
 });
 
-test("nothing runs git in a dawg's folder: its chat, its files and its changes", async () => {
+test("nothing runs in a dawg's folder: its chat, its files, its changes, no terminal", async () => {
   // A dawg's own commands may make a repository in its home, with a config that names a command.
   await makeFromRole("Builder", "Moose");
   const moose = await folderOf("Moose");
@@ -397,8 +397,28 @@ test("nothing runs git in a dawg's folder: its chat, its files and its changes",
   await expect(dock.getByText("notes.md")).toBeVisible();
   await panes.getByRole("button", { name: /^Changes/ }).click();
   await expect(dock.getByText("Not for dawgs yet")).toBeVisible();
+  // No shell starts there: a prompt that runs git would run the dawg's command as the person.
   await panes.getByRole("button", { name: "Terminal" }).click();
-  await expect(dock.getByRole("note")).toHaveText(/This is Moose’s folder/);
+  await expect(
+    dock.getByText("A terminal in Moose’s folder will come in a later version"),
+  ).toBeVisible();
+  await expect(dock.getByRole("button", { name: "New terminal" })).toHaveCount(0);
+  const newest =
+    (await chatsOf(moose.folder))
+      .sort()
+      .at(-1)
+      ?.replace(/\.jsonl$/, "") ?? "";
+  const refused = await page.evaluate(
+    async ({ sessionId, cwd }) =>
+      (window as PreloadWindow).dawgPreload?.terminal
+        .open({ sessionId, cwd, cols: 80, rows: 24 })
+        .then(
+          () => "opened",
+          (error: unknown) => String(error),
+        ),
+    { sessionId: newest, cwd: home },
+  );
+  expect(refused).toContain("runs no programs in a dawg's folder");
   // An `@` mention lists the folder's files too.
   const field = page.getByRole("textbox", { name: "Message to Moose" });
   await field.fill("@note");

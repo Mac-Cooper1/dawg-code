@@ -77,6 +77,20 @@ export function fenceForComposer(text: string): string {
 }
 
 export function TerminalPane({ sessionId }: PaneProps) {
+  // Phase 6: no shell starts in a dawg's folder (main/dawg-folders.ts): a prompt that runs
+  // `git status` would run what the dawg's own repository names. Milestone 17 decides a safe way.
+  const dawg = useChatDawgName(sessionId);
+  if (dawg !== null) {
+    return (
+      <PaneEmpty pane="terminal" title={WORDS.changesLater}>
+        {WORDS.terminalLaterText(dawg)}
+      </PaneEmpty>
+    );
+  }
+  return <SessionTerminal sessionId={sessionId} />;
+}
+
+function SessionTerminal({ sessionId }: PaneProps) {
   const theme = useAppStore((state) => state.resolvedTheme);
   const manager = useTerminalManager(theme);
   const terminals = useSyncExternalStore(manager.subscribe, () => manager.session(sessionId));
@@ -86,14 +100,6 @@ export function TerminalPane({ sessionId }: PaneProps) {
   const cwd = useAppStore((state) => state.sessions[sessionId]?.summary.cwd ?? null);
   const projectDir = useAppStore((state) => state.sessions[sessionId]?.summary.projectDir ?? null);
   const homeDir = useAppStore((state) => state.homeDir);
-  // Phase 6: a dawg's chat. The shell is the person's, in a folder the dawg writes.
-  const dawg = useChatDawgName(sessionId);
-  const dawgWarning =
-    dawg === null ? null : (
-      <p className={styles.dawgWarning} role="note">
-        {WORDS.shellInFolder(dawg)}
-      </p>
-    );
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -155,7 +161,6 @@ export function TerminalPane({ sessionId }: PaneProps) {
           Your own shell in the session’s folder. dawg sees only what you send it, and never types
           here.
         </p>
-        {dawgWarning}
         <Button
           variant="primary"
           icon="terminal"
@@ -175,7 +180,6 @@ export function TerminalPane({ sessionId }: PaneProps) {
 
   return (
     <div className={styles.pane}>
-      {dawgWarning}
       <div className={styles.bar}>
         <div className={styles.tabs}>
           {terminals.tabs.map((tab) => {

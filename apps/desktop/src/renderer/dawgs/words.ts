@@ -215,8 +215,8 @@ export const WORDS = {
   changesLater: "Not for dawgs yet",
   changesLaterText: (name: string) =>
     `What ${name} changes in its folder will show here in a later version of dawg-code.`,
-  shellInFolder: (name: string) =>
-    `This is ${name}’s folder. ${name} can change anything in it, its git settings too, so take care what you run here.`,
+  terminalLaterText: (name: string) =>
+    `A terminal in ${name}’s folder will come in a later version of dawg-code.`,
   deleteUnanswered: (name: string) =>
     `There was no answer about deleting ${name}, and it is still here. Try again in a moment.`,
   deleteUnknown: (name: string) =>
