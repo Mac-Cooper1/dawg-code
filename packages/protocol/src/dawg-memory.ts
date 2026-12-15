@@ -99,8 +99,13 @@ export const DawgMemoryVersionSchema = z.string().min(1).max(128);
 export const DawgMemoryChangeSchema = z.object({
   id: DawgMemoryChangeIdSchema,
   time: TimestampSchema,
-  /** The note, by its name in the memory folder. */
+  /** The note, by its name in the memory folder; the first of `notes` when there are several. */
   note: DawgNoteNameSchema,
+  /**
+   * Review: every note it changed, when it changed more than one. A look that finds many notes
+   * changed at once keeps them as one change, undone together.
+   */
+  notes: z.array(DawgNoteNameSchema).max(DAWG_MEMORY_LIMITS.notes).optional(),
   kind: z.enum(["added", "changed", "removed"]),
   line: z.string().max(DAWG_MEMORY_LIMITS.lineCharacters * 4),
   /**
@@ -115,6 +120,11 @@ export const DawgMemoryChangeSchema = z.object({
   chat: z.object({ sessionId: SessionIdSchema, title: z.string().nullable() }).optional(),
   /** Made by the person: an edit in the Memory view. */
   person: z.boolean().optional(),
+  /**
+   * Review: made outside any chat dawg-code can name: by another program, the person's own
+   * editor, or work started while two chats of the dawg were at work. Never true with `chat`.
+   */
+  outside: z.boolean().optional(),
   /** An undo of it stands now: the note was put back to its text before. */
   undone: z.boolean(),
   /**
@@ -197,10 +207,16 @@ export const DawgMemoryWriteMethod = {
 
 /**
  * Undoes a change, or puts back what an undo of it took away. Refused in words (`InvalidState`)
- * when the note is no longer what the change left.
+ * when the note is no longer what the change left, or when the change is no longer in the state
+ * the person saw (`undone`), so two clicks or two windows never put back what one undid.
  */
 export const DawgMemoryUndoMethod = {
-  params: z.object({ dawgId: DawgIdSchema, changeId: DawgMemoryChangeIdSchema }),
+  params: z.object({
+    dawgId: DawgIdSchema,
+    changeId: DawgMemoryChangeIdSchema,
+    /** The change as the person saw it: false to undo it, true to put it back. */
+    undone: z.boolean(),
+  }),
   result: z.object({ change: DawgMemoryChangeSchema }),
 };
 

@@ -226,7 +226,7 @@ async function undoLatest(actions: AppActions): Promise<void> {
   await vi.waitFor(() => expect(store.getState().dawgs.memory.dawgs[REX]?.listing).not.toBeNull());
   const [latest] = store.getState().dawgs.memory.dawgs[REX]?.listing?.changes ?? [];
   if (latest === undefined) throw new Error("Rex has no changes");
-  expect(await actions.undoDawgMemory(REX, latest.id)).toBeNull();
+  expect(await actions.undoDawgMemory(REX, latest.id, latest.undone)).toBeNull();
 }
 
 /** About, read, changed and saved. */

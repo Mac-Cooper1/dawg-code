@@ -35,5 +35,7 @@ export interface TranscriptEnv {
    * with the engine's words when it refused, else null. Null where it cannot be done; the
    * button is hidden then.
    */
-  undoMemory: ((dawgId: string, changeId: string) => Promise<string | null>) | null;
+  undoMemory:
+    | ((dawgId: string, changeId: string, undone: boolean) => Promise<string | null>)
+    | null;
 }

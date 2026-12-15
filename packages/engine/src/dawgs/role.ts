@@ -28,8 +28,7 @@ import { DAWG_CORE, memoryChangedNote, memoryText, movedNote, ownText, tidyNote 
 import { readStart } from "./files.ts";
 import { HOME_DIR, isItself, MEMORY_DIR } from "./folders.ts";
 import { type DawgIndex, digestOf, logSummary, readIndex } from "./memory.ts";
-import type { ChatPlace, DawgMemoryBook } from "./memory-book.ts";
-import { compareNotes, lookAtNotes, type NoteState, type NotesState } from "./memory-notes.ts";
+import type { ChatLink, ChatPlace, DawgMemoryBook } from "./memory-book.ts";
 import type { DawgRecord } from "./record.ts";
 import type { DawgStore } from "./store.ts";
 import { CHAT } from "./words.ts";
@@ -50,6 +49,10 @@ export interface ChatSession {
   title(): string | null;
   /** Emits `memory.changed` in the chat. */
   tell(fields: Omit<EventPayloadInput<"memory.changed">, "sessionId" | "seq" | "time">): void;
+  /** Review: a turn runs, or work the chat started runs in the background. */
+  working(): boolean;
+  /** Review: work the chat started in the background ran at some time since `time`. */
+  backgroundSince(time: number): boolean;
 }
 
 let texts: string | null = null;
@@ -114,11 +117,11 @@ export class DawgRole {
   #shown = digestOf("");
   /** This opening offers fewer tools than the dawg has (a program's choice): not kept. */
   #narrowed = false;
-  /** Milestone 5: the book, the session this is the chat of, and the notes as last looked at. */
+  /** Milestone 5: the book, the session this is the chat of, and how the book knows it. */
   readonly #book: DawgMemoryBook | null;
   #chat: ChatSession | null = null;
+  #link: ChatLink | null = null;
   #detach: (() => void) | null = null;
-  #notes: NotesState | null = null;
 
   private constructor(input: DawgRoleInput, state: ChatState) {
     this.id = input.record.id;
@@ -292,7 +295,7 @@ export class DawgRole {
     const folder = this.memoryFolder();
     const index = folder === null ? null : await readIndex(folder);
     const notes = this.#tidy(index);
-    await this.#lookAgain();
+    await this.#look({ turnId: null, toolCallId: null, wrote: new Set(), between: true });
     await this.keep();
     return notes;
   }
@@ -314,8 +317,8 @@ export class DawgRole {
     notes.push(...this.#tidy(index));
     if (notes.length > 0 || tidy !== this.#state.tidy) await this.keep();
     await this.#readRecord();
-    // Milestone 5: what changed in memory since is not this chat's doing.
-    await this.#lookAgain();
+    // Milestone 5: what changed in memory since the chat last looked, kept as from where it came.
+    await this.#look({ turnId: null, toolCallId: null, wrote: new Set(), between: true });
     return notes;
   }
 
@@ -378,16 +381,20 @@ export class DawgRole {
     if (ran.length === 0) return;
     // The call that made a change, when one alone can have: the one that wrote in memory, or the
     // only one that ran.
-    const writers = executed.filter(({ touched }) =>
-      touched.written.some((f) => this.#inMemory(f)),
-    );
+    const written = (call: ExecutedCall) => call.touched.written.flatMap((f) => this.#note(f));
+    const writers = executed.filter((call) => written(call).length > 0);
     const one =
       writers.length === 1
         ? writers[0]
         : ran.length === 1
           ? executed.find(({ durationMs }) => durationMs !== null)
           : undefined;
-    await this.#compare({ turnId, toolCallId: one?.call.id ?? null }).catch(() => {});
+    await this.#look({
+      turnId,
+      toolCallId: one?.call.id ?? null,
+      wrote: new Set(executed.flatMap(written)),
+      between: false,
+    });
   }
 
   /**
@@ -395,37 +402,26 @@ export class DawgRole {
    * batch it never finished. Never throws.
    */
   async turnEnded(turnId: string, completed: boolean): Promise<void> {
-    if (!completed) await this.#compare({ turnId, toolCallId: null }).catch(() => {});
+    if (completed) return;
+    await this.#look({ turnId, toolCallId: null, wrote: new Set(), between: false });
   }
 
-  /** Whether a file is in the memory folder. */
-  #inMemory(file: string): boolean {
+  /** The note a file is, by its name, when it is one directly in the memory folder. */
+  #note(file: string): string[] {
     const folder = this.memoryFolder();
-    if (folder === null) return false;
+    if (folder === null) return [];
     const real = realPathOf(path.resolve(this.home, file));
     const memory = realPathOf(folder);
-    return real !== null && memory !== null && path.dirname(real) === memory;
+    return real !== null && memory !== null && path.dirname(real) === memory
+      ? [path.basename(real)]
+      : [];
   }
 
-  /** Looks at the notes, and keeps what changed since the last look as this chat's. */
-  async #compare(at: ChatPlace): Promise<void> {
-    const folder = this.memoryFolder();
-    const before = this.#notes;
-    if (folder === null || this.#book === null || this.#chat === null) return;
-    const after = await lookAtNotes(folder, before ?? undefined);
-    this.#notes = after;
-    if (before === null) return;
-    const changes = compareNotes(before, after);
-    if (changes.length === 0) return;
-    const { sessionId } = this.#chat;
-    await this.#book.fromChat(this.id, { sessionId, title: this.#chat.title(), ...at, changes });
-  }
-
-  /** The notes as they are now, without taking them for this chat's doing. */
-  async #lookAgain(): Promise<void> {
-    const folder = this.memoryFolder();
-    if (folder === null || this.#book === null) return;
-    this.#notes = await lookAtNotes(folder, this.#notes ?? undefined).catch(() => this.#notes);
+  /** The book looks at the notes for this chat, and keeps what changed. Never throws. */
+  async #look(at: Omit<Parameters<DawgMemoryBook["look"]>[1], "link">): Promise<void> {
+    const link = this.#link;
+    if (this.memoryFolder() === null || this.#book === null || link === null) return;
+    await this.#book.look(this.id, { ...at, link }).catch(() => {});
   }
 
   // The chat's session (milestone 5) -------------------------------------------------------------
@@ -434,13 +430,16 @@ export class DawgRole {
   attach(chat: ChatSession): void {
     this.#chat = chat;
     this.#detach?.();
-    this.#detach =
-      this.#book?.attach({
-        dawgId: this.id,
-        sessionId: chat.sessionId,
-        tell: (change, at) => this.#tell(change, at),
-        took: (notes) => this.#took(notes),
-      }) ?? null;
+    const link: ChatLink = {
+      dawgId: this.id,
+      sessionId: chat.sessionId,
+      title: () => chat.title(),
+      tell: (change, at) => this.#tell(change, at),
+      working: () => chat.working(),
+      backgroundSince: (time) => chat.backgroundSince(time),
+    };
+    this.#link = link;
+    this.#detach = this.#book?.attach(link) ?? null;
   }
 
   /** The chat closed. */
@@ -460,23 +459,13 @@ export class DawgRole {
   }
 
   #tell(change: DawgMemoryChange, at: ChatPlace): void {
-    this.#chat?.tell({ ...at, dawgId: this.id, change });
+    // Named one by one: an event crosses to the window by structured clone, which takes no function.
+    this.#chat?.tell({ turnId: at.turnId, toolCallId: at.toolCallId, dawgId: this.id, change });
     const told = { ...this.#state.told, [change.id]: change.undone };
     const ids = Object.keys(told);
     for (const id of ids.slice(0, Math.max(0, ids.length - MAX_TOLD))) delete told[id];
     this.#state.told = told;
     void this.keep();
-  }
-
-  /** Another hand changed these notes: this chat takes them as they are, not as its own. */
-  #took(notes: ReadonlyMap<string, NoteState | null>): void {
-    if (this.#notes === null) return;
-    const next = new Map(this.#notes);
-    for (const [name, state] of notes) {
-      if (state === null) next.delete(name);
-      else next.set(name, state);
-    }
-    this.#notes = next;
   }
 
   /**

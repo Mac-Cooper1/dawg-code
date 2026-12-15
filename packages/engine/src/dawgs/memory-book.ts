@@ -2,17 +2,25 @@
  * A dawg's memory as the person sees and corrects it (Phase 6, milestone 5): the Memory view's
  * methods, the changes its chats make, and undo. One per engine, beside its chats (./chats.ts).
  *
- * - A chat compares its dawg's notes around each batch of calls that may have written them
- *   (./role.ts) and gives what changed to `fromChat`, which keeps it (./memory-changes.ts), says it
- *   in the chat's transcript (`memory.changed`) and tells the roster's watchers.
- * - The person's edits and undos are changes too, made by the person. The chats open here are
- *   told what a note is now after one, so they never take the person's change for their own.
- * - Undo puts back the bytes before a change only while the note is still what the change left,
- *   and is refused in words otherwise. The chat the change was made in hears of it at once when it
- *   is open here, and when it opens again otherwise (`madeIn`).
- * - Work on one dawg's memory goes one step after another in this process. Another process may
- *   write meanwhile: a note is compared just before it is written over, and a change of the other's
- *   that slips between is written over as an editor would.
+ * - **A look never takes a change silently** (review). Every look compares the memory folder with
+ *   what dawg-code last knew of it (`notes.json`, ./memory-changes.ts), whoever looks and why, and
+ *   keeps every difference it finds. A chat looks after each batch of calls, at the start of each
+ *   turn and at the end of one that did not finish (./role.ts); the Memory view looks when it
+ *   lists the notes while no chat of the dawg is at work.
+ * - **Where a change was made.** It is a chat's when that chat's own calls wrote the note, or when
+ *   no other chat of the dawg is at work and the chat itself was (in a batch, or with work it left
+ *   running). Otherwise it was made outside a chat. What a chat started that outlives its batch
+ *   (a background command, a monitor, a background subagent) is the chat's while nothing else is
+ *   at work. Differences found when an engine first looks at a dawg are from outside.
+ * - **Many notes at once** are one change, so a flood of notes pushes out no older change: a look
+ *   keeps at most three changes for each place, the index apart.
+ * - The person's edits and undos are changes too, made by the person, and the folder is looked at
+ *   first so that nothing else pending is taken for theirs.
+ * - Undo puts back the bytes before a change only while every note is still what the change left,
+ *   only when the change is as the person saw it, and is refused in words otherwise. The chat the
+ *   change was made in hears of it at once when it is open here, and when it opens otherwise.
+ * - Work on one dawg's memory goes one step after another in this process. Another process that
+ *   looks writes `notes.json` too, and a look that finds it changed takes it as its start.
  */
 import { lstat, readdir, rm } from "node:fs/promises";
 import path from "node:path";
@@ -24,25 +32,33 @@ import {
   type MethodResult,
   visibleLine,
 } from "@dawg/protocol";
-import { readSmallFile, replaceFile, textOf } from "./files.ts";
+import { readSmallFile, readText, replaceFile, textOf } from "./files.ts";
 import { CHANGES_DIR, isItself, LOG_DIR, MEMORY_DIR, madeFolder } from "./folders.ts";
 import {
+  type ChangeItem,
   type ChangeSide,
   ChangeStore,
+  cannotUndo,
   chainOf,
   foldChanges,
+  KNOWN_FILE,
   newChangeId,
   type StoredChange,
   shownChange,
 } from "./memory-changes.ts";
 import {
+  type ChangeWords,
+  compareNotes,
   describeChange,
   digestOfBytes,
-  lookAtNote,
+  lookAtNotes,
   NO_NOTE,
   type NoteChange,
   type NoteState,
+  type NotesState,
   noteNames,
+  noteOf,
+  noteStamp,
 } from "./memory-notes.ts";
 import { ABOUT_FILE } from "./role.ts";
 import type { DawgRoster } from "./roster.ts";
@@ -52,10 +68,12 @@ import { CHAT, MEMORY } from "./words.ts";
 /** ABOUT.md is read this far to tell its version; a chat reads its first 8 KB. */
 const MAX_ABOUT_READ = 1024 * 1024;
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.md$/;
+/** One look keeps at most this many changes of single notes for one place; more are one change. */
+const SEPARATE = 3;
 
 const refused = (message: string) => new DawgError("InvalidState", message);
 
-/** Where a chat's change was made, for its line. */
+/** Where in a chat a change was made, for its line. */
 export interface ChatPlace {
   turnId: string | null;
   toolCallId: string | null;
@@ -65,17 +83,37 @@ export interface ChatPlace {
 export interface ChatLink {
   readonly dawgId: string;
   readonly sessionId: string;
+  title(): string | null;
   /** Says a change made in this chat in its transcript, as it stands now. */
   tell(change: DawgMemoryChange, at: ChatPlace): void;
-  /** Another hand changed these notes (null: gone): what they are now, not this chat's doing. */
-  took(notes: ReadonlyMap<string, NoteState | null>): void;
+  /** A turn runs, or work it started runs in the background. */
+  working(): boolean;
+  /** Work it started in the background ran at some time since `time`, or still runs. */
+  backgroundSince(time: number): boolean;
 }
 
-/** A chat's changes as it gives them. */
-export interface ChatChanges extends ChatPlace {
-  sessionId: string;
-  title: string | null;
-  changes: readonly NoteChange[];
+/** A chat's look at its dawg's notes. */
+export interface ChatLook extends ChatPlace {
+  link: ChatLink;
+  /** The notes its own calls wrote, by name. */
+  wrote: ReadonlySet<string>;
+  /** At the start of a turn: nothing of the chat ran since its last look but what it left running. */
+  between: boolean;
+}
+
+/** Who made a change. */
+type Place =
+  | { kind: "chat"; link: ChatLink; at: ChatPlace }
+  | { kind: "person"; undoes?: string }
+  | { kind: "outside" };
+
+const OUTSIDE: Place = { kind: "outside" };
+
+/** What this engine knows of one dawg's notes. */
+interface Known {
+  notes: NotesState;
+  /** The stamp of `notes.json` as this engine last wrote or read it. */
+  file: string | null;
 }
 
 function side(state: NoteState | null): ChangeSide {
@@ -84,10 +122,13 @@ function side(state: NoteState | null): ChangeSide {
   return { digest: state.digest, state: state.kind === "long" ? "long" : "other" };
 }
 
-/** A text kind of note whose bytes were not kept (longer than undo keeps) is said as long. */
-function sideBefore(state: NoteState | null): ChangeSide {
-  const before = side(state);
-  return before.state === "kept" && state?.bytes === null ? { ...before, state: "long" } : before;
+function sameNotes(a: NotesState, b: NotesState): boolean {
+  if (a.size !== b.size) return false;
+  for (const [name, note] of a) {
+    const other = b.get(name);
+    if (other?.digest !== note.digest || other.stamp !== note.stamp) return false;
+  }
+  return true;
 }
 
 export class DawgMemoryBook {
@@ -96,6 +137,9 @@ export class DawgMemoryBook {
   readonly #now: () => number;
   readonly #newId: () => string;
   readonly #links = new Set<ChatLink>();
+  /** When each chat last looked. */
+  readonly #looked = new Map<ChatLink, number>();
+  readonly #known = new Map<string, Known>();
   readonly #queues = new Map<string, Promise<unknown>>();
 
   constructor(input: {
@@ -117,8 +161,11 @@ export class DawgMemoryBook {
   /** A chat open here, until the function it gives back is called. */
   attach(link: ChatLink): () => void {
     this.#links.add(link);
+    // Work it started before it opened here is no work of this opening's.
+    this.#looked.set(link, this.#now());
     return () => {
       this.#links.delete(link);
+      this.#looked.delete(link);
     };
   }
 
@@ -147,11 +194,176 @@ export class DawgMemoryBook {
     return { name: record.name, memory: isItself(this.#dataRoot, memory) ? memory : null };
   }
 
+  /** Whether a chat of the dawg other than `except` is at work here. */
+  #othersWorking(dawgId: string, except: ChatLink | null): boolean {
+    for (const link of this.#links) {
+      if (link.dawgId === dawgId && link !== except && link.working()) return true;
+    }
+    return false;
+  }
+
+  // Looking --------------------------------------------------------------------------------------
+
+  /** A chat's look: what changed since the last look is kept, as the chat's or from outside. */
+  look(dawgId: string, look: ChatLook): Promise<void> {
+    return this.#inTurn(dawgId, async () => {
+      const since = this.#looked.get(look.link) ?? this.#now();
+      this.#looked.set(look.link, this.#now());
+      const chat: Place = { kind: "chat", link: look.link, at: look };
+      const others = this.#othersWorking(dawgId, look.link);
+      await this.#look(dawgId, (name) => {
+        if (look.wrote.has(name)) return chat;
+        if (others) return OUTSIDE;
+        if (look.between && !look.link.backgroundSince(since)) return OUTSIDE;
+        return chat;
+      });
+    });
+  }
+
+  /**
+   * Compares the notes with what is known of them, and keeps each difference where `placeOf`
+   * says it was made. Differences with what another process or an earlier run knew last are from
+   * outside. Gives the notes as they are now; null when the folder cannot be used.
+   */
+  async #look(dawgId: string, placeOf: (note: string) => Place): Promise<NotesState | null> {
+    const memory = this.#memoryDir(dawgId);
+    if (!isItself(this.#dataRoot, memory)) return null;
+    const store = this.#changes(dawgId);
+    const ours = this.#known.get(dawgId);
+    const file = await noteStamp(store.folder, KNOWN_FILE);
+    let start: NotesState;
+    let fresh = false;
+    if (ours !== undefined && ours.file === file) {
+      start = ours.notes;
+    } else {
+      const saved = await store.known();
+      if (saved === null) {
+        start = ours?.notes ?? (await lookAtNotes(memory));
+      } else {
+        // What another process (or an earlier run) knew; the bytes this one has where they agree.
+        start = new Map(
+          [...saved].map(([name, note]) => {
+            const mine = ours?.notes.get(name);
+            return [name, mine?.digest === note.digest ? mine : note];
+          }),
+        );
+        fresh = ours === undefined;
+      }
+    }
+    const now = await lookAtNotes(memory, start);
+    const changes = compareNotes(start, now);
+    await this.#record(dawgId, changes, fresh ? () => OUTSIDE : placeOf);
+    await this.#keepKnown(dawgId, now, file);
+    if (changes.length > 0) await this.#roster.memoryChanged();
+    return now;
+  }
+
+  /** Keeps what is known of the notes, here and on disk for the next look anywhere. */
+  async #keepKnown(dawgId: string, notes: NotesState, file: string | null): Promise<void> {
+    const ours = this.#known.get(dawgId);
+    let stamp = file;
+    if (ours === undefined || !sameNotes(ours.notes, notes) || ours.file !== file) {
+      const store = this.#changes(dawgId);
+      if (await madeFolder(this.#dataRoot, store.folder).catch(() => false)) {
+        await store.keepKnown(notes).catch(() => {});
+        stamp = await noteStamp(store.folder, KNOWN_FILE);
+      }
+    }
+    this.#known.set(dawgId, { notes, file: stamp });
+  }
+
+  /**
+   * Keeps changes: for each place, single notes while there are at most `SEPARATE` of them, else
+   * the index alone and every other note as one change. Each kept change made in a chat is said
+   * there.
+   */
+  async #record(dawgId: string, changes: readonly NoteChange[], placeOf: (note: string) => Place) {
+    const byPlace = new Map<string, { place: Place; changes: NoteChange[] }>();
+    for (const change of changes) {
+      const place = placeOf(change.name);
+      const key = place.kind === "chat" ? `chat:${place.link.sessionId}` : place.kind;
+      const group = byPlace.get(key) ?? { place, changes: [] };
+      group.changes.push(change);
+      byPlace.set(key, group);
+    }
+    for (const { place, changes: some } of byPlace.values()) {
+      const groups =
+        some.length <= SEPARATE
+          ? some.map((one) => [one])
+          : [
+              ...some.filter(({ name }) => name === DAWG_MEMORY_INDEX).map((one) => [one]),
+              some.filter(({ name }) => name !== DAWG_MEMORY_INDEX),
+            ];
+      for (const group of groups) {
+        const kept = await this.#keep(dawgId, group, place).catch(() => null);
+        if (kept === null || place.kind !== "chat") continue;
+        const { turnId, toolCallId } = place.at;
+        place.link.tell(shownChange({ first: kept, last: kept, undone: false }), {
+          turnId,
+          toolCallId,
+        });
+      }
+    }
+  }
+
+  /** Keeps one change of one note or several; null when there is nowhere to keep it. */
+  async #keep(dawgId: string, changes: readonly NoteChange[], place: Place) {
+    const folder = path.join(this.#store.folder(dawgId), CHANGES_DIR);
+    if (changes.length === 0 || !(await madeFolder(this.#dataRoot, folder).catch(() => false))) {
+      return null;
+    }
+    // At most `undoBytes` kept in all: past that the change cannot be undone.
+    let room = DAWG_MEMORY_LIMITS.undoBytes;
+    const before: (Buffer | null)[] = [];
+    const items: ChangeItem[] = changes.map(({ name, before: was, after }) => {
+      let sideBefore = side(was);
+      const bytes = was?.bytes ?? null;
+      if (sideBefore.state === "kept") {
+        // A text seen by its stamp alone (since a restart) was never read: its bytes are unknown.
+        const size = Number(was?.stamp.split(":")[2] ?? 0);
+        if (bytes === null && size <= DAWG_MEMORY_LIMITS.undoBytes) {
+          sideBefore = { ...sideBefore, state: "unknown" };
+        } else if (bytes === null || bytes.length > room) {
+          sideBefore = { ...sideBefore, state: "long" };
+        } else room -= bytes.length;
+      }
+      before.push(sideBefore.state === "kept" ? bytes : null);
+      return { note: name, before: sideBefore, after: side(after) };
+    });
+    const [one] = changes;
+    const words: ChangeWords =
+      changes.length === 1 && one !== undefined
+        ? describeChange(one)
+        : { kind: "changed", line: MEMORY.notesChanged(changes.length), about: "note" };
+    const stored: StoredChange = {
+      v: 1,
+      id: this.#newId(),
+      time: this.#now(),
+      ...words,
+      ...(place.kind === "chat"
+        ? {
+            chat: { sessionId: place.link.sessionId, title: titleOf(place.link.title()) },
+            turnId: place.at.turnId,
+            toolCallId: place.at.toolCallId,
+          }
+        : {}),
+      ...(place.kind === "person" ? { person: true } : {}),
+      ...(place.kind === "outside" ? { outside: true } : {}),
+      undoes: place.kind === "person" ? (place.undoes ?? null) : null,
+      items,
+    };
+    await new ChangeStore(folder).add(stored, before);
+    return stored;
+  }
+
   // The Memory view ------------------------------------------------------------------------------
 
-  /** `dawg.memory`. */
+  /** `dawg.memory`. Looks first while no chat of the dawg is at work. */
   async view(dawgId: string): Promise<MethodResult<"dawg.memory">> {
     const { name, memory } = await this.#dawg(dawgId);
+    if (memory !== null && !this.#othersWorking(dawgId, null)) {
+      await this.#inTurn(dawgId, () => this.#look(dawgId, () => OUTSIDE)).catch(() => null);
+    }
     const changes = foldChanges(await this.#changes(dawgId).all())
       .slice(0, DAWG_MEMORY_LIMITS.changes)
       .map(shownChange);
@@ -221,16 +433,24 @@ export class DawgMemoryBook {
       if (now.text === null && names.length >= DAWG_MEMORY_LIMITS.notes) {
         throw refused(MEMORY.tooManyNotes);
       }
-      const before = await lookAtNote(memory, note);
+      // Whatever else changed is kept first, so that none of it is taken for the person's.
+      const known = await this.#look(dawgId, () => OUTSIDE).catch(() => null);
+      if (known === null) throw refused(MEMORY.noFolder(name));
       await replaceFile(file, bytes);
-      const after = await lookAtNote(memory, note);
-      const change = await this.#keep(dawgId, { name: note, before, after }, { person: true });
-      this.#tookNotes(dawgId, null, new Map([[note, after]]));
+      // What was written, as written: no read after it can take another's change for this one.
+      const after = noteOf(bytes, (await noteStamp(memory, note)) ?? "");
+      const before = known.get(note) ?? null;
+      const change = await this.#keep(dawgId, [{ name: note, before, after }], { kind: "person" });
+      await this.#keepKnown(
+        dawgId,
+        new Map([...known, [note, after]]),
+        this.#known.get(dawgId)?.file ?? null,
+      );
       await this.#roster.memoryChanged();
       return {
         written: true,
         text,
-        version: after?.digest ?? NO_NOTE,
+        version: after.digest,
         change:
           change === null ? null : shownChange({ first: change, last: change, undone: false }),
       };
@@ -239,45 +459,63 @@ export class DawgMemoryBook {
 
   /**
    * `dawg.memory.undo`: undoes the last of a change's chain of undos, so the change is undone, or
-   * put back after an undo. The change may be named by any change of its chain.
+   * put back after an undo. The change may be named by any change of its chain. `undone` is the
+   * state the person saw: a request made on an older view is refused.
    */
-  undo(dawgId: string, changeId: string): Promise<MethodResult<"dawg.memory.undo">> {
+  undo(
+    dawgId: string,
+    changeId: string,
+    undone: boolean,
+  ): Promise<MethodResult<"dawg.memory.undo">> {
     return this.#inTurn(dawgId, async () => {
       const { name } = await this.#dawg(dawgId);
       const store = this.#changes(dawgId);
-      const chain = chainOf(await store.all(), changeId);
-      if (chain === null) throw refused(MEMORY.noSuchChange);
-      const { last } = chain;
-      const why = shownChange(chain).cannotUndo;
-      if (why !== null) throw refused(why);
       const memory = this.#memoryDir(dawgId);
       // A command may have taken the whole folder away: putting a note back makes it again.
       if (!(await madeFolder(this.#dataRoot, memory).catch(() => false))) {
         throw refused(MEMORY.noFolder(name));
       }
-      const file = path.join(memory, last.note);
-      const now = await lookAtNote(memory, last.note);
-      if ((now?.digest ?? NO_NOTE) !== last.after.digest)
-        throw refused(MEMORY.changedSince(last.note));
-      if (last.before.state === "kept") {
-        const bytes = await store.before(last.id);
-        if (bytes === null) throw refused(MEMORY.notKept);
-        await replaceFile(file, bytes);
-      } else {
-        await rm(file, { force: true });
+      const known = await this.#look(dawgId, () => OUTSIDE).catch(() => null);
+      if (known === null) throw refused(MEMORY.noFolder(name));
+      const chain = chainOf(await store.all(), changeId);
+      if (chain === null) throw refused(MEMORY.noSuchChange);
+      if (chain.undone !== undone) {
+        throw refused(chain.undone ? MEMORY.alreadyUndone : MEMORY.alreadyBack);
       }
-      const after = await lookAtNote(memory, last.note);
-      const undo = await this.#keep(
-        dawgId,
-        { name: last.note, before: now, after },
-        { person: true, undoes: last.id },
-      );
-      this.#tookNotes(dawgId, null, new Map([[last.note, after]]));
-      const folded = chainOf(await store.all(), chain.first.id) ?? {
-        ...chain,
-        ...(undo === null ? {} : { last: undo }),
-        undone: !chain.undone,
-      };
+      const { last } = chain;
+      const why = cannotUndo(last);
+      if (why !== null) throw refused(why);
+      // Every note must still be what the change left, and every kept text what it was.
+      const back: { note: string; bytes: Buffer | null }[] = [];
+      for (const [n, item] of last.items.entries()) {
+        const now = known.get(item.note) ?? null;
+        if ((now?.digest ?? NO_NOTE) !== item.after.digest) {
+          throw refused(MEMORY.changedSince(item.note));
+        }
+        if (item.before.state === "none") {
+          back.push({ note: item.note, bytes: null });
+          continue;
+        }
+        const bytes = await store.before(last.id, n);
+        if (bytes === null || digestOfBytes(bytes) !== item.before.digest) {
+          throw refused(MEMORY.notKept);
+        }
+        back.push({ note: item.note, bytes });
+      }
+      const next = new Map(known);
+      const changes: NoteChange[] = [];
+      for (const { note, bytes } of back) {
+        const file = path.join(memory, note);
+        if (bytes === null) await rm(file, { force: true });
+        else await replaceFile(file, bytes);
+        const after = bytes === null ? null : noteOf(bytes, (await noteStamp(memory, note)) ?? "");
+        changes.push({ name: note, before: known.get(note) ?? null, after });
+        if (after === null) next.delete(note);
+        else next.set(note, after);
+      }
+      await this.#keep(dawgId, changes, { kind: "person", undoes: last.id });
+      await this.#keepKnown(dawgId, next, this.#known.get(dawgId)?.file ?? null);
+      const folded = chainOf(await store.all(), chain.first.id) ?? { ...chain, undone: !undone };
       const shown = shownChange(folded);
       const { first } = folded;
       if (first.chat !== undefined) {
@@ -289,30 +527,6 @@ export class DawgMemoryBook {
       await this.#roster.memoryChanged();
       return { change: shown };
     });
-  }
-
-  // From the chats -------------------------------------------------------------------------------
-
-  /** What a chat changed in its dawg's memory: kept, said in the chat, and told. Never throws. */
-  fromChat(dawgId: string, made: ChatChanges): Promise<void> {
-    return this.#inTurn(dawgId, async () => {
-      const notes = new Map<string, NoteState | null>();
-      for (const change of made.changes) {
-        notes.set(change.name, change.after);
-        const kept = await this.#keep(dawgId, change, {
-          chat: { sessionId: made.sessionId, title: made.title },
-          turnId: made.turnId,
-          toolCallId: made.toolCallId,
-        }).catch(() => null);
-        if (kept === null) continue;
-        const shown = shownChange({ first: kept, last: kept, undone: false });
-        for (const link of this.#links) {
-          if (link.sessionId === made.sessionId) link.tell(shown, made);
-        }
-      }
-      this.#tookNotes(dawgId, made.sessionId, notes);
-      await this.#roster.memoryChanged();
-    }).catch(() => {});
   }
 
   /** The changes made in one chat, as they stand, with where in the chat each was made. */
@@ -327,44 +541,6 @@ export class DawgMemoryBook {
         change: shownChange(chain),
         at: { turnId: chain.first.turnId ?? null, toolCallId: chain.first.toolCallId ?? null },
       }));
-  }
-
-  /** The other chats of the dawg open here learn what the notes are now. */
-  #tookNotes(dawgId: string, except: string | null, notes: ReadonlyMap<string, NoteState | null>) {
-    for (const link of this.#links) {
-      if (link.dawgId === dawgId && link.sessionId !== except) link.took(notes);
-    }
-  }
-
-  /** Keeps one change; null when there is nowhere to keep it. */
-  async #keep(
-    dawgId: string,
-    change: NoteChange,
-    where: Pick<StoredChange, "chat" | "person" | "turnId" | "toolCallId"> & {
-      undoes?: string;
-    },
-  ): Promise<StoredChange | null> {
-    const folder = path.join(this.#store.folder(dawgId), CHANGES_DIR);
-    if (!(await madeFolder(this.#dataRoot, folder).catch(() => false))) return null;
-    const words = describeChange(change);
-    const { chat } = where;
-    const stored: StoredChange = {
-      v: 1,
-      id: this.#newId(),
-      time: this.#now(),
-      note: change.name,
-      ...words,
-      ...(chat === undefined ? {} : { chat: { ...chat, title: titleOf(chat.title) } }),
-      ...(where.person === true ? { person: true } : {}),
-      ...(where.turnId === undefined ? {} : { turnId: where.turnId }),
-      ...(where.toolCallId === undefined ? {} : { toolCallId: where.toolCallId }),
-      undoes: where.undoes ?? null,
-      before: sideBefore(change.before),
-      after: side(change.after),
-    };
-    const kept = stored.before.state === "kept" ? (change.before?.bytes ?? null) : null;
-    await new ChangeStore(folder).add(stored, kept);
-    return stored;
   }
 
   // About you ------------------------------------------------------------------------------------
@@ -418,12 +594,24 @@ async function readNote(file: string, name: string): Promise<MethodResult<"dawg.
   }
 }
 
-/** ABOUT.md: its first 8 KB, as a chat reads it, and the version of the whole of it. */
+/**
+ * ABOUT.md: its first 8 KB, as a chat reads it, and the version of the whole of it. One longer
+ * than that is still given, with a word that only its start is used, so the person can shorten it.
+ */
 async function readAbout(file: string): Promise<MethodResult<"dawg.about">> {
+  const most = DAWG_MEMORY_LIMITS.aboutBytes;
   const read = await readSmallFile(file, MAX_ABOUT_READ);
   if (read.kind === "missing") return { text: "", version: NO_NOTE, problem: null };
+  if (read.kind === "too-large") {
+    // Too long to tell its version by its bytes: by its stamp, and its start as a chat reads it.
+    const start = await readText(file, most);
+    const stamp = await noteStamp(path.dirname(file), path.basename(file));
+    if (start.kind !== "text" || stamp === null) {
+      return { text: null, version: NO_NOTE, problem: MEMORY.aboutNotText };
+    }
+    return { text: start.text, version: `stamp:${stamp}`, problem: CHAT.aboutCut };
+  }
   if (read.kind !== "ok") return { text: null, version: NO_NOTE, problem: MEMORY.aboutNotText };
-  const most = DAWG_MEMORY_LIMITS.aboutBytes;
   const cut = read.bytes.length > most;
   const text = textOf(read.bytes.subarray(0, most), cut);
   if (text === null) return { text: null, version: NO_NOTE, problem: MEMORY.aboutNotText };

@@ -65,5 +65,6 @@ export function changePlace(change: DawgMemoryChange, mainChat: string | undefin
   if (change.chat !== undefined) {
     return change.chat.sessionId === mainChat ? WORDS.inMainChat : WORDS.inChat(change.chat.title);
   }
+  if (change.outside === true) return WORDS.outsideChat;
   return change.person === true ? WORDS.byYou : WORDS.elsewhere;
 }

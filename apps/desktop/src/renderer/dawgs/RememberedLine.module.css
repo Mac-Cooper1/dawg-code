@@ -64,3 +64,12 @@ b.word {
   font-size: var(--text-sm);
   color: var(--red);
 }
+
+/* Review: the dawg's own Write or Edit of the note, opened from the line, as wide as a card. */
+.remembered:has(.call) {
+  align-self: stretch;
+}
+
+.call {
+  width: 100%;
+}

@@ -923,6 +923,8 @@ export class SessionRuntime {
       sessionId: this.id,
       title: () => this.#title,
       tell: (fields) => this.#emit("memory.changed", fields),
+      working: () => this.busy || this.#backgroundSince(Number.POSITIVE_INFINITY),
+      backgroundSince: (time) => this.#backgroundSince(time),
     });
     this.#log.subscribe((event) => ctx.publish(event));
     this.#log.subscribe((event) => this.#work.countEdit(event));
@@ -4705,6 +4707,18 @@ export class SessionRuntime {
   // -------------------------------------------------------------------------------------------
   // Internals: a dawg's chat (Phase 6, milestone 2: ../dawgs)
   // -------------------------------------------------------------------------------------------
+
+  /**
+   * Phase 6, milestone 5 (review): whether work this session started in the background (commands,
+   * monitors, subagents) runs now, or ran at some time since `time`.
+   */
+  #backgroundSince(time: number): boolean {
+    const since = (endedAt: number | null) => endedAt === null || endedAt >= time;
+    return (
+      this.background().some((task) => since(task.endedAt)) ||
+      (this.#agents?.list().some((agent) => since(agent.endedAt)) ?? false)
+    );
+  }
 
   /** Who speaks in this session, to the person: the dawg by its name, or dawg. */
   get #who(): string {

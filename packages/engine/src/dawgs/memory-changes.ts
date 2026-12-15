@@ -2,7 +2,8 @@
  * The changes to a dawg's memory, kept to show and to undo (Phase 6, milestone 5):
  *
  *   <id>/memory-changes/<time>-<change id>.json   one change: what, where it was made, digests
- *   <id>/memory-changes/<change id>.before         the note's bytes before it, when they were kept
+ *   <id>/memory-changes/<change id>.before         its notes' bytes before it, where kept
+ *   <id>/memory-changes/notes.json                 the notes as dawg-code last knew them
  *
  * The folder is beside the memory folder, not in it, so the dawg's own tools cannot forge, hide or
  * undo a change: it is a protected place to every session (../permissions/dawgs.ts) and closed to
@@ -14,8 +15,16 @@
  * removes the oldest beyond that. Files here are read bounded, checked against a schema and never
  * through a link, as everything under the data root is.
  *
+ * A change holds one note, or (review) every note one look found changed when it found many, so
+ * that a flood of notes is one change and pushes out no older one. It keeps at most
+ * `DAWG_MEMORY_LIMITS.undoBytes` of text in all, or it cannot be undone.
+ *
  * An undo is a change too, made by the person, naming the change it undid (`undoes`). A list shows
  * each change once, the undos of it folded in: undone when an odd number of them stands.
+ *
+ * `notes.json` (review) is what a look compares the folder with, kept on disk so that a change
+ * made while no chat looked (a crash between a batch and its look, the person's editor, another
+ * program) is found and kept the next time any chat looks, never taken silently.
  */
 import { randomBytes } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
@@ -30,42 +39,58 @@ import {
 } from "@dawg/protocol";
 import { z } from "zod";
 import { errorCode, readSmallFile, replaceFile, utf8 } from "./files.ts";
+import type { NotesState } from "./memory-notes.ts";
 import { MEMORY } from "./words.ts";
 
-/** A record is small: one line, a title and digests. */
-const MAX_RECORD_BYTES = 16 * 1024;
+/** A record is small: lines, a title, and a name and two digests for each note. */
+const MAX_RECORD_BYTES = 64 * 1024;
+/** What notes.json holds: a stamp and a digest for at most `DAWG_MEMORY_LIMITS.notes`. */
+const MAX_KNOWN_BYTES = 256 * 1024;
+export const KNOWN_FILE = "notes.json";
 const RECORD = /^(\d{13})-(c-[0-9a-z]{12})\.json$/;
 const BEFORE = /^(c-[0-9a-z]{12})\.before$/;
+/** The kept bytes of a change, in base64, with room for the list around them. */
+const MAX_BEFORE_BYTES =
+  Math.ceil(DAWG_MEMORY_LIMITS.undoBytes / 3) * 4 + 16 * DAWG_MEMORY_LIMITS.notes;
+const BeforeSchema = z.array(
+  z
+    .string()
+    .regex(/^[A-Za-z0-9+/]*={0,2}$/)
+    .nullable(),
+);
 
-/** What the note was before a change, or is after it. */
+/** What a note was before a change, or is after it. */
 const SideSchema = z.object({
   /** Its digest (./memory-notes.ts), or "none" when there was no note. */
   digest: z.string().min(1).max(256),
   /**
-   * `kept`: its bytes are in `<id>.before` (only ever for the side before); `none`: there was no
-   * note; `long`, `other`: a note too long to keep, or no text.
+   * `kept`: its bytes are in `<id>.before` (only ever for the side before); `none`: there was
+   * no note; `long`, `other`: a note too long to keep, or no text; `unknown`: a text whose bytes
+   * were not known, as when it changed while no chat looked.
    */
-  state: z.enum(["kept", "none", "long", "other"]),
+  state: z.enum(["kept", "none", "long", "other", "unknown"]),
 });
 export type ChangeSide = z.infer<typeof SideSchema>;
+
+const ItemSchema = z.object({ note: DawgNoteNameSchema, before: SideSchema, after: SideSchema });
+export type ChangeItem = z.infer<typeof ItemSchema>;
 
 const StoredChangeSchema = z.object({
   v: z.literal(1),
   id: DawgMemoryChangeIdSchema,
   time: z.number().int().nonnegative(),
-  note: DawgNoteNameSchema,
   kind: z.enum(["added", "changed", "removed"]),
   line: z.string().max(DAWG_MEMORY_LIMITS.lineCharacters * 4),
   about: z.enum(["line", "note"]),
   chat: z.object({ sessionId: SessionIdSchema, title: z.string().max(1024).nullable() }).optional(),
   person: z.boolean().optional(),
+  outside: z.boolean().optional(),
   /** The turn and the call that made it, for the chat's line. */
   turnId: z.string().max(256).nullable().optional(),
   toolCallId: z.string().max(256).nullable().optional(),
   /** The change this one undid. */
   undoes: DawgMemoryChangeIdSchema.nullable(),
-  before: SideSchema,
-  after: SideSchema,
+  items: z.array(ItemSchema).min(1).max(DAWG_MEMORY_LIMITS.notes),
 });
 export type StoredChange = z.infer<typeof StoredChangeSchema>;
 
@@ -87,32 +112,47 @@ export function newChangeId(): string {
 
 /** Why a change, as its last undo leaves it, cannot be undone; null when it can be tried. */
 export function cannotUndo(change: StoredChange): string | null {
-  switch (change.before.state) {
-    case "kept":
-    case "none":
-      return null;
-    case "long":
-      return MEMORY.tooBigToKeep(change.note);
-    case "other":
-      return MEMORY.notText(change.note);
-  }
+  const { items } = change;
+  const blocked = items.find(({ before }) => !["kept", "none"].includes(before.state));
+  if (blocked === undefined) return null;
+  if (blocked.before.state === "unknown") return MEMORY.notKept;
+  if (items.length > 1) return MEMORY.tooMuchToKeep(items.length);
+  return blocked.before.state === "long"
+    ? MEMORY.tooBigToKeep(blocked.note)
+    : MEMORY.notText(blocked.note);
 }
 
 /** A folded change as the protocol gives it. */
 export function shownChange({ first, last, undone }: FoldedChange): DawgMemoryChange {
+  const notes = first.items.map(({ note }) => note);
   return {
     id: first.id,
     time: first.time,
-    note: first.note,
+    note: notes[0] as string,
+    ...(notes.length > 1 ? { notes } : {}),
     kind: first.kind,
     line: first.line,
     about: first.about,
     ...(first.chat === undefined ? {} : { chat: first.chat }),
     ...(first.person === true ? { person: true } : {}),
+    ...(first.outside === true ? { outside: true } : {}),
     undone,
     cannotUndo: cannotUndo(last),
   };
 }
+
+/** What notes.json keeps of a note: enough to compare, nothing to undo with. */
+const KnownSchema = z.object({
+  v: z.literal(1),
+  notes: z.record(
+    DawgNoteNameSchema,
+    z.object({
+      stamp: z.string().max(256),
+      kind: z.enum(["text", "long", "other"]),
+      digest: z.string().min(1).max(256),
+    }),
+  ),
+});
 
 /** The changes of one dawg. Reading takes no lock; nothing here is trusted to be whole. */
 export class ChangeStore {
@@ -123,11 +163,15 @@ export class ChangeStore {
   }
 
   /**
-   * Keeps a change, with the note's bytes before it when it has them. The folder must have been
-   * made, and be what it claims to be, by the caller.
+   * Keeps a change, with each note's bytes before it where they are kept (null otherwise). The
+   * folder must have been made, and be what it claims to be, by the caller.
    */
-  async add(change: StoredChange, before: Buffer | null): Promise<void> {
-    if (before !== null) await replaceFile(path.join(this.folder, `${change.id}.before`), before);
+  async add(change: StoredChange, before: readonly (Buffer | null)[]): Promise<void> {
+    // One file for every note of the change, so a change of many notes is saved at once.
+    if (before.some((bytes) => bytes !== null)) {
+      const kept = before.map((bytes) => (bytes === null ? null : bytes.toString("base64")));
+      await replaceFile(path.join(this.folder, `${change.id}.before`), JSON.stringify(kept));
+    }
     const name = `${String(change.time).padStart(13, "0")}-${change.id}.json`;
     await replaceFile(path.join(this.folder, name), `${JSON.stringify(change)}\n`);
     await this.#trim().catch(() => {});
@@ -151,14 +195,44 @@ export class ChangeStore {
     return changes;
   }
 
-  /** The bytes kept from before a change; null when there are none to read. */
-  async before(id: string): Promise<Buffer | null> {
+  /** The bytes kept of a change's n-th note before it; null when there are none to read. */
+  async before(id: string, n: number): Promise<Buffer | null> {
     if (!DAWG_MEMORY_CHANGE_ID_PATTERN.test(id)) return null;
-    const read = await readSmallFile(
-      path.join(this.folder, `${id}.before`),
-      DAWG_MEMORY_LIMITS.undoBytes,
+    const read = await readSmallFile(path.join(this.folder, `${id}.before`), MAX_BEFORE_BYTES);
+    if (read.kind !== "ok") return null;
+    try {
+      const parsed = BeforeSchema.safeParse(JSON.parse(utf8(read.bytes) ?? ""));
+      const kept = parsed.success ? parsed.data[n] : null;
+      return kept == null ? null : Buffer.from(kept, "base64");
+    } catch {
+      return null;
+    }
+  }
+
+  /** The notes as last known, with no bytes; null when there is no such file, or a broken one. */
+  async known(): Promise<NotesState | null> {
+    const read = await readSmallFile(path.join(this.folder, KNOWN_FILE), MAX_KNOWN_BYTES);
+    if (read.kind !== "ok") return null;
+    try {
+      const parsed = KnownSchema.safeParse(JSON.parse(utf8(read.bytes) ?? ""));
+      if (!parsed.success) return null;
+      return new Map(
+        Object.entries(parsed.data.notes).map(([name, note]) => [name, { ...note, bytes: null }]),
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /** Keeps what is known of the notes, for the next look in any process. */
+  async keepKnown(notes: NotesState): Promise<void> {
+    const known = Object.fromEntries(
+      [...notes].map(([name, { stamp, kind, digest }]) => [name, { stamp, kind, digest }]),
     );
-    return read.kind === "ok" ? read.bytes : null;
+    await replaceFile(
+      path.join(this.folder, KNOWN_FILE),
+      `${JSON.stringify({ v: 1, notes: known })}\n`,
+    );
   }
 
   /** The record files, oldest first. */
@@ -175,6 +249,7 @@ export class ChangeStore {
     const names = await this.#names();
     const old = names.slice(0, Math.max(0, names.length - DAWG_MEMORY_LIMITS.changes));
     for (const name of old) await rm(path.join(this.folder, name), { force: true });
+    if (old.length === 0) return;
     const kept = new Set(names.slice(old.length).map((name) => RECORD.exec(name)?.[2]));
     for (const name of await readdir(this.folder).catch(() => [] as string[])) {
       const id = BEFORE.exec(name)?.[1];

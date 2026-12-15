@@ -5,6 +5,7 @@ import { agentColorValue } from "../lib/agents.ts";
 import {
   ABOUT_PAGE,
   codeSpans,
+  hidesText,
   INDEX_PAGE,
   logEntries,
   type MemoryPage,
@@ -16,6 +17,7 @@ import {
   pageKey,
   pageText,
   samePage,
+  shownText,
 } from "../state/dawg-memory.ts";
 import { useActions, useAppStore } from "../state/store.ts";
 import { Button, Icon, type IconName, Spinner, Tag } from "../ui/index.ts";
@@ -148,8 +150,10 @@ function MemoryPageView(props: { dawg: Dawg; now: number }) {
         : isIndex
           ? WORDS.indexSub(name)
           : WORDS.noteSub(name);
-  const canEdit =
-    page.kind !== "day" && editing === null && read !== undefined && read.problem === null;
+  // A page with text and a word about it (About you past 8 KB) is shown, and can be shortened.
+  const unreadable = read !== undefined && read.problem !== null && read.text === null;
+  const canEdit = page.kind !== "day" && editing === null && read !== undefined && !unreadable;
+  const hides = read?.text != null && hidesText(read.text);
 
   let body: ReactNode;
   if (mine.problem !== null && page.kind !== "about") {
@@ -205,7 +209,7 @@ function MemoryPageView(props: { dawg: Dawg; now: number }) {
         <Spinner size={12} /> {WORDS.readingNotes}
       </p>
     );
-  } else if (read.problem !== null) {
+  } else if (unreadable) {
     body = (
       <div className={styles.away}>
         <p role="alert">{WORDS.pageNotRead}</p>
@@ -246,6 +250,16 @@ function MemoryPageView(props: { dawg: Dawg; now: number }) {
           </Button>
         )}
       </div>
+      {read?.text != null && read.problem !== null && (
+        <p className={styles.notice} role="note">
+          {read.problem}
+        </p>
+      )}
+      {hides && (
+        <p className={styles.notice} role="note">
+          {WORDS.hidesText}
+        </p>
+      )}
       {stale !== null && stale.key === key && editing === null && (
         <div className={styles.stale}>
           <p role="status">{WORDS.changedSince}</p>
@@ -367,7 +381,7 @@ function ChangeRow(props: {
             <span className={styles.verb}>{WORDS.changeKinds[change.kind]}</span>{" "}
           </>
         )}
-        <span className={off ? styles.off : undefined}>{change.line}</span>
+        <span className={off ? styles.off : undefined}>{shownText(change.line)}</span>
       </p>
       <div className={styles.changeFoot}>
         <span>
@@ -382,7 +396,7 @@ function ChangeRow(props: {
             className={styles.changeButton}
             disabled={busy}
             aria-label={off ? WORDS.putBackLine(change.line) : WORDS.undoLine(change.line)}
-            onClick={() => run(actions.undoDawgMemory(dawgId, change.id))}
+            onClick={() => run(actions.undoDawgMemory(dawgId, change.id, change.undone))}
           >
             {off ? WORDS.putBack : WORDS.undo}
           </Button>

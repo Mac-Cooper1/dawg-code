@@ -98,17 +98,36 @@ export async function lookAtNote(folder: string, name: string): Promise<NoteStat
   const file = path.join(folder, name);
   const stamp = await stampOf(file);
   if (stamp === null) return null;
-  return read(file, stamp);
+  return (await read(file, stamp)).state;
 }
 
-async function read(file: string, stamp: string): Promise<NoteState> {
+/** The state of some bytes written as a note, as a read of them would give it. */
+export function noteOf(bytes: Uint8Array, stamp: string): NoteState {
+  if (bytes.length > DAWG_MEMORY_LIMITS.noteBytes) {
+    const start = bytes.subarray(0, DAWG_MEMORY_LIMITS.noteBytes);
+    return { stamp, kind: "long", digest: `long:${digestOfBytes(start)}`, bytes: null };
+  }
+  if (textOf(bytes) === null) {
+    return { stamp, kind: "other", digest: `binary:${digestOfBytes(bytes)}`, bytes: null };
+  }
+  const kept = bytes.length <= DAWG_MEMORY_LIMITS.undoBytes ? Buffer.from(bytes) : null;
+  return { stamp, kind: "text", digest: digestOfBytes(bytes), bytes: kept };
+}
+
+/** The stamp of a file now; null when nothing is there. */
+export async function noteStamp(folder: string, name: string): Promise<string | null> {
+  return stampOf(path.join(folder, name));
+}
+
+/** A note's state, and the bytes actually read to learn it (a sparse file reads little). */
+async function read(file: string, stamp: string): Promise<{ state: NoteState; read: number }> {
   const other = { stamp, kind: "other" as const, digest: `other:${stamp}`, bytes: null };
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     // No link followed, and nothing that is no file waited on.
     handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await handle.stat();
-    if (!info.isFile()) return other;
+    if (!info.isFile()) return { state: other, read: 0 };
     const most = DAWG_MEMORY_LIMITS.noteBytes;
     const buffer = Buffer.alloc(Math.min(info.size, most) + 1);
     let length = 0;
@@ -117,23 +136,47 @@ async function read(file: string, stamp: string): Promise<NoteState> {
       if (bytesRead === 0) break;
       length += bytesRead;
     }
-    const bytes = buffer.subarray(0, Math.min(length, most));
+    const bytes = buffer.subarray(0, length);
     if (length > most) {
-      return { stamp, kind: "long", digest: `long:${digestOfBytes(bytes)}:${stamp}`, bytes: null };
+      const start = bytes.subarray(0, most);
+      const state = {
+        stamp,
+        kind: "long" as const,
+        digest: `long:${digestOfBytes(start)}`,
+        bytes: null,
+      };
+      return { state, read: length };
     }
-    if (textOf(bytes) === null) return { ...other, digest: `binary:${digestOfBytes(bytes)}` };
-    const kept = bytes.length <= DAWG_MEMORY_LIMITS.undoBytes ? Buffer.from(bytes) : null;
-    return { stamp, kind: "text", digest: digestOfBytes(bytes), bytes: kept };
+    return { state: noteOf(bytes, stamp), read: length };
   } catch {
-    return other;
+    return { state: other, read: 0 };
   } finally {
     await handle?.close().catch(() => {});
   }
 }
 
+/** The size in a stamp. */
+function sizeOf(stamp: string): number {
+  return Number(stamp.split(":")[2] ?? 0);
+}
+
+/**
+ * Whether what is known of a note can stand for it while its stamp is the same: a text short
+ * enough to keep must have its bytes, so that a change of it can be undone.
+ */
+function whole(state: NoteState): boolean {
+  return (
+    state.kind !== "text" ||
+    state.bytes !== null ||
+    sizeOf(state.stamp) > DAWG_MEMORY_LIMITS.undoBytes
+  );
+}
+
 /**
  * The notes of a folder now. What `previous` holds of a note whose stamp is the same is taken as
- * it is; what is not looked at in time or within the bytes keeps its state from `previous`.
+ * it is. A look stops at a bound of time or of bytes actually read: what it did not reach keeps
+ * its state from `previous`, so the next look finds what changed there, and nothing is taken for
+ * gone or new before it is looked at.
  */
 export async function lookAtNotes(
   folder: string,
@@ -145,28 +188,29 @@ export async function lookAtNotes(
   const notes = new Map<string, NoteState>();
   const { names } = await noteNames(folder);
   let bytes = 0;
+  let stopped = false;
   for (const name of names) {
     const before = previous.get(name);
-    if (now() > until || bytes > LOOK_BYTES) {
+    if (stopped || now() > until || bytes > LOOK_BYTES) {
+      stopped = true;
       if (before !== undefined) notes.set(name, before);
       continue;
     }
     const file = path.join(folder, name);
     const stamp = await stampOf(file);
     if (stamp === null) continue;
-    if (before?.stamp === stamp) {
+    if (before?.stamp === stamp && whole(before)) {
       notes.set(name, before);
       continue;
     }
-    const state = await read(file, stamp);
-    bytes += state.kind === "other" ? 0 : Number(stamp.split(":")[2] ?? 0);
+    const { state, read: count } = await read(file, stamp);
+    bytes += count;
     notes.set(name, state);
   }
-  // Past the limit on names, a note keeps what was known of it.
+  // Past the limit on names, or not reached, a note keeps what was known of it.
   for (const [name, state] of previous) {
-    if (!notes.has(name) && !names.includes(name) && names.length >= DAWG_MEMORY_LIMITS.notes) {
-      notes.set(name, state);
-    }
+    if (notes.has(name) || names.includes(name)) continue;
+    if (names.length >= DAWG_MEMORY_LIMITS.notes) notes.set(name, state);
   }
   return notes;
 }

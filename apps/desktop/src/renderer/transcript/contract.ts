@@ -37,7 +37,7 @@ export interface TranscriptProps {
    * Phase 6, milestone 5: undoes what a dawg remembered (or puts it back), from the line in its
    * chat. Resolves with the engine's words when it refused. Undo is hidden when absent.
    */
-  onUndoMemory?(dawgId: string, changeId: string): Promise<string | null>;
+  onUndoMemory?(dawgId: string, changeId: string, undone: boolean): Promise<string | null>;
   /**
    * For a forked session (a rewind's, or a plain fork): where it came from, for the marker where
    * its own conversation starts. Null or absent for any other session.

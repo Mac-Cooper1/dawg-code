@@ -223,11 +223,24 @@ export class MockDawgMemory {
    * `dawg.memory.undo`: undoes the last of the change's chain, which puts it back when that was
    * an undo. Refused when the note is no longer what that left.
    */
-  undo({ dawgId, changeId }: ParsedParams<"dawg.memory.undo">): MethodResult<"dawg.memory.undo"> {
+  undo({
+    dawgId,
+    changeId,
+    undone,
+  }: ParsedParams<"dawg.memory.undo">): MethodResult<"dawg.memory.undo"> {
     const mine = this.#of(dawgId);
     const first = mine.changes.find((change) => change.id === changeId);
     if (first === undefined) {
       throw new RpcError(ErrorCodes.InvalidParams, "That change is no longer kept.");
+    }
+    // As the engine: a request made on an older view (a second click, another window) is refused.
+    if (this.#shown(mine, first).undone !== undone) {
+      throw new RpcError(
+        ErrorCodes.InvalidState,
+        undone
+          ? "This was put back already, so nothing changed. Look at it in Memory."
+          : "This was undone already, so nothing changed. Look at it in Memory.",
+      );
     }
     let last = first;
     for (;;) {

@@ -256,11 +256,16 @@ export const MEMORY = {
     `${shown(note)} was longer than 64 KB, so its text was not kept and this cannot be undone.`,
   notText: (note: string) => `${shown(note)} was not a text file, so this cannot be undone.`,
   notKept: "The text to undo this was not kept, so it cannot be undone.",
+  tooMuchToKeep: (notes: number) =>
+    `These ${notes} notes held more than 64 KB, so their text was not kept and this cannot be undone.`,
+  notesChanged: (notes: number) => `${notes} notes changed`,
 
   // Refused. -----------------------------------------------------------------------------------
   changedSince: (note: string) =>
     `${shown(note)} has changed since, so this was not undone. Look at it in Memory and change it there.`,
   noSuchChange: "That change is no longer kept: only the last 200 are.",
+  alreadyUndone: "This was undone already, so nothing changed. Look at it in Memory.",
+  alreadyBack: "This was put back already, so nothing changed. Look at it in Memory.",
   noFolder: (name: string) =>
     `${name}'s memory folder is a link, or not a folder of its own, so it cannot be used here. Put a folder there.`,
   tooLarge: (note: string) =>

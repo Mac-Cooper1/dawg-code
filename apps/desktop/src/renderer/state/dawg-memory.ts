@@ -12,13 +12,16 @@
  */
 import {
   DAWG_MEMORY_INDEX,
+  DAWG_MEMORY_LIMITS,
   type DawgMemoryChange,
   type DawgMemoryPage,
   type MethodName,
   type MethodParams,
   type MethodResult,
   type RosterEvent,
+  visibleText,
 } from "@dawg/protocol";
+import { WORDS } from "../dawgs/words.ts";
 
 // ---------------------------------------------------------------------------------------------
 // The state
@@ -146,6 +149,31 @@ export function noteTitle(name: string): string {
   return plain.charAt(0).toUpperCase() + plain.slice(1);
 }
 
+/** An emoji of the set Unicode recommends, which holds joiners and selectors of its own. */
+// biome-ignore lint/complexity/useRegexLiterals: the literal needs a newer compiler target.
+const EMOJI = new RegExp("\\p{RGI_Emoji}", "gv");
+
+/**
+ * Review: text of a note as the Memory view shows it. What hides or reorders text, which a dawg
+ * still reads, is written out as cards write it (`visibleText`); an emoji stays whole, and a
+ * Windows line ending is a line ending.
+ */
+export function shownText(text: string): string {
+  const plain = text.replace(/\r\n/g, "\n");
+  let shown = "";
+  let at = 0;
+  for (const match of plain.matchAll(EMOJI)) {
+    shown += visibleText(plain.slice(at, match.index)) + match[0];
+    at = match.index + match[0].length;
+  }
+  return shown + visibleText(plain.slice(at));
+}
+
+/** Whether a note holds anything `shownText` writes out. */
+export function hidesText(text: string): boolean {
+  return shownText(text) !== text.replace(/\r\n/g, "\n");
+}
+
 /** One block of a note as the view draws it. Never HTML: every part is text. */
 export type NoteBlock =
   | { kind: "heading"; text: string }
@@ -158,6 +186,7 @@ export type NoteBlock =
  */
 export function noteBlocks(text: string): NoteBlock[] {
   const blocks: NoteBlock[] = [];
+  text = shownText(text);
   let paragraph: string[] = [];
   const end = () => {
     if (paragraph.length > 0) blocks.push({ kind: "paragraph", text: paragraph.join(" ") });
@@ -200,7 +229,8 @@ export function logEntries(text: string): LogEntry[] {
   for (const line of text.split(/\r?\n/)) {
     const heading = /^#\s+(\d{1,2}:\d{2})\s*(.*)$/.exec(line.trim());
     if (heading !== null) {
-      entries.push({ time: heading[1] ?? null, title: heading[2]?.trim() || null, lines: [] });
+      const title = heading[2]?.trim();
+      entries.push({ time: heading[1] ?? null, title: title ? shownText(title) : null, lines: [] });
       continue;
     }
     if (entries.length === 0) {
@@ -287,7 +317,8 @@ export interface MemoryActions {
    * Undoes a change, or puts back what its undo took away. Resolves with the engine's words when
    * it refused, else null.
    */
-  undoDawgMemory(dawgId: string, changeId: string): Promise<string | null>;
+  /** `undone`: the change as the person saw it, so a second click never puts it back. */
+  undoDawgMemory(dawgId: string, changeId: string, undone: boolean): Promise<string | null>;
 }
 
 export interface MemoryRuntime {
@@ -302,6 +333,8 @@ export interface MemoryRuntime {
 export function createMemoryRuntime(deps: MemoryDeps): MemoryRuntime {
   const { get, set, request, sentence } = deps;
   const reading = new Set<string>();
+  /** Reads asked for while the same read ran: news it may have missed, so it runs once more. */
+  const again = new Set<string>();
   const change = (next: (memory: MemoryState) => MemoryState) => {
     const before = get();
     const after = next(before);
@@ -309,54 +342,72 @@ export function createMemoryRuntime(deps: MemoryDeps): MemoryRuntime {
   };
   const changeDawg = (dawgId: string, next: (dawg: DawgMemory) => DawgMemory) =>
     change((memory) => withDawg(memory, dawgId, next));
-  /** Each read once at a time; `key` names it among the others. */
-  const once = async (key: string, work: () => Promise<void>) => {
-    if (reading.has(key)) return;
+  /**
+   * Each read once at a time; `key` names it among the others. One asked for on news while it
+   * runs is not dropped (review): the answer on its way may be from before the news, so it runs
+   * again after.
+   */
+  const once = async (key: string, work: () => Promise<void>, news = false) => {
+    if (reading.has(key)) {
+      if (news) again.add(key);
+      return;
+    }
     reading.add(key);
     try {
-      await work();
+      do {
+        again.delete(key);
+        await work();
+      } while (again.has(key));
     } finally {
       reading.delete(key);
     }
   };
 
-  function readListing(dawgId: string): Promise<void> {
-    return once(`listing:${dawgId}`, async () => {
-      try {
-        const listing = await request("dawg.memory", { dawgId });
-        changeDawg(dawgId, (dawg) => ({ ...dawg, listing, problem: null }));
-      } catch (error) {
-        changeDawg(dawgId, (dawg) => ({ ...dawg, problem: sentence(error) }));
-      }
-    });
+  function readListing(dawgId: string, news = false): Promise<void> {
+    return once(
+      `listing:${dawgId}`,
+      async () => {
+        try {
+          const listing = await request("dawg.memory", { dawgId });
+          changeDawg(dawgId, (dawg) => ({ ...dawg, listing, problem: null }));
+        } catch (error) {
+          changeDawg(dawgId, (dawg) => ({ ...dawg, problem: sentence(error) }));
+        }
+      },
+      news,
+    );
   }
 
-  function readPage(dawgId: string, page: MemoryPage): Promise<void> {
+  function readPage(dawgId: string, page: MemoryPage, news = false): Promise<void> {
     const key = pageKey(page);
-    return once(`${dawgId}/${key}`, async () => {
-      let read: MemoryText;
-      try {
-        read =
-          page.kind === "about"
-            ? await request("dawg.about", {})
-            : await request("dawg.memory.read", { dawgId, page });
-      } catch (error) {
-        read = { text: null, version: "none", problem: sentence(error) };
-      }
-      if (page.kind === "about") {
-        change((memory) => ({ ...memory, about: read }));
-        return;
-      }
-      changeDawg(dawgId, (dawg) => ({ ...dawg, texts: { ...dawg.texts, [key]: read } }));
-    });
+    return once(
+      `${dawgId}/${key}`,
+      async () => {
+        let read: MemoryText;
+        try {
+          read =
+            page.kind === "about"
+              ? await request("dawg.about", {})
+              : await request("dawg.memory.read", { dawgId, page });
+        } catch (error) {
+          read = { text: null, version: "none", problem: sentence(error) };
+        }
+        if (page.kind === "about") {
+          change((memory) => ({ ...memory, about: read }));
+          return;
+        }
+        changeDawg(dawgId, (dawg) => ({ ...dawg, texts: { ...dawg.texts, [key]: read } }));
+      },
+      news,
+    );
   }
 
   /** What shows of a dawg's Memory view, read again: after a change, here or elsewhere. */
   function readAgain(dawgId: string): void {
     const dawg = get().dawgs[dawgId];
     if (dawg === undefined) return;
-    void readListing(dawgId);
-    void readPage(dawgId, dawg.page);
+    void readListing(dawgId, true);
+    void readPage(dawgId, dawg.page, true);
   }
 
   const actions: MemoryActions = {
@@ -369,13 +420,16 @@ export function createMemoryRuntime(deps: MemoryDeps): MemoryRuntime {
       const memory = get();
       const dawg = memory.dawgs[dawgId] ?? NO_DAWG_MEMORY;
       const read = pageText(memory, dawgId, dawg.page);
-      if (dawg.page.kind === "day" || read === undefined || read.problem !== null) return;
+      // Review: a page with its text and a word about it (About you past 8 KB) can be shortened.
+      if (dawg.page.kind === "day" || read === undefined) return;
+      if (read.text === null && read.problem !== null) return;
       changeDawg(dawgId, (now) => ({
         ...now,
         stale: null,
         edit: {
           key: pageKey(now.page),
-          text: read.text ?? "",
+          // Written out here too: what is saved is what the person saw.
+          text: shownText(read.text ?? ""),
           version: read.version,
           saving: false,
           refusal: null,
@@ -396,6 +450,16 @@ export function createMemoryRuntime(deps: MemoryDeps): MemoryRuntime {
       if (dawg === undefined || edit == null || edit.saving) return;
       const { page } = dawg;
       if (page.kind === "day" || pageKey(page) !== edit.key) return;
+      // Said here, in words, before the engine would refuse it for its length.
+      const most =
+        page.kind === "about" ? DAWG_MEMORY_LIMITS.aboutBytes : DAWG_MEMORY_LIMITS.noteBytes;
+      if (new TextEncoder().encode(edit.text).length > most) {
+        const refusal = page.kind === "about" ? WORDS.aboutTooLong : WORDS.noteTooLong;
+        changeDawg(dawgId, (now) =>
+          now.edit === null ? now : { ...now, edit: { ...now.edit, refusal } },
+        );
+        return;
+      }
       changeDawg(dawgId, (now) =>
         now.edit === null ? now : { ...now, edit: { ...now.edit, saving: true, refusal: null } },
       );
@@ -430,14 +494,14 @@ export function createMemoryRuntime(deps: MemoryDeps): MemoryRuntime {
       if (answer.written && page.kind !== "about") void readListing(dawgId);
     },
     readDawgMemory: (dawgId) => readListing(dawgId),
-    async undoDawgMemory(dawgId, changeId) {
+    async undoDawgMemory(dawgId, changeId, undone) {
       changeDawg(dawgId, (dawg) => ({
         ...dawg,
         undoing: [...dawg.undoing, changeId],
         refusals: withoutKey(dawg.refusals, changeId),
       }));
       try {
-        const { change: now } = await request("dawg.memory.undo", { dawgId, changeId });
+        const { change: now } = await request("dawg.memory.undo", { dawgId, changeId, undone });
         changeDawg(dawgId, (dawg) => ({ ...dawg, listing: withChange(dawg.listing, now) }));
         // What the note says now, if the view shows it.
         readAgain(dawgId);

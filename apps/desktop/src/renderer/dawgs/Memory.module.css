@@ -303,6 +303,17 @@
   color: var(--red);
 }
 
+/* Review: a word about the page itself: characters it writes out, About you past 8 KB. */
+.notice {
+  margin: 14px 0 0;
+  max-width: 720px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--amber-bg);
+  color: var(--amber);
+  font-size: var(--text-sm);
+}
+
 .stale {
   margin-top: 16px;
   max-width: 720px;

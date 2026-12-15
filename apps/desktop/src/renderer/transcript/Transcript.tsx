@@ -38,6 +38,7 @@ import { useReducedMotion } from "../markdown/index.ts";
 import type {
   PermissionItem,
   ToolCallDisplay,
+  ToolCallItem,
   TranscriptItem,
   TranscriptView,
 } from "../state/types.ts";
@@ -159,6 +160,8 @@ interface RowContext {
   autoFocusPendingCard: boolean;
   /** A forked session's marker, and the item it goes before (null: at the end). */
   fork: { view: ForkMarkerView; beforeItemId: string | null; onOpen: (() => void) | null } | null;
+  /** Phase 6, milestone 5 (review): a dawg's own writes of a note it remembered, by call. */
+  folded: ReadonlyMap<string, ToolCallItem>;
 }
 
 function renderItem(item: TranscriptItem, context: RowContext, env: TranscriptEnv): ReactNode {
@@ -246,8 +249,11 @@ function renderItem(item: TranscriptItem, context: RowContext, env: TranscriptEn
       return <HookView item={item} open={opened ?? false} env={env} />;
     case "hook-skipped":
       return <HookSkippedView item={item} env={env} />;
-    case "remembered":
-      return <RememberedLine item={item} env={env} />;
+    case "remembered": {
+      const call = item.toolCallId === null ? null : (context.folded.get(item.toolCallId) ?? null);
+      const open = call === null ? false : (context.openItems[call.id] ?? false);
+      return <RememberedLine item={item} env={env} call={call} open={open} />;
+    }
   }
 }
 
@@ -301,6 +307,8 @@ const RowGroup = memo(
       if (item.kind === "tool" && isToolHidden(item.permissionRequestId, context.permissions)) {
         continue;
       }
+      // The "Remembered" line stands for it, and opens it.
+      if (item.kind === "tool" && context.folded.has(item.toolCallId)) continue;
       if (context.fork !== null && context.fork.beforeItemId === item.id) {
         rows.push(
           <ForkMarker
@@ -418,6 +426,52 @@ function usePermissions(items: readonly TranscriptItem[]): ReadonlyMap<string, P
   }, [items]);
 }
 
+/** Milestone 5 (review): the calls that write a note by its path. */
+const NOTE_WRITERS = new Set(["Write", "Edit", "MultiEdit"]);
+const NO_CALLS: ReadonlyMap<string, ToolCallItem> = new Map();
+
+/** Whether a finished call wrote the note of this name. */
+function wroteNote(call: ToolCallItem, note: string): boolean {
+  if (call.state === "running" || !NOTE_WRITERS.has(call.toolName)) return false;
+  const file = call.input.file_path;
+  return typeof file === "string" && file.split("/").at(-1) === note;
+}
+
+/**
+ * Phase 6, milestone 5 (review): a dawg's own Write or Edit of the one note a "Remembered" line
+ * is about, by call: the line stands for its card. The same map while they stay the same items.
+ */
+function useFoldedCalls(items: readonly TranscriptItem[]): ReadonlyMap<string, ToolCallItem> {
+  const last = useRef<{ pairs: TranscriptItem[]; map: ReadonlyMap<string, ToolCallItem> } | null>(
+    null,
+  );
+  return useMemo(() => {
+    if (!items.some((item) => item.kind === "remembered")) return NO_CALLS;
+    const calls = new Map<string, ToolCallItem>();
+    for (const item of items) if (item.kind === "tool") calls.set(item.toolCallId, item);
+    const pairs: TranscriptItem[] = [];
+    const map = new Map<string, ToolCallItem>();
+    for (const item of items) {
+      if (item.kind !== "remembered" || item.toolCallId === null) continue;
+      if (item.change.notes !== undefined) continue;
+      const call = calls.get(item.toolCallId);
+      if (call === undefined || !wroteNote(call, item.change.note)) continue;
+      map.set(call.toolCallId, call);
+      pairs.push(item, call);
+    }
+    const previous = last.current;
+    if (
+      previous &&
+      previous.pairs.length === pairs.length &&
+      previous.pairs.every((p, i) => p === pairs[i])
+    ) {
+      return previous.map;
+    }
+    last.current = { pairs, map };
+    return map;
+  }, [items]);
+}
+
 export function Transcript(props: TranscriptProps) {
   const { view, sessionId, homeDir, autoFocusPendingCard } = props;
 
@@ -453,14 +507,15 @@ export function Transcript(props: TranscriptProps) {
         : null,
       openSubagent: hasSubagents ? (agentId) => latest.current.onOpenSubagent?.(agentId) : null,
       undoMemory: hasUndoMemory
-        ? (dawgId, changeId) =>
-            latest.current.onUndoMemory?.(dawgId, changeId) ?? Promise.resolve(null)
+        ? (dawgId, changeId, undone) =>
+            latest.current.onUndoMemory?.(dawgId, changeId, undone) ?? Promise.resolve(null)
         : null,
     }),
     [view.cwd, homeDir, hasOpenInChanges, hasReview, hasSubagents, hasUndoMemory],
   );
 
   const permissions = usePermissions(view.items);
+  const folded = useFoldedCalls(view.items);
   const forkView = props.fork ?? null;
   const hasOpenOriginal = props.onOpenOriginal !== undefined;
   const beforeItemId = useMemo(() => forkPlace(view.items, forkView), [view.items, forkView]);
@@ -485,6 +540,7 @@ export function Transcript(props: TranscriptProps) {
       permissions,
       autoFocusPendingCard,
       fork,
+      folded,
     }),
     [
       view.openItems,
@@ -495,6 +551,7 @@ export function Transcript(props: TranscriptProps) {
       permissions,
       autoFocusPendingCard,
       fork,
+      folded,
     ],
   );
   const reducedMotion = useReducedMotion();

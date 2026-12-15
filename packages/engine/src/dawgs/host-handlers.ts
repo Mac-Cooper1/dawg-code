@@ -136,7 +136,8 @@ export function dawgHandlers(
     "dawg.memory.read": ({ dawgId, page }) => chats.memory.read(dawgId, page),
     "dawg.memory.write": ({ dawgId, name, text, version }) =>
       chats.memory.write(dawgId, name, text, version),
-    "dawg.memory.undo": ({ dawgId, changeId }) => chats.memory.undo(dawgId, changeId),
+    "dawg.memory.undo": ({ dawgId, changeId, undone }) =>
+      chats.memory.undo(dawgId, changeId, undone),
     "dawg.about": () => chats.memory.about(),
     "dawg.setAbout": ({ text, version }) => chats.memory.setAbout(text, version),
   };
