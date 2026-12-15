@@ -560,7 +560,7 @@ Designed dark first, with light beside it, as every screen is (Phase 3, Visual d
 - **A click** opens the dawg's main chat.
 - **Order:** the person's own, changed by dragging. Rows do not move when a state changes. The count on the switch and the marks say who needs the person.
 - **Group chats** have their own section above the dawgs, when there is one. A row shows up to three members' pictures, the name, and one line: who is speaking, "Paused", "Needs you".
-- **A row's menu:** edit, make a copy, pause, mute, export, delete.
+- **A row's menu:** edit, make a copy, pause, move up, move down, mute, export, delete.
 - **Search** by name or role. There are no folders.
 
 **All dawgs.** With nothing selected, and from the roster's heading, the main area shows every dawg as a card: picture, name, role, description and state, with a card for "New dawg". It is the roster with room for the descriptions, for when a name is not enough to say who does what.
@@ -773,7 +773,27 @@ Not built yet.
 
 #### Milestone 4: the tab
 
-Not built yet.
+Built 2026-12-14, from the approved mockup, on the mock engine. Desktop `renderer/dawgs/` and `state/dawgs.ts`, `state/dawg-actions.ts`; protocol `dawg-tab.ts` (`dawg.settings`, `dawg.setSettings`, `dawg.setPicture`, `dawg.picture`); engine `dawgs/settings.ts`, `dawgs/png.ts`; main `dawg-trash.ts`.
+
+What it settled:
+
+- **One window, two sides.** `Layout.view` is `"dawgs"` while the Dawgs side shows, and Settings remembers which side to go back to. The place on that side (All dawgs, New dawg, or a dawg with its view and chat) is saved with the window's state as an optional `dawgs` field. A chat is shown through that place, never through `selectedSessionId`: chats are not in the sidebar, the palette's session list, the Dock badge or the notifications, and a coding session never shows on the Dawgs side. The panes, the palette's commands and the menus follow whichever session is shown.
+- **The roster is watched from the moment the window connects**, so the switch counts who needs the person from either side. Nothing else is read until it is looked at: a chat is opened when its Chat view shows, About reads the instructions when it shows, and a picture of the person's own is read when a dawg that has one is drawn.
+- **The order** is the person's, in `dawgs/settings.json` beside the dawgs (version 1; read with a size limit and a schema; fields it does not know kept; a broken or newer file is left alone, said, and not written over). A dawg it does not name comes after, in the order made. It changes by dragging, or by Move up and Move down in a row's menu, which say where the row went. Another window's order change shows at its next connect: there is no event for it.
+- **Pictures.** The eight heads are one component, drawn from paths at every size; `DAWG_DRAWINGS` names them, and `mark` (milestone 1's) is drawn as the Bulldog. Each starting role brings its drawing, its colour unless another dawg has it (then the least used), and the first of its names that is free. A picture of the person's own is a PNG or JPEG, never SVG: the window decodes it, crops it square and draws it again at 256 by 256 as PNG; the engine takes only that (`png.ts` checks every chunk and writes only the ones it needs) and keeps it as `picture.png`. The original is never kept.
+- **Tools are shown as five groups** (Read files, Write files, Run commands, Search the web, Open sites), in one table with a test that every engine tool is in a group or left out on purpose. Read files and Write files are always on, since milestone 2 keeps a dawg's file tools for its notes.
+- **Saving** sends only what changed on this page, so a change made elsewhere meanwhile stays. A refusal names its field (`data.field` on the error) and stands under that field in the engine's words, with what was typed kept.
+- **Deleting** asks, says what goes, and the engine hands the folder to the app, which moves it to the Trash through main, asked by the dawg's id, never a path. If the folder is still there, the delete is refused. The command line deletes as before.
+- **The starting roles' descriptions** are the mockup's words now, in the engine's `words.ts`.
+
+Spec lines this changed: the note under Open questions that a picture is the app's mark until the art is drawn (the eight heads are drawn); a row's menu (built: Edit, Make a copy, Pause or Resume, Move up, Move down, Delete; mute and export come with their milestones).
+
+Left:
+
+- The same flows on the real engine with a scripted model (make, talk, quit, restart, find it with its role and conversation): the real engine refuses `dawg.openChat` and `dawg.chats` until milestone 2 is finished.
+- Group chats in the roster (milestone 8), the Memory view and "Remembered" lines (5), handoff lines (6), Activity, Jobs and Workspace (13, 15, 17), the Dawgs settings page, and notifications for a dawg that needs the person (13).
+- About's places for MCP servers, rules, grants and budgets (milestones 3 and 12) are left out; the page has room for them.
+- An order change in another window is not pushed to the others.
 
 #### Milestone 5: memory in the tab
 
@@ -892,7 +912,7 @@ For the build:
 - Running a home's own MCP servers inside the sandbox once approved.
 - A local socket so `dawg dawgs chat` uses the app's engine and model in place of refusing.
 - Whether a scheduled prompt in a coding session should also be background work on the model. Today it is not changed.
-- The art: the set of drawings from the owner's line-art. Until it is drawn, a picture is the app's mark in the dawg's colour, with its first letter.
+- The art: the owner's own line-art may replace the eight heads drawn for the mockup (milestone 4).
 - "Leash" as the person's word for a dawg's permission mode. Default: the existing mode names.
 
 ### Sources

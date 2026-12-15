@@ -10,6 +10,7 @@
  * `IGNORED`, which is empty.
  */
 import {
+  type Dawg,
   EVENT_NAMES,
   type EventName,
   ROSTER_EVENT_NAMES,
@@ -20,6 +21,8 @@ import {
 } from "@dawg/protocol";
 import { describe, expect, it } from "vitest";
 import { MOCK_MODELS } from "../../shared/mock-models.ts";
+import { headline } from "../dawgs/headline.ts";
+import { selectRoster } from "../dawgs/select.ts";
 import {
   createStream,
   HOME,
@@ -33,6 +36,7 @@ import {
   T0,
 } from "./__fixtures__/streams.ts";
 import { makeWorkflowRun } from "./__fixtures__/workflows.ts";
+import { applyList, applyRosterEvent, type DawgsState, NO_DAWGS } from "./dawgs.ts";
 import { selectPullRequest } from "./pull-requests.ts";
 import { emptyEngineSlice, reduceAll } from "./reducer.ts";
 import {
@@ -151,16 +155,79 @@ const compactionStarted = (s: Stream) =>
 // --- The table ---------------------------------------------------------------------------------
 
 /**
- * Phase 6, milestone 1: shown in the Dawgs tab, which milestone 4 builds. Until then the window
- * asks for none of them and ignores any it is sent. Milestone 4 gives each its scenarios, as
- * every other event has, and removes this kind of entry.
+ * Phase 6, milestone 4: the roster's events belong to no session. Each is shown on the Dawgs side:
+ * the roster and All dawgs, built from the Dawgs tab's state with the event and without it.
  */
-const IN_THE_DAWGS_TAB = { dawgsTab: "milestone 4" } as const;
+interface RosterScenario {
+  shows: string;
+  event: RosterEvent;
+}
 
-const COVERAGE: Record<SessionEventName, Scenario[]> &
-  Record<RosterEventName, typeof IN_THE_DAWGS_TAB> = {
-  "dawg.updated": IN_THE_DAWGS_TAB,
-  "dawg.removed": IN_THE_DAWGS_TAB,
+const AT = T0 + 1000;
+const rex = (state: Dawg["state"], stateDetail: string | null = null): Dawg => ({
+  id: "d-rex00000",
+  handle: "rex",
+  name: "Rex",
+  role: "Lead",
+  description: "Splits work among the others.",
+  picture: { kind: "drawing", drawing: "shepherd", color: "orange" },
+  state,
+  stateDetail,
+  mode: "default",
+  tools: "all",
+  skills: "all",
+  model: null,
+  effort: null,
+  paused: state === "paused",
+  createdAt: T0,
+  updatedAt: AT,
+});
+
+const ROSTER: Record<RosterEventName, RosterScenario[]> = {
+  "dawg.updated": [
+    {
+      shows: "the row's line and mark, and the headline: Rex is working",
+      event: {
+        event: "dawg.updated",
+        payload: {
+          dawgId: "d-rex00000",
+          seq: 2,
+          time: AT,
+          dawg: rex("working", "Reading notes.md"),
+          unreadable: null,
+        },
+      },
+    },
+    {
+      shows: "a dawg that cannot be read any more, with what is wrong",
+      event: {
+        event: "dawg.updated",
+        payload: {
+          dawgId: "d-rex00000",
+          seq: 2,
+          time: AT,
+          dawg: null,
+          unreadable: {
+            id: "d-rex00000",
+            problem: "newer",
+            message: "Rex was made by a newer dawg-code. Update dawg-code to use it.",
+            name: "Rex",
+            handle: "rex",
+          },
+        },
+      },
+    },
+  ],
+  "dawg.removed": [
+    {
+      shows: "the row and the card go",
+      event: { event: "dawg.removed", payload: { dawgId: "d-rex00000", seq: 2, time: AT } },
+    },
+  ],
+};
+
+const COVERAGE: Record<SessionEventName, Scenario[]> & Record<RosterEventName, RosterScenario[]> = {
+  ...ROSTER,
   "session.status": [
     {
       shows: { view: "sidebar", what: "the row's status mark: working" },
@@ -841,9 +908,27 @@ describe("every protocol event has a visible representation", () => {
     expect(Object.keys(IGNORED)).toEqual([]);
   });
 
-  it("leaves the roster's events, and no others, to the milestone that shows them", () => {
-    const waiting = Object.entries(COVERAGE).filter(([, entry]) => entry === IN_THE_DAWGS_TAB);
-    expect(waiting.map(([name]) => name).sort()).toEqual([...ROSTER_EVENT_NAMES].sort());
+  const roster = ROSTER_EVENT_NAMES.flatMap((name) =>
+    ROSTER[name].map((scenario) => ({ name, scenario })),
+  );
+  it.each(roster)("$name: the Dawgs side shows $scenario.shows", ({ name, scenario }) => {
+    expect(scenario.event.event).toBe(name);
+    const before = applyList(NO_DAWGS, {
+      dawgs: [rex("resting")],
+      unreadable: [],
+      lastSeqs: { "d-rex00000": 1 },
+    });
+    const after = applyRosterEvent(before, scenario.event);
+    expect(after).not.toEqual(before);
+    const shown = (dawgs: DawgsState) =>
+      JSON.stringify({
+        roster: selectRoster({ dawgs }),
+        headline: headline(Object.values(dawgs.dawgs)),
+      });
+    expect(shown(after)).not.toBe(shown(before));
+  });
+
+  it("keeps the roster's events out of the sessions", () => {
     const slice = reduceAll(emptyEngineSlice(), [
       { type: "snapshot", snapshot: makeSnapshot(makeSummary(ID), {}) },
     ]);
@@ -853,7 +938,9 @@ describe("every protocol event has a visible representation", () => {
   });
 
   const cases = Object.entries(COVERAGE).flatMap(([name, entry]) =>
-    Array.isArray(entry) ? entry.map((scenario: Scenario) => ({ name, scenario })) : [],
+    (ROSTER_EVENT_NAMES as readonly string[]).includes(name)
+      ? []
+      : (entry as Scenario[]).map((scenario) => ({ name, scenario })),
   );
   it.each(cases)("$name: $scenario.shows.view shows $scenario.shows.what", ({ name, scenario }) => {
     expect(scenario.event).toBeDefined();

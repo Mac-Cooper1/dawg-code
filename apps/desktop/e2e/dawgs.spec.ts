@@ -57,7 +57,11 @@ async function launch(team: string | null): Promise<void> {
   });
   await setAppearance("dark");
   // The mock engine's projects have a Claude Code setup, which the window says once: not here.
-  await page.getByRole("button", { name: "Dismiss" }).first().click({ timeout: 10_000 }).catch(() => {});
+  await page
+    .getByRole("button", { name: "Dismiss" })
+    .first()
+    .click({ timeout: 10_000 })
+    .catch(() => {});
 }
 
 async function quit(): Promise<void> {

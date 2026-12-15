@@ -214,6 +214,17 @@ const PAIRS: Pair[] = [
   ...["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"].flatMap((colour) =>
     onEach(`agent-${colour}`, ["bg", "side", "panel", "panel-2"], UI, `the ${colour} agent mark`),
   ),
+  // Phase 6, the Dawgs tab: what a dawg needs, or why it failed, under its name and in its card's
+  // foot; the roster's rows, hovered and open; a chosen starting role or drawing.
+  // On a hovered or open row the line takes some ink too: see the test of the mixes below.
+  ...onEach("ink-2", ["hover over side", "active over side"], TEXT, "a dawg's role in its row"),
+  { fg: "red", bg: "red-bg over panel", min: TEXT, where: "a failed dawg's card" },
+  { fg: "ink", bg: "sel over panel", min: TEXT, where: "a chosen role or drawing" },
+  { fg: "acc-text", bg: "sel over panel", min: UI, where: "a chosen role's edge" },
+  ...onEach("bg", ["ink-3"], UI, "the paused mark's bars"),
+  // The marks' rings are the row's fills made solid.
+  { fg: "acc-text", bg: "side-hover", min: UI, where: "the working mark on a hovered row" },
+  { fg: "acc-text", bg: "side-active", min: UI, where: "the working mark on the open dawg" },
 ];
 
 /** Under Increase contrast, lines and borders are strong enough to find a control by its edge. */
@@ -228,6 +239,15 @@ const MORE_CONTRAST_PAIRS: Pair[] = [
 // ---------------------------------------------------------------------------------------------
 
 const THEMES = readThemes();
+
+/** Phase 6: a dawg's picture, its colour on a tile of its colour mixed into the panel. */
+function tileContrast(tokens: Tokens, colour: string): number {
+  const ink = resolve(tokens, `agent-${colour}`);
+  const panel = resolve(tokens, "panel");
+  const share = Number.parseFloat(tokens["dawg-tile"] ?? "") / 100;
+  const mixed = (i: 0 | 1 | 2) => ink[i] * share + panel[i] * (1 - share);
+  return contrastRatio(ink, [mixed(0), mixed(1), mixed(2), 1]);
+}
 
 function failures(tokens: Tokens, pairs: readonly Pair[]): string[] {
   return pairs.flatMap((pair) => {
@@ -256,6 +276,40 @@ describe("contrast of the design tokens", () => {
     expect(failures(tokens, MORE_CONTRAST_PAIRS)).toEqual([]);
     expect(tokens["focus-width"]).toBe("3px");
   });
+
+  it.each(Object.entries(THEMES))(
+    "draws each dawg's head clearly on its tile in %s",
+    (_name, tokens) => {
+      const colours = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
+      const weak = colours.filter((colour) => tileContrast(tokens, colour) < UI);
+      expect(weak).toEqual([]);
+      // The solid fills behind a mark are the row's own, over the sidebar.
+      const solid = (name: string, fill: string) =>
+        contrastRatio(resolve(tokens, name), resolve(tokens, `${fill} over side`));
+      expect(solid("side-hover", "hover")).toBeLessThan(1.05);
+      expect(solid("side-active", "active")).toBeLessThan(1.05);
+    },
+  );
+
+  it.each(Object.entries(THEMES))(
+    "keeps a dawg's line readable on its row in %s",
+    (_name, tokens) => {
+      // Roster.module.css: amber and red mixed with this much ink on a hovered or open row.
+      const mix = (colour: string, share: number): Rgba => {
+        const a = resolve(tokens, colour);
+        const b = resolve(tokens, "ink");
+        return [0, 1, 2]
+          .map((i) => (a[i] ?? 0) * share + (b[i] ?? 0) * (1 - share))
+          .concat(1) as unknown as Rgba;
+      };
+      for (const colour of ["amber", "red"]) {
+        for (const fill of ["hover over side", "active over side"]) {
+          const ratio = contrastRatio(mix(colour, 0.75), resolve(tokens, fill));
+          expect(ratio, `${colour} on ${fill}`).toBeGreaterThanOrEqual(TEXT);
+        }
+      }
+    },
+  );
 
   it("draws a 2 px focus ring by default", () => {
     expect(THEMES.dark["focus-width"]).toBe("2px");

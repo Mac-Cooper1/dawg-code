@@ -534,10 +534,18 @@ Phase 6 (docs/specs/phase-6-dawgs.md); the code is in `../dawgs`.
 - **On disk**: `<storeRoot>/dawgs/<id>/dawg.json` and `INSTRUCTIONS.md`. `store.ts` says how several
   processes share them, `record.ts` what the record holds and how it may grow: a field a version does
   not know is kept, so a change is written over `StoredDawg.raw`, never from the parsed record.
+- **The Dawgs tab** (milestone 4): `settings.json` beside the dawgs' folders holds the person's order
+  (`settings.ts`: version 1, read with a size limit and a schema, fields it does not know kept, a
+  newer or broken file left alone and said). A picture of the person's own is `picture.png` in the
+  dawg's folder: `png.ts` takes only a 256 by 256 PNG, checks every chunk, and writes it again with
+  only the chunks it needs, so nothing else the file held is kept. `dawg.delete` hands the folder to
+  `EngineOptions.takeDawgAway` when the app gives one (the desktop moves it to the Trash), and
+  refuses if the folder is still there afterwards. A refusal of one field says which in its error's
+  `data.field`.
 - **Words**: every text a person can read about dawgs is in `words.ts`, the starting roles and the
   output of `dawg dawgs` included. A test there refuses the two words a dawg is never called.
 - **Protected paths** in every session, wherever `storeRoot` is: `dawg.json`, `INSTRUCTIONS.md`,
-  `jobs.json`, `group.json`, `ABOUT.md` and `host.lock` at their places under `dawgs/`, and the folders
+  `jobs.json`, `group.json`, `ABOUT.md`, `picture.png`, `settings.json` and `host.lock` at their places under `dawgs/`, and the folders
   that hold them. The permission check asks in every mode, bypassPermissions too
   (`../permissions/dawgs.ts`). A sandboxed command cannot write them (`../sandbox/dawgs.ts`): `dawgs/` is
   closed to it or, in a session that works inside a dawg's folder, each record is.

@@ -4,7 +4,8 @@
  * title bar and the sidebar, starts a session and sends a message, answers a permission card,
  * opens every pane, goes through the Settings pages, uses the command palette, opens and closes
  * the composer's menus, and checks the window follows Increase contrast, forced colours and
- * Reduce motion. A few regions are checked against ARIA snapshots, as VoiceOver would read them.
+ * Reduce motion; and (Phase 6) the Dawgs side: its switch, its roster and its form. A few regions
+ * are checked against ARIA snapshots, as VoiceOver would read them.
  */
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -413,6 +414,79 @@ test("follows Increase contrast, forced colours and Reduce motion", async () => 
   expect(durations.length).toBeGreaterThan(0);
   for (const seconds of durations) expect(seconds).toBeLessThan(0.001);
   await page.emulateMedia({ reducedMotion: "no-preference" });
+});
+
+test("the Dawgs side: the switch, a new dawg from a role, and the roster", async () => {
+  await press("Meta+2");
+  const roster = page.getByRole("navigation", { name: "Dawgs" });
+  const dawg = (name: string) => roster.getByRole("button", { name: new RegExp(`^${name}, `) });
+  await expect(page.getByRole("heading", { name: "Who do you need first?" })).toBeVisible();
+  await expectNamedControls("the first visit");
+  await pressUntilFocused(page.getByRole("button", { name: /^Builder/ }), "Tab", 20);
+  await press("Enter");
+  const name = page.getByRole("textbox", { name: "Name" });
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("Moose");
+  await expectNamedControls("New dawg");
+  await press("Enter");
+  await expect(page.getByRole("textbox", { name: "Message to Moose" })).toBeFocused();
+
+  // A second, from the roster's New dawg, with another role chosen with the arrows.
+  await press("Shift+F6");
+  await expect(dawg("Moose")).toBeFocused();
+  await pressUntilFocused(roster.getByRole("button", { name: "New dawg" }), "Shift+Tab");
+  await press("Enter");
+  await expect(name).toBeFocused();
+  await pressUntilFocused(page.getByRole("radio", { name: "Lead" }), "Shift+Tab");
+  await press("ArrowRight", "Space");
+  await expect(page.getByRole("radio", { name: "Researcher" })).toBeChecked();
+  await expect(name).toHaveValue("Scout");
+  await pressUntilFocused(name);
+  await press("Enter");
+  await expect(page.getByRole("heading", { name: "Scout is ready" })).toBeVisible();
+
+  // The roster: the open dawg's row first, the arrows between rows, Tab to a row's menu.
+  await press("Shift+F6");
+  await expect(dawg("Scout")).toBeFocused();
+  await expect(roster.locator("button[data-dawg-row][tabindex='0']")).toHaveCount(1);
+  await press("ArrowUp");
+  await expect(dawg("Moose")).toBeFocused();
+  await press("Tab");
+  await expect(roster.getByRole("button", { name: "More for Moose" })).toBeFocused();
+  await press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Edit" })).toBeFocused();
+  await pressUntilFocused(page.getByRole("menuitem", { name: "Move down" }), "ArrowDown", 6);
+  await press("Enter");
+  await expect(roster.getByRole("list")).toMatchAriaSnapshot(`
+    - list:
+      - listitem:
+        - button /^Scout, Researcher, /
+        - button "More for Scout"
+      - listitem:
+        - button /^Moose, Builder, /
+        - button "More for Moose"
+  `);
+  await expect(roster.getByRole("status")).toHaveText("Moose is now 2 of 2");
+
+  // The page's views are tabs; the mode and the pause are buttons in its head.
+  await press("Shift+Tab", "Enter");
+  await expect(page.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
+  // Moose's chat is new and empty, so its message field takes focus, as a new session's does.
+  // There Shift+Tab changes the mode, as in a coding session; Tab from the roster reaches the head.
+  await expect(page.getByRole("textbox", { name: "Message to Moose" })).toBeFocused();
+  await press("Shift+F6");
+  await expect(dawg("Moose")).toBeFocused();
+  await pressUntilFocused(page.getByRole("tab", { name: "Chat" }), "Tab", 20);
+  await press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "About" })).toHaveAttribute("aria-selected", "true");
+  await expectNamedControls("About");
+
+  // ⌘1 and ⌘2 go between the sides, wherever focus is.
+  await press("Meta+1");
+  await expect(sidebar()).toBeVisible();
+  await press("Meta+2");
+  await expect(roster).toBeVisible();
+  await press("Meta+1");
 });
 
 test("no errors in the page", () => {

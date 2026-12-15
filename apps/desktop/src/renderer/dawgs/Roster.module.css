@@ -107,13 +107,16 @@
   color: var(--red);
 }
 
-/* On the fill of the selected row amber and red need a little more ink to stay readable. */
+/* On the fill of a hovered or open row, amber and red take some ink to stay readable
+   (styles/contrast.test.ts checks the mix). */
+.row:hover .line[data-tone="need"],
 .button[aria-current="page"] .line[data-tone="need"] {
-  color: color-mix(in srgb, var(--amber) 85%, var(--ink));
+  color: color-mix(in srgb, var(--amber) 75%, var(--ink));
 }
 
+.row:hover .line[data-tone="failed"],
 .button[aria-current="page"] .line[data-tone="failed"] {
-  color: color-mix(in srgb, var(--red) 85%, var(--ink));
+  color: color-mix(in srgb, var(--red) 75%, var(--ink));
 }
 
 /* Over the end of the row, on hover and keyboard focus. */
