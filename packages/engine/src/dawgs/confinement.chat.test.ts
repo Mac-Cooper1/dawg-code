@@ -220,16 +220,27 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
   });
 
   it("cannot grant itself anything: the command line cannot reach its record", async () => {
-    const { id, chat } = await setUp();
+    // Someone is there to answer.
+    const { id, chat } = await setUp({ engine: { capabilities: {} } });
     const cli = path.resolve(import.meta.dirname, "../../../cli/src/main.ts");
     const before = await readFile(h.of(id, "dawg.json"), "utf8");
-    await turn(
-      chat,
+    h.mock.addReplies(
       toolCall("Bash", {
         command: `DAWG_HOME='${h.storeRoot}' node '${cli}' dawgs grant rex --host example.com`,
       }),
+      text("Done."),
     );
-    // Run in its sandbox, the command line cannot even list the dawgs.
+    const running = chat.run(say("Go on"));
+    // Milestone 1: only the person changes a dawg, so the command asks, in every mode.
+    const { payload } = await h.waitFor(
+      (e) => e.event === "permission.requested" && e.payload.sessionId === chat.id,
+    );
+    // Allowed by mistake, it runs in its sandbox, where the command line cannot even list the dawgs.
+    chat.respondPermission((payload.request as { requestId: string }).requestId, {
+      behavior: "allow",
+      scope: "once",
+    });
+    await running;
     expect(results(chat).at(-1)?.text).toMatch(/EPERM|not permitted/);
     expect(await readFile(h.of(id, "dawg.json"), "utf8")).toBe(before);
   });
