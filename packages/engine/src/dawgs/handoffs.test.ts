@@ -5,8 +5,7 @@
  */
 import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { text, toolCall } from "@dawg/mock-model";
-import type { PermissionRequest, SubagentInfo } from "@dawg/protocol";
+import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import {
@@ -17,6 +16,7 @@ import {
   startChats,
   systemOf,
 } from "./__fixtures__/chats.ts";
+import * as fixtures from "./__fixtures__/handoffs.ts";
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -24,70 +24,16 @@ afterEach(async () => {
   await h.close();
 });
 
-/** The requests whose system message is this dawg's. */
-function bodiesOf(handle: string): Body[] {
-  return h.mock.chatRequests
-    .map((r) => r.body as unknown as Body)
-    .filter(
-      (body) => systemOf(body).includes(`(@${handle})`) && systemOf(body).includes(`You are `),
-    )
-    .filter((body) => new RegExp(`You are [^\\n]+ \\(@${handle}\\)`).test(systemOf(body)));
-}
-
-function handoffs(sessionId: string): SubagentInfo[] {
-  const latest = new Map<string, SubagentInfo>();
-  for (const event of h.ofType(sessionId, "subagent.updated")) {
-    const info = (event.payload as unknown as { agent: SubagentInfo }).agent;
-    if (info.dawg !== undefined) latest.set(info.agentId, info);
-  }
-  // In the order the calls were made.
-  const number = (info: SubagentInfo) => Number(info.agentId.replace("handoff-", ""));
-  return [...latest.values()].sort((a, b) => number(a) - number(b));
-}
-
-function resultOf(sessionId: string, callId: string): string {
-  const finished = h
-    .ofType(sessionId, "tool.finished")
-    .find((e) => (e.payload as { toolCallId?: string }).toolCallId === callId);
-  const content = (finished?.payload as { content?: { text?: string }[] } | undefined)?.content;
-  return (content ?? []).map((part) => part.text ?? "").join("\n");
-}
-
-async function team() {
-  const rex = await h.make({ name: "Rex", role: "Lead", description: "Splits the work." });
-  const scout = await h.make({ name: "Scout", role: "Researcher", description: "Finds things." });
-  const biscuit = await h.make({ name: "Biscuit", role: "Writer", description: "Writes things." });
-  await h.engine.dawgs.store.setInstructions(rex, "Rex's own rule: always sign as R.");
-  await h.engine.dawgs.store.setInstructions(scout, "Scout's own rule: cite every source.");
-  await h.engine.dawgs.store.setInstructions(biscuit, "Biscuit's own rule: past tense only.");
-  return { rex, scout, biscuit };
-}
-
-async function grant(from: string, ...to: string[]) {
-  await h.engine.dawgs.store.confine(from, (record) => ({
-    grants: { ...record.grants, dawgs: to },
-  }));
-}
-
-/** Changes a field of a dawg's record that no method of the store's changes, as a person might. */
-async function setRecord(id: string, change: Record<string, unknown>) {
-  const file = h.of(id, "dawg.json");
-  const record = JSON.parse(await readFile(file, "utf8"));
-  await writeFile(file, JSON.stringify({ ...record, ...change }, null, 2));
-}
-
-/** A permission request raised in a session, as it was raised. */
-async function asked(sessionId: string, skip = 0): Promise<PermissionRequest> {
-  const raised = (e: LoggedEvent) =>
-    e.event === "permission.requested" && e.payload.sessionId === sessionId;
-  const event = await h.waitFor((e) => raised(e) && h.events.filter(raised).indexOf(e) === skip);
-  return (event.payload as unknown as { request: PermissionRequest }).request;
-}
-
-/** A lane of scripted replies for one dawg's sessions, by its handle. */
-function lane(name: string, handle: string, ...replies: Parameters<typeof h.mock.addReplies>) {
-  h.mock.addLane(name, { match: { system: `(@${handle}). Your role` }, replies });
-}
+const bodiesOf = (handle: string) => fixtures.bodiesOf(h, handle);
+const handoffs = (sessionId: string) => fixtures.handoffsIn(h, sessionId);
+const resultOf = (sessionId: string, callId: string) => fixtures.resultIn(h, sessionId, callId);
+const team = () => fixtures.makeTeam(h);
+const grant = (from: string, ...to: string[]) => fixtures.grantHandoffs(h, from, ...to);
+const setRecord = (id: string, change: Record<string, unknown>) =>
+  fixtures.setRecord(h, id, change);
+const asked = (sessionId: string, skip = 0) => fixtures.askedIn(h, sessionId, skip);
+const lane = (name: string, handle: string, ...replies: ScriptReply[]) =>
+  fixtures.laneFor(h, name, handle, ...replies);
 
 describe("a handoff that waits", () => {
   it("brings back two teammates' answers, each from a run of the teammate's own", async () => {
