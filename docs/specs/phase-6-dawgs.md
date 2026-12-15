@@ -787,6 +787,7 @@ Left:
 - Each engine keeps its own count. A `dawg` in a terminal and the app on one server, or a `dawg` that a background session's command runs, do not see each other.
 - What is not the model is not ordered: an MCP or language server that sessions share, the sandbox's queue for wrapping a command, the one worker that checks structured output.
 - A durable task made in a background session runs with the priority of the session it fires in.
+- A helper model's gate counts only the side requests that reach it. While the person's turn makes only conversation requests, a dawg's page summary may run on the helper at the same time. Nobody waits for it, but on the bundled runtime the two share the GPU.
 - Each stop adds a few short events to the session's log (its place in line, a message with no text), and never text. The tokens of a stopped reply are in no total, which the token budget of milestone 12 has to decide about.
 - A terminal or an editor over ACP cannot take back text it has printed. If one ever shows a background session as it works, it will show a stopped reply and then the whole one.
 
