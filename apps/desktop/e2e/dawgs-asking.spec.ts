@@ -216,7 +216,8 @@ async function say(words: string): Promise<void> {
 
 test.beforeAll(async () => {
   await mkdir(shotDir, { recursive: true });
-  root = await mkdtemp(path.join(tmpdir(), "dawg-dawgs-asking-"));
+  // By its own path: a card refuses a folder asked for through a link (/var on a Mac).
+  root = await realpath(await mkdtemp(path.join(tmpdir(), "dawg-dawgs-asking-")));
   dataRoot = path.join(root, "data");
   home = path.join(root, "home");
   tally = path.join(home, "code", "tally");
@@ -368,8 +369,8 @@ test("only the box the person ticked was given", async () => {
     folders: { path: string; access: string }[];
     hosts: string[];
   };
-  // Confinement keeps a folder by its real path.
-  expect(grants.folders).toEqual([{ path: await realpath(tally), access: "read" }]);
+  // Exactly the folder the card showed.
+  expect(grants.folders).toEqual([{ path: tally, access: "read" }]);
   expect(grants.hosts).toEqual([]);
   expect(problems).toEqual([]);
 });
