@@ -279,6 +279,8 @@ export class DawgMemoryBook {
     }
     const now = await lookAtNotes(memory, start);
     const next = new Map(beyond);
+    /** The changes kept, read once and only when a note came back that nothing here remembers. */
+    const records: { all?: Promise<StoredChange[]> } = {};
     const changes: NoteChange[] = [];
     for (const change of compareNotes(start, now)) {
       const { name, before, after } = change;
@@ -290,7 +292,8 @@ export class DawgMemoryBook {
         changes.push({ ...change, beyond: true });
         continue;
       }
-      const was = before === null ? next.get(name) : undefined;
+      const was =
+        before === null ? (next.get(name) ?? (await pushedOut(store, name, records))) : undefined;
       if (was !== undefined) {
         next.delete(name);
         // Back among the first notes: a change only when it is not what it was.
@@ -731,4 +734,32 @@ function manyWords(changes: readonly NoteChange[]): ChangeWords {
     return { kind: "removed", line: MEMORY.notesRemoved(count), about: "note" };
   }
   return { kind: "changed", line: MEMORY.notesChanged(count), about: "note" };
+}
+
+/**
+ * Last review: what a note was when it was last pushed past the first notes, from the newest kept
+ * change that says so, for one that comes back when what is remembered of such notes no longer
+ * holds it. Its text before is the bytes that change kept, when they are what its digest says.
+ * Undefined when no kept change pushed it out.
+ */
+async function pushedOut(
+  store: ChangeStore,
+  name: string,
+  records: { all?: Promise<StoredChange[]> },
+): Promise<NoteState | undefined> {
+  records.all ??= store.all().catch(() => []);
+  const all = await records.all;
+  for (let at = all.length - 1; at >= 0; at -= 1) {
+    const change = all[at] as StoredChange;
+    const n = change.items.findIndex((item) => item.note === name && item.after.state === "beyond");
+    if (n === -1) continue;
+    const { before } = change.items[n] as ChangeItem;
+    if (before.state === "none") return undefined;
+    const bytes = before.state === "kept" ? await store.before(change.id, n) : null;
+    const kept = bytes !== null && digestOfBytes(bytes) === before.digest ? bytes : null;
+    const kind = before.state === "long" ? "long" : before.state === "other" ? "other" : "text";
+    // No stamp: it was not looked at here. A text whose bytes are lost cannot be undone.
+    return { stamp: "", kind, digest: before.digest, bytes: kept };
+  }
+  return undefined;
 }

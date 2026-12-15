@@ -778,4 +778,37 @@ describe("the second review", () => {
       expect(await readFile(path.join(memory, "a-people.md"), "utf8")).toBe("Ada: nuts.\n");
     },
   );
+
+  it.skipIf(!sandboxRuns)(
+    "sees a rewritten note as changed when it comes back after others pushed it out of mind",
+    async () => {
+      const { id, chat, memory } = await rex();
+      h.mock.addReplies(
+        toolCall("Write", { file_path: path.join(memory, "a-people.md"), content: "Ada: nuts.\n" }),
+        text("Ok."),
+        // Past the first 100, and rewritten there.
+        run(
+          memory,
+          "for i in $(seq -w 0 99); do echo x > 1$i.md; done; printf 'Ada: none.\\n' > a-people.md",
+        ),
+        text("Ok."),
+        // A hundred more pushed past it: what is remembered of such notes no longer holds it.
+        run(memory, "for i in $(seq -w 0 99); do echo x > 0$i.md; done"),
+        text("Ok."),
+        run(memory, "rm 0*.md 1*.md"),
+        text("Ok."),
+      );
+      for (const words of ["1", "2", "3", "4"]) await chat.run(say(words));
+      const known = JSON.parse(await readFile(h.of(id, "memory-changes", "notes.json"), "utf8"));
+      expect(Object.keys(known.beyond)).not.toContain("a-people.md");
+      const [back] = (await h.engine.chats.memory.view(id)).changes;
+      expect(back).toMatchObject({
+        kind: "changed",
+        line: "a-people.md changed",
+        cannotUndo: null,
+      });
+      await h.engine.chats.memory.undo(id, back?.id ?? "", false);
+      expect(await readFile(path.join(memory, "a-people.md"), "utf8")).toBe("Ada: nuts.\n");
+    },
+  );
 });
