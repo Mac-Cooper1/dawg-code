@@ -185,13 +185,23 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
       path.join(person, ".gitconfig"),
       "[user]\n  name = Ada\n  email = ada@example.com\n",
     );
-    // Each tool this Mac has outside the person's home.
+    // Each tool this Mac has outside the person's home. A cargo beside a rustup is rustup's proxy:
+    // it starts only with the toolchains of whoever installed it, which a real person's chat finds
+    // in their home (RUSTUP_HOME), but this test's person is a folder of its own. Asked here, it
+    // would fetch a toolchain into the dawg's home, so the fake one below stands for it.
     const tools = ["node", "npm", "pnpm", "python3", "git", "make", "cargo", "cc", "go"].filter(
       (tool) => {
         const found = ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"]
           .map((dir) => path.join(dir, tool))
           .find((file) => existsSync(file));
-        return found !== undefined && !realpathSync(found).startsWith("/Users/");
+        if (found === undefined) return false;
+        const real = realpathSync(found);
+        const proxy =
+          tool === "cargo" &&
+          [path.dirname(found), path.dirname(real)].some((dir) =>
+            existsSync(path.join(dir, "rustup")),
+          );
+        return !real.startsWith("/Users/") && !proxy;
       },
     );
     const calls = [
