@@ -159,9 +159,11 @@ export function bringsOutsideText(toolName: string): boolean {
     toolName === "ToolSearch" ||
     toolName === "ListMcpResourcesTool" ||
     toolName === "ReadMcpResourceTool" ||
-    // A subagent's answer may carry what it read.
+    // A subagent's answer, a workflow's, may carry what they read.
     toolName === "Agent" ||
-    toolName === "Task"
+    toolName === "Task" ||
+    toolName === "SendMessage" ||
+    toolName === "Workflow"
   );
 }
 

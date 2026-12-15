@@ -19,7 +19,7 @@ import { randomBytes } from "node:crypto";
 import { realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type FileAccess, FileAccessError } from "../contracts/client-access.ts";
-import { isWithin } from "../permissions/paths.ts";
+import { isWithin, protectedKind } from "../permissions/paths.ts";
 import type { SessionSandbox } from "../sandbox/session.ts";
 
 /** Longest a write waits for the sandboxed shell; a write of a few MB takes milliseconds. */
@@ -84,6 +84,9 @@ export function confinedFiles(input: ConfinedFilesInput): FileAccess {
     if (sandbox === null || !sandbox.host.availability().available) return null;
     // As written: a path that only leads into its folders through a link it made is not let out.
     const lexical = path.resolve(target);
+    // A protected name (`.git/hooks`, `.mcp.json`) the person said yes to stays closed to the
+    // sandbox: it is written as before.
+    if (protectedKind(lexical) !== null) return null;
     return input.writable().some((dir) => isWithin(lexical, path.resolve(dir))) ? sandbox : null;
   };
 
@@ -109,10 +112,13 @@ export function confinedFiles(input: ConfinedFilesInput): FileAccess {
     );
     const script = [
       "set -e",
+      `beside=${quoted(beside)}`,
+      // Whatever fails, the copy beside the file does not stay; once moved, it is the file.
+      `trap 'rm -f -- "$beside"' EXIT`,
       `if [ -d ${quoted(destination)} ]; then echo 'It is a folder.' >&2; exit 3; fi`,
-      `cat -- ${quoted(staged)} > ${quoted(beside)}`,
-      ...(mode === undefined ? [] : [`chmod ${(mode & 0o7777).toString(8)} ${quoted(beside)}`]),
-      `mv -f -- ${quoted(beside)} ${quoted(destination)} || { rm -f -- ${quoted(beside)}; exit 1; }`,
+      `cat -- ${quoted(staged)} > "$beside"`,
+      ...(mode === undefined ? [] : [`chmod ${(mode & 0o7777).toString(8)} "$beside"`]),
+      `mv -f -- "$beside" ${quoted(destination)}`,
     ].join("\n");
     try {
       await runConfined(sandbox, script, `(writing ${destination})`, temp, signal);

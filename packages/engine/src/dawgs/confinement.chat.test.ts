@@ -293,6 +293,24 @@ describe("a dawg's file tools", () => {
     expect(JSON.parse(await readFile(h.of(id, "dawg.json"), "utf8")).name).toBe("Rex");
   });
 
+  it("ask about a protected name in its home, and write it once the person says yes", async () => {
+    const { id, home } = await setUp({ engine: { capabilities: {} } });
+    const chat = await h.engine.chats.open(id, NEW);
+    h.mock.addReplies(
+      toolCall("Write", { file_path: ".mcp.json", content: "{}\n" }),
+      text("Done."),
+    );
+    const turnDone = chat.run(say("Set it up"));
+    const { payload } = await h.waitFor(
+      (e) => e.event === "permission.requested" && e.payload.sessionId === chat.id,
+    );
+    expect(existsSync(path.join(home, ".mcp.json"))).toBe(false);
+    const request = payload.request as { requestId: string };
+    chat.respondPermission(request.requestId, { behavior: "allow", scope: "once" });
+    await turnDone;
+    expect(await readFile(path.join(home, ".mcp.json"), "utf8")).toBe("{}\n");
+  });
+
   it("read nothing outside its folders that the person mentions", async () => {
     const { chat, person, theirs } = await setUp();
     h.mock.addReplies(text("Read it."));
