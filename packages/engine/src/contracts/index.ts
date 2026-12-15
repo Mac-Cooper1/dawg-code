@@ -28,6 +28,7 @@ export {
   type ModelUsage,
   type RawToolCall,
   type RequestPriority,
+  type RequestWaits,
   type SamplingParams,
   type ToolSchema,
 } from "./model.ts";

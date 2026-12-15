@@ -35,7 +35,7 @@ import type {
   SubagentLabel,
 } from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
-import { ModelError, type RequestPriority } from "../contracts/model.ts";
+import { ModelError, type RequestPriority, type RequestWaits } from "../contracts/model.ts";
 import type { PermissionQuery, PermissionState } from "../contracts/permissions.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool, ElicitationRequest, ToolContext, ToolOutput } from "../contracts/tools.ts";
@@ -243,6 +243,8 @@ interface Agent {
   fromPerson?: boolean;
   /** Added (round 7): told each change of its state, for the workflow run it belongs to. */
   watch?: (info: SubagentInfo) => void;
+  /** Phase 6, milestone 10: told of its wait for a seat, when a hook's time limit is on it. */
+  waits?: RequestWaits;
 }
 
 type TaskResult =
@@ -1022,6 +1024,8 @@ export class SubagentManager {
     turnId: string | null;
     toolCallId: string | null;
     signal: AbortSignal;
+    /** Phase 6, milestone 10: told of the agent's waits for the model (../hooks/agent.ts). */
+    waits?: RequestWaits;
   }): Promise<{ text: string } | { error: string }> {
     const host = this.#host;
     if (host === null || this.#closing || host.closed())
@@ -1058,6 +1062,7 @@ export class SubagentManager {
       runtime: null,
       task: null,
       stopRuns: 0,
+      ...(task.waits === undefined ? {} : { waits: task.waits }),
     };
     this.#agents.set(agentId, agent);
     try {
@@ -1069,7 +1074,11 @@ export class SubagentManager {
           mode: this.#modeOf(agent),
           initialMessages: [await host.sessionContext(agent.cwd)],
         },
-        role: { ...this.#role(agent), onStop: async () => null },
+        role: {
+          ...this.#role(agent),
+          onStop: async () => null,
+          ...(task.waits === undefined ? {} : { waits: task.waits }),
+        },
       });
     } catch (error) {
       this.#agents.delete(agentId);
@@ -1443,8 +1452,7 @@ export class SubagentManager {
     try {
       const seats = seatsFor(host.scheduler());
       if (seats !== null) {
-        // Phase 6, milestone 10: a background session's agent waits for the model here too.
-        const waited = host.priority === "background" ? host.work?.waiting() : undefined;
+        const waited = agent.waits?.waiting();
         try {
           seat = await seats.admit({
             owner: agent.info.sessionId,

@@ -7,11 +7,17 @@ import {
   type ModelRequest,
   type ModelStreamEvent,
 } from "../contracts/model.ts";
-import { SessionWork } from "../runtime/work.ts";
 import { FakeClock } from "./__fixtures__/clock.ts";
-import { BackgroundReply, gatedClient, resendingClient, withPriority } from "./background.ts";
-import { type BackgroundBehaviour, BackgroundGate, Drafts, QUIET_MS } from "./gate.ts";
-import { sideClient } from "./side.ts";
+import { BackgroundReply, gatedClient, wholeReplyClient, withPriority } from "./background.ts";
+import { ModelWaits } from "./deadline.ts";
+import {
+  type BackgroundBehaviour,
+  BackgroundGate,
+  BackgroundGates,
+  Drafts,
+  QUIET_MS,
+} from "./gate.ts";
+import { type SideClientOptions, sideClient } from "./side.ts";
 import { SlotScheduler, scheduledClient } from "./slots.ts";
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -550,11 +556,10 @@ describe("a server whose slots are not ours", () => {
     const world = setup(behaviour);
     const model = server();
     const places: (number | null)[] = [];
-    const client = (priority: "foreground" | "background", kind: "reply" | "side" = "reply") =>
+    const client = (priority: "foreground" | "background") =>
       withPriority(
         gatedClient(model.client, {
           gate: () => world.gate,
-          kind,
           onQueue: (place) => places.push(place),
         }),
         priority,
@@ -617,100 +622,244 @@ describe("a server whose slots are not ours", () => {
     await settle();
     expect([share.sent.length, share.at(1).aborts, share.places]).toEqual([2, 0, []]);
   });
-
-  it("has a background side request wait for foreground ones only, and never stopped", async () => {
-    const w = open();
-    const me = read(w.client("foreground"));
-    const side = read(w.client("background", "side"));
-    await settle();
-    expect(w.sent).toHaveLength(1);
-    w.at(0).finish("the person's");
-    await me.run;
-    await settle();
-    // No 30 seconds: it is short, and what waits for it may have a limit of its own.
-    expect(w.sent).toHaveLength(2);
-    const more = read(w.client("foreground", "side"));
-    await settle();
-    expect([w.at(1).aborts, w.sent.length]).toEqual([0, 3]);
-    w.at(1).finish("a title");
-    await side.run;
-    w.at(2).finish("another title");
-    await more.run;
-    expect([side.reply, more.reply]).toEqual(["a title", "another title"]);
-  });
 });
 
-describe("a background session's waits", () => {
-  it("are counted for each request, from asking to its turn, and foreground ones never", async () => {
-    const w = setup();
-    const model = server();
-    const scheduler = new SlotScheduler([0]);
-    const work = new SessionWork(null, () => w.clock.now());
-    const waiting = () => work.waiting();
-    const replies = scheduledClient(model.client, scheduler, {
-      owner: "dawg",
-      gate: w.gate,
-      waiting,
-    });
-    const sides = gatedClient(model.client, { gate: () => w.gate, kind: "side", waiting });
-    const mine = read(replies);
+describe("a background request's waits", () => {
+  it("are the time it waited and the time of replies thrown away, its own and nobody else's", async () => {
+    const w = slots([0]);
+    const mine = new ModelWaits(w.clock);
+    const sibling = new ModelWaits(w.clock);
+    const dawg = wholeReplyClient(w.client("dawg", "background"));
+    const ask = (waits: ModelWaits) =>
+      read({ ...dawg, stream: (request) => dawg.stream({ ...request, waits }) });
+    const first = ask(mine);
     await settle();
     w.clock.advance(1_000);
-    expect(work.waitedMs).toBe(0);
-    const person = new AbortController();
-    const stopped = read(withPriority(sides, "background"), person.signal);
-    const kept = read(withPriority(sides, "background"));
-    const reply = read(withPriority(replies, "background"));
+    expect([mine.ms, sibling.ms]).toEqual([0, 0]);
+    // Another of the same session waits behind it, which is none of its time.
+    const second = ask(sibling);
     await settle();
-    w.clock.advance(500);
-    person.abort();
-    await stopped.run;
-    // One of them stopped waiting; the others still do.
-    w.clock.advance(500);
-    model.at(0).finish("the person's");
-    await mine.run;
+    w.clock.advance(2_000);
+    expect([mine.ms, sibling.ms]).toEqual([0, 2_000]);
+    // The person's request throws away 3 seconds of writing, and is there for 4.
+    const me = read(w.client("me", "foreground"));
     await settle();
-    expect(model.sent).toHaveLength(2);
+    expect(mine.ms).toBe(3_000);
+    w.clock.advance(4_000);
+    w.at(1).finish("the person's");
+    await me.run;
     w.clock.advance(QUIET_MS);
     await settle();
-    expect(work.waitedMs).toBe(1_000 + QUIET_MS);
+    // The sibling asked before it asked again, so it goes first.
+    expect([mine.ms, sibling.ms]).toEqual([7_000 + QUIET_MS, 6_000 + QUIET_MS]);
+    w.clock.advance(500);
+    w.at(2).finish("the sibling's");
+    await second.run;
+    await settle();
     w.clock.advance(5_000);
-    model.at(1).finish("a title");
-    model.at(2).finish("the dawg's");
-    await Promise.all([kept.run, reply.run]);
-    expect(work.waitedMs).toBe(1_000 + QUIET_MS);
+    w.at(3).finish("the dawg's");
+    await first.run;
+    expect([first.reply, second.reply]).toEqual(["the dawg's", "the sibling's"]);
+    // Their last replies count, all of them.
+    expect([mine.ms, sibling.ms]).toEqual([7_500 + QUIET_MS, 6_000 + QUIET_MS]);
   });
 });
 
-describe("side requests on a slot of their own", () => {
-  it("are ordered by priority, through the client a provider shares between sessions", async () => {
-    const model = server();
-    const scheduler = new SlotScheduler([1]);
-    const client = sideClient({
-      endpoint: () => endpoint,
-      routes: async () => ({ helper: null, main: { client: model.client, scheduler } }),
+describe("side requests", () => {
+  /** Sessions whose side requests pick a server: a helper's, when there is one, or the main one. */
+  function sides(options: Partial<SideClientOptions> & { helper?: boolean } = {}) {
+    const { helper: helped, ...rest } = options;
+    const clock = new FakeClock();
+    const gates = new BackgroundGates({ clock });
+    const at = (port: number): Endpoint => ({
+      ...endpoint,
+      baseUrl: `http://127.0.0.1:${port}/v1`,
     });
-    const background = withPriority(client, "background");
-    const all = [read(background), read(background), read(client)];
+    const main = server();
+    const helper = server();
+    const onMain: ModelClient = { ...main.client, endpoint: at(1) };
+    const onHelper: ModelClient = { ...helper.client, endpoint: at(2) };
+    const problems: string[] = [];
+    const connection = { client: onMain };
+    const shared = sideClient({
+      endpoint: () => (helped ? at(2) : at(1)),
+      routes: async () => ({
+        helper: helped ? { client: onHelper, scheduler: helperSlot } : null,
+        main: { client: onMain, scheduler: mainSlot },
+      }),
+      onFallback: (problem) => problems.push(problem),
+      clock,
+      ...rest,
+    });
+    const helperSlot = new SlotScheduler([0]);
+    const mainSlot = new SlotScheduler([1]);
+    const side = (priority: "foreground" | "background") => {
+      const gated = gatedClient(shared, { gate: (to) => gates.ofSide(connection, to) });
+      return priority === "foreground" ? gated : withPriority(wholeReplyClient(gated), priority);
+    };
+    const reply = (priority: "foreground" | "background") =>
+      withPriority(gatedClient(onMain, { gate: () => gates.of(connection) }), priority);
+    return { clock, gates, main, helper, problems, side, reply };
+  }
+
+  it("of a background session wait as its replies do, not for a gap in the person's turn", async () => {
+    const w = sides();
+    const first = read(w.reply("foreground"));
+    const page = read(w.side("background"));
     await settle();
-    expect(model.sent).toHaveLength(1);
-    model.at(0).finish("1");
+    w.main.at(0).finish("a call");
+    await first.run;
+    // The person's tool runs for a moment, and their next request goes straight out.
+    w.clock.advance(50);
     await settle();
-    // Asked last, served next; the one being served was not stopped.
-    expect(model.at(1).request.priority).toBeUndefined();
-    expect(model.at(0).aborts).toBe(0);
-    model.at(1).finish("2");
+    const second = read(w.reply("foreground"));
     await settle();
-    model.at(2).finish("3");
-    await Promise.all(all.map((r) => r.run));
-    expect(all.map((r) => r.reply)).toEqual(["1", "3", "2"]);
+    expect(w.main.sent.map((s) => s.request.priority ?? "foreground")).toEqual([
+      "foreground",
+      "foreground",
+    ]);
+    w.main.at(1).finish("the person's");
+    await second.run;
+    w.clock.advance(QUIET_MS - 1);
+    await settle();
+    expect(w.main.sent).toHaveLength(2);
+    w.clock.advance(1);
+    await settle();
+    w.main.at(2).finish("the page's");
+    await page.run;
+    expect(page.reply).toBe("the page's");
+  });
+
+  it("of a background session are stopped, and answered once, with one whole answer", async () => {
+    const w = sides();
+    const said: string[] = [];
+    const one = (async () => {
+      for await (const event of w.side("background").stream({ messages: [], tools: [] })) {
+        said.push(event.type === "finished" ? event.reply.content : event.type);
+      }
+    })();
+    for (let i = 0; i < 3; i += 1) {
+      await settle();
+      const page = w.main.at(w.main.sent.length - 1);
+      page.say("half of it");
+      await settle();
+      // A side request of the person's own takes the one slot for them at once.
+      const mine = read(w.side("foreground"));
+      await settle();
+      expect([page.aborts, page.closed]).toEqual([1, true]);
+      const check = w.main.at(w.main.sent.length - 1);
+      expect(check.request).toEqual({ messages: [], tools: [], slot: 1 });
+      check.finish("the person's");
+      await mine.run;
+      w.clock.advance(QUIET_MS);
+    }
+    await settle();
+    const last = w.main.at(w.main.sent.length - 1);
+    last.say("all ");
+    last.say("of it");
+    last.finish("all of it");
+    await one;
+    expect(said).toEqual(["all of it"]);
+    expect(w.main.sent).toHaveLength(7);
+    expect(w.clock.timers).toBe(0);
+  });
+
+  it("of the person are counted where they go, after a helper that failed too", async () => {
+    const w = sides({ helper: true });
+    const dawg = read(w.reply("background"));
+    await settle();
+    const check = read(w.side("foreground"));
+    await settle();
+    // On the helper it is in nobody's way.
+    expect([w.main.at(0).aborts, w.helper.sent.length]).toEqual([0, 1]);
+    w.helper.at(0).fail("connection");
+    await settle();
+    expect([w.main.at(0).aborts, dawg.error, w.main.sent.length]).toEqual([1, "preempted", 2]);
+    w.main.at(1).finish("the check's");
+    await check.run;
+    expect([check.reply, w.problems.length]).toEqual(["the check's", 1]);
+    // And its end starts the 30 seconds there.
+    const again = read(w.reply("background"));
+    w.clock.advance(QUIET_MS - 1);
+    await settle();
+    expect(w.main.sent).toHaveLength(2);
+    w.clock.advance(1);
+    await settle();
+    w.main.at(2).finish("the dawg's");
+    await again.run;
+  });
+
+  it("of a background session wait on the main server too, when the helper failed", async () => {
+    const w = sides({ helper: true });
+    const mine = read(w.reply("foreground"));
+    const page = read(w.side("background"));
+    await settle();
+    expect(w.helper.sent).toHaveLength(1);
+    w.helper.at(0).fail("connection");
+    await settle();
+    expect(w.main.sent).toHaveLength(1);
+    w.main.at(0).finish("the person's");
+    await mine.run;
+    w.clock.advance(QUIET_MS);
+    await settle();
+    expect(w.main.sent).toHaveLength(2);
+    // Stopped there, it starts over: with the helper, which may be back.
+    const more = read(w.reply("foreground"));
+    await settle();
+    expect([w.main.at(1).aborts, w.helper.sent.length]).toEqual([1, 2]);
+    w.helper.at(1).finish("the page's");
+    await page.run;
+    expect([page.reply, w.problems.length]).toEqual(["the page's", 1]);
+    w.main.at(2).finish("the person's");
+    await more.run;
+  });
+
+  it("stopped for the person, or waiting behind others, are no failure of the helper's", async () => {
+    const w = sides({ helper: true, firstEventTimeoutMs: 1_000 });
+    const stopped = read(w.side("background"));
+    const behind = read(w.side("background"));
+    await settle();
+    expect(w.helper.sent).toHaveLength(1);
+    w.clock.advance(900);
+    const check = read(w.side("foreground"));
+    await settle();
+    // Both gave way, the one that waited for the helper's one slot with it.
+    expect([w.helper.at(0).aborts, w.helper.sent.length]).toEqual([1, 2]);
+    w.clock.advance(60_000);
+    w.helper.at(1).finish("the check's");
+    await check.run;
+    w.clock.advance(QUIET_MS);
+    await settle();
+    // One has the slot and answers slowly, once it has started to; the other waits for it.
+    expect(w.helper.sent).toHaveLength(3);
+    w.helper.at(2).say("a");
+    await settle();
+    w.clock.advance(600_000);
+    await settle();
+    w.helper.at(2).finish("a page");
+    await settle();
+    w.clock.advance(900);
+    w.helper.at(3).finish("another");
+    await Promise.all([stopped.run, behind.run]);
+    expect([stopped.reply, behind.reply].sort()).toEqual(["a page", "another"]);
+    expect([w.problems, w.main.sent]).toEqual([[], []]);
+
+    // A helper that does not start answering in its own time is given up on, as ever.
+    const slow = read(w.side("background"));
+    await settle();
+    w.clock.advance(1_000);
+    await settle();
+    expect(w.problems).toEqual(["no answer within 1 s"]);
+    w.main.at(0).finish("the main model's");
+    await slow.run;
+    expect(slow.reply).toBe("the main model's");
   });
 });
 
 describe("a request sent again until it is done", () => {
   it("goes on after every stop, and passes other failures and the person's Stop on", async () => {
     const w = slots([0]);
-    const dawg = resendingClient(w.client("dawg", "background"));
+    const dawg = wholeReplyClient(w.client("dawg", "background"));
     const summary = read(dawg);
     for (let i = 0; i < 3; i += 1) {
       await settle();
@@ -781,7 +930,7 @@ describe("any order of events", () => {
           persons.push(person);
           dawgs.push(
             read(
-              resendingClient(w.client(pick(["dawg", "dawg-2", "dawg-3"]), "background")),
+              wholeReplyClient(w.client(pick(["dawg", "dawg-2", "dawg-3"]), "background")),
               person.signal,
             ),
           );

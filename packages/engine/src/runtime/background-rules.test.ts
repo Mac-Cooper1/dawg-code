@@ -8,12 +8,14 @@ import path from "node:path";
 import { type ScriptReply, stalled, text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { type ModelClient, ModelError } from "../contracts/model.ts";
 import type { AnyTool } from "../contracts/tools.ts";
 import { type Setup, setup } from "../host/__fixtures__/setup.ts";
 import { FakeClock } from "../model/__fixtures__/clock.ts";
 import { type BackgroundBehaviour, DRAFT_HOLD_MS, QUIET_MS } from "../model/gate.ts";
-import { createModelClient } from "../model/index.ts";
+import { createModelClient, sideClient } from "../model/index.ts";
 import { createPromptAssembler } from "../prompt/index.ts";
+import { createWebFetchTool } from "../tools/web-fetch/index.ts";
 import { type Harness, type HarnessOptions, startHarness } from "./__fixtures__/harness.ts";
 import { Holds } from "./__fixtures__/holds.ts";
 import type { Engine } from "./engine.ts";
@@ -63,9 +65,14 @@ interface World {
 
 /** An engine on the mock whose requests the test can hold in flight. */
 async function start(
-  options: Omit<HarnessOptions, "pools"> & { pooled?: boolean; engine?: Partial<EngineOptions> },
+  options: Omit<HarnessOptions, "pools"> & {
+    pooled?: boolean;
+    engine?: Partial<EngineOptions>;
+    /** Side requests go to a helper model that cannot be reached, and on to the main one. */
+    helperDown?: boolean;
+  },
 ): Promise<World> {
-  const { pooled, engine: overrides, ...rest } = options;
+  const { pooled, helperDown, engine: overrides, ...rest } = options;
   const h = await startHarness(rest);
   closing.push(async () => {
     const { problems } = h;
@@ -81,6 +88,23 @@ async function start(
     pooled === false
       ? { client }
       : { client, pool: { slots: [0] }, utility: { client, pool: { slots: [1] } } };
+  if (helperDown === true) {
+    const nobody = { ...h.mock.endpoint, baseUrl: "http://helper.invalid:1/v1" };
+    const down: ModelClient = {
+      endpoint: nobody,
+      // biome-ignore lint/correctness/useYield: it fails before it says anything
+      async *stream() {
+        throw new ModelError("connection", "the helper is down");
+      },
+      countTokens: async () => null,
+    };
+    connection.utility = {
+      client: sideClient({
+        routes: async () => ({ helper: { client: down }, main: { client } }),
+        endpoint: () => nobody,
+      }),
+    };
+  }
   const engine = h.newEngine({
     tools: [echoTool()],
     models: { connect: async () => connection },
@@ -335,8 +359,8 @@ describe("the behaviour", () => {
 });
 
 describe("side requests", () => {
-  it("of a background session wait while the person's request is there", async () => {
-    const { engine, h, holds, setting } = await start({
+  it("of a background session wait for the person's request, and 30 seconds after it", async () => {
+    const { engine, h, holds, clock, setting } = await start({
       engine: { generateTitles: true },
       script: {
         lanes: {
@@ -361,17 +385,25 @@ describe("side requests", () => {
     await mine.reached;
     expect(h.mock.chatRequests.map((r) => r.lane)).toEqual(["dawg"]);
     mine.release();
+    await me.waitForIdle();
+    clock.advance(QUIET_MS - 1);
+    expect(h.mock.chatRequests.map((r) => r.lane)).toEqual(["dawg", "mine"]);
+    clock.advance(1);
     await until(() => dawg.summary().title === "Its title", "its title");
     expect(h.mock.chatRequests.map((r) => r.lane)).toEqual(["dawg", "mine", "titles"]);
-    // It waited for no 30 seconds, and the session never showed as waiting for it.
+    // The session never showed as waiting for it.
     expect(h.ofType(dawg.id, "session.status").every((e) => e.payload.queuePosition == null)).toBe(
       true,
     );
   });
 
-  it("of the person have background replies of the same server stopped", async () => {
+  it.each([
+    { helper: "with no helper model", helperDown: false },
+    { helper: "sent on by a helper model that failed", helperDown: true },
+  ])("of the person have background replies of the same server stopped, $helper", async (how) => {
     const { engine, h, clock } = await start({
       pooled: false,
+      helperDown: how.helperDown,
       script: {
         lanes: {
           asked: { match: { lastUser: "Review" }, replies: [text("Fine.")] },
@@ -397,8 +429,71 @@ describe("side requests", () => {
   });
 });
 
+describe("a page a background session reads", () => {
+  it("is read again after the person's request, and its answer comes once, whole", async () => {
+    const page = `<html><body>${"<p>A line of the page.</p>".repeat(4_000)}</body></html>`;
+    const webFetch = createWebFetchTool({
+      resolve: async () => [{ address: "93.184.215.14", family: 4 }],
+      transport: async () => ({
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+        body: (async function* () {
+          yield Buffer.from(page);
+        })(),
+        destroy: () => {},
+      }),
+    });
+    const { engine, h, clock } = await start({
+      mock: { contextWindow: 200_000 },
+      engine: { tools: [webFetch] },
+      script: {
+        lanes: {
+          page: {
+            match: { system: "You read one web page" },
+            replies: [stalled(text("It is about"), 3), text("It is about lines.")],
+          },
+          mine: { ...MINE, replies: [text("a")] },
+          dawg: {
+            ...DAWGS,
+            replies: [
+              toolCall("WebFetch", { url: "https://docs.example.com/long", prompt: "What is it?" }),
+              text("1"),
+            ],
+          },
+        },
+      },
+    });
+    const me = await engine.createSession({ cwd: h.project });
+    const dawg = await engine.createSession({
+      cwd: h.project,
+      mode: "bypassPermissions",
+      priority: "background",
+    });
+    const pages = () => h.mock.chatRequests.filter((r) => r.lane === "page");
+    await dawg.prompt(ask("Work."));
+    await until(() => pages().length === 1, "the page's request");
+    expect((await me.run(ask("Mine."))).finalText).toBe("a");
+    // A day of the person's work is no limit on it either.
+    clock.advance(QUIET_MS - 1);
+    expect(pages()).toHaveLength(1);
+    clock.advance(1);
+    expect((await dawg.waitForIdle())?.finalText).toBe("1");
+    expect(pages().map((r) => r.rawBody)).toEqual([pages()[0]?.rawBody, pages()[0]?.rawBody]);
+    const results = dawg.view.filter((m) => m.role === "tool").map((m) => JSON.stringify(m));
+    expect(results).toHaveLength(1);
+    expect(results[0]?.split("It is about")).toHaveLength(2);
+    expect(results[0]).toContain("It is about lines.");
+    expect(h.ofType(dawg.id, "tool.finished")[0]?.payload.display).toMatchObject({
+      answeredBy: "model",
+    });
+    // Two replies of the conversation and one of the page: the one thrown away is in no total.
+    const usage = h.ofType(dawg.id, "usage.updated").at(-1)?.payload.usage;
+    expect(usage).toMatchObject({ totals: { requests: 3 } });
+  });
+});
+
 describe("a hook that asks the model before a background session's call", () => {
-  it("is not timed out by the person's work, and still guards the call", async () => {
+  it("has its own five seconds, whatever the person's work takes, and guards the call", async () => {
     const ran: string[] = [];
     const { engine, h, holds, clock, setting } = await start({
       engine: { tools: [echoTool(ran)] },
@@ -406,9 +501,13 @@ describe("a hook that asks the model before a background session's call", () => 
         lanes: {
           hook: {
             match: { lastUser: "May it?" },
-            replies: [text('{"ok": false, "reason": "Not that."}'), stalled(text("…"), 3)],
+            replies: [
+              stalled(text('{"ok": true, "rea'), 3),
+              text('{"ok": false, "reason": "Not that."}'),
+              stalled(text("…"), 3),
+            ],
           },
-          mine: { ...MINE, replies: [text("a")] },
+          mine: { ...MINE, replies: [text("a"), text("b")] },
           dawg: {
             ...DAWGS,
             replies: [
@@ -427,6 +526,8 @@ describe("a hook that asks the model before a background session's call", () => 
         hooks: { PreToolUse: [{ hooks: [{ type: "prompt", prompt: "May it?", timeout: 5 }] }] },
       }),
     );
+    const asked = () => h.mock.chatRequests.filter((r) => r.lane === "hook").length;
+    // "finish", so the call is made while the person's request is there.
     setting.behaviour = "finish";
     const me = await engine.createSession({ cwd: h.project });
     const dawg = await engine.createSession({ cwd: h.project, priority: "background" });
@@ -439,21 +540,34 @@ describe("a hook that asks the model before a background session's call", () => 
     turn.release();
     await mine.reached;
     await until(() => h.ofType(dawg.id, "message.finished").length === 1, "its call");
-    // The hook's question waits, an hour of it: five seconds is for the answer.
+    // The hook's question waits an hour.
     await until(() => clock.timers === 1, "the hook's limit");
     clock.advance(3_600_000);
-    expect(h.mock.chatRequests.map((r) => r.lane)).toEqual(["dawg"]);
-    expect(h.ofType(dawg.id, "hook.ran")).toEqual([]);
+    expect(asked()).toBe(0);
     mine.release();
+    await me.waitForIdle();
+    clock.advance(QUIET_MS);
+
+    // It is asked, and has half an answer after four seconds, which the person's work throws away.
+    await until(() => asked() === 1, "the hook's question");
+    clock.advance(4_000);
+    setting.behaviour = "stop";
+    const again = holds.hold("May it?");
+    expect((await me.run(ask("Mine."))).finalText).toBe("b");
+    clock.advance(QUIET_MS);
+    await again.reached;
+    // Four more: eight in all, and only these are the hook's.
+    clock.advance(4_000);
+    expect(h.ofType(dawg.id, "hook.ran")).toEqual([]);
+    again.release();
     await dawg.waitForIdle();
     expect(h.ofType(dawg.id, "tool.finished").map((e) => e.payload.outcome)).toEqual(["denied"]);
+    expect(h.ofType(dawg.id, "hook.ran")).toHaveLength(1);
     expect(ran).toEqual([]);
-    await me.waitForIdle();
 
     // Asked and not answered is late after its five seconds, as in any session.
-    clock.advance(QUIET_MS);
     await dawg.prompt(ask("Work."));
-    await until(() => h.mock.chatRequests.filter((r) => r.lane === "hook").length === 2, "asked");
+    await until(() => asked() === 3, "the hook's second question");
     clock.advance(5_000);
     expect((await dawg.waitForIdle())?.finalText).toBe("1");
     expect(ran).toEqual(["unanswered"]);

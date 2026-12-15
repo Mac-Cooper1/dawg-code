@@ -5,7 +5,6 @@ export {
   type BackgroundBehaviour,
   BackgroundGate,
   BackgroundGates,
-  type BackgroundKind,
   DRAFT_HOLD_MS,
   Drafts,
   type GateClock,

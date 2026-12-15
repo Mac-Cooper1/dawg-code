@@ -7,12 +7,14 @@
  * the moment it arrives, waiting or running, until it ends, and decides when a background one may
  * start:
  *
- * - While a foreground request is there, none starts. Replies in flight are stopped at once (the
- *   "stop" behaviour), and their requests are sent again later.
- * - Background replies start again once no foreground request has been there for `QUIET_MS` and
- *   nobody is typing (`Drafts`), so a person in a back-and-forth is not interleaved with them.
- * - Side requests (titles, page summaries, auto mode's checks) are short. A background one waits
- *   only while a foreground request is there, and is never stopped.
+ * - While a foreground request is there, none starts. Those in flight are stopped at once (the
+ *   "stop" behaviour), and sent again later.
+ * - They start again once no foreground request has been there for `QUIET_MS` and nobody is typing
+ *   (`Drafts`), so a person in a back-and-forth is not interleaved with them.
+ *
+ * One rule for every request. A side request (a title, a page summary, auto mode's check) follows
+ * it as a conversation's reply does: reading a page can take as long as any reply, and one let in
+ * between two requests of the person's turn would make them wait for all of it.
  *
  * The behaviour is asked for at each decision, so it can change while the engine runs: a change
  * applies from the next one. With no background session a gate only counts: it starts no timer
@@ -25,15 +27,12 @@ import type { Endpoint } from "@dawg/models";
 import { ModelError } from "../contracts/model.ts";
 
 /**
- * What a foreground request does to background replies in flight:
+ * What a foreground request does to background ones in flight:
  * - "stop" (the default): they are stopped at once.
  * - "finish": they go on to their end; nothing new starts meanwhile.
  * - "share": nothing is held back or stopped. Foreground requests only go first in the line.
  */
 export type BackgroundBehaviour = "stop" | "finish" | "share";
-
-/** A background request: a conversation's own reply, or a side request. */
-export type BackgroundKind = "reply" | "side";
 
 /** Time, made replaceable for tests: one clock for every wait here. */
 export interface GateClock {
@@ -52,10 +51,10 @@ export const realGateClock: GateClock = {
   },
 };
 
-/** How long no foreground request may have been there before a background reply starts. */
+/** How long no foreground request may have been there before a background one starts. */
 export const QUIET_MS = 30_000;
 /**
- * How long one draft holds background replies back, from when it was first reported: a message
+ * How long one draft holds background requests back, from when it was first reported: a message
  * left half-typed overnight must not keep them from working.
  */
 export const DRAFT_HOLD_MS = 5 * 60_000;
@@ -82,7 +81,7 @@ export class Drafts {
     for (const listener of [...this.#listeners]) listener();
   }
 
-  /** When the last draft stops holding background replies back; null when none does now. */
+  /** When the last draft stops holding background requests back; null when none does now. */
   holdsUntil(): number | null {
     const now = this.#clock.now();
     let last: number | null = null;
@@ -102,20 +101,14 @@ export class Drafts {
   }
 }
 
-interface Waiter {
-  kind: BackgroundKind;
-  go(): void;
-}
-
-/** A background request to a server whose slots are not ours. */
+/** A background request that no slot scheduler orders. */
 export interface GateRequest {
-  kind: BackgroundKind;
   /** Aborting stops the wait at once: `enter` rejects with a `ModelError` of kind "aborted". */
   signal?: AbortSignal;
   /** Told the place in line (1 = next) when the request starts to wait and each time it moves. */
   onQueue?: (position: number) => void;
-  /** Called when a foreground request arrives and the reply is to stop. Absent: never stopped. */
-  stop?: () => void;
+  /** Called when a foreground request arrives and this one is to stop. */
+  stop: () => void;
 }
 
 interface InLine {
@@ -131,9 +124,10 @@ export class BackgroundGate {
   #foreground = 0;
   /** When the last of them ended; null before the first. */
   #quietSince: number | null = null;
-  /** What stops each background reply in flight. */
-  readonly #replies = new Set<() => void>();
-  readonly #waiting = new Set<Waiter>();
+  /** What stops each background request in flight. */
+  readonly #sent = new Set<() => void>();
+  /** Those that wait, by what lets them go. */
+  readonly #waiting = new Set<{ go(): void }>();
   /** Those of `enter`, in order of arrival. */
   readonly #line: InLine[] = [];
   #cancelTimer: (() => void) | null = null;
@@ -156,7 +150,7 @@ export class BackgroundGate {
   foreground(): () => void {
     this.#foreground += 1;
     // Counted first, so a request that asks again as it is stopped finds the gate shut.
-    if (this.#behaviour() === "stop") for (const stop of [...this.#replies]) stop();
+    if (this.#behaviour() === "stop") for (const stop of [...this.#sent]) stop();
     let ended = false;
     return () => {
       if (ended) return;
@@ -168,15 +162,14 @@ export class BackgroundGate {
   }
 
   /** Whether a background request may start now. */
-  admits(kind: BackgroundKind): boolean {
+  get open(): boolean {
     if (this.#behaviour() === "share") return true;
-    if (this.#foreground > 0) return false;
-    return kind === "side" || this.#opensAt() <= this.#clock.now();
+    return this.#foreground === 0 && this.#opensAt() <= this.#clock.now();
   }
 
-  /** Calls `go` once, when a request of this kind may start. Returns what cancels it. */
-  whenOpen(kind: BackgroundKind, go: () => void): () => void {
-    const waiter: Waiter = { kind, go };
+  /** Calls `go` once, when a background request may start. Returns what cancels it. */
+  whenOpen(go: () => void): () => void {
+    const waiter = { go };
     this.#waiting.add(waiter);
     this.#arm();
     return () => {
@@ -184,27 +177,26 @@ export class BackgroundGate {
     };
   }
 
-  /** A background reply is in flight until the returned function is called. */
-  replying(stop: () => void): () => void {
-    this.#replies.add(stop);
+  /** A background request is in flight until the returned function is called. */
+  sent(stop: () => void): () => void {
+    this.#sent.add(stop);
     return () => {
-      this.#replies.delete(stop);
+      this.#sent.delete(stop);
     };
   }
 
   /**
-   * For a server whose slots are not ours: resolves once the request may be sent, with what says
-   * it has ended. All that wait go together when the gate opens: how many such a server answers
-   * at once is its own affair, as it is for foreground requests.
+   * For a request that no slot scheduler orders: resolves once it may be sent, with what says it
+   * has ended. All that wait go together when the gate opens: how many a server whose slots are
+   * not ours answers at once is its own affair, as it is for foreground requests.
    */
   enter(request: GateRequest): Promise<() => void> {
-    const { kind, signal, stop } = request;
+    const { signal, stop } = request;
     if (signal?.aborted) return Promise.reject(stoppedWaiting());
-    const start = () => (stop === undefined ? () => {} : this.replying(stop));
-    if (this.admits(kind)) {
+    if (this.open) {
       // Whoever waited may go too: the behaviour changed, and nothing else has looked since.
       this.#check();
-      return Promise.resolve(start());
+      return Promise.resolve(this.sent(stop));
     }
     return new Promise((resolve, reject) => {
       const entry: InLine = { request, position: 0 };
@@ -212,9 +204,9 @@ export class BackgroundGate {
         signal?.removeEventListener("abort", onAbort);
         this.#line.splice(this.#line.indexOf(entry), 1);
       };
-      const cancel = this.whenOpen(kind, () => {
+      const cancel = this.whenOpen(() => {
         leave();
-        resolve(start());
+        resolve(this.sent(stop));
       });
       const onAbort = () => {
         cancel();
@@ -228,7 +220,7 @@ export class BackgroundGate {
     });
   }
 
-  /** When a background reply may start, with no foreground request there meanwhile. */
+  /** When a background request may start, with no foreground one there meanwhile. */
   #opensAt(): number {
     const quiet = this.#quietSince === null ? 0 : this.#quietSince + QUIET_MS;
     return Math.max(quiet, this.#drafts.holdsUntil() ?? 0);
@@ -236,10 +228,11 @@ export class BackgroundGate {
 
   #check(): void {
     for (const waiter of [...this.#waiting]) {
-      if (!this.#waiting.has(waiter) || !this.admits(waiter.kind)) continue;
+      if (!this.#waiting.has(waiter) || !this.open) continue;
       this.#waiting.delete(waiter);
       waiter.go();
     }
+    this.#announce();
     this.#arm();
   }
 
@@ -286,7 +279,6 @@ function stoppedWaiting(): ModelError {
 interface ConnectionServers {
   client: { readonly endpoint: Endpoint };
   pool?: object;
-  utility?: { client: { readonly endpoint: Endpoint } };
 }
 
 /** One engine's gates: one per pool of slots, and one per server whose slots are not ours. */
@@ -328,15 +320,13 @@ export class BackgroundGates {
   }
 
   /**
-   * The gate of a connection's side requests: its conversation's when they go to the same server,
-   * else that of their own (a helper model's). Asked for each request: a helper comes and goes.
+   * The gate of a connection's side request that goes to `endpoint`: its conversation's when that
+   * is the same server, else the server's own (a helper model's). Asked for each request, where it
+   * is sent: a helper comes and goes, and one that fails sends the request on to the main model.
    */
-  ofSide(connection: ConnectionServers): BackgroundGate {
-    const side = connection.utility?.client.endpoint;
-    if (side === undefined || serverOf(side) === serverOf(connection.client.endpoint)) {
-      return this.of(connection);
-    }
-    return this.#ofServer(side);
+  ofSide(connection: ConnectionServers, endpoint: Endpoint): BackgroundGate {
+    if (serverOf(endpoint) === serverOf(connection.client.endpoint)) return this.of(connection);
+    return this.#ofServer(endpoint);
   }
 
   #ofServer(endpoint: Endpoint): BackgroundGate {

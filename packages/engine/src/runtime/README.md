@@ -280,31 +280,38 @@ protocol method or flag sets it.
 
 - **One gate per server** (`../model/gate.ts`, `BackgroundGate`): per pool object, or per scheme,
   host and port where the slots are not ours. It is told of each foreground request from its
-  arrival to its end. While one is there no background request starts.
+  arrival to its end, side requests included. While one is there no background request starts.
 - **Order.** In a line for a slot, foreground requests go before background ones, each class first
   come, first served. The place in line a request is told is its place in that order.
-- **Stopping.** When a foreground request arrives, background replies in flight are aborted. The
+- **Stopping.** When a foreground request arrives, background requests in flight are aborted. The
   stream ends with a `ModelError` of kind `preempted`, and its slot is given back only then, so
   the foreground request is not sent to a slot that is still written to. A reply ends one way: with
   its last event or with `preempted`. The person's own interrupt wins over both.
 - **Sending again.** The turn loop sends the same request again, as often as it happens: no retry
   is used up, nothing is stored and no error is shown. A message that had begun ends with no text
   (`message.finished`, which replaces its deltas) and the next one has an id of its own; progress
-  through a prompt is set back with a `prompt.progress` of 0 of 0. Compaction sends its request
-  again by itself (`resendingClient`, `../model/background.ts`) and stays one compaction.
+  through a prompt is set back with a `prompt.progress` of 0 of 0. Compaction and side requests
+  are sent again by their client (`wholeReplyClient`, `../model/background.ts`), which passes on
+  only the last event of the reply that came to its end: whoever asked sees one answer, once.
 - **Starting again.** Once no foreground request has been there for 30 seconds (`QUIET_MS`) and no
   foreground session has a draft (`holdScheduledTurns`, the protocol's `schedules.hold`). A draft
   counts for 5 minutes from when it was first reported (`DRAFT_HOLD_MS`). A request sent again goes
   behind the background requests already waiting.
-- **Side requests** (titles, page summaries, auto mode's checks) are short: a background one waits
-  only while a foreground request is on the same server, and is never stopped.
+- **Side requests** (titles, page summaries, auto mode's checks, hooks' prompts) follow the same
+  rule as replies: a page summary may read 100,000 characters and write 2,048 tokens, and one let in
+  between two requests of the person's turn would make them wait for all of it. A client that
+  picks a server for each request (`sideClient`, `ModelClient.picksServer`) puts the gate before
+  the server it picked (`ModelRequest.through`), so a request a failed helper passes on is counted,
+  or waits, on the main model's server.
 - **Servers whose slots are not ours** have no line: foreground requests go out at once, as ever,
   and background ones wait for the gate and then go together.
 - **Behaviours.** `stop` is the above. `finish` lets the reply in flight end first; nothing new
   starts. `share` stops and holds back nothing; only the line's order is left.
-- **Time limits** on hooks that ask the model and on auto mode's check leave out a background
-  session's wait for it (`../model/deadline.ts`), or a hook that guards a call would time out, and
-  so not guard it, whenever the person works.
+- **Time limits** on hooks that ask the model, on auto mode's check and on a helper's first word
+  leave out the time their own requests waited and the replies of theirs thrown away
+  (`../model/deadline.ts`, `ModelRequest.waits`), or a hook that guards a call would time out, and
+  so not guard it, whenever the person works. Other requests' waits count as time. WebFetch's own
+  limit is on the download only, which is never held.
 - With no background session a gate only counts requests: no timer, no wait, no change to a
   request or an event (`foreground-unchanged.test.ts` compares both with recordings made before).
 

@@ -7,8 +7,8 @@
  * request that gives the check those files, which can only turn the allow into an ask
  * (./memory.ts says why and how). One time limit covers both.
  */
-import type { ModelClient, ModelUsage } from "../../contracts/model.ts";
-import type { TimeLimit } from "../../model/deadline.ts";
+import type { ModelClient, ModelUsage, RequestWaits } from "../../contracts/model.ts";
+import { firmTimeLimit, type TimeLimit } from "../../model/deadline.ts";
 import type { AutoModeLists } from "./defaults.ts";
 import { boundedMemory, type MemoryFileView, memoryCheckUserText } from "./memory.ts";
 import {
@@ -48,8 +48,8 @@ export interface ClassifyOptions {
   /** How long one check may take. Default `CLASSIFIER_TIMEOUT_MS`. */
   timeoutMs?: number;
   /**
-   * Phase 6, milestone 10: how the limit is kept in a background session, whose wait for the
-   * model it leaves out (../../model/deadline.ts). Absent: as time.
+   * Phase 6, milestone 10: how the limit is kept in a background session: without the check's own
+   * waits for the model (../../model/deadline.ts). Absent: as time.
    */
   limit?: TimeLimit;
   /** Stops the check (the turn was interrupted); the answer is then ask. */
@@ -116,6 +116,7 @@ export async function classify(options: ClassifyOptions): Promise<AutoVerdict> {
       : {}),
   };
 
+  let waits: RequestWaits | undefined;
   const system = classifierSystemText(options.lists);
   const ask1 = async (userText: string): Promise<AutoVerdict> => {
     let content: string | null = null;
@@ -133,6 +134,7 @@ export async function classify(options: ClassifyOptions): Promise<AutoVerdict> {
       ...(target.reasoningEffort === undefined ? {} : { reasoningEffort: target.reasoningEffort }),
       ...(Object.keys(extraBody).length === 0 ? {} : { extraBody }),
       signal,
+      ...(waits === undefined ? {} : { waits }),
     })) {
       if (event.type === "finished") {
         content = event.reply.content;
@@ -171,7 +173,7 @@ export async function classify(options: ClassifyOptions): Promise<AutoVerdict> {
     const finish = (verdict: AutoVerdict) => {
       if (settled) return;
       settled = true;
-      stopTimer();
+      deadline.cancel();
       options.signal?.removeEventListener("abort", onStop);
       controller.abort();
       resolve(verdict);
@@ -179,13 +181,8 @@ export async function classify(options: ClassifyOptions): Promise<AutoVerdict> {
     const onStop = () => finish(ask("Auto mode's safety check was stopped."));
     const tooLong = () =>
       finish(ask(`Auto mode's safety check took longer than ${Math.round(timeoutMs / 1000)} s.`));
-    let stopTimer: () => void;
-    if (options.limit === undefined) {
-      const timer = setTimeout(tooLong, timeoutMs);
-      stopTimer = () => clearTimeout(timer);
-    } else {
-      stopTimer = options.limit(timeoutMs, tooLong);
-    }
+    const deadline = (options.limit ?? firmTimeLimit)(timeoutMs, tooLong);
+    waits = deadline.waits;
     options.signal?.addEventListener("abort", onStop, { once: true });
     request().then(finish, () => {
       if (options.signal?.aborted === true) onStop();

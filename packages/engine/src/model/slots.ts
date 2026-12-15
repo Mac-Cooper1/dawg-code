@@ -14,7 +14,8 @@
  * - Phase 6, milestone 10: foreground requests go before background ones, whichever came first,
  *   and a background one also waits for its gate (./gate.ts), free slot or not. A background reply
  *   stopped for a foreground request keeps its slot until its stream has ended, and its request,
- *   sent again, goes behind those already waiting.
+ *   sent again, goes behind those already waiting. On a slot for side requests the gate is above
+ *   the scheduler (`gatedClient`, ./background.ts), and only the order is left here.
  * - An owner (a session; later an agent within one) gets the slot it used last when that slot is
  *   free, since its prompt cache is there. Otherwise it gets the free slot used longest ago (a
  *   slot never used comes first), whose cache is the least likely to be wanted.
@@ -58,7 +59,7 @@ export interface SlotRequest {
   /**
    * Phase 6, milestone 10: the gate a conversation's requests follow: it is told of a foreground
    * one while that waits and runs, and says when a background one may start. Absent (a slot for
-   * side requests): priority only orders the line.
+   * side requests, which went through their gate already): priority only orders the line.
    */
   gate?: BackgroundGate;
   /**
@@ -174,9 +175,7 @@ export class SlotScheduler {
     this.#lastUse.set(slot, this.#tick);
     const { gate, stop } = request;
     const left =
-      isBackground(request) && gate !== undefined && stop !== undefined
-        ? gate.replying(stop)
-        : ended;
+      isBackground(request) && gate !== undefined && stop !== undefined ? gate.sent(stop) : ended;
     let released = false;
     return {
       slot,
@@ -205,7 +204,7 @@ export class SlotScheduler {
 
   /** Whether a request may have a free slot now: a background one when its gate says so. */
   #admits(request: SlotRequest): boolean {
-    return !isBackground(request) || request.gate === undefined || request.gate.admits("reply");
+    return !isBackground(request) || request.gate === undefined || request.gate.open;
   }
 
   /** Waits for the gate while only it keeps the first in line from a free slot. */
@@ -216,7 +215,7 @@ export class SlotScheduler {
       this.#leaveGate = null;
       return;
     }
-    this.#leaveGate ??= gate.whenOpen("reply", () => {
+    this.#leaveGate ??= gate.whenOpen(() => {
       this.#leaveGate = null;
       this.#dispatch();
     });
@@ -271,11 +270,6 @@ export interface ScheduledClientOptions {
   prefer?: string;
   /** Phase 6, milestone 10: see `SlotRequest.gate`. With it, background replies can be stopped. */
   gate?: BackgroundGate;
-  /**
-   * Phase 6, milestone 10: told when a background request starts to wait for its turn; what it
-   * returns is called when the wait is over, however it ended. Per request, unlike `onQueue`.
-   */
-  waiting?: () => () => void;
 }
 
 /**
@@ -320,7 +314,7 @@ async function* streamOnSlot(
       options.onQueue?.(position);
     },
   });
-  const waited = priority === "background" ? options.waiting?.() : undefined;
+  const waited = request.waits?.waiting();
   let lease: SlotLease;
   try {
     lease = await wait;

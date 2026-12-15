@@ -280,8 +280,7 @@ export class Engine {
         : scheduledClient(side.client, this.#ctx.slots(side.pool), { owner: "settings" });
     // Phase 6, milestone 10: the person waits for it, so background work gives way to it.
     const client = gatedClient(scheduled, {
-      gate: () => this.#ctx.gates.ofSide(connection),
-      kind: "side",
+      gate: (endpoint) => this.#ctx.gates.ofSide(connection, endpoint),
     });
     const endpoint = side.client.endpoint;
     const weakest = endpoint.template?.reasoningEffortLevels?.[0];

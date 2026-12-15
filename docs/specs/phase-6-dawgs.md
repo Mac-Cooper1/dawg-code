@@ -473,7 +473,7 @@ So handoffs that wait and group chats need no priorities: they are the person's 
 
 1. No new background request starts.
 2. Those in flight are stopped at once. Each stream ends with a new error kind, "preempted", which the turn loop does not count as a failure: nothing of the half-written reply was stored, so the request is simply sent again later.
-3. Background work resumes when no foreground request has run for 30 seconds, and no composer of a foreground session holds a draft (the signal `schedules.hold` carries). A person in a back-and-forth is then not interleaved with it. A draft counts for 5 minutes from when it was first reported, so a message left half-typed overnight holds nothing back.
+3. Background work resumes when no foreground request has run for 30 seconds, and no composer of a foreground session holds a draft (the signal `schedules.hold` carries). A person in a back-and-forth is then not interleaved with it. A draft counts for 5 minutes from when it was first reported, so a message left half-typed overnight holds nothing back. The app reports a draft again when the person comes back to its session, so the 5 minutes start again then.
 
 A setting offers two other behaviours: finish the reply in flight first, or run side by side at lower speed. What preemption costs depends on the slots.
 
@@ -773,19 +773,18 @@ Not built yet.
 Built 2026-12-14, in the engine only. Nothing opens a background session yet: the runner of milestone 12 will. How it works is in the engine's `runtime/README.md`, "Background sessions".
 
 - **A session has the priority, not a turn.** `priority` is an option of the engine's `createSession`, `resumeSession` and `forkSession`, fixed while the session is open and not stored. No protocol method or flag sets it. A fork, a rewind or `/clear` of an open background session is background too, unless the opener says otherwise.
-- **Where the rule lives.** One gate per server (`model/gate.ts`): per pool of slots, or per address where the slots are not ours. It counts foreground requests from their arrival to their end, side requests to the same server included. The scheduler orders the line.
+- **Where the rule lives.** One gate per server (`model/gate.ts`): per pool of slots, or per address where the slots are not ours. It counts foreground requests from their arrival to their end, side requests included, on whichever server they reach: one a failed helper passes on counts on the main model's. The scheduler orders the line.
 - **A stopped reply's slot** is given back only when its stream has ended. On the pinned runtime (b12359), checked with the test model, the server also makes the next request wait until it has let go of the slot. That takes milliseconds while it writes, and up to one batch of the prompt while it reads one.
 - **What a watcher sees.** The stopped message ends with no text, which clients already put in place of its deltas, and the reply written again has an id of its own. Progress through a prompt is set back to nothing.
 - **Asking again goes to the back.** A stopped request waits behind the background requests already in line.
-- **Side requests** of a background session wait only while a foreground request is on the same server: not the 30 seconds, not a draft.
-- **Time limits leave the wait out.** In a background session, the limits on prompt and agent hooks and on auto mode's check do not count the wait for the model. Otherwise a hook that guards a call would time out, and not guard it, whenever the person works.
+- **Side requests follow the same rule.** A page summary can read 100,000 characters and write 2,048 tokens, as long as a reply, so a background side request waits as a reply does and is stopped as one. It is sent again where it was made, and whoever asked (a title, a page summary, auto mode's check, a hook) gets one whole answer, once.
+- **Time limits leave the waits out.** In a background session, the limits on prompt and agent hooks, on auto mode's check and on a helper's first word do not count the time their own requests waited, or replies of theirs that were thrown away. Otherwise a hook that guards a call would time out, and not guard it, whenever the person works. What other requests of the session wait counts as time.
 - **Seats.** A foreground agent is seated as if background conversations and agents held none, and goes ahead of background agents in line.
 - **The setting** is `EngineOptions.backgroundWork.behaviour`, a function asked at each decision: `stop`, `finish` or `share`. One that fails or says something else is `stop`. A change applies from the next decision, not to a wait already timed.
 
 Left:
 
 - Each engine keeps its own count. A `dawg` in a terminal and the app on one server, or a `dawg` that a background session's command runs, do not see each other.
-- A foreground side request waits for a background one already on the side slot or the helper model: one short reply. A background side request that falls back from a failed helper to the main model is not held.
 - What is not the model is not ordered: an MCP or language server that sessions share, the sandbox's queue for wrapping a command, the one worker that checks structured output.
 - A durable task made in a background session runs with the priority of the session it fires in.
 - Each stop adds a few short events to the session's log (its place in line, a message with no text), and never text. The tokens of a stopped reply are in no total, which the token budget of milestone 12 has to decide about.

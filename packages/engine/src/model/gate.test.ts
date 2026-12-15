@@ -22,27 +22,27 @@ function setup(behaviour: BackgroundBehaviour = "stop") {
 /** What settled promises have said so far. */
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-describe("when a background reply may start", () => {
+describe("when a background request may start", () => {
   it("is at once before any foreground request, and 30 seconds after the last one ended", () => {
     const { clock, gate } = setup();
-    expect(gate.admits("reply")).toBe(true);
+    expect(gate.open).toBe(true);
     const first = gate.foreground();
     const second = gate.foreground();
-    expect(gate.admits("reply")).toBe(false);
+    expect(gate.open).toBe(false);
     let opened = 0;
-    gate.whenOpen("reply", () => {
+    gate.whenOpen(() => {
       opened += 1;
     });
     first();
     first();
     clock.advance(QUIET_MS * 10);
     // The second is still there, however long it takes.
-    expect([opened, gate.admits("reply")]).toEqual([0, false]);
+    expect([opened, gate.open]).toEqual([0, false]);
     second();
     clock.advance(QUIET_MS - 1);
-    expect([opened, gate.admits("reply")]).toEqual([0, false]);
+    expect([opened, gate.open]).toEqual([0, false]);
     clock.advance(1);
-    expect([opened, gate.admits("reply")]).toEqual([1, true]);
+    expect([opened, gate.open]).toEqual([1, true]);
     expect(clock.timers).toBe(0);
   });
 
@@ -50,7 +50,7 @@ describe("when a background reply may start", () => {
     const { clock, gate } = setup();
     let opened = 0;
     gate.foreground()();
-    gate.whenOpen("reply", () => {
+    gate.whenOpen(() => {
       opened += 1;
     });
     for (let i = 0; i < 5; i += 1) {
@@ -67,15 +67,15 @@ describe("when a background reply may start", () => {
     const { clock, drafts, gate } = setup();
     const opened: string[] = [];
     drafts.set("a", true);
-    expect(gate.admits("reply")).toBe(false);
-    gate.whenOpen("reply", () => opened.push("cleared"));
+    expect(gate.open).toBe(false);
+    gate.whenOpen(() => opened.push("cleared"));
     clock.advance(60_000);
     drafts.set("a", false);
     expect(opened).toEqual(["cleared"]);
 
     // Another draft, reported again and again while it lies there.
     drafts.set("a", true);
-    gate.whenOpen("reply", () => opened.push("left"));
+    gate.whenOpen(() => opened.push("left"));
     for (let i = 0; i < 4; i += 1) {
       clock.advance(60_000);
       drafts.set("a", true);
@@ -85,13 +85,13 @@ describe("when a background reply may start", () => {
     clock.advance(1);
     expect(opened).toEqual(["cleared", "left"]);
     // It still lies there, and holds nothing any more; a new one does.
-    expect(gate.admits("reply")).toBe(true);
+    expect(gate.open).toBe(true);
     drafts.set("b", true);
-    expect(gate.admits("reply")).toBe(false);
+    expect(gate.open).toBe(false);
     drafts.set("b", false);
     drafts.set("a", false);
     drafts.set("a", true);
-    expect(gate.admits("reply")).toBe(false);
+    expect(gate.open).toBe(false);
   });
 
   it("waits for both the 30 seconds and the last draft", () => {
@@ -101,7 +101,7 @@ describe("when a background reply may start", () => {
     drafts.set("a", true);
     clock.advance(1_000);
     drafts.set("b", true);
-    gate.whenOpen("reply", () => {
+    gate.whenOpen(() => {
       opened += 1;
     });
     drafts.set("a", false);
@@ -112,7 +112,7 @@ describe("when a background reply may start", () => {
 
     gate.foreground()();
     drafts.set("a", true);
-    gate.whenOpen("reply", () => {
+    gate.whenOpen(() => {
       opened += 1;
     });
     drafts.set("a", false);
@@ -120,27 +120,14 @@ describe("when a background reply may start", () => {
     clock.advance(QUIET_MS);
     expect(opened).toBe(2);
   });
-
-  it("for a side request is whenever no foreground request is there", () => {
-    const { drafts, gate } = setup();
-    let opened = 0;
-    drafts.set("a", true);
-    const ended = gate.foreground();
-    expect(gate.admits("side")).toBe(false);
-    gate.whenOpen("side", () => {
-      opened += 1;
-    });
-    ended();
-    expect([opened, gate.admits("side"), gate.admits("reply")]).toEqual([1, true, false]);
-  });
 });
 
-describe("background replies in flight", () => {
+describe("background requests in flight", () => {
   it("are stopped by each foreground request that arrives, until they end", () => {
     const { gate } = setup();
     const stopped: string[] = [];
-    const a = gate.replying(() => stopped.push("a"));
-    const b = gate.replying(() => stopped.push("b"));
+    const a = gate.sent(() => stopped.push("a"));
+    const b = gate.sent(() => stopped.push("b"));
     gate.foreground()();
     expect(stopped).toEqual(["a", "b"]);
     a();
@@ -154,7 +141,7 @@ describe("background replies in flight", () => {
   it("find the gate shut when they ask again as they are stopped", () => {
     const { gate } = setup();
     const seen: boolean[] = [];
-    gate.replying(() => seen.push(gate.admits("reply")));
+    gate.sent(() => seen.push(gate.open));
     gate.foreground();
     expect(seen).toEqual([false]);
   });
@@ -162,26 +149,26 @@ describe("background replies in flight", () => {
   it('are left to finish under "finish", and nothing new starts', () => {
     const { clock, gate } = setup("finish");
     let stops = 0;
-    gate.replying(() => {
+    gate.sent(() => {
       stops += 1;
     });
     const ended = gate.foreground();
-    expect([stops, gate.admits("reply")]).toEqual([0, false]);
+    expect([stops, gate.open]).toEqual([0, false]);
     ended();
-    expect(gate.admits("reply")).toBe(false);
+    expect(gate.open).toBe(false);
     clock.advance(QUIET_MS);
-    expect(gate.admits("reply")).toBe(true);
+    expect(gate.open).toBe(true);
   });
 
   it('are left alone under "share", and nothing waits for time', () => {
     const { drafts, gate } = setup("share");
     let stops = 0;
-    gate.replying(() => {
+    gate.sent(() => {
       stops += 1;
     });
     drafts.set("a", true);
     gate.foreground();
-    expect([stops, gate.admits("reply"), gate.admits("side")]).toEqual([0, true, true]);
+    expect([stops, gate.open]).toEqual([0, true]);
   });
 });
 
@@ -190,15 +177,15 @@ describe("the behaviour", () => {
     const { clock, gate, setting } = setup("share");
     let stops = 0;
     let opened = 0;
-    gate.replying(() => {
+    gate.sent(() => {
       stops += 1;
     });
     const first = gate.foreground();
     expect(stops).toBe(0);
     setting.behaviour = "stop";
     const second = gate.foreground();
-    expect([stops, gate.admits("reply")]).toEqual([1, false]);
-    gate.whenOpen("reply", () => {
+    expect([stops, gate.open]).toEqual([1, false]);
+    gate.whenOpen(() => {
       opened += 1;
     });
     setting.behaviour = "share";
@@ -222,11 +209,11 @@ describe("the behaviour", () => {
     for (const options of [{}, ...broken.map((behaviour) => ({ behaviour }))]) {
       const gate = new BackgroundGates({ clock: new FakeClock(), ...options }).of(connection);
       let stops = 0;
-      gate.replying(() => {
+      gate.sent(() => {
         stops += 1;
       });
       gate.foreground();
-      expect([stops, gate.admits("reply")]).toEqual([1, false]);
+      expect([stops, gate.open]).toEqual([1, false]);
     }
   });
 });
@@ -237,7 +224,7 @@ describe("waiting costs nothing that stays", () => {
     gate.foreground()();
     drafts.set("a", true);
     expect(clock.timers).toBe(0);
-    const cancel = gate.whenOpen("reply", () => {
+    const cancel = gate.whenOpen(() => {
       throw new Error("cancelled");
     });
     expect(clock.timers).toBe(1);
@@ -257,7 +244,7 @@ describe("waiting costs nothing that stays", () => {
   });
 });
 
-describe("the line for a server whose slots are not ours", () => {
+describe("the line of requests no slot scheduler orders", () => {
   it("tells each its place, lets them all go when the gate opens, in order of arrival", async () => {
     const { clock, gate } = setup();
     const places: Record<string, number[]> = { a: [], b: [], c: [] };
@@ -267,7 +254,6 @@ describe("the line for a server whose slots are not ours", () => {
     const enter = (name: string, signal?: AbortSignal) =>
       gate
         .enter({
-          kind: "reply",
           ...(signal === undefined ? {} : { signal }),
           onQueue: (place) => places[name]?.push(place),
           stop: () => stops.push(name),
@@ -293,7 +279,7 @@ describe("the line for a server whose slots are not ours", () => {
     ends[0]?.();
     gate.foreground()();
     expect(stops).toEqual(["c"]);
-    await expect(gate.enter({ kind: "reply", signal: controller.signal })).rejects.toMatchObject({
+    await expect(gate.enter({ stop: () => {}, signal: controller.signal })).rejects.toMatchObject({
       kind: "aborted",
     });
   });
@@ -302,9 +288,9 @@ describe("the line for a server whose slots are not ours", () => {
     const { gate, setting } = setup();
     const went: string[] = [];
     gate.foreground();
-    void gate.enter({ kind: "reply" }).then(() => went.push("first"));
+    void gate.enter({ stop: () => {} }).then(() => went.push("first"));
     setting.behaviour = "share";
-    void gate.enter({ kind: "reply" }).then(() => went.push("second"));
+    void gate.enter({ stop: () => {} }).then(() => went.push("second"));
     await settle();
     expect(went).toEqual(["first", "second"]);
   });
@@ -341,13 +327,12 @@ describe("one gate per server", () => {
     expect(gates.of({ ...at("http://127.0.0.1:5001/v1"), pool: { slots: [0] } })).not.toBe(gate);
   });
 
-  it("is shared by side requests to the same server, and not by a helper model's", () => {
+  it("is shared by side requests that go to the same server, and by no others", () => {
     const gates = new BackgroundGates({ clock: new FakeClock() });
     const main = { ...at("http://127.0.0.1:5001/v1"), pool: { slots: [0] } };
-    expect(gates.ofSide(main)).toBe(gates.of(main));
-    expect(gates.ofSide({ ...main, utility: at("http://127.0.0.1:5001/v1") })).toBe(gates.of(main));
-    const helped = { ...main, utility: at("http://127.0.0.1:6001/v1") };
-    expect(gates.ofSide(helped)).not.toBe(gates.of(helped));
-    expect(gates.ofSide(helped)).toBe(gates.ofSide(helped));
+    const helper = endpoint("http://127.0.0.1:6001/v1");
+    expect(gates.ofSide(main, endpoint("http://localhost:5001/v1"))).toBe(gates.of(main));
+    expect(gates.ofSide(main, helper)).not.toBe(gates.of(main));
+    expect(gates.ofSide(main, helper)).toBe(gates.ofSide(main, helper));
   });
 });

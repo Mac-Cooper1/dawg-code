@@ -113,7 +113,7 @@ export interface HookServices {
   fetch?: typeof fetch;
   /**
    * Phase 6, milestone 10: how prompt and agent hooks' time limits are kept in a background
-   * session, whose wait for the model they leave out (../model/deadline.ts). Absent: as time.
+   * session: without the hook's own waits for the model (../model/deadline.ts). Absent: as time.
    */
   modelLimit?: TimeLimit;
 }

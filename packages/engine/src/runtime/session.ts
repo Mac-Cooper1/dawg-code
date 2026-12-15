@@ -27,6 +27,7 @@ import {
   type Settings,
   type SettingsFileRef,
 } from "@dawg/compat";
+import type { Endpoint } from "@dawg/models";
 import {
   type BackgroundTask,
   type Checkpoint,
@@ -131,7 +132,7 @@ import {
   memoryDirectory,
   renderMemoryPrompt,
 } from "../memory/index.ts";
-import { gatedClient, resendingClient, withPriority } from "../model/background.ts";
+import { gatedClient, wholeReplyClient, withPriority } from "../model/background.ts";
 import { limitWithoutWaits, type TimeLimit } from "../model/deadline.ts";
 import { scheduledClient } from "../model/slots.ts";
 import {
@@ -620,7 +621,7 @@ export class SessionRuntime {
   readonly #work: SessionWork;
   /**
    * Phase 6, milestone 10: how a background session keeps the time limits of hooks and checks that
-   * ask the model: its wait for the model is not their time. Null: limits are just time.
+   * ask the model: their own waits for the model are not their time. Null: limits are just time.
    */
   readonly #modelLimit: TimeLimit | null;
 
@@ -637,11 +638,11 @@ export class SessionRuntime {
     this.#settings = init.settings;
     this.#role = init.subagent ?? null;
     this.priority = init.priority ?? "foreground";
-    this.#work = new SessionWork(init.subagent?.work ?? null, () => ctx.gates.clock.now());
+    this.#work = new SessionWork(init.subagent?.work ?? null);
     this.#modelLimit =
       this.priority === "foreground"
         ? null
-        : limitWithoutWaits(ctx.gates.clock, () => this.#work.waitedMs);
+        : limitWithoutWaits(ctx.gates.clock, init.subagent?.waits);
     this.#mainAgent = init.subagent === undefined ? (init.mainAgent ?? null) : null;
     const mainAgent = this.#mainAgent;
     this.#settingsReloader = new SettingsReloader(
@@ -2473,7 +2474,7 @@ export class SessionRuntime {
         history: this.#writer.snapshot.view,
         // Phase 6, milestone 10: a summary that gave way to a foreground request is asked for
         // again, as often as it happens, and the compaction is the same one throughout.
-        client: this.priority === "foreground" ? client : resendingClient(client),
+        client: this.priority === "foreground" ? client : wholeReplyClient(client),
         focus,
         tasks: this.tasks,
         recentFiles: await this.#recentFiles(),
@@ -3175,7 +3176,8 @@ export class SessionRuntime {
    * as queued while it waits; titles do the same on the utility pool, without showing.
    *
    * Phase 6, milestone 10: both follow the gate of the server they go to (../model/gate.ts). A
-   * foreground session's requests only tell it they are there; a background one's wait for it.
+   * foreground session's requests only tell it they are there; a background one's wait for it and
+   * are stopped by it. Side requests are then sent again here, so whoever asked never knows.
    */
   #useConnection(connection: ModelConnection): void {
     const pool = connection.pool;
@@ -3183,46 +3185,39 @@ export class SessionRuntime {
     const sent = timedClient(connection.client, this.#work);
     const gates = this.#ctx.gates;
     const onQueue = (position: number | null) => this.#queued(position);
-    // A background session's waits are not the time of what asked (`#modelLimit`).
-    const waiting = this.priority === "foreground" ? {} : { waiting: () => this.#work.waiting() };
+    const waits = this.#role?.waits;
     const client =
       pool === undefined
-        ? gatedClient(sent, {
-            gate: () => gates.of(connection),
-            kind: "reply",
-            onQueue,
-            ...waiting,
-          })
+        ? gatedClient(sent, { gate: () => gates.of(connection), onQueue })
         : scheduledClient(sent, this.#ctx.slots(pool), {
             owner: this.id,
             onQueue,
             // A fork's first request goes to its parent's slot, where its start is cached.
             ...(this.#role?.preferSlotOf ? { prefer: this.#role.preferSlotOf } : {}),
             gate: gates.of(connection),
-            ...waiting,
           });
-    this.#client = withPriority(client, this.priority);
+    this.#client = withPriority(client, this.priority, waits);
     const utility = connection.utility ?? { client: connection.client };
-    const sideSent = timedClient(utility.client, this.#work);
-    const side = (to: ModelClient) =>
-      withPriority(
-        gatedClient(to, {
-          gate: () => gates.ofSide(connection),
-          kind: "side",
-          ...waiting,
-        }),
-        this.priority,
-      );
-    this.#utility =
+    const onSlot = (to: ModelClient) =>
       utility.pool === undefined
-        ? { ...utility, client: side(sideSent) }
-        : {
-            client: side(
-              scheduledClient(sideSent, this.#ctx.slots(utility.pool), {
-                owner: this.id,
-              }),
-            ),
-          };
+        ? to
+        : scheduledClient(to, this.#ctx.slots(utility.pool), { owner: this.id });
+    const timed = (to: ModelClient) => timedClient(to, this.#work);
+    const gate = (endpoint: Endpoint) => gates.ofSide(connection, endpoint);
+    const side =
+      this.priority === "foreground"
+        ? gatedClient(onSlot(timed(utility.client)), { gate })
+        : withPriority(
+            // Timed from when it is sent: its wait for the gate may be hours.
+            wholeReplyClient(gatedClient(onSlot(utility.client), { gate, sending: timed })),
+            this.priority,
+            waits,
+          );
+    this.#utility = {
+      client: side,
+      // With a pool, the scheduler picks the slot for each request.
+      ...(utility.pool !== undefined || utility.slot === undefined ? {} : { slot: utility.slot }),
+    };
   }
 
   #queued(position: number | null): void {
@@ -3442,6 +3437,7 @@ export class SessionRuntime {
           ...(weakest === undefined ? {} : { reasoningEffort: weakest }),
           ...(kwargs === null ? {} : { extraBody: { chat_template_kwargs: kwargs } }),
           signal: request.signal,
+          ...(request.waits === undefined ? {} : { waits: request.waits }),
         })) {
           if (event.type === "finished") {
             text = event.reply.content;

@@ -16,9 +16,6 @@
  * - **Lines** are each edit's diff (`tool.finished` with a diff display: Write, Edit,
  *   NotebookEdit). An edit later undone by a rewind stays counted.
  *
- * Phase 6, milestone 10: and how long a background session's requests waited for the person's, so
- * a time limit on something that asks the model leaves that out (../model/deadline.ts).
- *
  * Nothing here is stored: a reopened session starts again from zero, as `total_duration_ms` does.
  */
 import type { ModelClient, ModelRequest, ModelStreamEvent } from "../contracts/model.ts";
@@ -34,45 +31,10 @@ export class SessionWork {
   #apiMs = 0;
   #added = 0;
   #removed = 0;
-  /** Waits for the model going on now, when the first of them began, and the time of those over. */
-  #waits = 0;
-  #waitingSince = 0;
-  #waitedMs = 0;
-  readonly #now: () => number;
 
-  /**
-   * `parent`: the work of the session that started this one (a subagent's), or null. `now`: the
-   * clock waits are measured on.
-   */
-  constructor(
-    parent: SessionWork | null = null,
-    now: () => number = parent === null ? () => performance.now() : parent.#now,
-  ) {
+  /** `parent`: the work of the session that started this one (a subagent's), or null. */
+  constructor(parent: SessionWork | null = null) {
     this.#parent = parent;
-    this.#now = now;
-  }
-
-  /**
-   * Phase 6, milestone 10: a background request waits for the model, until the returned function
-   * is called. Waits at the same time count once; an agent's count in its parent's too.
-   */
-  waiting(): () => void {
-    const parent = this.#parent?.waiting();
-    if (this.#waits === 0) this.#waitingSince = this.#now();
-    this.#waits += 1;
-    let over = false;
-    return () => {
-      if (over) return;
-      over = true;
-      this.#waits -= 1;
-      if (this.#waits === 0) this.#waitedMs += this.#now() - this.#waitingSince;
-      parent?.();
-    };
-  }
-
-  /** Milliseconds background requests have waited for the model, up to now. */
-  get waitedMs(): number {
-    return this.#waitedMs + (this.#waits === 0 ? 0 : this.#now() - this.#waitingSince);
   }
 
   /** Milliseconds one request took, from sending to its end. */
@@ -127,6 +89,7 @@ export function timedClient(
   now: () => number = () => performance.now(),
 ): ModelClient {
   return {
+    ...(client.picksServer === true ? { picksServer: true as const } : {}),
     get endpoint() {
       return client.endpoint;
     },
