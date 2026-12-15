@@ -45,7 +45,7 @@ interface Ran {
  */
 async function run(
   argv: string[],
-  options: { answers?: string[]; stdin?: string } = {},
+  options: { answers?: string[]; stdin?: string; dataRoot?: string } = {},
 ): Promise<Ran> {
   const streams = { stdout: new PassThrough(), stderr: new PassThrough() };
   const text = { stdout: "", stderr: "" };
@@ -59,7 +59,7 @@ async function run(
   const io: Io = {
     stdin: Readable.from(options.stdin === undefined ? [] : [Buffer.from(options.stdin)]),
     ...streams,
-    env: { HOME: path.join(root, "home"), DAWG_HOME: path.join(root, "data") },
+    env: { HOME: path.join(root, "home"), DAWG_HOME: options.dataRoot ?? path.join(root, "data") },
     cwd: root,
     onSignal: () => () => {},
     exitNow: () => {
@@ -214,6 +214,16 @@ describe("at a terminal", () => {
     expect(await only()).toMatchObject({ name: "Rex", role: "Builder" });
     expect(await atTerminal(["rm", "rex"], [["[y/N] ", "yes\r"]])).toBe(EXIT.ok);
     expect(await dawgs()).toEqual([]);
+  });
+
+  it("keeps answers typed or pasted ahead of their questions (review)", async () => {
+    const code = await atTerminal(["new"], [["Name: ", "Pat\rWriter\rWrites things.\r"]]);
+    expect(code).toBe(EXIT.ok);
+    expect(await only()).toMatchObject({
+      name: "Pat",
+      role: "Writer",
+      description: "Writes things.",
+    });
   });
 
   it("stops at Ctrl+C, and takes Ctrl+D for no", async () => {
@@ -382,6 +392,33 @@ describe("what another process wrote", () => {
     const shown = await run(["show", "rex"]);
     expect(shown.stdout).toContain("Build.\\u{1b}[2J\\u{202e}");
     expect(shown.stdout).not.toContain(controls);
+  });
+
+  it("cannot hide anything in JSON either, which reads back the same (review)", async () => {
+    await run(REX);
+    const { id } = await only();
+    const raw = ["a", 0x9b, "31mRED", 0x202e, "abc", 0x7f, 0x1b, 0xe0041].map((part) =>
+      typeof part === "string" ? part : String.fromCodePoint(part),
+    );
+    await writeFile(path.join(store.dir, id, "INSTRUCTIONS.md"), raw.join(""));
+    const shown = await run(["show", "rex", "--json"]);
+    expect(shown.stdout).toMatch(/"a\\u009b31mRED\\u202eabc\\u007f\\u001b\\udb40\\udc41"/);
+    expect(shown.stdout).toMatch(/^[\n\x20-\x7e]*$/);
+    expect(JSON.parse(shown.stdout).instructions).toBe(raw.join(""));
+  });
+
+  it("cannot hide anything in a path, whatever the data root is called (review)", async () => {
+    const control = String.fromCodePoint(0x1b);
+    const dataRoot = path.join(root, `a${control}[31mb`);
+    expect((await run(["new", "Zed", "--from", "lead"], { dataRoot })).code).toBe(EXIT.ok);
+    for (const argv of [
+      ["show", "zed"],
+      ["rm", "zed"],
+    ]) {
+      const shown = await run(argv, { dataRoot });
+      expect(shown.stdout).toContain("a\\u{1b}[31mb");
+      expect(shown.stdout).not.toContain(control);
+    }
   });
 
   it("is not followed through a link", async () => {

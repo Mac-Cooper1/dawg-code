@@ -14,6 +14,7 @@ import {
   isPrivilegeWrapper,
   isSafeEnvVariable,
   isShell,
+  isTabledProgram,
   knownProgramName,
   suggestCommandRule,
   toArg,
@@ -21,6 +22,7 @@ import {
   unwrap,
   XARGS_SAFE,
 } from "./commands.ts";
+import { type DawgUse, dawgUse, pathsInText } from "./dawg-use.ts";
 import {
   assignmentName,
   hasBraceExpansion,
@@ -95,6 +97,8 @@ export interface CommandPart {
   dangerReason: string | null;
   /** The rule "allow always" would save for this part, if it needs one. */
   suggestion: string | null;
+  /** Added (Phase 6): what it may do to the dawgs (./dawg-use.ts). */
+  dawgs: DawgUse;
 }
 
 export interface CommandAnalysis {
@@ -102,12 +106,19 @@ export interface CommandAnalysis {
   parts: CommandPart[];
   /** Why the line cannot be analysed with confidence. Such a line is never allowed by a rule. */
   unparseable: string | null;
+  /**
+   * Added (Phase 6): where a line with a part dawg-code cannot see into may write: the paths its
+   * text names, and the folders it `cd`s into. Empty for any other line.
+   */
+  dawgPaths: FileTarget[];
 }
 
 export interface AnalyzeOptions {
   /** The directory the command runs in (absolute). */
   cwd: string;
   homeDir: string;
+  /** Added (Phase 6): the data root, for `$DAWG_HOME` in a line's text. */
+  dataRoot?: string;
 }
 
 /** Longer commands are not analysed; they always need approval. */
@@ -148,7 +159,7 @@ export function analyzeCommand(command: string, options: AnalyzeOptions): Comman
   try {
     return new Analyzer(command, options).run();
   } catch {
-    return { command, parts: [], unparseable: "the command could not be analysed" };
+    return { command, parts: [], unparseable: "the command could not be analysed", dawgPaths: [] };
   }
 }
 
@@ -156,7 +167,9 @@ class Analyzer {
   private readonly command: string;
   private readonly cwd: string;
   private readonly homeDir: string;
+  private readonly dataRoot: string | undefined;
   private readonly raw: RawPart[] = [];
+  private dawgPaths: FileTarget[] = [];
   private unparseable: string | null = null;
   private readonly features = new Set<ParseFeature>();
 
@@ -164,12 +177,18 @@ class Analyzer {
     this.command = command;
     this.cwd = path.resolve(options.cwd);
     this.homeDir = path.resolve(options.homeDir);
+    this.dataRoot = options.dataRoot;
   }
 
   run(): CommandAnalysis {
     const command = this.command;
     if (command.length > MAX_COMMAND_LENGTH) {
-      return { command, parts: [], unparseable: "it is longer than 10,000 characters" };
+      return {
+        command,
+        parts: [],
+        unparseable: "it is longer than 10,000 characters",
+        dawgPaths: [],
+      };
     }
     // biome-ignore lint/suspicious/noControlCharactersInRegex: detecting them is the point
     if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(command)) {
@@ -179,7 +198,8 @@ class Analyzer {
       this.fail("it contains invisible or direction-changing characters");
     }
     this.walkScript(parseShell(command), [], null, 0);
-    return { command, parts: this.build(), unparseable: this.unparseable };
+    const parts = this.build();
+    return { command, parts, unparseable: this.unparseable, dawgPaths: this.dawgPaths };
   }
 
   private fail(reason: string): void {
@@ -366,6 +386,23 @@ class Analyzer {
           part.readOnly = false;
           part.readOnlyReason ??= taint;
         }
+      }
+      if (part.dawgs.opaque && this.dawgPaths.length === 0) {
+        // Phase 6: what the line's text names, and the folders it moves into.
+        const literal = (text: string): ShellWord => ({
+          raw: text,
+          segments: [{ kind: "literal", text, quoted: false }],
+        });
+        const tokens = pathsInText(this.command, {
+          homeDir: this.homeDir,
+          ...(this.dataRoot === undefined ? {} : { dataRoot: this.dataRoot }),
+        });
+        this.dawgPaths = [
+          ...tokens.map((token) => this.target(literal(token), cwds, "operand")),
+          ...cwds.flatMap((d) =>
+            d === null || d === this.cwd ? [] : [knownTarget(d, [d], "operand")],
+          ),
+        ];
       }
       if (changesDirectory && this.raw[index]?.knownName === "git" && part.readOnly) {
         part.readOnly = false;
@@ -648,6 +685,18 @@ class Analyzer {
       if (isRead) this.addTarget(reads, "read", t, cwds, "redirect", false, false, text);
     }
 
+    const dawgs = dawgUse({
+      knownName: raw.knownName,
+      tabled: raw.knownName !== null && isTabledProgram(raw.knownName),
+      role: raw.role,
+      readOnly,
+      suspicious: raw.suspicious,
+      words,
+      args,
+      appendsArguments: raw.appendsArguments,
+      writes,
+      target: (word) => this.target(word, cwds, "operand"),
+    });
     const rememberable = danger === null;
     const suggestion =
       rememberable && allowForms.length > 0 && raw.role !== "wrapper"
@@ -671,6 +720,7 @@ class Analyzer {
       rememberable,
       dangerReason: danger,
       suggestion,
+      dawgs,
     };
   }
 

@@ -126,15 +126,37 @@ const TEMPORARY =
  * replaces whatever is at the name, a link included, without following it.
  */
 export async function replaceFile(file: string, content: string | Uint8Array): Promise<void> {
-  const temporary = path.join(
-    path.dirname(file),
-    `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`,
-  );
+  await replaceFiles([[file, content]]);
+}
+
+/**
+ * Review: several files replaced together. Every new content is written beside its file first, and
+ * only then is each renamed into place, so a write that fails (a full disk, a folder where a file
+ * should be) changes none of them. A folder at a name is refused before anything is written: a
+ * rename could not replace it.
+ */
+export async function replaceFiles(
+  files: readonly [file: string, content: string | Uint8Array][],
+): Promise<void> {
+  for (const [file] of files) {
+    const info = await lstat(file).catch(() => null);
+    if (info?.isDirectory() === true) {
+      throw Object.assign(new Error(`${path.basename(file)} is a folder`), { code: "EISDIR" });
+    }
+  }
+  const written: [temporary: string, file: string][] = [];
   try {
-    await writeNewFile(temporary, content);
-    await rename(temporary, file);
+    for (const [file, content] of files) {
+      const temporary = path.join(
+        path.dirname(file),
+        `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`,
+      );
+      await writeNewFile(temporary, content);
+      written.push([temporary, file]);
+    }
+    for (const [temporary, file] of written) await rename(temporary, file);
   } catch (error) {
-    await rm(temporary, { force: true }).catch(() => {});
+    for (const [temporary] of written) await rm(temporary, { force: true }).catch(() => {});
     throw error;
   }
 }

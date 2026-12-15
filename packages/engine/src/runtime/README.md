@@ -549,6 +549,22 @@ Phase 6 (docs/specs/phase-6-dawgs.md); the code is in `../dawgs`.
   that hold them. The permission check asks in every mode, bypassPermissions too
   (`../permissions/dawgs.ts`). A sandboxed command cannot write them (`../sandbox/dawgs.ts`): `dawgs/` is
   closed to it or, in a session that works inside a dawg's folder, each record is.
+- **Only the person** changes a dawg (review). These ask every time, in every session and mode, and
+  no rule, PreToolUse or PermissionRequest hook, or auto mode's check answers in the person's place,
+  nor is an "always" offered (`onlyThePerson`):
+  - a file tool's write to a record;
+  - a command that writes one, or names a record or the data root and may change it: a copy, a move
+    or an archive into or onto the data root, `ln`, `sed -i`, `perl -pi`, `patch`, `find -delete`,
+    `git -C`, braces and globs included, or an interpreter or unknown program whose line names one
+    (`python3 -c 'open(".../dawg.json", "w")'`, a path in a variable, a `cd` into a dawg's folder)
+    (`../permissions/shell/dawg-use.ts`);
+  - `dawg dawgs` with anything but `list`, `show` and the help, run by its name or a path, through
+    `npx`, `pnpm` or `npm run`, `env`, `bash -c`, `xargs` or `sudo`, or as `node main.ts dawgs rm`.
+  The rule offered for a `dawg` command names a command that only reads (`Bash(dawg dawgs list *)`),
+  never `Bash(dawg *)`. **Not promised:** what a script file, code piped into an interpreter, or a
+  hard link made before does once it runs cannot be read from the command line. The sandbox, where it
+  is on, closes the records to every command whatever it runs.
+
 ## Chats with dawgs
 
 Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../dawgs`.

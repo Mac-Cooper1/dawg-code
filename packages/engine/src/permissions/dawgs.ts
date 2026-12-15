@@ -11,9 +11,31 @@
  *   memory or a chat is an ordinary file, and so is one anywhere outside `dawgs/`.
  *
  * Names are compared as a disk that ignores case compares them, so `DAWG.JSON` is `dawg.json`.
+ *
+ * Review: so does `dawg dawgs` with anything but `list`, `show` and the help, however it is run
+ * (./shell/dawg-use.ts). Both are the person's alone: no rule, mode, hook or check answers in
+ * their place, and no "always" is offered (`onlyThePerson`).
  */
 import path from "node:path";
+import picomatch from "picomatch";
+import type { PermissionReason } from "../contracts/permissions.ts";
 import { comparable, type PathResolver } from "./paths.ts";
+
+/** How far a path may reach to count: a record, the data root too, or anything above them. */
+export type DawgReach = "record" | "root" | "above";
+
+/** Stands for any name in a pattern's target: a dawg's folder, whatever it is called. */
+const ANY = "\u0000any";
+
+/**
+ * Whether a reason is one only the person answers: a dawg's record, or `dawg dawgs` changing one.
+ * Neither a PermissionRequest hook's allow nor an "always" answer counts for it.
+ */
+export function onlyThePerson(reason: PermissionReason): boolean {
+  let inner = reason;
+  while (inner.type === "command_part") inner = inner.reason;
+  return inner.type === "dawgs_command" || (inner.type === "protected" && inner.why === "dawgs");
+}
 
 const FILES: ReadonlySet<string> = new Set(
   [
@@ -39,6 +61,31 @@ function folded(name: string): string {
 
 function segments(p: string): string[] {
   return p.split("/").flatMap((name) => (name === "" ? [] : [folded(name)]));
+}
+
+/** Whether one name of a pattern (folded, with `*`, `?` or `[...]`) may be this one. */
+function nameMayBe(pattern: string, name: string): boolean {
+  if (name === ANY) return true;
+  if (!/[*?[]/.test(pattern)) return pattern === name;
+  try {
+    return picomatch.isMatch(name, pattern, { dot: true, nocase: true });
+  } catch {
+    return true;
+  }
+}
+
+/** Whether a pattern's names may be these, a `**` standing for any number of them. */
+function namesMayBe(pattern: readonly string[], names: readonly string[], i = 0, j = 0): boolean {
+  if (i === pattern.length) return j === names.length;
+  if (pattern[i] === "**") {
+    for (let k = j; k <= names.length; k += 1)
+      if (namesMayBe(pattern, names, i + 1, k)) return true;
+    return false;
+  }
+  if (j === names.length) return false;
+  return (
+    nameMayBe(pattern[i] as string, names[j] as string) && namesMayBe(pattern, names, i + 1, j + 1)
+  );
 }
 
 /** The names of `p` after those of `parent`, or null when it is not inside it. */
@@ -75,5 +122,43 @@ export class DawgPaths {
   isAbove(p: string): boolean {
     const names = segments(p);
     return this.#folders.some((folder) => after(folder, names) !== null);
+  }
+
+  /** Whether this path is the data root itself. */
+  isRoot(p: string): boolean {
+    const names = segments(p);
+    return this.#folders.some(
+      (folder) => names.length === folder.length - 1 && after(folder, names) !== null,
+    );
+  }
+
+  /** Whether a path reaches one of them, as far as `reach` says. */
+  reaches(p: string, reach: DawgReach): boolean {
+    if (this.holds(p)) return true;
+    return reach === "above" ? this.isAbove(p) : reach === "root" && this.isRoot(p);
+  }
+
+  /**
+   * Whether a shell glob (an absolute folder, then the names after it as written) may name one of
+   * them. Every place a record can be is tried against it.
+   */
+  globReaches(folder: string, rest: readonly string[], reach: DawgReach): boolean {
+    const later = rest.map(folded);
+    // `..` after a wildcard leads anywhere.
+    if (later.some((name) => name === "..")) return true;
+    const pattern = [...segments(path.resolve(folder)), ...later];
+    const files = [...FILES];
+    return this.#folders.some((f) => {
+      const places: string[][] = [
+        [...f],
+        [...f, ANY],
+        ...files.map((file) => [...f, ANY, file]),
+        [...f, GROUPS, ANY],
+        ...files.map((file) => [...f, GROUPS, ANY, file]),
+      ];
+      if (reach === "root") places.push(f.slice(0, -1));
+      if (reach === "above") for (let k = 0; k < f.length; k += 1) places.push(f.slice(0, k));
+      return places.some((place) => namesMayBe(pattern, place));
+    });
   }
 }

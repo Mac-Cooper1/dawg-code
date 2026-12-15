@@ -10,6 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DawgRoster, listResult } from "./roster.ts";
 import { DawgStore } from "./store.ts";
 
+/** Waits for what is checked, long enough for a slow machine. */
+const soon = (check: () => void) => vi.waitFor(check, { timeout: 20_000 });
+
 const REX = { name: "Rex", role: "Builder", description: "Builds things." };
 
 let root: string;
@@ -56,37 +59,37 @@ describe("watching", () => {
     const last = () => events.at(-1);
 
     const { record } = await other.create(REX);
-    await vi.waitFor(() => expect(last()).toBeDefined());
+    await soon(() => expect(last()).toBeDefined());
     expect(last()).toMatchObject({
       event: "dawg.updated",
       payload: { dawgId: record.id, dawg: { name: "Rex" }, unreadable: null },
     });
 
     await other.update(record.id, { name: "Max" });
-    await vi.waitFor(() => expect(last()).toMatchObject({ payload: { dawg: { name: "Max" } } }));
+    await soon(() => expect(last()).toMatchObject({ payload: { dawg: { name: "Max" } } }));
 
     // By hand, so nothing in the record changes with it.
     const folder = path.join(other.dir, record.id);
     const before = events.length;
     await writeFile(path.join(folder, "INSTRUCTIONS.md"), "Build small.");
-    await vi.waitFor(() => expect(events.length).toBeGreaterThan(before));
+    await soon(() => expect(events.length).toBeGreaterThan(before));
     expect(last()).toMatchObject({ event: "dawg.updated", payload: { dawg: { name: "Max" } } });
 
     const aside = path.join(root, "aside.json");
     await rename(path.join(folder, "dawg.json"), aside);
-    await vi.waitFor(() =>
+    await soon(() =>
       expect(last()).toMatchObject({
         event: "dawg.updated",
         payload: { dawg: null, unreadable: { id: record.id, problem: "broken" } },
       }),
     );
     await rename(aside, path.join(folder, "dawg.json"));
-    await vi.waitFor(() =>
+    await soon(() =>
       expect(last()).toMatchObject({ payload: { dawg: { name: "Max" }, unreadable: null } }),
     );
 
     await other.delete(record.id);
-    await vi.waitFor(() => expect(last()).toMatchObject({ event: "dawg.removed" }));
+    await soon(() => expect(last()).toMatchObject({ event: "dawg.removed" }));
     // One more than the last, every time.
     expect(events.map(({ payload }) => payload.seq)).toEqual(events.map((_, i) => i + 1));
   });
@@ -162,18 +165,18 @@ describe("watching", () => {
     stops.push(failing.stop);
     const { events } = await watch();
     await other.create(REX);
-    await vi.waitFor(() => expect(events.length).toBeGreaterThan(0));
+    await soon(() => expect(events.length).toBeGreaterThan(0));
 
     const aside = path.join(root, "aside");
     await rename(other.dir, aside);
     await symlink(aside, other.dir);
     const looks = vi.spyOn(roster.store, "stamps");
-    await vi.waitFor(() => expect(looks.mock.calls.length).toBeGreaterThan(3));
+    await soon(() => expect(looks.mock.calls.length).toBeGreaterThan(3));
     await rm(other.dir);
     await rename(aside, other.dir);
     await other.create({ ...REX, name: "Max" });
     const told = () => events.some((e) => JSON.stringify(e).includes('"name":"Max"'));
-    await vi.waitFor(() => expect(told()).toBe(true));
+    await soon(() => expect(told()).toBe(true));
   });
 });
 
@@ -210,7 +213,7 @@ describe("with nobody watching", () => {
     await watch();
     const list = vi.spyOn(roster.store, "list");
     const stamps = vi.spyOn(roster.store, "stamps");
-    await vi.waitFor(() => expect(stamps.mock.calls.length).toBeGreaterThan(5));
+    await soon(() => expect(stamps.mock.calls.length).toBeGreaterThan(5));
     expect(list).not.toHaveBeenCalled();
   });
 });

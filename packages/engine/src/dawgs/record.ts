@@ -19,6 +19,10 @@
  *   and a change is written over that (`changedRecord`), never from what was parsed.
  * - `v` goes up only when an older dawg-code would misread a record. One above 1 is "newer"; a
  *   record that is not valid is "broken". Neither is ever written over.
+ * - Review: a field added later may hold only numbers JSON and JavaScript both keep exactly:
+ *   integers within 2^53 and decimals of ordinary size. A version that does not know the field
+ *   writes others back as it reads them: 12345678901234567890 as 12345678901234567000, and 1e400
+ *   as null. Text, booleans, null, lists and objects come back as they were.
  */
 import {
   checkDawgLine,

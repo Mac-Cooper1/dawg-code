@@ -378,7 +378,11 @@ A handle works as `rex` or `@rex`, and so does a dawg's id. With `--from`, a bar
 starting role and a handle means the starting role. In a terminal `new` asks for what is missing and
 `rm` asks first; with nobody to ask, what is missing is bad usage and `rm` needs `-y` (`--yes`). With
 `--json` every command prints one JSON value (the protocol's shapes) and asks nothing. `list` and
-`show` write nothing, not even the data root.
+`show` write nothing, not even the data root. What another process wrote (instructions, the data
+root's path) reaches the terminal with control and invisible characters written out: as `\u{…}` in
+text, as `\u` escapes in JSON. Answers typed or pasted ahead of their questions are kept. A model
+that runs `dawg dawgs` to change a dawg is asked about every time, whatever rule or mode it has
+(packages/engine/src/runtime/README.md, "Dawgs").
 
 Exit code 0 when done (also a declined `rm`), 2 for bad usage, a name or a handle that cannot be
 used, or an unknown dawg, 1 when a dawg cannot be used (made by a newer dawg-code, or broken), there

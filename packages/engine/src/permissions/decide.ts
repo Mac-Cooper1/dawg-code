@@ -24,7 +24,7 @@ import type {
 } from "../contracts/permissions.ts";
 import { checkedEditKind } from "./auto/ci.ts";
 import { autoModeRules, isProjectRule } from "./auto/rules.ts";
-import { DawgPaths } from "./dawgs.ts";
+import { DawgPaths, type DawgReach, onlyThePerson } from "./dawgs.ts";
 import {
   type CompiledPathRule,
   compilePathRule,
@@ -313,8 +313,11 @@ type PartResult =
     }
   | { behavior: "allow"; reason: PermissionReason; commandRule: CompiledRule | null };
 
-/** Priorities among reasons to ask, most telling first. */
-const PRIORITY = { askRule: 1, critical: 2, protected: 3, unparseable: 4 } as const;
+/**
+ * Priorities among reasons to ask, most telling first. Phase 6: a dawg's record comes before all,
+ * since only the person answers it, whatever else would.
+ */
+const PRIORITY = { dawgs: 0, askRule: 1, critical: 2, protected: 3, unparseable: 4 } as const;
 
 interface Families {
   read: CompiledPathRule[];
@@ -637,6 +640,55 @@ class Judge {
     return hit === undefined ? null : { type: "protected", path: hit, why: "dawgs" };
   }
 
+  /** Review: whether a path a command names, or a glob, reaches a dawg's record (`DawgReach`). */
+  private dawgTargetReason(
+    t: Pick<FileTarget, "paths" | "globDirs" | "globRest">,
+    reach: DawgReach,
+  ): PermissionReason | null {
+    const { dawgs } = this;
+    if (dawgs === null) return null;
+    for (const p of t.paths) {
+      const hit = this.candidates(p).all.find((x) => dawgs.reaches(x, reach));
+      if (hit !== undefined) return { type: "protected", path: hit, why: "dawgs" };
+    }
+    for (const dir of t.globDirs) {
+      const lexical = path.resolve(dir);
+      for (const d of new Set([lexical, this.resolver.real(lexical) ?? lexical])) {
+        if (dawgs.globReaches(d, t.globRest, reach)) {
+          return { type: "protected", path: path.join(d, ...t.globRest), why: "dawgs" };
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Review: what one part of a command may do to the dawgs (./shell/dawg-use.ts): run `dawg dawgs`
+   * to change one, write a record, or name, fill or empty a folder that holds them.
+   */
+  private dawgPartReason(
+    part: CommandPart,
+    about: (t: FileTarget, reason: PermissionReason) => PermissionReason,
+  ): PermissionReason | null {
+    if (part.dawgs.runsDawgs) return { type: "dawgs_command" };
+    for (const t of part.writes) {
+      const r = this.dawgTargetReason(t, t.removal ? "above" : "record");
+      if (r !== null) return about(t, r);
+    }
+    for (const t of part.dawgs.named) {
+      const r = this.dawgTargetReason(t, "root");
+      if (r !== null) return r;
+    }
+    for (const f of part.dawgs.fills) {
+      const r =
+        this.dawgTargetReason(f.dest, f.contents ? "above" : "root") ??
+        f.landings.map((l) => this.dawgTargetReason(l, "above")).find((x) => x !== null) ??
+        null;
+      if (r !== null) return r;
+    }
+    return null;
+  }
+
   private protectedReason(c: Candidates): PermissionReason | null {
     for (const p of c.all) {
       const kind = protectedKind(p);
@@ -722,6 +774,11 @@ class Judge {
       if (r !== null) return deny(ruleReason(r));
     }
     if (this.mode === "plan") return deny({ type: "mode", mode: this.mode });
+    // Phase 6: before the ask rules, so that the reason given is the one only the person answers.
+    for (const c of all) {
+      const record = this.dawgReason(c);
+      if (record !== null) return ask(record);
+    }
     const askRule = this.toolRule("ask");
     if (askRule !== null) return ask(ruleReason(askRule));
     for (const c of all) {
@@ -731,10 +788,6 @@ class Judge {
     // The session's memory folders are the engine's to keep: no prompt (../memory).
     if (all.length > 0 && all.every((c) => this.inMemory(c, true))) {
       return allow({ type: "not_needed" });
-    }
-    for (const c of all) {
-      const record = this.dawgReason(c);
-      if (record !== null) return ask(record);
     }
     if (this.mode === "bypassPermissions") return allow({ type: "mode", mode: this.mode });
     if (all.length === 0) return ask({ type: "mode", mode: this.mode });
@@ -865,7 +918,11 @@ class Judge {
     // the session's after a `cd` in an earlier call.
     const cwd =
       typeof shellCwd === "string" && path.isAbsolute(shellCwd) ? shellCwd : this.state.cwd;
-    const analysis = analyzeCommand(command, { cwd, homeDir: this.state.homeDir });
+    const analysis = analyzeCommand(command, {
+      cwd,
+      homeDir: this.state.homeDir,
+      ...(this.state.dataRoot === undefined ? {} : { dataRoot: this.state.dataRoot }),
+    });
     const parts = analysis.parts;
     const results: PartResult[] = [];
     for (const part of parts) results.push(this.judgePart(part, results));
@@ -879,6 +936,17 @@ class Judge {
     for (const [i, r] of results.entries()) {
       if (r.behavior === "deny") return deny(wrap(parts[i] as CommandPart, r.reason));
     }
+    // Phase 6 (review): what changes a dawg needs the person, before any rule or mode is heard.
+    for (const [i, r] of results.entries()) {
+      if (r.behavior === "ask" && onlyThePerson(r.reason)) {
+        return ask(wrap(parts[i] as CommandPart, r.reason));
+      }
+    }
+    for (const t of analysis.dawgPaths) {
+      const r = this.dawgTargetReason(t, "root");
+      if (r !== null) return ask(r);
+    }
+    if (parts.length === 0 && /dawgs/i.test(command)) return ask({ type: "dawgs_command" });
     const askRule = this.toolRule("ask");
     // A bare `Bash` ask rule does not stop an auto-allowed sandboxed command (documented).
     if (askRule !== null && !this.sandboxAutoAllow) return ask(ruleReason(askRule));
@@ -976,6 +1044,11 @@ class Judge {
       }
     }
 
+    // Phase 6: what changes a dawg asks before any ask rule, which the person's hooks may answer.
+    const dawg = this.dawgPartReason(part, about);
+    if (dawg !== null)
+      return { behavior: "ask", reason: dawg, priority: PRIORITY.dawgs, commandRule: null };
+
     // A file written through a redirection is an edit, and plan mode blocks edits, as it does
     // for the edit tools: before ask rules, since a block is the more restrictive outcome.
     if (mode === "plan") {
@@ -1016,12 +1089,6 @@ class Judge {
     for (const t of part.writes) {
       const critical = this.criticalRemoval(t);
       if (critical !== null) return askOf(critical, PRIORITY.critical);
-    }
-    for (const t of part.writes) {
-      for (const c of targets(t)) {
-        const record = this.dawgReason(c, t.removal);
-        if (record !== null) return askOf(about(t, record), PRIORITY.protected);
-      }
     }
     if (part.suspicious !== null) {
       return askOf({ type: "unparseable_command", detail: part.suspicious }, PRIORITY.unparseable);

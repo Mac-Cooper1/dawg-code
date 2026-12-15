@@ -5,6 +5,7 @@
  * Everything here is an allow-list. A program, flag or form that is not listed is treated as
  * able to change things.
  */
+import { isDawgProgram } from "./dawg-use.ts";
 import { hasUnquotedGlob, type ShellWord, staticValue } from "./parse.ts";
 
 /** One argument, with the facts the checks below need. */
@@ -958,6 +959,16 @@ export function knownProgramName(name: string): string | null {
   return SYSTEM_DIRS.includes(dir) ? name.slice(slash + 1) : null;
 }
 
+/** Phase 6: programs the tables say anything about (`READ_ONLY` and `fileEffects`). */
+const FILE_EFFECT_PROGRAMS = new Set(
+  "rm rmdir unlink shred touch mkdir truncate tee chmod chown chgrp mv cp install ln dd curl wget tar unzip".split(
+    " ",
+  ),
+);
+export function isTabledProgram(name: string): boolean {
+  return Object.hasOwn(READ_ONLY, name) || FILE_EFFECT_PROGRAMS.has(name);
+}
+
 /** Classifies what a program would do with these arguments. */
 export function classify(program: string, args: Arg[], ctx: ClassifyContext): Effects {
   const versionFlags = VERSION_FLAGS[program];
@@ -1616,6 +1627,33 @@ export function tooDangerousToRemember(program: string, args: Arg[]): string | n
   return null;
 }
 
+/**
+ * Phase 6 (review): the `dawg` command's own commands that only read, by group. A rule offered
+ * for `dawg` names one of them (`Bash(dawg dawgs list *)`); every other `dawg` command is offered
+ * only as it is, since `Bash(dawg *)` would cover making and deleting dawgs and installing plugins.
+ */
+const DAWG_READING: Readonly<Record<string, readonly string[]>> = {
+  dawgs: ["list", "show"],
+  plugin: ["list", "validate"],
+  plugins: ["list", "validate"],
+  "auto-mode": ["defaults", "config"],
+};
+
+function dawgRule(words: readonly string[], exact: string | null): string | null {
+  const [program, group, command, more] = words;
+  const plain = (w: string | undefined): w is string => w !== undefined && /^[a-z][a-z-]*$/.test(w);
+  if (group === "compat") return `Bash(${program} compat *)`;
+  if (!plain(group) || !plain(command)) return exact;
+  if (DAWG_READING[group]?.includes(command) === true) {
+    return `Bash(${program} ${group} ${command} *)`;
+  }
+  if ((group === "plugin" || group === "plugins") && command === "marketplace") {
+    if (more === "list" || more === "browse")
+      return `Bash(${program} ${group} marketplace ${more} *)`;
+  }
+  return exact;
+}
+
 /** The rule "allow always" should save for one command, or null when none is sensible. */
 export function suggestCommandRule(words: string[], exactOnly: boolean): string | null {
   const text = words.join(" ");
@@ -1624,6 +1662,10 @@ export function suggestCommandRule(words: string[], exactOnly: boolean): string 
   const program = words[0];
   if (program === undefined) return null;
   if (exactOnly || EXACT_ONLY_PROGRAMS.has(program)) return exact;
+  // Phase 6 (review): `dawg`, run by its name or through another program (`npx dawg`).
+  const dawgAt = words.findIndex((word) => isDawgProgram(word));
+  if (dawgAt === 0) return dawgRule(words, exact);
+  if (dawgAt > 0) return exact;
   const plain = (w: string | undefined) =>
     w !== undefined && /^[A-Za-z0-9][\w.:@+-]*$/.test(w) && !w.includes("*");
   if (SUBCOMMAND_PROGRAMS.has(program)) {

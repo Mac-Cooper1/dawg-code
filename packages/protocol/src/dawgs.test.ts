@@ -118,6 +118,35 @@ describe("checkDawgLine", () => {
     }
   });
 
+  it("refuses one character made of endless parts (review)", () => {
+    const jamo = String.fromCodePoint(0x1100);
+    const virama = String.fromCodePoint(0x915, 0x94d);
+    for (const line of [jamo.repeat(2000), `${virama.repeat(1000)}a`, `Rex ${jamo.repeat(17)}`]) {
+      const checked = checkDawgLine(line, 64);
+      expect(checked.ok, line.slice(0, 10)).toBe(false);
+      if (!checked.ok) expect(checked.problem.kind).toBe("dense");
+    }
+    expect(checkDawgLine(`Rex ${jamo.repeat(17)}`, 64)).toEqual({
+      ok: false,
+      problem: { kind: "dense", before: "Rex " },
+    });
+    // What a script or an emoji needs fits: a Hangul syllable written out, a family of four.
+    const family = [0x1f469, 0x200d, 0x1f469, 0x200d, 0x1f467, 0x200d, 0x1f466];
+    const fits = `${String.fromCodePoint(0x1112, 0x1161, 0x11ab)} ${String.fromCodePoint(...family)}`;
+    expect(checkDawgLine(fits, 64)).toEqual({ ok: true, line: fits });
+  });
+
+  it("refuses a line in which nothing shows (review)", () => {
+    const blank = String.fromCodePoint(0x2800);
+    for (const line of [blank, `${blank} ${blank}`, "\u3000\u2003", "\u0301\u0301"]) {
+      expect(checkDawgLine(line, 64), JSON.stringify(line)).toEqual({
+        ok: false,
+        problem: { kind: "empty" },
+      });
+    }
+    expect(checkDawgLine(`Rex${blank}x`, 64).ok).toBe(true);
+  });
+
   it("refuses a pile of marks on one letter, and text too long to count", () => {
     expect(checkDawgLine(`Re\u0301x${"\u0301".repeat(40)}`, 64)).toEqual({
       ok: false,
@@ -141,6 +170,10 @@ describe("handles", () => {
     expect(dawgHandleProblem("a".repeat(33))).toBe("form");
     expect(dawgHandleProblem("all")).toBe("reserved");
     expect(dawgHandleProblem("you")).toBe("reserved");
+    // Review: nor one shaped like an id, which `@` would make another dawg's.
+    expect(dawgHandleProblem("d-7k2m9x4q")).toBe("reserved");
+    expect(dawgHandleProblem("d-7k2m9x4")).toBeNull();
+    expect(dawgHandleFromName("D-7K2M9X4Q", NONE)).toBe("d-7k2m9x4q-2");
   });
 
   it("makes one from a name", () => {
