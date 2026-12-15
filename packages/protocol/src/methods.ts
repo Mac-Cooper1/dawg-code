@@ -26,6 +26,7 @@ import {
   TaskItemSchema,
   UsageSchema,
 } from "./common.ts";
+import * as dawgGrants from "./dawg-grants.ts";
 import * as dawgTab from "./dawg-tab.ts";
 import * as dawgTransfer from "./dawg-transfer.ts";
 import * as dawgs from "./dawgs.ts";
@@ -643,6 +644,9 @@ export const methods = {
   // Phase 6, milestone 2: a dawg's chats. Opening one answers as opening any session does.
   "dawg.chats": dawgs.DawgChatsMethod,
   "dawg.openChat": { params: dawgs.DawgOpenChatParamsSchema, result: SessionSnapshotSchema },
+  // Phase 6, milestone 3: what a dawg may touch beside its own folder (dawg-grants.ts).
+  "dawg.grant": dawgGrants.DawgGrantMethod,
+  "dawg.revoke": dawgGrants.DawgRevokeMethod,
   // Phase 6, milestone 9: a dawg as files, and back through the card (dawg-transfer.ts).
   "dawg.export": dawgTransfer.DawgExportMethod,
   "dawg.importPreview": dawgTransfer.DawgImportPreviewMethod,

@@ -71,6 +71,8 @@ describe("dawg.*", () => {
       dawg: copy,
       instructions: "Build.",
       instructionsProblem: null,
+      // Milestone 3: a copy takes no grants.
+      grants: { folders: [], hosts: [], mcp: [] },
     });
     expect(await client.request("dawg.list", {})).toEqual({
       dawgs: [rex, scout, copy],

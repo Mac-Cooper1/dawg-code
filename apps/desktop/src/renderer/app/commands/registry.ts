@@ -653,7 +653,8 @@ const PANE_COMMANDS: Command[] = [
     title: "New terminal",
     group: "Panes",
     keywords: ["shell", "console", "command line"],
-    when: (state) => forSession(state),
+    // Phase 6: never in a dawg's folder (panes/terminal).
+    when: (state) => forCodingSession(state),
     run: onSession((id, context) => {
       context.actions.openPane("terminal");
       // The pane starts the shell and focuses it, once the palette has handed focus back.

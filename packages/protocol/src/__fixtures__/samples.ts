@@ -842,6 +842,15 @@ const editRequest: PermissionRequest = {
   onceOnly: true,
   dawgEdit: dawgEditProposal,
 };
+// Milestone 3: what a dawg may touch beside its own folder.
+const dawgGrants = {
+  folders: [
+    { path: "/Users/me/papers", access: "write" as const, broken: null },
+    { path: "/Users/me/old", access: "read" as const, broken: "It is gone." },
+  ],
+  hosts: ["*.arxiv.org"],
+  mcp: ["zotero"],
+};
 const dawgBase = { dawgId: dawg.id, seq: 1, time: 1_700_000_000_000 };
 /** Phase 6, milestone 2: a chat's summary: a session's, with its dawg. */
 const chat: SessionSummary = {
@@ -866,7 +875,12 @@ const dawgSamples = {
   },
   "dawg.get": {
     params: { dawgId: dawg.id },
-    result: { dawg, instructions: "You find things out.", instructionsProblem: null },
+    result: {
+      dawg,
+      instructions: "You find things out.",
+      instructionsProblem: null,
+      grants: dawgGrants,
+    },
     badParams: { dawgId: "../../etc" },
     badResult: { dawg },
   },
@@ -973,6 +987,21 @@ const dawgSamples = {
     result: { proposal: { ...dawgProposal, by: null, grants: [] } },
     badParams: { folder: 7 },
     badResult: { proposal: { ...dawgProposal, picture: { kind: "image" } } },
+  },
+  "dawg.grant": {
+    params: {
+      dawgId: dawg.id,
+      grant: { kind: "folder" as const, path: "/Users/me/papers", write: true },
+    },
+    result: { grants: dawgGrants },
+    badParams: { dawgId: dawg.id, grant: { kind: "folder" } },
+    badResult: { grants: { ...dawgGrants, hosts: "*" } },
+  },
+  "dawg.revoke": {
+    params: { dawgId: dawg.id, grant: { kind: "host" as const, host: "*.arxiv.org" } },
+    result: { grants: { ...dawgGrants, hosts: [] } },
+    badParams: { dawgId: dawg.id, grant: { kind: "address", host: "10.0.0.1" } },
+    badResult: {},
   },
 };
 

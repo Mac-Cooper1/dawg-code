@@ -89,10 +89,12 @@ import type {
   ToolProbeContext,
 } from "../contracts/tools.ts";
 import type { UtilityModel } from "../contracts/web.ts";
-import { chatInstructions, chatSkills } from "../dawgs/parts.ts";
+import { ConfinedSession } from "../dawgs/confined-session.ts";
+import type { SessionConfinement } from "../dawgs/confinement.ts";
+import { chatInstructions, chatSkills, readThrough } from "../dawgs/parts.ts";
 import { askThePerson, isProposal, PROPOSAL_TOOLS, setProposalPlace } from "../dawgs/proposals.ts";
-import type { DawgRole } from "../dawgs/role.ts";
-import { CHAT } from "../dawgs/words.ts";
+import { DAWG_MCP_TOOLS, type DawgRole } from "../dawgs/role.ts";
+import { CHAT, GRANTS } from "../dawgs/words.ts";
 import type { HookAgents } from "../hooks/agent.ts";
 import { ifRuleMatches } from "../hooks/if-rule.ts";
 import { instructionLoads } from "../hooks/instructions.ts";
@@ -160,6 +162,7 @@ import { PREVIEW_TOOL_NAMES, previewElements } from "../preview/tools.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
 import { PullRequestTracker } from "../pull-request/tracker.ts";
 import { trafficOffInSettings } from "../pull-request/traffic.ts";
+import { readInside } from "../sandbox/inside.ts";
 import { getSessionSandbox, SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
 import { readLoopPrompt } from "../schedule/loop-prompt.ts";
 import {
@@ -341,6 +344,11 @@ export interface RuntimeInit {
    * and which has nothing a chat does without (../dawgs/chats.ts). Never with `subagent`.
    */
   dawg?: DawgRole;
+  /**
+   * Added (Phase 6, milestone 3): the confinement of the dawg whose chat started this session (a
+   * subagent's, at any depth: ../dawgs/confined-session.ts). A chat's comes with `dawg`.
+   */
+  confinement?: SessionConfinement;
 }
 
 interface PendingEntry {
@@ -448,6 +456,8 @@ export class SessionRuntime {
   /** The shell's directory after the last tool batch, for CwdChanged hooks; null before one. */
   #shellCwd: string | null = null;
   #instructions: InstructionSet;
+  /** Review (Phase 6, milestone 3): stops the calls when a dawg's grant is taken back. */
+  #unwatch: (() => void) | null = null;
   /** The instruction files as rendered into the prefix, for the context breakdown. */
   #instructionsText: string;
   #prefix: PromptPrefix;
@@ -480,6 +490,8 @@ export class SessionRuntime {
   readonly #dawg: DawgRole | null;
   /** Phase 6: what a chat's tools are taken from, each time its dawg is read again. */
   #dawgOffer: { base: readonly AnyTool[]; agents: readonly AnyTool[] } = { base: [], agents: [] };
+  /** Phase 6, milestone 3: what confines a dawg's session and all it starts; null for others. */
+  readonly #confined: ConfinedSession | null;
   /** Added (round 5): its `initialPrompt`, until the first turn of a new session takes it. */
   #initialPrompt: string | null = null;
   /** The tools a subagent's subset is taken from: those offered before the agent tools. */
@@ -651,6 +663,10 @@ export class SessionRuntime {
     this.#sessionDir = init.sessionDir;
     this.id = writer.sessionId;
     this.#dawg = init.dawg ?? null;
+    // Phase 6, milestone 3: a chat's confinement is its dawg's; a subagent's comes from its parent.
+    const confinement = init.dawg?.confinement ?? init.confinement;
+    this.#confined = confinement === undefined ? null : new ConfinedSession(confinement);
+    this.#unwatch = confinement?.watch?.(() => this.#confinementNarrowed()) ?? null;
     // Phase 6: a chat works in its dawg's home as it is now, wherever the data root was before.
     this.cwd = this.#dawg?.home ?? snapshot.meta.cwd;
     this.projectDir = init.sidecar?.projectDir ?? this.cwd;
@@ -694,6 +710,39 @@ export class SessionRuntime {
         mcp: () => this.#hookMcp(),
         ...(this.#modelLimit === null ? {} : { modelLimit: this.#modelLimit }),
       },
+      // Phase 6, milestone 3 (review): a dawg's command hooks run in its sandbox, with the
+      // person's HOME, so `~` never names a file the dawg wrote; and (second review) they only
+      // make things stricter.
+      ...(this.#confined === null
+        ? {}
+        : {
+            stricterOnly: true,
+            wrap: async (hook: {
+              script: string;
+              cwd: string;
+              env: NodeJS.ProcessEnv;
+              signal?: AbortSignal;
+            }) => {
+              const sandbox = getSessionSandbox(this.#bag);
+              const available = sandbox?.host.availability();
+              if (sandbox === null || available?.available !== true) {
+                throw new Error(
+                  `${available?.reason ?? "The sandbox cannot run here."} A dawg's hooks run only in its sandbox.`,
+                );
+              }
+              await sandbox.host.start();
+              return sandbox.wrap({
+                script: hook.script,
+                commandText: hook.script,
+                shell: "/bin/bash",
+                cwd: hook.cwd,
+                workingDirectories: [this.cwd, ...this.#dirs],
+                env: hook.env,
+                home: ctx.homeDir,
+                ...(hook.signal === undefined ? {} : { signal: hook.signal }),
+              });
+            },
+          }),
       ...(this.#role === null
         ? {}
         : {
@@ -727,7 +776,11 @@ export class SessionRuntime {
       ask: [...init.settings.permissions.ask],
       deny: [...init.settings.permissions.deny],
     };
-    this.#instructions = init.instructions;
+    // Phase 6, milestone 3 (review): a dawg's instruction files are read in its sandbox.
+    this.#instructions =
+      this.#confined === null
+        ? init.instructions
+        : readThrough(init.instructions, (file) => this.#readConfined(file));
     this.#instructionsText = renderInstructions(init.instructions.files);
     const services = ctx.services();
     this.#tools = ctx.tools.filter((t) => t.offered === undefined || t.offered(services));
@@ -740,7 +793,8 @@ export class SessionRuntime {
     // Round 9: the preview tools (../preview), only where a window can act on the page.
     this.#preview =
       init.preview ??
-      (init.subagent === undefined && init.capabilities.preview === true
+      // Phase 6, milestone 3: none for a dawg: its page would load outside its sandbox.
+      (init.subagent === undefined && init.capabilities.preview === true && this.#confined === null
         ? ctx.preview.access(this.id, (fields) => this.#emit("preview.requested", fields))
         : null);
     if (this.#preview === null) {
@@ -760,12 +814,16 @@ export class SessionRuntime {
         new SessionSandbox({
           host: ctx.sandbox,
           settings: () => this.#settings.sandbox,
-          rules: () => this.#rules,
+          // Phase 6, milestone 3: a dawg's own deny rules close what they name to its commands too.
+          rules: () => this.#confined?.now.rules(this.#rules) ?? this.#rules,
           homeDir: ctx.homeDir,
           // Phase 6: the dawgs' records under it stay closed to every command.
           dataRoot: ctx.storeRoot,
           // Hosts a project's files list wait for the person's approval, like its hooks.
           allows: (source) => ctx.trust.allows(source, this.projectDir),
+          // Phase 6, milestone 3: what a dawg's commands touch is its confinement's to say.
+          confined: () =>
+            this.#confined?.commands(this.#settings.sandbox, this.#ownOutput()) ?? null,
         }),
     );
     this.#toolMap = ctx.toolMap;
@@ -979,6 +1037,10 @@ export class SessionRuntime {
             homeDir: init.ctx.homeDir,
             cwd,
             projectDir: init.sidecar?.projectDir ?? cwd,
+            // Phase 6, milestone 3 (review): a dawg's workflows are read from none of its folders.
+            ...((init.dawg?.confinement ?? init.confinement) === undefined
+              ? {}
+              : { confined: true }),
             ...(plugins === null
               ? {}
               : {
@@ -1009,8 +1071,11 @@ export class SessionRuntime {
             })
           ).style);
     // Round 6: the project's language servers this session may use (../lsp).
+    // Phase 6, milestone 3: none for a dawg: a language server would run in its folders outside
+    // its sandbox.
+    const confined = init.dawg !== undefined || init.confinement !== undefined;
     const languageServers =
-      init.languageServers !== undefined || init.ctx.lsp === undefined
+      init.languageServers !== undefined || init.ctx.lsp === undefined || confined
         ? (init.languageServers ?? null)
         : await SessionLanguageServers.open(init.ctx.lsp, {
             sessionId,
@@ -1045,24 +1110,29 @@ export class SessionRuntime {
     // Round 5: an agent the session runs as may have servers of its own, or a tools list that
     // names no MCP tools at all.
     const main = runtime.#mainAgent;
+    // Phase 6, milestone 3: a chat has the person's servers it was granted, and no others.
     const noMcp =
       (role !== undefined && role.fork === null && (role.mcp ?? null) === null) ||
-      main?.noMcp === true ||
-      init.dawg !== undefined;
+      main?.noMcp === true;
     const sessionServers =
       main?.mcp == null || Object.keys(main.mcp.servers).length === 0
         ? init.mcpServers
         : { ...main.mcp.servers, ...(init.mcpServers ?? {}) };
     if (!noMcp) {
+      // Phase 6, milestone 3: a dawg's granted servers start in the person's home folder, not in
+      // its own: they run as the person, outside its sandbox.
+      const mcpCwd = runtime.#confined === null ? cwd : init.ctx.homeDir;
       runtime.#mcp = await SessionMcp.open(init.ctx.mcp, {
         sessionId,
-        cwd,
-        projectDir: runtime.projectDir,
+        cwd: mcpCwd,
+        projectDir: runtime.#confined === null ? runtime.projectDir : mcpCwd,
         settingsEnv: () => runtime.#settings.env,
         ...(sessionServers === undefined ? {} : { sessionServers }),
         ...(init.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
         ...(role?.mcp == null || role.fork !== null ? {} : { filter: role.mcp }),
         ...(main?.mcp == null ? {} : { filter: main.mcp }),
+        // Phase 6, milestone 3: a dawg's, a fork's of it included, are the person's it was granted.
+        ...(runtime.#confined === null ? {} : runtime.#confined.mcp()),
       }).catch(() => runtime.#mcp);
     }
     runtime.#bag.get(MCP_STATE_KEY, () => runtime.#mcp);
@@ -1610,6 +1680,8 @@ export class SessionRuntime {
       // Servers approved since the last turn start now; the first turn decides the MCP tools.
       await this.#mcp.refresh();
       await this.#settleMcp();
+      // Phase 6, milestone 3: a dawg's chat reaches its servers by search; they start first.
+      if (this.#confined !== null) await this.#mcp.ready();
       // Round 8: saved and plugin workflows added since the last turn run from this one, and the
       // model hears of them, of the size guideline and of ultracode with the prompt.
       const workflowNotes = await this.#workflowNotes(prompt, options);
@@ -1727,6 +1799,8 @@ export class SessionRuntime {
     seed?: SeededCall,
   ): Promise<void> {
     let result: LoopResult;
+    // Phase 6, milestone 3: a new turn of a dawg's has read nothing from outside yet.
+    this.#confined?.turnStarts(resume !== undefined);
     // Round 7 follow-up: the answer this turn owes, if the session has an output schema.
     if (this.#output !== null) {
       const started = this.#output.startTurn({ ...process.env, ...this.#settings.env });
@@ -1945,6 +2019,9 @@ export class SessionRuntime {
     options: { source?: "slash_command" } = {},
   ): Promise<string[]> {
     this.#assertOpen();
+    // Phase 6, milestone 3: a dawg gets a folder only as the person's grant, kept in its record.
+    if (this.#confined !== null)
+      throw new RuntimeError("InvalidState", this.#confined.addDirectory());
     const absolute = path.resolve(this.cwd, directory);
     const info = await stat(absolute).catch(() => null);
     if (info === null || !info.isDirectory()) {
@@ -2016,6 +2093,11 @@ export class SessionRuntime {
    * session's subagents keep working here.
    */
   setClientAccess(access: ClientAccess | null): void {
+    // Phase 6, milestone 3: an editor's files and terminal would skip a dawg's sandbox. A dawg's
+    // chat is not opened over ACP (the plan leaves that for later).
+    if (access !== null && this.#confined !== null) {
+      throw new RuntimeError("InvalidState", this.#confined.noClientAccess());
+    }
     this.#clientAccess = access;
     this.#checkpoints.setFileAccess(access?.files ?? null);
   }
@@ -2779,7 +2861,10 @@ export class SessionRuntime {
     const out: { path: string; content: string }[] = [];
     for (const record of fileTracker(this.#bag).list()) {
       if (out.length >= limits.compactionRecentFiles) break;
-      const text = await readFile(record.path, "utf8").catch(() => null);
+      const text =
+        this.#confined === null
+          ? await readFile(record.path, "utf8").catch(() => null)
+          : await this.#readConfined(record.path);
       if (text === null || text.includes("\u0000")) continue;
       out.push({ path: record.path, content: text.slice(0, limits.compactionRecentFileChars) });
     }
@@ -2987,7 +3072,23 @@ export class SessionRuntime {
       autoMode: () => this.#autoModeJudge(),
       sandbox: () => getSessionSandbox(this.#bag),
       workingDirectories: () => [this.cwd, ...this.#dirs],
+      // Phase 6, milestone 3 (review): what a dawg's skill refers to is read in its sandbox.
+      ...(this.#confined === null ? {} : { readFile: (file: string) => this.#readConfined(file) }),
     });
+  }
+
+  /**
+   * Phase 6, milestone 3 (review): a file of a dawg's chat that the engine shows the model (a
+   * mention, a file kept after shortening, one a skill refers to), read in its sandbox as its
+   * commands would; null when it cannot be.
+   */
+  async #readConfined(file: string): Promise<string | null> {
+    const sandbox = getSessionSandbox(this.#bag);
+    if (sandbox === null) return null;
+    return readInside(sandbox, file).then(
+      (bytes) => bytes.toString("utf8"),
+      () => null,
+    );
   }
 
   /** The session's skills and custom commands, for its slash commands. */
@@ -3042,6 +3143,7 @@ export class SessionRuntime {
       // Round 6: the project's language servers stop once none of its sessions is open.
       await this.#lsp?.release();
       this.#closed = true;
+      this.#unwatch?.();
       if (this.#titleJob !== null) {
         this.#titleJob.controller.abort();
         await this.#titleJob.done;
@@ -3137,6 +3239,45 @@ export class SessionRuntime {
     });
   }
 
+  /**
+   * Phase 6, milestone 3: a dawg's settings, read again: the person's own, with what its home may
+   * only tighten. What was set aside is said once.
+   */
+  async #confinedSettings(): Promise<Settings> {
+    const read = await (this.#confined as ConfinedSession).settings(
+      this.cwd,
+      this.#ctx.settingsFlags,
+    );
+    if (read.notice !== null) this.notice(read.notice);
+    return read.settings;
+  }
+
+  /**
+   * Phase 6, milestone 3: this engine changed the dawg's record (a grant given or taken back): its
+   * MCP servers are looked at again at once.
+   */
+  confinementChanged(narrowed = false): void {
+    if (this.#confined === null || this.#closed) return;
+    void this.#mcp.refresh();
+    // Review (milestone 3): a command of the running turn still has what was taken back; the turn
+    // stops with it. (Its background commands were stopped when the grant went.)
+    if (narrowed && this.interrupt()) {
+      this.notice(GRANTS.stoppedForGrant);
+    }
+  }
+
+  /**
+   * Review (milestone 3): a grant was taken back. What this session's commands still run with,
+   * started when it was there, stops: its background commands and monitors, and their hosts.
+   */
+  #confinementNarrowed(): void {
+    if (this.#closed) return;
+    getSessionSandbox(this.#bag)?.dropHosts();
+    void getBackgroundTasks(this.#bag)
+      .stopAll("requested")
+      .catch(() => {});
+  }
+
   /** Picks up changed settings files; see settings-reload.ts for what applies live. */
   async #reloadSettings(signal?: AbortSignal): Promise<void> {
     // ConfigChange hooks (../hooks) are asked first, and may keep the settings in force.
@@ -3156,7 +3297,8 @@ export class SessionRuntime {
       });
       return;
     }
-    const fresh = check.settings;
+    // Phase 6, milestone 3: a dawg's are the person's, with only what its home may tighten.
+    const fresh = this.#confined === null ? check.settings : await this.#confinedSettings();
     this.#settings = fresh;
     // Hooks come from the same files, so they change with them (from this turn on).
     await this.#hooks.reload();
@@ -3592,10 +3734,16 @@ export class SessionRuntime {
     if (denied !== null) {
       return `The person mentioned ${absolute}; it was not read, because the deny rule ${denied.rule} covers it.`;
     }
+    // Phase 6, milestone 3: nor what is outside a dawg's folders.
+    const outside = this.#confined?.mention(absolute, this.#permissionState(), this.#who) ?? null;
+    if (outside !== null) return outside;
     const info = await stat(absolute).catch(() => null);
     if (info === null) return `The person mentioned ${absolute}, which does not exist.`;
     if (info.isDirectory()) return `The person mentioned the directory ${absolute}.`;
-    const text = await readFile(absolute, "utf8").catch(() => null);
+    const text =
+      this.#confined === null
+        ? await readFile(absolute, "utf8").catch(() => null)
+        : await this.#readConfined(absolute);
     if (text === null || text.includes("\u0000")) {
       return `The person mentioned the file ${absolute}; it is not a text file.`;
     }
@@ -3668,6 +3816,8 @@ export class SessionRuntime {
         lines: delivery.lines,
       };
       await this.#appendNote({ type: "text", text: monitorCaution(delivery) }, origin);
+      // Phase 6, milestone 3 (review): what a dawg's command printed may come from outside.
+      this.#confined?.commandOutput();
       await this.#writer.appendMessage({
         role: "user",
         kind: "note",
@@ -4193,7 +4343,7 @@ export class SessionRuntime {
   // -------------------------------------------------------------------------------------------
 
   #permissionState(): PermissionState {
-    return {
+    const state: PermissionState = {
       // A subagent is judged by its parent's mode and rules, live (../agents).
       mode: this.#role?.mode() ?? this.#mode,
       // A skill's allowed and disallowed tools hold until the person's next message.
@@ -4211,7 +4361,7 @@ export class SessionRuntime {
       // once they no longer do (a resume, a reload, /clear).
       ...this.#projectOnlyDirectories(),
       // Round 7 review: the session's own saved output and workflow results, read without asking.
-      readableDirectories: [this.#writer.toolResultsDir, path.join(this.#sessionDir, "workflows")],
+      readableDirectories: this.#ownOutput(),
       // Phase 6: a chat's dawg's home, in the data root, is no protected place to it.
       ...this.#ownDirectories(),
       // Phase 6: the dawgs' records under it are protected paths.
@@ -4232,6 +4382,13 @@ export class SessionRuntime {
           : [this.#mainAgent.memory.index.directory]),
       ],
     };
+    // Phase 6, milestone 3: a dawg's session is judged within its confinement.
+    return this.#confined?.permissionState(state) ?? state;
+  }
+
+  /** The session's own saved output and workflow results. */
+  #ownOutput(): string[] {
+    return [this.#writer.toolResultsDir, path.join(this.#sessionDir, "workflows")];
   }
 
   /**
@@ -4496,8 +4653,13 @@ export class SessionRuntime {
       ...(this.#lsp === null ? {} : { lsp: this.#lsp }),
       // Round 9: the session's preview page, for the preview tools.
       ...(this.#preview === null ? {} : { preview: this.#preview }),
-      // Round 8: an editor's buffers and terminal, when a client lends them.
-      ...(this.#clientAccess?.files === undefined ? {} : { files: this.#clientAccess.files }),
+      // Round 8: an editor's buffers and terminal, when a client lends them. Phase 6, milestone 3:
+      // a dawg's own writes go through its sandbox.
+      ...(this.#clientAccess?.files === undefined
+        ? this.#confined === null
+          ? {}
+          : { files: this.#confined.files(() => getSessionSandbox(this.#bag)) }
+        : { files: this.#clientAccess.files }),
       ...(this.#clientAccess?.terminal === undefined
         ? {}
         : { terminal: this.#clientAccess.terminal }),
@@ -4508,11 +4670,34 @@ export class SessionRuntime {
           state,
         ).behavior,
     };
+    // Phase 6, milestone 3: what a dawg's Glob and Grep find stays within its folders.
+    const confined = this.#confined;
+    if (confined !== null) {
+      const denied = (file: string) =>
+        readDeniedBy(file, state) !== null || confined.readDenied(file, state);
+      return { ...ctx, readDenied: denied };
+    }
     if (state.rules.deny.length === 0) return ctx;
     return { ...ctx, readDenied: (file: string) => readDeniedBy(file, state) !== null };
   }
 
   async #allowAlways(rules: readonly string[]): Promise<void> {
+    // Phase 6, milestone 3: a dawg's "always allow" is kept in its record, never in a file in its
+    // home or in the person's settings.
+    if (this.#confined !== null) {
+      await this.#confined.confinement.allowAlways(rules).catch((error: unknown) => {
+        this.#emit("error", {
+          turnId: this.activeTurnId,
+          error: errorInfo(
+            "storage",
+            "The permission rule could not be saved to the dawg; it was allowed this once.",
+            error instanceof Error ? error.message : String(error),
+            false,
+          ),
+        });
+      });
+      return;
+    }
     const from: SettingsFileRef = {
       source: "local",
       origin: "dawg",
@@ -4664,7 +4849,14 @@ export class SessionRuntime {
       toolContext: (call) => this.#toolContext(call),
       appendResult: async (message, extras) => {
         if (this.#frozen) return;
-        await writer.appendMessage(message, extras);
+        // Phase 6, milestone 3: what a dawg's turn has read from outside.
+        this.#confined?.resultOf(message.toolName, {
+          input: extras.input,
+          cwd: this.cwd,
+          saved: this.#ownOutput(),
+        });
+        const { input: _input, ...kept } = extras;
+        await writer.appendMessage(message, kept);
       },
       saveOutput: (name, content) => writer.saveOutput(name, content),
       quote: (text) => ctx.assembler.quote(text),
@@ -4697,20 +4889,25 @@ export class SessionRuntime {
       },
       gaveWay: (turnId) => this.#log.dropProgress(turnId),
       ...(this.#outputTurn === null ? {} : { structuredOutput: this.#outputTurn }),
-      // A subagent's changes go to its parent's checkpoint (../agents/role.ts).
+      // A subagent's changes go to its parent's checkpoint (../agents/role.ts). Phase 6,
+      // milestone 3 (review): a dawg's chat keeps none: the engine would read and put back its
+      // files outside its sandbox.
       fileChanges:
-        this.#role?.fileChanges === undefined
-          ? {
-              before: (turnId, paths, signal) =>
-                this.#checkpoints.beforeChange(turnId, paths, null, signal),
-              after: (_turnId, paths, signal) =>
-                this.#checkpoints.afterChange(paths, signal === undefined ? {} : { signal }),
-            }
-          : {
-              before: (_turnId, paths) =>
-                this.#role?.fileChanges?.before(paths) ?? Promise.resolve(),
-              after: (_turnId, paths) => this.#role?.fileChanges?.after(paths) ?? Promise.resolve(),
-            },
+        this.#confined !== null
+          ? { before: async () => {}, after: async () => {} }
+          : this.#role?.fileChanges === undefined
+            ? {
+                before: (turnId, paths, signal) =>
+                  this.#checkpoints.beforeChange(turnId, paths, null, signal),
+                after: (_turnId, paths, signal) =>
+                  this.#checkpoints.afterChange(paths, signal === undefined ? {} : { signal }),
+              }
+            : {
+                before: (_turnId, paths) =>
+                  this.#role?.fileChanges?.before(paths) ?? Promise.resolve(),
+                after: (_turnId, paths) =>
+                  this.#role?.fileChanges?.after(paths) ?? Promise.resolve(),
+              },
     };
   }
 
@@ -4746,9 +4943,12 @@ export class SessionRuntime {
       ...(this.#skills.offersTool ? [skillTool] : []),
     ];
     this.#baseTools = dawg.tools(own);
-    // Milestone 9: the chat's own proposals, whatever its list says, last so the rest keep their
-    // order. Not among the base tools, so nothing it starts has them.
-    this.#tools = [...dawg.tools([...own, ...agents]), ...PROPOSAL_TOOLS];
+    // Phase 6, milestone 3: with an MCP server granted, the tools that reach one. Their schemas
+    // never change, so the start stays the same as the person's servers come and go.
+    // Milestone 9: then the chat's own proposals, whatever its list says. Not among the base
+    // tools, so nothing it starts has them.
+    const mcp = (this.#confined?.now.mcp.length ?? 0) > 0 ? DAWG_MCP_TOOLS : [];
+    this.#tools = [...dawg.tools([...own, ...agents]), ...mcp, ...PROPOSAL_TOOLS];
     this.#toolMap = new Map(this.#tools.map((t) => [t.name, t] as const));
   }
 
@@ -4785,12 +4985,15 @@ export class SessionRuntime {
   async #renewDawg(dawg: DawgRole): Promise<void> {
     const ctx = this.#ctx;
     await dawg.refresh();
-    this.#instructions = await chatInstructions({
-      homeDir: ctx.homeDir,
-      cwd: this.cwd,
-      projectDir: this.projectDir,
-      externalImports: ctx.externalImports,
-    });
+    this.#instructions = readThrough(
+      await chatInstructions({
+        homeDir: ctx.homeDir,
+        cwd: this.cwd,
+        projectDir: this.projectDir,
+        externalImports: ctx.externalImports,
+      }),
+      (file) => this.#readConfined(file),
+    );
     const contextWindow = this.#contextWindow();
     this.#skills.adopt(await this.#dawgSkills({ cwd: this.cwd, contextWindow }), "its own");
     this.#memory = dawg.index;
@@ -5080,6 +5283,8 @@ export class SessionRuntime {
       // Round 7: what workflows read (../workflows): the environment, one script's consent, and
       // the settings that turn them off.
       environment: () => ({ ...process.env, ...this.#settings.env }),
+      // Phase 6, milestone 3: a dawg's session makes no worktree: git would run in its folders.
+      worktreesOff: () => this.#confined?.worktreesOff() ?? null,
       allowsDefinition: (source, id) =>
         ctx.trust.allowsDefinition?.(source, id, this.projectDir) ??
         ctx.trust.allows(source, this.projectDir),
@@ -5110,9 +5315,15 @@ export class SessionRuntime {
       }),
       note: (text) => ctx.assembler.note({ type: "text", text }),
       fileChanges: (turnId, agent) => ({
-        before: (paths) => this.#checkpoints.beforeChange(turnId, paths, agent),
+        before: (paths) =>
+          this.#confined !== null
+            ? Promise.resolve()
+            : this.#checkpoints.beforeChange(turnId, paths, agent),
         // Round 8: a subagent's change is on the disk, whatever the session's editor holds.
-        after: (paths) => this.#checkpoints.afterChange(paths, { local: true }),
+        after: (paths) =>
+          this.#confined !== null
+            ? Promise.resolve()
+            : this.#checkpoints.afterChange(paths, { local: true }),
       }),
       open: (input) =>
         openChildRuntime({
@@ -5148,6 +5359,8 @@ export class SessionRuntime {
                   loadInstructions: chatInstructions,
                   loadSkills: (where) => this.#dawgSkills(where),
                 }),
+            // Phase 6, milestone 3: and all it starts is confined as it is.
+            ...(this.#confined === null ? {} : { confinement: this.#confined.confinement }),
             priority: this.priority,
           },
           connection: this.#connection,

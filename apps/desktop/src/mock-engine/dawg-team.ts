@@ -5,7 +5,14 @@
  *
  * No Node APIs (the mock runs in a browser tab too).
  */
-import type { Dawg, DawgDrawing, DawgState, SubagentColor, UnreadableDawg } from "@dawg/protocol";
+import type {
+  Dawg,
+  DawgDrawing,
+  DawgGrants,
+  DawgState,
+  SubagentColor,
+  UnreadableDawg,
+} from "@dawg/protocol";
 
 export const MOCK_TEAMS = ["five", "twenty", "unreadable"] as const;
 export type MockTeamName = (typeof MOCK_TEAMS)[number];
@@ -235,4 +242,25 @@ export function parseMockTeam(
     log(`Ignoring DAWG_MOCK_DAWGS="${raw}": it must be one of ${MOCK_TEAMS.join(", ")}.`);
   }
   return name ?? null;
+}
+
+/**
+ * Phase 6, milestone 4: what the mockup's team may touch beside their own folders, for About's
+ * grants. Rex reads a project and uses the person's GitHub server; Scout opens two sites without
+ * asking; Biscuit may change a folder of notes.
+ */
+export function mockTeamGrants(homeDir: string): Readonly<Record<string, DawgGrants>> {
+  return {
+    "d-rex00000": {
+      folders: [{ path: `${homeDir}/code/tally`, access: "read", broken: null }],
+      hosts: [],
+      mcp: ["github"],
+    },
+    "d-scout000": { folders: [], hosts: ["docs.python.org", "*.wikipedia.org"], mcp: [] },
+    "d-biscuit0": {
+      folders: [{ path: `${homeDir}/Documents/notes`, access: "write", broken: null }],
+      hosts: [],
+      mcp: [],
+    },
+  };
 }

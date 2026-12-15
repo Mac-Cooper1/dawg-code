@@ -181,6 +181,11 @@ export interface AgentHost {
    * over. Absent: the engine's own.
    */
   environment?(): Record<string, string | undefined>;
+  /**
+   * Added (Phase 6, milestone 3): why its agents get no worktree here (a dawg's session, whose
+   * folders git must not run in outside its sandbox), or null. Absent: they may.
+   */
+  worktreesOff?(): string | null;
   /** Added (round 7): whether one definition, by its hash, has the person's consent. */
   allowsDefinition?(source: CompatSource, id: string): Promise<boolean>;
   /** Added (round 7): why the settings turn workflows off (`disableWorkflows`), or null. */
@@ -384,14 +389,21 @@ export class SubagentManager {
      */
     pluginWorkflows?: Parameters<typeof WorkflowManager.load>[0]["plugins"];
     pluginFolders?: readonly string[];
+    /**
+     * Added (Phase 6, milestone 3, review): a dawg's session, whose folders its commands write.
+     * Its workflows are the person's saved ones and those written in the call: none is read from
+     * its folders, or from a file it names, by the engine.
+     */
+    confined?: boolean;
   }): Promise<SubagentManager> {
     // Round 7: the saved workflows, which the Workflow tool's description lists.
     const [registry, workflows] = await Promise.all([
       AgentRegistry.load(input),
       WorkflowManager.load({
         homeDir: input.homeDir,
-        cwd: input.cwd,
-        projectDir: input.projectDir,
+        cwd: input.confined === true ? input.homeDir : input.cwd,
+        projectDir: input.confined === true ? input.homeDir : input.projectDir,
+        ...(input.confined === true ? { scriptFiles: false } : {}),
         ...(input.pluginWorkflows === undefined ? {} : { plugins: input.pluginWorkflows }),
         ...(input.pluginFolders === undefined ? {} : { pluginFolders: input.pluginFolders }),
       }),
@@ -636,6 +648,9 @@ export class SubagentManager {
     // Its own git worktree, when asked for (./worktree.ts says why the engine makes it).
     if (isolation === "worktree") {
       try {
+        // Phase 6, milestone 3: a dawg's session makes none (git would run in its folders).
+        const off = host.worktreesOff?.() ?? null;
+        if (off !== null) throw new Error(off);
         agent.worktree = await createAgentWorktree(
           host.cwd,
           `agent-${shortId(childId)}`,
@@ -897,6 +912,9 @@ export class SubagentManager {
     if (agent.worktree === null && agent.info.worktree !== null) {
       // Its worktree was removed when it had nothing in it; it works in a fresh one.
       try {
+        // Phase 6, milestone 3: a dawg's session makes none (git would run in its folders).
+        const off = host.worktreesOff?.() ?? null;
+        if (off !== null) throw new Error(off);
         agent.worktree = await createAgentWorktree(
           host.cwd,
           path.basename(agent.info.worktree.path),
@@ -1189,6 +1207,9 @@ export class SubagentManager {
     const isolation = request.isolation ?? spec.isolation ?? null;
     if (isolation === "worktree") {
       try {
+        // Phase 6, milestone 3: a dawg's session makes none (git would run in its folders).
+        const off = host.worktreesOff?.() ?? null;
+        if (off !== null) throw new Error(off);
         agent.worktree = await createAgentWorktree(
           host.cwd,
           `agent-${shortId(childId)}`,

@@ -282,7 +282,6 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     adopt: (snapshot) => connection.adoptSnapshot(snapshot),
     notice,
     sentence,
-    // Milestone 9: a folder to import a dawg from, or to export one to.
     chooseFolder: (title) => bridge.dialogs.chooseFolder({ title }),
   });
 

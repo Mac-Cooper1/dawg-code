@@ -244,6 +244,26 @@ export const DawgWatchMethod = {
 const DawgIdParamsSchema = z.object({ dawgId: DawgIdSchema });
 const DawgResultSchema = z.object({ dawg: DawgSchema });
 
+/**
+ * Added (milestone 3): what a dawg may touch beside its own folder, as only the person grants it
+ * (`dawg.grant`, dawg-grants.ts). A folder is kept by its real path.
+ */
+export const DawgGrantsSchema = z.object({
+  folders: z.array(
+    z.object({
+      path: z.string(),
+      access: z.enum(["read", "write"]),
+      /** For a person: why it grants nothing now (gone, or a link). Null while it works. */
+      broken: z.string().nullable(),
+    }),
+  ),
+  /** Hosts its commands may reach, and WebFetch without asking: `example.com`, `*.example.com`. */
+  hosts: z.array(z.string()),
+  /** The person's MCP servers it may use, by name. They run outside the sandbox, as the person. */
+  mcp: z.array(z.string()),
+});
+export type DawgGrants = z.infer<typeof DawgGrantsSchema>;
+
 export const DawgGetMethod = {
   params: DawgIdParamsSchema,
   result: z.object({
@@ -252,6 +272,8 @@ export const DawgGetMethod = {
     instructions: z.string(),
     /** For a person: why the instructions cannot be read. Null when nothing is wrong. */
     instructionsProblem: z.string().nullable(),
+    /** Added (milestone 3): its grants. Absent from an older engine. */
+    grants: DawgGrantsSchema.optional(),
   }),
 };
 

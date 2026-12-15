@@ -81,7 +81,10 @@ describe("dawg dawgs chat", () => {
     expect(await chats()).toHaveLength(2);
   });
 
-  it("opens a chat as its dawg's with --resume, and never with --continue", async () => {
+  // It runs the command six times: longer than the package's 30 s on a busy machine.
+  it("opens a chat as its dawg's with --resume, and never with --continue", {
+    timeout: 120_000,
+  }, async () => {
     const { folder, chat, chats } = await start(
       text("Hi."),
       text("Still Rex."),

@@ -21,15 +21,22 @@ import {
   applyList,
   applyRosterEvent,
   changedFields,
+  changedGrants,
   type DawgsState,
   emptyForm,
+  type GrantStep,
+  grantSteps,
   imageKey,
   isFormTouched,
   movedTo,
   NO_DAWGS,
+  NO_GRANT_EDITS,
   rosterOrder,
+  shownGrants,
   shownSession,
   withEdit,
+  withGrantEdit,
+  withoutGrantStep,
   withStartingRole,
 } from "./dawgs.ts";
 import { initialAppState } from "./store.ts";
@@ -400,5 +407,127 @@ describe("on the fake engine, which records what is sent", () => {
     expect(store.getState().notices.map(({ text }) => text)).toContain(
       "There was no answer about deleting Moose. Look for it in a moment before trying again.",
     );
+  });
+});
+
+describe("grants in About", () => {
+  const BASE = {
+    folders: [
+      { path: "/Users/me/code/tally", access: "read" as const, broken: null },
+      { path: "/Users/me/notes", access: "write" as const, broken: null },
+    ],
+    hosts: ["docs.python.org"],
+    mcp: ["github"],
+  };
+
+  it("shows the engine's grants with what was changed here, and sends only that", () => {
+    let edits = withGrantEdit(undefined, {
+      section: "folders",
+      path: "/Users/me/code/tally",
+      access: "write",
+    });
+    edits = withGrantEdit(edits, { section: "folders", path: "/Users/me/notes", access: null });
+    edits = withGrantEdit(edits, { section: "folders", path: "/Users/me/new", access: "read" });
+    edits = withGrantEdit(edits, { section: "hosts", host: "docs.python.org", on: false });
+    edits = withGrantEdit(edits, { section: "hosts", host: "example.com", on: true });
+    edits = withGrantEdit(edits, { section: "mcp", server: "linear", on: true });
+    const grants = edits.grants ?? NO_GRANT_EDITS;
+    expect(shownGrants(BASE, grants)).toEqual({
+      folders: [
+        { path: "/Users/me/code/tally", access: "write", broken: null },
+        { path: "/Users/me/new", access: "read", broken: null },
+      ],
+      hosts: ["example.com"],
+      mcp: ["github", "linear"],
+    });
+    expect(grantSteps(BASE, grants)).toEqual([
+      {
+        section: "folders",
+        op: "grant",
+        grant: { kind: "folder", path: "/Users/me/code/tally", write: true },
+      },
+      { section: "folders", op: "revoke", grant: { kind: "folder", path: "/Users/me/notes" } },
+      { section: "folders", op: "grant", grant: { kind: "folder", path: "/Users/me/new" } },
+      { section: "hosts", op: "revoke", grant: { kind: "host", host: "docs.python.org" } },
+      { section: "hosts", op: "grant", grant: { kind: "host", host: "example.com" } },
+      { section: "mcp", op: "grant", grant: { kind: "mcp", server: "linear" } },
+    ]);
+    // Writing taken from a folder keeps reading it.
+    const fewer = withGrantEdit(undefined, {
+      section: "folders",
+      path: "/Users/me/notes",
+      access: "read",
+    });
+    expect(grantSteps(BASE, fewer.grants ?? NO_GRANT_EDITS)).toEqual([
+      {
+        section: "folders",
+        op: "revoke",
+        grant: { kind: "folder", path: "/Users/me/notes", write: true },
+      },
+    ]);
+    // What the engine already has, from elsewhere, is not sent again.
+    const same = withGrantEdit(undefined, { section: "hosts", host: "docs.python.org", on: true });
+    expect(grantSteps(BASE, same.grants ?? NO_GRANT_EDITS)).toEqual([]);
+  });
+
+  it("forgets a step once the engine took it, whatever name it keeps the grant under", () => {
+    const edits = withGrantEdit(undefined, { section: "folders", path: "/var/x", access: "read" });
+    const [step] = grantSteps({ folders: [], hosts: [], mcp: [] }, edits.grants ?? NO_GRANT_EDITS);
+    expect(step).toBeDefined();
+    const left = withoutGrantStep(edits.grants ?? NO_GRANT_EDITS, step as GrantStep);
+    // The engine keeps it as /private/var/x: nothing is left to send, and it shows once.
+    const kept = {
+      folders: [{ path: "/private/var/x", access: "read" as const, broken: null }],
+      hosts: [],
+      mcp: [],
+    };
+    expect(grantSteps(kept, left)).toEqual([]);
+    expect(shownGrants(kept, left).folders).toHaveLength(1);
+  });
+
+  it("lets a refusal go once its section is changed", () => {
+    const refused = {
+      ...withGrantEdit(undefined, { section: "hosts", host: "localhost", on: true }),
+      grantRefusal: { section: "hosts" as const, message: "That is this Mac." },
+    };
+    expect(withGrantEdit(refused, { section: "mcp", server: "x", on: true }).grantRefusal).toEqual(
+      refused.grantRefusal,
+    );
+    expect(
+      withGrantEdit(refused, { section: "hosts", host: "localhost", on: false }).grantRefusal,
+    ).toBeNull();
+  });
+});
+
+describe("grants on the fake engine", () => {
+  const REX_ID = "d-rex00000";
+  afterEach(() => stopConnected());
+
+  it("saves what was changed, and a refusal stays at its section with the rest kept", async () => {
+    const engine = new FakeEngine();
+    engine.startWithTeam("five");
+    const { store } = await connectedStore(engine);
+    const { actions } = store.getState();
+    actions.openDawg(REX_ID, "about");
+    await vi.waitFor(() => expect(store.getState().dawgs.details[REX_ID]?.grants).toBeTruthy());
+    expect(store.getState().dawgs.details[REX_ID]?.grants?.mcp).toEqual(["github"]);
+    actions.editDawgGrant(REX_ID, { section: "mcp", server: "github", on: false });
+    actions.editDawgGrant(REX_ID, { section: "hosts", host: "localhost", on: true });
+    await actions.saveDawg(REX_ID);
+    expect(engine.callsOf("dawg.revoke")).toEqual([
+      { dawgId: REX_ID, grant: { kind: "mcp", server: "github" } },
+    ]);
+    const edits = store.getState().dawgs.edits[REX_ID];
+    expect(edits?.grantRefusal).toMatchObject({ section: "hosts" });
+    expect(store.getState().dawgs.details[REX_ID]?.grants?.mcp).toEqual([]);
+    // What was refused is still there to change; what went through is not sent again.
+    expect(changedGrants(store.getState().dawgs, REX_ID)).toEqual([
+      { section: "hosts", op: "grant", grant: { kind: "host", host: "localhost" } },
+    ]);
+    actions.editDawgGrant(REX_ID, { section: "hosts", host: "localhost", on: false });
+    actions.editDawgGrant(REX_ID, { section: "hosts", host: "example.com", on: true });
+    await actions.saveDawg(REX_ID);
+    expect(store.getState().dawgs.details[REX_ID]?.grants?.hosts).toEqual(["example.com"]);
+    expect(store.getState().dawgs.edits[REX_ID]).toBeUndefined();
   });
 });

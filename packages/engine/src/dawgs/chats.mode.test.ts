@@ -149,7 +149,8 @@ describe("the roster while chats work", () => {
     h = await startChats(
       [
         toolCall("Read", { file_path: "notes.md" }),
-        toolCall("Bash", { command: "rm -rf secret-name" }),
+        // Milestone 3: a command the sandbox holds runs unasked; one on a protected name asks.
+        toolCall("Bash", { command: "rm -rf .git/secret-name" }),
         text("Done."),
       ],
       answering,
@@ -183,7 +184,11 @@ describe("the roster while chats work", () => {
   });
 
   it("still says what a chat waits for after a relaunch, until it is answered elsewhere", async () => {
-    h = await startChats([toolCall("Bash", { command: "touch hi" }), text("Done.")], answering);
+    // Milestone 3: a protected name, since a command the sandbox holds runs unasked.
+    h = await startChats(
+      [toolCall("Bash", { command: "touch .mcp.json" }), text("Done.")],
+      answering,
+    );
     const id = await h.make();
     const chat = await h.engine.chats.open(id, MAIN);
     void chat.prompt(say("Say hi"));
@@ -224,7 +229,11 @@ describe("the roster while chats work", () => {
   });
 
   it("puts a paused dawg back to paused when its chat is done", async () => {
-    h = await startChats([toolCall("Bash", { command: "touch hi" }), text("No.")], answering);
+    // Milestone 3: a protected name, since a command the sandbox holds runs unasked.
+    h = await startChats(
+      [toolCall("Bash", { command: "touch .mcp.json" }), text("No.")],
+      answering,
+    );
     const id = await h.make();
     await h.engine.dawgs.store.update(id, { paused: true });
     const chat = await h.engine.chats.open(id, MAIN);

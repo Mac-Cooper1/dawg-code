@@ -45,7 +45,9 @@ import { realClock } from "./clock.ts";
 import { contextText, helpText } from "./commands.ts";
 import { mockSetupItems, sortReportItems } from "./compat.ts";
 import { MockDawgChats } from "./dawg-chats.ts";
+import { MockDawgGrants } from "./dawg-grants.ts";
 import { asksForProposal, checkedMockAnswer, proposalTurn } from "./dawg-proposals.ts";
+import { mockTeamGrants } from "./dawg-team.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "./dawgs.ts";
 import { asksForElicitation, elicitationTurn } from "./elicitation.ts";
 import { type LoadedScenario, pickBranch } from "./format.ts";
@@ -144,6 +146,8 @@ class Engine implements MockEngine {
   /** Phase 6: dawgs, none to start with (dawgs.ts). */
   readonly #dawgs: MockDawgs;
   readonly #dawgChats: MockDawgChats;
+  /** Phase 6, milestone 3: what each dawg may touch beside its own folder (dawg-grants.ts). */
+  readonly #dawgGrants = new MockDawgGrants();
   readonly #plugins: MockPlugins;
   readonly #outputStyles: MockOutputStyles;
   readonly #autoModeRules: MockAutoModeRules;
@@ -168,6 +172,9 @@ class Engine implements MockEngine {
     this.#agentFiles = new MockSubagentFiles(options.homeDir);
     this.#memory = new MockMemory(options.homeDir, () => this.#clock.now());
     this.#dawgs = new MockDawgs(() => this.#clock.now(), options.dawgs ?? null);
+    if (options.dawgs !== undefined && options.dawgs !== null) {
+      this.#dawgGrants.seed(mockTeamGrants(options.homeDir));
+    }
     this.#dawgChats = new MockDawgChats({
       dawgs: this.#dawgs,
       homeDir: options.homeDir,
@@ -655,7 +662,10 @@ class Engine implements MockEngine {
       // Phase 6: dawgs (dawgs.ts).
       "dawg.list": () => this.#dawgs.list(),
       "dawg.watch": () => this.#dawgs.watch(connection, connection.sendRoster),
-      "dawg.get": (params) => this.#dawgs.get(params.dawgId),
+      "dawg.get": (params) => ({
+        ...this.#dawgs.get(params.dawgId),
+        grants: this.#dawgGrants.of(params.dawgId),
+      }),
       "dawg.create": (params) => this.#dawgs.create(params),
       "dawg.update": (params) => {
         const answer = this.#dawgs.update(params);
@@ -675,6 +685,15 @@ class Engine implements MockEngine {
       // Milestone 9: a dawg as files; the yes to an import is `dawg.create`.
       "dawg.export": (params) => this.#dawgs.export(params),
       "dawg.importPreview": (params) => this.#dawgs.importPreview(params),
+      // Milestone 3: grants, for a dawg that is there.
+      "dawg.grant": (params) => {
+        this.#dawgs.get(params.dawgId);
+        return this.#dawgGrants.grant(params);
+      },
+      "dawg.revoke": (params) => {
+        this.#dawgs.get(params.dawgId);
+        return this.#dawgGrants.revoke(params);
+      },
       "memory.importPreview": (params) => this.#memory.preview(params.projectDir),
       "memory.import": (params) => this.#memory.import(params.projectDir, params.hash),
       // Plugins and marketplaces (plugins.ts), round 5.

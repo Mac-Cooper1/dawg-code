@@ -13,6 +13,7 @@ dawg compat [path] [--json]      what dawg makes of a Claude Code setup
 dawg plugin <command>            install and manage plugins and marketplaces
 dawg dawgs <command>             make, list, change and delete dawgs
 dawg dawgs chat <handle>         talk with a dawg
+dawg dawgs grant <handle> ...    let a dawg read a folder, reach a host or use an MCP server
 dawg auto-mode <command>         show, review and reset auto mode's rules
 ```
 
@@ -406,6 +407,25 @@ Milestone 9: what a dawg suggests (a new dawg, or a change to itself) is shown w
 out, and answered `y` or `n` (`n <reason>` says why). A yes takes it as shown, with no grant given:
 nothing on the card can be changed here, and one dawg-code would refuse as it stands can only be
 answered not now. The app's card can change it.
+
+## `dawg dawgs grant` and `revoke`
+
+A dawg works in its own folder and asks before anything else (Phase 6, milestone 3). `dawg dawgs
+grant <handle>` lets it do one thing more, and `revoke` takes it back, from its chats' next step:
+
+- `--folder <path>` lets it read a folder, and with `--write` change it too; its commands are then
+  judged by its mode and rules. A path is kept by where it really leads. A whole home folder or
+  disk, `~/Library`, the folders that keep credentials (`~/.ssh`, `~/.aws`, `~/.config` and the
+  like) and dawg-code's data folder are refused, with what is inside them or holds them.
+  `revoke --folder <path> --write` takes back writing alone.
+- `--host <host>` lets its commands reach a host, and WebFetch fetch from it without asking: a name,
+  or `*.name` for every name under it; never an address or a name on a private network.
+- `--mcp <server>` lets it use one of your servers in `~/.dawg/mcp.json`. The server runs outside
+  the sandbox, as you, and the command says so.
+
+With none of them, `grant` lists the dawg's grants (`--json` for JSON). Exit codes are `EXIT`'s: a
+refusal is bad usage (2), and its reason is on standard error.
+
 ## `dawg auto-mode`
 
 Auto mode's rules (Phase 5 spec, "Auto mode"), with the subcommands code.claude.com documents for

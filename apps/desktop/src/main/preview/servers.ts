@@ -31,6 +31,7 @@
  * When the entry's port is taken: with `autoPort: true` it gets a free port; with `false` it does
  * not start; unset, the pane asks ("Start on another port").
  */
+
 import { spawn as spawnProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { realpath } from "node:fs/promises";
@@ -50,6 +51,7 @@ import {
   type PreviewStartResult,
   stripTerminalControls,
 } from "../../shared/preview.ts";
+import { IN_A_DAWG_FOLDER, type IsDawgFolder } from "../dawg-folders.ts";
 
 /** The slice of a child process and its process group the service uses (a fake in tests). */
 export interface ServerProcess {
@@ -98,6 +100,11 @@ export interface ServerServiceOptions {
   shellTimeoutMs?: number;
   /** Round 9: the marker the shell prints once its startup files are done (random by default). */
   marker?: () => string;
+  /**
+   * Phase 6: a dawg's folders (../dawg-folders.ts). A launch file there is the dawg's to write, and
+   * the app runs no program there: its entries never start.
+   */
+  isDawgFolder?: IsDawgFolder;
 }
 
 export interface ServerService {
@@ -674,6 +681,12 @@ export function createServerService(options: ServerServiceOptions): ServerServic
         reason: "invalid",
         message: "That folder is not the project's or one of its worktrees.",
       };
+    }
+    if (
+      options.isDawgFolder?.(input.projectDir) === true ||
+      options.isDawgFolder?.(home) === true
+    ) {
+      return { ok: false, reason: "invalid", message: IN_A_DAWG_FOLDER };
     }
     let setup: LaunchSetup;
     try {

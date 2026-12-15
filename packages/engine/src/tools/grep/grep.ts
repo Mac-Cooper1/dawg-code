@@ -7,7 +7,7 @@
  * Results are made deterministic: content and count output is sorted by path, file lists by
  * modification time (newest first).
  */
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { SearchDisplay } from "@dawg/protocol";
 import type { PermissionSubject } from "../../contracts/permissions.ts";
@@ -17,6 +17,9 @@ import type {
   ToolOutput,
   ToolProbeContext,
 } from "../../contracts/tools.ts";
+import { commandLine, quoted } from "../../sandbox/inside.ts";
+import type { WrappedCommand } from "../../sandbox/runtime.ts";
+import { confinedSandbox, type SessionSandbox } from "../../sandbox/session.ts";
 import { type ProcessHandle, spawnInGroup } from "../exec/process.ts";
 import { clearRipgrepCache, RipgrepNotFoundError, resolveRipgrep } from "../ripgrep/resolve.ts";
 
@@ -221,6 +224,8 @@ export function createGrepTool(options: GrepToolOptions = {}): ToolDefinition<Gr
         timeLimitMs,
         signal: ctx.signal,
         denied: memoize(ctx.readDenied),
+        // Phase 6, milestone 3 (review): a dawg's search runs in its sandbox.
+        inside: confinedSandbox(ctx),
       };
 
       let result: SearchRun;
@@ -276,6 +281,8 @@ async function runSearch(run: {
   signal: AbortSignal;
   /** Files whose results must be left out (read-denied), silently. */
   denied: ((absolutePath: string) => boolean) | undefined;
+  /** A dawg's sandbox, which ripgrep then runs in. */
+  inside: SessionSandbox | null;
 }): Promise<SearchRun> {
   const denied = run.denied;
   const result: SearchRun = {
@@ -350,14 +357,40 @@ async function runSearch(run: {
 
   const env = { ...process.env };
   delete env.RIPGREP_CONFIG_PATH;
-  handle = spawnInGroup(run.rgPath, run.args, {
-    cwd: run.cwd,
-    env,
-    onOutput: (stream, text) => {
-      if (stream === "stdout") onText(text);
-      else if (result.stderr.length < STDERR_LIMIT) result.stderr += text;
-    },
-  });
+  const onOutput = (stream: "stdout" | "stderr", text: string) => {
+    if (stream === "stdout") onText(text);
+    else if (result.stderr.length < STDERR_LIMIT) result.stderr += text;
+  };
+  let wrapped: WrappedCommand | null = null;
+  if (run.inside !== null) {
+    // Phase 6, milestone 3 (review): ripgrep reads in the dawg's sandbox, as its commands do,
+    // with nothing to write and no host to reach.
+    const inside = run.inside;
+    if (!inside.host.availability().available) {
+      throw new Error(
+        `${inside.host.availability().reason ?? "The sandbox cannot run here."} A dawg searches only in its sandbox.`,
+      );
+    }
+    await inside.host.start();
+    const rg = await realpath(run.rgPath).catch(() => run.rgPath);
+    wrapped = await inside.wrap({
+      script: `cd ${quoted(run.cwd)} && exec ${commandLine([rg, ...run.args])}`,
+      commandText: "(searching)",
+      shell: "/bin/bash",
+      cwd: run.cwd,
+      workingDirectories: [],
+      run: { writes: [], reads: [rg, ...(await inside.approvedReads(run.cwd))] },
+      env,
+      signal: run.signal,
+    });
+    handle = spawnInGroup("/bin/bash", ["-c", wrapped.command], {
+      cwd: inside.tempFolder() ?? "/",
+      env,
+      onOutput,
+    });
+  } else {
+    handle = spawnInGroup(run.rgPath, run.args, { cwd: run.cwd, env, onOutput });
+  }
 
   const onAbort = () => stop();
   run.signal.addEventListener("abort", onAbort, { once: true });
@@ -382,6 +415,7 @@ async function runSearch(run: {
   } finally {
     clearTimeout(timer);
     run.signal.removeEventListener("abort", onAbort);
+    wrapped?.release();
   }
   const last = result.entries[result.entries.length - 1];
   if (last?.separator) result.entries.pop();

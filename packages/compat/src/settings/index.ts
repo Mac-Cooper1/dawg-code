@@ -9,6 +9,9 @@ export {
   FLAGS_PROBLEM_PATH,
   type LoadSettingsOptions,
   loadSettings,
+  // Added (Phase 6, milestone 3): a dawg's settings are merged from some of the files alone.
+  type MergeSettingsInput,
+  mergeSettings,
   type SettingsFileSource,
   type SettingsFileSpec,
   settingsFilePaths,

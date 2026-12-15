@@ -7,6 +7,7 @@ import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:f
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
+import { SandboxHost } from "../sandbox/runtime.ts";
 import {
   type Body,
   type ChatHarness,
@@ -19,6 +20,8 @@ import {
   toolsOf,
 } from "./__fixtures__/chats.ts";
 import { DAWG_CORE } from "./core.ts";
+
+const sandboxRuns = new SandboxHost().availability().available;
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -113,32 +116,30 @@ describe("a chat with a dawg", () => {
     expect(startOf(h.bodies().at(-1))).toBe(startOf(first));
   });
 
-  it("hears no news of what it wrote in its memory with a command", async () => {
-    h = await startChats([], { engine: { capabilities: {} } });
-    const id = await h.make();
-    const chat = await h.engine.chats.open(id, MAIN);
-    const index = h.of(id, "memory", "MEMORY.md");
-    h.mock.addReplies(
-      toolCall("Bash", {
-        command: `printf -- '- Ada likes tea\\n' >> '${index}'`,
-        description: "Note",
-      }),
-      text("Noted."),
-      text("Ok."),
-    );
-    const turn = chat.run(say("Remember I like tea"));
-    const { payload } = await h.waitFor(
-      (e) => e.event === "permission.requested" && e.payload.sessionId === chat.id,
-    );
-    chat.respondPermission((payload.request as { requestId: string }).requestId, {
-      behavior: "allow",
-      scope: "once",
-    });
-    await turn;
-    await chat.run(say("Go on"));
-    expect(await readFile(index, "utf8")).toBe("- Ada likes tea\n");
-    expect(JSON.stringify(h.bodies().at(-1)?.messages)).not.toContain("changed outside");
-  });
+  // A dawg's commands run only in its sandbox (milestone 3): with none here, they cannot run.
+  it.skipIf(!sandboxRuns)(
+    "hears no news of what it wrote in its memory with a command",
+    async () => {
+      h = await startChats([], { engine: { capabilities: {} } });
+      const id = await h.make();
+      const chat = await h.engine.chats.open(id, MAIN);
+      const index = h.of(id, "memory", "MEMORY.md");
+      h.mock.addReplies(
+        toolCall("Bash", {
+          command: `printf -- '- Ada likes tea\\n' >> '${index}'`,
+          description: "Note",
+        }),
+        text("Noted."),
+        text("Ok."),
+      );
+      // Its memory is its own, as its home is: its command writes there without asking.
+      await chat.run(say("Remember I like tea"));
+      await chat.run(say("Go on"));
+      expect(await readFile(index, "utf8")).toBe("- Ada likes tea\n");
+      expect(h.events.filter((e) => e.event === "permission.requested")).toEqual([]);
+      expect(JSON.stringify(h.bodies().at(-1)?.messages)).not.toContain("changed outside");
+    },
+  );
 
   it("reads no memory but its own in what it starts", async () => {
     h = await startChats([

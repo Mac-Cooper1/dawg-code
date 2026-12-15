@@ -14,6 +14,8 @@ import {
   type DawgDrawing,
   type DawgField,
   type DawgFrom,
+  type DawgGrant,
+  type DawgGrants,
   type DawgList,
   type DawgPicture,
   type DawgProposal,
@@ -153,13 +155,141 @@ export interface DawgEdits {
   fields: Partial<DawgFields>;
   saving: boolean;
   refusal: Refusal | null;
+  /** Grants given or taken back here (milestone 3's, shown in About). Absent: none. */
+  grants?: GrantEdits;
+  /** What the engine said about a grant, at its section. */
+  grantRefusal?: { section: GrantSection; message: string } | null;
 }
 
-/** A dawg's instructions, which the list leaves out. */
+/** A dawg's instructions and grants, which the list leaves out. */
 export interface DawgDetails {
   instructions: string;
   /** Why they cannot be read, for the person. */
   problem: string | null;
+  /** What it may touch beside its own folder. Null from an engine without grants. */
+  grants?: DawgGrants | null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Grants in About
+// ---------------------------------------------------------------------------------------------
+
+/** About's sections of grants. */
+export type GrantSection = "mcp" | "folders" | "hosts";
+
+/**
+ * Grants as the person left them in About, by what each is about: a folder's access (null: taken
+ * back), whether a site or an MCP server is granted. Only what was touched here is in it, so
+ * saving sends only that, whatever changed elsewhere meanwhile.
+ */
+export interface GrantEdits {
+  folders: Readonly<Record<string, "read" | "write" | null>>;
+  hosts: Readonly<Record<string, boolean>>;
+  mcp: Readonly<Record<string, boolean>>;
+}
+
+export const NO_GRANT_EDITS: GrantEdits = { folders: {}, hosts: {}, mcp: {} };
+
+/** One change of grants to send: `dawg.grant` or `dawg.revoke`. */
+export interface GrantStep {
+  section: GrantSection;
+  op: "grant" | "revoke";
+  grant: DawgGrant;
+}
+
+/** One change the person made in About. */
+export type GrantChange =
+  | { section: "folders"; path: string; access: "read" | "write" | null }
+  | { section: "hosts"; host: string; on: boolean }
+  | { section: "mcp"; server: string; on: boolean };
+
+/** The grants as About shows them: the engine's, with what was changed here laid over them. */
+export function shownGrants(base: DawgGrants, edits: GrantEdits): DawgGrants {
+  const folders = base.folders.flatMap((folder) => {
+    const wanted = edits.folders[folder.path];
+    if (wanted === undefined) return [folder];
+    return wanted === null ? [] : [{ ...folder, access: wanted }];
+  });
+  for (const [path, access] of Object.entries(edits.folders)) {
+    if (access !== null && !base.folders.some((folder) => folder.path === path)) {
+      folders.push({ path, access, broken: null });
+    }
+  }
+  const named = (list: readonly string[], wanted: Readonly<Record<string, boolean>>) => [
+    ...list.filter((name) => wanted[name] !== false),
+    ...Object.entries(wanted)
+      .filter(([name, on]) => on && !list.includes(name))
+      .map(([name]) => name),
+  ];
+  return { folders, hosts: named(base.hosts, edits.hosts), mcp: named(base.mcp, edits.mcp) };
+}
+
+/** What saving sends for the grants changed here, against the engine's grants now. */
+export function grantSteps(base: DawgGrants, edits: GrantEdits): GrantStep[] {
+  const steps: GrantStep[] = [];
+  for (const [path, wanted] of Object.entries(edits.folders)) {
+    const now = base.folders.find((folder) => folder.path === path)?.access ?? null;
+    if (now === wanted) continue;
+    const step = (op: GrantStep["op"], write?: true): GrantStep => ({
+      section: "folders",
+      op,
+      grant: { kind: "folder", path, ...(write ? { write } : {}) },
+    });
+    if (wanted === null) steps.push(step("revoke"));
+    else if (wanted === "write") steps.push(step("grant", true));
+    else if (now === "write") steps.push(step("revoke", true));
+    else steps.push(step("grant"));
+  }
+  for (const [host, on] of Object.entries(edits.hosts)) {
+    if (on === base.hosts.includes(host)) continue;
+    steps.push({ section: "hosts", op: on ? "grant" : "revoke", grant: { kind: "host", host } });
+  }
+  for (const [server, on] of Object.entries(edits.mcp)) {
+    if (on === base.mcp.includes(server)) continue;
+    steps.push({ section: "mcp", op: on ? "grant" : "revoke", grant: { kind: "mcp", server } });
+  }
+  return steps;
+}
+
+/** The edits with a change of grants laid over them. A refusal at its section goes with it. */
+export function withGrantEdit(edits: DawgEdits | undefined, change: GrantChange): DawgEdits {
+  const before = edits ?? { fields: {}, saving: false, refusal: null };
+  const grants = before.grants ?? NO_GRANT_EDITS;
+  const next: GrantEdits =
+    change.section === "folders"
+      ? { ...grants, folders: { ...grants.folders, [change.path]: change.access } }
+      : change.section === "hosts"
+        ? { ...grants, hosts: { ...grants.hosts, [change.host]: change.on } }
+        : { ...grants, mcp: { ...grants.mcp, [change.server]: change.on } };
+  const refusal = before.grantRefusal ?? null;
+  return {
+    ...before,
+    grants: next,
+    grantRefusal: refusal !== null && refusal.section === change.section ? null : refusal,
+  };
+}
+
+/**
+ * The edits less a step the engine took. Dropped whatever it answered, since it may keep the grant
+ * under another name (a folder by its real path, through links).
+ */
+export function withoutGrantStep(edits: GrantEdits, step: GrantStep): GrantEdits {
+  const { grant } = step;
+  const drop = <T>(record: Readonly<Record<string, T>>, key: string) => {
+    const { [key]: _done, ...rest } = record;
+    return rest;
+  };
+  if (grant.kind === "folder") return { ...edits, folders: drop(edits.folders, grant.path) };
+  if (grant.kind === "host") return { ...edits, hosts: drop(edits.hosts, grant.host) };
+  return { ...edits, mcp: drop(edits.mcp, grant.server) };
+}
+
+/** What saving would send for a dawg's grants; none before its grants are read. */
+export function changedGrants(state: DawgsState, id: string): GrantStep[] {
+  const base = state.details[id]?.grants;
+  const edits = state.edits[id]?.grants;
+  if (base === undefined || base === null || edits === undefined) return [];
+  return grantSteps(base, edits);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -195,6 +325,8 @@ export interface DawgsState {
   edits: Readonly<Record<string, DawgEdits>>;
   /** A dawg the Trash could not take: the person is asked whether to delete it for good. */
   forGood: string | null;
+  /** The person's own MCP servers, which a dawg may be granted. Null until read for About. */
+  servers: readonly string[] | null;
 }
 
 export const NO_DAWGS: DawgsState = {
@@ -216,6 +348,7 @@ export const NO_DAWGS: DawgsState = {
   importing: null,
   edits: {},
   forGood: null,
+  servers: null,
 };
 
 function byId<T extends { id: string }>(list: readonly T[]): Record<string, T> {

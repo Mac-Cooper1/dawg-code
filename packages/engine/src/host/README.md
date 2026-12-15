@@ -68,6 +68,11 @@ proposal (`PermissionRequest.dawg`, `.dawgEdit`) before the chat gets it, as `da
 its own: a refused field is `InvalidParams` with `data.field` and the card stays open
 (`../dawgs/proposals.ts`). `dawg.export` and `dawg.importPreview` are `../dawgs/transfer.ts`.
 
+`dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
+(`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their
+next call. `dawg.get` answers with the grants, a folder that is gone or became a link marked
+`broken`. A refusal is `InvalidParams`, its message the reason for the person.
+
 ## Errors
 
 Runtime errors keep their protocol code (`SessionNotFound`, `SessionBusy`, `InvalidState`,

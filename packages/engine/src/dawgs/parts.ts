@@ -4,6 +4,7 @@
  */
 import path from "node:path";
 import {
+  type InstructionFile,
   type InstructionSet,
   type LoadInstructionsOptions,
   loadInstructions,
@@ -33,6 +34,32 @@ export async function chatInstructions(options: LoadInstructionsOptions): Promis
       const files = batch.files.filter(
         ({ kind, path: from }) => kind !== "user" && kind !== "user-rule" && inHome(from),
       );
+      return { ...batch, files };
+    },
+  };
+}
+
+/**
+ * Milestone 3 (review): the instruction files a dawg's work makes relevant, read again in its
+ * sandbox: a `CLAUDE.md` in its home could be a link it made to a file of the person's. What
+ * cannot be read there is left out. Their imports are not expanded: each would be a read outside
+ * the sandbox.
+ */
+export function readThrough(
+  set: InstructionSet,
+  read: (file: string) => Promise<string | null>,
+): InstructionSet {
+  return {
+    ...set,
+    forFile: async (file) => {
+      const batch = await set.forFile(file);
+      const files: InstructionFile[] = [];
+      for (const found of batch.files) {
+        const text = await read(found.path);
+        if (text === null || text.includes("\u0000")) continue;
+        const content = text.replace(/\r\n?/g, "\n");
+        files.push({ ...found, content, imports: [], size: Buffer.byteLength(content, "utf8") });
+      }
       return { ...batch, files };
     },
   };

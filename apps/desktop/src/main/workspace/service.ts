@@ -37,6 +37,7 @@ import type {
   WorktreeInfo,
   WriteFileInput,
 } from "../../shared/bridge.ts";
+import { IN_A_DAWG_FOLDER, type IsDawgFolder } from "../dawg-folders.ts";
 import {
   countFileLines,
   joinRelative,
@@ -89,6 +90,12 @@ export interface WorkspaceServiceOptions {
    * the data root), for a track that asks for it. Absent: memory is never a root.
    */
   memoryDirectory?: (projectDir: string) => Promise<string>;
+  /**
+   * Phase 6: whether a folder is a dawg's (`../dawg-folders.ts`). A session with one among its
+   * folders runs no git and no other program: its files are listed by reading them, and it has no
+   * changes to show yet.
+   */
+  isDawgFolder?: IsDawgFolder;
 }
 
 export interface WorkspaceService {
@@ -122,6 +129,8 @@ interface GitState {
 interface Session {
   id: string;
   cwd: string;
+  /** Phase 6: one of its folders is a dawg's, where nothing runs (`isDawgFolder`). */
+  dawg: boolean;
   roots: Root[];
   git: GitState | null;
   owners: Set<string>;
@@ -165,6 +174,10 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
   const trackQueue = new Map<string, Promise<unknown>>();
   /** The `@` mention index, one per working directory, kept fresh by the watchers' reports. */
   const fileIndex = createFileIndexCache({ log, ripgrepPath: options.ripgrepPath ?? null });
+  /** Phase 6: a dawg's folders are listed by reading them, never by git or ripgrep. */
+  const dawgFileIndex = createFileIndexCache({ log, sources: ["walk"] });
+  const isDawgFolder = options.isDawgFolder ?? (() => false);
+  const indexOf = (session: Session) => (session.dawg ? dawgFileIndex : fileIndex);
 
   function emit(event: WorkspaceChangedEvent): void {
     for (const listener of listeners) {
@@ -278,7 +291,8 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
       }
     }
     const memoryDirectory = input.memory ? await memoryRoot(input, roots) : null;
-    const git = await gitStateFor(input.sessionId, realCwd, roots);
+    const dawg = roots.some((root) => isDawgFolder(root.real) || isDawgFolder(root.logical));
+    const git = dawg ? null : await gitStateFor(input.sessionId, realCwd, roots);
 
     const existing = sessions.get(input.sessionId);
     const owners = existing?.owners ?? new Set<string>();
@@ -287,6 +301,7 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
     const session: Session = {
       id: input.sessionId,
       cwd: roots[0]?.logical ?? input.cwd,
+      dawg,
       roots,
       git,
       owners,
@@ -294,7 +309,7 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
       batch: createBatcher(
         (paths) => {
           if (sessions.get(input.sessionId) !== session) return;
-          if (roots[0]) void fileIndex.changed(roots[0], paths);
+          if (roots[0]) void (dawg ? dawgFileIndex : fileIndex).changed(roots[0], paths);
           emit({ sessionId: input.sessionId, paths });
         },
         debounceMs,
@@ -349,6 +364,7 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
     if (real === undefined) return;
     for (const other of sessions.values()) if (other.roots[0]?.real === real) return;
     fileIndex.release(real);
+    dawgFileIndex.release(real);
   }
 
   async function resolve(session: Session, input: string) {
@@ -475,7 +491,7 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
       const session = need(input.sessionId);
       const root = session.roots[0];
       if (!root) return { matches: [], truncated: false };
-      return fileIndex.find(root, input.query, input.limit);
+      return indexOf(session).find(root, input.query, input.limit);
     },
 
     track(input, owner) {
@@ -506,6 +522,8 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
 
     async changes(sessionId) {
       const session = need(sessionId);
+      // Phase 6: git would run what the dawg's repository names. Milestone 17 shows these safely.
+      if (session.dawg) throw new Error(`${IN_A_DAWG_FOLDER} Its changes are shown later.`);
       const git = session.git;
       if (!git) return { baseCommit: null, files: [], truncated: false };
       const [tracked, untracked] = await Promise.all([
@@ -610,7 +628,8 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
       const dirents = await readdir(real, { withFileTypes: true });
 
       const ignored = new Set<string>([".git"]);
-      if (dirents.length > 0) {
+      // Phase 6: not in a dawg's folder, where git would run what the dawg's repository names.
+      if (dirents.length > 0 && !session.dawg) {
         try {
           const { stdout } = await runGit(["check-ignore", "-z", "--stdin"], {
             cwd: real,
@@ -708,6 +727,7 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
       sessions.clear();
       listeners.clear();
       fileIndex.dispose();
+      dawgFileIndex.dispose();
     },
   };
 }

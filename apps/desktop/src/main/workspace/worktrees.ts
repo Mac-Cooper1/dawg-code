@@ -4,6 +4,7 @@
  * repository's `info/exclude`, with the untracked files `.worktreeinclude` lists copied in.
  * Cleanup removes a worktree and its branch only when nothing would be lost.
  */
+
 import { constants } from "node:fs";
 import { appendFile, copyFile, lstat, mkdir, readFile, readlink, symlink } from "node:fs/promises";
 import path from "node:path";
@@ -13,6 +14,7 @@ import type {
   WorktreeCleanup,
   WorktreeInfo,
 } from "../../shared/bridge.ts";
+import { IN_A_DAWG_FOLDER, type IsDawgFolder } from "../dawg-folders.ts";
 import { joinRelative } from "./changes.ts";
 import {
   currentBranch,
@@ -36,6 +38,8 @@ export interface WorktreeService {
 export interface WorktreeServiceOptions {
   store: WorkspaceStore;
   log: (message: string) => void;
+  /** Phase 6: a dawg's folders, where git never runs (../dawg-folders.ts). */
+  isDawgFolder?: IsDawgFolder;
 }
 
 /** Checking out a big repository takes a while. */
@@ -129,10 +133,15 @@ async function listWorktrees(top: string): Promise<ListedWorktree[]> {
 
 export function createWorktreeService(options: WorktreeServiceOptions): WorktreeService {
   const { store, log } = options;
+  const isDawgFolder = options.isDawgFolder ?? (() => false);
+  /** Phase 6: whether git may run there: never in a dawg's folders (../dawg-folders.ts). */
+  const inDawgFolder = (projectDir: string, real: string) =>
+    isDawgFolder(projectDir) || isDawgFolder(real);
 
   return {
     async branches(projectDir) {
       const project = await existingDir(projectDir);
+      if (inDawgFolder(projectDir, project)) return { isRepo: false, current: null, branches: [] };
       const top = await topLevelOf(project);
       if (top === null) return { isRepo: false, current: null, branches: [] };
       const current = await currentBranch(project);
@@ -149,6 +158,7 @@ export function createWorktreeService(options: WorktreeServiceOptions): Worktree
 
     async create(input) {
       const project = await existingDir(input.projectDir);
+      if (inDawgFolder(input.projectDir, project)) throw new Error(IN_A_DAWG_FOLDER);
       const top = await topLevelOf(project);
       if (top === null) {
         throw new Error("This folder is not in a git repository, so it cannot have a worktree.");
@@ -228,6 +238,7 @@ export function createWorktreeService(options: WorktreeServiceOptions): Worktree
       }
       const projectDir = path.dirname(path.dirname(worktreesDir));
       const project = await existingDir(projectDir);
+      if (inDawgFolder(projectDir, project)) throw new Error(IN_A_DAWG_FOLDER);
       if (!(await exists(path.join(project, WORKTREES_DIR, name)))) {
         return { removed: false, reason: "The worktree folder no longer exists." };
       }

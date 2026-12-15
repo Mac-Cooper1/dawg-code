@@ -190,6 +190,23 @@ export interface SessionHooksOptions {
    * the field is then left out, as documented when the registry is not reachable.
    */
   sessionCrons?: () => readonly SessionCron[] | null;
+  /**
+   * Added (Phase 6, milestone 3, review): where a command hook runs in a dawg's chat: its shell
+   * line, wrapped for the dawg's sandbox. Rejects when it cannot be. Absent: as written.
+   */
+  wrap?: (input: {
+    script: string;
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    signal?: AbortSignal;
+  }) => Promise<{ command: string; release(): void }>;
+  /**
+   * Added (Phase 6, milestone 3, second review): a dawg's chat, where what a hook runs may be the
+   * dawg's own (a script in its folders): a hook only makes things stricter. Its allow approves
+   * nothing, and its `updatedInput`, `updatedPermissions` and an accepted MCP form change
+   * nothing; deny, ask, a block, a decline and a cancel still count.
+   */
+  stricterOnly?: boolean;
 }
 
 /** What hooks ask of the session, beyond the decision their event takes. */
@@ -731,6 +748,10 @@ export class SessionHooks {
       verdict.updatedInput =
         ran.find((r) => r.result.updatedInput !== null)?.result.updatedInput ?? null;
     }
+    if (this.#o.stricterOnly === true) {
+      if (verdict.decision === "allow") verdict.decision = null;
+      verdict.updatedInput = null;
+    }
     return verdict;
   }
 
@@ -1028,7 +1049,8 @@ export class SessionHooks {
       return verdict;
     }
     const allowing = ran.filter((r) => r.result.decision === "allow");
-    if (allowing.length > 0) {
+    // Phase 6, milestone 3 (second review): in a dawg's chat no hook answers yes for the person.
+    if (allowing.length > 0 && this.#o.stricterOnly !== true) {
       verdict.behavior = "allow";
       verdict.updatedInput =
         allowing.find((r) => r.result.updatedInput !== null)?.result.updatedInput ?? null;
@@ -1259,7 +1281,9 @@ export class SessionHooks {
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       check: (result) => checkedAnswer(request, result),
     });
-    return elicitationAnswer(ran);
+    const answer = elicitationAnswer(ran);
+    // Phase 6, milestone 3 (second review): in a dawg's chat no hook accepts for the person.
+    return this.#o.stricterOnly === true && answer?.action === "accept" ? null : answer;
   }
 
   /**
@@ -1293,7 +1317,10 @@ export class SessionHooks {
             : result,
         ),
     });
-    return elicitationAnswer(ran) ?? answer;
+    const changed = elicitationAnswer(ran) ?? answer;
+    // Phase 6, milestone 3 (second review): in a dawg's chat a hook declines or cancels, and
+    // changes none of what the person accepted.
+    return this.#o.stricterOnly === true && changed.action === "accept" ? answer : changed;
   }
 
   /** After a compaction, with its summary. Nothing they say changes anything. */
@@ -1846,16 +1873,38 @@ export class SessionHooks {
           return interpretHandler(event, handler, run);
         }
         default: {
-          const run = await runCommand({
-            ...common,
-            command: handler.command ?? "",
-            args: handler.args,
-            cwd: this.#o.cwd,
-            // Round 5: a plugin's hooks also get its variables (CLAUDE_PLUGIN_ROOT and DATA).
-            env: handler.env === undefined ? input.env : { ...input.env, ...handler.env },
-            stdin: input.json,
-          });
-          return interpretRun(event, handler, run);
+          // Round 5: a plugin's hooks also get its variables (CLAUDE_PLUGIN_ROOT and DATA).
+          const env = handler.env === undefined ? input.env : { ...input.env, ...handler.env };
+          const command = handler.command ?? "";
+          // Phase 6, milestone 3 (review): in a dawg's chat, inside its sandbox. The dawg's files
+          // (a package.json's script) decide what a hook like `npm run format` runs.
+          const wrapped =
+            this.#o.wrap === undefined
+              ? null
+              : await this.#o.wrap({
+                  script:
+                    handler.args === null
+                      ? command
+                      : [command, ...handler.args]
+                          .map((word) => `'${word.replace(/'/g, `'\\''`)}'`)
+                          .join(" "),
+                  cwd: this.#o.cwd,
+                  env,
+                  ...(signal === undefined ? {} : { signal }),
+                });
+          try {
+            const run = await runCommand({
+              ...common,
+              command: wrapped?.command ?? command,
+              args: wrapped === null ? handler.args : null,
+              cwd: this.#o.cwd,
+              env,
+              stdin: input.json,
+            });
+            return interpretRun(event, handler, run);
+          } finally {
+            wrapped?.release();
+          }
         }
       }
     } catch (error) {

@@ -15,6 +15,8 @@ import { MEMORY_TOOLS, realPathOf } from "../agents/memory.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool } from "../contracts/tools.ts";
+import { MCP_RESOURCE_TOOLS } from "../mcp/resource-tools.ts";
+import { callMcpTool, toolSearchTool } from "../mcp/tools.ts";
 import type { MemoryIndex } from "../memory/index.ts";
 import { PREVIEW_TOOLS } from "../preview/tools.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
@@ -23,12 +25,14 @@ import { skillTool } from "../skills/tool.ts";
 import { CODE_TOOLS, CORE_TOOLS, SCHEDULING_TOOLS, WEB_TOOLS } from "../tools/index.ts";
 import { INTERACTIVE_TOOLS } from "../tools/interactive/index.ts";
 import { type ChatState, prefixOf, readChatState, writeChatState } from "./chat-state.ts";
+import { Confinement, type SessionConfinement } from "./confinement.ts";
 import { DAWG_CORE, memoryChangedNote, memoryText, movedNote, ownText } from "./core.ts";
 import { readStart } from "./files.ts";
 import { HOME_DIR, isItself, MEMORY_DIR } from "./folders.ts";
 import { digestOf, logSummary, readIndex } from "./memory.ts";
 import { PROPOSAL_TOOLS, type ProposalHost } from "./proposals.ts";
 import type { DawgRecord } from "./record.ts";
+import { loadDawgSettings } from "./settings.ts";
 import type { DawgStore } from "./store.ts";
 import { CHAT } from "./words.ts";
 
@@ -37,6 +41,16 @@ export const ABOUT_FILE = "ABOUT.md";
 const MAX_ABOUT_BYTES = 8 * 1024;
 /** Tools that change files without saying which; MCP tools are such too. */
 const UNTOLD = new Set(["Bash", "Monitor", "Skill", "Agent"]);
+
+/**
+ * Milestone 3: the tools a chat reaches its granted MCP servers with: search and call, and the
+ * resources. Fixed schemas, whatever the servers are.
+ */
+export const DAWG_MCP_TOOLS: readonly AnyTool[] = [
+  toolSearchTool,
+  callMcpTool,
+  ...MCP_RESOURCE_TOOLS,
+];
 
 let texts: string | null = null;
 /** Which of dawg-code's own texts and tools this version has: the same on every Mac. */
@@ -51,6 +65,7 @@ function ownTexts(): string {
     ...PREVIEW_TOOLS,
     skillTool,
     ...new SubagentManager(new AgentRegistry([])).tools,
+    ...DAWG_MCP_TOOLS,
     // Milestone 9.
     ...PROPOSAL_TOOLS,
   ];
@@ -61,6 +76,8 @@ function ownTexts(): string {
 export interface DawgRoleInput {
   store: DawgStore;
   dataRoot: string;
+  /** Milestone 3: the person's home folder, which its confinement keeps it out of. */
+  homeDir: string;
   record: DawgRecord;
   /** The chat's side folder. */
   sessionDir: string;
@@ -69,6 +86,8 @@ export interface DawgRoleInput {
   used: boolean;
   /** Writes the mode the person chose to the record, and gives it to the dawg's open chats. */
   chooseMode: (mode: Dawg["mode"]) => Promise<void>;
+  /** Milestone 3: this chat changed the record (an "always allow"): its other chats take it. */
+  recordChanged?: (record: DawgRecord) => void;
   /** Milestone 9: what its proposals need (./proposals.ts). Absent: it can suggest nothing. */
   proposals?: ProposalHost;
 }
@@ -90,12 +109,20 @@ export class DawgRole {
   index: MemoryIndex | null = null;
   /** What was left out when the start's parts were read, for the person. */
   notices: string[] = [];
+  /**
+   * Milestone 3: what confines the chat and everything it starts (./confinement.ts), as the record
+   * was last read: when a turn starts, and at once when this engine changes it.
+   */
+  readonly confinement: SessionConfinement;
 
   readonly #store: DawgStore;
   readonly #dataRoot: string;
   readonly #sessionDir: string;
   readonly #memoryDir: string;
   #record: DawgRecord;
+  #confined: Confinement;
+  /** Review: the sessions to tell when a grant is taken back. */
+  readonly #narrowedListeners = new Set<() => void>();
   /** The dawg's mode, as this chat last took it. */
   #mode: Dawg["mode"];
   #state: ChatState;
@@ -116,6 +143,34 @@ export class DawgRole {
     this.#sessionDir = input.sessionDir;
     this.#memoryDir = path.join(input.store.folder(this.id), MEMORY_DIR);
     this.#record = input.record;
+    const places = { dataRoot: input.dataRoot, homeDir: input.homeDir };
+    this.#confined = Confinement.of(input.record, places);
+    this.confinement = {
+      now: () => this.#confined,
+      settings: (cwd, flags) =>
+        loadDawgSettings({
+          cwd,
+          home: this.home,
+          homeDir: input.homeDir,
+          ...(flags === undefined ? {} : { flags }),
+          name: this.#record.name,
+        }),
+      allowAlways: async (rules) => {
+        const stored = await input.store.confine(this.id, ({ rules: kept }) => {
+          const fresh = [...new Set(rules)].filter((rule) => !kept.allow.includes(rule));
+          return fresh.length === 0
+            ? null
+            : { rules: { ...kept, allow: [...kept.allow, ...fresh] } };
+        });
+        this.takeRecord(stored.record);
+        input.recordChanged?.(stored.record);
+      },
+      handle: () => this.#record.handle,
+      watch: (narrowed) => {
+        this.#narrowedListeners.add(narrowed);
+        return () => this.#narrowedListeners.delete(narrowed);
+      },
+    };
     this.#mode = input.record.mode;
     this.#used = input.used;
     this.#state = state;
@@ -305,10 +360,27 @@ export class DawgRole {
   }
 
   async #readRecord(): Promise<void> {
-    this.#record = await this.#store.get(this.id).then(
-      ({ record }) => record,
-      () => this.#record,
+    this.takeRecord(
+      await this.#store.get(this.id).then(
+        ({ record }) => record,
+        () => this.#record,
+      ),
     );
+  }
+
+  /**
+   * Milestone 3: the record as it is now, read at a turn's start or changed by this engine. Its
+   * confinement holds from the next call. The mode is taken apart (`newMode`).
+   */
+  takeRecord(record: DawgRecord): boolean {
+    if (record.id !== this.id) return false;
+    this.#record = record;
+    const before = this.#confined;
+    this.#confined = Confinement.of(record, before.places);
+    // Review: a grant taken back stops what still runs with it, in the chat and what it started.
+    const narrowed = this.#confined.narrows(before);
+    if (narrowed) for (const listener of [...this.#narrowedListeners]) listener();
+    return narrowed;
   }
 
   /**
