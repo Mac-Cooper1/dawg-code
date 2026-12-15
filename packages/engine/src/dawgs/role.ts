@@ -357,17 +357,23 @@ export class DawgRole {
       notes.push(memoryChangedNote(index.index.indexPath));
       this.#state.seen = index.digest;
     }
-    // Milestone 6: work it did for teammates since this chat's last turn, one line each.
-    const ran = this.#ran?.(this.#state.ranSeen ?? this.#opened) ?? [];
-    const last = ran.at(-1);
-    if (last !== undefined) {
-      const log = path.join(this.#memoryDir, LOG_DIR, `${localDate(last.time)}.md`);
-      notes.push(HANDOFFS.ranNote(ran.map(DawgHandoffs.ranLine), log));
-      this.#state.ranSeen = last.time;
-    }
     if (notes.length > 0) await this.keep();
     await this.#readRecord();
     return notes;
+  }
+
+  /**
+   * Milestone 6: at the start of a turn, the work its dawg did for teammates since this chat's last
+   * turn, one line each, or null for none. Told once.
+   */
+  async ranNote(): Promise<string | null> {
+    const ran = this.#ran?.(this.#state.ranSeen ?? this.#opened) ?? [];
+    const last = ran.at(-1);
+    if (last === undefined) return null;
+    const log = path.join(this.#memoryDir, LOG_DIR, `${localDate(last.time)}.md`);
+    this.#state.ranSeen = last.time;
+    await this.keep();
+    return HANDOFFS.ranNote(ran.map(DawgHandoffs.ranLine), log);
   }
 
   /** The record's mode, when it is not the one this chat took last: the person changed it. */

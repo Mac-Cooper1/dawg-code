@@ -5159,6 +5159,9 @@ export class SessionRuntime {
     } else {
       for (const text of await dawg.news()) this.#queuedNotes.push({ type: "text", text });
     }
+    // Phase 6, milestone 6: what its dawg did for teammates meanwhile, new chat or not.
+    const ran = await dawg.ranNote();
+    if (ran !== null) this.#queuedNotes.push({ type: "text", text: ran });
     if (dawg.newMode !== null) this.takeMode(dawg.newMode, "elsewhere");
   }
 

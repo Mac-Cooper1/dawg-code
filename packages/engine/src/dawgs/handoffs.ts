@@ -204,10 +204,19 @@ function clock(time: number): string {
 export class DawgHandoffs {
   readonly #host: HandoffHost;
   readonly #handoffs = new Map<string, Handoff>();
-  /** The chain of each of a chat's turns; a run has the one it was started in. */
-  #chain: { turnId: string | null; chain: Chain } | null = null;
+  /**
+   * The chain of a chat's latest turn; a run has the one it was started in. Kept as it is being
+   * made, so calls of one reply that ask at once share it.
+   */
+  #chain: { turnId: string | null; chain: Promise<Chain> } | null = null;
   #next = 1;
   #closing = false;
+  /**
+   * What a call does before its run, one call at a time in the order they came: the checks, and
+   * the person's card. So of the calls of one reply, the first are handed over when a limit
+   * comes, and the person sees one card at a time. The runs then go on side by side.
+   */
+  #before: Promise<unknown> = Promise.resolve();
 
   constructor(host: HandoffHost) {
     this.#host = host;
@@ -276,35 +285,58 @@ export class DawgHandoffs {
     // side by side, and their rows keep that order. One refused leaves its number unused.
     const number = this.#next;
     this.#next += 1;
-    if (this.#closing || host.closed()) return text(HANDOFFS.closing, true);
-    if (input.wait === false) return text(HANDOFFS.noWaitYet, true);
+    const ready = this.#before.then(() => this.#prepare(input, ctx));
+    this.#before = ready.catch(() => {});
+    const prepared = await ready;
+    if ("refused" in prepared) return text(prepared.refused, true);
+    const { chain, sender, teammate, message, notes } = prepared;
+    return this.#handOff(number, chain, sender, teammate, message, ctx, notes);
+  }
+
+  /** The checks before a handoff, and the person's card where there is no grant. */
+  async #prepare(
+    input: DawgSendInput,
+    ctx: ToolContext,
+  ): Promise<
+    | { refused: string }
+    | {
+        chain: Chain;
+        sender: DawgRecord;
+        teammate: DawgRecord;
+        message: string;
+        notes: string[];
+      }
+  > {
+    const host = this.#host;
+    const text = (refused: string) => ({ refused });
+    if (ctx.signal.aborted) return text(HANDOFFS.stopped(String(input.to ?? "")));
+    if (this.#closing || host.closed()) return text(HANDOFFS.closing);
+    if (input.wait === false) return text(HANDOFFS.noWaitYet);
     const message = typeof input.message === "string" ? input.message.trim() : "";
-    if (message === "") return text(HANDOFFS.emptyMessage, true);
-    if (ctx.session.getMode() === "plan") return text(HANDOFFS.inPlan, true);
+    if (message === "") return text(HANDOFFS.emptyMessage);
+    if (ctx.session.getMode() === "plan") return text(HANDOFFS.inPlan);
     const sender = await this.#fresh();
     const found = await this.#teammate(String(input.to ?? ""), sender);
-    if ("problem" in found) return text(found.problem, true);
+    if ("problem" in found) return text(found.problem);
     const teammate = found.record;
     const chain = await this.#chainNow();
     // Checked before the person is asked anything: what is refused anyway is never asked about.
     const depth = host.link?.depth ?? 0;
-    if (depth >= chain.hops) return text(HANDOFFS.hops(teammate.name, chain.hops), true);
-    if (chain.dawgs.has(teammate.id)) return text(HANDOFFS.twice(teammate.name), true);
-    if (chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most), true);
-    if (teammate.paused) return text(HANDOFFS.paused(teammate.name), true);
-    // Taken now, so a call beside this one cannot take the same place while the person is asked.
-    chain.dawgs.add(teammate.id);
-    chain.handoffs += 1;
+    if (depth >= chain.hops) return text(HANDOFFS.hops(teammate.name, chain.hops));
+    if (chain.dawgs.has(teammate.id)) return text(HANDOFFS.twice(teammate.name));
+    if (chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most));
+    if (teammate.paused) return text(HANDOFFS.paused(teammate.name));
     const notes: string[] = [];
     if (!mayHandTo(sender, teammate.id)) {
       const allowed = await this.#askGrant(chain, sender, teammate, message, ctx, notes);
-      if (allowed !== null) {
-        chain.dawgs.delete(teammate.id);
-        chain.handoffs -= 1;
-        return text(allowed, true);
-      }
+      if (allowed !== null) return text(allowed);
+      // The person may have paused it, or a call of another chat taken its place, meanwhile.
+      if (chain.dawgs.has(teammate.id)) return text(HANDOFFS.twice(teammate.name));
+      if (chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most));
     }
-    return this.#handOff(number, chain, sender, teammate, message, ctx, notes);
+    chain.dawgs.add(teammate.id);
+    chain.handoffs += 1;
+    return { chain, sender, teammate, message, notes };
   }
 
   // Before -------------------------------------------------------------------------------------
@@ -340,21 +372,25 @@ export class DawgHandoffs {
   }
 
   /** The chain this call is part of: the run's, or a new one for each turn of a chat. */
-  async #chainNow(): Promise<Chain> {
+  #chainNow(): Promise<Chain> {
     const host = this.#host;
-    if (host.link !== null) return host.link.chain;
+    if (host.link !== null) return Promise.resolve(host.link.chain);
     const turnId = host.activeTurnId();
     if (this.#chain !== null && this.#chain.turnId === turnId) return this.#chain.chain;
     const self = host.record();
-    const hops = await host.team.hops().catch(() => DAWG_CHAIN_LIMITS.hops);
-    const chain: Chain = {
-      target: host.target,
-      dawgs: new Set([self.id]),
-      handoffs: 0,
-      // A dawg's own limits, where the person set them, within what dawg-code allows.
-      hops: Math.min(self.budgets.hopsPerChain ?? hops, DAWG_CHAIN_LIMITS.maxHops),
-      most: self.budgets.handoffsPerChain ?? DAWG_CHAIN_LIMITS.handoffs,
-    };
+    const chain = host.team
+      .hops()
+      .catch(() => DAWG_CHAIN_LIMITS.hops)
+      .then(
+        (hops): Chain => ({
+          target: host.target,
+          dawgs: new Set([self.id]),
+          handoffs: 0,
+          // A dawg's own limits, where the person set them, within what dawg-code allows.
+          hops: Math.min(self.budgets.hopsPerChain ?? hops, DAWG_CHAIN_LIMITS.maxHops),
+          most: self.budgets.handoffsPerChain ?? DAWG_CHAIN_LIMITS.handoffs,
+        }),
+      );
     // Only one chain is kept, the latest turn's: an older turn has ended.
     this.#chain = { turnId, chain };
     return chain;

@@ -397,7 +397,7 @@ export const HANDOFFS = {
       ? `You are working for another dawg, so you cannot hand work on to ${name}: a handoff goes one step. Do it yourself, or say in your answer that ${name} should do it.`
       : `This work has been handed on ${hops} times already, the most the person allows, so you cannot hand it to ${name}. Do it yourself, or say in your answer that ${name} should do it.`,
   twice: (name: string) =>
-    `${name} has already been handed work from this request, so it is not handed more. Put everything for ${name} in one message, or do it yourself.`,
+    `${name} is already working on this request, so it is not handed more of it. Put everything for ${name} in one message, or do it yourself.`,
   tooMany: (count: number) =>
     `${count} handoffs have been made for this request, the most there may be. Do the rest yourself.`,
   paused: (name: string) =>
