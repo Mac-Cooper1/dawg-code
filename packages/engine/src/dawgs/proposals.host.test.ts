@@ -27,6 +27,11 @@ const PEPPER = {
   description: "Uses each build the way a new person would.",
   instructions: "You try things out.",
 };
+/** What Pepper asks for: the person's whole home folder, which confinement never grants. */
+const asking = (home: string) => ({
+  ...PEPPER,
+  grants: [{ kind: "folder", path: home, why: "To look around" }],
+});
 
 const refusal = (promise: Promise<unknown>) =>
   promise.then(
@@ -39,7 +44,7 @@ const refusal = (promise: Promise<unknown>) =>
 async function proposed(c: Connection): Promise<{ sessionId: string; request: PermissionRequest }> {
   const { dawg } = await c.client.request("dawg.create", REX);
   const { session } = await c.client.request("dawg.openChat", { dawgId: dawg.id });
-  s.mock.addReplies(toolCall("DawgCreate", PEPPER), text("Made."));
+  s.mock.addReplies(toolCall("DawgCreate", asking(s.home)), text("Made."));
   await c.client.request("session.prompt", { sessionId: session.id, prompt: ask("Make one") });
   const { payload } = await c.waitFor((e) => e.event === "permission.requested");
   return { sessionId: session.id, request: (payload as { request: PermissionRequest }).request };
@@ -86,6 +91,11 @@ describe("a yes to a proposed dawg", () => {
       }),
     );
     expect(unasked.message).toMatch(/Only the grants asked for/);
+    // One asked for, which confinement would refuse: refused at its box.
+    const home = await refusal(respond({ ...answerOf(shown), grants: [shown.grants[0]] }));
+    expect(home.code).toBe(ErrorCodes.InvalidParams);
+    expect(home.data).toEqual({ grant: 0 });
+    expect(home.message).toMatch(/^Read the folder .*: /);
 
     // Still waiting, and nothing made.
     const { dawgs } = await c.client.request("dawg.list", {});

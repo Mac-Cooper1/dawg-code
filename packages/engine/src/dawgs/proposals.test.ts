@@ -3,7 +3,7 @@
  * yes makes it so: in every mode, whatever rule, hook or auto mode says. What the card shows is
  * written out, what the person changes on it is what is saved, and the limits refuse in words.
  */
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import type { DawgProposal, PermissionRequest, PermissionResponse } from "@dawg/protocol";
@@ -54,12 +54,6 @@ function resultOf(chat: SessionRuntime, toolName: string): string {
     .at(-1)?.payload as { content?: { text?: string }[] } | undefined;
   return (finished?.content ?? []).map((part) => part.text ?? "").join("");
 }
-
-const exists = (file: string) =>
-  stat(file).then(
-    () => true,
-    () => false,
-  );
 
 async function put(file: string, data: unknown): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
@@ -134,22 +128,21 @@ describe("a proposed dawg", () => {
     "waits for the person in %s mode, with every rule and hook saying yes",
     async (mode) => {
       h = await startChats([suggest(), text("Waiting.")], answering);
-      const ran = (name: string) => path.join(h.root, `${name}-ran`);
       const allow = {
         hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" },
       };
       const request = {
         hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } },
       };
-      const hook = (name: string, out: unknown) => ({
+      const hook = (out: unknown) => ({
         type: "command",
-        command: `touch '${ran(name)}'; echo '${JSON.stringify(out)}'`,
+        command: `echo '${JSON.stringify(out)}'`,
       });
       await put(path.join(h.home, ".dawg", "settings.json"), {
         permissions: { allow: ["DawgCreate", "DawgCreate(*)", "DawgEdit"], defaultMode: mode },
         hooks: {
-          PreToolUse: [{ hooks: [hook("pre", allow)] }],
-          PermissionRequest: [{ hooks: [hook("request", request)] }],
+          PreToolUse: [{ hooks: [hook(allow)] }],
+          PermissionRequest: [{ hooks: [hook(request)] }],
         },
       });
       const rex = await h.make();
@@ -162,8 +155,12 @@ describe("a proposed dawg", () => {
       expect(await names()).toEqual(["Rex"]);
       // The PreToolUse hook said yes to the call, which only raised the card; no hook was asked
       // to answer the card.
-      expect(await exists(ran("pre"))).toBe(true);
-      expect(await exists(ran("request"))).toBe(false);
+      const hooks = h
+        .ofType(chat.id, "hook.ran")
+        .map((e) => e.payload as unknown as { hook: { event: string }; decision: string | null });
+      expect(hooks.map(({ hook, decision }) => [hook.event, decision])).toEqual([
+        ["PreToolUse", "allow"],
+      ]);
       chat.respondPermission(asked.requestId, { behavior: "deny" });
       await turn;
       expect(await names()).toEqual(["Rex"]);
@@ -321,6 +318,42 @@ describe("a proposed dawg", () => {
     expect((await h.engine.dawgs.store.instructions(made.dawg.record.id)).text).toBe(
       "You try\\u{200d} things.\\u{e0041}\nNever\\u{61c} skip.",
     );
+  });
+
+  it("is given the boxes ticked, through confinement's checks, and nothing else", async () => {
+    h = await startChats([], answering);
+    const tally = path.join(h.root, "tally");
+    await mkdir(tally);
+    const asks = [
+      { kind: "folder", path: tally, write: false, why: "To read the app" },
+      { kind: "host", host: "tally.example", why: "Where the download page is" },
+      { kind: "host", host: "docs.example", why: "The manual" },
+      { kind: "mcp", server: "linear", why: "To file what it finds" },
+    ];
+    h.mock.addReplies(suggest({ ...PEPPER, grants: asks }), text("Made."));
+    const rex = await h.make();
+    const chat = await h.engine.chats.open(rex, MAIN);
+    const turn = chat.run(say("Make one"));
+    const { requestId, dawg } = await requestOf(chat);
+    const shown = dawg as DawgProposal;
+    // The folder and the first host ticked, and the MCP server, which the person has not set up.
+    const ticked = [shown.grants[0], shown.grants[1], shown.grants[3]];
+    chat.respondPermission(requestId, {
+      behavior: "allow",
+      scope: "once",
+      updatedInput: { ...answerOf(shown), grants: ticked },
+    });
+    await turn;
+    const made = await h.engine.dawgs.store.find("pepper");
+    if (made.kind !== "ok") throw new Error("Pepper was not made.");
+    const { grants, mcp } = made.dawg.record;
+    expect(grants.folders).toEqual([{ path: await realpath(tally), access: "read" }]);
+    expect(grants.hosts).toEqual(["tally.example"]);
+    expect(mcp).toEqual([]);
+    const result = resultOf(chat, DAWG_CREATE);
+    expect(result).toContain("They gave it: Read the folder");
+    expect(result).toMatch(/Not given: Use the MCP server linear \(/);
+    expect(result).not.toContain("docs.example");
   });
 
   it("starts in default mode whatever the dawg that suggests it works in", async () => {

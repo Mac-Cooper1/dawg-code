@@ -612,6 +612,7 @@ export const PROPOSALS = {
   instructionsHidden: (character: string) =>
     `The instructions hold ${described(character)}, which hides or reorders text. Take it out, or write it as text.`,
   grantNotAsked: "Only the grants asked for can be given here.",
+  grantRefused: (grant: string, why: string) => `${grant}: ${why}`,
   fieldNotSuggested: "Only the fields suggested can change here.",
   pictureNotOurs: "Choose one of dawg-code's drawings.",
 

@@ -892,7 +892,7 @@ What it settled:
 - **Offered in every chat**, whatever its `tools` list says: they only suggest.
 - **Written out, and kept so.** The engine sends every text written out (`visibleDawgText`: as `visibleText`, but an emoji is kept whole, and a line's tabs and breaks are written out too), `writtenOut` names those fields, and the app writes out what is typed as it is typed. A yes without `updatedInput` takes the card as shown, with no grant ticked. Answered instructions may hold no character that hides text, though `dawg.create`'s may: a card never sends one.
 - **Checked twice.** The host checks a yes in `permission.respond` as `dawg.create` checks its fields, and the 24: a refusal is `InvalidParams` with `data.field`, and the card stays open. The tool checks again before it writes, and the store once more under its lock. The card's `problems` say up front what would be refused (a taken handle, a field too long).
-- **Grants asked for** are a folder (read, or read and write), a host or an MCP server, each with a reason: confinement's kinds. A teammate is not, until handoffs (milestone 6). Only ticked boxes among those asked for count.
+- **Grants asked for** are a folder (read, or read and write), a host or an MCP server, each with a reason: confinement's kinds. A teammate is not, until handoffs (milestone 6). Only ticked boxes among those asked for count, and each is given as `dawg.grant` gives one (`giveGrant`, with its checks), so a new dawg has nothing granted but what was ticked. A ticked box confinement would refuse is refused when the answer comes, with `data.grant` naming its place in the list, and the card stays; one refused later (the folder went meanwhile) is not given, and the result says so.
 - **Three waiting** counts one dawg's proposals in this engine's open chats; one in another process is not counted.
 - **A change applies from the next chat or compaction,** since a chat keeps the start of its prompt. The roster shows a new name at once.
 - **No `dawg.import`.** The yes to an import is `dawg.create` with the card's fields, as the person's dawg. An export is `dawg.json` (`v: 1`, `export: "dawg"`, with the handle, name, role, description, a drawing, tools and skills) and `INSTRUCTIONS.md`, written new, 0600 in a 0700 folder: into the folder given when it is missing or empty, else into a new one of the dawg's handle inside it. Never memory, chats, home, grants, rules, budgets, mode, model or a picture of the person's own.
@@ -904,7 +904,7 @@ Spec lines this changed: the protocol's methods (no `dawg.import`), "Export and 
 
 Left:
 
-- Ticked grants are not given yet: `proposal-grants.ts` is the one seam, to call confinement's `giveGrant`, with its checks, once this work is stacked on it. Until then the result says each was not given, and the last test of `e2e/dawgs-asking.spec.ts` is `fixme`. With it, a grant confinement refuses should be refused at its box (`data.grant`), and named in the card's `problems`.
+- A grant confinement would refuse is found when the person answers, not named in the card's `problems` before: the card shows the boxes as asked, and the app says the refusal under them.
 - A run (milestone 12) neither waits for a card nor says in its report that a dawg was suggested.
 - In a terminal chat the fields cannot be changed, only answered.
 

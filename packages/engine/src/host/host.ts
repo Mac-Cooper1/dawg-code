@@ -749,7 +749,10 @@ export function createEngineHost(
       const runtime = await requireOpen(params.sessionId);
       // Phase 6, milestone 9: a yes to a dawg's proposal is checked first, and one refused at a
       // field leaves the card open.
-      await checkProposalAnswer(runtime, params.requestId, params.response, engine.dawgs.store);
+      await checkProposalAnswer(runtime, params.requestId, params.response, {
+        store: engine.dawgs.store,
+        checkGrant: (grant) => engine.chats.checkGrant(grant),
+      });
       runtime.respondPermission(params.requestId, params.response);
       return {};
     },

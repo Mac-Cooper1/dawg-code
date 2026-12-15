@@ -46,7 +46,7 @@ import type { SessionSkills } from "../skills/session-skills.ts";
 import { readChatState, writeChatState } from "./chat-state.ts";
 import { Confinement } from "./confinement.ts";
 import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder } from "./folders.ts";
-import { giveGrant, takeGrant } from "./grants.ts";
+import { checkedGrant, giveGrant, takeGrant } from "./grants.ts";
 import { chatInstructions, chatSkills } from "./parts.ts";
 import { proposalsWaiting } from "./proposals.ts";
 import type { DawgRecord } from "./record.ts";
@@ -459,10 +459,10 @@ export class DawgChats {
         // Milestone 9: the dawg's proposals, counted across this engine's open chats.
         proposals: {
           store: this.#roster.store,
-          dataRoot: ctx.storeRoot,
-          homeDir: ctx.homeDir,
           waiting: (dawgId, except) => proposalsWaiting(this.#host.openSessions(), dawgId, except),
           changed: () => this.#roster.changed(),
+          // A ticked box is given as `dawg.grant` gives one.
+          grant: (dawgId, grant) => this.grant(dawgId, grant),
         },
       });
       let { connection } = input;
@@ -652,6 +652,11 @@ export class DawgChats {
   async grant(dawgId: string, grant: DawgGrant): Promise<DawgGrants> {
     const { dawg, changed } = await giveGrant(this.#roster.store, dawgId, grant, this.#places());
     return this.#confined(dawgId, dawg.record, changed);
+  }
+
+  /** Milestone 9: confinement's checks of a grant, as `dawg.grant` makes them, giving nothing. */
+  async checkGrant(grant: DawgGrant): Promise<void> {
+    await checkedGrant(grant, this.#places());
   }
 
   /** Milestone 3: `dawg.revoke`. It stops working in the chats open here from their next call. */

@@ -362,9 +362,8 @@ test("a dawg exported from its menu comes back through the same card", async () 
   expect(problems).toEqual([]);
 });
 
-// Giving a grant is confinement's (milestone 3), which this branch is to be stacked onto: until then
-// the seam gives none (packages/engine/src/dawgs/proposal-grants.ts), and the result says so.
-test.fixme("only the box the person ticked was given", async () => {
+// Given as `dawg.grant` gives one (packages/engine/src/dawgs/proposal-grants.ts).
+test("only the box the person ticked was given", async () => {
   const grants = (await recordOf("Juniper")).grants as {
     folders: { path: string; access: string }[];
     hosts: string[];

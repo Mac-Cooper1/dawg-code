@@ -30,6 +30,7 @@ import {
   type DawgEditAnswer,
   DawgEditAnswerSchema,
   type DawgEditProposal,
+  type DawgGrant,
   type DawgGrantAsk,
   type DawgList,
   type DawgPictureInput,
@@ -56,7 +57,7 @@ import type {
   ToolOutput,
 } from "../contracts/tools.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
-import { giveTicked } from "./proposal-grants.ts";
+import { giveTicked, grantOf } from "./proposal-grants.ts";
 import type { CreatedBy, DawgRecord } from "./record.ts";
 import {
   checkedHandle,
@@ -87,9 +88,18 @@ export interface ProposalHost {
   waiting(dawgId: string, except: { sessionId: string; toolCallId: string }): number;
   /** After a dawg was made or changed, so whoever watches hears of it at once. */
   changed(): Promise<void>;
-  /** For confinement's checks of the grants given (./proposal-grants.ts). */
-  dataRoot: string;
-  homeDir: string;
+  /**
+   * Gives a dawg one grant as `dawg.grant` does: confinement's checks, then the record, and its open
+   * chats told (./proposal-grants.ts). Throws a `DawgError` that says why one is refused.
+   */
+  grant(dawgId: string, grant: DawgGrant): Promise<unknown>;
+}
+
+/** What the host's check of an answer needs (`checkProposalAnswer`). */
+export interface AnswerChecks {
+  store: DawgStore;
+  /** Confinement's checks of a grant, as `dawg.grant` makes them. Throws a `DawgError`. */
+  checkGrant(grant: DawgGrant): Promise<unknown>;
 }
 
 /** A dawg's chat, to its own tools. */
@@ -441,7 +451,7 @@ export async function checkProposalAnswer(
   runtime: SessionRuntime,
   requestId: string,
   response: PermissionResponse,
-  store: DawgStore,
+  checks: AnswerChecks,
 ): Promise<void> {
   if (response.behavior !== "allow") return;
   const ask = runtime
@@ -449,8 +459,25 @@ export async function checkProposalAnswer(
     .find((pending) => pending.kind === "permission" && pending.request.requestId === requestId);
   if (ask?.kind !== "permission") return;
   const { dawg, dawgEdit } = ask.request;
-  if (dawg !== undefined) checkedNewDawg(dawg, response.updatedInput, await store.list());
   if (dawgEdit !== undefined) checkedChange(dawgEdit, response.updatedInput);
+  if (dawg === undefined) return;
+  const checked = checkedNewDawg(dawg, response.updatedInput, await checks.store.list());
+  // Milestone 3's checks of each box ticked, so one confinement would refuse is refused there.
+  for (const grant of checked.grants) {
+    try {
+      await checks.checkGrant(grantOf(grant));
+    } catch (error) {
+      if (!(error instanceof DawgError)) throw error;
+      const at = dawg.grants.findIndex((asked) => isDeepStrictEqual(asked, grant));
+      throw new DawgError(
+        "InvalidParams",
+        PROPOSALS.grantRefused(PROPOSALS.grant(grant), error.message),
+        {
+          data: { grant: at },
+        },
+      );
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------

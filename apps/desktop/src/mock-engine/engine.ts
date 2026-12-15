@@ -1223,9 +1223,26 @@ class Engine implements MockEngine {
     if (pending?.kind !== "permission") return;
     const checked = checkedMockAnswer(pending.request, params.response, this.#dawgs.proposals());
     if (checked?.kind === "create") {
-      const { grants: _grants, picture, ...fields } = checked.fields;
+      const { grants, picture, ...fields } = checked.fields;
       const drawing = DawgPictureInputSchema.safeParse(picture);
-      this.#dawgs.create({ ...fields, ...(drawing.success ? { picture: drawing.data } : {}) });
+      const { dawg } = this.#dawgs.create({
+        ...fields,
+        ...(drawing.success ? { picture: drawing.data } : {}),
+      });
+      // Only the boxes ticked, as `dawg.grant` gives each; one it refuses is not given.
+      for (const asked of grants) {
+        const grant =
+          asked.kind === "folder"
+            ? { kind: "folder" as const, path: asked.path, write: asked.write }
+            : asked.kind === "host"
+              ? { kind: "host" as const, host: asked.host }
+              : { kind: "mcp" as const, server: asked.server };
+        try {
+          this.#dawgGrants.grant({ dawgId: dawg.id, grant });
+        } catch {
+          // As the engine says in its result: not given.
+        }
+      }
     } else if (checked?.kind === "edit") {
       const dawgId = session.settings.dawg?.id ?? "";
       const { instructions, ...lines } = checked.fields;
