@@ -570,6 +570,8 @@ export class DawgMemoryBook {
       const now = await readAbout(this.#aboutFile());
       if (now.text === null && now.problem !== null) throw refused(now.problem);
       if (now.version !== version) return { written: false, text: now.text, version: now.version };
+      // Review: the same text is written over nothing.
+      if (digestOfBytes(bytes) === now.version) return { written: true, text, version };
       await replaceFile(this.#aboutFile(), bytes);
       return { written: true, text, version: digestOfBytes(bytes) };
     });

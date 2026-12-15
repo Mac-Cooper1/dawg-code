@@ -257,7 +257,7 @@ function MemoryPageView(props: { dawg: Dawg; now: number }) {
       )}
       {hides && (
         <p className={styles.notice} role="note">
-          {WORDS.hidesText}
+          {editing === null ? WORDS.hidesText : WORDS.hidesTextEditing}
         </p>
       )}
       {stale !== null && stale.key === key && editing === null && (

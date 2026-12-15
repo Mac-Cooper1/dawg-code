@@ -294,6 +294,8 @@ export const WORDS = {
   outsideChat: "Outside a chat",
   hidesText:
     "This page holds characters that do not show. A dawg still reads them, so they are written out here as \\u{…}.",
+  hidesTextEditing:
+    "This page holds characters that do not show. They are here as they are, and saved as they are.",
   noteTooLong: "A note can hold at most 256 KB. Shorten it to save it.",
   aboutTooLong: "About you can hold at most 8 KB. Shorten it to save it.",
   forgotten: "Forgotten",

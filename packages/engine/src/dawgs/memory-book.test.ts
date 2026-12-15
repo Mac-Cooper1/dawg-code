@@ -5,7 +5,7 @@
  * the bounds hold; the dawg is told to tidy a full index once; and its own tools cannot touch the
  * changes kept.
  */
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { DawgMemoryChange, PermissionRequest, RosterEvent } from "@dawg/protocol";
@@ -580,6 +580,20 @@ describe("undo and About you (review)", () => {
     );
     await expect(memory.undo(id, second.change?.id ?? "", false)).rejects.toThrow(/was not kept/);
     expect(await readFile(h.of(id, "memory", "MEMORY.md"), "utf8")).toBe("- Two.\n");
+  });
+
+  it("writes nothing when About you is saved as it was", async () => {
+    h = await startChats();
+    await h.make();
+    const { memory } = h.engine.chats;
+    const file = path.join(h.storeRoot, "dawgs", "ABOUT.md");
+    const text = "My name is \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.\n";
+    await writeFile(file, text);
+    const read = await memory.about();
+    const before = await stat(file);
+    expect(await memory.setAbout(read.text ?? "", read.version)).toMatchObject({ written: true });
+    expect((await stat(file)).ino).toBe(before.ino);
+    expect(await readFile(file, "utf8")).toBe(text);
   });
 
   it("gives an ABOUT.md over 8 KB to be shortened, not as unreadable", async () => {

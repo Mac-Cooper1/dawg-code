@@ -275,6 +275,34 @@ describe("the runtime", () => {
     expect(memory.memory().dawgs[REX]?.edit).toMatchObject({ text: "", version: "none" });
   });
 
+  it("edits a note as it is, hidden characters and all, and saves nothing unchanged", async () => {
+    const raw =
+      "- My name is \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645, co\u00adoperative.\n";
+    const memory = runtime({
+      "dawg.memory": listing(),
+      "dawg.memory.read": { text: raw, version: "v1", problem: null },
+      "dawg.memory.write": { written: true, text: `${raw}- More.\n`, version: "v2", change: null },
+    });
+    memory.follow(REX);
+    await vi.waitFor(() =>
+      expect(memory.memory().dawgs[REX]?.texts["note:MEMORY.md"]).toBeDefined(),
+    );
+    memory.actions.editMemory(REX);
+    expect(memory.memory().dawgs[REX]?.edit?.text).toBe(raw);
+    await memory.actions.saveMemory(REX);
+    expect(memory.memory().dawgs[REX]?.edit).toBeNull();
+    expect(memory.request.mock.calls.some(([method]) => method === "dawg.memory.write")).toBe(
+      false,
+    );
+    memory.actions.editMemory(REX);
+    memory.actions.changeMemoryDraft(REX, `${raw}- More.\n`);
+    await memory.actions.saveMemory(REX);
+    expect(memory.request).toHaveBeenCalledWith(
+      "dawg.memory.write",
+      expect.objectContaining({ text: `${raw}- More.\n` }),
+    );
+  });
+
   it("sends the state the person saw with an undo (review)", async () => {
     const memory = runtime({ "dawg.memory.undo": { change: change({ undone: true }) } });
     await memory.actions.undoDawgMemory(REX, "c-000000000001", false);

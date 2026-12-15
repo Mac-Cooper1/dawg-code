@@ -45,6 +45,8 @@ export interface MemoryText {
 export interface MemoryEdit {
   key: string;
   text: string;
+  /** The text they started from, as it is: saved unchanged, nothing is written. */
+  opened: string;
   /** The version of the text they started from. */
   version: string;
   saving: boolean;
@@ -440,8 +442,10 @@ export function createMemoryRuntime(deps: MemoryDeps): MemoryRuntime {
         stale: null,
         edit: {
           key: pageKey(now.page),
-          // Written out here too: what is saved is what the person saw.
-          text: shownText(read.text ?? ""),
+          // Review: the text as it is, hidden characters and all, so Save never writes escapes
+          // into the person's own words. The page says it holds some.
+          text: read.text ?? "",
+          opened: read.text ?? "",
           version: read.version,
           saving: false,
           refusal: null,
@@ -462,6 +466,11 @@ export function createMemoryRuntime(deps: MemoryDeps): MemoryRuntime {
       if (dawg === undefined || edit == null || edit.saving) return;
       const { page } = dawg;
       if (page.kind === "day" || pageKey(page) !== edit.key) return;
+      // Review: nothing changed, nothing written.
+      if (edit.text === edit.opened) {
+        changeDawg(dawgId, (now) => ({ ...now, edit: null }));
+        return;
+      }
       // Said here, in words, before the engine would refuse it for its length.
       const most =
         page.kind === "about" ? DAWG_MEMORY_LIMITS.aboutBytes : DAWG_MEMORY_LIMITS.noteBytes;
