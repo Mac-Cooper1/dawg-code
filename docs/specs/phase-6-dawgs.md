@@ -208,7 +208,7 @@ The prefix is the same for every chat, run and group turn of one dawg at one tim
 
 - **When it writes.** The dawg core tells it to note what should last: a fact about the person, a decision, how a piece of work is done. It also tells it to look in memory before asking the person the same thing twice.
 - **The log.** `memory/log/<date>.md` is a dated work log. Each run appends what it did. When a chat compacts, its summary is appended too, so an old conversation can still be found after the chat has let it go. The log is never loaded into the prompt; the dawg reads it with Grep and Read.
-- **Shown, and undone.** Every change to memory is shown where it happened: a line in the chat ("Remembered: …"), in a run's report, under a handoff, in a group chat. Each can be undone there and from the Memory view. The session's checkpoint holds the earlier text.
+- **Shown, and undone.** Every change to memory is shown where it happened: a line in the chat ("Remembered: …"), in a run's report, under a handoff, in a group chat. Each can be undone there and from the Memory view. The text before each change is kept beside the memory folder, where the dawg's tools do not reach (milestone 5).
 - **Kept small.** When the index nears its limit, the dawg is told at its next turn to tidy it: detail moves to topic files.
 - **Notes, not orders.** The prompt frames the index as the dawg's own notes. Nothing in memory can grant a permission, a folder or a host.
 - **Never shared.** A dawg reads no memory but its own. What one dawg knows reaches another only in a message.
@@ -601,9 +601,9 @@ The pane dock works on a chat, a group chat or an open run as it does on a sessi
 
 | Kind    | Names                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Methods | `dawg.watch`, `dawg.list`, `dawg.get`, `dawg.create`, `dawg.update`, `dawg.setInstructions`, `dawg.setPicture`, `dawg.delete`, `dawg.startingRoles`, `dawg.chats`, `dawg.openChat`, `dawg.runs`, `dawg.send`, `dawg.stop`, `dawg.jobs`, `dawg.job.update`, `dawg.job.remove`, `dawg.job.run`, `dawg.export`, `dawg.importPreview`, `dawg.import`, `dawg.settings`, `dawg.setSettings` (the defaults, the roster's order and "Pause all") |
+| Methods | `dawg.watch`, `dawg.list`, `dawg.get`, `dawg.create`, `dawg.update`, `dawg.setInstructions`, `dawg.setPicture`, `dawg.delete`, `dawg.startingRoles`, `dawg.chats`, `dawg.openChat`, `dawg.runs`, `dawg.send`, `dawg.stop`, `dawg.jobs`, `dawg.job.update`, `dawg.job.remove`, `dawg.job.run`, `dawg.export`, `dawg.importPreview`, `dawg.import`, `dawg.settings`, `dawg.setSettings` (the defaults, the roster's order and "Pause all"), `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memory.undo`, `dawg.about`, `dawg.setAbout` |
 | Methods | For group chats: `dawg.group.list`, `dawg.group.create`, `dawg.group.update`, `dawg.group.delete`, `dawg.group.open`, `dawg.group.continue`                                                                                                                                                                                                                                                                                              |
-| Events  | `dawg.updated`, `dawg.removed`, `dawg.run.updated`, `dawg.group.updated`, `dawg.group.removed`                                                                                                                                                                                                                                                                                                                                           |
+| Events  | `dawg.updated`, `dawg.removed`, `dawg.memoryChanged`, `dawg.run.updated`, `dawg.group.updated`, `dawg.group.removed`; the session event `memory.changed`                                                                                                                                                                                                                                                                                                                                           |
 | Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?`, `PermissionRequest.dawg?`, `.dawgEdit?` and `.dawgGrant?`                                                                                                                                                                                                                              |
 
 - The roster's events are the protocol's first that belong to no session. They carry the dawg's or the group chat's id and its own `seq`, and go only to a connection that called `dawg.watch`. The tests' rule that every event has a `sessionId` is narrowed to session events. An older client never asks, so it never gets one.
@@ -650,6 +650,7 @@ Commands with no engine use the store from the engine package directly, as `plug
     jobs.json           schedules and triggers (the durable store's format)
     activity.jsonl      one line per run, append-only
     memory/             MEMORY.md, topic files, log/<date>.md
+    memory-changes/     each change to memory, with the text before it, to show and undo
     home/               its workspace
     chats/              <session>.jsonl and each session's own folders, as under projects/.
                         Its member sessions are here too
@@ -824,7 +825,26 @@ Left:
 
 #### Milestone 5: memory in the tab
 
-Not built yet.
+Built 2026-12-15, from the approved mockup. Engine `dawgs/memory-notes.ts`, `memory-changes.ts`, `memory-book.ts`; protocol `dawg-memory.ts` (`dawg.memory`, `.read`, `.write`, `.undo`, `dawg.about`, `dawg.setAbout`; `memory.changed` in a chat, `dawg.memoryChanged` to the roster's watchers); desktop `renderer/dawgs/MemoryView.tsx`, `RememberedLine.tsx`, `state/dawg-memory.ts`; `e2e/dawgs-memory.spec.ts` on the real engine.
+
+What it settled:
+
+- **A note** is a file directly in `memory/` whose name can be shown: `MEMORY.md` and the topic files, at most 100, the index first. The log, other folders and hidden files are not notes. A look stops at 2 seconds or 8 MB, and what it did not reach keeps the state it had, so it never takes a note for gone; a folder it cannot read is no look at all.
+- **What a chat changed** is found by comparing its notes after every batch in which a tool ran, whatever the tool (a look that finds the same stamps reads nothing), and at the end of a turn that did not complete. The chat looks again, silently, at the start of each turn. The person's edits and undos, and other chats open in this engine, tell the open chats what a note is now, so none is taken for a chat's own.
+- **The line.** When one line of the index was added, changed or removed (blank lines and headings aside), the line is that line without its list mark or date; otherwise the note is named ("release-notes.md changed", "… is new", "… was removed"). `about` says which, so the view puts a verb only before a line.
+- **Kept** in `<id>/memory-changes/`: one record per change (`<time>-<id>.json`) and the note's exact bytes before it (`<id>.before`), written whole and renamed into place, so two processes need no lock. The last 200; a note over 64 KB is compared by digest and its change says it cannot be undone. The folder is a protected path to every session, the person's alone, and closed to sandboxed commands.
+- **Undo** undoes the last of a change's chain, so the same request undoes and puts back. An undo is a change by the person that names what it undid; the view and the chat show the first change once, undone or not. A change that added a note is undone by removing it. A chat open here hears at once; one opened later is told as it opens (`told` in `chat.json`).
+- **Edits** are written only over the version the person opened (a digest; `none` for no note); a note holds 256 KB in the view, About you 8 KB. Editing `ABOUT.md` is not a change of any dawg's.
+- **The note to tidy** comes at a turn's start when the index is at 90% of either limit, once per chat, then again only when it has grown past what was told; one under the limit starts this over.
+- **The roster** tells `dawg.memoryChanged` from its once-a-second look, which now stamps the changes folder, the memory folder and the index, so another process's changes reach an open Memory view too.
+
+Left:
+
+- What another process, or the person's own editor, writes in the memory while a chat's batch runs is taken for that chat's.
+- Notes in folders inside `memory/`, and past the first 100, are not kept as changes.
+- After a relaunch, the Memory view may say "In a chat" for a change made in the main chat until that chat is opened.
+- Another window hears nothing of an edit to About you until it reads it again.
+- `dawg dawgs chat` in a terminal does not print the "Remembered" line; the change is kept and shown in the app all the same.
 
 #### Milestone 6: handoffs that wait
 
