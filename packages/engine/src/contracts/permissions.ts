@@ -108,6 +108,12 @@ export interface PermissionState {
    * results. Never changed without asking; deny and ask rules still apply. Absent: none.
    */
   readableDirectories?: readonly string[];
+  /**
+   * Added (Phase 6): folders of the session's own in a protected place, inside which only the
+   * names below the folder count as protected (`.git`, `.dawg`...), as in a worktree: a chat's
+   * dawg's home, in the data root. Never a folder that is a link. Absent: none.
+   */
+  ownDirectories?: readonly string[];
 }
 
 /**

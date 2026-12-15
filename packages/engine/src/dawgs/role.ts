@@ -34,6 +34,8 @@ import { CHAT } from "./words.ts";
 /** About the person, for every dawg. Only the person writes it. */
 export const ABOUT_FILE = "ABOUT.md";
 const MAX_ABOUT_BYTES = 8 * 1024;
+/** Tools that change files without saying which; MCP tools are such too. */
+const UNTOLD = new Set(["Bash", "Monitor", "Skill", "Agent"]);
 
 let texts: string | null = null;
 /** Which of dawg-code's own texts and tools this version has: the same on every Mac. */
@@ -178,6 +180,14 @@ export class DawgRole {
     return offered.filter((tool) => kept.has(tool.name));
   }
 
+  /**
+   * The home, while it is itself: in the data root, yet no protected place to this chat and what
+   * it starts (`PermissionState.ownDirectories`). Only names below it count there.
+   */
+  ownFolders(): string[] {
+    return isItself(this.#dataRoot, this.home) ? [this.home] : [];
+  }
+
   /** Where the file tools may work without asking: the memory folder, while it is itself. */
   memoryFolder(): string | null {
     return this.index !== null && isItself(this.#dataRoot, this.#memoryDir)
@@ -227,8 +237,9 @@ export class DawgRole {
     const usable = isItself(this.#dataRoot, this.#memoryDir);
     const read = usable ? await readIndex(this.#memoryDir) : null;
     if (read === null) this.notices.push(CHAT.noMemory(record.name));
+    if (read?.unreadable === true) this.notices.push(CHAT.unreadableIndex(record.name));
     this.index = read?.index ?? null;
-    this.memory = memoryText(this.index);
+    this.memory = memoryText(read === null ? null : { ...read.index, unreadable: read.unreadable });
     this.#shown = read?.digest ?? digestOf("");
     this.own = ownText({
       name: record.name,
@@ -292,12 +303,17 @@ export class DawgRole {
     );
   }
 
-  /** After tool calls: an index this chat read or wrote itself is no news to it. */
-  async touched(files: readonly string[]): Promise<void> {
+  /**
+   * After tool calls: an index this chat read or wrote itself is no news to it. `ran` names the
+   * tools that ran; a command, a skill or a subagent says nothing of the files it wrote, so after
+   * one the index is read again too.
+   */
+  async touched(files: readonly string[], ran: readonly string[] = []): Promise<void> {
     const indexPath = this.index?.indexPath;
     if (indexPath === undefined) return;
     const real = realPathOf(indexPath);
-    if (!files.some((file) => realPathOf(path.resolve(this.home, file)) === real)) return;
+    const told = files.some((file) => realPathOf(path.resolve(this.home, file)) === real);
+    if (!told && !ran.some((tool) => UNTOLD.has(tool) || tool.startsWith("mcp__"))) return;
     const { digest } = await readIndex(this.#memoryDir);
     if (digest === this.#state.seen) return;
     this.#state.seen = digest;

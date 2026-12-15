@@ -3661,6 +3661,7 @@ export class SessionRuntime {
     // Phase 6: what a dawg reads and writes of its own memory is no news to it.
     await this.#dawg?.touched(
       executed.flatMap(({ touched }) => [...touched.read, ...touched.written]),
+      executed.flatMap(({ call, durationMs }) => (durationMs === null ? [] : [call.name])),
     );
     for (const e of executed) {
       for (const file of [...e.touched.read, ...e.touched.written]) {
@@ -4157,6 +4158,8 @@ export class SessionRuntime {
       ...this.#projectOnlyDirectories(),
       // Round 7 review: the session's own saved output and workflow results, read without asking.
       readableDirectories: [this.#writer.toolResultsDir, path.join(this.#sessionDir, "workflows")],
+      // Phase 6: a chat's dawg's home, in the data root, is no protected place to it.
+      ...this.#ownDirectories(),
       // The file tools keep the project's memory folder without asking (../memory); round 5:
       // and the folder of an agent the session runs as.
       memoryDirectories: [
@@ -4725,11 +4728,22 @@ export class SessionRuntime {
     });
   }
 
+  /** Phase 6: the home of a chat's dawg, to the chat and its subagents; nothing elsewhere. */
+  #ownDirectories(): { ownDirectories?: readonly string[] } {
+    const own = this.#role?.ownDirectories?.() ?? this.#dawg?.ownFolders() ?? [];
+    return own.length === 0 ? {} : { ownDirectories: own };
+  }
+
   /** A subagent's role, with no tool and no MCP server its dawg does not have. */
   #withinDawg(role: SubagentRole): SubagentRole {
     const dawg = this.#dawg;
     if (dawg === null) return role;
-    return { ...role, mcp: null, tools: (offered) => role.tools(dawg.tools(offered)) };
+    return {
+      ...role,
+      mcp: null,
+      tools: (offered) => role.tools(dawg.tools(offered)),
+      ownDirectories: () => dawg.ownFolders(),
+    };
   }
 
   /** Before a turn's prompt is written: a new chat's start, or what changed since the last turn. */
@@ -4937,7 +4951,9 @@ export class SessionRuntime {
       // Round 5 (review): a hook's worktree may not be the home folder (../hooks/worktree.ts).
       homeDir: ctx.homeDir,
       // An agent's own memory follows the session's auto memory switch (../agents/memory.ts).
-      memoryOn: async () => ctx.autoMemory && (await autoMemoryEnabled(this.#settings.files)),
+      // Phase 6: a dawg's subagents keep none, as a dawg reads no memory but its own.
+      memoryOn: async () =>
+        this.#dawg === null && ctx.autoMemory && (await autoMemoryEnabled(this.#settings.files)),
       hooks: this.#hooks,
       emit: this.#emit,
       now: ctx.clock,

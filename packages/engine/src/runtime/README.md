@@ -547,7 +547,10 @@ Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../
   chat. A chat that entered plan mode by itself is there alone until its plan is answered.
 - **What a chat does without:** MCP servers (until milestone 3), output styles, the status line,
   the pull request, durable tasks, the person's instruction files. Its subagents get none of what
-  the dawg has not.
+  the dawg has not, and no memory of an agent file's own (`memory` is not loaded in a chat).
+- **The home** is in the permission state's `ownDirectories` for the chat and its subagents, while
+  it is itself: only names below it are protected there. To every other session it is a path in a
+  `.dawg` folder.
 
 ## Not here
 

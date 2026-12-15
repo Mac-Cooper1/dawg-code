@@ -89,6 +89,12 @@ describe("its memory", () => {
     expect(memoryText(index("- Ada"))).not.toContain("Tidy");
   });
 
+  it("is never said to be empty when it could not be read", () => {
+    const unread = memoryText({ ...index(""), unreadable: true });
+    expect(unread).toContain("could not be read");
+    expect(unread).not.toContain("noted nothing");
+  });
+
   it("is told of in a line when it changed, with where it is", () => {
     expect(memoryChangedNote("/m/MEMORY.md")).toContain("/m/MEMORY.md");
     expect(movedNote("/old", "/new")).toContain("from /old to /new");

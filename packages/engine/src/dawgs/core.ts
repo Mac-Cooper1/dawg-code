@@ -104,7 +104,7 @@ Your memory folder: ${self.memory ?? "cannot be used in this conversation, so wr
 
 /** The index as a prompt shows it; null when the memory folder cannot be used. */
 export function memoryText(
-  index: { text: string; truncated: boolean; loadedLines: number } | null,
+  index: { text: string; truncated: boolean; loadedLines: number; unreadable?: boolean } | null,
 ): string {
   if (index === null) return "";
   const lines = [
@@ -112,7 +112,11 @@ export function memoryText(
     "",
     "MEMORY.md, as it was when this conversation began or was last shortened. What you change in it now is here in your next conversation.",
     "",
-    index.text.trim() === "" ? "(Empty: you have noted nothing yet.)" : index.text,
+    index.unreadable === true
+      ? "(It could not be read as text, so it is not shown. It is not empty: read it with your tools, and if you cannot, tell the person.)"
+      : index.text.trim() === ""
+        ? "(Empty: you have noted nothing yet.)"
+        : index.text,
   ];
   if (index.truncated) {
     lines.push(
