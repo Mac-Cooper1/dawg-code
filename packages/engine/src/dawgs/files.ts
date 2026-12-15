@@ -5,7 +5,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, readdir, rename, rm } from "node:fs/promises";
+import { lstat, open, readdir, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 
 export type FileProblem =
@@ -21,6 +21,15 @@ export type FileRead = { kind: "ok"; bytes: Buffer } | FileProblem;
 export function errorCode(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : "unknown error";
+}
+
+/**
+ * Whether the name on disk is the name asked for, letter by letter. A disk that ignores case gives
+ * `DAWG.JSON` for `dawg.json`; dawg-code never writes such a name, and the sandbox's rules for the
+ * names it does write need not match it, so a file or folder called that is not one of its own.
+ */
+export async function isNamedAsWritten(p: string): Promise<boolean> {
+  return path.basename(await realpath(p)) === path.basename(p);
 }
 
 /** A regular file of at most `max` bytes, or why it is not that. Never throws. */
@@ -44,6 +53,7 @@ export async function readSmallFile(file: string, max: number): Promise<FileRead
       length += bytesRead;
     }
     if (length > opened.size) return { kind: "unreadable", code: "it changed while it was read" };
+    if (!(await isNamedAsWritten(file))) return { kind: "missing" };
     return { kind: "ok", bytes: buffer.subarray(0, length) };
   } catch (error) {
     const code = errorCode(error);
@@ -159,15 +169,35 @@ const TEMPORARY = /^\.(?:dawg\.json|INSTRUCTIONS\.md|chat\.json)\.[0-9a-f]{12}\.
  * replaces whatever is at the name, a link included, without following it.
  */
 export async function replaceFile(file: string, text: string): Promise<void> {
-  const temporary = path.join(
-    path.dirname(file),
-    `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`,
-  );
+  await replaceFiles([[file, text]]);
+}
+
+/**
+ * Review: several files replaced together. Every new text is written beside its file first, and
+ * only then is each renamed into place, so a write that fails (a full disk, a folder where a file
+ * should be) changes none of them. A folder at a name is refused before anything is written: a
+ * rename could not replace it.
+ */
+export async function replaceFiles(files: readonly [file: string, text: string][]): Promise<void> {
+  for (const [file] of files) {
+    const info = await lstat(file).catch(() => null);
+    if (info?.isDirectory() === true) {
+      throw Object.assign(new Error(`${path.basename(file)} is a folder`), { code: "EISDIR" });
+    }
+  }
+  const written: [temporary: string, file: string][] = [];
   try {
-    await writeNewFile(temporary, text);
-    await rename(temporary, file);
+    for (const [file, text] of files) {
+      const temporary = path.join(
+        path.dirname(file),
+        `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`,
+      );
+      await writeNewFile(temporary, text);
+      written.push([temporary, file]);
+    }
+    for (const [temporary, file] of written) await rename(temporary, file);
   } catch (error) {
-    await rm(temporary, { force: true }).catch(() => {});
+    for (const [temporary] of written) await rm(temporary, { force: true }).catch(() => {});
     throw error;
   }
 }

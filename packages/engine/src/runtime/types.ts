@@ -13,7 +13,7 @@ import type {
   TurnStructuredOutput,
   Usage,
 } from "@dawg/protocol";
-import type { ModelClient } from "../contracts/model.ts";
+import type { ModelClient, RequestPriority } from "../contracts/model.ts";
 import type { PermissionEngine } from "../contracts/permissions.ts";
 import type {
   Compactor,
@@ -28,6 +28,7 @@ import type { CallbackHook } from "../hooks/callback.ts";
 import type { IdKind, LoopLimits } from "../loop/types.ts";
 import type { LspManagerOptions } from "../lsp/manager.ts";
 import type { McpManagerOptions } from "../mcp/manager.ts";
+import type { BackgroundBehaviour, GateClock } from "../model/gate.ts";
 import type { SlotPool } from "../model/slots.ts";
 import type { NpmOptions } from "../plugins/fetch-archives.ts";
 import type { GitOptions } from "../plugins/git.ts";
@@ -219,11 +220,26 @@ export interface EngineOptions {
    * here, which auto mode depends on. Tests only; absent: the real check.
    */
   sandboxAvailability?: () => { available: boolean; reason: string | null; warnings: string[] };
+  /**
+   * Phase 6, milestone 10: how background sessions share the model (../model/gate.ts).
+   * `behaviour` is what a foreground request does to background replies in flight ("stop" when
+   * absent), asked for at each decision, so it may change while the engine runs. `clock` is the
+   * time every wait is measured on, for tests.
+   */
+  backgroundWork?: { behaviour?: () => BackgroundBehaviour; clock?: GateClock };
 }
 
 export interface OpenSessionOptions {
   /** What the client that opens the session can answer. Defaults to the engine's. */
   capabilities?: Partial<ClientCapabilities>;
+  /**
+   * Phase 6, milestone 10: "background" for a session that works while nobody watches: its
+   * requests, and those of everything it starts, wait for foreground ones and give way to them.
+   * Default "foreground", except for a session made from a background one that is open (a fork, a
+   * rewind, `/clear`), which is background too. Fixed while the session is open, and not kept
+   * with it. For the engine's own callers: no method or flag sets it.
+   */
+  priority?: RequestPriority;
 }
 
 export interface NewSessionOptions extends OpenSessionOptions {

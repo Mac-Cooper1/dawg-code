@@ -8,6 +8,7 @@
  */
 import type { ModelUsage } from "../../contracts/model.ts";
 import type { AutoModeCallContext, PermissionSubject } from "../../contracts/permissions.ts";
+import type { TimeLimit } from "../../model/deadline.ts";
 import { type AutoVerdict, type ClassifierTarget, classify } from "./classifier.ts";
 import type { AutoModeLists } from "./defaults.ts";
 import { type EventView, personMessages, recentCalls, sessionEdits } from "./input.ts";
@@ -55,6 +56,8 @@ export interface AutoModeJudgeOptions {
   memory?(): readonly MemoryFileView[];
   onUsage?(usage: ModelUsage): void;
   timeoutMs?: number;
+  /** Phase 6, milestone 10: see `ClassifyOptions.limit`. */
+  limit?: TimeLimit;
 }
 
 export function autoModeJudge(options: AutoModeJudgeOptions): AutoModeJudge {
@@ -119,6 +122,7 @@ export function autoModeJudge(options: AutoModeJudgeOptions): AutoModeJudge {
         ...(options.memory === undefined ? {} : { memory: options.memory() }),
         ...(options.onUsage === undefined ? {} : { onUsage: options.onUsage }),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+        ...(options.limit === undefined ? {} : { limit: options.limit }),
       });
     },
   };

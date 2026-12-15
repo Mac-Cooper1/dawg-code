@@ -2,6 +2,7 @@
  * The seams the web tools use: a search service for WebSearch, and the session's utility model
  * for WebFetch's question about a page. See docs/specs/phase-4-compatibility.md, "Web tools".
  */
+import type { RequestWaits } from "./model.ts";
 
 /** What WebSearch asks a search service for. */
 export interface SearchQuery {
@@ -60,6 +61,8 @@ export interface UtilityRequest {
   prompt: string;
   maxOutputTokens: number;
   signal: AbortSignal;
+  /** Phase 6, milestone 10: see `ModelRequest.waits`, for a caller with a time limit. */
+  waits?: RequestWaits;
 }
 
 export interface UtilityModel {

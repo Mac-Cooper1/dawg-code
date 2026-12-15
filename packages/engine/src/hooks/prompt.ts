@@ -9,6 +9,7 @@
  * error. `agent` hooks (./agent.ts) share the prompt and the answer's shape.
  */
 import type { UtilityModel } from "../contracts/web.ts";
+import { type TimeLimit, timeLimit } from "../model/deadline.ts";
 import { untilAborted } from "./abort.ts";
 import type { HandlerRun } from "./output.ts";
 
@@ -86,6 +87,8 @@ export interface PromptHookSpec {
   /** The helper model, or the session's; null when the session has none to lend. */
   model: UtilityModel | null;
   timeoutMs: number;
+  /** Phase 6, milestone 10: how `timeoutMs` is kept; a background session's leaves its waits out. */
+  limit?: TimeLimit;
   signal?: AbortSignal;
   now?: () => number;
 }
@@ -103,8 +106,7 @@ export async function runPromptHook(spec: PromptHookSpec): Promise<HandlerRun> {
     };
   }
   const timer = new AbortController();
-  const timeout = setTimeout(() => timer.abort(), Math.max(1, spec.timeoutMs));
-  timeout.unref?.();
+  const deadline = (spec.limit ?? timeLimit)(Math.max(1, spec.timeoutMs), () => timer.abort());
   const signal =
     spec.signal === undefined ? timer.signal : AbortSignal.any([timer.signal, spec.signal]);
   try {
@@ -114,6 +116,7 @@ export async function runPromptHook(spec: PromptHookSpec): Promise<HandlerRun> {
         prompt: promptWithInput(spec.prompt, spec.input),
         maxOutputTokens: MAX_ANSWER_TOKENS,
         signal,
+        ...(deadline.waits === undefined ? {} : { waits: deadline.waits }),
       }),
       signal,
     );
@@ -135,7 +138,7 @@ export async function runPromptHook(spec: PromptHookSpec): Promise<HandlerRun> {
       durationMs: elapsed(),
     };
   } finally {
-    clearTimeout(timeout);
+    deadline.cancel();
   }
 }
 

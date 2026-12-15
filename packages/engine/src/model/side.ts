@@ -11,6 +11,11 @@
  *   the same request goes to the main model, and `onFallback` says why, so nothing waits on a
  *   helper that is down. Once the helper has started writing its answer, a failure is the
  *   caller's to handle, as with any request.
+ * - Phase 6, milestone 10: a request is sent through its `through`, for the server it goes to (the
+ *   helper's, then the main model's when the helper failed), so each server knows of the requests
+ *   that really reach it. A background one waits there. That wait, the wait for the helper's slot
+ *   and a reply stopped for the person's work are none of the helper's doing: the time a helper
+ *   has to start answering leaves them out, and a stopped reply does not count as its failure.
  * - `endpoint` is the helper's while there is one, so whoever sizes or shapes a side request
  *   (WebFetch's page to the window; the profile's template options) does it for the model that
  *   answers.
@@ -22,6 +27,9 @@ import {
   type ModelRequest,
   type ModelStreamEvent,
 } from "../contracts/model.ts";
+import { isPreempted } from "./background.ts";
+import { firmTimeLimit, limitWithoutWaits } from "./deadline.ts";
+import { type GateClock, realGateClock } from "./gate.ts";
 import { type SlotScheduler, scheduledClient } from "./slots.ts";
 
 /** One place a side request can go. */
@@ -51,6 +59,8 @@ export interface SideClientOptions {
    * helper that was unloaded while idle.
    */
   firstEventTimeoutMs?: number;
+  /** Phase 6, milestone 10: the time a background request's share of that is kept on, for tests. */
+  clock?: GateClock;
 }
 
 export const SIDE_FIRST_EVENT_TIMEOUT_MS = 60_000;
@@ -60,6 +70,7 @@ const SIDE_OWNER = "side";
 
 export function sideClient(options: SideClientOptions): ModelClient {
   return {
+    picksServer: true,
     get endpoint() {
       return options.endpoint();
     },
@@ -75,8 +86,8 @@ function onRoute(route: SideRoute, request: ModelRequest): AsyncIterable<ModelSt
       ? route.client
       : scheduledClient(route.client, route.scheduler, { owner: SIDE_OWNER });
   // A slot named by the caller belongs to some other server; the route's scheduler picks one.
-  const { slot: _slot, ...rest } = request;
-  return client.stream(rest);
+  const { slot: _slot, through, ...rest } = request;
+  return (through?.(client) ?? client).stream(rest);
 }
 
 /** Events that are part of the answer itself, after which the request cannot move. */
@@ -96,23 +107,23 @@ async function* streamSide(
       request.signal === undefined
         ? giveUp.signal
         : AbortSignal.any([request.signal, giveUp.signal]);
-    let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(
-      () => giveUp.abort(),
-      timeoutMs,
-    );
+    const limit =
+      request.priority === "background"
+        ? limitWithoutWaits(options.clock ?? realGateClock, request.waits)
+        : firmTimeLimit;
+    const firstEvent = limit(timeoutMs, () => giveUp.abort());
+    const { waits } = firstEvent;
+    const sent = { ...request, signal, ...(waits === undefined ? {} : { waits }) };
     let answering = false;
     try {
-      for await (const event of onRoute(helper, { ...request, signal })) {
-        if (timer !== undefined) {
-          clearTimeout(timer);
-          timer = undefined;
-        }
+      for await (const event of onRoute(helper, sent)) {
+        firstEvent.cancel();
         if (isAnswer(event)) answering = true;
         yield event;
       }
       return;
     } catch (error) {
-      if (request.signal?.aborted === true || answering) throw error;
+      if (request.signal?.aborted === true || answering || isPreempted(error)) throw error;
       const problem = giveUp.signal.aborted
         ? `no answer within ${Math.round(timeoutMs / 1000)} s`
         : error instanceof Error
@@ -120,7 +131,7 @@ async function* streamSide(
           : String(error);
       options.onFallback?.(problem);
     } finally {
-      if (timer !== undefined) clearTimeout(timer);
+      firstEvent.cancel();
     }
   }
   if (request.signal?.aborted === true) {

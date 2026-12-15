@@ -12,6 +12,7 @@ import type {
   PermissionResponse,
   SubagentLabel,
 } from "@dawg/protocol";
+import type { RequestWaits } from "../contracts/model.ts";
 import type { PermissionState } from "../contracts/permissions.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool, ElicitationRequest } from "../contracts/tools.ts";
@@ -58,6 +59,11 @@ export interface SubagentRole {
    * request time and edits add to. Absent: its own only.
    */
   work?: SessionWork;
+  /**
+   * Phase 6, milestone 10: told of every wait of its requests for the model, when it works for
+   * something with a time limit (an agent hook's check, in a background session). Absent: nobody.
+   */
+  waits?: RequestWaits;
   /** Raises its permission request in the parent session, labelled with it. */
   askPermission(
     request: PermissionRequest,

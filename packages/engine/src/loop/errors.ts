@@ -54,6 +54,9 @@ export function errorInfoFrom(error: unknown): ErrorInfo {
       case "unavailable":
         // The provider's own sentence, for the person; there is nothing more to show.
         return errorInfo("model_unavailable", error.message, null, error.retryable);
+      case "preempted":
+        // Never shown: whoever asked sends the request again (Phase 6, milestone 10).
+        return errorInfo("other", "The request gave way to other work.", detail, true);
     }
   }
   if (error instanceof SessionStoreError) {

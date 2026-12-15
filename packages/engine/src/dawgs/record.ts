@@ -19,6 +19,10 @@
  *   and a change is written over that (`changedRecord`), never from what was parsed.
  * - `v` goes up only when an older dawg-code would misread a record. One above 1 is "newer"; a
  *   record that is not valid is "broken". Neither is ever written over.
+ * - Review: a field added later may hold only numbers JSON and JavaScript both keep exactly:
+ *   integers within 2^53 and decimals of ordinary size. A version that does not know the field
+ *   writes others back as it reads them: 12345678901234567890 as 12345678901234567000, and 1e400
+ *   as null. Text, booleans, null, lists and objects come back as they were.
  */
 import {
   checkDawgLine,
@@ -121,7 +125,7 @@ export const DawgRecordSchema = z.object({
   rules: RulesSchema.prefault({}),
   budgets: BudgetsSchema.prefault({}),
   model: entry.nullable().default(null),
-  effort: EffortSchema.nullable().default(null),
+  effort: EffortSchema.and(entry).nullable().default(null),
   paused: z.boolean().default(false),
   createdBy: CreatedBySchema.default({ kind: "person" }),
   /** Milestone 2: its main chat, by session id. One that cannot be an id is as good as none. */
@@ -222,19 +226,20 @@ export type DawgChange = Partial<
 
 /**
  * A record with a change written over it, and everything else in it as it was read. Null when the
- * change changes nothing.
+ * change changes nothing, unless something beside the record did (`touched`).
  */
 export function changedRecord(
   stored: StoredDawg,
   change: DawgChange,
   now: number,
+  touched: boolean,
 ): StoredDawg | null {
   const given = Object.entries(change).filter(([, value]) => value !== undefined);
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const record: Record<string, unknown> = stored.record;
   const next: Record<string, unknown> = {};
   for (const [field, value] of given) if (!same(record[field], value)) next[field] = value;
-  if (Object.keys(next).length === 0) return null;
+  if (Object.keys(next).length === 0 && !touched) return null;
   // A field of the picture this version does not know stays, while it is the same kind.
   const before = stored.raw.picture;
   if (isObject(next.picture) && isObject(before) && before.kind === next.picture.kind) {

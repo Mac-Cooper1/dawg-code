@@ -14,6 +14,7 @@ import { defaultSandboxSettings, type PermissionRule, type SandboxSettings } fro
 import type { CommandSandbox, CompatSource } from "@dawg/protocol";
 import type { CommandSandboxPlan } from "../contracts/permissions.ts";
 import type { SessionStateBag } from "../contracts/tools.ts";
+import { dawgWriteEntries } from "./dawgs.ts";
 import { isExcludedCommand } from "./excluded.ts";
 import { rulesForSandbox } from "./rules.ts";
 import type { SandboxHost, WrappedCommand } from "./runtime.ts";
@@ -28,6 +29,8 @@ export interface SessionSandboxOptions {
   /** The session's permission rules, as they are now. */
   rules(): { allow: readonly PermissionRule[]; deny: readonly PermissionRule[] };
   homeDir: string;
+  /** Phase 6: the data root, whose dawgs' records no command may write (./dawgs.ts). */
+  dataRoot?: string;
   /**
    * Whether the person has approved the code and hosts of one of the project's files (the
    * engine's trust store, `CodeTrust.allows`). Hosts a project's files list reach the sandbox's
@@ -198,6 +201,8 @@ export class SessionSandbox {
       ...fromRules.denyWrite,
       ...workingDirectories.flatMap(protectedWriteEntries),
     ];
+    const { dataRoot } = this.#options;
+    if (dataRoot !== undefined) denyWrite.push(...dawgWriteEntries(dataRoot, workingDirectories));
     if (host.installDir !== null) denyWrite.push({ path: host.installDir, literal: true });
     // The runtime keeps a few places writable for its own convenience: its default temp folder
     // (dawg gives commands one of its own) and two log folders in the home folder. Writes go to

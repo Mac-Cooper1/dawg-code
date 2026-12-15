@@ -47,9 +47,10 @@ import { SessionStoreError } from "../session/errors.ts";
 import { acquireLock, type LockHandle } from "../session/lock.ts";
 import {
   errorCode,
+  isNamedAsWritten,
   readSmallFile,
   removeTemporaryFiles,
-  replaceFile,
+  replaceFiles,
   utf8,
   writeNewFile,
 } from "./files.ts";
@@ -93,7 +94,8 @@ const invalid = (message: string) => new DawgError("InvalidParams", message);
 const refused = (message: string) => new DawgError("InvalidState", message);
 
 export type NewDawg = ParsedParams<"dawg.create">;
-export type DawgEdit = Omit<ParsedParams<"dawg.update">, "dawgId">;
+/** The fields to change, and the instructions with them where both change at once. */
+export type DawgEdit = Omit<ParsedParams<"dawg.update">, "dawgId"> & { instructions?: string };
 
 export interface DawgListing {
   /** In the order they were made. */
@@ -120,6 +122,8 @@ export interface DawgStoreOptions {
   now?: () => number;
   /** For tests: the next id. */
   newId?: () => string;
+  /** How long a write waits for another process's to end. Default 10 seconds. */
+  lockWaitMs?: number;
 }
 
 /**
@@ -150,11 +154,13 @@ export class DawgStore {
   readonly dir: string;
   readonly #now: () => number;
   readonly #newId: () => string;
+  readonly #lockWaitMs: number;
 
   constructor(options: DawgStoreOptions) {
     this.dir = path.join(options.dataRoot, DAWGS_DIR);
     this.#now = options.now ?? Date.now;
     this.#newId = options.newId ?? randomId;
+    this.#lockWaitMs = options.lockWaitMs ?? LOCK_WAIT_MS;
   }
 
   /** A dawg's folder. Throws for anything that is not an id, since ids come from outside. */
@@ -200,6 +206,8 @@ export class DawgStore {
    */
   async find(text: string): Promise<RecordRead> {
     const written = text.trim();
+    // An id with an "@" too, as the help says: no handle can look like one.
+    const bare = written.replace(/^@/, "");
     const { dawgs, unreadable } = await this.list();
     const all: { id: string; handle: string | null; read: RecordRead }[] = [
       ...dawgs.map((dawg) => ({
@@ -213,7 +221,7 @@ export class DawgStore {
         read: { kind: "unreadable" as const, dawg },
       })),
     ];
-    const byId = all.find(({ id }) => id === written);
+    const byId = all.find(({ id }) => id === bare);
     if (byId !== undefined) return byId.read;
     const handle = writtenDawgHandle(written);
     const found = all.filter((dawg) => dawg.handle === handle);
@@ -226,7 +234,10 @@ export class DawgStore {
       );
     }
     const [only] = found;
-    if (only === undefined) throw invalid(WORDS.noSuchHandle(visibleLine(handle, 40)));
+    if (only === undefined) {
+      if (DAWG_ID_PATTERN.test(bare)) throw invalid(WORDS.noSuchId(bare));
+      throw invalid(WORDS.noSuchHandle(visibleLine(handle, 40)));
+    }
     return only.read;
   }
 
@@ -375,6 +386,7 @@ export class DawgStore {
       mode: edit.mode,
       paused: edit.paused,
     };
+    const instructions = optional(edit.instructions, checkedInstructions);
     // Looked for first, so a change to no dawg leaves nothing behind.
     await this.get(id);
     return this.#write(async () => {
@@ -384,29 +396,31 @@ export class DawgStore {
       if (handle !== undefined && handle !== stored.record.handle) {
         if (handlesOf(dawgs, unreadable).has(handle)) throw invalid(WORDS.handleTaken(handle));
       }
-      const next = changedRecord(stored, change, this.#now());
+      let rewrite = false;
+      if (instructions !== undefined) {
+        const before = await this.instructions(id);
+        rewrite = before.problem !== null || before.text !== instructions;
+      }
+      const next = changedRecord(stored, change, this.#now(), rewrite);
       if (next === null) return stored;
-      await this.#replace(id, RECORD_FILE, textOf(next));
+      const folder = this.folder(id);
+      const files: [string, string][] = [[path.join(folder, RECORD_FILE), textOf(next)]];
+      // The instructions first: a record that says it changed is never left without them.
+      if (rewrite) files.unshift([path.join(folder, INSTRUCTIONS_FILE), instructions ?? ""]);
+      await removeTemporaryFiles(folder);
+      try {
+        await replaceFiles(files);
+      } catch (error) {
+        if (errorCode(error) !== "EISDIR") throw error;
+        throw refused(WORDS.instructionsFile({ kind: "not-a-file" }));
+      }
       return next;
     });
   }
 
   /** Replaces a dawg's instructions. */
-  async setInstructions(id: string, text: string): Promise<StoredDawg> {
-    const instructions = checkedInstructions(text);
-    await this.get(id);
-    return this.#write(async () => {
-      const stored = await this.get(id);
-      const before = await this.instructions(id);
-      if (before.problem === null && before.text === instructions) return stored;
-      const now = this.#now();
-      const raw = { ...stored.raw, updatedAt: now };
-      const next: StoredDawg = { record: { ...stored.record, updatedAt: now }, raw };
-      const record = textOf(next);
-      await this.#replace(id, INSTRUCTIONS_FILE, instructions);
-      await this.#replace(id, RECORD_FILE, record);
-      return next;
-    });
+  setInstructions(id: string, instructions: string): Promise<StoredDawg> {
+    return this.update(id, { instructions });
   }
 
   /**
@@ -463,7 +477,7 @@ export class DawgStore {
   /** Whether the `dawgs` folder is there. Throws when something else is in its place. */
   async #exists(): Promise<boolean> {
     try {
-      if ((await lstat(this.dir)).isDirectory()) return true;
+      if ((await lstat(this.dir)).isDirectory() && (await isNamedAsWritten(this.dir))) return true;
     } catch (error) {
       if (["ENOENT", "ENOTDIR"].includes(errorCode(error))) return false;
       throw error;
@@ -492,13 +506,10 @@ export class DawgStore {
     if (info.isSymbolicLink()) return broken(id, WORDS.folderIsLink);
     if (!info.isDirectory()) return broken(id, WORDS.folderIsNoFolder);
     const read = await readSmallFile(path.join(folder, RECORD_FILE), MAX_RECORD_BYTES);
+    // Review: a dawg being deleted loses its folder between the two looks. That is no broken
+    // record, only one that is gone.
+    if (read.kind === "missing" && (await lstat(folder).catch(() => null)) === null) return null;
     return parseRecord(id, read);
-  }
-
-  async #replace(id: string, file: string, text: string): Promise<void> {
-    const folder = this.folder(id);
-    await removeTemporaryFiles(folder);
-    await replaceFile(path.join(folder, file), text);
   }
 
   async #write<T>(change: () => Promise<T>): Promise<T> {
@@ -516,7 +527,7 @@ export class DawgStore {
   }
 
   async #lock(): Promise<LockHandle> {
-    const deadline = Date.now() + LOCK_WAIT_MS;
+    const deadline = Date.now() + this.#lockWaitMs;
     for (;;) {
       try {
         return await acquireLock(path.join(this.dir, LOCK_FILE), "The dawgs folder");
@@ -586,7 +597,10 @@ function checkedModel(model: string | null): string | null {
 }
 
 function checkedEffort(effort: string | null): string | null {
-  if (effort !== null && !EffortSchema.safeParse(effort).success) throw invalid(WORDS.effortName);
+  if (effort === null) return null;
+  if (!usableEntry(effort) || !EffortSchema.safeParse(effort).success) {
+    throw invalid(WORDS.effortName);
+  }
   return effort;
 }
 
