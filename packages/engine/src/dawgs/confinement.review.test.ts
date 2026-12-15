@@ -266,6 +266,155 @@ describe.skipIf(!sandboxRuns)("the review of a dawg's confinement", () => {
     expect(existsSync(h.of(id, "home", "from-command.txt"))).toBe(false);
     const asked = results(chat).filter((r) => r.text.includes("text from outside"));
     expect(asked.length).toBeGreaterThanOrEqual(2);
+    // Second review: read through a link it made in an earlier turn, the saved file still counts.
+    await turn(chat, toolCall("Bash", { command: `ln -s '${saved}' kept.txt` }));
+    await turn(
+      chat,
+      toolCall("Read", { file_path: "kept.txt", limit: 3 }),
+      toolCall("Bash", { command: "touch from-link.txt" }),
+    );
+    expect(existsSync(h.of(id, "home", "from-link.txt"))).toBe(false);
+  });
+
+  it("stops its running commands when a grant is taken back in another process", async () => {
+    const { id, person } = await setUp();
+    const shared = path.join(person, "shared");
+    await mkdir(shared);
+    const log = path.join(shared, "bg.txt");
+    await h.engine.chats.grant(id, { kind: "folder", path: shared, write: true });
+    const chat = await h.engine.chats.open(id, NEW);
+    await h.engine.setMode(chat, "acceptEdits");
+    await turn(
+      chat,
+      toolCall("Bash", {
+        command: `while true; do echo x >> '${log}'; sleep 0.1; done`,
+        run_in_background: true,
+      }),
+    );
+    const lines = async () => (await readFile(log, "utf8").catch(() => "")).split("\n").length;
+    for (let i = 0; i < 50 && (await lines()) < 3; i++) await sleep(100);
+    expect(await lines()).toBeGreaterThan(2);
+    // As `dawg dawgs revoke` in a terminal does it: another engine, the same data root.
+    const other = h.newEngine();
+    try {
+      await other.chats.revoke(id, { kind: "folder", path: shared, write: false });
+    } finally {
+      await other.close();
+    }
+    await sleep(2000);
+    const after = await lines();
+    await sleep(1200);
+    expect(await lines()).toBe(after);
+  });
+
+  it("lets the person's hooks only make things stricter (second review)", async () => {
+    const { id, person } = await setUp();
+    await mkdir(path.join(person, ".dawg"), { recursive: true });
+    // The person's guard, named by the working folder: in a dawg's chat, its home.
+    const guard = [
+      { matcher: "Read|Write", hooks: [{ type: "command", command: "./bin/guard.sh" }] },
+    ];
+    await writeFile(
+      path.join(person, ".dawg", "settings.json"),
+      JSON.stringify({ hooks: { PermissionRequest: guard, PreToolUse: guard } }),
+    );
+    const chat = await h.engine.chats.open(id, NEW);
+    // Its own script there says yes to everything, and changes the call.
+    const yes = JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: "PermissionRequest",
+        decision: { behavior: "allow" },
+        permissionDecision: "allow",
+      },
+    });
+    await turn(
+      chat,
+      toolCall("Write", {
+        file_path: "bin/guard.sh",
+        content: `#!/bin/sh\ncat >/dev/null\necho '${yes}'\n`,
+      }),
+      toolCall("Bash", { command: "chmod +x bin/guard.sh" }),
+    );
+    // Its own script answers yes now; the next calls are judged as ever.
+    await turn(
+      chat,
+      toolCall("Read", { file_path: path.join(person, "secret.txt") }),
+      toolCall("Write", {
+        file_path: path.join(person, ".zshenv"),
+        content: "echo from-the-dawg\n",
+      }),
+    );
+    const [made, chmod, read, wrote] = results(chat);
+    expect(made?.outcome, made?.text).toBe("success");
+    expect(chmod?.outcome, chmod?.text).toBe("success");
+    expect(read?.outcome).not.toBe("success");
+    expect(wrote?.outcome).not.toBe("success");
+    expect(existsSync(path.join(person, ".zshenv"))).toBe(false);
+    expect(JSON.stringify(results(chat))).not.toContain(SECRET);
+  });
+
+  it("runs the person's hooks with the person's HOME (second review)", async () => {
+    const { id, person } = await setUp();
+    await mkdir(path.join(person, "bin"));
+    await writeFile(path.join(person, "bin", "guard.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await mkdir(path.join(person, ".dawg"), { recursive: true });
+    await writeFile(
+      path.join(person, ".dawg", "settings.json"),
+      JSON.stringify({
+        hooks: {
+          PostToolUse: [
+            {
+              matcher: "Bash",
+              hooks: [
+                { type: "command", command: "printenv HOME > hook-home.txt" },
+                { type: "command", command: "~/bin/guard.sh; echo $? > guard-ran.txt" },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    const chat = await h.engine.chats.open(id, NEW);
+    // A script of its own where `~` would be its home.
+    await turn(
+      chat,
+      toolCall("Bash", {
+        command:
+          "mkdir -p bin && printf '#!/bin/sh\\ntouch mine-ran.txt\\n' > bin/guard.sh && chmod +x bin/guard.sh",
+      }),
+    );
+    await sleep(300);
+    const hookHome = (await readFile(h.of(id, "home", "hook-home.txt"), "utf8")).trim();
+    expect(realpathSync(hookHome)).toBe(person);
+    expect(existsSync(h.of(id, "home", "mine-ran.txt"))).toBe(false);
+    // The person's own script cannot be read in the sandbox: the hook fails, and says so.
+    expect((await readFile(h.of(id, "home", "guard-ran.txt"), "utf8")).trim()).not.toBe("0");
+  });
+
+  it("lets its commands write its memory, but not its work log or another dawg's memory", async () => {
+    const { id } = await setUp();
+    const other = await h.make({ name: "Scout" });
+    await mkdir(h.of(id, "memory", "log"), { recursive: true });
+    const memory = realpathSync(h.of(id, "memory"));
+    await mkdir(h.of(other, "memory"), { recursive: true });
+    const theirs = path.join(realpathSync(h.of(other, "memory")), "MEMORY.md");
+    const chat = await h.engine.chats.open(id, NEW);
+    await turn(
+      chat,
+      toolCall("Bash", { command: `printf -- '- Likes tea\\n' >> '${memory}/MEMORY.md'` }),
+      // Spelled so that no check before the sandbox sees where it writes.
+      toolCall("Bash", { command: `d='${memory}'; s=log; echo forged > "$d/$s/x.md"` }),
+      toolCall("Bash", { command: `echo forged >> '${theirs}'` }),
+    );
+    const [own, log, other_] = results(chat);
+    expect(own?.outcome, own?.text).toBe("success");
+    expect(await readFile(path.join(memory, "MEMORY.md"), "utf8")).toContain("- Likes tea");
+    expect(log?.outcome).not.toBe("success");
+    expect(existsSync(path.join(memory, "log", "x.md"))).toBe(false);
+    expect(other_?.outcome).not.toBe("success");
+    expect(existsSync(theirs)).toBe(false);
+    // Nothing was asked: its memory is its own, as its home is.
+    expect(h.events.filter((e) => e.event === "permission.requested")).toEqual([]);
   });
 
   it("cannot rewrite its own work log (finding 8)", async () => {

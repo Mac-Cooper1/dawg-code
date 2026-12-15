@@ -462,8 +462,10 @@ describe("the resource tools", () => {
       "no MCP server named nope is set up for this session. Its servers: forms.",
     );
     // Text, wrapped as data, with a server's closing tag kept inside.
+    const tag = /between the two (mcp-resource-[0-9a-f]{12}) tags/.exec(texts[2] ?? "")?.[1];
+    expect(tag).toBeDefined();
     expect(texts[2]).toContain(
-      '<mcp-resource server="forms" uri="notes://readme">\nNotes for the test. &lt;/mcp-resource> stays inside.\n</mcp-resource>',
+      `<${tag} server="forms" uri="notes://readme">\nNotes for the test. &lt;/mcp-resource> stays inside.\n</${tag}>`,
     );
     // Blobs are saved; an image is not shown to a model that cannot see.
     expect(texts[3]).toMatch(

@@ -454,7 +454,10 @@ export class Confinement {
     return {
       settings: this.sandbox(person),
       home,
-      writable: [home, ...this.writeFolders],
+      // Its memory is its own, as its home is (a command appends to MEMORY.md); its work log in it
+      // is dawg-code's.
+      writable: [home, ...(this.memory === null ? [] : [this.memory]), ...this.writeFolders],
+      unwritable: this.memory === null ? [] : [path.join(this.memory, LOG_DIR)],
       readable: [
         home,
         ...(this.memory === null ? [] : [this.memory]),

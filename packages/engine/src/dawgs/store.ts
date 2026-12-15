@@ -246,6 +246,14 @@ export class DawgStore {
     return { text, problem: null };
   }
 
+  /**
+   * Milestone 3 (review): what to compare to tell whether one dawg's record changed, for its open
+   * chats (./chats.ts): another process may take a grant back.
+   */
+  recordStamp(id: string): Promise<string> {
+    return stampOf(path.join(this.dir, id, RECORD_FILE));
+  }
+
   /** What to compare to tell whether anything changed, for whoever watches (./roster.ts). */
   async stamps(): Promise<Map<string, DawgStamp>> {
     const ids = await this.#ids();

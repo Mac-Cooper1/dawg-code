@@ -579,8 +579,10 @@ keeps a `ConfinedSession` (`../dawgs/confined-session.ts`) that it asks at each 
 - **Off** in a dawg's session: git for the context (`environment` with `git: false`), worktrees
   (`worktreesOff`), language servers, the preview, file checkpoints, workflows from its folders or
   a file, and an editor's access (`setClientAccess` throws). Command hooks run in its sandbox
-  (`SessionHooksOptions.wrap`). A grant taken back stops its background commands and monitors,
-  drops their hosts, and stops a running turn (`confinementChanged(true)`).
+  (`SessionHooksOptions.wrap`) with the person's HOME, and only make things stricter
+  (`stricterOnly`). A grant taken back, here or in another process (`DawgChats` looks at an open
+  dawg's record stamp four times a second), stops its background commands and monitors, drops their
+  hosts, and stops a running turn (`confinementChanged(true)`).
 - **MCP:** the chat's view holds the person's own servers in the record (`SessionMcp`'s `only`),
   reached through `ToolSearch` and `CallMcpTool`. `engine.chats.grant` and `revoke` write the record
   and call `confinementChanged()` on the dawg's open chats.
