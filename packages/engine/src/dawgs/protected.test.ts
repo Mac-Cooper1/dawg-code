@@ -207,6 +207,29 @@ describe.skipIf(!onMac)("a sandboxed command", () => {
     expect((await store.instructions(ID)).text).toBe("");
   });
 
+  it("cannot touch the changes kept to a dawg's memory, from the dawg's folder (milestone 5)", async () => {
+    await start({ script: RUN }, {});
+    const folder = path.join(store.dir, ID);
+    const changes = path.join(folder, "memory-changes");
+    const kept = path.join(changes, "1700000000000-c-0a1b2c3d4e5f.json");
+    await mkdir(path.join(folder, ".dawg"), { recursive: true });
+    await mkdir(changes, { recursive: true });
+    await writeFile(path.join(folder, ".dawg", "settings.local.json"), JSON.stringify(SANDBOX));
+    await writeFile(kept, "{}\n");
+    await opaque(folder, [
+      "echo x > memory-changes/1700000000000-c-0a1b2c3d4e5f.json",
+      "echo x > memory-changes/c-0a1b2c3d4e5f.before",
+      "rm -rf memory-changes",
+      "mv memory-changes gone",
+      "echo mine > notes.md",
+    ]);
+    expect(await turn(folder)).toEqual([]);
+    expect(await readFile(path.join(folder, "notes.md"), "utf8")).toBe("mine\n");
+    expect(await readFile(kept, "utf8")).toBe("{}\n");
+    expect(existsSync(path.join(changes, "c-0a1b2c3d4e5f.before"))).toBe(false);
+    expect(existsSync(path.join(folder, "gone"))).toBe(false);
+  });
+
   it("cannot write the record of the dawg whose folder it works in", async () => {
     await start({ script: RUN }, {});
     const folder = path.join(store.dir, ID);

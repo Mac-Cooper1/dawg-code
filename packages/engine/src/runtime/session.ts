@@ -918,6 +918,12 @@ export class SessionRuntime {
       if (this.#frozen) return;
       this.#log.emit(event, fields);
     };
+    // Phase 6, milestone 5: what a chat's dawg remembers is said in the chat's transcript.
+    this.#dawg?.attach({
+      sessionId: this.id,
+      title: () => this.#title,
+      tell: (fields) => this.#emit("memory.changed", fields),
+    });
     this.#log.subscribe((event) => ctx.publish(event));
     this.#log.subscribe((event) => this.#work.countEdit(event));
     getBackgroundTasks(this.#bag).onUpdated((info) => {
@@ -1753,6 +1759,8 @@ export class SessionRuntime {
     if (result.stopReason === "error" && result.error !== null) {
       this.#stopFailureHooks(turnId, result.error);
     }
+    // Phase 6, milestone 5: a batch the turn never finished may have changed a dawg's memory.
+    await this.#dawg?.turnEnded(turnId, result.stopReason === "completed");
     const durationMs = Math.max(0, this.#ctx.clock() - startedAt);
     const answer = this.#outputTurn?.outcome();
     this.#outputTurn = null;
@@ -3707,11 +3715,9 @@ export class SessionRuntime {
   async #afterToolBatch(executed: readonly ExecutedCall[]): Promise<void> {
     // Round 9: whether a file tool changed files this turn, for `autoVerify` (../preview).
     this.#autoVerify?.noteBatch(this.activeTurnId, executed);
-    // Phase 6: what a dawg reads and writes of its own memory is no news to it.
-    await this.#dawg?.touched(
-      executed.flatMap(({ touched }) => [...touched.read, ...touched.written]),
-      executed.flatMap(({ call, durationMs }) => (durationMs === null ? [] : [call.name])),
-    );
+    // Phase 6: what a dawg reads and writes of its own memory is no news to it, and what it
+    // changed there is kept, to show and undo (milestone 5).
+    await this.#dawg?.touched(executed, this.activeTurnId);
     for (const e of executed) {
       for (const file of [...e.touched.read, ...e.touched.written]) {
         const batch = await this.#instructions.forFile(file);
@@ -4802,7 +4808,7 @@ export class SessionRuntime {
   async #dawgTurn(dawg: DawgRole): Promise<void> {
     if (!dawg.used) {
       await this.#renewDawg(dawg);
-      await dawg.begin();
+      for (const text of await dawg.begin()) this.#queuedNotes.push({ type: "text", text });
     } else {
       for (const text of await dawg.news()) this.#queuedNotes.push({ type: "text", text });
     }

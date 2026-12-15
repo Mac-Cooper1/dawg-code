@@ -383,3 +383,45 @@ describe("what is not a record", () => {
     expect(why(decide(editing(`${REX}/memory/../dawg.json`), input))).toBe("dawgs");
   });
 });
+
+describe("the changes kept to a dawg's memory (milestone 5)", () => {
+  const CHANGES = `${REX}/memory-changes`;
+  const KEPT = [`${CHANGES}/1700000000000-c-0a1b2c3d4e5f.json`, `${CHANGES}/c-0a1b2c3d4e5f.before`];
+
+  it.each(KEPT)("%s needs the person, whatever is allowed, even beside its memory", (file) => {
+    const input = {
+      mode: "acceptEdits" as const,
+      allow: ALLOW,
+      memoryDirectories: [`${REX}/memory`],
+    };
+    for (const subject of [
+      editing(file),
+      editing(`${REX}/memory/../memory-changes/${file.split("/").at(-1)}`),
+      running(`echo {} > ${file}`),
+      running(`rm ${file}`),
+      running(`rm ${CHANGES}/*`),
+    ]) {
+      const decision = decide(subject, input);
+      expect([decision.behavior, why(decision)], JSON.stringify(subject)).toEqual(["ask", "dawgs"]);
+    }
+  });
+
+  it("cannot be made, filled, emptied or moved as a folder without asking", () => {
+    for (const command of [
+      `mkdir -p ${CHANGES}`,
+      `mv ${CHANGES} elsewhere`,
+      `rm -rf ${CHANGES}`,
+      `cp evil ${CHANGES}/`,
+      `ln -s ../evil ${CHANGES}`,
+    ]) {
+      const decision = decide(running(command), { mode: "acceptEdits", allow: ALLOW });
+      expect([decision.behavior, why(decision)], command).toEqual(["ask", "dawgs"]);
+    }
+  });
+
+  it("is nothing special elsewhere", () => {
+    for (const file of [`${REX}/home/memory-changes/a.json`, `${PROJECT}/memory-changes/a.json`]) {
+      expect(decide(editing(file), { mode: "acceptEdits" }).behavior, file).toBe("allow");
+    }
+  });
+});

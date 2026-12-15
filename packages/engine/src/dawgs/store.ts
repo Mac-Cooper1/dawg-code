@@ -126,6 +126,11 @@ export interface DawgListing {
 export interface DawgStamp {
   record: string;
   instructions: string;
+  /**
+   * Milestone 5: its memory. Every change a chat keeps adds a file to `memory-changes`, wherever
+   * it was made; the index and the folder's own stamp catch the rest that a look can.
+   */
+  memory?: string;
 }
 
 export interface DawgInstructions {
@@ -313,6 +318,13 @@ export class DawgStore {
           {
             record: await stampOf(path.join(folder, RECORD_FILE)),
             instructions: await stampOf(path.join(folder, INSTRUCTIONS_FILE)),
+            memory: (
+              await Promise.all(
+                ["memory-changes", "memory", path.join("memory", "MEMORY.md")].map((name) =>
+                  stampOf(path.join(folder, name)),
+                ),
+              )
+            ).join("|"),
           },
         ];
       }),

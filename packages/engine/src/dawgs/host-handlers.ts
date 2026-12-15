@@ -67,6 +67,12 @@ type DawgHandlers = Pick<
   | "dawg.setSettings"
   | "dawg.setPicture"
   | "dawg.picture"
+  | "dawg.memory"
+  | "dawg.memory.read"
+  | "dawg.memory.write"
+  | "dawg.memory.undo"
+  | "dawg.about"
+  | "dawg.setAbout"
 >;
 
 function settingsResult({ settings, problem }: StoredSettings): MethodResult<"dawg.settings"> {
@@ -125,5 +131,13 @@ export function dawgHandlers(
     "dawg.picture": async ({ dawgId }) => ({
       image: (await store.picture(dawgId))?.toString("base64") ?? null,
     }),
+    // Milestone 5: memory in the tab (./memory-book.ts).
+    "dawg.memory": ({ dawgId }) => chats.memory.view(dawgId),
+    "dawg.memory.read": ({ dawgId, page }) => chats.memory.read(dawgId, page),
+    "dawg.memory.write": ({ dawgId, name, text, version }) =>
+      chats.memory.write(dawgId, name, text, version),
+    "dawg.memory.undo": ({ dawgId, changeId }) => chats.memory.undo(dawgId, changeId),
+    "dawg.about": () => chats.memory.about(),
+    "dawg.setAbout": ({ text, version }) => chats.memory.setAbout(text, version),
   };
 }

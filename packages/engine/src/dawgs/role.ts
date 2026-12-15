@@ -9,13 +9,14 @@
  * reaches the model as a note at the next turn, and what was sent is never changed.
  */
 import path from "node:path";
-import type { Dawg } from "@dawg/protocol";
+import type { Dawg, DawgMemoryChange, EventPayloadInput } from "@dawg/protocol";
 import { SubagentManager } from "../agents/manager.ts";
 import { MEMORY_TOOLS, realPathOf } from "../agents/memory.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import type { PromptPrefix } from "../contracts/prompt.ts";
 import type { AnyTool } from "../contracts/tools.ts";
-import type { MemoryIndex } from "../memory/index.ts";
+import type { ExecutedCall } from "../loop/executor.ts";
+import { MEMORY_MAX_BYTES, MEMORY_MAX_LINES, type MemoryIndex } from "../memory/index.ts";
 import { PREVIEW_TOOLS } from "../preview/tools.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
 import { ALL_GUIDANCE_TEXT } from "../prompt/guidance.ts";
@@ -23,10 +24,12 @@ import { skillTool } from "../skills/tool.ts";
 import { CODE_TOOLS, CORE_TOOLS, SCHEDULING_TOOLS, WEB_TOOLS } from "../tools/index.ts";
 import { INTERACTIVE_TOOLS } from "../tools/interactive/index.ts";
 import { type ChatState, prefixOf, readChatState, writeChatState } from "./chat-state.ts";
-import { DAWG_CORE, memoryChangedNote, memoryText, movedNote, ownText } from "./core.ts";
+import { DAWG_CORE, memoryChangedNote, memoryText, movedNote, ownText, tidyNote } from "./core.ts";
 import { readStart } from "./files.ts";
 import { HOME_DIR, isItself, MEMORY_DIR } from "./folders.ts";
-import { digestOf, logSummary, readIndex } from "./memory.ts";
+import { type DawgIndex, digestOf, logSummary, readIndex } from "./memory.ts";
+import type { ChatPlace, DawgMemoryBook } from "./memory-book.ts";
+import { compareNotes, lookAtNotes, type NoteState, type NotesState } from "./memory-notes.ts";
 import type { DawgRecord } from "./record.ts";
 import type { DawgStore } from "./store.ts";
 import { CHAT } from "./words.ts";
@@ -36,6 +39,18 @@ export const ABOUT_FILE = "ABOUT.md";
 const MAX_ABOUT_BYTES = 8 * 1024;
 /** Tools that change files without saying which; MCP tools are such too. */
 const UNTOLD = new Set(["Bash", "Monitor", "Skill", "Agent"]);
+/** Milestone 5: the index is near what a prompt shows of it from this share of either limit on. */
+const NEAR = 0.9;
+/** Milestone 5: what a chat keeps of how it told its changes: as many as are kept. */
+const MAX_TOLD = 200;
+
+/** Milestone 5: what a role needs of the session it is the chat of. */
+export interface ChatSession {
+  sessionId: string;
+  title(): string | null;
+  /** Emits `memory.changed` in the chat. */
+  tell(fields: Omit<EventPayloadInput<"memory.changed">, "sessionId" | "seq" | "time">): void;
+}
 
 let texts: string | null = null;
 /** Which of dawg-code's own texts and tools this version has: the same on every Mac. */
@@ -66,6 +81,8 @@ export interface DawgRoleInput {
   used: boolean;
   /** Writes the mode the person chose to the record, and gives it to the dawg's open chats. */
   chooseMode: (mode: Dawg["mode"]) => Promise<void>;
+  /** Milestone 5: where the chat's changes to memory are kept and told. */
+  book?: DawgMemoryBook;
 }
 
 export class DawgRole {
@@ -97,6 +114,11 @@ export class DawgRole {
   #shown = digestOf("");
   /** This opening offers fewer tools than the dawg has (a program's choice): not kept. */
   #narrowed = false;
+  /** Milestone 5: the book, the session this is the chat of, and the notes as last looked at. */
+  readonly #book: DawgMemoryBook | null;
+  #chat: ChatSession | null = null;
+  #detach: (() => void) | null = null;
+  #notes: NotesState | null = null;
 
   private constructor(input: DawgRoleInput, state: ChatState) {
     this.id = input.record.id;
@@ -111,6 +133,7 @@ export class DawgRole {
     this.#mode = input.record.mode;
     this.#used = input.used;
     this.#state = state;
+    this.#book = input.book ?? null;
   }
 
   static async open(input: DawgRoleInput): Promise<DawgRole> {
@@ -260,10 +283,18 @@ export class DawgRole {
     return this.#used;
   }
 
-  /** The chat's first message is about to be written: the start is sent from now on. */
-  async begin(): Promise<void> {
+  /**
+   * The chat's first message is about to be written: the start is sent from now on. Gives the
+   * note to tidy the index when it is near its limit (milestone 5).
+   */
+  async begin(): Promise<string[]> {
     this.#used = true;
+    const folder = this.memoryFolder();
+    const index = folder === null ? null : await readIndex(folder);
+    const notes = this.#tidy(index);
+    await this.#lookAgain();
     await this.keep();
+    return notes;
   }
 
   /** At the start of a turn: what the model has to be told that changed outside this chat. */
@@ -279,9 +310,40 @@ export class DawgRole {
       notes.push(memoryChangedNote(index.index.indexPath));
       this.#state.seen = index.digest;
     }
-    if (notes.length > 0) await this.keep();
+    const tidy = this.#state.tidy;
+    notes.push(...this.#tidy(index));
+    if (notes.length > 0 || tidy !== this.#state.tidy) await this.keep();
     await this.#readRecord();
+    // Milestone 5: what changed in memory since is not this chat's doing.
+    await this.#lookAgain();
     return notes;
+  }
+
+  /**
+   * Milestone 5: one note to tidy the index while it is near its limit, the first time, and again
+   * only once it has grown since. One under it starts this again.
+   */
+  #tidy(read: DawgIndex | null): string[] {
+    if (read === null || read.unreadable) return [];
+    const lines = read.index.totalLines;
+    const { bytes } = read;
+    const near = lines >= MEMORY_MAX_LINES * NEAR || bytes >= MEMORY_MAX_BYTES * NEAR;
+    if (!near) {
+      this.#state.tidy = null;
+      return [];
+    }
+    const told = this.#state.tidy ?? null;
+    if (told !== null && lines <= told.lines && bytes <= told.bytes) return [];
+    this.#state.tidy = { lines, bytes };
+    return [
+      tidyNote({
+        indexPath: read.index.indexPath,
+        lines,
+        bytes,
+        maxLines: MEMORY_MAX_LINES,
+        maxBytes: MEMORY_MAX_BYTES,
+      }),
+    ];
   }
 
   /** The record's mode, when it is not the one this chat took last: the person changed it. */
@@ -304,11 +366,125 @@ export class DawgRole {
   }
 
   /**
+   * After a batch of tool calls: what it changed in memory is kept as this chat's (milestone 5),
+   * and an index it read or wrote is no news to it. Never throws.
+   */
+  async touched(executed: readonly ExecutedCall[], turnId: string | null): Promise<void> {
+    const files = executed.flatMap(({ touched }) => [...touched.read, ...touched.written]);
+    const ran = executed.flatMap(({ call, durationMs }) =>
+      durationMs === null ? [] : [call.name],
+    );
+    await this.#seen(files, ran).catch(() => {});
+    if (ran.length === 0) return;
+    // The call that made a change, when one alone can have: the one that wrote in memory, or the
+    // only one that ran.
+    const writers = executed.filter(({ touched }) =>
+      touched.written.some((f) => this.#inMemory(f)),
+    );
+    const one =
+      writers.length === 1
+        ? writers[0]
+        : ran.length === 1
+          ? executed.find(({ durationMs }) => durationMs !== null)
+          : undefined;
+    await this.#compare({ turnId, toolCallId: one?.call.id ?? null }).catch(() => {});
+  }
+
+  /**
+   * Milestone 5: at a turn's end. One that did not end as it should may have changed memory in a
+   * batch it never finished. Never throws.
+   */
+  async turnEnded(turnId: string, completed: boolean): Promise<void> {
+    if (!completed) await this.#compare({ turnId, toolCallId: null }).catch(() => {});
+  }
+
+  /** Whether a file is in the memory folder. */
+  #inMemory(file: string): boolean {
+    const folder = this.memoryFolder();
+    if (folder === null) return false;
+    const real = realPathOf(path.resolve(this.home, file));
+    const memory = realPathOf(folder);
+    return real !== null && memory !== null && path.dirname(real) === memory;
+  }
+
+  /** Looks at the notes, and keeps what changed since the last look as this chat's. */
+  async #compare(at: ChatPlace): Promise<void> {
+    const folder = this.memoryFolder();
+    const before = this.#notes;
+    if (folder === null || this.#book === null || this.#chat === null) return;
+    const after = await lookAtNotes(folder, before ?? undefined);
+    this.#notes = after;
+    if (before === null) return;
+    const changes = compareNotes(before, after);
+    if (changes.length === 0) return;
+    const { sessionId } = this.#chat;
+    await this.#book.fromChat(this.id, { sessionId, title: this.#chat.title(), ...at, changes });
+  }
+
+  /** The notes as they are now, without taking them for this chat's doing. */
+  async #lookAgain(): Promise<void> {
+    const folder = this.memoryFolder();
+    if (folder === null || this.#book === null) return;
+    this.#notes = await lookAtNotes(folder, this.#notes ?? undefined).catch(() => this.#notes);
+  }
+
+  // The chat's session (milestone 5) -------------------------------------------------------------
+
+  /** The session this is the chat of: its changes to memory are said there. */
+  attach(chat: ChatSession): void {
+    this.#chat = chat;
+    this.#detach?.();
+    this.#detach =
+      this.#book?.attach({
+        dawgId: this.id,
+        sessionId: chat.sessionId,
+        tell: (change, at) => this.#tell(change, at),
+        took: (notes) => this.#took(notes),
+      }) ?? null;
+  }
+
+  /** The chat closed. */
+  detach(): void {
+    this.#detach?.();
+    this.#detach = null;
+  }
+
+  /** Tells the chat, as they stand, its changes undone or put back while it was closed. */
+  async reconcile(): Promise<void> {
+    if (this.#book === null || this.#chat === null) return;
+    const told = this.#state.told ?? {};
+    const made = await this.#book.madeIn(this.id, this.#chat.sessionId).catch(() => []);
+    for (const { change, at } of made) {
+      if (told[change.id] !== change.undone) this.#tell(change, at);
+    }
+  }
+
+  #tell(change: DawgMemoryChange, at: ChatPlace): void {
+    this.#chat?.tell({ ...at, dawgId: this.id, change });
+    const told = { ...this.#state.told, [change.id]: change.undone };
+    const ids = Object.keys(told);
+    for (const id of ids.slice(0, Math.max(0, ids.length - MAX_TOLD))) delete told[id];
+    this.#state.told = told;
+    void this.keep();
+  }
+
+  /** Another hand changed these notes: this chat takes them as they are, not as its own. */
+  #took(notes: ReadonlyMap<string, NoteState | null>): void {
+    if (this.#notes === null) return;
+    const next = new Map(this.#notes);
+    for (const [name, state] of notes) {
+      if (state === null) next.delete(name);
+      else next.set(name, state);
+    }
+    this.#notes = next;
+  }
+
+  /**
    * After tool calls: an index this chat read or wrote itself is no news to it. `ran` names the
    * tools that ran; a command, a skill or a subagent says nothing of the files it wrote, so after
    * one the index is read again too.
    */
-  async touched(files: readonly string[], ran: readonly string[] = []): Promise<void> {
+  async #seen(files: readonly string[], ran: readonly string[]): Promise<void> {
     const indexPath = this.index?.indexPath;
     if (indexPath === undefined) return;
     const real = realPathOf(indexPath);
