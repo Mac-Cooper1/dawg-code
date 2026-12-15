@@ -91,6 +91,7 @@ import type { AutoModeRuleActions } from "./auto-mode-rules.ts";
 import type { DawgActions } from "./dawg-actions.ts";
 import type { DawgSettingsActions } from "./dawg-settings.ts";
 import type { DawgsLayout, DawgsState } from "./dawgs.ts";
+import type { HandoffGrantActions } from "./handoff-grants.ts";
 import type { SessionInternals } from "./internals.ts";
 import type { OutputStyleActions } from "./output-styles.ts";
 import type { PluginActions } from "./plugins.ts";
@@ -1119,7 +1120,8 @@ export interface AppActions
     PullRequestActions,
     AutoModeRuleActions,
     DawgActions,
-    DawgSettingsActions {
+    DawgSettingsActions,
+    HandoffGrantActions {
   // --- Lifecycle -----------------------------------------------------------------------------
   /**
    * Loads settings, window state and models through the bridge, connects to the engine

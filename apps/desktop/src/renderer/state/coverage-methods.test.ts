@@ -1221,13 +1221,27 @@ const REACH: Record<MethodName, Reach> = {
       { file: "dawgs/ChatsMenu.tsx", action: "openDawgChat" },
     ],
   },
+  // Milestone 6: About's "May hand work to" gives and takes back a handoff grant. Folders, hosts
+  // and MCP servers are given from the command line until About shows them.
   "dawg.grant": {
-    notByTheWindow:
-      "Until a dawg's page shows its grants, they are given from the command line (dawg dawgs grant).",
+    wire: [
+      {
+        action: "setHandoffGrant",
+        setup: team,
+        call: (a) => a.setHandoffGrant(REX, "d-moose000", true),
+      },
+    ],
+    components: [{ file: "dawgs/HandoffGrants.tsx", action: "setHandoffGrant" }],
   },
   "dawg.revoke": {
-    notByTheWindow:
-      "Until a dawg's page shows its grants, they are taken back from the command line (dawg dawgs revoke).",
+    wire: [
+      {
+        action: "setHandoffGrant",
+        setup: team,
+        call: (a) => a.setHandoffGrant(REX, "d-moose000", false),
+      },
+    ],
+    components: [{ file: "dawgs/HandoffGrants.tsx", action: "setHandoffGrant" }],
   },
 };
 

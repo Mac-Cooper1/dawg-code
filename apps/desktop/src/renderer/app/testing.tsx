@@ -275,6 +275,11 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
       settings: { order: [], hopsPerChain: hops },
       problem: null,
     })),
+    // Phase 6, milestone 6: About's "May hand work to".
+    readHandoffGrant: vi.fn(async () => ({ dawgs: [] })),
+    setHandoffGrant: vi.fn(async (_dawgId: string, to: string, on: boolean) => ({
+      dawgs: on ? [to] : [],
+    })),
   };
 
   const base = initialAppState(HOME);

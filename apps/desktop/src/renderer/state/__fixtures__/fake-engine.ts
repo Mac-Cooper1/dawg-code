@@ -27,6 +27,7 @@ import {
   type WorkflowRun,
 } from "@dawg/protocol";
 import type { MockTeamName } from "../../../mock-engine/dawg-team.ts";
+import { MockDawgGrants } from "../../../mock-engine/dawg-grants.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "../../../mock-engine/dawgs.ts";
 import { makeEvent, makeSnapshot, makeSummary, T0 } from "./streams.ts";
 
@@ -145,6 +146,8 @@ export class FakeEngine {
   private counter = 0;
   /** Phase 6: the mock engine's dawgs, none until a test asks for a team (`startWithTeam`). */
   dawgs = new MockDawgs(() => this.time);
+  /** Phase 6, milestone 6: their grants, as the mock engine keeps them. */
+  readonly dawgGrants = new MockDawgGrants();
   /** Round 8: the files `workflow.save` wrote, by path. */
   readonly savedWorkflows = new Set<string>();
 
@@ -1004,6 +1007,9 @@ export class FakeEngine {
       "dawg.setSettings": (params) => this.dawgs.setSettings(params),
       "dawg.setPicture": (params) => this.dawgs.setPicture(params),
       "dawg.picture": (params) => this.dawgs.picture(params.dawgId),
+      // Milestone 6: About's "May hand work to".
+      "dawg.grant": (params) => this.dawgGrants.grant(params),
+      "dawg.revoke": (params) => this.dawgGrants.revoke(params),
       "dawg.chats": (params) => ({
         chats: [...this.sessions.values()]
           .map((session) => session.summary)

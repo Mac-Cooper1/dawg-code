@@ -36,7 +36,7 @@ export const HANDOFF_WORDS = {
   cardWhy: (from: string, to: string) =>
     `${to} works in its own folder, under its own limits. It sees what ${from} wrote here, and nothing else of this chat.`,
   cardHint: (from: string, to: string) =>
-    `Always allow lets ${from} hand work to ${to} from now on, until you take it back with dawg dawgs revoke.`,
+    `Always allow lets ${from} hand work to ${to} from now on. You can take it back in About.`,
   allowOnce: "Allow once",
   always: "Always allow",
   no: "No…",
@@ -51,6 +51,14 @@ export const HANDOFF_WORDS = {
   askedBy: (name: string) => `Asked by ${name}`,
   workingFor: (name: string, from: string | null) =>
     from === null ? name : `${name}, working for ${from}`,
+
+  // About: whom it may hand work to. -------------------------------------------------------------------
+  mayHandTo: "May hand work to",
+  everyDawg: "Every dawg",
+  everyOneChosen: "Every dawg is chosen",
+  noTeammates: "There are no other dawgs yet.",
+  handTip: (name: string) =>
+    `${name} asks you the first time it hands work to one that is not chosen here. Each does the work in its own folder, under its own limits.`,
 
   // The Tasks pane. ------------------------------------------------------------------------------------
   tasksHeading: "Handed to teammates",

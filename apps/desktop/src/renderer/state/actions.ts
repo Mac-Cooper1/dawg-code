@@ -39,6 +39,7 @@ import { createDawgRuntime } from "./dawg-actions.ts";
 import { dawgSettingsActions } from "./dawg-settings.ts";
 import { isCoding, shownSession } from "./dawgs.ts";
 import { followUps } from "./follow-ups.ts";
+import { handoffGrantActions } from "./handoff-grants.ts";
 import { shallowEqual } from "./memo.ts";
 import {
   findDownload,
@@ -1448,6 +1449,8 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     ...outputStyleActions((method, params) => connection.request(method, params), sentence),
     // Phase 6, milestone 6: Settings → Dawgs; each answers `{ error }`.
     ...dawgSettingsActions((method, params) => connection.request(method, params), sentence),
+    // Phase 6, milestone 6: About's "May hand work to"; each answers `{ error }`.
+    ...handoffGrantActions((method, params) => connection.request(method, params), sentence),
     // Round 8: auto mode's rules on Settings → Permissions; each answers `{ error }`.
     ...autoModeRuleActions(
       (method, params, options) => connection.request(method, params, options),
