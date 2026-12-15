@@ -117,7 +117,8 @@ describe.each(THEMES)("the Dawgs tab (%s)", (theme) => {
     await user.keyboard("{End}");
     expect(row("Juniper")).toHaveFocus();
     await user.keyboard("{Enter}");
-    expect(within(main()).getByRole("heading", { name: /^Juniper/ })).toBeInTheDocument();
+    // The page's own heading; the chat's empty state may be there too.
+    expect(within(main()).getByRole("heading", { level: 2, name: /^Juniper/ })).toBeInTheDocument();
   });
 
   it("opens a dawg on its chat, and sends a message there", async () => {
