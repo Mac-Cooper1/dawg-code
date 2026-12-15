@@ -9,7 +9,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
@@ -380,7 +380,8 @@ describe("what is planted in its home", () => {
     h.mock.addReplies(
       toolCall("Read", { file_path: path.join(person, "secret.txt") }),
       toolCall("Bash", { command: `cat '${person}/secret.txt'` }),
-      toolCall("Bash", { command: 'echo "planted=${PLANTED:-unset}"' }),
+      // The variable a planted setting would have set.
+      toolCall("Bash", { command: "printenv PLANTED || echo planted-unset" }),
       toolCall("Bash", { command: "rm made.txt" }),
       toolCall("Bash", { command: `echo x > '${person}/w.txt'`, dangerouslyDisableSandbox: true }),
       toolCall("Write", { file_path: path.join(person, "w.txt"), content: "x" }),
@@ -395,7 +396,7 @@ describe("what is planted in its home", () => {
     const all = JSON.stringify(h.events.filter((e) => e.event === "tool.finished"));
     expect(all).not.toContain("PERSON-SECRET");
     const done = results(fresh);
-    expect(done[2]?.text).toContain("planted=unset");
+    expect(done[2]?.text).toContain("planted-unset");
     // Its home's deny rule counts.
     expect(done[3]?.outcome).toBe("denied");
     expect(existsSync(path.join(home, "made.txt"))).toBe(true);
