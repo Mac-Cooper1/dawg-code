@@ -104,6 +104,11 @@ export const DawgMemoryChangeSchema = z.object({
   kind: z.enum(["added", "changed", "removed"]),
   line: z.string().max(DAWG_MEMORY_LIMITS.lineCharacters * 4),
   /**
+   * What `line` is: a line of the index, which `kind` says was added, changed or removed; or the
+   * whole note named and what happened to it, in the engine's words.
+   */
+  about: z.enum(["line", "note"]),
+  /**
    * Where it was made: a chat of the dawg, by its title then (null while it had none). Absent with
    * `person`. Later milestones add other places, each as a field of its own.
    */
