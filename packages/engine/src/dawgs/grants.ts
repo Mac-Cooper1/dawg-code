@@ -11,6 +11,8 @@
  * - A host is a name or `*.name` of at least two parts, never an address, this Mac or a name of a
  *   private network.
  * - An MCP server is one of the person's own, in `~/.dawg/mcp.json`.
+ * - Milestone 6: a handoff is to a dawg there is, other than itself, or to every one. Taking one
+ *   back from a dawg that may hand work to every one is refused: that is taken back whole.
  */
 import { realpathSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
@@ -123,7 +125,8 @@ export function hostProblem(host: string): string | null {
 export type CheckedGrant =
   | { kind: "folder"; path: string; access: "read" | "write" }
   | { kind: "host"; host: string }
-  | { kind: "mcp"; server: string };
+  | { kind: "mcp"; server: string }
+  | { kind: "dawg"; dawgId: string };
 
 const refused = (message: string) => new DawgError("InvalidParams", message);
 
@@ -156,6 +159,9 @@ export async function checkedGrant(
       }
       return { kind: "mcp", server };
     }
+    // Milestone 6: whether the dawg is there is the store's to say (`giveGrant`).
+    case "dawg":
+      return { kind: "dawg", dawgId: grant.dawgId };
   }
 }
 
@@ -197,6 +203,14 @@ export function withGrant(record: DawgRecord, grant: CheckedGrant): GrantChange 
     case "mcp":
       if (record.mcp.includes(grant.server)) return null;
       return { grants, mcp: [...record.mcp, grant.server] };
+    case "dawg": {
+      if (grants.dawgs === "all") return null;
+      if (grant.dawgId === "all")
+        return { grants: { ...grants, dawgs: "all" }, mcp: [...record.mcp] };
+      if (grants.dawgs.includes(grant.dawgId)) return null;
+      const dawgs = [...grants.dawgs, grant.dawgId];
+      return { grants: { ...grants, dawgs }, mcp: [...record.mcp] };
+    }
   }
 }
 
@@ -235,6 +249,18 @@ export async function withoutGrant(
       if (!record.mcp.includes(server)) return null;
       return { grants, mcp: record.mcp.filter((s) => s !== server) };
     }
+    case "dawg": {
+      const given = grants.dawgs;
+      if (grant.dawgId === "all") {
+        return given !== "all" && given.length === 0
+          ? null
+          : { grants: { ...grants, dawgs: [] }, mcp: [...record.mcp] };
+      }
+      if (given === "all") throw refused(GRANTS.everyDawg(record.name));
+      if (!given.includes(grant.dawgId)) return null;
+      const dawgs = given.filter((id) => id !== grant.dawgId);
+      return { grants: { ...grants, dawgs }, mcp: [...record.mcp] };
+    }
   }
 }
 
@@ -250,6 +276,11 @@ export async function giveGrant(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<{ dawg: StoredDawg; changed: boolean }> {
   const checked = await checkedGrant(grant, places, env);
+  // Milestone 6: a handoff is to a dawg there is, and not to itself.
+  if (checked.kind === "dawg" && checked.dawgId !== "all") {
+    if (checked.dawgId === dawgId) throw refused(GRANTS.notItself);
+    await store.get(checked.dawgId);
+  }
   let changed = false;
   const dawg = await store.confine(dawgId, (record) => {
     const next = withGrant(record, checked);

@@ -19,6 +19,7 @@ import {
   SubagentLabelSchema,
   TimestampSchema,
 } from "./common.ts";
+import { SubagentDawgSchema } from "./dawg-handoffs.ts";
 
 /**
  * - queued: waiting for a free model slot (the model serves as many agents at once as it has
@@ -104,6 +105,11 @@ export const SubagentInfoSchema = SubagentLabelSchema.extend({
    * Its progress shows with the run rather than among the background agents.
    */
   workflowRunId: z.string().min(1).optional(),
+  /**
+   * Added (Phase 6, milestone 6): a handoff to a teammate, not a subagent (dawg-handoffs.ts). Its
+   * `sessionId` is the teammate's run, which `session.replay` reads; `result` is its answer.
+   */
+  dawg: SubagentDawgSchema.optional(),
 });
 export type SubagentInfo = z.infer<typeof SubagentInfoSchema>;
 

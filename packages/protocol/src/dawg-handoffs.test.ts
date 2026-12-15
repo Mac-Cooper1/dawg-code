@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import { PermissionRequestSchema } from "./common.ts";
+import { DawgGrantSchema } from "./dawg-grants.ts";
+import { askedText, DAWG_CHAIN_LIMITS, DawgRunSchema } from "./dawg-handoffs.ts";
+import { DawgSettingsSchema } from "./dawg-tab.ts";
+import { DawgGrantsSchema } from "./dawgs.ts";
+import { TurnStartedEventSchema } from "./events.ts";
+import { SubagentInfoSchema } from "./subagents.ts";
+
+const rex = { id: "d-rex00001", name: "Rex" };
+const scout = { id: "d-scout001", name: "Scout" };
+
+const info = {
+  agentId: "handoff-1",
+  sessionId: "run-1",
+  agentType: "dawg",
+  description: "Find every change",
+  toolCallId: "c1",
+  turnId: "t1",
+  fork: false,
+  background: false,
+  status: "running",
+  queuePosition: null,
+  worktree: null,
+  startedAt: 1,
+  endedAt: null,
+  toolUses: 0,
+  activity: null,
+  result: null,
+  error: null,
+};
+
+describe("handoffs in the protocol", () => {
+  it("marks a run's turn with why it started and who sent it", () => {
+    const turn = {
+      sessionId: "run-1",
+      seq: 1,
+      time: 1,
+      turnId: "t1",
+      prompt: { content: [{ type: "text", text: "Find every change" }] },
+      command: null,
+      dawgRun: { cause: "handoff", from: { ...rex, sessionId: "chat-1" } },
+    };
+    expect(TurnStartedEventSchema.parse(turn).dawgRun?.from?.name).toBe("Rex");
+    // A cause that is not one of the four is no run's.
+    expect(DawgRunSchema.safeParse({ cause: "whim", from: null }).success).toBe(false);
+    // A turn without it is as before.
+    const { dawgRun: _run, ...plain } = turn;
+    expect(TurnStartedEventSchema.parse(plain).dawgRun).toBeUndefined();
+  });
+
+  it("lists a handoff among the session's subagents, with the teammate", () => {
+    const parsed = SubagentInfoSchema.parse({
+      ...info,
+      dawg: { ...scout, handle: "scout", from: rex, asked: "Find every change" },
+    });
+    expect(parsed.dawg?.handle).toBe("scout");
+    expect(
+      SubagentInfoSchema.safeParse({ ...info, dawg: { ...scout, handle: "scout" } }).success,
+    ).toBe(false);
+  });
+
+  it("labels a teammate's ask and the first-handoff card", () => {
+    const request = {
+      requestId: "r1",
+      toolCallId: "c1",
+      toolName: "DawgSend",
+      input: { to: "scout", message: "Find every change" },
+      title: "Let Rex hand work to Scout?",
+      reason: "Scout works in its own folder.",
+      suggestions: [],
+      dawgGrant: { from: rex, to: scout, message: "Find every change" },
+    };
+    expect(PermissionRequestSchema.parse(request).dawgGrant?.to.id).toBe(scout.id);
+    expect(PermissionRequestSchema.parse({ ...request, dawg: scout }).dawg?.name).toBe("Scout");
+    expect(
+      PermissionRequestSchema.safeParse({ ...request, dawgGrant: { from: rex, to: "scout" } })
+        .success,
+    ).toBe(false);
+  });
+
+  it("grants a handoff to one dawg or every one, and shows it", () => {
+    expect(DawgGrantSchema.parse({ kind: "dawg", dawgId: scout.id }).kind).toBe("dawg");
+    expect(DawgGrantSchema.parse({ kind: "dawg", dawgId: "all" }).kind).toBe("dawg");
+    expect(DawgGrantSchema.safeParse({ kind: "dawg", dawgId: "scout" }).success).toBe(false);
+    const grants = { folders: [], hosts: [], mcp: [] };
+    expect(DawgGrantsSchema.parse({ ...grants, dawgs: [scout.id] }).dawgs).toEqual([scout.id]);
+    expect(DawgGrantsSchema.parse({ ...grants, dawgs: "all" }).dawgs).toBe("all");
+    expect(DawgGrantsSchema.parse(grants).dawgs).toBeUndefined();
+  });
+
+  it("keeps the hop limit between one and four", () => {
+    expect(DawgSettingsSchema.parse({ order: [], hopsPerChain: 4 }).hopsPerChain).toBe(4);
+    expect(DawgSettingsSchema.safeParse({ order: [], hopsPerChain: 5 }).success).toBe(false);
+    expect(DawgSettingsSchema.safeParse({ order: [], hopsPerChain: 0 }).success).toBe(false);
+    expect(DawgSettingsSchema.parse({ order: [] }).hopsPerChain).toBeUndefined();
+  });
+
+  it("cuts what was asked without splitting a character", () => {
+    const max = DAWG_CHAIN_LIMITS.askedCharacters;
+    expect(askedText("  short  ")).toBe("short");
+    const long = `${"a".repeat(max - 1)}😀tail`;
+    const cut = askedText(long);
+    expect(cut.endsWith("…")).toBe(true);
+    expect(cut).toBe(`${"a".repeat(max - 1)}…`);
+    expect(askedText("b".repeat(max + 5))).toHaveLength(max + 1);
+  });
+});

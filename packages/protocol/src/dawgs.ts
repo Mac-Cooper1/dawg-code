@@ -23,6 +23,7 @@ import {
   SessionSummarySchema,
   TimestampSchema,
 } from "./common.ts";
+import { DawgHandoffGrantSchema } from "./dawg-handoffs.ts";
 import { SubagentColorSchema } from "./subagents.ts";
 import { hiddenCharacter } from "./visible-text.ts";
 
@@ -261,6 +262,11 @@ export const DawgGrantsSchema = z.object({
   hosts: z.array(z.string()),
   /** The person's MCP servers it may use, by name. They run outside the sandbox, as the person. */
   mcp: z.array(z.string()),
+  /**
+   * Added (milestone 6): the teammates it may hand work to, by id, or every one. Absent from an
+   * older engine.
+   */
+  dawgs: DawgHandoffGrantSchema.optional(),
 });
 export type DawgGrants = z.infer<typeof DawgGrantsSchema>;
 

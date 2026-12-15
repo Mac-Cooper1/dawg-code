@@ -10,22 +10,27 @@
  *   the same chat at once get the same one.
  * - The mode is the dawg's. Choosing one writes the record and reaches every chat open here; a
  *   chat open in another process takes it at its next turn.
+ * - Milestone 6: it also opens the runs a teammate's handoff starts (`openRun`): sessions of the
+ *   dawg in its `runs/`, as it is, never as the sender. They are held by the handoff that started
+ *   them (./handoffs.ts), never by a connection, and hear of their dawg's record as its chats do.
  */
 import { constants } from "node:fs";
 import { open, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { InstructionSet, PluginComponents } from "@dawg/compat";
-import type {
-  ClientCapabilities,
-  Dawg,
-  DawgChatChoice,
-  DawgGrant,
-  DawgGrants,
-  ForkPoint,
-  PermissionMode,
-  SessionSummary,
+import {
+  type ClientCapabilities,
+  DAWG_CHAIN_LIMITS,
+  type Dawg,
+  type DawgChatChoice,
+  type DawgGrant,
+  type DawgGrants,
+  type ForkPoint,
+  type PermissionMode,
+  type SessionSummary,
 } from "@dawg/protocol";
 import { mapEffort } from "../agents/manager.ts";
+import type { RequestPriority } from "../contracts/model.ts";
 import type { MemoryIndex } from "../memory/index.ts";
 import { DEFAULT_SESSION_STYLE, type SessionOutputStyle } from "../output-styles/session-style.ts";
 import { autoModeRefusal } from "../permissions/auto/index.ts";
@@ -45,19 +50,25 @@ import { isLocked } from "../session/lock.ts";
 import type { SessionSkills } from "../skills/session-skills.ts";
 import { readChatState, writeChatState } from "./chat-state.ts";
 import { Confinement } from "./confinement.ts";
-import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder } from "./folders.ts";
+import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder, RUNS_DIR } from "./folders.ts";
 import { giveGrant, takeGrant } from "./grants.ts";
+import type { DawgRunLink, HandoffTeam, RanEntry } from "./handoffs.ts";
+import { TeammateLines } from "./line.ts";
+import { logSummary } from "./memory.ts";
 import { chatInstructions, chatSkills } from "./parts.ts";
 import type { DawgRecord } from "./record.ts";
 import { DawgRole } from "./role.ts";
 import type { DawgRoster } from "./roster.ts";
 import { loadDawgSettings } from "./settings.ts";
-import { DawgError } from "./store.ts";
-import { CHAT } from "./words.ts";
+import { DawgError, type DawgStore } from "./store.ts";
+import { CHAT, HANDOFFS } from "./words.ts";
 import { DawgWork, type StoredChat } from "./work.ts";
 
-/** What a session is to its dawg, in the meta record. Runs come later. */
+/** What a session is to its dawg, in the meta record: a chat, or (milestone 6) a run. */
 const CHAT_KIND = "chat";
+const RUN_KIND = "run";
+/** Milestone 6: the runs each dawg's chats are told of, the latest of them. */
+const RAN_KEPT = 20;
 const MAX_META_BYTES = 64 * 1024;
 
 const refused = (message: string) => new DawgError("InvalidState", message);
@@ -86,6 +97,11 @@ export interface ChatStart {
   memory: MemoryIndex | null;
   outputStyle: SessionOutputStyle;
   dawg: DawgRole;
+  /** Milestone 6: what its handoffs are given of the engine. */
+  team: HandoffTeam;
+  /** Milestone 6: for a run, where it was handed from; it is then held by that handoff alone. */
+  run?: DawgRunLink;
+  priority?: RequestPriority;
 }
 
 /** What the engine lends its dawgs' chats. */
@@ -118,7 +134,7 @@ interface Carried {
  */
 const RECORD_LOOK_MS = 250;
 
-export class DawgChats {
+export class DawgChats implements HandoffTeam {
   readonly #roster: DawgRoster;
   readonly #host: ChatHost;
   readonly #stores = new Map<string, SessionStore>();
@@ -128,6 +144,13 @@ export class DawgChats {
   readonly #recordStamps = new Map<string, string>();
   #recordTimer: ReturnType<typeof setInterval> | null = null;
   #lookingAtRecords = false;
+  /** Milestone 6: the handoffs to each teammate, one at a time. */
+  readonly lines = new TeammateLines();
+  /** Milestone 6: the runs open here, which no connection holds. */
+  readonly #runs = new Set<SessionRuntime>();
+  readonly #runStores = new Map<string, SessionStore>();
+  /** Milestone 6: by dawg, the runs that ended here lately, for its chats' next turn. */
+  readonly #ran = new Map<string, RanEntry[]>();
 
   constructor(roster: DawgRoster, host: ChatHost) {
     this.#roster = roster;
@@ -141,6 +164,7 @@ export class DawgChats {
 
   /** A chat stopped running here. */
   closed(chat: SessionRuntime): void {
+    this.#runs.delete(chat);
     if (chat.dawg !== null) this.#work.closed(chat, chat.dawg.id);
   }
 
@@ -164,9 +188,9 @@ export class DawgChats {
 
   async #lookAtRecords(): Promise<void> {
     const open = new Set(
-      this.#host
-        .openSessions()
-        .flatMap((chat) => (chat.dawg === null || chat.closed ? [] : [chat.dawg.id])),
+      [...this.#host.openSessions(), ...this.#runs].flatMap((chat) =>
+        chat.dawg === null || chat.closed ? [] : [chat.dawg.id],
+      ),
     );
     for (const id of [...this.#recordStamps.keys()])
       if (!open.has(id)) this.#recordStamps.delete(id);
@@ -439,6 +463,9 @@ export class DawgChats {
       lastSeq: number;
       forkPoint: ForkPoint | null;
       lastTurnFailed: boolean;
+      /** Milestone 6: a run, handed to it from this link. */
+      run?: DawgRunLink;
+      priority?: RequestPriority;
     },
   ): Promise<SessionRuntime> {
     const { record, settings, notices } = input;
@@ -455,6 +482,10 @@ export class DawgChats {
         main: input.main,
         used: writer.snapshot.messageCount > 0,
         chooseMode: (mode) => this.#chooseMode(place.dawgId, mode),
+        // Milestone 6: a chat hears of the runs its dawg did since its last turn; a run does not.
+        ...(input.run === undefined
+          ? { ran: (since: number) => this.#ranSince(place.dawgId, since), now: ctx.clock }
+          : {}),
       });
       let { connection } = input;
       const changes: { mode?: PermissionMode; model?: string | null; effort?: string | null } = {};
@@ -508,6 +539,9 @@ export class DawgChats {
         },
         startNotices: [...notices, ...dawg.notices],
         dawg,
+        team: this,
+        ...(input.run === undefined ? {} : { run: input.run }),
+        ...(input.priority === undefined ? {} : { priority: input.priority }),
       });
       this.#work.follow(chat, place.dawgId);
       this.#watchRecords();
@@ -518,13 +552,13 @@ export class DawgChats {
     }
   }
 
-  /** The dawg, with its folders made and sound. */
-  async #ready(dawgId: string) {
+  /** The dawg, with its folders made and sound: its chats', or (milestone 6) its runs'. */
+  async #ready(dawgId: string, sessions: string = CHATS_DIR) {
     const { store } = this.#roster;
     return store.hold(dawgId, async (dawg) => {
       const { storeRoot } = this.#host.ctx;
       const made = (name: string) => madeFolder(storeRoot, path.join(store.folder(dawgId), name));
-      for (const name of [HOME_DIR, CHATS_DIR]) {
+      for (const name of [HOME_DIR, sessions]) {
         if (!(await made(name))) throw refused(CHAT.folder(dawg.record.name, name));
       }
       // A chat without its memory still works, and says that it has none.
@@ -583,6 +617,151 @@ export class DawgChats {
     const chats = path.join(this.#roster.store.folder(dawgId), CHATS_DIR);
     const file = path.join(chats, `${sessionId}.jsonl`);
     return (await isChatOf(file, dawgId, sessionId)) && this.#sound(dawgId);
+  }
+
+  // Runs (milestone 6) ------------------------------------------------------------------------------
+
+  get store(): DawgStore {
+    return this.#roster.store;
+  }
+
+  /** Every dawg as the roster shows it now, with what each is doing. */
+  async team(): Promise<Dawg[]> {
+    return (await this.#roster.list()).dawgs;
+  }
+
+  /** How far a chain of handoffs reaches, as the person set it in the Dawgs settings. */
+  async hops(): Promise<number> {
+    const { settings } = await this.#roster.store.settings();
+    return settings.hopsPerChain ?? DAWG_CHAIN_LIMITS.hops;
+  }
+
+  #runPlace(dawgId: string): ChatPlace {
+    const folder = this.#roster.store.folder(dawgId);
+    let store = this.#runStores.get(dawgId);
+    if (store === undefined) {
+      store = this.#host.newStore(path.join(folder, RUNS_DIR));
+      this.#runStores.set(dawgId, store);
+    }
+    return { store, cwd: path.join(folder, HOME_DIR), dawgId };
+  }
+
+  /**
+   * Opens a run of a dawg for a teammate's handoff: a session of its own in its `runs/`, as the
+   * dawg is now, with its prompt, tools, mode, rules, confinement and memory. Nothing in it can ask
+   * the person itself: its asks go where its link says (./handoffs.ts).
+   */
+  async openRun(
+    dawgId: string,
+    link: DawgRunLink,
+    priority?: RequestPriority,
+  ): Promise<SessionRuntime> {
+    return this.#inTurn(dawgId, async () => {
+      const { ctx } = this.#host;
+      const { record } = await this.#ready(dawgId, RUNS_DIR);
+      const place = this.#runPlace(dawgId);
+      const notices: string[] = [];
+      const { connection, model } = await this.#connect(record, record.model, notices);
+      const { settings, stamp } = await this.#settings(place.cwd, record, notices);
+      const mode = this.#modeNow(record.mode, settings, notices);
+      const levels = connection.client.endpoint.template?.reasoningEffortLevels ?? [];
+      const effort = record.effort === null ? null : mapEffort(record.effort, levels);
+      const environment = await chatContext(ctx, place.store).environment({
+        cwd: place.cwd,
+        additionalDirectories: [],
+        now: ctx.clock(),
+      });
+      const context = ctx.assembler.sessionContext(environment);
+      const from = link.run.from?.name ?? record.name;
+      const writer = await this.#roster.store.hold(dawgId, () =>
+        place.store.create({
+          cwd: place.cwd,
+          title: HANDOFFS.runTitle(from, link.asked),
+          dawg: { id: dawgId, kind: RUN_KIND },
+          initialState: { mode, model, effort, additionalDirectories: [] },
+          initialMessages: [{ ...context, kind: "note" }],
+        }),
+      );
+      const run = await this.#start(writer, place, {
+        record,
+        main: false,
+        connection,
+        settings,
+        stamp,
+        notices,
+        // Nobody is asked in the run itself; its link raises its asks.
+        capabilities: {
+          permissionPrompts: false,
+          questions: false,
+          planApproval: false,
+          elicitation: false,
+        },
+        startSource: "startup",
+        lastSeq: 0,
+        forkPoint: null,
+        lastTurnFailed: false,
+        run: link,
+        ...(priority === undefined ? {} : { priority }),
+      });
+      this.#runs.add(run);
+      return run;
+    });
+  }
+
+  /** A run's live session, for replaying it while it works. */
+  runOf(sessionId: string): SessionRuntime | undefined {
+    for (const run of this.#runs) if (run.id === sessionId && !run.closed) return run;
+    return undefined;
+  }
+
+  /** A stored run, by its id: its dawg's runs folder and its session there; null for none. */
+  async findRun(sessionId: string): Promise<ChatPlace | null> {
+    const { store } = this.#roster;
+    for (const id of await store.ids().catch(() => [])) {
+      const file = path.join(store.folder(id), RUNS_DIR, `${sessionId}.jsonl`);
+      if ((await isSessionOf(file, id, sessionId, RUN_KIND)) && this.#soundRuns(id)) {
+        return this.#runPlace(id);
+      }
+    }
+    return null;
+  }
+
+  #soundRuns(dawgId: string): boolean {
+    const folder = path.join(this.#roster.store.folder(dawgId), RUNS_DIR);
+    return isItself(this.#host.ctx.storeRoot, folder);
+  }
+
+  /** The roster's line for a session of a dawg while it works for or waits on a teammate. */
+  saying(session: SessionRuntime, dawgId: string, line: string): () => void {
+    return this.#work.say(session, dawgId, line);
+  }
+
+  /**
+   * A run ended: a line in its dawg's work log (who asked, for what, how it ended), and a note for
+   * its chats' next turn. Never throws.
+   */
+  async ran(entry: RanEntry): Promise<void> {
+    const kept = [...(this.#ran.get(entry.dawgId) ?? []), entry].slice(-RAN_KEPT);
+    this.#ran.set(entry.dawgId, kept);
+    const ended =
+      entry.outcome === "failed"
+        ? HANDOFFS.ended.failed(entry.why ?? "")
+        : HANDOFFS.ended[entry.outcome];
+    // Quoted line by line, so what was asked cannot pass for an entry of the log's own.
+    const asked = entry.asked
+      .split(/\r\n?|\n/)
+      .map((line) => `> ${line}`)
+      .join("\n");
+    const memoryDir = path.join(this.#roster.store.folder(entry.dawgId), MEMORY_DIR);
+    await logSummary(this.#host.ctx.storeRoot, memoryDir, {
+      title: HANDOFFS.logTitle(entry.from.name),
+      summary: HANDOFFS.logEntry(entry.from.name, asked, ended),
+      time: entry.time,
+    }).catch(() => {});
+  }
+
+  #ranSince(dawgId: string, since: number): RanEntry[] {
+    return (this.#ran.get(dawgId) ?? []).filter((entry) => entry.time > since);
   }
 
   // What happens to a chat -------------------------------------------------------------------------
@@ -702,8 +881,11 @@ export class DawgChats {
     });
   }
 
+  /** The dawg's sessions open here: its chats, and (milestone 6) its runs. */
   #of(dawgId: string): SessionRuntime[] {
-    return this.#host.openSessions().filter((chat) => chat.dawg?.id === dawgId && !chat.closed);
+    return [...this.#host.openSessions(), ...this.#runs].filter(
+      (chat) => chat.dawg?.id === dawgId && !chat.closed,
+    );
   }
 
   /** The dawg's name when a chat with it is open in another process, else null. */
@@ -746,7 +928,17 @@ function chatContext(ctx: EngineContext, store: SessionStore): EngineContext {
 }
 
 /** Whether a file is the transcript of this chat of this dawg, by its first record. */
-async function isChatOf(file: string, dawgId: string, sessionId: string): Promise<boolean> {
+function isChatOf(file: string, dawgId: string, sessionId: string): Promise<boolean> {
+  return isSessionOf(file, dawgId, sessionId, CHAT_KIND);
+}
+
+/** Whether a file is the transcript of this dawg's session of this kind, by its first record. */
+async function isSessionOf(
+  file: string,
+  dawgId: string,
+  sessionId: string,
+  kind: string,
+): Promise<boolean> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
     handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -763,7 +955,7 @@ async function isChatOf(file: string, dawgId: string, sessionId: string): Promis
       meta.type === "meta" &&
       meta.sessionId === sessionId &&
       meta.dawg?.id === dawgId &&
-      meta.dawg.kind === CHAT_KIND
+      meta.dawg.kind === kind
     );
   } catch {
     return false;

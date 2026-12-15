@@ -1,0 +1,119 @@
+/**
+ * Handoffs that wait (Phase 6, milestone 6; the spec's "Handoffs"): a dawg hands part of the
+ * person's work to a teammate, waits for its answer, and brings the answers together. Additive to
+ * protocol version 3: no method or event of its own, only optional fields on existing ones.
+ *
+ * - The teammate's work is a run: a session of the teammate's own, kept in its folder, with its
+ *   instructions, memory, home, mode, rules and grants. Its first turn carries
+ *   `turn.started.dawgRun`: why it started and who sent the work.
+ * - The sender's session lists each handoff as a subagent with `SubagentInfo.dawg`, so the row in
+ *   its transcript, the Tasks pane and "Show work" (`session.replay` of the run's session) work as
+ *   they do for a subagent. `subagent.stop` stops one.
+ * - A run's permission requests are raised in the chat that started the chain, labelled with the
+ *   teammate (`PermissionRequest.dawg`), and only the person answers them.
+ * - The first handoff from one dawg to another raises a request with `PermissionRequest.dawgGrant`,
+ *   which no rule, hook, mode or check answers. "Always" keeps the grant in the sender's record
+ *   (`DawgGrants.dawgs`, `dawg.grant` with `{ kind: "dawg" }`).
+ * - How far a chain reaches is the Dawgs settings' `hopsPerChain`.
+ *
+ * Pictures are not sent here: a client has them from the roster (`dawg.watch`), by id.
+ *
+ * This file imports nothing of the protocol's own: common.ts uses it, and dawgs.ts uses common.ts.
+ */
+import { z } from "zod";
+
+/** The same as dawgs.ts's `DAWG_ID_PATTERN`, which this file cannot import. */
+const DawgIdField = z.string().regex(/^d-[0-9a-z]{8}$/);
+
+// ---------------------------------------------------------------------------------------------
+// Limits
+// ---------------------------------------------------------------------------------------------
+
+/** The limits on one chain of handoffs: everything one turn of the person's sets off. */
+export const DAWG_CHAIN_LIMITS = {
+  /** A run started by a handoff cannot hand off again, unless the person raises this. */
+  hops: 1,
+  /** The most the person may raise it to, in the Dawgs settings. */
+  maxHops: 4,
+  /** Handoffs in one chain, wherever in it they are made. */
+  handoffs: 8,
+  /** A handoff still in line after this long returns to its sender, saying so. */
+  waitMinutes: 60,
+  /** What was asked, as a field carries it. The run's transcript has all of it. */
+  askedCharacters: 2000,
+} as const;
+
+/** Hops in a chain, as the person sets them. */
+export const DawgHopsSchema = z.number().int().min(1).max(DAWG_CHAIN_LIMITS.maxHops);
+
+// ---------------------------------------------------------------------------------------------
+// Fields
+// ---------------------------------------------------------------------------------------------
+
+/** A dawg as a field names it. Its picture is the roster's. */
+export const DawgLabelSchema = z.object({ id: DawgIdField, name: z.string() });
+export type DawgLabel = z.infer<typeof DawgLabelSchema>;
+
+/**
+ * Why a run started. Every cause runs will have is named now, since one added later would break
+ * older clients: a teammate's handoff, a job's schedule (milestone 15), a trigger (milestone 18),
+ * or a message sent from elsewhere (milestone 12). Only `handoff` is sent so far.
+ */
+export const DawgRunCauseSchema = z.enum(["handoff", "job", "trigger", "send"]);
+export type DawgRunCause = z.infer<typeof DawgRunCauseSchema>;
+
+/**
+ * `turn.started.dawgRun`: the turn is a run's, which nobody typed. Its prompt is the sender's
+ * words, not the person's, and auto mode's check never reads them as the person's.
+ */
+export const DawgRunSchema = z.object({
+  cause: DawgRunCauseSchema,
+  /** The dawg whose handoff it is, and the session that waits for the answer. Null for no dawg. */
+  from: DawgLabelSchema.extend({ sessionId: z.string().min(1) }).nullable(),
+});
+export type DawgRun = z.infer<typeof DawgRunSchema>;
+
+/**
+ * `SubagentInfo.dawg`: this "subagent" is a handoff. `sessionId` is the teammate's run, which
+ * `session.replay` reads while it works and after; `result` is its answer.
+ */
+export const SubagentDawgSchema = DawgLabelSchema.extend({
+  handle: z.string(),
+  /** The dawg that handed the work over: the session's own. */
+  from: DawgLabelSchema,
+  /** What it was asked, as the sender wrote it, cut at `askedCharacters`. */
+  asked: z.string().max(DAWG_CHAIN_LIMITS.askedCharacters + 1),
+});
+export type SubagentDawg = z.infer<typeof SubagentDawgSchema>;
+
+/**
+ * `PermissionRequest.dawgGrant`: "Let Rex hand work to Scout?" Answered allow once, allow always
+ * (the grant is kept in the sender's record, and no rule is saved), or deny.
+ */
+export const DawgGrantAskSchema = z.object({
+  from: DawgLabelSchema,
+  to: DawgLabelSchema,
+  /** The message the sender wrote, cut at `askedCharacters`. */
+  message: z.string().max(DAWG_CHAIN_LIMITS.askedCharacters + 1),
+});
+export type DawgGrantAsk = z.infer<typeof DawgGrantAskSchema>;
+
+/** The teammates a dawg may hand work to: every other dawg, or these, by id. */
+export const DawgHandoffGrantSchema = z.union([z.literal("all"), z.array(DawgIdField)]);
+export type DawgHandoffGrant = z.infer<typeof DawgHandoffGrantSchema>;
+
+/** `dawg.grant` and `dawg.revoke`: a handoff, to one dawg or to every one. */
+export const DawgHandoffGrantParamsSchema = z.object({
+  kind: z.literal("dawg"),
+  dawgId: z.union([DawgIdField, z.literal("all")]),
+});
+
+/** Cuts what was asked to what a field carries, with an ellipsis where it was cut. */
+export function askedText(text: string): string {
+  const max = DAWG_CHAIN_LIMITS.askedCharacters;
+  const trimmed = text.trim();
+  if (trimmed.length <= max) return trimmed;
+  // Never half of a character written as two code units.
+  const end = /[\uD800-\uDBFF]/.test(trimmed.charAt(max - 1)) ? max - 1 : max;
+  return `${trimmed.slice(0, end)}…`;
+}

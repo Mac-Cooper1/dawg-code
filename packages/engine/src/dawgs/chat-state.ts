@@ -57,6 +57,11 @@ const ChatStateSchema = z.object({
   /** The record's, when the chat last took them: one changed since is the person's newer word. */
   model: z.string().nullable(),
   effort: EffortSchema.nullable(),
+  /**
+   * Milestone 6: when the last run of its dawg ended that this chat was told of; a later one is
+   * news at its next turn. Absent: none since the chat was opened.
+   */
+  ranSeen: z.number().nonnegative().optional(),
 });
 export type ChatState = z.infer<typeof ChatStateSchema>;
 

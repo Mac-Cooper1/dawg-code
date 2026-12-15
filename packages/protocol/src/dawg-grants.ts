@@ -11,11 +11,14 @@
  *   may reach it through the sandbox, and WebFetch reaches it without asking.
  * - An MCP server is one the person set up for themselves (`~/.dawg/mcp.json`). It runs outside the
  *   sandbox with the person's own access, so granting it grants all it can do.
+ * - Added (milestone 6): a handoff. The dawg may hand work to one teammate, or to every one
+ *   (dawg-handoffs.ts). The first handoff with none asks the person on the spot.
  *
  * A refusal is an `InvalidParams` error whose message says why, for a person. Granting what is
  * granted already, or taking back what is not, changes nothing and is no error.
  */
 import { z } from "zod";
+import { DawgHandoffGrantParamsSchema } from "./dawg-handoffs.ts";
 import { DawgGrantsSchema, DawgIdSchema } from "./dawgs.ts";
 
 export const DawgGrantSchema = z.discriminatedUnion("kind", [
@@ -27,6 +30,8 @@ export const DawgGrantSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("host"), host: z.string().min(1).max(260) }),
   z.object({ kind: z.literal("mcp"), server: z.string().min(1).max(200) }),
+  /** Added (milestone 6): it may hand work to this dawg, or to every one (`"all"`). */
+  DawgHandoffGrantParamsSchema,
 ]);
 export type DawgGrant = z.infer<typeof DawgGrantSchema>;
 

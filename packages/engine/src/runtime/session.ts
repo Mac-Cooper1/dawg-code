@@ -34,6 +34,7 @@ import {
   type ClientCapabilities,
   type ContentPart,
   type ContextBreakdown,
+  type DawgRun,
   type Effort,
   type ElicitationResponse,
   type ErrorInfo,
@@ -41,6 +42,7 @@ import {
   type ModelInfo,
   type PendingRequest,
   type PermissionMode,
+  type PermissionRequest,
   type PermissionResponse,
   type PlanResponse,
   type Prompt,
@@ -91,9 +93,17 @@ import type {
 import type { UtilityModel } from "../contracts/web.ts";
 import { ConfinedSession } from "../dawgs/confined-session.ts";
 import type { SessionConfinement } from "../dawgs/confinement.ts";
+import {
+  type AskTarget,
+  DawgHandoffs,
+  type DawgRunLink,
+  HANDOFF_WAIT_MS,
+  HANDOFFS_STATE_KEY,
+  type HandoffTeam,
+} from "../dawgs/handoffs.ts";
 import { chatInstructions, chatSkills, readThrough } from "../dawgs/parts.ts";
 import { DAWG_MCP_TOOLS, type DawgRole } from "../dawgs/role.ts";
-import { CHAT, GRANTS } from "../dawgs/words.ts";
+import { CHAT, GRANTS, HANDOFFS } from "../dawgs/words.ts";
 import type { HookAgents } from "../hooks/agent.ts";
 import { ifRuleMatches } from "../hooks/if-rule.ts";
 import { instructionLoads } from "../hooks/instructions.ts";
@@ -348,6 +358,16 @@ export interface RuntimeInit {
    * subagent's, at any depth: ../dawgs/confined-session.ts). A chat's comes with `dawg`.
    */
   confinement?: SessionConfinement;
+  /**
+   * Added (Phase 6, milestone 6): what a dawg's session's handoffs are given of the engine
+   * (../dawgs/handoffs.ts). With it, a chat or a run is offered DawgList and DawgSend.
+   */
+  team?: HandoffTeam;
+  /**
+   * Added (Phase 6, milestone 6): this session is a dawg's run for a teammate's handoff: where its
+   * asks go (the chat that started the chain), and the chain it is part of. Comes with `dawg`.
+   */
+  run?: DawgRunLink;
 }
 
 interface PendingEntry {
@@ -491,6 +511,11 @@ export class SessionRuntime {
   #dawgOffer: { base: readonly AnyTool[]; agents: readonly AnyTool[] } = { base: [], agents: [] };
   /** Phase 6, milestone 3: what confines a dawg's session and all it starts; null for others. */
   readonly #confined: ConfinedSession | null;
+  /** Phase 6, milestone 6: what a dawg's chat or run hands work to teammates with; null elsewhere. */
+  readonly #team: HandoffTeam | null;
+  #handoffs: DawgHandoffs | null = null;
+  /** Phase 6, milestone 6: set when this session is a run for a teammate's handoff. */
+  readonly #run: DawgRunLink | null;
   /** Added (round 5): its `initialPrompt`, until the first turn of a new session takes it. */
   #initialPrompt: string | null = null;
   /** The tools a subagent's subset is taken from: those offered before the agent tools. */
@@ -662,6 +687,10 @@ export class SessionRuntime {
     this.#sessionDir = init.sessionDir;
     this.id = writer.sessionId;
     this.#dawg = init.dawg ?? null;
+    // Phase 6, milestone 6: a dawg's chats and runs hand work to teammates; nothing else does.
+    this.#team =
+      init.dawg !== undefined && init.subagent === undefined ? (init.team ?? null) : null;
+    this.#run = init.dawg !== undefined ? (init.run ?? null) : null;
     // Phase 6, milestone 3: a chat's confinement is its dawg's; a subagent's comes from its parent.
     const confinement = init.dawg?.confinement ?? init.confinement;
     this.#confined = confinement === undefined ? null : new ConfinedSession(confinement);
@@ -1097,6 +1126,7 @@ export class SessionRuntime {
       ...(outputStyle === undefined ? {} : { outputStyle }),
     });
     runtime.#bindAgents();
+    runtime.#bindHandoffs();
     opened = runtime;
     await init.dawg?.keep();
     // MCP servers start with the session; its first request waits a little for them. A typed
@@ -1649,6 +1679,11 @@ export class SessionRuntime {
       workflowCall?: WorkflowCommandCall;
       /** Round 8: the person typed it (the app's composer, the interactive CLI). */
       typed?: boolean;
+      /**
+       * Phase 6, milestone 6: a run's turn, which nobody typed: why it started and who sent it,
+       * and dawg-code's note on whose words the prompt is, written just before it.
+       */
+      dawgRun?: { run: DawgRun; note: string };
     } = {},
   ): Promise<{ turnId: string }> {
     this.#assertOpen();
@@ -1690,6 +1725,10 @@ export class SessionRuntime {
       const origin = options.origin;
       if (origin !== undefined && options.originNote !== undefined) {
         await this.#appendNote({ type: "text", text: options.originNote }, origin);
+      }
+      // Phase 6, milestone 6: the teammate's words come after dawg-code's note saying whose they are.
+      if (options.dawgRun !== undefined) {
+        await this.#appendNote({ type: "text", text: options.dawgRun.note });
       }
       // The assembler makes text that imitates a note harmless (pasted text, mentioned files).
       const message = {
@@ -1743,6 +1782,7 @@ export class SessionRuntime {
       command,
       ...(options.origin === undefined ? {} : { origin: options.origin }),
       ...(options.wake === true ? { wake: true } : {}),
+      ...(options.dawgRun === undefined ? {} : { dawgRun: options.dawgRun.run }),
     });
     this.#schedules?.turnStarted(
       options.origin ?? null,
@@ -1794,8 +1834,9 @@ export class SessionRuntime {
     seed?: SeededCall,
   ): Promise<void> {
     let result: LoopResult;
-    // Phase 6, milestone 3: a new turn of a dawg's has read nothing from outside yet.
-    this.#confined?.turnStarts(resume !== undefined);
+    // Phase 6, milestone 3: a new turn of a dawg's has read nothing from outside yet. Milestone 6:
+    // a run's has: it begins with a teammate's words.
+    this.#confined?.turnStarts(resume !== undefined || this.#run !== null);
     // Round 7 follow-up: the answer this turn owes, if the session has an output schema.
     if (this.#output !== null) {
       const started = this.#output.startTurn({ ...process.env, ...this.#settings.env });
@@ -3106,6 +3147,8 @@ export class SessionRuntime {
     // Phase 6, milestone 10: a draft in a window it closed under holds nothing back.
     this.#ctx.gates.drafts.set(this.id, false);
     this.#closing = (async () => {
+      // Phase 6, milestone 6: its handoffs stop with it, and their runs.
+      this.#handoffs?.close();
       // Its subagents stop first; their requests waiting on the person go with them.
       await this.#agents?.close().catch(() => {});
       const waitingOn = this.#firstPending()?.ask.kind ?? null;
@@ -3223,7 +3266,9 @@ export class SessionRuntime {
         const problem = this.#autoModeSandboxProblem();
         return problem === null ? null : `${problem} Auto mode's safety check runs only inside it.`;
       },
-      personEvents: () => this.#role?.personEvents?.() ?? this.#log.all(),
+      // Phase 6, milestone 6: a run's are the person's in the chat that started its chain.
+      personEvents: () =>
+        this.#role?.personEvents?.() ?? this.#run?.chain.target.personEvents() ?? this.#log.all(),
       ownEvents: () => this.#log.all(),
       cwd: () => this.cwd,
       ...(this.#role === null ? {} : { agent: this.#role.label.agentType }),
@@ -4495,6 +4540,13 @@ export class SessionRuntime {
       // subagent's goes to its parent, labelled with it, as its permission requests do.
       elicit: (request, asked) => {
         const waiting = AbortSignal.any([signal, asked]);
+        // Phase 6, milestone 6: a run's go to the chat that started its chain, under its name.
+        const run = this.#run;
+        if (this.#role === null && run !== null) {
+          const there = run.chain.target.elicit;
+          if (there === undefined) return Promise.reject(new NoOneToAskError());
+          return there(request, waiting, this.#runLabel(run));
+        }
         if (this.#role === null) return this.#elicit(request, turnId, waiting, null);
         const parent = this.#role.elicit;
         if (parent === undefined) return Promise.reject(new NoOneToAskError());
@@ -4781,8 +4833,7 @@ export class SessionRuntime {
       newId: ctx.newId,
       permissionState: () => this.#permissionState(),
       probeContext: () => this.#probeContext(),
-      canAskPermission: () =>
-        this.#role?.canAskPermission() ?? this.#capabilities.permissionPrompts,
+      canAskPermission: () => this.#role?.canAskPermission() ?? this.#canAsk(),
       // Round 8: tool input as the model writes it, for a client that asked (the main session's).
       toolInputDeltas: this.#role === null && this.#capabilities.toolInputDeltas === true,
       // Round 7: auto mode's judge, asked only about calls auto mode leaves to it.
@@ -4794,7 +4845,7 @@ export class SessionRuntime {
         const request = elements === undefined ? asked : { ...asked, previewElements: elements };
         return this.#role !== null
           ? this.#role.askPermission(request, turnId, signal)
-          : this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal);
+          : this.#ask(request, turnId, signal);
       },
       restoredPermission: (toolCallId) => {
         const restored = this.#takeRestored("permission", toolCallId);
@@ -4912,7 +4963,9 @@ export class SessionRuntime {
     // Phase 6, milestone 3: with an MCP server granted, the tools that reach one. Their schemas
     // never change, so the start stays the same as the person's servers come and go.
     const mcp = (this.#confined?.now.mcp.length ?? 0) > 0 ? DAWG_MCP_TOOLS : [];
-    this.#tools = [...dawg.tools([...own, ...agents]), ...mcp];
+    // Milestone 6: DawgList and DawgSend, for the chat or run itself and never for what it starts.
+    const team = this.#team === null ? [] : DawgHandoffs.tools;
+    this.#tools = [...dawg.tools([...own, ...agents, ...team]), ...mcp];
     this.#toolMap = new Map(this.#tools.map((t) => [t.name, t] as const));
   }
 
@@ -4981,6 +5034,103 @@ export class SessionRuntime {
       only: ctx.skillNames,
       noShell: ctx.noSkillShell === true,
     });
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Internals: handoffs (Phase 6, milestone 6: ../dawgs/handoffs.ts)
+  // -------------------------------------------------------------------------------------------
+
+  /** The session's handoffs to teammates; null but in a dawg's chat or run. */
+  get handoffs(): DawgHandoffs | null {
+    return this.#handoffs;
+  }
+
+  /** Whether anyone can answer this session's permission requests: for a run, its chain's chat. */
+  #canAsk(): boolean {
+    const run = this.#run;
+    return run === null ? this.#capabilities.permissionPrompts : run.chain.target.canAsk();
+  }
+
+  /**
+   * Raises a permission request: here, or for a run in the chat that started its chain, under the
+   * run's dawg's name. A run's ask waits as long as its line would; unanswered, it is refused and
+   * the run goes on.
+   */
+  async #ask(
+    request: PermissionRequest,
+    turnId: string,
+    signal: AbortSignal,
+  ): Promise<PermissionResponse> {
+    const run = this.#run;
+    if (run === null) {
+      return this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal);
+    }
+    const late = new AbortController();
+    const timer = setTimeout(() => late.abort(), run.waitMs);
+    timer.unref?.();
+    try {
+      return await run.chain.target.ask(
+        { ...request, dawg: run.label },
+        AbortSignal.any([signal, late.signal]),
+      );
+    } catch (error) {
+      if (late.signal.aborted && !signal.aborted) {
+        throw new Error(HANDOFFS.nobodyAnswered(Math.round(run.waitMs / 60_000)));
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** A run as the chat that started its chain labels what it raises there for it. */
+  #runLabel(run: DawgRunLink): SubagentLabel {
+    return {
+      agentId: run.label.name,
+      sessionId: this.id,
+      agentType: "dawg",
+      description: run.asked,
+    };
+  }
+
+  /**
+   * A dawg's chat or run gets its handoffs (../dawgs/handoffs.ts). A chat's turns start chains whose
+   * asks are raised here; a run hands on within the chain it was started in.
+   */
+  #bindHandoffs(): void {
+    const dawg = this.#dawg;
+    const team = this.#team;
+    if (dawg === null || team === null) return;
+    const ctx = this.#ctx;
+    const turnOf = () => this.activeTurnId ?? "";
+    const target: AskTarget = this.#run?.chain.target ?? {
+      sessionId: this.id,
+      canAsk: () => this.#capabilities.permissionPrompts,
+      ask: (request, signal) =>
+        this.#raise<PermissionResponse>({ kind: "permission", turnId: turnOf(), request }, signal),
+      elicit: (request, signal, label) => this.#elicit(request, turnOf(), signal, label),
+      personEvents: () => this.#log.all(),
+    };
+    const handoffs = new DawgHandoffs({
+      sessionId: this.id,
+      record: () => dawg.record,
+      session: this,
+      team,
+      target,
+      link: this.#run,
+      emit: this.#emit,
+      now: ctx.clock,
+      newId: (kind) => ctx.newId(kind),
+      activeTurnId: () => this.activeTurnId,
+      closed: () => this.#closed || this.#closing !== null,
+      storedEvents: () => this.#log.all(),
+      scheduler: () =>
+        this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
+      priority: this.priority,
+      waitMs: ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS,
+    });
+    this.#handoffs = handoffs;
+    this.#bag.get(HANDOFFS_STATE_KEY, () => handoffs);
   }
 
   /** Phase 6: the home of a chat's dawg, to the chat and its subagents; nothing elsewhere. */
@@ -5220,9 +5370,9 @@ export class SessionRuntime {
       mode: () => this.#mode,
       modeAllowed: (mode) => this.#modeAllowed(mode),
       permissionState: () => this.#permissionState(),
-      canAskPermission: () => this.#capabilities.permissionPrompts,
-      askPermission: (request, turnId, signal) =>
-        this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal),
+      canAskPermission: () => this.#canAsk(),
+      // Phase 6, milestone 6: a run's subagents ask where the run asks.
+      askPermission: (request, turnId, signal) => this.#ask(request, turnId, signal),
       elicit: (request, turnId, signal, agent) => this.#elicit(request, turnId, signal, agent),
       allowAlways: (rules) => this.#allowAlways(rules),
       activeTurnId: () => this.activeTurnId,

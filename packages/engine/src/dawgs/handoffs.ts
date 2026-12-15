@@ -1,0 +1,754 @@
+/**
+ * Handoffs that wait (Phase 6, milestone 6; the spec's "Handoffs"): one dawg hands part of the
+ * person's work to a teammate, waits for its answer and brings the answers together.
+ *
+ * - **Whose work it is.** The work is a run of the teammate: a session of its own, in its own
+ *   folder (`<id>/runs/`), with its instructions, memory, home, mode, rules, grants and
+ *   confinement (./chats.ts, `openRun`). Nothing of the sender's is lent. The sender's call waits
+ *   and lends its seat, as for a foreground subagent; the teammate's last message is the result.
+ * - **Whose word it is.** The message reaches the teammate as another dawg's words, by name, in a
+ *   note of dawg-code's own before it (`HANDOFFS.fromTeammate`): never the person's word, and never
+ *   read as theirs by auto mode's check (`turn.started.dawgRun`). The run's turn begins marked as
+ *   holding text from outside (../runtime/session.ts), as the sender's turn is once the answer is in.
+ * - **Who may hand work to whom** is the sender's grant (`grants.dawgs`). With none, the first
+ *   handoff raises a card that only the person answers: it is raised here, not by the permission
+ *   check, so no rule, hook, mode or auto mode's check ever sees it. "Always" keeps the grant in
+ *   the sender's record. With nobody to ask, the handoff is refused.
+ * - **Asks** of the run go to the chat that started the chain (`AskTarget`), under the teammate's
+ *   name, and are the person's to answer. Questions and plans are not raised in a run.
+ * - **Limits** (the spec's "Budgets"): a chain is everything one turn of the person's sets off. A
+ *   run started by a handoff cannot hand off again unless the person raised the hops; no dawg is
+ *   handed work twice in one chain; a chain makes eight handoffs at most; a handoff still in line
+ *   for its teammate after the wait limit returns to its sender. A paused teammate refuses.
+ *
+ * Each handoff is listed among the sender session's subagents (`subagent.updated` with
+ * `SubagentInfo.dawg`), so its row, the Tasks pane and "Show work" follow it as they follow a
+ * subagent. The subagent manager leaves those entries to this class (../agents/manager.ts).
+ */
+import {
+  askedText,
+  DAWG_CHAIN_LIMITS,
+  type Dawg,
+  type DawgLabel,
+  type DawgRun,
+  type ElicitationResponse,
+  type PermissionRequest,
+  type PermissionResponse,
+  type SubagentInfo,
+  type SubagentLabel,
+  visibleLine,
+} from "@dawg/protocol";
+import { activityOf } from "../agents/manager.ts";
+import { type Seat, seatsFor } from "../agents/seats.ts";
+import type { RequestPriority } from "../contracts/model.ts";
+import type { AnyTool, ElicitationRequest, ToolContext, ToolOutput } from "../contracts/tools.ts";
+import type { Emit } from "../loop/types.ts";
+import type { SlotScheduler } from "../model/slots.ts";
+import type { LoggedEvent } from "../runtime/event-log.ts";
+import type { SessionRuntime } from "../runtime/session.ts";
+import type { TurnOutcome } from "../runtime/types.ts";
+import type { TeammateLines } from "./line.ts";
+import type { DawgRecord } from "./record.ts";
+import type { DawgStore } from "./store.ts";
+import { DAWG_LIST, DAWG_SEND, mayHandTo, teamList } from "./team.ts";
+import { HANDOFFS } from "./words.ts";
+
+/** Where a dawg session's handoffs are found by its tools (`ToolContext.state`). */
+export const HANDOFFS_STATE_KEY = "dawgs.handoffs";
+
+/** The longest a handoff waits in line, and an ask of its run for an answer, by default. */
+export const HANDOFF_WAIT_MS = DAWG_CHAIN_LIMITS.waitMinutes * 60_000;
+
+/** A handoff's id in its sender's session, beside the subagents' `agent-N`. */
+const HANDOFF_ID = /^handoff-(\d+)$/;
+
+/**
+ * Where a chain's asks go: the chat that started it. Asks raised there are the person's to answer,
+ * under the name of the dawg whose call it is.
+ */
+export interface AskTarget {
+  readonly sessionId: string;
+  canAsk(): boolean;
+  ask(request: PermissionRequest, signal: AbortSignal): Promise<PermissionResponse>;
+  /** An MCP server's request for input during a run's call, labelled with it. Absent: nobody. */
+  elicit?(
+    request: ElicitationRequest,
+    signal: AbortSignal,
+    label: SubagentLabel,
+  ): Promise<ElicitationResponse>;
+  /** The events holding the person's messages, for auto mode's check of a run's calls. */
+  personEvents(): readonly LoggedEvent[];
+}
+
+/** A chain: everything one turn of the person's sets off, however far it is handed on. */
+export interface Chain {
+  readonly target: AskTarget;
+  /** The dawgs in it: the one whose chat started it, and every one handed work since. */
+  readonly dawgs: Set<string>;
+  /** Handoffs made in it so far. */
+  handoffs: number;
+  /** How far it may reach, and how many handoffs it may make, as they were when it began. */
+  readonly hops: number;
+  readonly most: number;
+}
+
+/** What a run's session is given: where its asks go, and the chain it is part of. */
+export interface DawgRunLink {
+  readonly chain: Chain;
+  /** Handoffs from the chat to this run: 1 for a run the chat's dawg started. */
+  readonly depth: number;
+  readonly run: DawgRun;
+  /** What its first turn is told before the message (`HANDOFFS.fromTeammate`). */
+  readonly note: string;
+  /** Its label in the chat that started the chain. */
+  readonly label: DawgLabel;
+  /** What it was asked, cut as a field carries it. */
+  readonly asked: string;
+  /** The longest one of its asks waits for an answer. */
+  readonly waitMs: number;
+}
+
+/** What the engine lends every dawg session's handoffs (./chats.ts). */
+export interface HandoffTeam {
+  readonly store: DawgStore;
+  /** Every dawg as the roster shows it now. */
+  team(): Promise<Dawg[]>;
+  /** How far a chain reaches: the Dawgs settings' hops, or the default when they cannot be read. */
+  hops(): Promise<number>;
+  readonly lines: TeammateLines;
+  /** Opens a run of a teammate, in its folder, as its own. */
+  openRun(
+    teammateId: string,
+    link: DawgRunLink,
+    priority?: RequestPriority,
+  ): Promise<SessionRuntime>;
+  /** A dawg's record changed here (a grant given at the card): its open sessions take it. */
+  recordChanged(dawgId: string, record: DawgRecord): void;
+  /**
+   * The roster's line for a session while it works ("Working for Rex", "Waiting for Scout"), until
+   * the function returned is called.
+   */
+  saying(session: SessionRuntime, dawgId: string, line: string): () => void;
+  /** A run ended: its teammate's work log, and a note for its chats. Never throws. */
+  ran(entry: RanEntry): Promise<void>;
+}
+
+export interface RanEntry {
+  dawgId: string;
+  from: DawgLabel;
+  asked: string;
+  outcome: "finished" | "limit" | "failed" | "stopped";
+  /** Why it failed. */
+  why: string | null;
+  time: number;
+}
+
+/** What a dawg session lends its handoffs (../runtime/session.ts). */
+export interface HandoffHost {
+  readonly sessionId: string;
+  /** The dawg whose session it is, as last read. */
+  record(): DawgRecord;
+  /** The session, for the roster's line while it waits. */
+  readonly session: SessionRuntime;
+  readonly team: HandoffTeam;
+  /** For a chat: where its turns' asks go. A run hands on its own chain instead. */
+  readonly target: AskTarget;
+  /** For a run: the chain it is part of. */
+  readonly link: DawgRunLink | null;
+  readonly emit: Emit;
+  now(): number;
+  newId(kind: "request"): string;
+  activeTurnId(): string | null;
+  closed(): boolean;
+  storedEvents(): readonly LoggedEvent[];
+  scheduler(): SlotScheduler | null;
+  readonly priority?: RequestPriority;
+  /** The longest a handoff waits in line, and its run's asks. */
+  readonly waitMs: number;
+}
+
+interface Handoff {
+  info: SubagentInfo;
+  controller: AbortController | null;
+  /** How its run ended, for the teammate's log; absent while it has not, or never ran. */
+  ended?: RanEntry["outcome"];
+}
+
+export interface DawgSendInput {
+  to: string;
+  message: string;
+  wait?: boolean;
+}
+
+type Teammate = { record: DawgRecord } | { problem: string };
+
+function text(content: string, isError = false): ToolOutput {
+  return { content: [{ type: "text", text: content }], ...(isError ? { isError: true } : {}) };
+}
+
+function labelOf(record: DawgRecord): DawgLabel {
+  return { id: record.id, name: record.name };
+}
+
+function oneLine(value: string, max: number): string {
+  const flat = value.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+function clock(time: number): string {
+  const at = new Date(time);
+  return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
+/** The handoffs of one dawg session: its chat, or a run it does for a teammate. */
+export class DawgHandoffs {
+  readonly #host: HandoffHost;
+  readonly #handoffs = new Map<string, Handoff>();
+  /** The chain of each of a chat's turns; a run has the one it was started in. */
+  #chain: { turnId: string | null; chain: Chain } | null = null;
+  #next = 1;
+  #closing = false;
+
+  constructor(host: HandoffHost) {
+    this.#host = host;
+    // Rebuilt from the stored events: one left in line or at work when the session stopped ended.
+    const latest = new Map<string, SubagentInfo>();
+    for (const event of host.storedEvents()) {
+      if (event.event !== "subagent.updated") continue;
+      const info = (event.payload as unknown as { agent: SubagentInfo }).agent;
+      if (info.dawg !== undefined) latest.set(info.agentId, info);
+    }
+    for (const info of latest.values()) {
+      const number = Number(HANDOFF_ID.exec(info.agentId)?.[1] ?? 0);
+      this.#next = Math.max(this.#next, number + 1);
+      const handoff: Handoff = { info, controller: null };
+      this.#handoffs.set(info.agentId, handoff);
+      if (info.status === "queued" || info.status === "running") {
+        this.#update(handoff, {
+          status: "stopped",
+          queuePosition: null,
+          endedAt: host.now(),
+          activity: null,
+        });
+      }
+    }
+  }
+
+  /** The session's `DawgList` and `DawgSend`. */
+  static readonly tools: readonly AnyTool[] = [makeDawgListTool(), makeDawgSendTool()];
+
+  /** Every handoff of the session, oldest first. */
+  list(): SubagentInfo[] {
+    return [...this.#handoffs.values()].map(({ info }) => ({ ...info }));
+  }
+
+  has(agentId: string): boolean {
+    return this.#handoffs.has(agentId);
+  }
+
+  /** Stops one handoff's run (the Tasks pane). False when it had ended. */
+  stop(agentId: string): boolean {
+    const handoff = this.#handoffs.get(agentId);
+    if (handoff?.controller == null || handoff.controller.signal.aborted) return false;
+    handoff.controller.abort();
+    return true;
+  }
+
+  /** The session closes: every handoff still waiting or at work is stopped. */
+  close(): void {
+    this.#closing = true;
+    for (const { controller } of this.#handoffs.values()) controller?.abort();
+  }
+
+  // The tools -------------------------------------------------------------------------------------
+
+  async list_(ctx: ToolContext): Promise<ToolOutput> {
+    if (ctx.sessionId !== this.#host.sessionId) return text(HANDOFFS.notHere, true);
+    const self = await this.#fresh();
+    const team = await this.#host.team.team().catch(() => [] as Dawg[]);
+    return text(teamList(self, team));
+  }
+
+  async send(input: DawgSendInput, ctx: ToolContext): Promise<ToolOutput> {
+    const host = this.#host;
+    if (ctx.sessionId !== host.sessionId) return text(HANDOFFS.notHere, true);
+    // Numbered in the order the calls came, before anything is awaited: calls of one reply run
+    // side by side, and their rows keep that order. One refused leaves its number unused.
+    const number = this.#next;
+    this.#next += 1;
+    if (this.#closing || host.closed()) return text(HANDOFFS.closing, true);
+    if (input.wait === false) return text(HANDOFFS.noWaitYet, true);
+    const message = typeof input.message === "string" ? input.message.trim() : "";
+    if (message === "") return text(HANDOFFS.emptyMessage, true);
+    if (ctx.session.getMode() === "plan") return text(HANDOFFS.inPlan, true);
+    const sender = await this.#fresh();
+    const found = await this.#teammate(String(input.to ?? ""), sender);
+    if ("problem" in found) return text(found.problem, true);
+    const teammate = found.record;
+    const chain = await this.#chainNow();
+    // Checked before the person is asked anything: what is refused anyway is never asked about.
+    const depth = host.link?.depth ?? 0;
+    if (depth >= chain.hops) return text(HANDOFFS.hops(teammate.name, chain.hops), true);
+    if (chain.dawgs.has(teammate.id)) return text(HANDOFFS.twice(teammate.name), true);
+    if (chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most), true);
+    if (teammate.paused) return text(HANDOFFS.paused(teammate.name), true);
+    // Taken now, so a call beside this one cannot take the same place while the person is asked.
+    chain.dawgs.add(teammate.id);
+    chain.handoffs += 1;
+    const notes: string[] = [];
+    if (!mayHandTo(sender, teammate.id)) {
+      const allowed = await this.#askGrant(chain, sender, teammate, message, ctx, notes);
+      if (allowed !== null) {
+        chain.dawgs.delete(teammate.id);
+        chain.handoffs -= 1;
+        return text(allowed, true);
+      }
+    }
+    return this.#handOff(number, chain, sender, teammate, message, ctx, notes);
+  }
+
+  // Before -------------------------------------------------------------------------------------
+
+  /** The dawg as it is now; as last read when its record cannot be read just now. */
+  async #fresh(): Promise<DawgRecord> {
+    const known = this.#host.record();
+    return this.#host.team.store.get(known.id).then(
+      ({ record }) => record,
+      () => known,
+    );
+  }
+
+  /** The teammate a call names, by handle (with or without its @) or id. */
+  async #teammate(to: string, sender: DawgRecord): Promise<Teammate> {
+    const shown = visibleLine(to.trim(), 60) || "(none)";
+    const { dawgs, unreadable } = await this.#host.team.store.list();
+    const wanted = to.trim().replace(/^@/, "").toLowerCase();
+    const record = dawgs.find(
+      ({ record: r }) => r.handle.toLowerCase() === wanted || r.id === wanted,
+    )?.record;
+    if (record === undefined) {
+      if (unreadable.some((u) => u.handle === wanted || u.id === wanted)) {
+        return { problem: HANDOFFS.unreadableTeammate(shown) };
+      }
+      const handles = dawgs
+        .filter(({ record: r }) => r.id !== sender.id)
+        .map(({ record: r }) => r.handle);
+      return { problem: HANDOFFS.noSuchTeammate(shown, handles) };
+    }
+    if (record.id === sender.id) return { problem: HANDOFFS.notYourself };
+    return { record };
+  }
+
+  /** The chain this call is part of: the run's, or a new one for each turn of a chat. */
+  async #chainNow(): Promise<Chain> {
+    const host = this.#host;
+    if (host.link !== null) return host.link.chain;
+    const turnId = host.activeTurnId();
+    if (this.#chain !== null && this.#chain.turnId === turnId) return this.#chain.chain;
+    const self = host.record();
+    const hops = await host.team.hops().catch(() => DAWG_CHAIN_LIMITS.hops);
+    const chain: Chain = {
+      target: host.target,
+      dawgs: new Set([self.id]),
+      handoffs: 0,
+      // A dawg's own limits, where the person set them, within what dawg-code allows.
+      hops: Math.min(self.budgets.hopsPerChain ?? hops, DAWG_CHAIN_LIMITS.maxHops),
+      most: self.budgets.handoffsPerChain ?? DAWG_CHAIN_LIMITS.handoffs,
+    };
+    // Only one chain is kept, the latest turn's: an older turn has ended.
+    this.#chain = { turnId, chain };
+    return chain;
+  }
+
+  /**
+   * The first-handoff card. Null when the person let it go ahead; otherwise why not, for the
+   * sender. Raised in the chat that started the chain, outside the permission check.
+   */
+  async #askGrant(
+    chain: Chain,
+    sender: DawgRecord,
+    teammate: DawgRecord,
+    message: string,
+    ctx: ToolContext,
+    notes: string[],
+  ): Promise<string | null> {
+    const host = this.#host;
+    const { target } = chain;
+    if (!target.canAsk()) return HANDOFFS.noOneToAsk(teammate.name);
+    const request: PermissionRequest = {
+      requestId: host.newId("request"),
+      toolCallId: ctx.toolCallId,
+      toolName: DAWG_SEND,
+      input: { to: teammate.handle, message },
+      title: HANDOFFS.cardTitle(sender.name, teammate.name),
+      reason: HANDOFFS.cardWhy(sender.name, teammate.name),
+      suggestions: [],
+      dawgGrant: { from: labelOf(sender), to: labelOf(teammate), message: askedText(message) },
+      // A run's card says whose call it is, in the chat that started the chain.
+      ...(host.link === null ? {} : { dawg: host.link.label }),
+    };
+    let answer: PermissionResponse;
+    try {
+      answer = await target.ask(request, ctx.signal);
+    } catch {
+      return HANDOFFS.stopped(teammate.name);
+    }
+    if (answer.behavior === "deny") {
+      return HANDOFFS.refused(teammate.name, visibleLine(answer.message ?? "", 2000));
+    }
+    // Rules and a changed input are no part of this answer: the person allowed this handoff.
+    if (answer.scope === "always") {
+      try {
+        const stored = await host.team.store.confine(sender.id, (record) => {
+          if (mayHandTo(record, teammate.id)) return null;
+          const given = record.grants.dawgs === "all" ? [] : record.grants.dawgs;
+          return { grants: { ...record.grants, dawgs: [...given, teammate.id] } };
+        });
+        host.team.recordChanged(sender.id, stored.record);
+      } catch {
+        notes.push(HANDOFFS.grantNotSaved(teammate.name));
+      }
+    }
+    return null;
+  }
+
+  // The run ---------------------------------------------------------------------------------------
+
+  async #handOff(
+    number: number,
+    chain: Chain,
+    sender: DawgRecord,
+    teammate: DawgRecord,
+    message: string,
+    ctx: ToolContext,
+    notes: readonly string[],
+  ): Promise<ToolOutput> {
+    const host = this.#host;
+    const { team } = host;
+    const from = labelOf(sender);
+    const asked = askedText(message);
+    const controller = new AbortController();
+    const forward = () => controller.abort();
+    if (ctx.signal.aborted) controller.abort();
+    else ctx.signal.addEventListener("abort", forward, { once: true });
+    const { signal } = controller;
+    const link: DawgRunLink = {
+      chain,
+      depth: (host.link?.depth ?? 0) + 1,
+      run: { cause: "handoff", from: { ...from, sessionId: host.sessionId } },
+      note: HANDOFFS.fromTeammate({ name: sender.name, handle: sender.handle }),
+      label: labelOf(teammate),
+      asked,
+      waitMs: host.waitMs,
+    };
+    // The sender waits from now on, so its seat is lent: the run takes it when its turn comes.
+    const seats = seatsFor(host.scheduler());
+    const giveBack = seats?.lend(host.sessionId);
+    const unsay = host.team.saying(host.session, sender.id, HANDOFFS.waitingFor(teammate.name));
+    let unsayRun = () => {};
+    let run: SessionRuntime | null = null;
+    let handoff: Handoff | null = null;
+    let seat: Seat | null = null;
+    let place: { leave(): void } | null = null;
+    try {
+      try {
+        // Its transcript exists from now on, so it can be opened while it waits.
+        run = await team.openRun(teammate.id, link, host.priority);
+      } catch (error) {
+        return text(
+          HANDOFFS.couldNotStart(
+            teammate.name,
+            error instanceof Error ? error.message : String(error),
+          ),
+          true,
+        );
+      }
+      handoff = {
+        controller,
+        info: {
+          agentId: `handoff-${number}`,
+          sessionId: run.id,
+          agentType: "dawg",
+          description: oneLine(message, 120),
+          toolCallId: ctx.toolCallId,
+          turnId: host.activeTurnId(),
+          fork: false,
+          background: false,
+          status: "queued",
+          queuePosition: null,
+          worktree: null,
+          startedAt: host.now(),
+          endedAt: null,
+          toolUses: 0,
+          activity: team.lines.busy(teammate.id) ? HANDOFFS.inLine(teammate.name) : null,
+          result: null,
+          error: null,
+          dawg: { ...labelOf(teammate), handle: teammate.handle, from, asked },
+        },
+      };
+      this.#handoffs.set(handoff.info.agentId, handoff);
+      this.#emit(handoff);
+
+      // One at a time for each teammate, in order.
+      const entered = await team.lines.enter(teammate.id, signal, host.waitMs);
+      if (entered.kind === "late") {
+        const why = HANDOFFS.stillInLine(teammate.name, Math.round(host.waitMs / 60_000));
+        this.#end(handoff, { status: "failed", error: why });
+        return text(why, true);
+      }
+      if (entered.kind === "stopped") {
+        this.#end(handoff, { status: "stopped" });
+        return text(HANDOFFS.stopped(teammate.name), true);
+      }
+      place = entered;
+      // Paused while it waited.
+      const now = await team.store.get(teammate.id).then(
+        ({ record }) => record,
+        () => teammate,
+      );
+      if (now.paused) {
+        this.#end(handoff, { status: "failed", error: HANDOFFS.paused(teammate.name) });
+        return text(HANDOFFS.paused(teammate.name), true);
+      }
+      // One seat per slot of the model: handoffs of one reply run side by side only where there
+      // is room, as foreground subagents do (../agents/seats.ts).
+      if (seats !== null) {
+        const current = handoff;
+        try {
+          seat = await seats.admit({
+            owner: run.id,
+            signal,
+            onQueue: (position) => this.#update(current, { queuePosition: position }),
+            ...(host.priority === undefined ? {} : { priority: host.priority }),
+          });
+        } catch {
+          this.#end(handoff, { status: "stopped" });
+          return text(HANDOFFS.stopped(teammate.name), true);
+        }
+        // From here its own turn holds the seat, as a conversation does, and lends it to its own
+        // helpers while it waits on them.
+        seats.setActive(run.id, true, host.priority);
+        seat.release();
+        seat = null;
+      }
+      this.#update(handoff, { status: "running", queuePosition: null, activity: null });
+      unsayRun = team.saying(run, teammate.id, HANDOFFS.workingFor(sender.name));
+      const outcome = await this.#work(handoff, run, message, link, signal);
+      return this.#answer(handoff, teammate, outcome, signal, notes);
+    } finally {
+      ctx.signal.removeEventListener("abort", forward);
+      seat?.release();
+      unsayRun();
+      if (run !== null) {
+        seats?.setActive(run.id, false, host.priority);
+        await run.close().catch(() => {});
+      }
+      place?.leave();
+      giveBack?.();
+      unsay();
+      // A handoff whose run never began leaves nothing in the teammate's log.
+      if (handoff?.ended !== undefined) {
+        await team.ran({
+          dawgId: teammate.id,
+          from,
+          asked: message,
+          outcome: handoff.ended,
+          why: handoff.info.error?.message ?? null,
+          time: host.now(),
+        });
+      }
+    }
+  }
+
+  async #work(
+    handoff: Handoff,
+    run: SessionRuntime,
+    message: string,
+    link: DawgRunLink,
+    signal: AbortSignal,
+  ): Promise<TurnOutcome | null> {
+    const cwd = run.cwd;
+    const stop = run.subscribe((event) => {
+      if (event.event !== "tool.started") return;
+      const payload = event.payload as unknown as { toolName: string; input: unknown };
+      this.#update(handoff, {
+        toolUses: handoff.info.toolUses + 1,
+        activity: activityOf(payload.toolName, payload.input, cwd),
+      });
+    });
+    const onAbort = () => run.interrupt();
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      if (signal.aborted) return null;
+      // From here it has begun, and however it ends goes in the teammate's log.
+      handoff.ended = "stopped";
+      const { turnId } = await run.prompt(
+        { content: [{ type: "text", text: message }] },
+        { dawgRun: { run: link.run, note: link.note } },
+      );
+      const outcome = await run.waitForIdle();
+      return outcome?.turnId === turnId ? outcome : null;
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      stop();
+    }
+  }
+
+  #answer(
+    handoff: Handoff,
+    teammate: DawgRecord,
+    outcome: TurnOutcome | null,
+    signal: AbortSignal,
+    notes: readonly string[],
+  ): ToolOutput {
+    const { name, handle } = teammate;
+    const withNotes = (output: ToolOutput) =>
+      notes.length === 0
+        ? output
+        : {
+            ...output,
+            content: [...output.content, { type: "text" as const, text: notes.join(" ") }],
+          };
+    if (outcome === null || signal.aborted || outcome.stopReason === "interrupted") {
+      this.#end(handoff, { status: "stopped" });
+      return withNotes(text(HANDOFFS.stopped(name), true));
+    }
+    if (outcome.stopReason === "error") {
+      const why = outcome.error?.message ?? HANDOFFS.noAnswer(name);
+      this.#end(handoff, { status: "failed", error: why });
+      return withNotes(text(HANDOFFS.failed(name, why), true));
+    }
+    const final = outcome.finalText?.trim() ?? "";
+    const answer = final === "" ? HANDOFFS.noAnswer(name) : final;
+    const atLimit = outcome.stopReason === "turn_limit";
+    this.#end(handoff, {
+      status: "completed",
+      result: answer,
+      ...(atLimit ? { limit: true } : {}),
+    });
+    return withNotes(
+      text(
+        atLimit
+          ? HANDOFFS.answeredAtLimit(name, handle, answer)
+          : HANDOFFS.answered(name, handle, answer),
+      ),
+    );
+  }
+
+  // What clients see --------------------------------------------------------------------------------
+
+  #end(
+    handoff: Handoff,
+    ended:
+      | { status: "completed"; result: string; limit?: boolean }
+      | { status: "failed"; error: string }
+      | { status: "stopped" },
+  ): void {
+    const base = {
+      status: ended.status,
+      endedAt: this.#host.now(),
+      queuePosition: null,
+      activity: null,
+    };
+    handoff.controller = null;
+    if (handoff.ended !== undefined) {
+      handoff.ended =
+        ended.status === "completed"
+          ? ended.limit === true
+            ? "limit"
+            : "finished"
+          : ended.status === "failed"
+            ? "failed"
+            : "stopped";
+    }
+    if (ended.status === "completed") this.#update(handoff, { ...base, result: ended.result });
+    else if (ended.status === "failed") {
+      this.#update(handoff, {
+        ...base,
+        error: { kind: "other", message: ended.error, detail: null, retryable: false },
+      });
+    } else this.#update(handoff, base);
+  }
+
+  #update(handoff: Handoff, changes: Partial<SubagentInfo>): void {
+    handoff.info = { ...handoff.info, ...changes };
+    this.#emit(handoff);
+  }
+
+  #emit(handoff: Handoff): void {
+    const host = this.#host;
+    if (host.closed()) return;
+    try {
+      host.emit("subagent.updated", { agent: { ...handoff.info } });
+    } catch {
+      // A session closing under the handoff has nowhere to report it.
+    }
+  }
+
+  /** For the teammate's chats: when a run of it ended, in its words. */
+  static ranLine(entry: RanEntry): string {
+    return HANDOFFS.ranLine(clock(entry.time), entry.from.name, HANDOFFS.outcome[entry.outcome]);
+  }
+}
+
+/** A dawg session's handoffs, from a tool's context; null anywhere else. */
+export function handoffsOf(state: ToolContext["state"]): DawgHandoffs | null {
+  return state.get<DawgHandoffs | null>(HANDOFFS_STATE_KEY, () => null);
+}
+
+function makeDawgListTool(): AnyTool {
+  return {
+    name: DAWG_LIST,
+    description:
+      "Lists your teammates: the other dawgs working for the person, each with its handle, name, role, what it is for, what it is doing now, and whether you may hand it work.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    readOnly: true,
+    permission() {
+      return { kind: "none" };
+    },
+    execute(_input: Record<string, never>, ctx: ToolContext) {
+      const handoffs = handoffsOf(ctx.state);
+      if (handoffs === null) return Promise.resolve(text(HANDOFFS.notHere, true));
+      return handoffs.list_(ctx);
+    },
+  };
+}
+
+function makeDawgSendTool(): AnyTool {
+  return {
+    name: DAWG_SEND,
+    description:
+      "Hands part of the work to a teammate and waits for its answer, which is this call's result. The teammate does it in its own folder, with its own instructions, memory, tools and limits. It sees nothing of this conversation but your message, so give it everything it needs: the goal, what you know, the files or facts involved, and what to send back. The person is asked the first time you hand work to a teammate. Several calls in one reply run one after another, or side by side when the model has room.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: {
+          type: "string",
+          description: 'The teammate\'s handle, such as "scout" or "@scout". DawgList lists them.',
+        },
+        message: {
+          type: "string",
+          description:
+            "The work, with everything the teammate needs to do it and what to send back.",
+        },
+        wait: {
+          type: "boolean",
+          description: "Leave it out: every handoff waits for the answer.",
+        },
+      },
+      required: ["to", "message"],
+      additionalProperties: false,
+    },
+    // Several handoffs of one reply run side by side where there is room: each is a run of its
+    // own, whose every call is judged in it.
+    readOnly: true,
+    permission() {
+      return { kind: "none" };
+    },
+    execute(input: DawgSendInput, ctx: ToolContext) {
+      const handoffs = handoffsOf(ctx.state);
+      if (handoffs === null) return Promise.resolve(text(HANDOFFS.notHere, true));
+      return handoffs.send(input, ctx);
+    },
+  };
+}

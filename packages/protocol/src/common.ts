@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import { AutoModeCheckSchema } from "./auto-mode.ts";
+import { DawgGrantAskSchema, DawgLabelSchema } from "./dawg-handoffs.ts";
 import {
   EditDiagnosticsSchema,
   LanguageServerStatusSchema,
@@ -312,6 +313,16 @@ export const PermissionRequestSchema = z.object({
     .array(z.object({ ref: z.string(), element: z.string().max(300).nullable() }))
     .max(50)
     .optional(),
+  /**
+   * Added (Phase 6, milestone 6): set when a teammate's run asks (dawg-handoffs.ts): the dawg
+   * whose call it is. It is raised in the chat that started the chain, and only the person answers.
+   */
+  dawg: DawgLabelSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 6): the first handoff from one dawg to another (dawg-handoffs.ts).
+   * Only the person answers it; "always" keeps the grant in the sender's record.
+   */
+  dawgGrant: DawgGrantAskSchema.optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 

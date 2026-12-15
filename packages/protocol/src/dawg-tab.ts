@@ -9,6 +9,7 @@
  *   makes up the image, and gives back that copy; the file the person chose never reaches it.
  */
 import { z } from "zod";
+import { DawgHopsSchema } from "./dawg-handoffs.ts";
 import { DawgIdSchema, DawgSchema } from "./dawgs.ts";
 import type { SubagentColor } from "./subagents.ts";
 
@@ -22,6 +23,11 @@ export const DAWG_ORDER_MAX = 100;
 export const DawgSettingsSchema = z.object({
   /** The roster's order. May name dawgs that are gone, and may leave some out. */
   order: z.array(DawgIdSchema).max(DAWG_ORDER_MAX),
+  /**
+   * Added (milestone 6): how far a chain of handoffs reaches. 1: a run started by a handoff cannot
+   * hand off again. At most 4. Absent from an older engine, which has no handoffs.
+   */
+  hopsPerChain: DawgHopsSchema.optional(),
 });
 export type DawgSettings = z.infer<typeof DawgSettingsSchema>;
 

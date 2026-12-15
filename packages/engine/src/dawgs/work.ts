@@ -8,13 +8,16 @@
  * A chat open in another process is that process's to show: here its dawg rests.
  *
  * The line changes with each tool call and each change of the chat's status, never with a token.
+ *
+ * Milestone 6: a run a teammate's handoff started is followed as a chat is, and says whom it works
+ * for ("Working for Rex"); a chat waiting on a teammate says so ("Waiting for Scout").
  */
 import type { Dawg, PendingRequest } from "@dawg/protocol";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { type Sidecar, sidecarPath } from "../runtime/sidecar.ts";
 import { readSmallFile, utf8 } from "./files.ts";
-import { CHAT, TASK } from "./words.ts";
+import { CHAT, HANDOFFS, TASK } from "./words.ts";
 
 type ToolStarted = { toolName: string; input: unknown };
 export type Shown = Pick<Dawg, "state" | "stateDetail">;
@@ -32,8 +35,13 @@ function needs(ask: PendingRequest | undefined): string {
       return CHAT.plan;
     case "elicitation":
       return CHAT.form;
-    case "permission":
-      return CHAT.asking(toolFor(ask.request.toolName), ask.request.input);
+    case "permission": {
+      const { request } = ask;
+      // Milestone 6: the first handoff to a teammate, and a teammate's own ask, by name.
+      if (request.dawgGrant !== undefined) return HANDOFFS.handTo(request.dawgGrant.to.name);
+      const asking = CHAT.asking(toolFor(request.toolName), request.input);
+      return request.dawg === undefined ? asking : HANDOFFS.asks(request.dawg.name, asking);
+    }
     default:
       return CHAT.permission;
   }
@@ -70,6 +78,8 @@ export class DawgWork {
   readonly #waiting = new Map<string, Map<string, string>>();
   /** The call a chat runs now, in words. */
   readonly #calls = new WeakMap<SessionRuntime, string>();
+  /** Milestone 6: whom a session works for or waits on, which says more than its call. */
+  readonly #says = new WeakMap<SessionRuntime, string[]>();
 
   constructor(host: DawgWorkHost) {
     this.#host = host;
@@ -80,6 +90,37 @@ export class DawgWork {
     this.#waiting.get(dawgId)?.delete(chat.id);
     if (chat.status === "waiting") this.#set(dawgId, chat.id, needsYou(chat));
     chat.subscribe((event) => this.#heard(chat, dawgId, event));
+  }
+
+  /**
+   * Milestone 6: a line that says more than the session's call while it works, until the function
+   * returned is called. The latest such line shows.
+   */
+  say(chat: SessionRuntime, dawgId: string, line: string): () => void {
+    const lines = [...(this.#says.get(chat) ?? []), line];
+    this.#says.set(chat, lines);
+    this.#working(chat, dawgId);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      const left = [...(this.#says.get(chat) ?? [])];
+      left.splice(left.lastIndexOf(line), 1);
+      if (left.length === 0) this.#says.delete(chat);
+      else this.#says.set(chat, left);
+      this.#working(chat, dawgId);
+    };
+  }
+
+  /** What a session at work is shown doing. */
+  #line(chat: SessionRuntime): string {
+    return this.#says.get(chat)?.at(-1) ?? this.#calls.get(chat) ?? CHAT.working;
+  }
+
+  #working(chat: SessionRuntime, dawgId: string): void {
+    if (chat.closed || chat.status !== "working") return;
+    if (chat.summary().queuePosition !== null) return;
+    this.#set(dawgId, chat.id, { state: "working", stateDetail: this.#line(chat) });
   }
 
   /** A chat closed here: it may have been let go while it waited. */
@@ -137,14 +178,14 @@ export class DawgWork {
         else if (chat.status !== "working") set(null);
         else if (chat.summary().queuePosition !== null) working(CHAT.inLine);
         // After a yes, the call that asked for it goes on.
-        else working(this.#calls.get(chat) ?? CHAT.working);
+        else working(this.#line(chat));
         break;
       }
       case "tool.started": {
         const { toolName, input } = event.payload as unknown as ToolStarted;
         const line = CHAT.doing(toolFor(toolName), input);
         this.#calls.set(chat, line);
-        if (chat.status === "working") working(line);
+        if (chat.status === "working") working(this.#line(chat));
         break;
       }
       case "tool.finished":

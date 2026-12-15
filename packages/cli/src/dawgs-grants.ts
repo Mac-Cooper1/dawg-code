@@ -1,7 +1,8 @@
 /**
  * `dawg dawgs grant <handle>` and `revoke` (Phase 6, milestone 3): what the person lets a dawg
  * touch beside its own folder: a folder (`--folder`, `--write`), a host (`--host`) or one of their
- * MCP servers (`--mcp`). With none of them, `grant` lists the dawg's grants. No engine is started:
+ * MCP servers (`--mcp`). Milestone 6: or a teammate it may hand work to (`--dawg`, a handle or
+ * `all`). With none of them, `grant` lists the dawg's grants. No engine is started:
  * the work is the engine's store and its check of a grant (packages/engine/src/dawgs/grants.ts),
  * which the app's `dawg.grant` uses too, so an open app's chats take it at their next turn.
  *
@@ -54,6 +55,8 @@ function parse(argv: readonly string[], cwd: string): Parsed | "help" {
     else if (word === "--folder") one({ kind: "folder", path: path.resolve(cwd, value()) });
     else if (word === "--host") one({ kind: "host", host: value() });
     else if (word === "--mcp") one({ kind: "mcp", server: value() });
+    // Milestone 6: a handle until the store says whose it is.
+    else if (word === "--dawg") one({ kind: "dawg", dawgId: value() });
     else if (word.startsWith("-")) throw new UsageError(`Unknown option ${visibleLine(word, 40)}.`);
     else if (handle === null) handle = word;
     else throw new UsageError("Name one dawg.");
@@ -68,8 +71,8 @@ function parse(argv: readonly string[], cwd: string): Parsed | "help" {
   };
 }
 
-/** The grants as lines for a person. */
-function lines(name: string, grants: DawgGrants): string[] {
+/** The grants as lines for a person. `handles` names the dawgs it may hand work to. */
+function lines(name: string, grants: DawgGrants, handles: ReadonlyMap<string, string>): string[] {
   const out: string[] = [];
   for (const folder of grants.folders) {
     const access = folder.access === "write" ? "read and write" : "read";
@@ -79,6 +82,9 @@ function lines(name: string, grants: DawgGrants): string[] {
   }
   for (const host of grants.hosts) out.push(`  host    ${host}`);
   for (const server of grants.mcp) out.push(`  mcp     ${server}`);
+  const dawgs = grants.dawgs ?? [];
+  if (dawgs === "all") out.push(`  dawg    ${GRANTS.everyOne}`);
+  else for (const id of dawgs) out.push(`  dawg    @${handles.get(id) ?? id}`);
   return out.length === 0 ? [GRANTS.none(name)] : out;
 }
 
@@ -103,11 +109,26 @@ export async function runDawgsGrant(
       return EXIT.error;
     }
     const { id, name } = found.dawg.record;
+    const { dawgs } = await store.list();
+    const handles = new Map(dawgs.map(({ record }) => [record.id, record.handle]));
+    // Milestone 6: the teammate, by its handle, as the store finds it.
+    let teammate: string | null = null;
+    if (parsed.grant?.kind === "dawg" && parsed.grant.dawgId !== "all") {
+      const other = await store.find(parsed.grant.dawgId);
+      if (other.kind === "unreadable") {
+        say(other.dawg.message);
+        return EXIT.error;
+      }
+      teammate = other.dawg.record.name;
+      parsed.grant = { kind: "dawg", dawgId: other.dawg.record.id };
+    }
     if (parsed.grant === null) {
       if (command === "revoke") throw new UsageError("Say what to take back.");
       const grants = Confinement.of(found.dawg.record, places).grants();
       io.stdout.write(
-        parsed.json ? `${JSON.stringify(grants)}\n` : `${lines(name, grants).join("\n")}\n`,
+        parsed.json
+          ? `${JSON.stringify(grants)}\n`
+          : `${lines(name, grants, handles).join("\n")}\n`,
       );
       return EXIT.ok;
     }
@@ -133,8 +154,10 @@ export async function runDawgsGrant(
             )
           : grant.kind === "host"
             ? GRANTS.hostGranted(name, grants.hosts.at(-1) ?? grant.host)
-            : GRANTS.serverRunsAsYou(grant.server, name);
-    io.stdout.write(`${said}\n${lines(name, grants).join("\n")}\n`);
+            : grant.kind === "dawg"
+              ? GRANTS.dawgGranted(name, teammate)
+              : GRANTS.serverRunsAsYou(grant.server, name);
+    io.stdout.write(`${said}\n${lines(name, grants, handles).join("\n")}\n`);
     return EXIT.ok;
   } catch (error) {
     if (error instanceof UsageError) {

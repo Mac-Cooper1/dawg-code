@@ -11,8 +11,17 @@
  *
  * `order` is the roster's, as the person dragged it. It may name dawgs that are gone (put back from
  * the Trash, one is where it was) and leave out ones made since.
+ *
+ * Milestone 6: `hopsPerChain`, how far a chain of handoffs reaches (1 to 4, 1 when absent). One
+ * that is not a number in that range is as good as absent; the rest of the file still counts.
  */
-import { DAWG_ID_PATTERN, DAWG_ORDER_MAX, type DawgSettings } from "@dawg/protocol";
+import {
+  DAWG_CHAIN_LIMITS,
+  DAWG_ID_PATTERN,
+  DAWG_ORDER_MAX,
+  DawgHopsSchema,
+  type DawgSettings,
+} from "@dawg/protocol";
 import { z } from "zod";
 import { type FileRead, utf8 } from "./files.ts";
 import { WORDS } from "./words.ts";
@@ -25,6 +34,7 @@ export const MAX_SETTINGS_BYTES = 64 * 1024;
 const SettingsSchema = z.object({
   v: z.literal(SETTINGS_VERSION),
   order: z.array(z.string().regex(DAWG_ID_PATTERN)).max(DAWG_ORDER_MAX).default([]),
+  hopsPerChain: DawgHopsSchema.optional().catch(undefined),
 });
 
 export interface StoredSettings {
@@ -35,7 +45,7 @@ export interface StoredSettings {
   problem: string | null;
 }
 
-const defaults = (): DawgSettings => ({ order: [] });
+const defaults = (): DawgSettings => ({ order: [], hopsPerChain: DAWG_CHAIN_LIMITS.hops });
 
 /** The settings in a file's bytes, or the defaults and what is wrong with it. */
 export function parseSettings(read: FileRead): StoredSettings {
@@ -56,9 +66,9 @@ export function parseSettings(read: FileRead): StoredSettings {
   if (Number.isInteger(v) && (v as number) > SETTINGS_VERSION) return unusable(WORDS.settingsNewer);
   const parsed = SettingsSchema.safeParse(raw);
   if (!parsed.success) return unusable(WORDS.settingsBroken);
-  const { order } = parsed.data;
+  const { order, hopsPerChain } = parsed.data;
   return {
-    settings: { order: [...new Set(order)] },
+    settings: { order: [...new Set(order)], hopsPerChain: hopsPerChain ?? DAWG_CHAIN_LIMITS.hops },
     raw: raw as Record<string, unknown>,
     problem: null,
   };
@@ -70,5 +80,6 @@ export function settingsText(
   change: Partial<DawgSettings>,
 ): string {
   const order = change.order === undefined ? {} : { order: [...new Set(change.order)] };
-  return `${JSON.stringify({ ...raw, v: SETTINGS_VERSION, ...order }, null, 2)}\n`;
+  const hops = change.hopsPerChain === undefined ? {} : { hopsPerChain: change.hopsPerChain };
+  return `${JSON.stringify({ ...raw, v: SETTINGS_VERSION, ...order, ...hops }, null, 2)}\n`;
 }

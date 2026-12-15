@@ -32,6 +32,7 @@ import {
   ToolProgressSchema,
   UsageSchema,
 } from "./common.ts";
+import * as handoffs from "./dawg-handoffs.ts";
 import * as dawgs from "./dawgs.ts";
 import * as elicitation from "./elicitation.ts";
 import * as library from "./library.ts";
@@ -153,6 +154,11 @@ export const TurnStartedEventSchema = EventBaseSchema.extend({
    * words, not the person's: auto mode's safety check does not read it as theirs.
    */
   wake: z.boolean().optional(),
+  /**
+   * Added (Phase 6, milestone 6): set on a run's turn, which nobody typed: why it started and who
+   * sent it (dawg-handoffs.ts). Its prompt is another dawg's words, never the person's.
+   */
+  dawgRun: handoffs.DawgRunSchema.optional(),
 });
 
 /** Added: a turn ended. The last event of the turn. */
