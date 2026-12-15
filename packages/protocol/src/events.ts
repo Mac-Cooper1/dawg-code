@@ -32,6 +32,7 @@ import {
   ToolProgressSchema,
   UsageSchema,
 } from "./common.ts";
+import * as dawgMemory from "./dawg-memory.ts";
 import * as dawgs from "./dawgs.ts";
 import * as elicitation from "./elicitation.ts";
 import * as library from "./library.ts";
@@ -437,6 +438,10 @@ export const events = {
   // Phase 6: the roster's events, of no session, only after `dawg.watch` (dawgs.ts).
   "dawg.updated": dawgs.DawgUpdatedEventSchema,
   "dawg.removed": dawgs.DawgRemovedEventSchema,
+  // Phase 6, milestone 5: what a chat remembered, in its transcript; and, to the roster's
+  // watchers, that a dawg's memory changed (dawg-memory.ts).
+  "memory.changed": dawgMemory.MemoryChangedEventSchema,
+  "dawg.memoryChanged": dawgMemory.DawgMemoryChangedEventSchema,
   error: ErrorEventSchema,
 } as const satisfies Record<string, z.ZodType>;
 
@@ -478,6 +483,7 @@ export type RosterEvent = Extract<EngineEvent, { event: RosterEventName }>;
 const ROSTER_EVENTS: Readonly<Record<RosterEventName, true>> = {
   "dawg.updated": true,
   "dawg.removed": true,
+  "dawg.memoryChanged": true,
 };
 export const ROSTER_EVENT_NAMES = Object.keys(ROSTER_EVENTS) as RosterEventName[];
 

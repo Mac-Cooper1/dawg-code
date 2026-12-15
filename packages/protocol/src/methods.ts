@@ -26,6 +26,7 @@ import {
   TaskItemSchema,
   UsageSchema,
 } from "./common.ts";
+import * as dawgMemory from "./dawg-memory.ts";
 import * as dawgTab from "./dawg-tab.ts";
 import * as dawgs from "./dawgs.ts";
 import * as elicitation from "./elicitation.ts";
@@ -642,6 +643,13 @@ export const methods = {
   // Phase 6, milestone 2: a dawg's chats. Opening one answers as opening any session does.
   "dawg.chats": dawgs.DawgChatsMethod,
   "dawg.openChat": { params: dawgs.DawgOpenChatParamsSchema, result: SessionSnapshotSchema },
+  // Phase 6, milestone 5: a dawg's memory in the tab, and what the person says about themselves.
+  "dawg.memory": dawgMemory.DawgMemoryMethod,
+  "dawg.memory.read": dawgMemory.DawgMemoryReadMethod,
+  "dawg.memory.write": dawgMemory.DawgMemoryWriteMethod,
+  "dawg.memory.undo": dawgMemory.DawgMemoryUndoMethod,
+  "dawg.about": dawgMemory.DawgAboutMethod,
+  "dawg.setAbout": dawgMemory.DawgSetAboutMethod,
 } as const satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 export type MethodName = keyof typeof methods;
