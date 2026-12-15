@@ -13,11 +13,14 @@ import {
   type DawgChatChoice,
   type DawgFrom,
   type DawgMode,
+  DawgPictureInputSchema,
+  type DawgProposalAnswer,
   dawgNotTrashed,
   ErrorCodes,
   type MethodName,
   type MethodParams,
   type MethodResult,
+  type PermissionResponse,
   type RosterEvent,
   RpcError,
   refusedDawgField,
@@ -36,6 +39,7 @@ import {
   type DawgPlace,
   type DawgsState,
   emptyForm,
+  type ImportingDawg,
   imageKey,
   isFormTouched,
   keptOrder,
@@ -90,6 +94,25 @@ export interface DawgActions {
   listDawgChats(dawgId: string): Promise<void>;
   /** Reads the roster again after it could not be read. */
   readDawgs(): Promise<void>;
+  /**
+   * Milestone 9: chooses a folder someone exported and shows the dawg it holds on a card
+   * (`dawg.importPreview`). Nothing is made.
+   */
+  importDawg(): Promise<void>;
+  /** Makes the dawg on the import card as the person left it (`dawg.create`), and opens it. */
+  makeImportedDawg(answer: DawgProposalAnswer): Promise<void>;
+  cancelImport(): void;
+  /** Writes a dawg to a folder the person chooses (`dawg.export`): the folder written, or null. */
+  exportDawg(dawgId: string): Promise<string | null>;
+  /**
+   * Answers a dawg's proposal in a chat. The engine's refusal of a yes, at its field, or null once
+   * the answer is in; the card stays open while it is refused.
+   */
+  answerDawgProposal(
+    sessionId: SessionId,
+    requestId: string,
+    response: PermissionResponse,
+  ): Promise<Refusal | null>;
 }
 
 type Request = <M extends MethodName>(
@@ -114,6 +137,8 @@ export interface DawgRuntimeDeps {
   adopt(snapshot: SessionSnapshot): Promise<void>;
   notice(text: string, tone: Notice["tone"]): void;
   sentence(error: unknown): string;
+  /** Milestone 9: the folder picker, with its title; null when the person cancelled it. */
+  chooseFolder(title: string): Promise<string | null>;
 }
 
 export interface DawgRuntime {
@@ -613,6 +638,90 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       }
     },
     readDawgs: read,
+
+    async importDawg() {
+      let folder: string | null;
+      try {
+        folder = await deps.chooseFolder(WORDS.importTitle);
+      } catch (error) {
+        deps.notice(WORDS.importNoPicker(sentence(error)), "error");
+        return;
+      }
+      if (folder === null) return;
+      const at = folder;
+      const reading = { folder: at, proposal: null, problem: null, busy: true, refusal: null };
+      change((state) => ({ ...state, importing: reading }));
+      show({ kind: "import" });
+      let importing: ImportingDawg;
+      try {
+        const { proposal } = await request("dawg.importPreview", { folder: at });
+        importing = { ...reading, proposal, busy: false };
+      } catch (error) {
+        importing = { ...reading, problem: sentence(error), busy: false };
+      }
+      change((state) => (state.importing?.folder === at ? { ...state, importing } : state));
+    },
+    async makeImportedDawg(answer) {
+      const importing = get().dawgs.importing;
+      if (importing === null || importing.busy) return;
+      const busy = (now: ImportingDawg | null, more: Partial<ImportingDawg>) =>
+        now === null ? null : { ...now, ...more };
+      change((state) => ({ ...state, importing: busy(state.importing, { busy: true }) }));
+      let made: MethodResult<"dawg.create">["dawg"];
+      try {
+        const picture = DawgPictureInputSchema.safeParse(answer.picture);
+        made = (
+          await request("dawg.create", {
+            name: answer.name,
+            handle: answer.handle,
+            role: answer.role,
+            description: answer.description,
+            instructions: answer.instructions,
+            tools: answer.tools,
+            skills: answer.skills,
+            ...(picture.success ? { picture: picture.data } : {}),
+          })
+        ).dawg;
+      } catch (error) {
+        const refusal = refusalOf(error);
+        change((state) => ({
+          ...state,
+          importing: busy(state.importing, { busy: false, refusal }),
+        }));
+        return;
+      }
+      change((state) => ({ ...applyDawg(state, made), importing: null }));
+      if (get().layout.dawgs.place.kind === "import") {
+        go({ kind: "dawg", dawgId: made.id, page: "chat", chatId: null });
+      }
+    },
+    cancelImport() {
+      change((state) => ({ ...state, importing: null }));
+      go({ kind: "all" });
+    },
+    async exportDawg(dawgId) {
+      const dawg = get().dawgs.dawgs[dawgId];
+      if (dawg === undefined) return null;
+      let folder: string | null;
+      try {
+        folder = await deps.chooseFolder(WORDS.exportTitle(dawg.name));
+        if (folder === null) return null;
+        const written = (await request("dawg.export", { dawgId, folder })).folder;
+        deps.notice(WORDS.exported(dawg.name, written), "neutral");
+        return written;
+      } catch (error) {
+        deps.notice(WORDS.exportFailed(dawg.name, sentence(error)), "error");
+        return null;
+      }
+    },
+    async answerDawgProposal(sessionId, requestId, response) {
+      try {
+        await request("permission.respond", { sessionId, requestId, response });
+        return null;
+      } catch (error) {
+        return refusalOf(error);
+      }
+    },
   };
 
   function showChat(dawgId: string, chatId: SessionId): void {

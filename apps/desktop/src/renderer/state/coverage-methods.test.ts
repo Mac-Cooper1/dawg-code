@@ -1221,6 +1221,19 @@ const REACH: Record<MethodName, Reach> = {
       { file: "dawgs/ChatsMenu.tsx", action: "openDawgChat" },
     ],
   },
+  // Phase 6, milestone 9: a dawg as files, and back through the card.
+  "dawg.export": {
+    wire: [{ action: "exportDawg", setup: team, call: (a) => a.exportDawg(REX) }],
+    components: [{ file: "dawgs/RosterRow.tsx", action: "exportDawg" }],
+  },
+  "dawg.importPreview": {
+    wire: [{ action: "importDawg", setup: team, call: (a) => a.importDawg() }],
+    registry: [{ id: "dawgs.import", calls: "importDawg" }],
+    components: [
+      { file: "dawgs/NewDawg.tsx", action: "importDawg" },
+      { file: "dawgs/ImportDawg.tsx", action: "importDawg" },
+    ],
+  },
 };
 
 // --- Runtime harness -----------------------------------------------------------------------------
@@ -1249,6 +1262,8 @@ async function started(setup?: (engine: FakeEngine) => void): Promise<Harness> {
     engine,
     windowState: { selectedSessionId: ID },
     repos: { [PROJECT]: { current: "main", branches: ["main"] } },
+    // Milestone 9: where a dawg is exported to, and imported from.
+    folder: "/Users/me/Desktop/rex",
   });
   const store = createAppStore({ bridge });
   const harness = { engine, bridge, store };

@@ -428,6 +428,7 @@ export function Transcript(props: TranscriptProps) {
   const hasSubagents = props.onOpenSubagent !== undefined;
   const env = useMemo<TranscriptEnv>(
     () => ({
+      sessionId,
       cwd: view.cwd,
       homeDir,
       setItemOpen: (itemId, open) => latest.current.onSetItemOpen(itemId, open),
@@ -448,7 +449,7 @@ export function Transcript(props: TranscriptProps) {
         : null,
       openSubagent: hasSubagents ? (agentId) => latest.current.onOpenSubagent?.(agentId) : null,
     }),
-    [view.cwd, homeDir, hasOpenInChanges, hasReview, hasSubagents],
+    [sessionId, view.cwd, homeDir, hasOpenInChanges, hasReview, hasSubagents],
   );
 
   const permissions = usePermissions(view.items);

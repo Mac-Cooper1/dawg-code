@@ -183,6 +183,13 @@ const ICONS = {
   // Round 6: the Preview pane's page controls.
   back: <path d="M13 8H3.5M7.5 4L3.5 8l4 4" />,
   forward: <path d="M3 8h9.5M8.5 4l4 4-4 4" />,
+  // Phase 6, milestone 9: what a dawg suggests (the mockup's paw).
+  paw: (
+    <>
+      <path d="M8 8.2c1.9 0 3.7 2 3.7 3.6 0 1.2-.9 1.7-1.9 1.5-.8-.2-1.2-.3-1.8-.3s-1 .1-1.8.3c-1 .2-1.9-.3-1.9-1.5 0-1.6 1.8-3.6 3.7-3.6z" />
+      <path d="M3.2 6.6v.6M6.2 3.7v.8M9.8 3.7v.8M12.8 6.6v.6" strokeWidth={2.2} />
+    </>
+  ),
   reload: <path d="M13 3.5V7H9.5M12.6 6.8A5 5 0 1 0 13 9.5" />,
 } satisfies Record<string, ReactElement>;
 

@@ -20,14 +20,27 @@ export function ChatView(props: { dawg: Dawg; chatId: string | null }) {
   const isOpen = useAppStore((state) => chatId !== null && state.sessions[chatId] !== undefined);
   const isMain = useAppStore((state) => state.dawgs.mainChats[id] === chatId);
   const actions = useActions();
+  // Milestone 9: a proposal waits, which a message turns down as "not now".
+  const proposing = useAppStore((state) =>
+    (chatId === null ? [] : (state.transcripts[chatId] ?? [])).some(
+      (item) =>
+        item.kind === "permission" &&
+        item.state === "pending" &&
+        (item.request.dawg !== undefined || item.request.dawgEdit !== undefined),
+    ),
+  );
   const speaker = useMemo(() => ({ name, app: "dawg-code" }), [name]);
   const words = useMemo(
     () => ({
       label: WORDS.messageTo(name),
       placeholder: (answering: PendingRef["kind"] | null) =>
-        answering === null ? WORDS.message(name) : WORDS.waiting[answering](name),
+        answering === null
+          ? WORDS.message(name)
+          : answering === "permission" && proposing
+            ? WORDS.waitingProposal(name)
+            : WORDS.waiting[answering](name),
     }),
-    [name],
+    [name, proposing],
   );
 
   if (problem !== undefined) {

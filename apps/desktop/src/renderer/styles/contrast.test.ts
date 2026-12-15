@@ -225,6 +225,10 @@ const PAIRS: Pair[] = [
   // The marks' rings are the row's fills made solid.
   { fg: "acc-text", bg: "side-hover", min: UI, where: "the working mark on a hovered row" },
   { fg: "acc-text", bg: "side-active", min: UI, where: "the working mark on the open dawg" },
+  // Milestone 9: a proposal's note that characters were written out, and its ticked boxes.
+  { fg: "ink", bg: "amber-bg over panel", min: TEXT, where: "a proposal's written-out note" },
+  { fg: "amber", bg: "amber-bg over panel", min: UI, where: "the written-out note's mark" },
+  { fg: "panel", bg: "acc-text", min: UI, where: "a ticked grant's check" },
 ];
 
 /** Under Increase contrast, lines and borders are strong enough to find a control by its edge. */

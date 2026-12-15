@@ -53,7 +53,10 @@ function doing(toolName: string, input: unknown): string {
 function needs(event: EngineEvent): string | null {
   switch (event.event) {
     case "permission.requested": {
-      const { toolName, input } = event.payload.request;
+      const { toolName, input, dawg, dawgEdit } = event.payload.request;
+      // Milestone 9: what a dawg suggests, as the engine words it.
+      if (dawg !== undefined) return "a new dawg";
+      if (dawgEdit !== undefined) return "a change to itself";
       if (toolName === "Bash") return "run a command";
       const file = String(input.file_path ?? "")
         .split("/")

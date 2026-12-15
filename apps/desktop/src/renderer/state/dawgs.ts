@@ -16,6 +16,7 @@ import {
   type DawgFrom,
   type DawgList,
   type DawgPicture,
+  type DawgProposal,
   type DawgStartingRole,
   dawgHandleFromName,
   freeDawgColor,
@@ -41,6 +42,8 @@ export type DawgPage = (typeof DAWG_PAGES)[number];
 export type DawgPlace =
   | { kind: "all" }
   | { kind: "new" }
+  /** Milestone 9: a dawg read from a folder, on its card (`DawgsState.importing`). */
+  | { kind: "import" }
   | {
       kind: "dawg";
       dawgId: string;
@@ -132,6 +135,19 @@ export interface NewDawgForm extends DawgFields {
   refusal: Refusal | null;
 }
 
+/**
+ * Milestone 9: a folder someone exported, read by the engine as a card (`dawg.importPreview`), or
+ * why it could not be. Nothing is made until the person says yes on it.
+ */
+export interface ImportingDawg {
+  folder: string;
+  proposal: DawgProposal | null;
+  /** Why the folder could not be read as a dawg, in the engine's words. */
+  problem: string | null;
+  busy: boolean;
+  refusal: Refusal | null;
+}
+
 /** What the person changed in About and has not saved, with how saving went. */
 export interface DawgEdits {
   fields: Partial<DawgFields>;
@@ -174,6 +190,8 @@ export interface DawgsState {
   /** Whose chat a session is, for the words typed in it (window-state.ts). */
   chatOwners: Readonly<Record<SessionId, string>>;
   form: NewDawgForm | null;
+  /** Milestone 9: the dawg being imported, while its card shows. */
+  importing: ImportingDawg | null;
   edits: Readonly<Record<string, DawgEdits>>;
   /** A dawg the Trash could not take: the person is asked whether to delete it for good. */
   forGood: string | null;
@@ -195,6 +213,7 @@ export const NO_DAWGS: DawgsState = {
   mainChats: {},
   chatOwners: {},
   form: null,
+  importing: null,
   edits: {},
   forGood: null,
 };

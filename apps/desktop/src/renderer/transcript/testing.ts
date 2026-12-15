@@ -416,6 +416,7 @@ export function makeView(overrides: Partial<TranscriptView> = {}): TranscriptVie
 
 export function makeEnv(overrides: Partial<TranscriptEnv> = {}): TranscriptEnv {
   return {
+    sessionId: "session-1",
     cwd: CWD,
     homeDir: HOME,
     setItemOpen: vi.fn(),

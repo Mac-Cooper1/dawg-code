@@ -1004,6 +1004,9 @@ export class FakeEngine {
       "dawg.setSettings": (params) => this.dawgs.setSettings(params),
       "dawg.setPicture": (params) => this.dawgs.setPicture(params),
       "dawg.picture": (params) => this.dawgs.picture(params.dawgId),
+      // Milestone 9: a dawg as files, as the mock engine keeps them.
+      "dawg.export": (params) => this.dawgs.export(params),
+      "dawg.importPreview": (params) => this.dawgs.importPreview(params),
       "dawg.chats": (params) => ({
         chats: [...this.sessions.values()]
           .map((session) => session.summary)

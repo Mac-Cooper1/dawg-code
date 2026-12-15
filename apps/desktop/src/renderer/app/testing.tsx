@@ -266,6 +266,12 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     openDawgChat: vi.fn(),
     listDawgChats: vi.fn(done),
     readDawgs: vi.fn(done),
+    // Phase 6, milestone 9.
+    importDawg: vi.fn(done),
+    makeImportedDawg: vi.fn(done),
+    cancelImport: vi.fn(),
+    exportDawg: vi.fn(async () => null),
+    answerDawgProposal: vi.fn(async () => null),
   };
 
   const base = initialAppState(HOME);

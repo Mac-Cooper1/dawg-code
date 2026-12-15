@@ -439,6 +439,15 @@ const DAWGS: Command[] = [
     when: afterFirstRun,
     run: ({ actions }) => run(actions.newDawg()),
   },
+  // Phase 6, milestone 9: someone else's dawg, from a folder, on its card.
+  {
+    id: "dawgs.import",
+    title: DAWG_WORDS.commandImport,
+    group: "Dawgs",
+    keywords: ["folder", "export", "share", "helper"],
+    when: afterFirstRun,
+    run: ({ actions }) => run(actions.importDawg()),
+  },
   {
     id: "dawgs.search",
     title: DAWG_WORDS.search,
