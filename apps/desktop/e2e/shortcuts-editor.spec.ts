@@ -95,9 +95,15 @@ async function chooseFromRow(item: string): Promise<void> {
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
   const choice = menu.getByRole("menuitem", { name: item });
+  const focused = () => page.evaluate(() => document.activeElement?.textContent ?? "");
+  // The menu takes focus a frame after it opens, and each key moves it a frame later: a key
+  // pressed, or focus read, before that is lost on a busy machine.
+  await expect(menu.locator('[role="menuitem"]:focus')).toHaveCount(1);
   for (let step = 0; step < 6; step += 1) {
     if (await choice.evaluate((element) => element === document.activeElement)) break;
+    const before = await focused();
     await page.keyboard.press("ArrowDown");
+    await expect.poll(focused).not.toBe(before);
   }
   await expect(choice).toBeFocused();
   await page.keyboard.press("Enter");
