@@ -179,6 +179,11 @@ export interface AgentHost {
    * over. Absent: the engine's own.
    */
   environment?(): Record<string, string | undefined>;
+  /**
+   * Added (Phase 6, milestone 3): why its agents get no worktree here (a dawg's session, whose
+   * folders git must not run in outside its sandbox), or null. Absent: they may.
+   */
+  worktreesOff?(): string | null;
   /** Added (round 7): whether one definition, by its hash, has the person's consent. */
   allowsDefinition?(source: CompatSource, id: string): Promise<boolean>;
   /** Added (round 7): why the settings turn workflows off (`disableWorkflows`), or null. */
@@ -632,6 +637,9 @@ export class SubagentManager {
     // Its own git worktree, when asked for (./worktree.ts says why the engine makes it).
     if (isolation === "worktree") {
       try {
+        // Phase 6, milestone 3: a dawg's session makes none (git would run in its folders).
+        const off = host.worktreesOff?.() ?? null;
+        if (off !== null) throw new Error(off);
         agent.worktree = await createAgentWorktree(
           host.cwd,
           `agent-${shortId(childId)}`,
@@ -893,6 +901,9 @@ export class SubagentManager {
     if (agent.worktree === null && agent.info.worktree !== null) {
       // Its worktree was removed when it had nothing in it; it works in a fresh one.
       try {
+        // Phase 6, milestone 3: a dawg's session makes none (git would run in its folders).
+        const off = host.worktreesOff?.() ?? null;
+        if (off !== null) throw new Error(off);
         agent.worktree = await createAgentWorktree(
           host.cwd,
           path.basename(agent.info.worktree.path),
@@ -1178,6 +1189,9 @@ export class SubagentManager {
     const isolation = request.isolation ?? spec.isolation ?? null;
     if (isolation === "worktree") {
       try {
+        // Phase 6, milestone 3: a dawg's session makes none (git would run in its folders).
+        const off = host.worktreesOff?.() ?? null;
+        if (off !== null) throw new Error(off);
         agent.worktree = await createAgentWorktree(
           host.cwd,
           `agent-${shortId(childId)}`,

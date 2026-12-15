@@ -106,7 +106,7 @@ describe("tools", () => {
       {
         isError: false,
         text: expect.stringMatching(
-          /<mcp-result server="notes" tool="count">\n3 notes\n<\/mcp-result>$/,
+          /<(mcp-result-[0-9a-f]{12}) server="notes" tool="count">\n3 notes\n<\/\1>$/,
         ),
       },
     ]);

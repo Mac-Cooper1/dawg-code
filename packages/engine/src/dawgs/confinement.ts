@@ -38,7 +38,7 @@ import type { DawgGrants } from "@dawg/protocol";
 import type { PermissionConfinement } from "../contracts/permissions.ts";
 import { isProjectRule } from "../permissions/auto/rules.ts";
 import type { ConfinedCommands } from "../sandbox/session.ts";
-import { HOME_DIR, isItself, MEMORY_DIR } from "./folders.ts";
+import { HOME_DIR, isItself, LOG_DIR, MEMORY_DIR } from "./folders.ts";
 import { folderGrantProblem, hostProblem } from "./grants.ts";
 import type { DawgRecord } from "./record.ts";
 import type { DawgSettings } from "./settings.ts";
@@ -303,6 +303,8 @@ export class Confinement {
       readable: [...this.readFolders, ...theirs],
       closed: [this.#places.dataRoot],
       open: [...own, ...theirs],
+      // Its work log is dawg-code's: it reads it, and never changes it.
+      sealed: this.memory === null ? [] : [path.join(this.memory, LOG_DIR)],
       outsideText: session.outsideText,
       reachesHosts: this.hosts.length > 0,
     };

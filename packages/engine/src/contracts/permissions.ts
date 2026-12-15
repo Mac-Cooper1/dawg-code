@@ -138,6 +138,8 @@ export interface PermissionConfinement {
   closed: readonly string[];
   /** Inside `closed`, its own: its home, its memory, its session's own folders. */
   open: readonly string[];
+  /** Inside `open`, what it reads and never changes: its work log, which dawg-code keeps. */
+  sealed?: readonly string[];
   /** Text from outside (a web page, a search result, an MCP result) entered the turn. */
   outsideText: boolean;
   /** It may reach hosts. With outside text, a command that does more than read then asks. */

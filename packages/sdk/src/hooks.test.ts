@@ -406,7 +406,7 @@ describe("hook callbacks", () => {
       expect(seen.seen).toHaveLength(1);
       // Phase 6, milestone 3: what the server said, as data.
       expect(results(messages)[0]?.text).toMatch(
-        /<mcp-result server="calc" tool="add">\n5\n<\/mcp-result>$/,
+        /<(mcp-result-[0-9a-f]{12}) server="calc" tool="add">\n5\n<\/\1>$/,
       );
       expect(proxied).toBe(0);
     } finally {

@@ -526,7 +526,7 @@ describe("its MCP servers", () => {
     expect(done[0]?.text).not.toContain("mcp__planted");
     expect(done[1]).toMatchObject({ outcome: "success" });
     // As data, labelled with where it came from.
-    expect(done[1]?.text).toMatch(/^The echo tool of the MCP server test returned this\./);
+    expect(done[1]?.text).toMatch(/^The echo tool of the MCP server test returned this, between/);
     expect(done[1]?.text).toContain("echo: hi");
     expect(done[2]?.outcome).not.toBe("success");
     expect(existsSync(started)).toBe(true);

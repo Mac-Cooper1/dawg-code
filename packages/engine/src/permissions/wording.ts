@@ -196,6 +196,10 @@ function fetchHost(query: PermissionQuery): string | null {
 }
 
 function capitalize(s: string): string {
+  // Review (Phase 6, milestone 3): a sentence that starts with a path or a file's name keeps it as
+  // it is written: "x/.zshenv is …", never "X/.zshenv".
+  const first = s.split(" ", 1)[0] ?? "";
+  if (first.includes("/") || first.startsWith(".") || first.startsWith("~")) return s;
   return s.length === 0 ? s : s[0]?.toUpperCase() + s.slice(1);
 }
 

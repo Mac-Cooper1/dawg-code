@@ -14,12 +14,22 @@ import path from "node:path";
 import type { PermissionConfinement } from "../contracts/permissions.ts";
 import { isWithin, type PathResolver } from "./paths.ts";
 
-/** A name as the Mac's disks compare it: case, accents' spelling and ignored characters aside. */
+/**
+ * The firmlink through which macOS shows the data volume's folders a second time:
+ * `/System/Volumes/Data/Users/ada` is `/Users/ada`.
+ */
+const DATA_VOLUME = "/system/volumes/data/";
+
+/**
+ * A name as the Mac's disks compare it: case, accents' spelling and ignored characters aside, and
+ * without the data volume's second spelling.
+ */
 export function folded(p: string): string {
-  return p
+  const name = p
     .normalize("NFD")
     .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
     .toLowerCase();
+  return name.startsWith(DATA_VOLUME) ? name.slice(DATA_VOLUME.length - 1) : name;
 }
 
 /** `inner` is `outer` or inside it, as the disk compares names. */
@@ -43,6 +53,7 @@ export class Confined {
   readonly #readable: string[];
   readonly #closed: string[];
   readonly #open: string[];
+  readonly #sealed: string[];
 
   constructor(confinement: PermissionConfinement, resolver: PathResolver) {
     // Each folder as given and where it really leads: the data root may be reached by a link.
@@ -60,6 +71,7 @@ export class Confined {
     this.#readable = real(confinement.readable);
     this.#closed = both(confinement.closed);
     this.#open = both(confinement.open);
+    this.#sealed = both(confinement.sealed ?? []);
     this.outsideText = confinement.outsideText;
     this.reachesHosts = confinement.reachesHosts;
   }
@@ -80,6 +92,14 @@ export class Confined {
       return p;
     }
     return null;
+  }
+
+  /**
+   * The path, as written or where it leads, that is in a folder of its own it may only read (its
+   * work log, which dawg-code keeps); null when none is.
+   */
+  sealed(c: Candidates): string | null {
+    return c.all.find((p) => this.#sealed.some((root) => within(p, root))) ?? null;
   }
 
   /** Whether a path really leads into a folder it reads without asking (its own ones aside). */

@@ -638,9 +638,12 @@ class Judge {
     return this.readableRoots.some((root) => relativeWithin(c.real as string, root) !== null);
   }
 
-  /** Phase 6, milestone 3: why a dawg may not touch this path at all, or null. */
-  private refusedReason(c: Candidates): PermissionReason | null {
-    const hit = this.confined?.refused(c) ?? null;
+  /**
+   * Phase 6, milestone 3: why a dawg may not touch this path at all, or null. `write`: also what it
+   * only reads (its work log).
+   */
+  private refusedReason(c: Candidates, write = false): PermissionReason | null {
+    const hit = this.confined?.refused(c) ?? (write ? (this.confined?.sealed(c) ?? null) : null);
     return hit === null ? null : { type: "confined", path: hit, why: "refused" };
   }
 
@@ -759,7 +762,7 @@ class Judge {
     const all = paths.map((p) => this.candidates(p));
     // Phase 6, milestone 3: what is refused to a dawg, nothing opens.
     for (const c of all) {
-      const refused = this.refusedReason(c);
+      const refused = this.refusedReason(c, true);
       if (refused !== null) return deny(refused);
     }
     const denyRule = this.toolRule("deny");
@@ -1033,7 +1036,7 @@ class Judge {
     // Phase 6, milestone 3: what is refused to a dawg, a command it runs does not touch either.
     for (const t of [...part.writes, ...part.reads]) {
       for (const c of targets(t)) {
-        const refused = this.refusedReason(c);
+        const refused = this.refusedReason(c, part.writes.includes(t));
         if (refused !== null)
           return { behavior: "deny", reason: about(t, refused), commandRule: null };
       }

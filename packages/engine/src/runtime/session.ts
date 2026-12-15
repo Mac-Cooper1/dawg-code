@@ -730,7 +730,8 @@ export class SessionRuntime {
     // Round 9: the preview tools (../preview), only where a window can act on the page.
     this.#preview =
       init.preview ??
-      (init.subagent === undefined && init.capabilities.preview === true
+      // Phase 6, milestone 3: none for a dawg: its page would load outside its sandbox.
+      (init.subagent === undefined && init.capabilities.preview === true && this.#confined === null
         ? ctx.preview.access(this.id, (fields) => this.#emit("preview.requested", fields))
         : null);
     if (this.#preview === null) {
@@ -997,8 +998,11 @@ export class SessionRuntime {
             })
           ).style);
     // Round 6: the project's language servers this session may use (../lsp).
+    // Phase 6, milestone 3: none for a dawg: a language server would run in its folders outside
+    // its sandbox.
+    const confined = init.dawg !== undefined || init.confinement !== undefined;
     const languageServers =
-      init.languageServers !== undefined || init.ctx.lsp === undefined
+      init.languageServers !== undefined || init.ctx.lsp === undefined || confined
         ? (init.languageServers ?? null)
         : await SessionLanguageServers.open(init.ctx.lsp, {
             sessionId,
@@ -1042,10 +1046,13 @@ export class SessionRuntime {
         ? init.mcpServers
         : { ...main.mcp.servers, ...(init.mcpServers ?? {}) };
     if (!noMcp) {
+      // Phase 6, milestone 3: a dawg's granted servers start in the person's home folder, not in
+      // its own: they run as the person, outside its sandbox.
+      const mcpCwd = runtime.#confined === null ? cwd : init.ctx.homeDir;
       runtime.#mcp = await SessionMcp.open(init.ctx.mcp, {
         sessionId,
-        cwd,
-        projectDir: runtime.projectDir,
+        cwd: mcpCwd,
+        projectDir: runtime.#confined === null ? runtime.projectDir : mcpCwd,
         settingsEnv: () => runtime.#settings.env,
         ...(sessionServers === undefined ? {} : { sessionServers }),
         ...(init.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
@@ -2013,6 +2020,11 @@ export class SessionRuntime {
    * session's subagents keep working here.
    */
   setClientAccess(access: ClientAccess | null): void {
+    // Phase 6, milestone 3: an editor's files and terminal would skip a dawg's sandbox. A dawg's
+    // chat is not opened over ACP (the plan leaves that for later).
+    if (access !== null && this.#confined !== null) {
+      throw new RuntimeError("InvalidState", this.#confined.noClientAccess());
+    }
     this.#clientAccess = access;
     this.#checkpoints.setFileAccess(access?.files ?? null);
   }
@@ -5061,6 +5073,8 @@ export class SessionRuntime {
       // Round 7: what workflows read (../workflows): the environment, one script's consent, and
       // the settings that turn them off.
       environment: () => ({ ...process.env, ...this.#settings.env }),
+      // Phase 6, milestone 3: a dawg's session makes no worktree: git would run in its folders.
+      worktreesOff: () => this.#confined?.worktreesOff() ?? null,
       allowsDefinition: (source, id) =>
         ctx.trust.allowsDefinition?.(source, id, this.projectDir) ??
         ctx.trust.allows(source, this.projectDir),

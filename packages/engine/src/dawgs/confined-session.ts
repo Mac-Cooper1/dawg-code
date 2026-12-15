@@ -100,6 +100,16 @@ export class ConfinedSession {
     return why === "refused" ? GRANTS.mentionRefused(file) : GRANTS.mentionOutside(file, name);
   }
 
+  /** Why a dawg's chat takes no editor's files and terminal (ACP). */
+  noClientAccess(): string {
+    return GRANTS.noEditor;
+  }
+
+  /** Why a dawg's subagents get no git worktree. */
+  worktreesOff(): string {
+    return GRANTS.noWorktree;
+  }
+
   /** Why `/add-dir` and the like give a dawg nothing. */
   addDirectory(): string {
     return GRANTS.addDir(this.confinement.handle());

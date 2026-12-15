@@ -270,7 +270,8 @@ export class DawgChats {
     const level = input.after === undefined ? record.effort : input.after.effort;
     const effort = level === null ? null : mapEffort(level, levels);
     const directories = input.after?.additionalDirectories ?? [];
-    const environment = await ctx.environment({
+    // Milestone 3: no git is run in its folders outside its sandbox.
+    const environment = await chatContext(ctx, place.store).environment({
       cwd: place.cwd,
       additionalDirectories: directories,
       now: ctx.clock(),
@@ -676,7 +677,17 @@ export class DawgChats {
  */
 function chatContext(ctx: EngineContext, store: SessionStore): EngineContext {
   const { durable: _durable, pullRequests: _pullRequests, ...rest } = ctx;
-  return { ...rest, store, statusLine: false };
+  return {
+    ...rest,
+    store,
+    statusLine: false,
+    // Milestone 3: nothing runs outside its sandbox in its folders: git is asked nothing there,
+    // for the chat or anything it starts.
+    environment: async (input) => ({
+      ...(await ctx.environment({ ...input, git: false })),
+      git: null,
+    }),
+  };
 }
 
 /** Whether a file is the transcript of this chat of this dawg, by its first record. */

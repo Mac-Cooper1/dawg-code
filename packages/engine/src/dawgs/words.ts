@@ -293,6 +293,10 @@ export const GRANTS = {
   yourFolders: "the extra folders in your settings",
   addDir: (handle: string) =>
     `A dawg gets a folder only as a grant, which you give with: dawg dawgs grant ${handle} --folder <path> [--write]`,
+  noEditor:
+    "A chat with a dawg is not opened in an editor: its files and commands stay in its own sandbox. Open it in dawg-code, or with dawg dawgs chat.",
+  noWorktree:
+    "a dawg's chat makes no worktree: git does not run in a dawg's folders outside its sandbox",
   mentionOutside: (file: string, name: string) =>
     `The person mentioned ${file}; it was not read, because it is outside ${name}'s own folders and those granted to it.`,
   mentionRefused: (file: string) =>
