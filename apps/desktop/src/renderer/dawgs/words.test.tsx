@@ -16,6 +16,9 @@ import {
   WORDS,
 } from "./words.ts";
 
+/** The screens open on the mock engine, which a busy machine slows: more than the default second. */
+const SLOW = { timeout: 10_000 };
+
 const FORBIDDEN = /\b(bots?|agents?|the dawg)\b/i;
 
 /** Every string the module can give, its functions called with sample arguments. */
@@ -63,19 +66,19 @@ describe("the words of the Dawgs tab", () => {
     seen.push(pageWords());
     await user.keyboard("{Escape}");
     await act(async () => actions.openDawg("d-moose000"));
-    await screen.findByRole("heading", { name: "Moose is ready" });
+    await screen.findByRole("heading", { name: "Moose is ready" }, SLOW);
     seen.push(pageWords());
     await user.click(screen.getByRole("button", { name: "Mode: Ask first" }));
     seen.push(pageWords());
     await user.keyboard("{Escape}");
     await act(async () => actions.openDawg("d-moose000", "about"));
-    await screen.findByRole("textbox", { name: "Name" });
+    await screen.findByRole("textbox", { name: "Name" }, SLOW);
     seen.push(pageWords());
     await user.click(screen.getByRole("button", { name: "Delete Moose…" }));
     seen.push(pageWords());
     await user.keyboard("{Escape}");
     await act(async () => actions.newDawg({ kind: "startingRole", id: "builder" }));
-    await user.click(await screen.findByRole("button", { name: "More options" }));
+    await user.click(await screen.findByRole("button", { name: "More options" }, SLOW));
     seen.push(pageWords());
     await act(async () => actions.showAllDawgs());
     seen.push(pageWords());

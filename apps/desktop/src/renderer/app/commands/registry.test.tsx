@@ -291,6 +291,16 @@ describe("running actions", () => {
     expect(test.actions.openPane).toHaveBeenLastCalledWith("terminal");
   });
 
+  it("offers no terminal beside a dawg's chat: none starts in a dawg's folder", () => {
+    const test = sessionsStore();
+    const { layout } = test.store.getState();
+    const place = { kind: "dawg", dawgId: "d-moose000", page: "chat", chatId: "fix" } as const;
+    test.store.setState({
+      layout: { ...layout, view: "dawgs", back: "dawgs", dawgs: { place, search: "" } },
+    });
+    expect(availability(command("terminal.new"), test.store.getState())).toBe(false);
+  });
+
   it("opens a terminal by asking the Terminal pane for one", () => {
     const test = sessionsStore();
     runIn(test, "terminal.new");

@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { dawgFolderTest, IN_A_DAWG_FOLDER } from "../dawg-folders.ts";
 import { createServerService, type SpawnServer } from "../preview/servers.ts";
+import { createTerminalService, type SpawnPty } from "../terminal/service.ts";
 import { createWorkspaceService } from "./service.ts";
 import { createWorkspaceStore } from "./store.ts";
 import { makeTempDir, removeTempDirs, repoAt } from "./test-repo.ts";
@@ -107,6 +108,37 @@ describe("a dawg's folder", () => {
       IN_A_DAWG_FOLDER,
     );
     expect(await hasRun()).toBe(false);
+  });
+
+  it("starts no shell there, since a prompt that runs git would run the dawg's command", async () => {
+    const { dataRoot, home } = await plantedHome();
+    const started: string[] = [];
+    const spawn: SpawnPty = async (_file, _args, options) => {
+      started.push(options.cwd);
+      return {
+        pid: 1,
+        onData: () => {},
+        onExit: () => {},
+        write: () => {},
+        resize: () => {},
+        kill: () => {},
+      };
+    };
+    const terminals = (guarded: boolean) =>
+      createTerminalService({
+        spawn,
+        resolveDirectory: async () => ({ real: home, logical: home }),
+        log: () => {},
+        ...(guarded ? { isDawgFolder: dawgFolderTest(dataRoot) } : {}),
+      });
+    const input = { sessionId: "chat-1", cwd: home, cols: 80, rows: 24 };
+    await expect(terminals(true).open(input)).rejects.toThrow(IN_A_DAWG_FOLDER);
+    expect(started).toEqual([]);
+    // Unguarded, a shell would start there: the check is what stops it.
+    const unguarded = terminals(false);
+    await unguarded.open(input);
+    expect(started).toEqual([home]);
+    unguarded.disposeAll();
   });
 
   it("starts no preview server from a launch file the dawg wrote", async () => {
