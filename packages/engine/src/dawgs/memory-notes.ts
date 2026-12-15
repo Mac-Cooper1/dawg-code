@@ -279,7 +279,7 @@ export function compareNotes(before: NotesState, after: NotesState): NoteChange[
 }
 
 /** How a change is said to a person. */
-export type ChangeWords = Pick<DawgMemoryChange, "kind" | "line" | "about">;
+export type ChangeWords = Pick<DawgMemoryChange, "kind" | "line" | "about" | "was">;
 
 /** A list mark, and a date such as the dawg is told to put with each line. */
 const MARK = /^(?:[-*+]|\d{1,3}[.)])\s+/;
@@ -347,8 +347,8 @@ export function describeChange(change: NoteChange): ChangeWords {
   if (added.length === 0 && removed.length === 1 && gone !== undefined) {
     return { kind: "removed", line: indexLine(gone), about: "line" };
   }
-  if (added.length === 1 && removed.length === 1 && one !== undefined) {
-    return { kind: "changed", line: indexLine(one), about: "line" };
+  if (added.length === 1 && removed.length === 1 && one !== undefined && gone !== undefined) {
+    return { kind: "changed", line: indexLine(one), about: "line", was: indexLine(gone) };
   }
   return whole;
 }

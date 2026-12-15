@@ -1,3 +1,4 @@
+import type { DawgMemoryChange } from "@dawg/protocol";
 import { useMemo, useState } from "react";
 import { shownText, shownValue } from "../state/dawg-memory.ts";
 import type { RememberedItem, ToolCallItem } from "../state/types.ts";
@@ -54,17 +55,24 @@ export function RememberedLine(props: {
       setBusy(false);
     }
   };
+  const said = saying(change, line);
+  const partly = !off && change.undoLeaves != null;
   return (
     <div className={styles.remembered}>
       <div className={styles.line} data-undone={off ? "true" : undefined}>
         <Icon name="book" size={14} />
         <span className={styles.text}>
           {off ? (
-            <span className={styles.word}>{WORDS.forgotten}</span>
+            <span className={styles.word}>{said.word}</span>
           ) : (
-            <b className={styles.word}>{WORDS.remembered}</b>
+            <b className={styles.word}>{said.word}</b>
           )}{" "}
-          <span className={off ? styles.off : undefined}>{line}</span>
+          {said.was !== null && (
+            <>
+              <span className={styles.off}>{said.was}</span> <span>{WORDS.changedTo}</span>{" "}
+            </>
+          )}
+          <span className={said.struck ? styles.off : undefined}>{said.line}</span>
         </span>
         {call !== null && (
           <Button
@@ -84,10 +92,12 @@ export function RememberedLine(props: {
             size="sm"
             className={styles.button}
             disabled={busy}
-            aria-label={off ? WORDS.rememberAgain(line) : WORDS.undoLine(line)}
+            aria-label={
+              off ? said.again(line) : partly ? WORDS.undoKeptLine(line) : WORDS.undoLine(line)
+            }
             onClick={() => void flip()}
           >
-            {off ? WORDS.rememberIt : WORDS.undo}
+            {off ? said.button : partly ? WORDS.undoKept : WORDS.undo}
           </Button>
         )}
       </div>
@@ -105,4 +115,63 @@ export function RememberedLine(props: {
       )}
     </div>
   );
+}
+
+/**
+ * Third review: what the line says, by what happened, in words that cannot be misread. A line
+ * forgotten says "Forgot", a line replaced says what it was and what it is now, and a change of a
+ * whole note says so; each says what an undo of it made it.
+ */
+function saying(change: DawgMemoryChange, line: string) {
+  const off = change.undone;
+  if (change.about === "note") {
+    return {
+      word: off ? WORDS.undoneWord : WORDS.memoryWord,
+      was: null,
+      line,
+      struck: off,
+      button: WORDS.putBack,
+      again: WORDS.putBackLine,
+    };
+  }
+  switch (change.kind) {
+    case "added":
+      return {
+        word: off ? WORDS.forgotten : WORDS.remembered,
+        was: null,
+        line,
+        struck: off,
+        button: WORDS.rememberIt,
+        again: WORDS.rememberAgain,
+      };
+    case "removed":
+      return {
+        word: off ? WORDS.rememberedAgain : WORDS.forgot,
+        was: null,
+        line,
+        struck: !off,
+        button: WORDS.forgetAgain,
+        again: WORDS.forgetAgainLine,
+      };
+    case "changed": {
+      const was = change.was === undefined ? null : shownText(change.was);
+      return off
+        ? {
+            word: WORDS.changedBack,
+            was: null,
+            line: was ?? line,
+            struck: false,
+            button: WORDS.changeAgain,
+            again: WORDS.changeAgainLine,
+          }
+        : {
+            word: WORDS.changedLine,
+            was,
+            line,
+            struck: false,
+            button: WORDS.changeAgain,
+            again: WORDS.changeAgainLine,
+          };
+    }
+  }
 }

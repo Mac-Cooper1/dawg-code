@@ -473,7 +473,11 @@ function useFoldedCalls(
     const map = new Map<string, ToolCallItem>();
     for (const item of items) {
       if (item.kind !== "remembered" || item.toolCallId === null) continue;
-      if (item.change.notes !== undefined || item.change.about !== "line") continue;
+      // Third review: only a line added; a line forgotten or replaced keeps its card in sight.
+      const { change } = item;
+      if (change.notes !== undefined || change.about !== "line" || change.kind !== "added") {
+        continue;
+      }
       const call = calls.get(item.toolCallId);
       if (call === undefined || !wroteNote(call, item.change.note, cwd)) continue;
       map.set(call.toolCallId, call);

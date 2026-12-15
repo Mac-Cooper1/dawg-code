@@ -553,8 +553,8 @@ describe("a flood of notes (review)", () => {
       await chat.run(say("Take them away"));
       const { changes } = await h.engine.chats.memory.view(id);
       expect(changes.map(({ line }) => line)).toEqual([
-        "99 notes changed",
-        "99 notes changed",
+        "99 notes were removed",
+        "99 notes are new",
         "You want release notes in the past tense.",
       ]);
       expect(changes[0]?.notes).toHaveLength(99);
@@ -743,6 +743,39 @@ describe("the second review", () => {
           (e.payload as unknown as { task: { status: string } }).task.status !== "running",
       );
       expect(await shown(id)).toEqual([{ line: "Later.", where: chat.id }]);
+    },
+  );
+
+  it.skipIf(!sandboxRuns)(
+    "sees a note rewritten past the first 100 as changed when it comes back",
+    async () => {
+      const { id, chat, memory } = await rex();
+      h.mock.addReplies(
+        toolCall("Write", { file_path: path.join(memory, "a-people.md"), content: "Ada: nuts.\n" }),
+        text("Ok."),
+        run(
+          memory,
+          "for i in $(seq -w 0 99); do echo x > 0$i.md; done; printf 'Ada: none.\\n' > a-people.md",
+        ),
+        text("Ok."),
+        run(memory, "rm 0*.md"),
+        text("Ok."),
+      );
+      for (const words of ["1", "2", "3"]) await chat.run(say(words));
+      const { changes } = await h.engine.chats.memory.view(id);
+      expect(changes.map(({ line }) => line)).toEqual([
+        "a-people.md changed",
+        "100 notes were removed",
+        "a-people.md is past the first 100 notes, so dawg-code no longer keeps its changes",
+        "100 notes are new",
+        "a-people.md is new",
+      ]);
+      // Nothing to undo while it was past the first 100; the rewrite, undone, puts back its text.
+      expect(changes[2]?.cannotUndo).toBe(
+        "It is still there, past the first 100 notes, so there is nothing to undo.",
+      );
+      await h.engine.chats.memory.undo(id, changes[0]?.id ?? "", false);
+      expect(await readFile(path.join(memory, "a-people.md"), "utf8")).toBe("Ada: nuts.\n");
     },
   );
 });

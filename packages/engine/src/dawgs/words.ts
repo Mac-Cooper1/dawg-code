@@ -268,6 +268,14 @@ export const MEMORY = {
     return `Undo puts back the others, and leaves ${named}${more} as ${one ? "it is: its" : "they are: their"} text was too long to keep.`;
   },
   notesChanged: (notes: number) => `${notes} notes changed`,
+  notesNew: (notes: number) => `${notes} notes are new`,
+  notesRemoved: (notes: number) => `${notes} notes were removed`,
+  notesBeyond: (notes: number) =>
+    `${notes} notes are past the first 100 notes, so dawg-code no longer keeps their changes`,
+  stillThere: (notes: number) =>
+    notes === 1
+      ? "It is still there, past the first 100 notes, so there is nothing to undo."
+      : "They are still there, past the first 100 notes, so there is nothing to undo.",
 
   // Refused. -----------------------------------------------------------------------------------
   changedSince: (note: string) =>

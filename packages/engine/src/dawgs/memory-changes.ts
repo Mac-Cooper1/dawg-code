@@ -66,9 +66,10 @@ const SideSchema = z.object({
   /**
    * `kept`: its bytes are in `<id>.before` (only ever for the side before); `none`: there was
    * no note; `long`, `other`: a note too long to keep, or no text; `unknown`: a text whose bytes
-   * were not known, as when it changed while no chat looked.
+   * were not known, as when it changed while no chat looked; `beyond` (the side after only, third
+   * review): still there, pushed past the first notes, so there is nothing to undo.
    */
-  state: z.enum(["kept", "none", "long", "other", "unknown"]),
+  state: z.enum(["kept", "none", "long", "other", "unknown", "beyond"]),
 });
 export type ChangeSide = z.infer<typeof SideSchema>;
 
@@ -82,6 +83,10 @@ const StoredChangeSchema = z.object({
   kind: z.enum(["added", "changed", "removed"]),
   line: z.string().max(DAWG_MEMORY_LIMITS.lineCharacters * 4),
   about: z.enum(["line", "note"]),
+  was: z
+    .string()
+    .max(DAWG_MEMORY_LIMITS.lineCharacters * 4)
+    .optional(),
   chat: z.object({ sessionId: SessionIdSchema, title: z.string().max(1024).nullable() }).optional(),
   person: z.boolean().optional(),
   outside: z.boolean().optional(),
@@ -112,6 +117,7 @@ export function newChangeId(): string {
 
 /** Whether an undo can put a note of a change back: its text was kept, or it was not there. */
 export function restorable(item: ChangeItem): boolean {
+  if (item.after.state === "beyond") return false;
   return item.before.state === "kept" || item.before.state === "none";
 }
 
@@ -124,6 +130,7 @@ export function cannotUndo(change: StoredChange): string | null {
   if (items.some(restorable)) return null;
   const [blocked] = items;
   if (blocked === undefined) return MEMORY.notKept;
+  if (items.every(({ after }) => after.state === "beyond")) return MEMORY.stillThere(items.length);
   if (items.length > 1) return MEMORY.noneKept(items.length);
   if (blocked.before.state === "unknown") return MEMORY.notKept;
   return blocked.before.state === "long"
@@ -149,6 +156,7 @@ export function shownChange({ first, last, undone }: FoldedChange): DawgMemoryCh
     kind: first.kind,
     line: first.line,
     about: first.about,
+    ...(first.was === undefined ? {} : { was: first.was }),
     ...(first.chat === undefined ? {} : { chat: first.chat }),
     ...(first.person === true ? { person: true } : {}),
     ...(first.outside === true ? { outside: true } : {}),
@@ -159,17 +167,23 @@ export function shownChange({ first, last, undone }: FoldedChange): DawgMemoryCh
 }
 
 /** What notes.json keeps of a note: enough to compare, nothing to undo with. */
+const KnownNoteSchema = z.object({
+  stamp: z.string().max(256),
+  kind: z.enum(["text", "long", "other"]),
+  digest: z.string().min(1).max(256),
+});
 const KnownSchema = z.object({
   v: z.literal(1),
-  notes: z.record(
-    DawgNoteNameSchema,
-    z.object({
-      stamp: z.string().max(256),
-      kind: z.enum(["text", "long", "other"]),
-      digest: z.string().min(1).max(256),
-    }),
-  ),
+  notes: z.record(DawgNoteNameSchema, KnownNoteSchema),
+  /** Third review: notes pushed past the first ones, as they were then; the newest kept. */
+  beyond: z.record(DawgNoteNameSchema, KnownNoteSchema).optional(),
 });
+
+/** What is known of a dawg's notes: the first ones, and those pushed past them. */
+export interface KnownNotes {
+  notes: NotesState;
+  beyond: NotesState;
+}
 
 /** The changes of one dawg. Reading takes no lock; nothing here is trusted to be whole. */
 export class ChangeStore {
@@ -229,28 +243,29 @@ export class ChangeStore {
   }
 
   /** The notes as last known, with no bytes; null when there is no such file, or a broken one. */
-  async known(): Promise<NotesState | null> {
+  async known(): Promise<KnownNotes | null> {
     const read = await readSmallFile(path.join(this.folder, KNOWN_FILE), MAX_KNOWN_BYTES);
     if (read.kind !== "ok") return null;
     try {
       const parsed = KnownSchema.safeParse(JSON.parse(utf8(read.bytes) ?? ""));
       if (!parsed.success) return null;
-      return new Map(
-        Object.entries(parsed.data.notes).map(([name, note]) => [name, { ...note, bytes: null }]),
-      );
+      const states = (notes: Record<string, z.infer<typeof KnownNoteSchema>> = {}) =>
+        new Map(Object.entries(notes).map(([name, note]) => [name, { ...note, bytes: null }]));
+      return { notes: states(parsed.data.notes), beyond: states(parsed.data.beyond) };
     } catch {
       return null;
     }
   }
 
   /** Keeps what is known of the notes, for the next look in any process. */
-  async keepKnown(notes: NotesState): Promise<void> {
-    const known = Object.fromEntries(
-      [...notes].map(([name, { stamp, kind, digest }]) => [name, { stamp, kind, digest }]),
-    );
+  async keepKnown({ notes, beyond }: KnownNotes): Promise<void> {
+    const plain = (states: NotesState) =>
+      Object.fromEntries(
+        [...states].map(([name, { stamp, kind, digest }]) => [name, { stamp, kind, digest }]),
+      );
     await replaceFile(
       path.join(this.folder, KNOWN_FILE),
-      `${JSON.stringify({ v: 1, notes: known })}\n`,
+      `${JSON.stringify({ v: 1, notes: plain(notes), beyond: plain(beyond) })}\n`,
     );
   }
 

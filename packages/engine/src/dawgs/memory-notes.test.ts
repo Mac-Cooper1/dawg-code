@@ -49,10 +49,12 @@ describe("the line of a change", () => {
       line: "B",
       about: "line",
     });
+    // Third review: a line replaced says what it was too.
     expect(said("MEMORY.md", "- A\n- B\n", "- A\n- Bee\n")).toEqual({
       kind: "changed",
       line: "Bee",
       about: "line",
+      was: "B",
     });
     // Review: a heading slipped in with a fact is not hidden behind the fact.
     const tea = "- 2026-12-14: You like tea.\n";

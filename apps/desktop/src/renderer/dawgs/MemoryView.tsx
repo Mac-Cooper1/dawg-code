@@ -381,6 +381,13 @@ function ChangeRow(props: {
             <span className={styles.verb}>{WORDS.changeKinds[change.kind]}</span>{" "}
           </>
         )}
+        {/* Third review: a line replaced says what it was, then what it is now. */}
+        {change.about === "line" && change.was !== undefined && (
+          <>
+            <span className={styles.off}>{shownText(change.was)}</span>{" "}
+            <span className={styles.verb}>{WORDS.changedTo}</span>{" "}
+          </>
+        )}
         <span className={off ? styles.off : undefined}>{shownText(change.line)}</span>
       </p>
       <div className={styles.changeFoot}>
@@ -395,10 +402,16 @@ function ChangeRow(props: {
             size="sm"
             className={styles.changeButton}
             disabled={busy}
-            aria-label={off ? WORDS.putBackLine(change.line) : WORDS.undoLine(change.line)}
+            aria-label={
+              off
+                ? WORDS.putBackLine(change.line)
+                : change.undoLeaves != null
+                  ? WORDS.undoKeptLine(change.line)
+                  : WORDS.undoLine(change.line)
+            }
             onClick={() => run(actions.undoDawgMemory(dawgId, change.id, change.undone))}
           >
-            {off ? WORDS.putBack : WORDS.undo}
+            {off ? WORDS.putBack : change.undoLeaves != null ? WORDS.undoKept : WORDS.undo}
           </Button>
         )}
       </div>

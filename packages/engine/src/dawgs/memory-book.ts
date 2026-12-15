@@ -115,6 +115,8 @@ const OUTSIDE: Place = { kind: "outside" };
 /** What this engine knows of one dawg's notes. */
 interface Known {
   notes: NotesState;
+  /** Third review: notes pushed past the first ones, as they were then, the newest last. */
+  beyond: NotesState;
   /** The stamp of `notes.json` as this engine last wrote or read it. */
   file: string | null;
 }
@@ -253,6 +255,7 @@ export class DawgMemoryBook {
     const ours = this.#known.get(dawgId);
     const file = await noteStamp(store.folder, KNOWN_FILE);
     let start: NotesState;
+    let beyond: NotesState = ours?.beyond ?? new Map();
     let fresh = false;
     if (ours !== undefined && ours.file === file) {
       start = ours.notes;
@@ -262,42 +265,70 @@ export class DawgMemoryBook {
         start = ours?.notes ?? (await lookAtNotes(memory));
       } else {
         // What another process (or an earlier run) knew; the bytes this one has where they agree.
-        start = new Map(
-          [...saved].map(([name, note]) => {
-            const mine = ours?.notes.get(name);
-            return [name, mine?.digest === note.digest ? mine : note];
-          }),
-        );
+        const agreed = (states: NotesState, mine: NotesState | undefined) =>
+          new Map(
+            [...states].map(([name, note]) => {
+              const kept = mine?.get(name);
+              return [name, kept?.digest === note.digest ? kept : note];
+            }),
+          );
+        start = agreed(saved.notes, ours?.notes);
+        beyond = agreed(saved.beyond, ours?.beyond);
         fresh = ours === undefined;
       }
     }
     const now = await lookAtNotes(memory, start);
-    const changes = await Promise.all(
-      compareNotes(start, now).map(async (change) =>
-        // Review: one no longer among the first notes but still there was pushed past the limit.
-        change.after === null && (await noteStamp(memory, change.name)) !== null
-          ? { ...change, beyond: true }
-          : change,
-      ),
-    );
+    const next = new Map(beyond);
+    const changes: NoteChange[] = [];
+    for (const change of compareNotes(start, now)) {
+      const { name, before, after } = change;
+      // Review: one no longer among the first notes but still there was pushed past them. What
+      // it was then is kept (third review), so a rewrite while it was there is seen as a change.
+      if (after === null && before !== null && (await noteStamp(memory, name)) !== null) {
+        next.delete(name);
+        next.set(name, before);
+        changes.push({ ...change, beyond: true });
+        continue;
+      }
+      const was = before === null ? next.get(name) : undefined;
+      if (was !== undefined) {
+        next.delete(name);
+        // Back among the first notes: a change only when it is not what it was.
+        if (after?.digest !== was.digest) changes.push({ name, before: was, after });
+        continue;
+      }
+      changes.push(change);
+    }
+    // The newest that were pushed past the first notes, as many as there can be first.
+    while (next.size > DAWG_MEMORY_LIMITS.notes) next.delete(next.keys().next().value as string);
     await this.#record(dawgId, changes, fresh ? () => OUTSIDE : placeOf);
-    await this.#keepKnown(dawgId, now, file);
+    await this.#keepKnown(dawgId, now, file, next);
     if (changes.length > 0) await this.#roster.memoryChanged();
     return now;
   }
 
   /** Keeps what is known of the notes, here and on disk for the next look anywhere. */
-  async #keepKnown(dawgId: string, notes: NotesState, file: string | null): Promise<void> {
+  async #keepKnown(
+    dawgId: string,
+    notes: NotesState,
+    file: string | null,
+    beyond: NotesState = this.#known.get(dawgId)?.beyond ?? new Map(),
+  ): Promise<void> {
     const ours = this.#known.get(dawgId);
     let stamp = file;
-    if (ours === undefined || !sameNotes(ours.notes, notes) || ours.file !== file) {
+    if (
+      ours === undefined ||
+      !sameNotes(ours.notes, notes) ||
+      !sameNotes(ours.beyond, beyond) ||
+      ours.file !== file
+    ) {
       const store = this.#changes(dawgId);
       if (await madeFolder(this.#dataRoot, store.folder).catch(() => false)) {
-        await store.keepKnown(notes).catch(() => {});
+        await store.keepKnown({ notes, beyond }).catch(() => {});
         stamp = await noteStamp(store.folder, KNOWN_FILE);
       }
     }
-    this.#known.set(dawgId, { notes, file: stamp });
+    this.#known.set(dawgId, { notes, beyond, file: stamp });
   }
 
   /**
@@ -314,9 +345,12 @@ export class DawgMemoryBook {
       group.changes.push(change);
       byPlace.set(key, group);
     }
-    for (const { place, changes: some } of byPlace.values()) {
-      const groups =
-        some.length <= SEPARATE
+    for (const { place, changes: all } of byPlace.values()) {
+      // Notes pushed past the first ones are a change of their own, which has nothing to undo.
+      const some = all.filter(({ beyond }) => beyond !== true);
+      const pushed = all.filter(({ beyond }) => beyond === true);
+      const groups = [
+        ...(some.length <= SEPARATE
           ? some.map((one) => [one])
           : [
               ...some.filter(({ name }) => name === DAWG_MEMORY_INDEX).map((one) => [one]),
@@ -324,7 +358,9 @@ export class DawgMemoryBook {
                 some.filter(({ name }) => name !== DAWG_MEMORY_INDEX),
                 DAWG_MEMORY_LIMITS.notes,
               ),
-            ];
+            ]),
+        ...chunks(pushed, DAWG_MEMORY_LIMITS.notes),
+      ];
       for (const group of groups) {
         const kept = await this.#keep(dawgId, group, place).catch(() => null);
         if (kept === null || place.kind !== "chat") continue;
@@ -356,7 +392,7 @@ export class DawgMemoryBook {
       room -= size;
     }
     const before: (Buffer | null)[] = [];
-    const items: ChangeItem[] = changes.map(({ name, before: was, after }, n) => {
+    const items: ChangeItem[] = changes.map(({ name, before: was, after, beyond }, n) => {
       let sideBefore = side(was);
       const bytes = was?.bytes ?? null;
       if (sideBefore.state === "kept") {
@@ -369,13 +405,13 @@ export class DawgMemoryBook {
         }
       }
       before.push(sideBefore.state === "kept" ? bytes : null);
-      return { note: name, before: sideBefore, after: side(after) };
+      const sideAfter: ChangeSide =
+        beyond === true ? { digest: NO_NOTE, state: "beyond" } : side(after);
+      return { note: name, before: sideBefore, after: sideAfter };
     });
     const [one] = changes;
     const words: ChangeWords =
-      changes.length === 1 && one !== undefined
-        ? describeChange(one)
-        : { kind: "changed", line: MEMORY.notesChanged(changes.length), about: "note" };
+      changes.length === 1 && one !== undefined ? describeChange(one) : manyWords(changes);
     const stored: StoredChange = {
       v: 1,
       id: this.#newId(),
@@ -680,4 +716,19 @@ function chunks<T>(list: readonly T[], size: number): T[][] {
   const runs: T[][] = [];
   for (let at = 0; at < list.length; at += size) runs.push(list.slice(at, at + size));
   return runs;
+}
+
+/** Third review: a change of many notes in words that say what happened to them. */
+function manyWords(changes: readonly NoteChange[]): ChangeWords {
+  const count = changes.length;
+  if (changes.every(({ beyond }) => beyond === true)) {
+    return { kind: "removed", line: MEMORY.notesBeyond(count), about: "note" };
+  }
+  if (changes.every(({ before }) => before === null)) {
+    return { kind: "added", line: MEMORY.notesNew(count), about: "note" };
+  }
+  if (changes.every(({ after }) => after === null)) {
+    return { kind: "removed", line: MEMORY.notesRemoved(count), about: "note" };
+  }
+  return { kind: "changed", line: MEMORY.notesChanged(count), about: "note" };
 }
