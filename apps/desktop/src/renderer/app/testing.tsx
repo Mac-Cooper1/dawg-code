@@ -266,6 +266,15 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     openDawgChat: vi.fn(),
     listDawgChats: vi.fn(done),
     readDawgs: vi.fn(done),
+    // Phase 6, milestone 6: Settings → Dawgs.
+    readDawgSettings: vi.fn(async () => ({
+      settings: { order: [], hopsPerChain: 1 },
+      problem: null,
+    })),
+    setDawgHops: vi.fn(async (hops: number) => ({
+      settings: { order: [], hopsPerChain: hops },
+      problem: null,
+    })),
   };
 
   const base = initialAppState(HOME);

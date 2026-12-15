@@ -25,6 +25,7 @@ import type {
   CompatSource,
   ContentPart,
   ContextBreakdown,
+  DawgRun,
   ElicitationContent,
   ElicitationField,
   ElicitationResponse,
@@ -88,6 +89,7 @@ import type {
 import type { KeybindingsState } from "../../shared/keybindings.ts";
 import type { AutoModeRuleActions } from "./auto-mode-rules.ts";
 import type { DawgActions } from "./dawg-actions.ts";
+import type { DawgSettingsActions } from "./dawg-settings.ts";
 import type { DawgsLayout, DawgsState } from "./dawgs.ts";
 import type { SessionInternals } from "./internals.ts";
 import type { OutputStyleActions } from "./output-styles.ts";
@@ -146,6 +148,11 @@ export interface UserMessageItem extends ItemBase {
    * a monitor's lines arrived while the session was idle. Drawn as such, never as typed.
    */
   origin?: TurnOrigin;
+  /**
+   * Phase 6, milestone 6: set on a run's turn, which a teammate's handoff started: the dawg whose
+   * words the prompt is. Drawn as "Rex asked", never as the person's message.
+   */
+  fromDawg?: NonNullable<DawgRun["from"]>;
   /**
    * Round 6: failing checks' logs the person sent with it (state/pull-requests.ts), shown as
    * chips; their text is left out of `text`.
@@ -214,6 +221,11 @@ export interface ToolCallItem extends ItemBase {
    * agent belongs to its own call, so this card keeps the state of the task it started.
    */
   agent?: SubagentInfo;
+  /**
+   * Phase 6, milestone 6: for a handoff to a teammate (`agent.dawg`), what it said it was doing,
+   * oldest first, the latest last and at most a few: the steps its row shows while it works.
+   */
+  steps?: string[];
   /** Round 7: what auto mode's safety check said about the call, from `tool.finished`. */
   autoMode?: AutoModeCheck;
 }
@@ -548,7 +560,9 @@ export type SettingsPage =
   | "mcp"
   | "plugins"
   | "web"
-  | "shortcuts";
+  | "shortcuts"
+  /** Phase 6, milestone 6: how far handoffs reach, and what a dawg's sandbox is. */
+  | "dawgs";
 
 export interface Notice {
   id: string;
@@ -1104,7 +1118,8 @@ export interface AppActions
     OutputStyleActions,
     PullRequestActions,
     AutoModeRuleActions,
-    DawgActions {
+    DawgActions,
+    DawgSettingsActions {
   // --- Lifecycle -----------------------------------------------------------------------------
   /**
    * Loads settings, window state and models through the bridge, connects to the engine

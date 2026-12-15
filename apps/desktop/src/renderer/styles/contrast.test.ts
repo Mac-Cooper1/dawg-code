@@ -225,6 +225,16 @@ const PAIRS: Pair[] = [
   // The marks' rings are the row's fills made solid.
   { fg: "acc-text", bg: "side-hover", min: UI, where: "the working mark on a hovered row" },
   { fg: "acc-text", bg: "side-active", min: UI, where: "the working mark on the open dawg" },
+  // Milestone 6: a handoff's row (on the panel), its line on the window while the teammate works
+  // (the sender's colour), the teammate's words in its run, and the first-handoff card's arrow.
+  ...onEach("ink-3", ["panel", "panel-2"], TEXT, "who asked, and a finished step"),
+  { fg: "green", bg: "panel", min: UI, where: "a handoff's done check" },
+  { fg: "red", bg: "panel", min: TEXT, where: "why a handoff could not finish" },
+  ...["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"].flatMap((colour) =>
+    onEach(`agent-${colour}`, ["bg"], UI, `the ${colour} line of a handoff at work`),
+  ),
+  { fg: "ink-3", bg: "panel", min: UI, where: "the first-handoff card's arrow" },
+  { fg: "ink", bg: "code", min: TEXT, where: "what the sender asked, on the first-handoff card" },
 ];
 
 /** Under Increase contrast, lines and borders are strong enough to find a control by its edge. */

@@ -80,6 +80,8 @@ export const TOOL_GROUP_NAMES = {
   run: "Run commands",
   search: "Search the web",
   open: "Open sites",
+  // Milestone 6: handing part of the work to a teammate.
+  hand: "Hand out work",
 } as const;
 
 export const WORDS = {

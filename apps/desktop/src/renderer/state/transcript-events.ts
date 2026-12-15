@@ -165,6 +165,8 @@ export function turnStarted(
   if (startedForAgent(session, text, p.command)) item.fromAgent = true;
   // Round 6: a scheduled prompt, a loop's run or a monitor's lines: nobody typed it.
   if (p.origin !== undefined) item.origin = p.origin;
+  // Phase 6, milestone 6: a teammate's run: the words are the dawg's that handed it the work.
+  if (p.dawgRun?.from != null) item.fromDawg = p.dawgRun.from;
   items.push(item);
 }
 
@@ -543,8 +545,19 @@ export function subagentUpdated(
   if (index === -1) return;
   const items = writeItems(draft, session.id);
   const item = items[index] as ToolCallItem;
+  // Phase 6, milestone 6: a handoff's row lists the last few things its teammate said it did.
+  if (agent.dawg !== undefined && agent.status === "running" && agent.activity !== null) {
+    const steps = item.steps ?? [];
+    if (steps.at(-1) !== agent.activity) {
+      items[index] = { ...item, agent, steps: [...steps, agent.activity].slice(-HANDOFF_STEPS) };
+      return;
+    }
+  }
   items[index] = { ...item, agent };
 }
+
+/** Phase 6, milestone 6: the steps a handoff's row keeps. */
+const HANDOFF_STEPS = 4;
 
 export function toolProgress(
   draft: Draft,

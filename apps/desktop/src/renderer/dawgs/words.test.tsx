@@ -6,6 +6,7 @@
  */
 import { act, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { HANDOFF_WORDS } from "./handoff-words.ts";
 import { dawgsWindow } from "./testing.tsx";
 import {
   COLOR_NAMES,
@@ -50,6 +51,8 @@ describe("the words of the Dawgs tab", () => {
       ...allWords(TOOL_GROUP_NAMES),
       ...allWords(DRAWING_NAMES),
       ...allWords(COLOR_NAMES),
+      // Milestone 6: the words of handoffs.
+      ...allWords(HANDOFF_WORDS),
     ];
     expect(words.length).toBeGreaterThan(100);
     expect(words.filter((text) => FORBIDDEN.test(text))).toEqual([]);

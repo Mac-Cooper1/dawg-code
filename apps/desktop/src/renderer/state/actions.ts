@@ -36,6 +36,7 @@ import { autoModeRuleActions } from "./auto-mode-rules.ts";
 import type { FrameScheduler } from "./batcher.ts";
 import { createEngineConnection, type EngineConnection, type SyncInfo } from "./connection.ts";
 import { createDawgRuntime } from "./dawg-actions.ts";
+import { dawgSettingsActions } from "./dawg-settings.ts";
 import { isCoding, shownSession } from "./dawgs.ts";
 import { followUps } from "./follow-ups.ts";
 import { shallowEqual } from "./memo.ts";
@@ -1445,6 +1446,8 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     ...pluginActions((method, params) => connection.request(method, params), sentence),
     // Settings → General's output style (round 5): each answers `{ error }` instead of a notice.
     ...outputStyleActions((method, params) => connection.request(method, params), sentence),
+    // Phase 6, milestone 6: Settings → Dawgs; each answers `{ error }`.
+    ...dawgSettingsActions((method, params) => connection.request(method, params), sentence),
     // Round 8: auto mode's rules on Settings → Permissions; each answers `{ error }`.
     ...autoModeRuleActions(
       (method, params, options) => connection.request(method, params, options),

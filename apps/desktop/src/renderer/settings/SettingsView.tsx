@@ -68,6 +68,12 @@ const PAGES: readonly { id: SettingsPage; label: string; comingLine: string }[] 
     label: "Shortcuts",
     comingLine: "Every keyboard shortcut in dawg-code, in one list.",
   },
+  // Phase 6, milestone 6: the Dawgs tab's own settings.
+  {
+    id: "dawgs",
+    label: "Dawgs",
+    comingLine: "How far a handoff goes, and what a dawg's folder is.",
+  },
 ];
 
 export interface SettingsViewProps {
@@ -106,6 +112,8 @@ export interface SettingsViewProps {
   updates?: ReactNode;
   /** Settings → Shortcuts with the keybindings files, connected by the container. */
   shortcutsPage?: ReactNode;
+  /** Phase 6, milestone 6: Settings → Dawgs, connected to the engine by the container. */
+  dawgsPage?: ReactNode;
   /** One-line notices (a failed request), above the pages. */
   notices?: ReactNode;
   onSelectPage(page: SettingsPage): void;
@@ -211,6 +219,8 @@ export function SettingsView(props: SettingsViewProps) {
             props.webPage
           ) : props.page === "shortcuts" ? (
             (props.shortcutsPage ?? <ShortcutsPage />)
+          ) : props.page === "dawgs" && props.dawgsPage ? (
+            props.dawgsPage
           ) : (
             <>
               <h1 className={styles.h1}>{current?.label}</h1>

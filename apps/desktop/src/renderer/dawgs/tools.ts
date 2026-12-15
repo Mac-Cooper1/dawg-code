@@ -57,6 +57,8 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
   },
   { id: "search", name: TOOL_GROUP_NAMES.search, tools: ["WebSearch"], fixed: false },
   { id: "open", name: TOOL_GROUP_NAMES.open, tools: ["WebFetch"], fixed: false },
+  // Milestone 6: who it may hand work to is a grant; whether it hands work at all is this.
+  { id: "hand", name: TOOL_GROUP_NAMES.hand, tools: ["DawgSend", "DawgList"], fixed: false },
 ];
 
 /** In no group, and why a person is not asked about them. They stay as the list has them. */

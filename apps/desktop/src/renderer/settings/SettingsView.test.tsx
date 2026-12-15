@@ -124,6 +124,8 @@ describe.each(THEMES)("SettingsView (%s)", (theme) => {
       "Plugins",
       "Web",
       "Shortcuts",
+      // Phase 6, milestone 6.
+      "Dawgs",
     ]);
     expect(within(nav).getByRole("button", { name: "General" })).toHaveAttribute(
       "aria-current",
@@ -204,7 +206,8 @@ describe.each(THEMES)("SettingsView (%s)", (theme) => {
 
   it("reaches the appearance group with Tab, on the checked card", async () => {
     const { user } = setup(theme, { appearance: "dark" });
-    screen.getByRole("button", { name: "Shortcuts" }).focus();
+    // The last page in the list: Tab goes on to the page.
+    screen.getByRole("button", { name: "Dawgs" }).focus();
     await user.tab();
     expect(screen.getByRole("radio", { name: "Dark" })).toHaveFocus();
   });

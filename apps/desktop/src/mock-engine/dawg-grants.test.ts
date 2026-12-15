@@ -23,6 +23,7 @@ describe("grants in the mock engine", () => {
       folders: [],
       hosts: [],
       mcp: [],
+      dawgs: [],
     });
     const folder = { kind: "folder" as const, path: "/Users/me/papers" };
     await peer.request("dawg.grant", { dawgId, grant: folder });
@@ -36,6 +37,7 @@ describe("grants in the mock engine", () => {
       folders: [{ path: "/Users/me/papers", access: "write", broken: null }],
       hosts: ["arxiv.org"],
       mcp: ["zotero"],
+      dawgs: [],
     });
     await peer.request("dawg.revoke", { dawgId, grant: { ...folder, write: true } });
     await peer.request("dawg.revoke", { dawgId, grant: { kind: "host", host: "arxiv.org" } });
@@ -43,7 +45,26 @@ describe("grants in the mock engine", () => {
       folders: [{ path: "/Users/me/papers", access: "read", broken: null }],
       hosts: [],
       mcp: ["zotero"],
+      dawgs: [],
     });
+    // Milestone 6: a handoff, to one teammate or to every one, given and taken back.
+    const { dawg: scout } = await peer.request("dawg.create", {
+      name: "Scout",
+      role: "Researcher",
+      description: "Finds.",
+    });
+    const handoff = { kind: "dawg" as const, dawgId: scout.id };
+    expect((await peer.request("dawg.grant", { dawgId, grant: handoff })).grants.dawgs).toEqual([
+      scout.id,
+    ]);
+    expect(
+      (await peer.request("dawg.grant", { dawgId, grant: { kind: "dawg", dawgId: "all" } })).grants
+        .dawgs,
+    ).toBe("all");
+    expect(
+      (await peer.request("dawg.revoke", { dawgId, grant: { kind: "dawg", dawgId: "all" } })).grants
+        .dawgs,
+    ).toEqual([]);
   });
 
   it("refuses a whole home folder, a place of credentials, an address and a private name", async () => {

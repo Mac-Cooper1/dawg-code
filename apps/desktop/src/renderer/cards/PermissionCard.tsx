@@ -6,6 +6,9 @@
 import type { PermissionRequest, PermissionResponse } from "@dawg/protocol";
 import { Fragment, memo, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useSpeaker } from "../app/speaker.tsx";
+import { DawgPicture } from "../dawgs/DawgPicture.tsx";
+import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
+import { useRosterDawg } from "../dawgs/roster-dawg.ts";
 import { agentTitle } from "../lib/agents.ts";
 import { displayPath } from "../lib/format.ts";
 import { visiblePromptText } from "../lib/schedules.ts";
@@ -18,6 +21,8 @@ import { SandboxPermissionLine } from "../transcript/Sandbox.tsx";
 import { Button } from "../ui/index.ts";
 import styles from "./DecisionCard.module.css";
 import { DecisionFrame, DecisionRecord, useFocusOnAppear } from "./DecisionFrame.tsx";
+import handoff from "./HandoffGrantCard.module.css";
+import { HandoffGrantCard } from "./HandoffGrantCard.tsx";
 import { permissionRecord, savedRules } from "./records.ts";
 import { WorkflowPlanView } from "./WorkflowPlan.tsx";
 
@@ -36,6 +41,8 @@ function joinWithAnd(items: readonly ReactNode[]): ReactNode[] {
 
 /** "Asked by the Explore agent: Find the config loader", for a request a subagent raised. */
 function AgentLine({ request }: { request: PermissionRequest }) {
+  // Phase 6, milestone 6: a teammate's run asks in the chat that started it, under its name.
+  if (request.dawg) return <TeammateLine request={request} dawg={request.dawg} />;
   if (!request.agent) return null;
   return (
     <p className={styles.agent}>
@@ -45,9 +52,31 @@ function AgentLine({ request }: { request: PermissionRequest }) {
   );
 }
 
-/** The card's accessible name: what it asks, and which agent asks when one does. */
+/** Phase 6, milestone 6: "Asked by Scout", with its picture, and its own helper if one asks. */
+function TeammateLine({
+  request,
+  dawg,
+}: {
+  request: PermissionRequest;
+  dawg: NonNullable<PermissionRequest["dawg"]>;
+}) {
+  const shown = useRosterDawg(dawg.id, dawg.name);
+  return (
+    <p className={`${styles.agent} ${handoff.teammate}`}>
+      {shown !== null && <DawgPicture picture={shown.picture} size={16} dawgId={shown.id} />}
+      <span>{HANDOFF_WORDS.askedBy(shown?.name ?? dawg.name)}</span>
+      {request.agent && <span>· {agentTitle(request.agent)}</span>}
+    </p>
+  );
+}
+
+/** The card's accessible name: what it asks, and which agent or teammate asks when one does. */
 function cardLabel(prefix: string, request: PermissionRequest): string {
-  const who = request.agent ? ` for the ${agentTitle(request.agent)}` : "";
+  const who = request.dawg
+    ? ` for ${request.dawg.name}`
+    : request.agent
+      ? ` for the ${agentTitle(request.agent)}`
+      : "";
   return `${prefix}${who}: ${request.title}`;
 }
 
@@ -455,6 +484,11 @@ export const PermissionCard = memo(function PermissionCard({
   autoFocus,
   env,
 }: PermissionCardProps) {
+  // Phase 6, milestone 6: the first handoff to a teammate has a card of its own.
+  const ask = item.request.dawgGrant;
+  if (item.state === "pending" && ask !== undefined) {
+    return <HandoffGrantCard item={item} ask={ask} env={env} autoFocus={autoFocus} />;
+  }
   if (item.state === "pending")
     return <PendingPermission item={item} env={env} autoFocus={autoFocus} />;
   return (
@@ -462,9 +496,11 @@ export const PermissionCard = memo(function PermissionCard({
       <DecisionRecord
         icon="shield"
         text={
-          item.request.agent
-            ? `${permissionRecord(item)} · ${agentTitle(item.request.agent)}`
-            : permissionRecord(item)
+          item.request.dawg
+            ? `${permissionRecord(item)} · ${item.request.dawg.name}`
+            : item.request.agent
+              ? `${permissionRecord(item)} · ${agentTitle(item.request.agent)}`
+              : permissionRecord(item)
         }
         shown={shownAgain}
         onShowAgain={(shown) => env.showCardAgain(item.requestId, shown)}

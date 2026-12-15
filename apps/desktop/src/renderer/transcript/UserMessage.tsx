@@ -6,6 +6,7 @@ import { Chip } from "../ui/index.ts";
 import { Divider } from "./Divider.tsx";
 import type { TranscriptEnv } from "./env.ts";
 import { OriginMessage } from "./OriginMessage.tsx";
+import { TeammateMessage } from "./TeammateMessage.tsx";
 import styles from "./UserMessage.module.css";
 
 /** The first line of a turn the engine started for a background agent, short enough for a divider. */
@@ -31,6 +32,8 @@ export const UserMessage = memo(function UserMessage({
   if (item.fromAgent) return <Divider text={noticeLine(item.text)} />;
   // Round 6: a scheduled prompt, a loop's run or a monitor's lines: nobody typed it either.
   if (item.origin !== undefined) return <OriginMessage item={item} origin={item.origin} />;
+  // Phase 6, milestone 6: a teammate's run begins with the words of the dawg that handed it over.
+  if (item.fromDawg !== undefined) return <TeammateMessage item={item} from={item.fromDawg} />;
   const images = item.images.filter((image) => image.mediaType.startsWith("image/"));
   return (
     <article className={styles.message} aria-label="Your message">
