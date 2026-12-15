@@ -229,18 +229,6 @@ describe.each(THEMES)("the Remembered line (%s)", (theme) => {
     const log = within(main()).getByRole("log", { name: "Transcript" });
     expect(await within(log).findByText("Remembered")).toBeInTheDocument();
     expect(within(log).getByText("The build runs on Fridays.")).toBeInTheDocument();
-    // Review: the line stands for Moose's own Write of its index, which opens from it.
-    const writes = () => within(log).queryAllByRole("button", { name: /MEMORY\.md/ });
-    expect(writes()).toHaveLength(0);
-    const show = within(log).getByRole("button", {
-      name: "Show the change: The build runs on Fridays.",
-    });
-    expect(show).toHaveAttribute("aria-expanded", "false");
-    await user.click(show);
-    expect(show).toHaveAttribute("aria-expanded", "true");
-    expect(writes()).toHaveLength(1);
-    await user.click(show);
-    expect(writes()).toHaveLength(0);
     await user.click(within(log).getByRole("button", { name: "Undo: The build runs on Fridays." }));
     expect(await within(log).findByText("Forgotten")).toBeInTheDocument();
     expect(within(log).getByText("The build runs on Fridays.")).toHaveClass(/off/);
@@ -255,6 +243,28 @@ describe.each(THEMES)("the Remembered line (%s)", (theme) => {
       within(again).getByRole("button", { name: "Remember it again: The build runs on Fridays." }),
     );
     expect(await within(again).findByText("Remembered")).toBeInTheDocument();
+  });
+
+  it("stands for Moose's own Write of its index, which opens from the line (review)", async () => {
+    const { user, store } = await dawgsWindow(theme, "five");
+    await act(async () => store.getState().actions.openDawg("d-moose000"));
+    await screen.findByRole("heading", { name: "Moose is ready" });
+    const field = screen.getByRole("textbox", { name: "Message to Moose" });
+    await user.type(field, "Remember that the build runs on Fridays{Enter}");
+    const log = within(main()).getByRole("log", { name: "Transcript" });
+    await within(log).findByText("Remembered");
+    // Review: the line stands for Moose's own Write of its index, which opens from it.
+    const writes = () => within(log).queryAllByRole("button", { name: /MEMORY\.md/ });
+    expect(writes()).toHaveLength(0);
+    const show = within(log).getByRole("button", {
+      name: "Show the change: The build runs on Fridays.",
+    });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    await user.click(show);
+    expect(show).toHaveAttribute("aria-expanded", "true");
+    expect(writes()).toHaveLength(1);
+    await user.click(show);
+    expect(writes()).toHaveLength(0);
   });
 
   it("says in the engine's words why an undo there was refused", async () => {
