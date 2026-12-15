@@ -3,7 +3,7 @@
  * ("Working: editing money.py") and decision cards ("Needs you: run a command").
  * Tool and field names follow Claude Code's documented tools (Bash, Edit, `file_path`, ...).
  */
-import type { PermissionRequest, ToolDisplay } from "@dawg/protocol";
+import { type PermissionRequest, type ToolDisplay, visibleDawgText } from "@dawg/protocol";
 import { basename, displayPath, truncate } from "./format.ts";
 
 function stringField(input: Record<string, unknown>, key: string): string | null {
@@ -76,6 +76,11 @@ function lspTarget(input: Record<string, unknown>, cwd: string, homeDir: string)
   return `${operation} ${place}`.trim();
 }
 
+/** A line a model wrote, with what hides or reorders text written out, and cut short. */
+function shownLine(text: string): string {
+  return truncate(visibleDawgText(text, { oneLine: true }), 60);
+}
+
 /** What a call works on, for the card's second column: a command, a path, a pattern. */
 export function toolTarget(
   toolName: string,
@@ -103,6 +108,15 @@ export function toolTarget(
       return stringField(input, "query") ?? "";
     case "LSP":
       return lspTarget(input, cwd, homeDir);
+    // Phase 6, milestone 9: what a dawg suggests, written out as its card shows it.
+    case "DawgCreate": {
+      const said = [stringField(input, "name"), stringField(input, "role")];
+      return said.flatMap((text) => (text === null ? [] : [shownLine(text)])).join(", ");
+    }
+    case "DawgEdit":
+      return ["name", "role", "description", "instructions"]
+        .filter((field) => stringField(input, field) !== null)
+        .join(", ");
     case LIST_MCP_RESOURCES:
       return stringField(input, "server") ?? "every server";
     case READ_MCP_RESOURCE: {
