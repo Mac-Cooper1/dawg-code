@@ -56,6 +56,8 @@ async function launch(team: string | null): Promise<void> {
     BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900);
   });
   await setAppearance("dark");
+  // The mock engine's projects have a Claude Code setup, which the window says once: not here.
+  await page.getByRole("button", { name: "Dismiss" }).first().click({ timeout: 10_000 }).catch(() => {});
 }
 
 async function quit(): Promise<void> {
@@ -271,7 +273,7 @@ test.describe("the team of five", () => {
     const field = page.getByRole("textbox", { name: "Message to Rex" });
     await field.fill("Get the notes for version 0.9 of Tally ready for Friday.");
     await field.press("Enter");
-    await expect(main().getByText("Get the notes for version 0.9")).toBeVisible();
+    await expect(main().getByText("Get the notes for version 0.9").first()).toBeVisible();
     await page.getByRole("button", { name: "Rex’s chats" }).click();
     await page.getByRole("menuitem", { name: "New chat" }).click();
     await expect(page.getByRole("heading", { name: "A new chat with Rex" })).toBeVisible();
@@ -279,7 +281,7 @@ test.describe("the team of five", () => {
     await expect(page.getByRole("menuitemradio")).toHaveText([/Main chat/, /New chat/]);
     await shoot("13-chats-menu");
     await page.getByRole("menuitemradio", { name: "Main chat" }).click();
-    await expect(main().getByText("Get the notes for version 0.9")).toBeVisible();
+    await expect(main().getByText("Get the notes for version 0.9").first()).toBeVisible();
   });
 
   test("pausing and resuming, from a card and from the page", async () => {

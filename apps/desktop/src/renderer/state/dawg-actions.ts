@@ -34,7 +34,6 @@ import {
   type DawgPlace,
   type DawgsState,
   emptyForm,
-  formHandle,
   isFormTouched,
   movedTo,
   type NewDawgForm,
@@ -398,7 +397,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
         const answer = await request("dawg.create", {
           ...params,
           ...(picture.kind === "drawing" ? { picture } : {}),
-          ...(handle === null ? {} : { handle: formHandle(get().dawgs, form) }),
+          ...(handle === null || handle.trim() === "" ? {} : { handle }),
         });
         made = answer.dawg;
       } catch (error) {

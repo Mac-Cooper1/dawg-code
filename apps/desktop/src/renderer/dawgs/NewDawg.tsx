@@ -161,7 +161,7 @@ export function NewDawg() {
                 mono
                 value={handle}
                 problem={problemOf(refusal, "handle")}
-                onChange={(value) => change({ handle: value === "" ? null : value })}
+                onChange={(value) => change({ handle: value })}
               />
             </div>
             <div className={styles.section}>

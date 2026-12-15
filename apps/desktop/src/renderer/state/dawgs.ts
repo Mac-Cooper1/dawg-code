@@ -111,7 +111,8 @@ export interface Refusal {
 export interface NewDawgForm extends DawgFields {
   /** The starting role picked, or the dawg it is a copy of. Null: the person's own role. */
   from: DawgFrom | null;
-  /** Null: made from the name, and shown as it will be. */
+  /** Null: made from the name, and shown as it will be. Empty: the person cleared it, and the
+   * engine makes one from the name. */
   handle: string | null;
   /** The name suggested with the starting role, while it is still the suggestion. */
   suggested: string | null;

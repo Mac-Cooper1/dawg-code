@@ -173,6 +173,11 @@
   flex-direction: column;
 }
 
+/* The view that does not show: `hidden` alone loses to the display above. */
+.view[hidden] {
+  display: none;
+}
+
 .view:focus-visible {
   outline-offset: -2px;
 }
