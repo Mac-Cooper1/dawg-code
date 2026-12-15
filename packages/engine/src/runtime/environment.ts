@@ -13,6 +13,11 @@ export interface EnvironmentInput {
   additionalDirectories: readonly string[];
   /** Milliseconds since the epoch; gives the session's date. */
   now: number;
+  /**
+   * Added (Phase 6, milestone 3): false asks git nothing. A dawg's folders are written by its
+   * sandboxed commands, and git run there as the person would run what they set up.
+   */
+  git?: boolean;
 }
 
 const GIT_TIMEOUT_MS = 5_000;
@@ -75,7 +80,10 @@ function capLines(text: string, max: number): string {
 }
 
 export async function gatherEnvironment(input: EnvironmentInput): Promise<SessionEnvironment> {
-  const [os, git] = await Promise.all([osVersion(), gitFacts(input.cwd)]);
+  const [os, git] = await Promise.all([
+    osVersion(),
+    input.git === false ? Promise.resolve(null) : gitFacts(input.cwd),
+  ]);
   return {
     cwd: input.cwd,
     additionalDirectories: [...input.additionalDirectories],

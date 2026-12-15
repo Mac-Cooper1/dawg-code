@@ -51,7 +51,8 @@ export interface WrapRequest {
   commandText: string;
   /** The shell the script runs in, absolute. */
   shell: string;
-  allowWrite: readonly string[];
+  /** Phase 6, milestone 3: an entry marked literal is a name on disk, never a pattern. */
+  allowWrite: readonly (string | { path: string; literal: true })[];
   denyWrite: readonly (string | { path: string; literal: true })[];
   denyRead: readonly string[];
   allowRead: readonly string[];
@@ -62,7 +63,46 @@ export interface WrapRequest {
   credentials: { files: readonly string[]; envVars: readonly string[] };
   /** The profile switches of the session's settings. */
   switches: SandboxSwitches;
+  /**
+   * Added (Phase 6, milestone 3): close the Keychain's services to the command, which the
+   * runtime's own profile leaves open: no item's name, and no prompt shown to the person.
+   */
+  closeKeychain?: boolean;
   signal?: AbortSignal;
+}
+
+/** Phase 6, milestone 3: what closes the Keychain's services, last in a profile so it wins. */
+const KEYCHAIN_CLOSED =
+  '\n(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.security.agent") (global-name "com.apple.security.authhost") (global-name "com.apple.securityd"))';
+
+/**
+ * Phase 6, milestone 3: a wrapped command line with `rule` added at the end of its Seatbelt
+ * profile. The profile is the shell word after `sandbox-exec -p`; a quoted string written right
+ * after it joins it, so the profile's own text is never parsed. Null when there is no such word.
+ */
+export function withProfileRule(command: string, rule: string): string | null {
+  const flag = "sandbox-exec -p ";
+  const start = command.indexOf(flag);
+  if (start === -1) return null;
+  let i = start + flag.length;
+  while (i < command.length && !/\s/.test(command[i] as string)) {
+    const c = command[i];
+    if (c === "'") {
+      const end = command.indexOf("'", i + 1);
+      if (end === -1) return null;
+      i = end + 1;
+    } else if (c === '"') {
+      let j = i + 1;
+      while (j < command.length && command[j] !== '"') j += command[j] === "\\" ? 2 : 1;
+      if (j >= command.length) return null;
+      i = j + 1;
+    } else if (c === "\\") {
+      i += 2;
+    } else {
+      i += 1;
+    }
+  }
+  return `${command.slice(0, i)}'${rule.replace(/'/g, "'\\''")}'${command.slice(i)}`;
 }
 
 export interface SandboxSwitches {
@@ -336,7 +376,7 @@ class SharedSandboxRuntime {
     const allowed = acceptedDomains(request.allowedDomains, "allowedDomains").accepted;
     const command = await this.#queue.run(async () => {
       this.#install(this.#configFor(request, denied));
-      const wrapped = await SandboxManager.wrapWithSandbox(
+      let wrapped = await SandboxManager.wrapWithSandbox(
         request.script,
         request.shell,
         {
@@ -355,6 +395,13 @@ class SharedSandboxRuntime {
         request.signal,
         { commandId, commandText: request.commandText },
       );
+      if (request.closeKeychain === true && process.platform === "darwin") {
+        const closed = withProfileRule(wrapped, KEYCHAIN_CLOSED);
+        // A command whose profile could not be closed does not run.
+        if (closed === null)
+          throw new Error("The sandbox's profile could not be closed to the Keychain.");
+        wrapped = closed;
+      }
       this.#running.set(commandId, denied);
       if (allowed.length > 0) {
         SandboxManager.registerCommandNetworkLists(commandId, { allowedDomains: allowed });
@@ -439,6 +486,14 @@ export class SandboxHost {
 
   violations(commandId: string): string[] {
     return shared.violations(commandId);
+  }
+
+  /**
+   * Added (Phase 6, milestone 3, review): a running command reaches no host from now on. Its
+   * proxy connections name it, and a command with no list of its own reaches nothing.
+   */
+  dropHosts(commandId: string): void {
+    SandboxManager.unregisterCommandNetworkLists(commandId);
   }
 
   /** Lets the runtime go; it stops when no other engine in the process holds it. */

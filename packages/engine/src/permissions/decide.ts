@@ -22,8 +22,10 @@ import type {
   PermissionState,
   ProjectNames,
 } from "../contracts/permissions.ts";
+import { GRANTS } from "../dawgs/words.ts";
 import { checkedEditKind } from "./auto/ci.ts";
 import { autoModeRules, isProjectRule } from "./auto/rules.ts";
+import { Confined } from "./confined.ts";
 import { DawgPaths, type DawgReach, onlyThePerson } from "./dawgs.ts";
 import {
   type CompiledPathRule,
@@ -132,6 +134,8 @@ function autoContextOf(
   const wrote: ProjectNames = judge?.autoFolder == null ? {} : { folder: judge.autoFolder };
   try {
     why ??= defaultAutoWhy(query);
+    // Phase 6, milestone 3: a dawg's check is told when text from outside is in the turn.
+    if (state.confinement?.outsideText === true) why = `${why}; ${GRANTS.outsideTextCheck}`;
     const note = projectRuleNote(query, state, options);
     if (note !== null) {
       why = `${why}; ${note.text}`;
@@ -241,7 +245,8 @@ function classifiable(
   if (state.mode !== "auto") return false;
   let r = reason;
   while (r.type === "command_part") r = r.reason;
-  if (r.type !== "mode") return false;
+  // Phase 6, milestone 3: what outside text took from the rules, the check may still answer.
+  if (r.type !== "mode" && r.type !== "outside_text") return false;
   const subject = query.subject;
   return subject.kind !== "command" || subject.sandbox?.run === "inside";
 }
@@ -348,6 +353,8 @@ class Judge {
   private readonly memoryRoots: readonly string[];
   /** Review (round 7): the session's own output folders (`PermissionState.readableDirectories`). */
   private readonly readableRoots: readonly string[];
+  /** Phase 6, milestone 3: a dawg's confinement (`PermissionState.confinement`), or null. */
+  private readonly confined: Confined | null;
   /** Phase 6: the session's own folders in a protected place (`PermissionState.ownDirectories`). */
   private readonly ownRoots: readonly { lexical: string; real: string }[];
   /** Phase 6: the dawgs' records (`PermissionState.dataRoot`). */
@@ -416,7 +423,13 @@ class Judge {
         : state.rules,
     );
     this.readOnlyCommands = options.readOnlyCommandsNeverAsk ?? true;
-    this.memoryRoots = new WorkingDirectories(state.memoryDirectories ?? [], this.resolver).list();
+    this.confined =
+      state.confinement === undefined ? null : new Confined(state.confinement, this.resolver);
+    // Phase 6, milestone 3: a dawg's own folders are kept as its memory is: no prompt there.
+    this.memoryRoots = [
+      ...new WorkingDirectories(state.memoryDirectories ?? [], this.resolver).list(),
+      ...(this.confined?.own ?? []),
+    ];
     this.dawgs = state.dataRoot === undefined ? null : new DawgPaths(state.dataRoot, this.resolver);
     this.readableRoots = new WorkingDirectories(
       state.readableDirectories ?? [],
@@ -440,7 +453,12 @@ class Judge {
       case "command":
         return this.decideCommand(subject.command, subject.cwd, subject.sandbox);
       case "other":
-        return this.decideOther(subject.specifier, subject.projectCode, subject.onceOnly === true);
+        return this.decideOther(
+          subject.specifier,
+          subject.projectCode,
+          subject.onceOnly === true,
+          subject.readOnly === true,
+        );
       default:
         return ask({ type: "mode", mode: this.mode });
     }
@@ -635,6 +653,34 @@ class Judge {
   }
 
   /**
+   * Phase 6, milestone 3: why a dawg may not touch this path at all, or null. `write`: also what it
+   * only reads (its work log).
+   */
+  private refusedReason(c: Candidates, write = false): PermissionReason | null {
+    const hit = this.confined?.refused(c) ?? null;
+    if (hit !== null) return { type: "confined", path: hit, why: "refused" };
+    const sealed = write ? (this.confined?.sealed(c) ?? null) : null;
+    return sealed === null ? null : { type: "confined", path: sealed, why: "sealed" };
+  }
+
+  /** Phase 6, milestone 3: a dawg reads this path without asking: its own, granted or output. */
+  private confinedReads(c: Candidates): boolean {
+    const confined = this.confined;
+    if (confined === null) return true;
+    return (
+      this.insideTrusted(c) || this.inMemory(c, false) || this.inReadable(c) || confined.readable(c)
+    );
+  }
+
+  /** Phase 6, milestone 3: what outside text in a dawg's turn takes from the rules, or false. */
+  private outsideTextHolds(parts: readonly CommandPart[] | null): boolean {
+    const confined = this.confined;
+    if (confined === null || !confined.outsideText) return false;
+    if (parts === null) return true;
+    return confined.reachesHosts && parts.some((part) => !part.readOnly);
+  }
+
+  /**
    * Phase 6: why changing a dawg's record needs the person, or null. `removal`: what is at the path
    * is removed or moved, with everything inside it. Asked about in bypassPermissions too, unlike
    * the other protected paths: a record outlives the session, and says what a dawg may do later
@@ -704,6 +750,13 @@ class Judge {
     return null;
   }
 
+  /** Phase 6, milestone 3: `confinedReadOf`. */
+  confinedRead(file: string): "refused" | "outside" | null {
+    const c = this.candidates(file);
+    if (this.refusedReason(c) !== null) return "refused";
+    return this.confinedReads(c) ? null : "outside";
+  }
+
   /** Phase 6: inside one of the session's own folders only the names below it count. */
   private protectedKindOf(p: string): ProtectedKind | null {
     for (const root of this.ownRoots) {
@@ -737,6 +790,11 @@ class Judge {
 
   private decideRead(paths: string[]): Outcome {
     const all = paths.map((p) => this.candidates(p));
+    // Phase 6, milestone 3: what is refused to a dawg, nothing opens.
+    for (const c of all) {
+      const refused = this.refusedReason(c);
+      if (refused !== null) return deny(refused);
+    }
     const denyRule = this.toolRule("deny");
     if (denyRule !== null) return deny(ruleReason(denyRule));
     for (const c of all) {
@@ -748,6 +806,12 @@ class Judge {
     for (const c of all) {
       const r = this.pathRule("ask", "read", c);
       if (r !== null) return ask(ruleReason(r));
+    }
+    // Phase 6, milestone 3: a dawg reads outside its folders only with the person's yes.
+    if (this.confined !== null && all.length > 0) {
+      const out = all.find((c) => !this.confinedReads(c));
+      if (out === undefined) return allow({ type: "mode", mode: this.mode });
+      return ask({ type: "confined", path: out.real ?? out.lexical, why: "outside" });
     }
     if (this.mode === "bypassPermissions") return allow({ type: "mode", mode: this.mode });
     if (all.length === 0) return ask({ type: "mode", mode: this.mode });
@@ -783,6 +847,11 @@ class Judge {
 
   private decideEdit(paths: string[]): Outcome {
     const all = paths.map((p) => this.candidates(p));
+    // Phase 6, milestone 3: what is refused to a dawg, nothing opens.
+    for (const c of all) {
+      const refused = this.refusedReason(c, true);
+      if (refused !== null) return deny(refused);
+    }
     const denyRule = this.toolRule("deny");
     if (denyRule !== null) return deny(ruleReason(denyRule));
     for (const c of all) {
@@ -870,7 +939,12 @@ class Judge {
     return null;
   }
 
-  private decideOther(specifier: string | null, projectCode?: string, onceOnly = false): Outcome {
+  private decideOther(
+    specifier: string | null,
+    projectCode?: string,
+    onceOnly = false,
+    readOnly = false,
+  ): Outcome {
     const match = (list: RuleList): CompiledRule | null => {
       for (const r of this.rules[list]) {
         if (!toolNameMatches(r, this.query.toolName)) continue;
@@ -894,6 +968,10 @@ class Judge {
     if (this.mode === "bypassPermissions") return allow({ type: "mode", mode: this.mode });
     // Plan mode allows only what cannot change anything, which cannot be told for this tool.
     if (this.mode === "plan") return ask({ type: "mode", mode: this.mode });
+    // Phase 6, milestone 3: after outside text, a dawg's MCP tool that may change things asks.
+    if (this.query.toolName.startsWith("mcp__") && !readOnly && this.outsideTextHolds(null)) {
+      return ask({ type: "outside_text" });
+    }
     const allowRule = match("allow");
     if (allowRule !== null) return allow(ruleReason(allowRule));
     const name = this.query.toolName;
@@ -993,6 +1071,9 @@ class Judge {
     }
     if (best !== null) return ask(best.reason);
     if (this.mode === "bypassPermissions") return allow({ type: "mode", mode: this.mode });
+    // Phase 6, milestone 3: after outside text, no rule or sandbox lets a dawg's command that does
+    // more than read run unasked while it can reach a host.
+    if (this.outsideTextHolds(parts)) return ask({ type: "outside_text" });
 
     const needs = results
       .map((r, i) => ({ r, part: parts[i] as CommandPart }))
@@ -1057,6 +1138,14 @@ class Judge {
       for (const c of targets(t)) {
         const r = this.pathRule("deny", "read", c);
         if (r !== null) return { behavior: "deny", reason: ruleReason(r), commandRule: null };
+      }
+    }
+    // Phase 6, milestone 3: what is refused to a dawg, a command it runs does not touch either.
+    for (const t of [...part.writes, ...part.reads]) {
+      for (const c of targets(t)) {
+        const refused = this.refusedReason(c, part.writes.includes(t));
+        if (refused !== null)
+          return { behavior: "deny", reason: about(t, refused), commandRule: null };
       }
     }
 
@@ -1190,6 +1279,16 @@ class Judge {
         }
         const globInside =
           t.globDirs.length > 0 && t.globDirs.every((d) => this.insideTrusted(this.candidates(d)));
+        // Phase 6, milestone 3: unless the sandbox holds it, a dawg's command reads outside its
+        // folders only with the person's yes.
+        if (this.confined !== null && !this.sandboxAutoAllow) {
+          const out = t.globDirs.map((d) => this.candidates(d)).find((c) => !this.confinedReads(c));
+          if (out !== undefined || t.globDirs.length === 0) {
+            const shown = out === undefined ? cwd : (out.real ?? out.lexical);
+            asked ??= askOf({ type: "confined", path: shown, why: "outside" }, PRIORITY.protected);
+          }
+          continue;
+        }
         if (globInside || by === "rule") continue;
         needs.push({
           reason: modeReason,
@@ -1200,6 +1299,13 @@ class Judge {
       }
       for (const c of targets(t)) {
         if (this.insideTrusted(c) || this.sandboxAutoAllow) continue;
+        // Phase 6, milestone 3: the same for a path a dawg's command names.
+        if (this.confined !== null) {
+          if (this.confinedReads(c)) continue;
+          const shown = c.real ?? c.lexical;
+          asked ??= askOf({ type: "confined", path: shown, why: "outside" }, PRIORITY.protected);
+          continue;
+        }
         if (by === "rule" && t.via === "operand") continue;
         if (this.pathRule("allow", "read", c) !== null) continue;
         if (mode === "auto") {
@@ -1349,6 +1455,26 @@ function deny(reason: PermissionReason): Outcome {
 
 function unique(items: (string | null)[]): string[] {
   return [...new Set(items.filter((s): s is string => s !== null))];
+}
+
+/**
+ * Phase 6, milestone 3: why a dawg's session may not read a path unasked: it is refused, or outside
+ * its folders. Null for one it reads, and for every path of a coding session. For what lists or
+ * searches many files (Glob, Grep) and what the person mentions, which leave such paths out.
+ */
+export function confinedReadOf(
+  file: string,
+  state: PermissionState,
+  options: PermissionEngineOptions = {},
+): "refused" | "outside" | null {
+  if (state.confinement === undefined) return null;
+  try {
+    const query: PermissionQuery = { toolName: "Read", subject: { kind: "read", paths: [file] } };
+    const judge = new Judge(query, state, options);
+    return judge.confinedRead(file);
+  } catch {
+    return "refused";
+  }
 }
 
 /**

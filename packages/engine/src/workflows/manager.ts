@@ -253,6 +253,8 @@ export class WorkflowManager {
   readonly #where: { homeDir: string; cwd: string; projectDir: string } | null;
   #plugins: readonly PluginWorkflow[];
   #foldersSignature: string | null = null;
+  /** Phase 6, milestone 3 (review): whether a script may be read from a file the call names. */
+  #scriptFiles = true;
   #pluginSignature: string | null = null;
   /** Round 8: grows each time the saved set changes, for whoever caches what it gives. */
   #version = 0;
@@ -314,6 +316,8 @@ export class WorkflowManager {
     plugins?: readonly PluginWorkflow[];
     /** Round 7 follow-up: every plugin folder, whose other files never run as workflows. */
     pluginFolders?: readonly string[];
+    /** Added (Phase 6, milestone 3, review): false for a dawg's session: no script from a file. */
+    scriptFiles?: boolean;
   }): Promise<WorkflowManager> {
     const where = { homeDir: input.homeDir, cwd: input.cwd, projectDir: input.projectDir };
     // The listing first: a file saved while the set is read shows as a change at the next look.
@@ -322,11 +326,13 @@ export class WorkflowManager {
       ...where,
       ...(input.plugins === undefined ? {} : { plugins: input.plugins }),
     }).catch((): SavedWorkflowSet => ({ all: [], byName: new Map() }));
-    return new WorkflowManager(saved, input.pluginFolders ?? [], {
+    const manager = new WorkflowManager(saved, input.pluginFolders ?? [], {
       ...where,
       plugins: input.plugins ?? [],
       foldersSignature: signature,
     });
+    manager.#scriptFiles = input.scriptFiles !== false;
+    return manager;
   }
 
   /**
@@ -638,6 +644,12 @@ export class WorkflowManager {
     }
     const scriptPath = (input.scriptPath ?? "").trim();
     const name = (input.name ?? "").trim();
+    if (scriptPath !== "" && !this.#scriptFiles) {
+      return {
+        error:
+          "A dawg's workflow runs from the script in the call, or by the name of one of the person's saved workflows, not from a file.",
+      };
+    }
     if (scriptPath !== "") {
       file = path.resolve(cwd, scriptPath);
       const real = realOrNull(file);

@@ -6,11 +6,17 @@
  * and done while the app itself has the chat open. A deleted dawg's folder goes to `trash/` in the
  * test's data root (main's stand-in for the Trash in tests, `src/main/dawg-trash.ts`).
  *
+ * Last, nothing runs git in a dawg's folder (confinement review): a repository planted in a
+ * dawg's home, whose config names a command, is never asked anything when its chat opens and its
+ * Files, Changes and Terminal panes show, and no shell starts there, from the pane or from main.
+ *
+ * And About gives and takes back grants on the real engine, which checks them.
+ *
  * The first run is dark, the relaunch light. A screenshot of each screen goes to
  * e2e/screenshots/dawgs (DAWG_SHOTS names another folder), named `real-…`.
  */
-import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -366,5 +372,115 @@ test("deleting the dawg whose chat the app has open closes it first", async () =
     name.endsWith(".lock"),
   );
   expect(locks).toEqual([]);
+  expect(problems).toEqual([]);
+});
+
+test("nothing runs in a dawg's folder: its chat, its files, its changes, no terminal", async () => {
+  // A dawg's own commands may make a repository in its home, with a config that names a command.
+  await makeFromRole("Builder", "Moose");
+  const moose = await folderOf("Moose");
+  const home = path.join(moose.folder, "home");
+  const ran = path.join(root, "fsmonitor-ran");
+  await mkdir(home, { recursive: true });
+  await writeFile(path.join(home, "notes.md"), "Plans.\n");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: home, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } });
+  git("init", "-q");
+  git("add", "notes.md");
+  git("config", "core.fsmonitor", `echo ran >> '${ran}'; false #`);
+
+  // A new chat gathers the session's facts; the panes beside it list and compare files.
+  await page.getByRole("button", { name: "Moose’s chats" }).click();
+  await page.getByRole("menuitem", { name: "New chat" }).click();
+  await expect(main().getByRole("heading", { name: "A new chat with Moose" })).toBeVisible();
+  const panes = page.getByRole("navigation", { name: "Side panes" });
+  await panes.getByRole("button", { name: "Files" }).click();
+  const dock = page.getByRole("complementary", { name: "Side panes" });
+  await expect(dock.getByText("notes.md")).toBeVisible();
+  await panes.getByRole("button", { name: /^Changes/ }).click();
+  await expect(dock.getByText("Not for dawgs yet")).toBeVisible();
+  // No shell starts there: a prompt that runs git would run the dawg's command as the person.
+  await panes.getByRole("button", { name: "Terminal" }).click();
+  await expect(
+    dock.getByText("A terminal in Moose’s folder will come in a later version"),
+  ).toBeVisible();
+  await expect(dock.getByRole("button", { name: "New terminal" })).toHaveCount(0);
+  const newest =
+    (await chatsOf(moose.folder))
+      .sort()
+      .at(-1)
+      ?.replace(/\.jsonl$/, "") ?? "";
+  const refused = await page.evaluate(
+    async ({ sessionId, cwd }) =>
+      (window as PreloadWindow).dawgPreload?.terminal
+        .open({ sessionId, cwd, cols: 80, rows: 24 })
+        .then(
+          () => "opened",
+          (error: unknown) => String(error),
+        ),
+    { sessionId: newest, cwd: home },
+  );
+  expect(refused).toContain("runs no programs in a dawg's folder");
+  // An `@` mention lists the folder's files too.
+  const field = page.getByRole("textbox", { name: "Message to Moose" });
+  await field.fill("@note");
+  await expect(page.getByRole("option", { name: /notes\.md/ })).toBeVisible();
+  await field.fill("");
+  await shoot("real-24-panes-beside-a-chat", "light");
+  expect(await exists(ran)).toBe(false);
+  expect(problems).toEqual([]);
+});
+
+test("About gives grants and takes them back, saying what stops", async () => {
+  // Moose, made above; a folder for it beside the test's own, chosen in the system's picker.
+  const shared = path.join(root, "shared-notes");
+  await mkdir(shared, { recursive: true });
+  await app?.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = (() =>
+      Promise.resolve({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
+  }, shared);
+  await row("Moose").click();
+  await page.getByRole("tab", { name: "About" }).click();
+  const sites = page.getByRole("list", { name: "Sites it opens without asking" });
+  const folders = page.getByRole("list", { name: "Folders besides its own" });
+  await expect(sites).toHaveText(/None\. It asks before it opens a new one\./);
+
+  // A name only a private network gives is refused at its section, in the engine's words.
+  await page.getByRole("button", { name: "Add a site for Moose" }).click();
+  await page.getByRole("textbox", { name: "Site" }).fill("printer.local");
+  await page.getByRole("textbox", { name: "Site" }).press("Enter");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: /private network/ })).toBeVisible();
+  await sites.getByRole("button", { name: "Take back printer.local" }).click();
+
+  await page.getByRole("button", { name: "Add a site for Moose" }).click();
+  await page.getByRole("textbox", { name: "Site" }).fill("docs.example.com");
+  await page.getByRole("textbox", { name: "Site" }).press("Enter");
+  await page.getByRole("button", { name: "Add a folder for Moose" }).click();
+  await expect(folders).toContainText("shared-notes");
+  await page.getByRole("button", { name: /^What it may do in .*shared-notes: Read only$/ }).click();
+  await page.getByRole("menuitemradio", { name: "Can change" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("region", { name: "Save changes" })).toHaveCount(0);
+  const record = async () => {
+    const { folder } = await folderOf("Moose");
+    return JSON.parse(await readFile(path.join(folder, "dawg.json"), "utf8")) as {
+      grants?: { folders?: { path: string; access: string }[]; hosts?: string[] };
+    };
+  };
+  const real = await realpath(shared);
+  expect((await record()).grants).toMatchObject({
+    folders: [{ path: real, access: "write" }],
+    hosts: ["docs.example.com"],
+  });
+  await shoot("real-25-about-grants", "light");
+
+  // Taking one back says what stops before it is sent.
+  await sites.getByRole("button", { name: "Take back docs.example.com" }).click();
+  const bar = page.getByRole("region", { name: "Save changes" });
+  await expect(bar).toContainText("Taking a grant back stops Moose’s running commands at once.");
+  await bar.getByRole("button", { name: "Save changes" }).click();
+  await expect(bar).toHaveCount(0);
+  expect((await record()).grants?.hosts ?? []).toEqual([]);
   expect(problems).toEqual([]);
 });

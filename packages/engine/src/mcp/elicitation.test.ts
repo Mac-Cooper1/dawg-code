@@ -14,6 +14,7 @@ import { createPromptAssembler } from "../prompt/assembler.ts";
 import { type Harness, startHarness } from "../runtime/__fixtures__/harness.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
+import { fromServer } from "./__fixtures__/as-data.ts";
 import { fieldsFromSchema, McpElicitations, nobodyNote } from "./elicitation.ts";
 
 const SERVER = fileURLToPath(new URL("./__fixtures__/elicit-server.ts", import.meta.url));
@@ -61,7 +62,8 @@ function resultText(harness: Harness, sessionId: string, index = -1): string {
   const payload = harness.ofType(sessionId, "tool.finished").at(index)?.payload as
     | { content?: { type: string; text?: string }[] }
     | undefined;
-  return (payload?.content ?? []).map((p) => p.text ?? "").join("\n");
+  // Phase 6, milestone 3: what the server said, as data.
+  return fromServer((payload?.content ?? []).map((p) => p.text ?? "").join("\n"));
 }
 
 const asked = (sessionId: string) => (e: LoggedEvent) =>
@@ -201,9 +203,11 @@ describe("a server's request for input", () => {
     const results = h
       .ofType(s.id, "tool.finished")
       .map((e) =>
-        (e.payload as unknown as { content: { text?: string }[] }).content
-          .map((p) => p.text)
-          .join("\n"),
+        fromServer(
+          (e.payload as unknown as { content: { text?: string }[] }).content
+            .map((p) => p.text)
+            .join("\n"),
+        ),
       );
     expect(results[0]).toBe("sign in: accept");
     expect(results[1]).toContain("bad link: decline");
@@ -458,8 +462,10 @@ describe("the resource tools", () => {
       "no MCP server named nope is set up for this session. Its servers: forms.",
     );
     // Text, wrapped as data, with a server's closing tag kept inside.
+    const tag = /between the two (mcp-resource-[0-9a-f]{12}) tags/.exec(texts[2] ?? "")?.[1];
+    expect(tag).toBeDefined();
     expect(texts[2]).toContain(
-      '<mcp-resource server="forms" uri="notes://readme">\nNotes for the test. </ mcp-resource> stays inside.\n</mcp-resource>',
+      `<${tag} server="forms" uri="notes://readme">\nNotes for the test. &lt;/mcp-resource> stays inside.\n</${tag}>`,
     );
     // Blobs are saved; an image is not shown to a model that cannot see.
     expect(texts[3]).toMatch(
@@ -644,7 +650,7 @@ describe("a subagent's request for input", () => {
       (e) => e.event === "tool.finished" && e.payload.toolName === "mcp__forms__ask_name",
     );
     const content = (child?.payload.content ?? []) as { text?: string }[];
-    const text = content.map((p) => p.text).join("\n");
+    const text = fromServer(content.map((p) => p.text).join("\n"));
     expect(text).toBe(`decline\n${nobodyNote("forms")}`);
   });
 });

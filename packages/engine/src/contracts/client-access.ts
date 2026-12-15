@@ -26,10 +26,32 @@ export interface FileAccess {
    */
   readText(path: string, signal?: AbortSignal): Promise<string | null>;
   /**
+   * Added (Phase 6, milestone 3, review): the whole of `path` as bytes, text or not, or null when
+   * it is read from the disk as usual. A dawg's file tools read through its sandbox this way
+   * (../dawgs/confined-files.ts). Absent: `readText` alone.
+   */
+  readBytes?(path: string, signal?: AbortSignal): Promise<Buffer | null>;
+  /**
    * Writes `text` as the whole of `path` (absolute), creating it. False when it goes to the disk
    * as usual, true once it was written. Rejects with `FileAccessError` when it fails.
    */
   writeText(path: string, text: string, signal?: AbortSignal): Promise<boolean>;
+  /**
+   * Added (Phase 6, milestone 3): writes `bytes` as the whole of `path`, text or not, with `mode`
+   * when given; false when it goes to the disk as usual. A dawg's file tools write through its
+   * sandbox this way (../dawgs/confined-files.ts). Absent: `writeText` alone.
+   */
+  writeBytes?(
+    path: string,
+    bytes: Uint8Array,
+    mode: number | undefined,
+    signal?: AbortSignal,
+  ): Promise<boolean>;
+  /**
+   * Added (Phase 6, milestone 3): makes the folder `path` and those above it that are missing;
+   * false when the disk does it as usual. Absent: the disk.
+   */
+  makeDirectory?(path: string, signal?: AbortSignal): Promise<boolean>;
 }
 
 /** A foreground command, as dawg would start it. */

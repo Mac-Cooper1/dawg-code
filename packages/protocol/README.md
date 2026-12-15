@@ -144,6 +144,8 @@ or forked on this connection; a connection receives events for the sessions it h
 | `dawg.memory.undo` *added* | Undoes a change, or puts back what its undo took: the last of its chain of undos is undone, an undo being a change by the person | `dawgId`, `changeId`, `undone` (the state the person saw) | `change`, as it stands now. `InvalidState` in words when the change is no longer in that state, a note changed since, or its text was not kept |
 | `dawg.about` *added* | `ABOUT.md`, what the person says about themselves to every dawg: its first 8 KB, as a chat reads it | none | `text`, `version`, `problem` |
 | `dawg.setAbout` *added* | Writes `ABOUT.md`, at most 8 KB, never over a version that changed since | `text`, `version` | `written`, `text`, `version` |
+| `dawg.grant` *added* | Lets a dawg touch one more thing beside its own folder (Phase 6, milestone 3: `dawg-grants.ts`). Only the person gives one | `dawgId`, `grant`: `{kind: "folder", path, write?}`, `{kind: "host", host}` (a name or `*.name`) or `{kind: "mcp", server}` (one in the person's `~/.dawg/mcp.json`) | `grants: DawgGrants` (`folders: {path, access read/write, broken}`, `hosts`, `mcp`). `InvalidParams` with the reason for one refused (a home folder, credentials, the data folder, an address) |
+| `dawg.revoke` *added* | Takes one back; the dawg's chats stop using it from their next call | as `dawg.grant`; a folder with `write` keeps reading | `grants` |
 
 `SessionSnapshot` is `session: SessionSummary`, `modelInfo`, `additionalDirectories`, `tasks`,
 `usage` (null before the first request), `pending` (unanswered permission/question/plan/elicitation requests,

@@ -11,6 +11,7 @@ import { type InstructionSet, loadInstructions } from "@dawg/compat";
 import type { ClientCapabilities, PermissionMode } from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
 import type { RequestPriority } from "../contracts/model.ts";
+import type { SessionConfinement } from "../dawgs/confinement.ts";
 import type { EngineContext } from "../runtime/context.ts";
 import { EventLog } from "../runtime/event-log.ts";
 import type { RuntimeInit, SessionRuntime } from "../runtime/session.ts";
@@ -41,6 +42,11 @@ export interface OpenChildRuntimeInput {
     /** Phase 6: how a dawg's chat reads instruction files and skills: not all are for a dawg. */
     loadInstructions?: typeof loadInstructions;
     loadSkills?: (input: { cwd: string; contextWindow: number }) => Promise<SessionSkills>;
+    /**
+     * Added (Phase 6, milestone 3): the confinement of the dawg whose chat this descends from. The
+     * agent's settings, sandbox, rules and MCP servers are then its (../dawgs/confined-session.ts).
+     */
+    confinement?: SessionConfinement;
     /** Phase 6, milestone 10: the parent's priority, which every agent of it has. */
     priority: RequestPriority;
   };
@@ -116,12 +122,15 @@ export async function openChildRuntime(input: OpenChildRuntimeInput): Promise<Se
     const { records } = await readSessionFile(file);
     log = EventLog.open(path.join(dir, "events.jsonl"), childId, ctx.clock);
     const cwd = writer.snapshot.meta.cwd;
-    const { settings, stamp } = await loadSessionSettings({
-      projectDir: cwd,
-      localDir: parent.projectDir,
-      homeDir: ctx.homeDir,
-      ...(ctx.settingsFlags === undefined ? {} : { flags: ctx.settingsFlags }),
-    });
+    const { settings, stamp } =
+      parent.confinement === undefined
+        ? await loadSessionSettings({
+            projectDir: cwd,
+            localDir: parent.projectDir,
+            homeDir: ctx.homeDir,
+            ...(ctx.settingsFlags === undefined ? {} : { flags: ctx.settingsFlags }),
+          })
+        : await parent.confinement.settings(cwd, ctx.settingsFlags);
     // An agent whose definition sets `omitClaudeMd` starts without CLAUDE.md files and rules,
     // and none are added as it reads files (round 4).
     const instructions =
@@ -173,6 +182,7 @@ export async function openChildRuntime(input: OpenChildRuntimeInput): Promise<Se
       // The parent's own servers, then its own (./mcp.ts): a name of its own wins.
       ...mcpServersFor(parent, input.role),
       ...(parent.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
+      ...(parent.confinement === undefined ? {} : { confinement: parent.confinement }),
     });
   } catch (error) {
     log?.close();

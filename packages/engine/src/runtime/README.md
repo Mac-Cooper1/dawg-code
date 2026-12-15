@@ -584,7 +584,7 @@ Phase 6 (docs/specs/phase-6-dawgs.md); the code is in `../dawgs`.
   processes share them, `record.ts` what the record holds and how it may grow: a field a version does
   not know is kept, so a change is written over `StoredDawg.raw`, never from the parsed record.
 - **The Dawgs tab** (milestone 4): `settings.json` beside the dawgs' folders holds the person's order
-  (`settings.ts`: version 1, read with a size limit and a schema, fields it does not know kept, a
+  (`shared-settings.ts`: version 1, read with a size limit and a schema, fields it does not know kept, a
   newer or broken file left alone and said). A picture of the person's own is `picture.png` in the
   dawg's folder: `png.ts` takes only what the window's canvas writes (a 256 by 256 PNG, 8-bit RGB or
   RGBA, no palette or transparency chunk, every row's filter one PNG has), checks every chunk, and
@@ -640,12 +640,50 @@ Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../
 - **The mode** is the dawg's: `engine.setMode(runtime, mode)` (what `session.setMode`, `/mode` and
   `/plan` use) writes the record and gives it to every chat open here; `runtime.setMode` refuses a
   chat. A chat that entered plan mode by itself is there alone until its plan is answered.
-- **What a chat does without:** MCP servers (until milestone 3), output styles, the status line,
-  the pull request, durable tasks, the person's instruction files. Its subagents get none of what
+- **What a chat does without:** output styles, the status line, the pull request, durable tasks,
+  the person's instruction files, MCP servers it was not granted. Its subagents get none of what
   the dawg has not, and no memory of an agent file's own (`memory` is not loaded in a chat).
 - **The home** is in the permission state's `ownDirectories` for the chat and its subagents, while
   it is itself: only names below it are protected there. To every other session it is a path in a
   `.dawg` folder.
+
+### Confinement
+
+Milestone 3 (docs/specs/phase-6-dawgs.md, "The workspace"); the code is `../dawgs/confinement.ts`
+and what asks it. A chat's `DawgRole.confinement` (`SessionConfinement`) is handed to every session
+it starts (`RuntimeInit.confinement`, `openChildRuntime`'s `parent.confinement`), and the session
+keeps a `ConfinedSession` (`../dawgs/confined-session.ts`) that it asks at each call:
+
+- **The permission state** gets the record's rules beside the person's (allow rules from files in
+  the home left out), the home and folders granted for writing as its working directories, and a
+  `confinement` the judge reads (`../permissions/confined.ts`): its own folders, those it reads, the
+  data root it is refused, and whether text from outside is in the turn.
+- **The sandbox** (`SessionSandbox`'s `confined`) places every command by the confinement alone:
+  always on and failing closed, writes in the home, its own temp folder and granted folders, reads
+  closed for every home folder, other disks and the data root but its own folders and the
+  toolchains, granted hosts only. `tempFolder()` is where the shell keeps its own files. Each
+  command starts from `env -i` with the variables its confinement passes and HOME its home, and
+  its profile ends closing the Keychain's services. `dropHosts()` takes the hosts of the commands
+  still running when a grant is taken back.
+- **Settings** come from `loadDawgSettings` (`../dawgs/settings.ts`) when a chat opens and at each
+  reload: the person's own files, and only the ask and deny rules of the files in the home. What
+  was set aside is said once, as a notice.
+- **Files** the file tools read and write go through `confinedFiles` (the session's file access,
+  `../contracts/client-access.ts`), and Grep's ripgrep and Glob's listing run in the sandbox too
+  (`../sandbox/inside.ts`); so do mentions, the files kept after shortening, a skill's referenced
+  files, nested instruction files (`readThrough`) and the shell's cwd report. Glob, Grep and `@`
+  mentions leave out what it may not read unasked. `addDirectory` is refused; "always allow" saves
+  to the record.
+- **Off** in a dawg's session: git for the context (`environment` with `git: false`), worktrees
+  (`worktreesOff`), language servers, the preview, file checkpoints, workflows from its folders or
+  a file, and an editor's access (`setClientAccess` throws). Command hooks run in its sandbox
+  (`SessionHooksOptions.wrap`) with the person's HOME, and only make things stricter
+  (`stricterOnly`). A grant taken back, here or in another process (`DawgChats` looks at an open
+  dawg's record stamp four times a second), stops its background commands and monitors, drops their
+  hosts, and stops a running turn (`confinementChanged(true)`).
+- **MCP:** the chat's view holds the person's own servers in the record (`SessionMcp`'s `only`),
+  reached through `ToolSearch` and `CallMcpTool`. `engine.chats.grant` and `revoke` write the record
+  and call `confinementChanged()` on the dawg's open chats.
 
 ## Not here
 

@@ -95,6 +95,11 @@ export interface SkillHost {
   sandbox?(): Pick<SessionSandbox, "plan" | "wrap"> | null;
   /** Round 9 review: the working directories, for the sandbox's writable folders. */
   workingDirectories?(): readonly string[];
+  /**
+   * Added (Phase 6, milestone 3, review): reads a file a skill refers to, in a dawg's sandbox; null
+   * when it cannot. Absent: from the disk.
+   */
+  readFile?(file: string): Promise<string | null>;
 }
 
 /** Who ran a skill, as PreSkillShellCommand hooks are told (`invoked_by`). */
@@ -628,7 +633,10 @@ export class SessionSkills {
         );
         continue;
       }
-      const text = await readFile(absolute, "utf8").catch(() => null);
+      const text =
+        host.readFile === undefined
+          ? await readFile(absolute, "utf8").catch(() => null)
+          : await host.readFile(absolute);
       if (text === null || text.includes("\u0000")) continue;
       const cut = text.length > MAX_REFERENCE_CHARS;
       const shown = cut ? text.slice(0, MAX_REFERENCE_CHARS) : text;

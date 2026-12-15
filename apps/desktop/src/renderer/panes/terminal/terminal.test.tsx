@@ -137,6 +137,27 @@ async function openOne(harness: Awaited<ReturnType<typeof setup>>) {
 }
 
 describe.each(THEMES)("TerminalPane (%s)", (theme) => {
+  it("starts no shell beside a dawg's chat, and offers none", async () => {
+    bridge = createFakeBridge({ engine: { serve() {} } });
+    setBridgeForTests(bridge);
+    const chat = makeSummary("chat-1", { dawg: { id: "d-moose000", main: true } });
+    const test = createTestStore((state) => ({
+      ...openSession(chat),
+      dawgs: { ...state.dawgs, chatOwners: { "chat-1": "d-moose000" } },
+    }));
+    renderWithStore(
+      <TerminalViewContext.Provider value={async () => new FakeView(terminalTheme(theme))}>
+        <TerminalPane sessionId="chat-1" />
+      </TerminalViewContext.Provider>,
+      { theme, store: test.store },
+    );
+    await settle();
+    expect(screen.getByRole("heading", { name: "Not for dawgs yet" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New terminal" })).toBeNull();
+    expect(bridge.terminalsOpened).toEqual([]);
+    expect(test.actions.trackSession).not.toHaveBeenCalled();
+  });
+
   it("starts no shell until asked", async () => {
     const harness = await setup(theme);
     await settle();

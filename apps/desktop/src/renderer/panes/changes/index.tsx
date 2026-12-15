@@ -25,6 +25,8 @@ import {
   workspaceApi,
 } from "../../code/session.ts";
 import type { LineMark, LineRange, RevealRequest } from "../../code/types.ts";
+import { useChatDawgName } from "../../dawgs/chat-dawg.ts";
+import { WORDS } from "../../dawgs/words.ts";
 import { basename, displayPath, formatBytes } from "../../lib/format.ts";
 import { useActions, useAppStore } from "../../state/store.ts";
 import { DiffView } from "../../transcript/DiffView.tsx";
@@ -145,6 +147,15 @@ function RefreshIcon() {
 
 /** A fresh pane per session, so nothing of one session's view shows in another's. */
 export function ChangesPane({ sessionId }: PaneProps) {
+  // Phase 6: a dawg's folder is never read with git (main/dawg-folders.ts); milestone 17 shows it.
+  const dawg = useChatDawgName(sessionId);
+  if (dawg !== null) {
+    return (
+      <PaneEmpty pane="changes" title={WORDS.changesLater}>
+        {WORDS.changesLaterText(dawg)}
+      </PaneEmpty>
+    );
+  }
   return <SessionChanges key={sessionId} sessionId={sessionId} />;
 }
 

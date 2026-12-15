@@ -6,7 +6,7 @@
 import type { Handlers, MethodResult, RosterEvent } from "@dawg/protocol";
 import type { DawgChats } from "./chats.ts";
 import type { DawgRoster } from "./roster.ts";
-import type { StoredSettings } from "./settings.ts";
+import type { StoredSettings } from "./shared-settings.ts";
 import { STARTING_ROLES } from "./words.ts";
 
 /** One connection's watch. */
@@ -73,6 +73,8 @@ type DawgHandlers = Pick<
   | "dawg.memory.undo"
   | "dawg.about"
   | "dawg.setAbout"
+  | "dawg.grant"
+  | "dawg.revoke"
 >;
 
 function settingsResult({ settings, problem }: StoredSettings): MethodResult<"dawg.settings"> {
@@ -92,7 +94,9 @@ export function dawgHandlers(
     "dawg.get": async ({ dawgId }) => {
       const dawg = roster.show(await store.get(dawgId));
       const { text, problem } = await store.instructions(dawgId);
-      return { dawg, instructions: text, instructionsProblem: problem };
+      // Milestone 3: and what it may touch beside its own folder.
+      const grants = await chats.grants(dawgId);
+      return { dawg, instructions: text, instructionsProblem: problem, grants };
     },
     "dawg.create": async (params) => {
       const dawg = roster.show(await store.create(params));
@@ -140,5 +144,8 @@ export function dawgHandlers(
       chats.memory.undo(dawgId, changeId, undone),
     "dawg.about": () => chats.memory.about(),
     "dawg.setAbout": ({ text, version }) => chats.memory.setAbout(text, version),
+    // Milestone 3: only the person gives a grant, or takes one back (./grants.ts).
+    "dawg.grant": async ({ dawgId, grant }) => ({ grants: await chats.grant(dawgId, grant) }),
+    "dawg.revoke": async ({ dawgId, grant }) => ({ grants: await chats.revoke(dawgId, grant) }),
   };
 }

@@ -1,4 +1,11 @@
-export { readTextThrough, readWholeFile, utf8Text, writeWholeFile } from "./access.ts";
+export {
+  makeParents,
+  readBinaryFile,
+  readTextThrough,
+  readWholeFile,
+  utf8Text,
+  writeWholeFile,
+} from "./access.ts";
 export { type AtomicWriteOptions, atomicWriteFile } from "./atomic-write.ts";
 export { buildDiffDisplay } from "./diff.ts";
 export {

@@ -17,6 +17,8 @@ import type { ResolvedTheme } from "../../../shared/bridge.ts";
 import { useNewTerminalRequests } from "../../app/commands/requests.ts";
 import { run } from "../../app/run.ts";
 import { getBridge } from "../../bridge/index.ts";
+import { useChatDawgName } from "../../dawgs/chat-dawg.ts";
+import { WORDS } from "../../dawgs/words.ts";
 import { displayPath } from "../../lib/format.ts";
 import { useActions, useAppStore, useAppStoreApi } from "../../state/store.ts";
 import { findMessageField } from "../../ui/focus.ts";
@@ -75,6 +77,20 @@ export function fenceForComposer(text: string): string {
 }
 
 export function TerminalPane({ sessionId }: PaneProps) {
+  // Phase 6: no shell starts in a dawg's folder (main/dawg-folders.ts): a prompt that runs
+  // `git status` would run what the dawg's own repository names. Milestone 17 decides a safe way.
+  const dawg = useChatDawgName(sessionId);
+  if (dawg !== null) {
+    return (
+      <PaneEmpty pane="terminal" title={WORDS.changesLater}>
+        {WORDS.terminalLaterText(dawg)}
+      </PaneEmpty>
+    );
+  }
+  return <SessionTerminal sessionId={sessionId} />;
+}
+
+function SessionTerminal({ sessionId }: PaneProps) {
   const theme = useAppStore((state) => state.resolvedTheme);
   const manager = useTerminalManager(theme);
   const terminals = useSyncExternalStore(manager.subscribe, () => manager.session(sessionId));

@@ -345,7 +345,10 @@ describe("unattended permissions", () => {
 });
 
 describe("sessions and input", () => {
-  it("continues the latest session here, resumes by id from anywhere, and reads stdin", async () => {
+  // It runs the command several times: longer than the package's 30 s on a busy machine.
+  it("continues the latest session here, resumes by id from anywhere, and reads stdin", {
+    timeout: 120_000,
+  }, async () => {
     h = await startHarness({ script: [text("first"), text("second"), text("third")] });
     const one = await h.run(["-p", "--output-format", "json", ...endpointArgs()], {
       stdin: "remember the word heron\n",

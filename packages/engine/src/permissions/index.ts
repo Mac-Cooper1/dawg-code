@@ -28,6 +28,7 @@ export {
   resolveAutoModeLists,
 } from "./auto/index.ts";
 export {
+  confinedReadOf,
   createPermissionEngine,
   decidePermission,
   type PermissionEngineOptions,

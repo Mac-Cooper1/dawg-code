@@ -26,6 +26,7 @@ import {
   TaskItemSchema,
   UsageSchema,
 } from "./common.ts";
+import * as dawgGrants from "./dawg-grants.ts";
 import * as dawgMemory from "./dawg-memory.ts";
 import * as dawgTab from "./dawg-tab.ts";
 import * as dawgs from "./dawgs.ts";
@@ -650,6 +651,9 @@ export const methods = {
   "dawg.memory.undo": dawgMemory.DawgMemoryUndoMethod,
   "dawg.about": dawgMemory.DawgAboutMethod,
   "dawg.setAbout": dawgMemory.DawgSetAboutMethod,
+  // Phase 6, milestone 3: what a dawg may touch beside its own folder (dawg-grants.ts).
+  "dawg.grant": dawgGrants.DawgGrantMethod,
+  "dawg.revoke": dawgGrants.DawgRevokeMethod,
 } as const satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 export type MethodName = keyof typeof methods;

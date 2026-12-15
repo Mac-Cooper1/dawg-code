@@ -70,6 +70,11 @@ Milestone 5: `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memor
 engine. An undo reaches the chat the change was made in when it is open in this engine, on every
 connection holding it (`memory.changed`); the roster's watchers hear `dawg.memoryChanged`.
 
+`dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
+(`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their
+next call. `dawg.get` answers with the grants, a folder that is gone or became a link marked
+`broken`. A refusal is `InvalidParams`, its message the reason for the person.
+
 ## Errors
 
 Runtime errors keep their protocol code (`SessionNotFound`, `SessionBusy`, `InvalidState`,

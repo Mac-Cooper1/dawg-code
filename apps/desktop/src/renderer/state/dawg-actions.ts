@@ -31,12 +31,15 @@ import {
   applyList,
   applyRosterEvent,
   changedFields,
+  changedGrants,
   createFields,
   type DawgFields,
   type DawgPage,
   type DawgPlace,
   type DawgsState,
   emptyForm,
+  type GrantChange,
+  type GrantStep,
   imageKey,
   isFormTouched,
   keptOrder,
@@ -47,6 +50,8 @@ import {
   rosterOrder,
   withCopy,
   withEdit,
+  withGrantEdit,
+  withoutGrantStep,
   withStartingRole,
 } from "./dawgs.ts";
 import type { AppStore, Layout, Notice } from "./types.ts";
@@ -83,6 +88,10 @@ export interface DawgActions extends MemoryActions {
   keepDawg(): void;
   /** Changes a field in About. Nothing is sent until `saveDawg`. */
   editDawg(dawgId: string, change: Partial<DawgFields>): void;
+  /** Gives or takes back a grant in About (a folder, a site, an MCP server), sent with Save. */
+  editDawgGrant(dawgId: string, change: GrantChange): void;
+  /** Asks the person for a folder to grant, read only at first. */
+  chooseDawgFolder(dawgId: string): Promise<void>;
   putBackDawg(dawgId: string): void;
   /** Sends the fields changed here, and only those. A refusal stays with the field. */
   saveDawg(dawgId: string): Promise<void>;
@@ -115,6 +124,8 @@ export interface DawgRuntimeDeps {
   adopt(snapshot: SessionSnapshot): Promise<void>;
   notice(text: string, tone: Notice["tone"]): void;
   sentence(error: unknown): string;
+  /** The system's folder picker; null when the person cancelled. */
+  chooseFolder(title: string): Promise<string | null>;
 }
 
 export interface DawgRuntime {
@@ -241,10 +252,15 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     if (reading.has(dawgId)) return;
     reading.add(dawgId);
     try {
-      const { dawg, instructions, instructionsProblem } = await request("dawg.get", { dawgId });
+      const answer = await request("dawg.get", { dawgId });
+      const { dawg, instructions, instructionsProblem } = answer;
       change((state) => {
         if (!(dawgId in state.dawgs)) return state;
-        const details = { instructions, problem: instructionsProblem };
+        const details = {
+          instructions,
+          problem: instructionsProblem,
+          grants: answer.grants ?? null,
+        };
         return {
           ...applyDawg(state, dawg),
           details: { ...state.details, [dawgId]: details },
@@ -259,6 +275,22 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       });
     } finally {
       reading.delete(dawgId);
+    }
+  }
+
+  /** The person's own MCP servers, for About's grants: listed, never started. */
+  let readingServers = false;
+  async function readServers(): Promise<void> {
+    readingServers = true;
+    try {
+      const { servers } = await request("mcp.list", { projectDir: null });
+      const mine = servers.filter((server) => server.scope === "user").map(({ name }) => name);
+      change((state) => ({ ...state, servers: mine }));
+    } catch {
+      // About offers the servers already granted; the rest are listed once the engine answers.
+      change((state) => ({ ...state, servers: [] }));
+    } finally {
+      readingServers = false;
     }
   }
 
@@ -361,6 +393,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     }
     if (page === "about") {
       if (!(dawgId in dawgs.details)) void readDetails(dawgId);
+      if (dawgs.servers === null && !readingServers) void readServers();
       return;
     }
     if (opening.has(dawgId) || deleting.has(dawgId) || dawgId in dawgs.chatProblems) return;
@@ -564,6 +597,22 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
           : state,
       );
     },
+    editDawgGrant(dawgId, grant) {
+      change((state) =>
+        dawgId in state.dawgs
+          ? {
+              ...state,
+              edits: { ...state.edits, [dawgId]: withGrantEdit(state.edits[dawgId], grant) },
+            }
+          : state,
+      );
+    },
+    async chooseDawgFolder(dawgId) {
+      const name = nameOf(get().dawgs, dawgId) ?? WORDS.unnamed;
+      const folder = await deps.chooseFolder(WORDS.chooseFolder(name)).catch(() => null);
+      if (folder !== null)
+        actions.editDawgGrant(dawgId, { section: "folders", path: folder, access: "read" });
+    },
     putBackDawg(dawgId) {
       change((state) => {
         const { [dawgId]: _edits, ...edits } = state.edits;
@@ -586,7 +635,10 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
           const { dawg } = await request("dawg.setInstructions", { dawgId, instructions });
           change((state) => ({
             ...applyDawg(state, dawg),
-            details: { ...state.details, [dawgId]: { instructions, problem: null } },
+            details: {
+              ...state.details,
+              [dawgId]: { ...state.details[dawgId], instructions, problem: null },
+            },
           }));
         }
         if (picture?.kind === "chosen") {
@@ -606,8 +658,41 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       const left = Object.entries(get().dawgs.edits[dawgId]?.fields ?? {}).filter(
         ([field, value]) => !(field in sent) || sent[field as keyof DawgFields] !== value,
       );
-      changeEdits(() => ({ saving: false, fields: Object.fromEntries(left) }));
-      if (Object.keys(changedFields(get().dawgs, dawgId)).length === 0) actions.putBackDawg(dawgId);
+      changeEdits(() => ({ fields: Object.fromEntries(left) }));
+      // Grants given or taken back here, one at a time. Each stands alone: a refusal stays at its
+      // section, and the others are still sent.
+      let grantRefusal: { section: GrantStep["section"]; message: string } | null = null;
+      for (const step of changedGrants(get().dawgs, dawgId)) {
+        try {
+          const params = { dawgId, grant: step.grant };
+          const { grants } = await request(
+            step.op === "grant" ? "dawg.grant" : "dawg.revoke",
+            params,
+          );
+          change((state) => {
+            const details = state.details[dawgId];
+            if (details === undefined) return state;
+            const edits = state.edits[dawgId];
+            const left =
+              edits?.grants === undefined
+                ? {}
+                : { [dawgId]: { ...edits, grants: withoutGrantStep(edits.grants, step) } };
+            return {
+              ...state,
+              details: { ...state.details, [dawgId]: { ...details, grants } },
+              edits: { ...state.edits, ...left },
+            };
+          });
+        } catch (error) {
+          grantRefusal ??= { section: step.section, message: sentence(error) };
+        }
+      }
+      changeEdits(() => ({ saving: false, grantRefusal }));
+      if (grantRefusal !== null) return;
+      const unsaved =
+        Object.keys(changedFields(get().dawgs, dawgId)).length > 0 ||
+        changedGrants(get().dawgs, dawgId).length > 0;
+      if (!unsaved) actions.putBackDawg(dawgId);
     },
 
     openDawgChat(dawgId, chat) {

@@ -282,6 +282,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     adopt: (snapshot) => connection.adoptSnapshot(snapshot),
     notice,
     sentence,
+    chooseFolder: (title) => bridge.dialogs.chooseFolder({ title }),
   });
 
   function applyInputs(inputs: ReducerInput[]): void {
