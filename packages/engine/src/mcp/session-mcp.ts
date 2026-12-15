@@ -230,6 +230,14 @@ export class SessionMcp {
   }
 
   /**
+   * Added (Phase 6, milestone 3): waits up to `waitMs` for servers still starting, for a session
+   * whose tools reach them by search alone (a dawg's chat), where nothing else waits for them.
+   */
+  async ready(waitMs = MCP_START_WAIT_MS): Promise<void> {
+    await Promise.all([...this.#held.values()].map((h) => h.connection.whenSettled(waitMs)));
+  }
+
+  /**
    * Decides the session's MCP tools and prompt segment, once: waits up to `waitMs` for servers
    * still starting, then compares the schemas' size with the window. Later calls return the
    * same decision.

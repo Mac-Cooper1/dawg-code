@@ -283,6 +283,8 @@ describe("text from outside", () => {
       "WebFetch",
       "WebSearch",
       "mcp__notes__read",
+      "CallMcpTool",
+      "ToolSearch",
       "ReadMcpResourceTool",
       "Agent",
     ]) {

@@ -1600,6 +1600,8 @@ export class SessionRuntime {
       // Servers approved since the last turn start now; the first turn decides the MCP tools.
       await this.#mcp.refresh();
       await this.#settleMcp();
+      // Phase 6, milestone 3: a dawg's chat reaches its servers by search; they start first.
+      if (this.#confined !== null) await this.#mcp.ready();
       // Round 8: saved and plugin workflows added since the last turn run from this one, and the
       // model hears of them, of the size guideline and of ultracode with the prompt.
       const workflowNotes = await this.#workflowNotes(prompt, options);

@@ -154,6 +154,9 @@ export function bringsOutsideText(toolName: string): boolean {
     toolName === "WebFetch" ||
     toolName === "WebSearch" ||
     toolName.startsWith("mcp__") ||
+    // An MCP tool called through the dispatcher, and the descriptions its server wrote.
+    toolName === "CallMcpTool" ||
+    toolName === "ToolSearch" ||
     toolName === "ListMcpResourcesTool" ||
     toolName === "ReadMcpResourceTool" ||
     // A subagent's answer may carry what it read.
