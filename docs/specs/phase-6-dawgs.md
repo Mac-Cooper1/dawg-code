@@ -797,7 +797,7 @@ Not built yet.
 
 #### Milestone 4: the tab
 
-Built 2026-12-14, from the approved mockup, on the mock engine. Desktop `renderer/dawgs/` and `state/dawgs.ts`, `state/dawg-actions.ts`; protocol `dawg-tab.ts` (`dawg.settings`, `dawg.setSettings`, `dawg.setPicture`, `dawg.picture`); engine `dawgs/settings.ts`, `dawgs/png.ts`; main `dawg-trash.ts`.
+Built 2026-12-14, from the approved mockup, on the mock engine and then the real one (`e2e/dawgs-real.spec.ts`, with the scripted model: made, talked to, quit, started again, found with its role and conversation; deleted while another process holds its chat, and after). Desktop `renderer/dawgs/` and `state/dawgs.ts`, `state/dawg-actions.ts`; protocol `dawg-tab.ts` (`dawg.settings`, `dawg.setSettings`, `dawg.setPicture`, `dawg.picture`); engine `dawgs/settings.ts`, `dawgs/png.ts`; main `dawg-trash.ts`.
 
 What it settled:
 
@@ -809,12 +809,12 @@ What it settled:
 - **Saving** sends only what changed on this page, so a change made elsewhere meanwhile stays. A refusal names its field (`data.field` on the error) and stands under that field in the engine's words, with what was typed kept.
 - **Deleting** asks, says what goes, and the engine hands the folder to the app, which moves it to the Trash through main, asked by the dawg's id, never a path. If the folder is still there, the delete is refused. The command line deletes as before.
 - **The starting roles' descriptions** are the mockup's words now, in the engine's `words.ts`.
+- **A chat open in another process** cannot be opened here: the Chat view says so in the engine's words, with Try again. Deleting is refused meanwhile, and the refusal is shown in the engine's words alone, since they say that nothing was deleted.
 
 Spec lines this changed: the note under Open questions that a picture is the app's mark until the art is drawn (the eight heads are drawn); a row's menu (built: Edit, Make a copy, Pause or Resume, Move up, Move down, Delete; mute and export come with their milestones).
 
 Left:
 
-- The same flows on the real engine with a scripted model (make, talk, quit, restart, find it with its role and conversation): the real engine refuses `dawg.openChat` and `dawg.chats` until milestone 2 is finished.
 - Group chats in the roster (milestone 8), the Memory view and "Remembered" lines (5), handoff lines (6), Activity, Jobs and Workspace (13, 15, 17), the Dawgs settings page, and notifications for a dawg that needs the person (13).
 - About's places for MCP servers, rules, grants and budgets (milestones 3 and 12) are left out; the page has room for them.
 - An order change in another window is not pushed to the others.

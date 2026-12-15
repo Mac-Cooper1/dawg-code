@@ -220,6 +220,18 @@ describe("on the mock engine", () => {
     expect(Object.values(store.getState().sessions).filter((s) => s.summary.dawg)).toEqual([]);
   });
 
+  it("says an engine's refusal to delete in its own words", async () => {
+    const shared = engine();
+    const { store } = await connectedStore(shared);
+    const { store: other } = await connectedStore(shared);
+    // Gone already, by another window's hand.
+    await other.getState().actions.deleteDawg("d-moose000");
+    expect(await store.getState().actions.deleteDawg("d-moose000")).toBe(false);
+    const [said] = store.getState().notices.map(({ text }) => text);
+    expect(said).toBeDefined();
+    expect(said).not.toMatch(/was not deleted:/);
+  });
+
   it("shows a change made elsewhere at once", async () => {
     const shared = engine();
     const { store } = await connectedStore(shared);

@@ -445,7 +445,15 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
         await request("dawg.delete", { dawgId });
       } catch (error) {
         deleting.delete(dawgId);
-        deps.notice(`${WORDS.notDeleted(name)}: ${sentence(error)}`, "error");
+        // The engine's refusals say that nothing was deleted, and why; anything else is said after
+        // what failed.
+        const refused =
+          error instanceof RpcError &&
+          (error.code === ErrorCodes.InvalidState || error.code === ErrorCodes.InvalidParams);
+        deps.notice(
+          refused ? sentence(error) : `${WORDS.notDeleted(name)}: ${sentence(error)}`,
+          "error",
+        );
         return false;
       }
       const gone = { dawgId, seq: Number.POSITIVE_INFINITY, time: 0 };
