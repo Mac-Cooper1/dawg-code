@@ -61,3 +61,34 @@ describe("the review of handoffs", () => {
     expect(resultIn(h, chat.id)).toContain("Scout's answer.");
   });
 });
+
+describe("a run whose first turn does not start", () => {
+  it("ends the handoff in words, never left at work", async () => {
+    h = await startChats();
+    const { rex, scout } = await makeTeam(h);
+    await mkdir(path.join(h.home, ".dawg"), { recursive: true });
+    // The person's hook refuses any message that holds the word FORBIDDEN.
+    const hook = "if grep -q FORBIDDEN; then echo 'not that' >&2; exit 2; fi; exit 0";
+    await writeFile(
+      path.join(h.home, ".dawg", "settings.json"),
+      JSON.stringify({
+        hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: hook }] }] },
+      }),
+    );
+    await grantHandoffs(h, rex, scout);
+    laneFor(h, "scout", "scout", text("Never asked."));
+    h.mock.addReplies(
+      toolCall("DawgSend", { to: "scout", message: "Look at the FORBIDDEN file." }),
+      text("Rex done."),
+    );
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Go."));
+    const [info] = handoffsIn(h, chat.id);
+    expect(info?.status).toBe("failed");
+    expect(info?.endedAt).not.toBeNull();
+    expect(resultIn(h, chat.id)).toContain("Scout could not start");
+    const team = await h.engine.chats.team();
+    expect(team.find((dawg) => dawg.id === scout)?.state).toBe("resting");
+    expect(h.mock.pending()).toMatchObject({ scout: 1 });
+  });
+});

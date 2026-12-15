@@ -572,7 +572,20 @@ export class DawgHandoffs {
       }
       this.#update(handoff, { status: "running", queuePosition: null, activity: null });
       unsayRun = team.saying(run, teammate.id, HANDOFFS.workingFor(sender.name));
-      const outcome = await this.#work(handoff, run, message, link, signal);
+      let outcome: TurnOutcome | null;
+      try {
+        outcome = await this.#work(handoff, run, message, link, signal);
+      } catch (error) {
+        // Review: its first turn did not start (a UserPromptSubmit hook refused the message, the
+        // teammate was deleted meanwhile): it ends here, in words, never left at work.
+        const why = error instanceof Error ? error.message : String(error);
+        if (signal.aborted) {
+          this.#end(handoff, { status: "stopped" });
+          return text(HANDOFFS.stopped(teammate.name), true);
+        }
+        this.#end(handoff, { status: "failed", error: why });
+        return text(HANDOFFS.couldNotStart(teammate.name, why), true);
+      }
       return this.#answer(handoff, teammate, outcome, signal, notes);
     } finally {
       ctx.signal.removeEventListener("abort", forward);
