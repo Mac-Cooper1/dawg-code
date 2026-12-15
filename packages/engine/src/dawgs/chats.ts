@@ -269,6 +269,8 @@ export class DawgChats {
       cwd: place.cwd,
       additionalDirectories: directories,
       now: ctx.clock(),
+      // Milestone 4 (review): never git in a dawg's folders (../runtime/environment.ts).
+      git: false,
     });
     const context = ctx.assembler.sessionContext(environment);
     const made = await store.hold(dawgId, async ({ record: now }, nameMain) => {

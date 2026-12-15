@@ -114,9 +114,29 @@ export interface OpenChildInput {
 }
 
 /** What the parent session lends its subagents. Implemented by the session runtime. */
+/** Phase 6: said to the model when a dawg's agent asks for a worktree. */
+export const NO_WORKTREE_FOR_A_DAWG =
+  "A dawg's agents work in its own folder: no git worktree is made there. Leave out isolation.";
+
+/** An agent's worktree beside its parent's folder; refused in a dawg's (`AgentHost.inDawgFolder`). */
+function worktreeIn(
+  host: AgentHost,
+  name: string,
+  hooks: AgentHost["hooks"],
+  guard: WorktreeGuard,
+): Promise<AgentWorktree> {
+  if (host.inDawgFolder === true) return Promise.reject(new Error(NO_WORKTREE_FOR_A_DAWG));
+  return createAgentWorktree(host.cwd, name, hooks, guard);
+}
+
 export interface AgentHost {
   readonly sessionId: string;
   readonly cwd: string;
+  /**
+   * Phase 6: true in a dawg's chat. A dawg may write `.git` in its home, and git runs what a
+   * repository's config names, so no worktree is made there (`worktreeIn`).
+   */
+  readonly inDawgFolder?: boolean;
   readonly projectDir: string;
   /** The parent's side folder: the agents' transcripts go in its `subagents/`. */
   readonly sessionDir: string;
@@ -636,8 +656,8 @@ export class SubagentManager {
     // Its own git worktree, when asked for (./worktree.ts says why the engine makes it).
     if (isolation === "worktree") {
       try {
-        agent.worktree = await createAgentWorktree(
-          host.cwd,
+        agent.worktree = await worktreeIn(
+          host,
           `agent-${shortId(childId)}`,
           host.hooks,
           this.#worktreeGuard(),
@@ -897,8 +917,8 @@ export class SubagentManager {
     if (agent.worktree === null && agent.info.worktree !== null) {
       // Its worktree was removed when it had nothing in it; it works in a fresh one.
       try {
-        agent.worktree = await createAgentWorktree(
-          host.cwd,
+        agent.worktree = await worktreeIn(
+          host,
           path.basename(agent.info.worktree.path),
           host.hooks,
           this.#worktreeGuard(),
@@ -1189,8 +1209,8 @@ export class SubagentManager {
     const isolation = request.isolation ?? spec.isolation ?? null;
     if (isolation === "worktree") {
       try {
-        agent.worktree = await createAgentWorktree(
-          host.cwd,
+        agent.worktree = await worktreeIn(
+          host,
           `agent-${shortId(childId)}`,
           host.hooks,
           this.#worktreeGuard(),

@@ -211,6 +211,12 @@ export const WORDS = {
   // What went wrong, before the engine's own sentence. --------------------------------------------
   notChanged: (name: string) => `${name} was not changed`,
   notDeleted: (name: string) => `${name} was not deleted`,
+  // The panes beside a chat (confinement review): nothing of the app's runs in a dawg's folder.
+  changesLater: "Not for dawgs yet",
+  changesLaterText: (name: string) =>
+    `What ${name} changes in its folder will show here in a later version of dawg-code.`,
+  shellInFolder: (name: string) =>
+    `This is ${name}’s folder. ${name} can change anything in it, its git settings too, so take care what you run here.`,
   deleteUnanswered: (name: string) =>
     `There was no answer about deleting ${name}, and it is still here. Try again in a moment.`,
   deleteUnknown: (name: string) =>

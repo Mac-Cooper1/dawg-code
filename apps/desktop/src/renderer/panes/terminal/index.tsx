@@ -17,6 +17,8 @@ import type { ResolvedTheme } from "../../../shared/bridge.ts";
 import { useNewTerminalRequests } from "../../app/commands/requests.ts";
 import { run } from "../../app/run.ts";
 import { getBridge } from "../../bridge/index.ts";
+import { useChatDawgName } from "../../dawgs/chat-dawg.ts";
+import { WORDS } from "../../dawgs/words.ts";
 import { displayPath } from "../../lib/format.ts";
 import { useActions, useAppStore, useAppStoreApi } from "../../state/store.ts";
 import { findMessageField } from "../../ui/focus.ts";
@@ -84,6 +86,14 @@ export function TerminalPane({ sessionId }: PaneProps) {
   const cwd = useAppStore((state) => state.sessions[sessionId]?.summary.cwd ?? null);
   const projectDir = useAppStore((state) => state.sessions[sessionId]?.summary.projectDir ?? null);
   const homeDir = useAppStore((state) => state.homeDir);
+  // Phase 6: a dawg's chat. The shell is the person's, in a folder the dawg writes.
+  const dawg = useChatDawgName(sessionId);
+  const dawgWarning =
+    dawg === null ? null : (
+      <p className={styles.dawgWarning} role="note">
+        {WORDS.shellInFolder(dawg)}
+      </p>
+    );
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -145,6 +155,7 @@ export function TerminalPane({ sessionId }: PaneProps) {
           Your own shell in the session’s folder. dawg sees only what you send it, and never types
           here.
         </p>
+        {dawgWarning}
         <Button
           variant="primary"
           icon="terminal"
@@ -164,6 +175,7 @@ export function TerminalPane({ sessionId }: PaneProps) {
 
   return (
     <div className={styles.pane}>
+      {dawgWarning}
       <div className={styles.bar}>
         <div className={styles.tabs}>
           {terminals.tabs.map((tab) => {

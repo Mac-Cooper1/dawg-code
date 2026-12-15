@@ -40,6 +40,7 @@ import {
 import type { MainToHost } from "../shared/engine-host-messages.ts";
 import { appLocation, appUrl, describeRefusedSender, isTrustedSender } from "./app-url.ts";
 import { checkConfigFile } from "./config-files.ts";
+import { dawgFolderTest } from "./dawg-folders.ts";
 import { createDawgTrash } from "./dawg-trash.ts";
 import { compatReportSource } from "./diagnostics/compat-report.ts";
 import { startLocalCrashReports } from "./diagnostics/crash.ts";
@@ -221,8 +222,11 @@ const updates = createUpdateService({
 const workspaceStore = createWorkspaceStore(workspaceFile(dataRoot), (message) =>
   log(`[workspace] ${message}`),
 );
+// Phase 6 (confinement review): no git, or any other program, runs in a dawg's folders.
+const isDawgFolder = dawgFolderTest(dataRoot);
 const workspace = createWorkspaceService({
   store: workspaceStore,
+  isDawgFolder,
   log: (message) => log(`[workspace] ${message}`),
   // Lists files for `@` mentions outside git (fetched by `pnpm fetch-ripgrep` in a checkout).
   ripgrepPath: path.join(resourcesDir, "bin", `${process.platform}-${process.arch}`, "rg"),
@@ -232,6 +236,7 @@ const workspace = createWorkspaceService({
 });
 const worktrees = createWorktreeService({
   store: workspaceStore,
+  isDawgFolder,
   log: (message) => log(`[worktrees] ${message}`),
 });
 const terminals = createTerminalService({
@@ -265,6 +270,7 @@ const previewOffers = createOfferService({
 let previewTrust: CodeTrust | null = null;
 // Round 9: a worktree session's launch files are the worktree's own; approval is the project's.
 const previewServers = createServerService({
+  isDawgFolder,
   readSetup: async (folder) => (await import("@dawg/compat")).readLaunchSetup(folder),
   // The same consent file the engine host keeps, read again at every start.
   allowed: async (config, projectDir) => {

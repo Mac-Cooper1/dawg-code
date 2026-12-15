@@ -219,6 +219,8 @@ const PAIRS: Pair[] = [
   // On a hovered or open row the line takes some ink too: see the test of the mixes below.
   ...onEach("ink-2", ["hover over side", "active over side"], TEXT, "a dawg's role in its row"),
   { fg: "red", bg: "red-bg over panel", min: TEXT, where: "a failed dawg's card" },
+  { fg: "ink", bg: "amber-bg over panel", min: TEXT, where: "the terminal's note over a chat" },
+  { fg: "ink", bg: "amber-bg over bg", min: TEXT, where: "the terminal's note over a chat" },
   { fg: "ink", bg: "sel over panel", min: TEXT, where: "a chosen role or drawing" },
   { fg: "acc-text", bg: "sel over panel", min: UI, where: "a chosen role's edge" },
   ...onEach("bg", ["ink-3"], UI, "the paused mark's bars"),

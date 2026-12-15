@@ -1004,8 +1004,10 @@ export class SessionRuntime {
             })
           ).style);
     // Round 6: the project's language servers this session may use (../lsp).
+    // Phase 6: none in a dawg's chat, whose folder a dawg writes: no program of the person's runs
+    // there outside the sandbox.
     const languageServers =
-      init.languageServers !== undefined || init.ctx.lsp === undefined
+      init.languageServers !== undefined || init.ctx.lsp === undefined || init.dawg !== undefined
         ? (init.languageServers ?? null)
         : await SessionLanguageServers.open(init.ctx.lsp, {
             sessionId,
@@ -1069,10 +1071,13 @@ export class SessionRuntime {
     // Round 5: a main session's status line runs once it opens (../status-line), unless the
     // engine has none (`dawg -p`, where nobody sees it).
     // Round 6: its pull request, looked up only while a client watches (../pull-request).
-    if (init.subagent === undefined && init.ctx.pullRequests !== undefined) {
+    // Phase 6: neither in a dawg's chat: both run programs (git, gh, the person's status line
+    // command) in its folder, where the dawg may have written a repository's config.
+    const outsideDawg = init.dawg === undefined;
+    if (init.subagent === undefined && outsideDawg && init.ctx.pullRequests !== undefined) {
       runtime.#pullRequest = runtime.#openPullRequest();
     }
-    if (init.subagent === undefined && init.ctx.statusLine) {
+    if (init.subagent === undefined && outsideDawg && init.ctx.statusLine) {
       runtime.#statusLine = runtime.#openStatusLine(init.sessionDir);
     }
     // Round 6: a main session's scheduled prompts come back from its stored events (../schedule).
@@ -5002,6 +5007,7 @@ export class SessionRuntime {
     const host: AgentHost = {
       sessionId: this.id,
       cwd: this.cwd,
+      inDawgFolder: this.#dawg !== null,
       projectDir: this.projectDir,
       sessionDir: this.#sessionDir,
       storeRoot: ctx.storeRoot,
@@ -5068,7 +5074,12 @@ export class SessionRuntime {
       skills: () => this.#skills,
       sessionContext: async (cwd) => ({
         ...ctx.assembler.sessionContext(
-          await ctx.environment({ cwd, additionalDirectories: this.#dirs, now: ctx.clock() }),
+          await ctx.environment({
+            cwd,
+            additionalDirectories: this.#dirs,
+            now: ctx.clock(),
+            git: this.#dawg === null,
+          }),
         ),
         kind: "note" as const,
       }),

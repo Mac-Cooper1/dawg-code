@@ -7,6 +7,18 @@
   min-height: 0;
 }
 
+/* Phase 6: over a dawg's chat, the shell runs in the dawg's folder. */
+.dawgWarning {
+  margin: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--amber-bg);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+  flex: none;
+}
+
 .bar {
   display: flex;
   align-items: center;

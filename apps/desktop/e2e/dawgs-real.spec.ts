@@ -6,10 +6,14 @@
  * and done while the app itself has the chat open. A deleted dawg's folder goes to `trash/` in the
  * test's data root (main's stand-in for the Trash in tests, `src/main/dawg-trash.ts`).
  *
+ * Last, nothing runs git in a dawg's folder (confinement review): a repository planted in a
+ * dawg's home, whose config names a command, is never asked anything when its chat opens and its
+ * Files, Changes and Terminal panes show.
+ *
  * The first run is dark, the relaunch light. A screenshot of each screen goes to
  * e2e/screenshots/dawgs (DAWG_SHOTS names another folder), named `real-…`.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -366,5 +370,41 @@ test("deleting the dawg whose chat the app has open closes it first", async () =
     name.endsWith(".lock"),
   );
   expect(locks).toEqual([]);
+  expect(problems).toEqual([]);
+});
+
+test("nothing runs git in a dawg's folder: its chat, its files and its changes", async () => {
+  // A dawg's own commands may make a repository in its home, with a config that names a command.
+  await makeFromRole("Builder", "Moose");
+  const moose = await folderOf("Moose");
+  const home = path.join(moose.folder, "home");
+  const ran = path.join(root, "fsmonitor-ran");
+  await mkdir(home, { recursive: true });
+  await writeFile(path.join(home, "notes.md"), "Plans.\n");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: home, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } });
+  git("init", "-q");
+  git("add", "notes.md");
+  git("config", "core.fsmonitor", `echo ran >> '${ran}'; false #`);
+
+  // A new chat gathers the session's facts; the panes beside it list and compare files.
+  await page.getByRole("button", { name: "Moose’s chats" }).click();
+  await page.getByRole("menuitem", { name: "New chat" }).click();
+  await expect(main().getByRole("heading", { name: "A new chat with Moose" })).toBeVisible();
+  const panes = page.getByRole("navigation", { name: "Side panes" });
+  await panes.getByRole("button", { name: "Files" }).click();
+  const dock = page.getByRole("complementary", { name: "Side panes" });
+  await expect(dock.getByText("notes.md")).toBeVisible();
+  await panes.getByRole("button", { name: /^Changes/ }).click();
+  await expect(dock.getByText("Not for dawgs yet")).toBeVisible();
+  await panes.getByRole("button", { name: "Terminal" }).click();
+  await expect(dock.getByRole("note")).toHaveText(/This is Moose’s folder/);
+  // An `@` mention lists the folder's files too.
+  const field = page.getByRole("textbox", { name: "Message to Moose" });
+  await field.fill("@note");
+  await expect(page.getByRole("option", { name: /notes\.md/ })).toBeVisible();
+  await field.fill("");
+  await shoot("real-24-panes-beside-a-chat", "light");
+  expect(await exists(ran)).toBe(false);
   expect(problems).toEqual([]);
 });
