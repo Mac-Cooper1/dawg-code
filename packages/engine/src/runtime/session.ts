@@ -1729,7 +1729,12 @@ export class SessionRuntime {
       if (this.#dawg !== null) await this.#dawgTurn(this.#dawg);
       // The start of a turn is a safe point for notes: they go before the prompt.
       await this.#flushNotes();
-      const content = await this.#promptContent(prompt);
+      // Phase 6, milestone 6 (review): only the person's own words are read for what they mention.
+      // A run's prompt is another dawg's, and a monitor's lines are a command's.
+      const content = await this.#promptContent(
+        prompt,
+        options.dawgRun === undefined && options.origin?.kind !== "monitor",
+      );
       const origin = options.origin;
       if (origin !== undefined && options.originNote !== undefined) {
         await this.#appendNote({ type: "text", text: options.originNote }, origin);
@@ -3757,8 +3762,11 @@ export class SessionRuntime {
   }
 
   /** The person's message: their text and images, plus the files they mentioned. */
-  async #promptContent(prompt: Prompt): Promise<ContentPart[]> {
+  async #promptContent(prompt: Prompt, persons: boolean): Promise<ContentPart[]> {
     const content: ContentPart[] = prompt.content.map((p) => ({ ...p }));
+    // Phase 6, milestone 6 (review): what someone else wrote reads nothing by naming it, not even
+    // from a server the session may use: no rule, hook or check would see that read.
+    if (!persons) return content;
     for (const mention of prompt.mentions) {
       content.push({ type: "text", text: await this.#mentionText(mention) });
     }
