@@ -17,21 +17,21 @@ POST /v1/chat/completions {"model":"mock-model","messages":[{"role":"system","co
 # Events
 session.status {"sessionId":"<session-a>","seq":1,"status":"working","waitingOn":null,"message":"Working","queuePosition":null}
 turn.started {"sessionId":"<session-a>","seq":2,"turnId":"turn-3","prompt":{"content":[{"type":"text","text":"Say hello."}],"mentions":[]},"command":null}
-prompt.progress {"sessionId":"<session-a>","seq":3,"turnId":"turn-3","total":118,"cached":0,"processed":0}
-prompt.progress {"sessionId":"<session-a>","seq":4,"turnId":"turn-3","total":118,"cached":0,"processed":118}
+prompt.progress {"sessionId":"<session-a>","seq":3,"turnId":"turn-3","total":103,"cached":0,"processed":0}
+prompt.progress {"sessionId":"<session-a>","seq":4,"turnId":"turn-3","total":103,"cached":0,"processed":103}
 message.started {"sessionId":"<session-a>","seq":5,"turnId":"turn-3","messageId":"message-1"}
 message.delta {"sessionId":"<session-a>","seq":6,"turnId":"turn-3","messageId":"message-1","text":"One moment."}
 message.finished {"sessionId":"<session-a>","seq":7,"turnId":"turn-3","messageId":"message-1","text":"One moment.","reasoning":null,"toolCalls":[{"toolCallId":"call_0_0","toolName":"Echo"}]}
-usage.updated {"sessionId":"<session-a>","seq":8,"usage":{"contextWindow":8192,"contextUsed":126,"last":{"promptTokens":118,"completionTokens":8,"cachedTokens":0,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":1,"promptTokens":118,"completionTokens":8,"cachedTokens":0,"malformedToolCalls":0},"compactAt":5324}}
+usage.updated {"sessionId":"<session-a>","seq":8,"usage":{"contextWindow":8192,"contextUsed":111,"last":{"promptTokens":103,"completionTokens":8,"cachedTokens":0,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":1,"promptTokens":103,"completionTokens":8,"cachedTokens":0,"malformedToolCalls":0},"compactAt":5324}}
 tool.started {"sessionId":"<session-a>","seq":9,"turnId":"turn-3","messageId":"message-1","toolCallId":"call_0_0","toolName":"Echo","input":{"say":"hello"}}
 tool.finished {"sessionId":"<session-a>","seq":10,"turnId":"turn-3","toolCallId":"call_0_0","toolName":"Echo","outcome":"success","content":[{"type":"text","text":"hello"}],"display":null,"durationMs":0}
-prompt.progress {"sessionId":"<session-a>","seq":11,"turnId":"turn-3","total":173,"cached":118,"processed":118}
-prompt.progress {"sessionId":"<session-a>","seq":12,"turnId":"turn-3","total":173,"cached":118,"processed":173}
+prompt.progress {"sessionId":"<session-a>","seq":11,"turnId":"turn-3","total":157,"cached":102,"processed":102}
+prompt.progress {"sessionId":"<session-a>","seq":12,"turnId":"turn-3","total":157,"cached":102,"processed":157}
 message.started {"sessionId":"<session-a>","seq":13,"turnId":"turn-3","messageId":"message-2"}
 message.delta {"sessionId":"<session-a>","seq":14,"turnId":"turn-3","messageId":"message-2","text":"The first answer"}
 message.delta {"sessionId":"<session-a>","seq":15,"turnId":"turn-3","messageId":"message-2","text":"."}
 message.finished {"sessionId":"<session-a>","seq":16,"turnId":"turn-3","messageId":"message-2","text":"The first answer.","reasoning":null,"toolCalls":[]}
-usage.updated {"sessionId":"<session-a>","seq":17,"usage":{"contextWindow":8192,"contextUsed":178,"last":{"promptTokens":173,"completionTokens":5,"cachedTokens":118,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":2,"promptTokens":291,"completionTokens":13,"cachedTokens":118,"malformedToolCalls":0},"compactAt":5324}}
+usage.updated {"sessionId":"<session-a>","seq":17,"usage":{"contextWindow":8192,"contextUsed":162,"last":{"promptTokens":157,"completionTokens":5,"cachedTokens":102,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":2,"promptTokens":260,"completionTokens":13,"cachedTokens":102,"malformedToolCalls":0},"compactAt":5324}}
 turn.finished {"sessionId":"<session-a>","seq":18,"turnId":"turn-3","stopReason":"completed","finalText":"The first answer.","error":null,"durationMs":0}
 session.status {"sessionId":"<session-a>","seq":19,"status":"idle","waitingOn":null,"message":null,"queuePosition":null}
 session.updated {"sessionId":"<session-a>","seq":20,"title":"First title","mode":"default","model":"mock-model","modelInfo":{"id":"mock-model","contextWindow":8192,"vision":false,"reasoning":false,"effortLevels":[]},"effort":null,"archived":false,"additionalDirectories":[],"changed":["title"]}
@@ -40,17 +40,17 @@ turn.started {"sessionId":"<session-a>","seq":22,"turnId":"turn-8","prompt":{"co
 session.status {"sessionId":"<session-b>","seq":1,"status":"working","waitingOn":null,"message":"Working","queuePosition":null}
 turn.started {"sessionId":"<session-b>","seq":2,"turnId":"turn-3","prompt":{"content":[{"type":"text","text":"And you?"}],"mentions":[]},"command":null}
 session.status {"sessionId":"<session-b>","seq":3,"status":"working","waitingOn":null,"message":"Waiting for the model","queuePosition":1}
-prompt.progress {"sessionId":"<session-a>","seq":23,"turnId":"turn-8","total":196,"cached":172,"processed":172}
-prompt.progress {"sessionId":"<session-a>","seq":24,"turnId":"turn-8","total":196,"cached":172,"processed":196}
+prompt.progress {"sessionId":"<session-a>","seq":23,"turnId":"turn-8","total":180,"cached":157,"processed":157}
+prompt.progress {"sessionId":"<session-a>","seq":24,"turnId":"turn-8","total":180,"cached":157,"processed":180}
 message.started {"sessionId":"<session-a>","seq":25,"turnId":"turn-8","messageId":"message-3"}
 session.status {"sessionId":"<session-b>","seq":4,"status":"working","waitingOn":null,"message":"Working","queuePosition":null}
 message.finished {"sessionId":"<session-a>","seq":26,"turnId":"turn-8","messageId":"message-3","text":"","reasoning":null,"toolCalls":[{"toolCallId":"call_3_0","toolName":"Echo"}]}
-usage.updated {"sessionId":"<session-a>","seq":27,"usage":{"contextWindow":8192,"contextUsed":201,"last":{"promptTokens":196,"completionTokens":5,"cachedTokens":172,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":4,"promptTokens":552,"completionTokens":21,"cachedTokens":290,"malformedToolCalls":0},"compactAt":5324}}
+usage.updated {"sessionId":"<session-a>","seq":27,"usage":{"contextWindow":8192,"contextUsed":185,"last":{"promptTokens":180,"completionTokens":5,"cachedTokens":157,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":4,"promptTokens":505,"completionTokens":21,"cachedTokens":259,"malformedToolCalls":0},"compactAt":5324}}
 tool.started {"sessionId":"<session-a>","seq":28,"turnId":"turn-8","messageId":"message-3","toolCallId":"call_3_0","toolName":"Echo","input":{"say":"again"}}
 tool.finished {"sessionId":"<session-a>","seq":29,"turnId":"turn-8","toolCallId":"call_3_0","toolName":"Echo","outcome":"success","content":[{"type":"text","text":"again"}],"display":null,"durationMs":0}
 session.status {"sessionId":"<session-a>","seq":30,"status":"working","waitingOn":null,"message":"Waiting for the model","queuePosition":1}
-prompt.progress {"sessionId":"<session-b>","seq":5,"turnId":"turn-3","total":118,"cached":115,"processed":115}
-prompt.progress {"sessionId":"<session-b>","seq":6,"turnId":"turn-3","total":118,"cached":115,"processed":118}
+prompt.progress {"sessionId":"<session-b>","seq":5,"turnId":"turn-3","total":102,"cached":99,"processed":99}
+prompt.progress {"sessionId":"<session-b>","seq":6,"turnId":"turn-3","total":102,"cached":99,"processed":102}
 message.started {"sessionId":"<session-b>","seq":7,"turnId":"turn-3","messageId":"message-4"}
 message.delta {"sessionId":"<session-b>","seq":8,"turnId":"turn-3","messageId":"message-4","text":"The second sessi"}
 message.delta {"sessionId":"<session-b>","seq":9,"turnId":"turn-3","messageId":"message-4","text":"on's answer, whi"}
@@ -58,51 +58,51 @@ message.delta {"sessionId":"<session-b>","seq":10,"turnId":"turn-3","messageId":
 message.delta {"sessionId":"<session-b>","seq":11,"turnId":"turn-3","messageId":"message-4","text":"'s tool ran."}
 session.status {"sessionId":"<session-a>","seq":31,"status":"working","waitingOn":null,"message":"Working","queuePosition":null}
 message.finished {"sessionId":"<session-b>","seq":12,"turnId":"turn-3","messageId":"message-4","text":"The second session's answer, while the first one's tool ran.","reasoning":null,"toolCalls":[]}
-usage.updated {"sessionId":"<session-b>","seq":13,"usage":{"contextWindow":8192,"contextUsed":133,"last":{"promptTokens":118,"completionTokens":15,"cachedTokens":115,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":1,"promptTokens":118,"completionTokens":15,"cachedTokens":115,"malformedToolCalls":0},"compactAt":5324}}
+usage.updated {"sessionId":"<session-b>","seq":13,"usage":{"contextWindow":8192,"contextUsed":117,"last":{"promptTokens":102,"completionTokens":15,"cachedTokens":99,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":1,"promptTokens":102,"completionTokens":15,"cachedTokens":99,"malformedToolCalls":0},"compactAt":5324}}
 turn.finished {"sessionId":"<session-b>","seq":14,"turnId":"turn-3","stopReason":"completed","finalText":"The second session's answer, while the first one's tool ran.","error":null,"durationMs":0}
 session.status {"sessionId":"<session-b>","seq":15,"status":"idle","waitingOn":null,"message":null,"queuePosition":null}
 session.updated {"sessionId":"<session-b>","seq":16,"title":"Second title","mode":"default","model":"mock-model","modelInfo":{"id":"mock-model","contextWindow":8192,"vision":false,"reasoning":false,"effortLevels":[]},"effort":null,"archived":false,"additionalDirectories":[],"changed":["title"]}
-prompt.progress {"sessionId":"<session-a>","seq":32,"turnId":"turn-8","total":247,"cached":115,"processed":115}
-prompt.progress {"sessionId":"<session-a>","seq":33,"turnId":"turn-8","total":247,"cached":115,"processed":247}
+prompt.progress {"sessionId":"<session-a>","seq":32,"turnId":"turn-8","total":232,"cached":99,"processed":99}
+prompt.progress {"sessionId":"<session-a>","seq":33,"turnId":"turn-8","total":232,"cached":99,"processed":232}
 message.started {"sessionId":"<session-a>","seq":34,"turnId":"turn-8","messageId":"message-5"}
 message.delta {"sessionId":"<session-a>","seq":35,"turnId":"turn-8","messageId":"message-5","text":"The first sessio"}
 message.delta {"sessionId":"<session-a>","seq":36,"turnId":"turn-8","messageId":"message-5","text":"n's next answer."}
 message.finished {"sessionId":"<session-a>","seq":37,"turnId":"turn-8","messageId":"message-5","text":"The first session's next answer.","reasoning":null,"toolCalls":[]}
-usage.updated {"sessionId":"<session-a>","seq":38,"usage":{"contextWindow":8192,"contextUsed":255,"last":{"promptTokens":247,"completionTokens":8,"cachedTokens":115,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":5,"promptTokens":799,"completionTokens":29,"cachedTokens":405,"malformedToolCalls":0},"compactAt":5324}}
+usage.updated {"sessionId":"<session-a>","seq":38,"usage":{"contextWindow":8192,"contextUsed":240,"last":{"promptTokens":232,"completionTokens":8,"cachedTokens":99,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":5,"promptTokens":737,"completionTokens":29,"cachedTokens":358,"malformedToolCalls":0},"compactAt":5324}}
 turn.finished {"sessionId":"<session-a>","seq":39,"turnId":"turn-8","stopReason":"completed","finalText":"The first session's next answer.","error":null,"durationMs":0}
 session.status {"sessionId":"<session-a>","seq":40,"status":"idle","waitingOn":null,"message":null,"queuePosition":null}
 session.status {"sessionId":"<session-b>","seq":17,"status":"working","waitingOn":null,"message":"Working","queuePosition":null}
 turn.started {"sessionId":"<session-b>","seq":18,"turnId":"turn-6","prompt":{"content":[{"type":"text","text":"Break off."}],"mentions":[]},"command":null}
-prompt.progress {"sessionId":"<session-b>","seq":19,"turnId":"turn-6","total":151,"cached":115,"processed":115}
-prompt.progress {"sessionId":"<session-b>","seq":20,"turnId":"turn-6","total":151,"cached":115,"processed":151}
+prompt.progress {"sessionId":"<session-b>","seq":19,"turnId":"turn-6","total":136,"cached":99,"processed":99}
+prompt.progress {"sessionId":"<session-b>","seq":20,"turnId":"turn-6","total":136,"cached":99,"processed":136}
 message.started {"sessionId":"<session-b>","seq":21,"turnId":"turn-6","messageId":"message-6"}
 message.delta {"sessionId":"<session-b>","seq":22,"turnId":"turn-6","messageId":"message-6","text":"A reply that bre"}
-prompt.progress {"sessionId":"<session-b>","seq":23,"turnId":"turn-6","total":151,"cached":150,"processed":150}
-prompt.progress {"sessionId":"<session-b>","seq":24,"turnId":"turn-6","total":151,"cached":150,"processed":151}
+prompt.progress {"sessionId":"<session-b>","seq":23,"turnId":"turn-6","total":136,"cached":135,"processed":135}
+prompt.progress {"sessionId":"<session-b>","seq":24,"turnId":"turn-6","total":136,"cached":135,"processed":136}
 message.delta {"sessionId":"<session-b>","seq":25,"turnId":"turn-6","messageId":"message-6","text":"The same reply, "}
 message.delta {"sessionId":"<session-b>","seq":26,"turnId":"turn-6","messageId":"message-6","text":"whole."}
 message.finished {"sessionId":"<session-b>","seq":27,"turnId":"turn-6","messageId":"message-6","text":"The same reply, whole.","reasoning":null,"toolCalls":[]}
-usage.updated {"sessionId":"<session-b>","seq":28,"usage":{"contextWindow":8192,"contextUsed":157,"last":{"promptTokens":151,"completionTokens":6,"cachedTokens":150,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":3,"promptTokens":334,"completionTokens":24,"cachedTokens":327,"malformedToolCalls":0},"compactAt":5324}}
+usage.updated {"sessionId":"<session-b>","seq":28,"usage":{"contextWindow":8192,"contextUsed":142,"last":{"promptTokens":136,"completionTokens":6,"cachedTokens":135,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":3,"promptTokens":303,"completionTokens":24,"cachedTokens":296,"malformedToolCalls":0},"compactAt":5324}}
 turn.finished {"sessionId":"<session-b>","seq":29,"turnId":"turn-6","stopReason":"completed","finalText":"The same reply, whole.","error":null,"durationMs":0}
 session.status {"sessionId":"<session-b>","seq":30,"status":"idle","waitingOn":null,"message":null,"queuePosition":null}
 session.status {"sessionId":"<session-a>","seq":41,"status":"working","waitingOn":null,"message":"Compacting the conversation","queuePosition":null}
-compaction.started {"sessionId":"<session-a>","seq":42,"compactionId":"compaction-7","trigger":"manual","turnId":null,"contextUsed":268,"contextWindow":8192,"focus":null}
+compaction.started {"sessionId":"<session-a>","seq":42,"compactionId":"compaction-7","trigger":"manual","turnId":null,"contextUsed":253,"contextWindow":8192,"focus":null}
 session.status {"sessionId":"<session-b>","seq":31,"status":"working","waitingOn":null,"message":"Working","queuePosition":null}
 turn.started {"sessionId":"<session-b>","seq":32,"turnId":"turn-8","prompt":{"content":[{"type":"text","text":"Never sent."}],"mentions":[]},"command":null}
 session.status {"sessionId":"<session-b>","seq":33,"status":"working","waitingOn":null,"message":"Waiting for the model","queuePosition":1}
 turn.finished {"sessionId":"<session-b>","seq":34,"turnId":"turn-8","stopReason":"interrupted","finalText":null,"error":null,"durationMs":0}
 session.status {"sessionId":"<session-b>","seq":35,"status":"idle","waitingOn":null,"message":null,"queuePosition":null}
-compaction.finished {"sessionId":"<session-a>","seq":43,"compactionId":"compaction-7","outcome":"completed","summary":"The summary.","contextBefore":268,"contextAfter":130,"error":null}
-usage.updated {"sessionId":"<session-a>","seq":44,"usage":{"contextWindow":8192,"contextUsed":130,"last":{"promptTokens":247,"completionTokens":8,"cachedTokens":115,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":5,"promptTokens":799,"completionTokens":29,"cachedTokens":405,"malformedToolCalls":0},"compactAt":5324}}
+compaction.finished {"sessionId":"<session-a>","seq":43,"compactionId":"compaction-7","outcome":"completed","summary":"The summary.","contextBefore":253,"contextAfter":114,"error":null}
+usage.updated {"sessionId":"<session-a>","seq":44,"usage":{"contextWindow":8192,"contextUsed":114,"last":{"promptTokens":232,"completionTokens":8,"cachedTokens":99,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":5,"promptTokens":737,"completionTokens":29,"cachedTokens":358,"malformedToolCalls":0},"compactAt":5324}}
 session.status {"sessionId":"<session-a>","seq":45,"status":"idle","waitingOn":null,"message":null,"queuePosition":null}
 session.status {"sessionId":"<session-a>","seq":46,"status":"working","waitingOn":null,"message":"Working","queuePosition":null}
 turn.started {"sessionId":"<session-a>","seq":47,"turnId":"turn-13","prompt":{"content":[{"type":"text","text":"Go on."}],"mentions":[]},"command":null}
-prompt.progress {"sessionId":"<session-a>","seq":48,"turnId":"turn-13","total":132,"cached":115,"processed":115}
-prompt.progress {"sessionId":"<session-a>","seq":49,"turnId":"turn-13","total":132,"cached":115,"processed":132}
+prompt.progress {"sessionId":"<session-a>","seq":48,"turnId":"turn-13","total":117,"cached":99,"processed":99}
+prompt.progress {"sessionId":"<session-a>","seq":49,"turnId":"turn-13","total":117,"cached":99,"processed":117}
 message.started {"sessionId":"<session-a>","seq":50,"turnId":"turn-13","messageId":"message-9"}
 message.delta {"sessionId":"<session-a>","seq":51,"turnId":"turn-13","messageId":"message-9","text":"After the summar"}
 message.delta {"sessionId":"<session-a>","seq":52,"turnId":"turn-13","messageId":"message-9","text":"y."}
 message.finished {"sessionId":"<session-a>","seq":53,"turnId":"turn-13","messageId":"message-9","text":"After the summary.","reasoning":null,"toolCalls":[]}
-usage.updated {"sessionId":"<session-a>","seq":54,"usage":{"contextWindow":8192,"contextUsed":137,"last":{"promptTokens":132,"completionTokens":5,"cachedTokens":115,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":6,"promptTokens":931,"completionTokens":34,"cachedTokens":520,"malformedToolCalls":0},"compactAt":5324}}
+usage.updated {"sessionId":"<session-a>","seq":54,"usage":{"contextWindow":8192,"contextUsed":122,"last":{"promptTokens":117,"completionTokens":5,"cachedTokens":99,"promptTokensPerSecond":1000,"completionTokensPerSecond":50},"totals":{"requests":6,"promptTokens":854,"completionTokens":34,"cachedTokens":457,"malformedToolCalls":0},"compactAt":5324}}
 turn.finished {"sessionId":"<session-a>","seq":55,"turnId":"turn-13","stopReason":"completed","finalText":"After the summary.","error":null,"durationMs":0}
 session.status {"sessionId":"<session-a>","seq":56,"status":"idle","waitingOn":null,"message":null,"queuePosition":null}

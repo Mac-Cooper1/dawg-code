@@ -5,11 +5,13 @@
  * `__fixtures__/foreground-unchanged.*.txt`; these tests play the same turns and compare whole.
  *
  * The recordings are of sessions that queue for one slot, sessions on a server whose slots are
- * not ours, and a session with agents. A change to what a turn sends or says on purpose records
+ * not ours, and a session with agents. Nothing in them depends on the machine: the test's folder
+ * is `<root>` wherever it is, and the token counts are made on the text with `<root>` in it. A change to what a turn sends or says on purpose records
  * them again with `vitest run -u`; a change to scheduling must not.
  */
 import { dropped, text, toolCall } from "@dawg/mock-model";
 import { afterEach, expect, it } from "vitest";
+import type { TokenEstimator } from "../contracts/prompt.ts";
 import type { AnyTool } from "../contracts/tools.ts";
 import { createModelClient } from "../model/index.ts";
 import { fakeCompactor } from "./__fixtures__/fakes.ts";
@@ -43,19 +45,33 @@ const echo: AnyTool = {
   execute: async (input: { say: string }) => ({ content: [{ type: "text", text: input.say }] }),
 };
 
+/**
+ * The test's own folder, wherever the machine keeps temporary files: the bodies carry it, and
+ * sizes counted on them would differ from one machine to another by its length.
+ */
+const ROOT = /[^"\s\\]*dawg-runtime-[A-Za-z0-9]+/g;
+const rooted = (text: string) => text.replace(ROOT, "<root>");
+
+/** The mock's and the fake estimator's counts, on the text as the recordings show it. */
+const countTokens = (text: string) => Math.ceil(rooted(text).length / 4);
+const estimator: TokenEstimator = {
+  estimate: ({ messages, tools }) =>
+    Math.ceil((rooted(JSON.stringify(messages)).length + JSON.stringify(tools).length) / 4),
+};
+
 /** An engine whose requests the test can hold back, on slots of its own or on none. */
 async function start(
   options: HarnessOptions & { pooled: boolean },
 ): Promise<{ h: Harness; engine: Harness["engine"]; holds: Holds }> {
   const { pooled, ...rest } = options;
-  const harness = await startHarness(rest);
+  const harness = await startHarness({ ...rest, mock: { countTokens, ...rest.mock } });
   h = harness;
   const holds = new Holds();
   const client = holds.wrap(createModelClient(harness.mock.endpoint));
   const connection: ModelConnection = pooled
     ? { client, pool: { slots: [0] }, utility: { client, pool: { slots: [1] } } }
     : { client };
-  const engine = harness.newEngine({ models: { connect: async () => connection } });
+  const engine = harness.newEngine({ models: { connect: async () => connection }, estimator });
   return { h: harness, engine, holds };
 }
 
