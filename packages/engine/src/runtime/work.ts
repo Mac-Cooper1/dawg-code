@@ -89,6 +89,7 @@ export function timedClient(
   now: () => number = () => performance.now(),
 ): ModelClient {
   return {
+    ...(client.picksServer === true ? { picksServer: true as const } : {}),
     get endpoint() {
       return client.endpoint;
     },

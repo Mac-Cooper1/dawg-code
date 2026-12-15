@@ -10,6 +10,7 @@ import path from "node:path";
 import { type InstructionSet, loadInstructions } from "@dawg/compat";
 import type { ClientCapabilities, PermissionMode } from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
+import type { RequestPriority } from "../contracts/model.ts";
 import type { EngineContext } from "../runtime/context.ts";
 import { EventLog } from "../runtime/event-log.ts";
 import type { RuntimeInit, SessionRuntime } from "../runtime/session.ts";
@@ -36,6 +37,8 @@ export interface OpenChildRuntimeInput {
     mcpServers?: Readonly<Record<string, unknown>>;
     /** The parent takes only its own servers (`--strict-mcp-config`). */
     strictMcpConfig?: boolean;
+    /** Phase 6, milestone 10: the parent's priority, which every agent of it has. */
+    priority: RequestPriority;
   };
   connection: ModelConnection;
   capabilities: ClientCapabilities;
@@ -154,6 +157,7 @@ export async function openChildRuntime(input: OpenChildRuntimeInput): Promise<Se
       // Its own memory, when its file sets one (./memory.ts); never the project's.
       memory: input.role.memory?.index ?? null,
       subagent: input.role,
+      priority: parent.priority,
       // The parent's own servers, then its own (./mcp.ts): a name of its own wins.
       ...mcpServersFor(parent, input.role),
       ...(parent.strictMcpConfig === true ? { strictMcpConfig: true } : {}),
