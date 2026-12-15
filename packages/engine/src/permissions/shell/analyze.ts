@@ -22,7 +22,7 @@ import {
   unwrap,
   XARGS_SAFE,
 } from "./commands.ts";
-import { type DawgUse, dawgUse, pathsInText } from "./dawg-use.ts";
+import { type DawgUse, dawgUse, pathsInText, textRunsDawgs } from "./dawg-use.ts";
 import {
   assignmentName,
   hasBraceExpansion,
@@ -386,6 +386,10 @@ class Analyzer {
           part.readOnly = false;
           part.readOnlyReason ??= taint;
         }
+      }
+      // Phase 6 (review): a shell fed from the line's own text runs what the text says.
+      if (part.dawgs.feedsShell && !part.dawgs.runsDawgs && textRunsDawgs(this.command)) {
+        part.dawgs = { ...part.dawgs, runsDawgs: true };
       }
       if (part.dawgs.opaque && this.dawgPaths.length === 0) {
         // Phase 6: what the line's text names, and the folders it moves into.

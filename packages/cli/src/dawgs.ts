@@ -49,18 +49,22 @@ export type Ask = (question: string) => Promise<string | null>;
  * Asks at the terminal, or null where standard input or output is not one. Review: one reader for
  * every question of a run, which keeps the lines typed or pasted ahead of a question for it.
  */
-function terminalAsk(io: Io): { ask: Ask; close: () => void } | null {
+function terminalAsk(io: Io): Terminal | null {
   if (io.stdin.isTTY !== true || io.stdout.isTTY !== true) return null;
   let rl: ReturnType<typeof createInterface> | null = null;
   const lines: string[] = [];
   let ended: "closed" | "interrupted" | null = null;
   let waiting: { resolve: (line: string | null) => void; reject: (error: Error) => void } | null =
     null;
+  /** Review: the rest of the input, once a question has opened the reader (`rest`). */
+  let collecting: { take: (line: string) => void; done: () => void; fail: () => void } | null =
+    null;
   const open = () => {
     if (rl !== null) return rl;
     rl = createInterface({ input: io.stdin, output: io.stdout, terminal: true });
     rl.on("line", (line) => {
-      if (waiting === null) lines.push(line);
+      if (collecting !== null) collecting.take(line);
+      else if (waiting === null) lines.push(line);
       else waiting.resolve(line);
       waiting = null;
     });
@@ -69,6 +73,7 @@ function terminalAsk(io: Io): { ask: Ask; close: () => void } | null {
       ended = "interrupted";
       waiting?.reject(new Interrupted());
       waiting = null;
+      collecting?.fail();
       rl?.close();
     });
     // Ctrl+D, or the input ending.
@@ -76,8 +81,40 @@ function terminalAsk(io: Io): { ask: Ask; close: () => void } | null {
       ended ??= "closed";
       waiting?.resolve(null);
       waiting = null;
+      collecting?.done();
     });
     return rl;
+  };
+  /**
+   * Review: what is typed after the questions, up to Ctrl+D, as `--instructions -` reads it once
+   * the reader holds the input: the reader keeps it, and lines typed ahead are part of it. Null
+   * when no question opened the reader, and the input is read as it is.
+   */
+  const rest = (max: number): Promise<string> | null => {
+    if (rl === null) return null;
+    const reader = rl;
+    return new Promise((resolve, reject) => {
+      const taken: string[] = [];
+      let size = 0;
+      const text = () => taken.map((line) => `${line}\n`).join("");
+      const take = (line: string) => {
+        taken.push(line);
+        size += Buffer.byteLength(line, "utf8") + 1;
+        // Read no further than the limit: what was read already says it is over.
+        if (size > max) reader.close();
+      };
+      for (const line of lines.splice(0)) take(line);
+      const now = state();
+      if (now === "interrupted") reject(new Interrupted());
+      else if (now === "closed" || size > max) resolve(text());
+      else {
+        collecting = {
+          take,
+          done: () => resolve(text()),
+          fail: () => reject(new Interrupted()),
+        };
+      }
+    });
   };
   /** Read afresh: the reader's handlers change it while a question is written. */
   const state = (): typeof ended => ended;
@@ -99,7 +136,13 @@ function terminalAsk(io: Io): { ask: Ask; close: () => void } | null {
       waiting = { resolve, reject };
     });
   };
-  return { ask, close: () => rl?.close() };
+  return { ask, rest, close: () => rl?.close() };
+}
+
+interface Terminal {
+  ask: Ask;
+  rest: (max: number) => Promise<string> | null;
+  close: () => void;
 }
 
 /**
@@ -200,7 +243,16 @@ function checkOptions(command: string, { values, flags }: Parsed): void {
  * A text file or standard input, read no further than a dawg's instructions can go. A pipe is
  * welcome (`--instructions <(…)`), so it is read as a stream.
  */
-async function readInstructions(from: string, io: Io): Promise<string> {
+async function readInstructions(from: string, io: Io, terminal: Terminal | null): Promise<string> {
+  // Review: after questions, the terminal's reader holds standard input, and reads it.
+  const typed = from === "-" ? (terminal?.rest(DAWG_LIMITS.instructionsBytes) ?? null) : null;
+  if (typed !== null) {
+    const text = await typed;
+    if (Buffer.byteLength(text, "utf8") > DAWG_LIMITS.instructionsBytes) {
+      throw new UsageError(TERMINAL.instructionsOver);
+    }
+    return text;
+  }
   const stream: Readable = from === "-" ? io.stdin : createReadStream(path.resolve(io.cwd, from));
   const chunks: Buffer[] = [];
   let size = 0;
@@ -387,7 +439,8 @@ export async function runDawgs(
           if (missing.length > 0) throw new UsageError(TERMINAL.missing(name, missing));
         }
         const file = values["--instructions"];
-        const instructions = file === undefined ? undefined : await readInstructions(file, io);
+        const instructions =
+          file === undefined ? undefined : await readInstructions(file, io, terminal);
         const dawg = toDawg(
           await store.create({
             name,
@@ -413,7 +466,8 @@ export async function runDawgs(
             role: values["--role"],
             description: values["--description"],
             handle: values["--handle"],
-            instructions: file === undefined ? undefined : await readInstructions(file, io),
+            instructions:
+              file === undefined ? undefined : await readInstructions(file, io, terminal),
           }),
         );
         if (json) print({ dawg });
