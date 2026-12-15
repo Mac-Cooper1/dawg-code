@@ -200,6 +200,13 @@ export interface SessionHooksOptions {
     env: NodeJS.ProcessEnv;
     signal?: AbortSignal;
   }) => Promise<{ command: string; release(): void }>;
+  /**
+   * Added (Phase 6, milestone 3, second review): a dawg's chat, where what a hook runs may be the
+   * dawg's own (a script in its folders): a hook only makes things stricter. Its allow approves
+   * nothing, and its `updatedInput`, `updatedPermissions` and an accepted MCP form change
+   * nothing; deny, ask, a block, a decline and a cancel still count.
+   */
+  stricterOnly?: boolean;
 }
 
 /** What hooks ask of the session, beyond the decision their event takes. */
@@ -741,6 +748,10 @@ export class SessionHooks {
       verdict.updatedInput =
         ran.find((r) => r.result.updatedInput !== null)?.result.updatedInput ?? null;
     }
+    if (this.#o.stricterOnly === true) {
+      if (verdict.decision === "allow") verdict.decision = null;
+      verdict.updatedInput = null;
+    }
     return verdict;
   }
 
@@ -1038,7 +1049,8 @@ export class SessionHooks {
       return verdict;
     }
     const allowing = ran.filter((r) => r.result.decision === "allow");
-    if (allowing.length > 0) {
+    // Phase 6, milestone 3 (second review): in a dawg's chat no hook answers yes for the person.
+    if (allowing.length > 0 && this.#o.stricterOnly !== true) {
       verdict.behavior = "allow";
       verdict.updatedInput =
         allowing.find((r) => r.result.updatedInput !== null)?.result.updatedInput ?? null;
@@ -1269,7 +1281,9 @@ export class SessionHooks {
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       check: (result) => checkedAnswer(request, result),
     });
-    return elicitationAnswer(ran);
+    const answer = elicitationAnswer(ran);
+    // Phase 6, milestone 3 (second review): in a dawg's chat no hook accepts for the person.
+    return this.#o.stricterOnly === true && answer?.action === "accept" ? null : answer;
   }
 
   /**
@@ -1303,7 +1317,10 @@ export class SessionHooks {
             : result,
         ),
     });
-    return elicitationAnswer(ran) ?? answer;
+    const changed = elicitationAnswer(ran) ?? answer;
+    // Phase 6, milestone 3 (second review): in a dawg's chat a hook declines or cancels, and
+    // changes none of what the person accepted.
+    return this.#o.stricterOnly === true && changed.action === "accept" ? answer : changed;
   }
 
   /** After a compaction, with its summary. Nothing they say changes anything. */

@@ -112,12 +112,22 @@ interface Carried {
   personDirectories: string[];
 }
 
+/**
+ * Milestone 3 (review): how often the records of the dawgs with an open chat are looked at. One
+ * `lstat` each: often enough that a grant taken back elsewhere stops their commands at once.
+ */
+const RECORD_LOOK_MS = 250;
+
 export class DawgChats {
   readonly #roster: DawgRoster;
   readonly #host: ChatHost;
   readonly #stores = new Map<string, SessionStore>();
   readonly #queues = new Map<string, Promise<unknown>>();
   readonly #work: DawgWork;
+  /** Milestone 3 (review): the record stamps of the dawgs with a chat open here, as last read. */
+  readonly #recordStamps = new Map<string, string>();
+  #recordTimer: ReturnType<typeof setInterval> | null = null;
+  #lookingAtRecords = false;
 
   constructor(roster: DawgRoster, host: ChatHost) {
     this.#roster = roster;
@@ -132,6 +142,50 @@ export class DawgChats {
   /** A chat stopped running here. */
   closed(chat: SessionRuntime): void {
     if (chat.dawg !== null) this.#work.closed(chat, chat.dawg.id);
+  }
+
+  /**
+   * Milestone 3 (review): while a chat of a dawg is open here, its record is looked at as the
+   * roster looks at the stamps, four times a second, and read when it changed: a grant taken back in
+   * another process (`dawg dawgs revoke` in a terminal) stops its chats' commands at once.
+   */
+  #watchRecords(): void {
+    if (this.#recordTimer !== null) return;
+    const timer = setInterval(() => {
+      if (this.#lookingAtRecords) return;
+      this.#lookingAtRecords = true;
+      void this.#lookAtRecords().finally(() => {
+        this.#lookingAtRecords = false;
+      });
+    }, RECORD_LOOK_MS);
+    timer.unref?.();
+    this.#recordTimer = timer;
+  }
+
+  async #lookAtRecords(): Promise<void> {
+    const open = new Set(
+      this.#host
+        .openSessions()
+        .flatMap((chat) => (chat.dawg === null || chat.closed ? [] : [chat.dawg.id])),
+    );
+    for (const id of [...this.#recordStamps.keys()])
+      if (!open.has(id)) this.#recordStamps.delete(id);
+    if (open.size === 0) {
+      if (this.#recordTimer !== null) clearInterval(this.#recordTimer);
+      this.#recordTimer = null;
+      return;
+    }
+    const { store } = this.#roster;
+    for (const id of open) {
+      const stamp = await store.recordStamp(id).catch(() => null);
+      if (stamp === null || this.#recordStamps.get(id) === stamp) continue;
+      this.#recordStamps.set(id, stamp);
+      const record = await store.get(id).then(
+        (stored) => stored.record,
+        () => null,
+      );
+      if (record !== null) this.recordChanged(id, record);
+    }
   }
 
   /** A dawg's chats as they are stored. Nothing is read through a link, so none are there. */
@@ -456,6 +510,7 @@ export class DawgChats {
         dawg,
       });
       this.#work.follow(chat, place.dawgId);
+      this.#watchRecords();
       return chat;
     } catch (error) {
       if (!writer.closed) await writer.close().catch(() => {});

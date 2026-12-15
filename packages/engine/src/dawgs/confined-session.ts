@@ -9,6 +9,7 @@
  * that text out, until the next turn (../permissions/confined.ts).
  */
 
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import type { SandboxSettings, SettingsFlags } from "@dawg/compat";
 import type { FileAccess } from "../contracts/client-access.ts";
@@ -25,8 +26,17 @@ import { GRANTS } from "./words.ts";
 
 /** Tools whose result is what a command printed. */
 const COMMAND_OUTPUT: ReadonlySet<string> = new Set(["Bash", "TaskOutput"]);
-/** Tools that read files, and the input field that names where. */
-const READERS: ReadonlySet<string> = new Set(["Read", "Grep", "Glob", "NotebookRead"]);
+/** The input fields by which a tool names a file or folder it reads. */
+const PATH_FIELDS = ["file_path", "notebook_path", "path"] as const;
+
+/** Where a path leads now, or as written when it does not exist. */
+function leadsTo(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch {
+    return file;
+  }
+}
 
 export class ConfinedSession {
   readonly confinement: SessionConfinement;
@@ -59,12 +69,16 @@ export class ConfinedSession {
   ): void {
     if (bringsOutsideText(toolName)) this.#outsideText = true;
     if (COMMAND_OUTPUT.has(toolName)) this.commandOutput();
-    if (call === null || !READERS.has(toolName)) return;
-    const input = (call.input ?? {}) as { file_path?: unknown; path?: unknown };
-    const named = typeof input.file_path === "string" ? input.file_path : input.path;
-    if (typeof named !== "string") return;
-    const file = path.resolve(call.cwd, named);
-    if (call.saved.some((dir) => isWithin(file, path.resolve(dir)))) this.#outsideText = true;
+    if (call === null || this.#outsideText) return;
+    // Second review: by where the path leads, whatever the tool, a link to a saved result too.
+    const input = (call.input ?? {}) as Record<string, unknown>;
+    const saved = call.saved.map((dir) => leadsTo(path.resolve(dir)));
+    for (const field of PATH_FIELDS) {
+      const named = input[field];
+      if (typeof named !== "string") continue;
+      const file = leadsTo(path.resolve(call.cwd, named));
+      if (saved.some((dir) => isWithin(file, dir))) this.#outsideText = true;
+    }
   }
 
   /** Output of the dawg's commands reached the model (a call, a monitor's lines). */
@@ -113,7 +127,14 @@ export class ConfinedSession {
    * client's file access, where one lends it, comes first.
    */
   files(sandbox: () => SessionSandbox | null): FileAccess {
-    return confinedFiles({ sandbox, writable: () => [this.now.home, ...this.now.writeFolders] });
+    return confinedFiles({
+      sandbox,
+      writable: () => [
+        this.now.home,
+        ...(this.now.memory === null ? [] : [this.now.memory]),
+        ...this.now.writeFolders,
+      ],
+    });
   }
 
   /** Whether Glob and Grep leave a path out of what they find. */
