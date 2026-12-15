@@ -30,7 +30,7 @@ import type { PermissionItem } from "../state/types.ts";
 import type { TranscriptEnv } from "../transcript/env.ts";
 import { Button, Icon } from "../ui/index.ts";
 import { DawgPicture } from "./DawgPicture.tsx";
-import { SkillChips, TextField, ToolChips } from "./Fields.tsx";
+import { SkillChips, TextField, ToolChips, useSkillNames } from "./Fields.tsx";
 import form from "./Form.module.css";
 import { HEAD_NAMES, headName } from "./heads.ts";
 import styles from "./Proposal.module.css";
@@ -101,6 +101,7 @@ export function NewDawgCard(props: NewDawgCardProps) {
   const [ticked, setTicked] = useState<readonly boolean[]>(() => proposal.grants.map(() => false));
   const { touch, problem, general } = useProblems(proposal.problems, props.refusal);
   const nameField = useRef<HTMLDivElement>(null);
+  const skillNames = useSkillNames();
   const nameRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     nameRef.current = nameField.current?.querySelector("input") ?? null;
@@ -159,7 +160,7 @@ export function NewDawgCard(props: NewDawgCardProps) {
         >
           <DawgPicture picture={picture} size={64} />
         </button>
-        <div className={form.pair} ref={nameField}>
+        <div className={styles.trio} ref={nameField}>
           <TextField
             label={WORDS.name}
             value={name}
@@ -174,6 +175,14 @@ export function NewDawgCard(props: NewDawgCardProps) {
             problem={problem("role")}
             note={written("role")}
           />
+          <TextField
+            label={WORDS.handle}
+            value={handle}
+            mono
+            onChange={set("handle", setHandle)}
+            problem={problem("handle")}
+            note={written("handle")}
+          />
         </div>
       </div>
       <TextField
@@ -186,20 +195,12 @@ export function NewDawgCard(props: NewDawgCardProps) {
       <TextField
         label={WORDS.instructions}
         value={instructions}
-        rows={7}
+        rows={5}
         onChange={set("instructions", setInstructions, false)}
         problem={problem("instructions")}
         note={written("instructions")}
       />
       <div className={styles.uses}>
-        <TextField
-          label={WORDS.handle}
-          value={handle}
-          mono
-          onChange={set("handle", setHandle)}
-          problem={problem("handle")}
-          note={written("handle")}
-        />
         <ToolChips
           tools={tools}
           onChange={(next) => {
@@ -208,15 +209,18 @@ export function NewDawgCard(props: NewDawgCardProps) {
           }}
           problem={problem("tools")}
         />
-        {tools !== "all" && <p className={form.note}>{WORDS.namedTools(tools.join(", "))}</p>}
-        <SkillChips
-          skills={skills}
-          onChange={(next) => {
-            setSkills(next);
-            touch("skills");
-          }}
-          problem={problem("skills")}
-        />
+        {tools !== "all" && <p className={styles.named}>{WORDS.namedTools(tools.join(", "))}</p>}
+        {/* With no skills of the person's, and none named, there is nothing to choose. */}
+        {(skills !== "all" || (skillNames?.length ?? 0) > 0) && (
+          <SkillChips
+            skills={skills}
+            onChange={(next) => {
+              setSkills(next);
+              touch("skills");
+            }}
+            problem={problem("skills")}
+          />
+        )}
       </div>
       {proposal.grants.length > 0 && (
         <fieldset className={card.fieldset}>
@@ -236,8 +240,10 @@ export function NewDawgCard(props: NewDawgCardProps) {
                 <span className={`${card.mark} ${card.markSquare}`} aria-hidden="true">
                   {ticked[index] === true && <Icon name="check" size={12} />}
                 </span>
-                <span className={styles.boxText}>{grantWords(grant)}</span>
-                {grant.why !== "" && <span className={styles.why}>{grant.why}</span>}
+                <span className={styles.boxLine}>
+                  <span className={styles.boxText}>{grantWords(grant)}</span>
+                  {grant.why !== "" && <span className={styles.why}>{grant.why}</span>}
+                </span>
               </label>
             ))}
           </div>
@@ -304,7 +310,9 @@ function NewDawgShown({ proposal, item }: { proposal: DawgProposal; item: Permis
                 <span className={`${card.mark} ${card.markSquare}`} aria-hidden="true">
                   {on && <Icon name="check" size={12} />}
                 </span>
-                <span className={styles.boxText}>{grantWords(grant)}</span>
+                <span className={styles.boxLine}>
+                  <span className={styles.boxText}>{grantWords(grant)}</span>
+                </span>
               </li>
             );
           })}
