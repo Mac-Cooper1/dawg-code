@@ -125,7 +125,7 @@ describe("a handoff that waits", () => {
     const started = h.ofType(scoutRun as string, "turn.started")[0] as LoggedEvent;
     expect(started.payload.dawgRun).toEqual({
       cause: "handoff",
-      from: { id: rex, name: "Rex", sessionId: chat.id },
+      from: { id: rex, name: "Rex", handle: "rex", sessionId: chat.id },
     });
     const told = JSON.stringify(toScout?.messages);
     expect(told).toContain("The next message is from Rex (@rex), another dawg on your team");
@@ -162,11 +162,12 @@ describe("who may hand work to whom", () => {
     await chat.prompt(say("When is the launch?"));
     const card = await asked(chat.id);
     expect(card.dawgGrant).toEqual({
-      from: { id: rex, name: "Rex" },
-      to: { id: scout, name: "Scout" },
+      from: { id: rex, name: "Rex", handle: "rex" },
+      to: { id: scout, name: "Scout", handle: "scout" },
       message: "Find the date.",
     });
-    expect(card.title).toBe("Let Rex hand work to Scout?");
+    // Names need not be unique: the handles say which (review).
+    expect(card.title).toBe("Let Rex (@rex) hand work to Scout (@scout)?");
     expect(card.onceOnly).toBeUndefined();
     expect(card.suggestions).toEqual([]);
     // Nothing was handed over while the person had not answered.

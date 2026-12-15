@@ -18,9 +18,11 @@
  *
  * Pictures are not sent here: a client has them from the roster (`dawg.watch`), by id.
  *
- * This file imports nothing of the protocol's own: common.ts uses it, and dawgs.ts uses common.ts.
+ * This file imports nothing of the protocol's own that uses common.ts: common.ts uses it, and
+ * dawgs.ts uses common.ts.
  */
 import { z } from "zod";
+import { visibleText } from "./visible-text.ts";
 
 /** The same as dawgs.ts's `DAWG_ID_PATTERN`, which this file cannot import. */
 const DawgIdField = z.string().regex(/^d-[0-9a-z]{8}$/);
@@ -50,8 +52,15 @@ export const DawgHopsSchema = z.number().int().min(1).max(DAWG_CHAIN_LIMITS.maxH
 // Fields
 // ---------------------------------------------------------------------------------------------
 
-/** A dawg as a field names it. Its picture is the roster's. */
-export const DawgLabelSchema = z.object({ id: DawgIdField, name: z.string() });
+/**
+ * A dawg as a field names it. Its picture is the roster's. Names need not be unique, so the
+ * engine sends its handle too (review), which a client shows beside the name.
+ */
+export const DawgLabelSchema = z.object({
+  id: DawgIdField,
+  name: z.string(),
+  handle: z.string().optional(),
+});
 export type DawgLabel = z.infer<typeof DawgLabelSchema>;
 
 /**
@@ -108,10 +117,13 @@ export const DawgHandoffGrantParamsSchema = z.object({
   dawgId: z.union([DawgIdField, z.literal("all")]),
 });
 
-/** Cuts what was asked to what a field carries, with an ellipsis where it was cut. */
+/**
+ * What was asked as a field carries it: characters that hide or reorder text written out (review),
+ * and cut, with an ellipsis where it was cut.
+ */
 export function askedText(text: string): string {
   const max = DAWG_CHAIN_LIMITS.askedCharacters;
-  const trimmed = text.trim();
+  const trimmed = visibleText(text.trim());
   if (trimmed.length <= max) return trimmed;
   // Never half of a character written as two code units.
   const end = /[\uD800-\uDBFF]/.test(trimmed.charAt(max - 1)) ? max - 1 : max;

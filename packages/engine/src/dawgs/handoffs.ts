@@ -186,13 +186,9 @@ function text(content: string, isError = false): ToolOutput {
   return { content: [{ type: "text", text: content }], ...(isError ? { isError: true } : {}) };
 }
 
+/** A dawg as a field names it: its handle too, since names need not be unique (review). */
 function labelOf(record: DawgRecord): DawgLabel {
-  return { id: record.id, name: record.name };
-}
-
-function oneLine(value: string, max: number): string {
-  const flat = value.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  return { id: record.id, name: record.name, handle: record.handle };
 }
 
 function clock(time: number): string {
@@ -416,7 +412,7 @@ export class DawgHandoffs {
       toolCallId: ctx.toolCallId,
       toolName: DAWG_SEND,
       input: { to: teammate.handle, message },
-      title: HANDOFFS.cardTitle(sender.name, teammate.name),
+      title: HANDOFFS.cardTitle(labelOf(sender), labelOf(teammate)),
       reason: HANDOFFS.cardWhy(sender.name, teammate.name),
       suggestions: [],
       dawgGrant: { from: labelOf(sender), to: labelOf(teammate), message: askedText(message) },
@@ -508,7 +504,7 @@ export class DawgHandoffs {
           agentId: `handoff-${number}`,
           sessionId: run.id,
           agentType: "dawg",
-          description: oneLine(message, 120),
+          description: visibleLine(message, 120),
           toolCallId: ctx.toolCallId,
           turnId: host.activeTurnId(),
           fork: false,

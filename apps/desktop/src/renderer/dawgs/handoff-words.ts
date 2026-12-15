@@ -3,6 +3,11 @@
  * card, the Tasks pane and the Dawgs settings page. Held to the same rule as ./words.ts by its
  * test: a dawg is called by its name, and the app is "dawg-code".
  */
+/** A dawg as the person is shown it: its name, and its handle where there is one. */
+type Named = { name: string; handle?: string | undefined };
+const named = (dawg: Named) =>
+  dawg.handle === undefined ? dawg.name : `${dawg.name} (@${dawg.handle})`;
+
 export const HANDOFF_WORDS = {
   // The row in the transcript. ---------------------------------------------------------------------
   handedWorkTo: "handed work to",
@@ -32,7 +37,8 @@ export const HANDOFF_WORDS = {
   back: "Back to the chat",
 
   // The first handoff to a teammate. -----------------------------------------------------------------
-  cardTitle: (from: string, to: string) => `Let ${from} hand work to ${to}?`,
+  // Names need not be unique, so the handles say which dawgs these are (review).
+  cardTitle: (from: Named, to: Named) => `Let ${named(from)} hand work to ${named(to)}?`,
   cardWhy: (from: string, to: string) =>
     `${to} works in its own folder, under its own limits. It sees what ${from} wrote here, and nothing else of this chat.`,
   cardHint: (from: string, to: string) =>
@@ -48,7 +54,7 @@ export const HANDOFF_WORDS = {
   saidNo: (note: string) => (note === "" ? "You said no" : `You said no: “${note}”`),
 
   // A teammate's own ask, in the chat that started it. ------------------------------------------------
-  askedBy: (name: string) => `Asked by ${name}`,
+  askedBy: (dawg: Named) => `Asked by ${named(dawg)}`,
   workingFor: (name: string, from: string | null) =>
     from === null ? name : `${name}, working for ${from}`,
 

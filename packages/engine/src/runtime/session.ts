@@ -1724,7 +1724,12 @@ export class SessionRuntime {
       // model hears of them, of the size guideline and of ultracode with the prompt.
       const workflowNotes = await this.#workflowNotes(prompt, options);
       // UserPromptSubmit hooks see the prompt first and may refuse it (it is then never written).
-      const promptNotes = await this.#promptHooks(prompt, options, controller.signal);
+      const promptNotes = await this.#promptHooks(
+        prompt,
+        options,
+        controller.signal,
+        options.dawgRun?.run ?? null,
+      );
       // Phase 6: what changed for a dawg since its last turn in this chat.
       if (this.#dawg !== null) await this.#dawgTurn(this.#dawg);
       // The start of a turn is a safe point for notes: they go before the prompt.
@@ -2297,7 +2302,8 @@ export class SessionRuntime {
               if (this.#pending.has(requestId)) {
                 this.#notify(
                   "permission_prompt",
-                  `${this.#who} needs your permission to use ${toolName}`,
+                  // Phase 6, milestone 6 (review): a teammate's ask is the teammate's.
+                  `${ask.request.dawg?.name ?? this.#who} needs your permission to use ${toolName}`,
                   ask.turnId,
                 );
               }
@@ -4048,6 +4054,8 @@ export class SessionRuntime {
     prompt: Prompt,
     options: SkillPromptOptions,
     signal: AbortSignal,
+    /** Phase 6, milestone 6 (review): a run's prompt, which is another dawg's words. */
+    run: DawgRun | null = null,
   ): Promise<string[]> {
     this.#clearIdleTimer();
     this.#hookStop = false;
@@ -4058,7 +4066,11 @@ export class SessionRuntime {
       command === null
         ? (promptText(prompt.content) ?? "")
         : `/${command.name}${command.args === "" ? "" : ` ${command.args}`}`;
-    const verdict = await this.#hooks.userPromptSubmit({ text, signal });
+    const verdict = await this.#hooks.userPromptSubmit({
+      text,
+      signal,
+      ...(run === null ? {} : { run }),
+    });
     if (verdict.blocked !== null) {
       throw new RuntimeError(
         "InvalidState",

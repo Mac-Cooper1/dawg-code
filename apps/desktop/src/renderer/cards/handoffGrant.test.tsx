@@ -149,4 +149,36 @@ describe.each(THEMES)("the first-handoff card (%s)", (theme) => {
     const asked = screen.getByRole("region", { name: /^Permission needed for Moose:/ });
     expect(within(asked).getByText("Asked by Moose")).toBeInTheDocument();
   });
+
+  // Review: names need not be unique, and what was asked may hide text.
+  it("names each dawg by its handle, and writes out what hides text", () => {
+    const named = permissionRequest({
+      ...GRANT,
+      title: "Let Rex (@rex) hand work to Moose (@moose)?",
+      dawgGrant: {
+        from: { id: REX.id, name: "Rex", handle: "rex" },
+        to: { id: MOOSE.id, name: "Moose", handle: "moose" },
+        message: "Build it\u202e and ship",
+      },
+    });
+    render(theme, permissionItem({ request: named }));
+    const shown = screen.getByRole("region", {
+      name: "Permission needed: Let Rex (@rex) hand work to Moose (@moose)?",
+    });
+    expect(within(shown).getByText("Let Rex (@rex) hand work to Moose (@moose)?")).toBeVisible();
+    const task = within(shown).getByText(/^Build it/);
+    expect(task.textContent).not.toContain("\u202e");
+    expect(task.textContent).toContain("\\u{202e}");
+  });
+
+  it("shows a teammate's own ask under its name and handle", () => {
+    render(
+      theme,
+      permissionItem({
+        request: permissionRequest({ dawg: { id: MOOSE.id, name: "Moose", handle: "moose" } }),
+      }),
+    );
+    const asked = screen.getByRole("region", { name: /^Permission needed for Moose:/ });
+    expect(within(asked).getByText("Asked by Moose (@moose)")).toBeInTheDocument();
+  });
 });

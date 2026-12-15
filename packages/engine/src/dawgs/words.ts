@@ -425,6 +425,11 @@ and only you give one.
 // Handoffs that wait (milestone 6)
 // ---------------------------------------------------------------------------------------------
 
+/** A dawg named to the person: its name, and its handle where there is one, since names repeat. */
+type Named = { name: string; handle?: string | undefined };
+const named = (dawg: Named) =>
+  dawg.handle === undefined ? dawg.name : `${dawg.name} (@${dawg.handle})`;
+
 /** A list of names as a person says it: "Scout", "Scout and Biscuit", "Scout, Biscuit and Moose". */
 export function namesInWords(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
@@ -494,11 +499,16 @@ export const HANDOFFS = {
   waitingFor: (name: string) => `Waiting for ${name}`,
   inLine: (name: string) => `Waiting for ${name} to finish earlier work`,
   handTo: (name: string) => `hand work to ${name}`,
-  cardTitle: (from: string, to: string) => `Let ${from} hand work to ${to}?`,
+  cardTitle: (from: Named, to: Named) => `Let ${named(from)} hand work to ${named(to)}?`,
   cardWhy: (from: string, to: string) =>
     `${to} works in its own folder, under its own limits. It sees what ${from} wrote here, and nothing else of this chat.`,
   /** For the roster's work line when a run asks the person. */
   asks: (name: string, what: string) => `${name}: ${what}`,
+  // In a terminal (review): whose ask it is, and the first-handoff card, handles named.
+  askedBy: (dawg: Named) => `asked by ${named(dawg)}`,
+  cardAsked: (from: string, message: string) => `${from} asked: ${message}`,
+  cardAlways: (from: Named, to: Named) =>
+    `Always lets ${from.name} hand work to ${to.name} from now on, until you take it back in About or with dawg dawgs revoke ${from.handle ?? from.name} --dawg ${to.handle ?? to.name}.`,
 
   // The teammate's own record of it. ----------------------------------------------------------------
   runTitle: (from: string, asked: string) => `For ${from}: ${visibleLine(asked, 80)}`,

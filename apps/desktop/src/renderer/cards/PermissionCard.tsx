@@ -64,7 +64,7 @@ function TeammateLine({
   return (
     <p className={`${styles.agent} ${handoff.teammate}`}>
       {shown !== null && <DawgPicture picture={shown.picture} size={16} dawgId={shown.id} />}
-      <span>{HANDOFF_WORDS.askedBy(shown?.name ?? dawg.name)}</span>
+      <span>{HANDOFF_WORDS.askedBy({ name: shown?.name ?? dawg.name, handle: dawg.handle })}</span>
       {request.agent && <span>· {agentTitle(request.agent)}</span>}
     </p>
   );

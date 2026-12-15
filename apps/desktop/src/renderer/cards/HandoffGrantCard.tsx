@@ -5,7 +5,7 @@
  * limits. Allow once (⏎), Always allow (⌘⏎), which keeps the grant in Rex's record and saves no
  * rule, or No… (esc), with a note for Rex. Only the person answers it: no rule, hook or mode does.
  */
-import type { PermissionResponse } from "@dawg/protocol";
+import { type PermissionResponse, visibleText } from "@dawg/protocol";
 import { useEffect, useId, useRef, useState } from "react";
 import { DawgPicture } from "../dawgs/DawgPicture.tsx";
 import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
@@ -31,7 +31,7 @@ function Duo({ ask }: { ask: Ask }) {
       </svg>
       {to !== null && <DawgPicture picture={to.picture} size={30} dawgId={to.id} />}
       <p className={`${styles.title} ${grant.question}`}>
-        {HANDOFF_WORDS.cardTitle(ask.from.name, ask.to.name)}
+        {HANDOFF_WORDS.cardTitle(ask.from, ask.to)}
       </p>
     </div>
   );
@@ -87,7 +87,7 @@ export function HandoffGrantCard({
     mode === "main"
       ? { primary: once, secondary: always, escape: openNo }
       : { primary: null, secondary: sayNo, escape: back };
-  const title = HANDOFF_WORDS.cardTitle(ask.from.name, ask.to.name);
+  const title = HANDOFF_WORDS.cardTitle(ask.from, ask.to);
 
   return (
     <DecisionFrame
@@ -97,7 +97,8 @@ export function HandoffGrantCard({
       shortcuts={sent ? null : shortcuts}
     >
       <Duo ask={ask} />
-      <p className={grant.task}>{ask.message}</p>
+      {/* Review: what hides or reorders text is written out, whatever the engine sent. */}
+      <p className={grant.task}>{visibleText(ask.message)}</p>
       <p className={styles.why}>{HANDOFF_WORDS.cardWhy(ask.from.name, ask.to.name)}</p>
       {mode === "main" ? (
         <div className={styles.stack}>

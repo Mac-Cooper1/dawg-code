@@ -38,6 +38,7 @@ import {
 import {
   type CompatSource,
   type ContentPart,
+  type DawgRun,
   type ElicitationContent,
   type ElicitationField,
   type ElicitationResponse,
@@ -796,10 +797,30 @@ export class SessionHooks {
     return { ...effects, updatedOutput: updatedToolOutput(call.toolName, given) };
   }
 
-  async userPromptSubmit(prompt: { text: string; signal: AbortSignal }): Promise<PromptVerdict> {
+  async userPromptSubmit(prompt: {
+    text: string;
+    signal: AbortSignal;
+    /**
+     * Added (Phase 6, milestone 6, review): the prompt is a dawg's run, nobody's typing: hooks are
+     * told whose words it is (`dawg_run`), never the person's.
+     */
+    run?: DawgRun;
+  }): Promise<PromptVerdict> {
+    const { run } = prompt;
+    const from = run?.from ?? null;
     const ran = await this.#run("UserPromptSubmit", {
       matchValue: null,
-      fields: { prompt: prompt.text },
+      fields: {
+        prompt: prompt.text,
+        ...(run === undefined
+          ? {}
+          : {
+              dawg_run: {
+                cause: run.cause,
+                from: from === null ? null : { name: from.name, handle: from.handle ?? null },
+              },
+            }),
+      },
       turnId: null,
       toolCallId: null,
       signal: prompt.signal,

@@ -5,7 +5,7 @@
  * Biscuit", with a line from Rex's picture to each teammate. Pure, so the rules are tested without
  * rendering.
  */
-import type { DawgLabel, SubagentInfo } from "@dawg/protocol";
+import { type DawgLabel, type SubagentInfo, visibleText } from "@dawg/protocol";
 import type { PermissionItem, ToolCallItem, TranscriptItem } from "../state/types.ts";
 
 /** The tool a dawg hands work to a teammate with (engine dawgs/team.ts). */
@@ -47,9 +47,10 @@ export function teammateName(item: ToolCallItem): string {
 /** What was asked: as the engine kept it, or the call's message. */
 export function askedOf(item: ToolCallItem): string {
   const asked = item.agent?.dawg?.asked;
-  if (asked !== undefined) return asked;
+  // Review: what hides or reorders text is written out, the call's own words included.
+  if (asked !== undefined) return visibleText(asked);
   const message = item.input.message;
-  return typeof message === "string" ? message.trim() : "";
+  return typeof message === "string" ? visibleText(message.trim()) : "";
 }
 
 function hidden(item: ToolCallItem, permissions: ReadonlyMap<string, PermissionItem>): boolean {

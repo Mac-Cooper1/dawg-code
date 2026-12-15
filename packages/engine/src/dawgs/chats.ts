@@ -28,6 +28,7 @@ import {
   type ForkPoint,
   type PermissionMode,
   type SessionSummary,
+  visibleText,
 } from "@dawg/protocol";
 import { mapEffort } from "../agents/manager.ts";
 import type { RequestPriority } from "../contracts/model.ts";
@@ -759,8 +760,9 @@ export class DawgChats implements HandoffTeam {
       entry.outcome === "failed"
         ? HANDOFFS.ended.failed(entry.why ?? "")
         : HANDOFFS.ended[entry.outcome];
-    // Quoted line by line, so what was asked cannot pass for an entry of the log's own.
-    const asked = entry.asked
+    // Quoted line by line, so what was asked cannot pass for an entry of the log's own, with what
+    // hides or reorders text written out (review).
+    const asked = visibleText(entry.asked)
       .split(/\r\n?|\n/)
       .map((line) => `> ${line}`)
       .join("\n");

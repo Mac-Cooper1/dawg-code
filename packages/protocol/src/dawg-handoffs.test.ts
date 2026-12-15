@@ -96,6 +96,11 @@ describe("handoffs in the protocol", () => {
     expect(DawgSettingsSchema.parse({ order: [] }).hopsPerChain).toBeUndefined();
   });
 
+  it("writes out what hides or reorders text in what was asked (review)", () => {
+    expect(askedText("Pay\u202e Rex")).toBe("Pay\\u{202e} Rex");
+    expect(askedText("a\u200bb")).not.toContain("\u200b");
+  });
+
   it("cuts what was asked without splitting a character", () => {
     const max = DAWG_CHAIN_LIMITS.askedCharacters;
     expect(askedText("  short  ")).toBe("short");
