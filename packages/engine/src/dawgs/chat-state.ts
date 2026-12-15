@@ -57,6 +57,13 @@ const ChatStateSchema = z.object({
   /** The record's, when the chat last took them: one changed since is the person's newer word. */
   model: z.string().nullable(),
   effort: EffortSchema.nullable(),
+  /**
+   * Milestone 5: the changes to memory made in this chat, by id, as its transcript last told them
+   * (true: undone), so one undone while it was closed is told when it opens.
+   */
+  told: z.record(z.string().max(64), z.boolean()).optional(),
+  /** Milestone 5: the index's size when the chat was last told to tidy it; null while it is not near. */
+  tidy: z.object({ lines: z.number().int(), bytes: z.number().int() }).nullable().optional(),
 });
 export type ChatState = z.infer<typeof ChatStateSchema>;
 

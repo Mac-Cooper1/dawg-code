@@ -1043,6 +1043,13 @@ export class FakeEngine {
         open.add(id);
         return this.snapshotOf(id);
       },
+      // Phase 6, milestone 5: a dawg's memory, as the mock engine has it.
+      "dawg.memory": (params) => this.dawgs.memory.view(params.dawgId),
+      "dawg.memory.read": (params) => this.dawgs.memory.read(params),
+      "dawg.memory.write": (params) => this.dawgs.memory.write(params),
+      "dawg.memory.undo": (params) => this.dawgs.memory.undo(params),
+      "dawg.about": () => this.dawgs.memory.about(),
+      "dawg.setAbout": (params) => this.dawgs.memory.setAbout(params),
       // Round 5: no WorktreeCreate or WorktreeRemove hooks: git makes and removes worktrees.
       "worktreeHooks.create": () => ({ path: null, waitingForApproval: false }),
       "worktreeHooks.remove": () => ({ handled: false, removed: false, reason: null }),

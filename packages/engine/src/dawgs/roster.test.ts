@@ -44,7 +44,8 @@ function applied(answer: DawgListResult, events: readonly RosterEvent[]) {
   for (const dawg of [...answer.dawgs, ...answer.unreadable]) dawgs.set(dawg.id, dawg);
   for (const { event, payload } of events) {
     if (event === "dawg.removed") dawgs.delete(payload.dawgId);
-    else dawgs.set(payload.dawgId, payload.dawg ?? payload.unreadable);
+    else if (event === "dawg.updated")
+      dawgs.set(payload.dawgId, payload.dawg ?? payload.unreadable);
   }
   return dawgs;
 }

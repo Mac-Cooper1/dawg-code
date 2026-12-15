@@ -46,6 +46,7 @@ import { contextText, helpText } from "./commands.ts";
 import { mockSetupItems, sortReportItems } from "./compat.ts";
 import { MockDawgChats } from "./dawg-chats.ts";
 import { MockDawgGrants } from "./dawg-grants.ts";
+import { rememberTurn, toRemember } from "./dawg-memory.ts";
 import { asksForProposal, checkedMockAnswer, proposalTurn } from "./dawg-proposals.ts";
 import { mockTeamGrants } from "./dawg-team.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "./dawgs.ts";
@@ -172,6 +173,11 @@ class Engine implements MockEngine {
     this.#agentFiles = new MockSubagentFiles(options.homeDir);
     this.#memory = new MockMemory(options.homeDir, () => this.#clock.now());
     this.#dawgs = new MockDawgs(() => this.#clock.now(), options.dawgs ?? null);
+    // Phase 6, milestone 5: an undo is told in the chat where the change was made.
+    this.#dawgs.tellChat = (sessionId, dawgId, change) =>
+      this.#sessions
+        .get(sessionId)
+        ?.emit("memory.changed", { turnId: null, toolCallId: null, dawgId, change });
     if (options.dawgs !== undefined && options.dawgs !== null) {
       this.#dawgGrants.seed(mockTeamGrants(options.homeDir));
     }
@@ -685,6 +691,13 @@ class Engine implements MockEngine {
       // Milestone 9: a dawg as files; the yes to an import is `dawg.create`.
       "dawg.export": (params) => this.#dawgs.export(params),
       "dawg.importPreview": (params) => this.#dawgs.importPreview(params),
+      // Phase 6, milestone 5: a dawg's memory, and About you (dawg-memory.ts).
+      "dawg.memory": (params) => this.#dawgs.memory.view(params.dawgId),
+      "dawg.memory.read": (params) => this.#dawgs.memory.read(params),
+      "dawg.memory.write": (params) => this.#dawgs.memory.write(params),
+      "dawg.memory.undo": (params) => this.#dawgs.memory.undo(params),
+      "dawg.about": () => this.#dawgs.memory.about(),
+      "dawg.setAbout": (params) => this.#dawgs.memory.setAbout(params),
       // Milestone 3: grants, for a dawg that is there.
       "dawg.grant": (params) => {
         this.#dawgs.get(params.dawgId);
@@ -898,6 +911,12 @@ class Engine implements MockEngine {
       // Phase 6, milestone 9: a dawg suggests a dawg, or a change to itself (dawg-proposals.ts).
       const dawgs = { ...this.#dawgs.proposals(), homeDir: this.#homeDir };
       const { turnId, steps } = proposalTurn(session, this.#pace.speed, text, proposing, dawgs);
+      this.#play(session, steps);
+      return { turnId };
+    }
+    if (session.settings.dawg !== undefined && toRemember(text) !== null) {
+      // Phase 6, milestone 5: a dawg told to remember something writes it down (dawg-memory.ts).
+      const { turnId, steps } = rememberTurn(session, this.#pace.speed, text, this.#dawgs.memory);
       this.#play(session, steps);
       return { turnId };
     }

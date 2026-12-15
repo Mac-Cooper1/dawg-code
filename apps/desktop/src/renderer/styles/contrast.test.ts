@@ -229,6 +229,18 @@ const PAIRS: Pair[] = [
   { fg: "ink", bg: "amber-bg over panel", min: TEXT, where: "a proposal's written-out note" },
   { fg: "amber", bg: "amber-bg over panel", min: UI, where: "the written-out note's mark" },
   { fg: "panel", bg: "acc-text", min: UI, where: "a ticked grant's check" },
+  // Phase 6, milestone 5: the "Remembered" line in a chat, struck through once undone; in the
+  // Memory view, its pages hovered and chosen, "New today", code in a note, and a note that
+  // changed since it was opened.
+  ...onEach("ink", ["hover over bg"], TEXT, "the Remembered line's word, and code in a note"),
+  ...onEach("ink-2", ["hover over bg"], TEXT, "the Remembered line, and a hovered page's name"),
+  ...onEach("ink-3", ["hover over bg"], TEXT, "a forgotten line, struck through"),
+  ...onEach("ink-2", ["hover over bg"], TEXT, "the New today tag"),
+  { fg: "ink", bg: "active over bg", min: TEXT, where: "the page of the Memory view that shows" },
+  { fg: "ink-3", bg: "active over bg", min: UI, where: "the icon of the page that shows" },
+  { fg: "amber", bg: "amber-bg over bg", min: TEXT, where: "a note changed since it was opened" },
+  { fg: "ink-2", bg: "amber-bg over bg", min: TEXT, where: "what the person wrote, folded" },
+  { fg: "ink", bg: "amber-bg over bg", min: TEXT, where: "what the person wrote, open" },
 ];
 
 /** Under Increase contrast, lines and borders are strong enough to find a control by its edge. */

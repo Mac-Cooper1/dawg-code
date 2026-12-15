@@ -16,6 +16,7 @@ import type {
 } from "../common.ts";
 import { PROTOCOL_VERSION } from "../common.ts";
 import type { DawgEditProposal, DawgProposal } from "../dawg-proposals.ts";
+import type { DawgMemoryChange } from "../dawg-memory.ts";
 import type { Dawg, DawgStartingRole, UnreadableDawg } from "../dawgs.ts";
 import type { EventName, EventPayloadInput } from "../events.ts";
 import type { McpServerInfo } from "../mcp.ts";
@@ -860,6 +861,19 @@ const chat: SessionSummary = {
   dawg: { id: dawg.id, main: true },
 };
 
+/** Phase 6, milestone 5: a change to a dawg's memory, made in its main chat. */
+const memoryChange: DawgMemoryChange = {
+  id: "c-0a1b2c3d4e5f",
+  time: 1_700_000_000_000,
+  note: "MEMORY.md",
+  kind: "added",
+  line: "You want release notes in the past tense.",
+  about: "line",
+  chat: { sessionId: "s1", title: "Notes for 0.9" },
+  undone: false,
+  cannotUndo: null,
+};
+const noteVersion = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
 const dawgSamples = {
   "dawg.list": {
     params: {},
@@ -987,6 +1001,76 @@ const dawgSamples = {
     result: { proposal: { ...dawgProposal, by: null, grants: [] } },
     badParams: { folder: 7 },
     badResult: { proposal: { ...dawgProposal, picture: { kind: "image" } } },
+  },
+  // Milestone 5 (dawg-memory.ts).
+  "dawg.memory": {
+    params: { dawgId: dawg.id },
+    result: {
+      index: { name: "MEMORY.md", bytes: 412 },
+      notes: [{ name: "release-notes.md", bytes: 1_200 }],
+      unlisted: 0,
+      days: ["2026-12-15", "2026-12-11"],
+      changes: [
+        memoryChange,
+        {
+          ...memoryChange,
+          id: "c-1a2b3c4d5e6f",
+          note: "release-notes.md",
+          kind: "changed" as const,
+          line: "release-notes.md changed",
+          about: "note" as const,
+          chat: undefined,
+          person: true,
+          undone: true,
+        },
+        {
+          ...memoryChange,
+          id: "c-2a2b3c4d5e6f",
+          note: "n01.md",
+          notes: ["n01.md", "n02.md", "n03.md", "n04.md"],
+          kind: "changed" as const,
+          line: "4 notes changed",
+          about: "note" as const,
+          chat: undefined,
+          outside: true,
+          undoLeaves:
+            "Undo puts back the others, and leaves n04.md as it is: its text was too long to keep.",
+        },
+      ],
+      problem: null,
+    },
+    badParams: { dawgId: "rex" },
+    badResult: { index: null, notes: [], unlisted: 0, days: ["yesterday"], changes: [], problem: null },
+  },
+  "dawg.memory.read": {
+    params: { dawgId: dawg.id, page: { kind: "day" as const, day: "2026-12-15" } },
+    result: { text: "# 10:41 Notes for 0.9\n\nPlanned the notes.\n", version: noteVersion, problem: null },
+    badParams: { dawgId: dawg.id, page: { kind: "note", name: "../dawg.json" } },
+    badResult: { text: "", problem: null },
+  },
+  "dawg.memory.write": {
+    params: { dawgId: dawg.id, name: "MEMORY.md", text: "- You ship on Fridays.\n", version: "none" },
+    result: { written: true, text: "- You ship on Fridays.\n", version: noteVersion, change: memoryChange },
+    badParams: { dawgId: dawg.id, name: ".hidden", text: "", version: "none" },
+    badResult: { written: true, version: noteVersion },
+  },
+  "dawg.memory.undo": {
+    params: { dawgId: dawg.id, changeId: memoryChange.id, undone: false },
+    result: { change: { ...memoryChange, undone: true } },
+    badParams: { dawgId: dawg.id, changeId: "1" },
+    badResult: { change: { ...memoryChange, kind: "moved" } },
+  },
+  "dawg.about": {
+    params: {},
+    result: { text: "I make Tally, an app that splits a bill.", version: noteVersion, problem: null },
+    badParams: [],
+    badResult: { text: 4, version: noteVersion, problem: null },
+  },
+  "dawg.setAbout": {
+    params: { text: "Plain and short, please.", version: noteVersion },
+    result: { written: false, text: "Dates day first.", version: noteVersion },
+    badParams: { text: "Plain and short, please." },
+    badResult: { written: "no", text: null, version: noteVersion },
   },
   "dawg.grant": {
     params: {
@@ -2153,6 +2237,14 @@ export const eventSamples: EventSamples = {
   "dawg.removed": {
     payload: { ...dawgBase, seq: 2 },
     bad: { ...dawgBase, dawgId: "" },
+  },
+  "memory.changed": {
+    payload: { ...base, turnId: "t1", toolCallId: "c1", dawgId: dawg.id, change: memoryChange },
+    bad: { ...base, turnId: "t1", toolCallId: null, change: memoryChange },
+  },
+  "dawg.memoryChanged": {
+    payload: { ...dawgBase, seq: 3 },
+    bad: { ...dawgBase, seq: 0 },
   },
   error: {
     payload: { ...base, turnId: null, error: errorInfo },

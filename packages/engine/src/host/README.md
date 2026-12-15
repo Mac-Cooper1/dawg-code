@@ -68,6 +68,11 @@ proposal (`PermissionRequest.dawg`, `.dawgEdit`) before the chat gets it, as `da
 its own: a refused field is `InvalidParams` with `data.field` and the card stays open
 (`../dawgs/proposals.ts`). `dawg.export` and `dawg.importPreview` are `../dawgs/transfer.ts`.
 
+Milestone 5: `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memory.undo`,
+`dawg.about` and `dawg.setAbout` are the engine's memory book (`../dawgs/memory-book.ts`), one per
+engine. An undo reaches the chat the change was made in when it is open in this engine, on every
+connection holding it (`memory.changed`); the roster's watchers hear `dawg.memoryChanged`.
+
 `dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
 (`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their
 next call. `dawg.get` answers with the grants, a folder that is gone or became a link marked

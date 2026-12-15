@@ -11,15 +11,17 @@
  */
 import {
   type Dawg,
+  type DawgMemoryChange,
   EVENT_NAMES,
   type EventName,
+  type MethodResult,
   ROSTER_EVENT_NAMES,
   type RosterEvent,
   type RosterEventName,
   type SessionEventName,
   type SessionSnapshot,
 } from "@dawg/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MOCK_MODELS } from "../../shared/mock-models.ts";
 import { headline } from "../dawgs/headline.ts";
 import { selectRoster } from "../dawgs/select.ts";
@@ -36,6 +38,7 @@ import {
   T0,
 } from "./__fixtures__/streams.ts";
 import { makeWorkflowRun } from "./__fixtures__/workflows.ts";
+import { createMemoryRuntime, type MemoryState, NO_DAWG_MEMORY } from "./dawg-memory.ts";
 import { applyList, applyRosterEvent, type DawgsState, NO_DAWGS } from "./dawgs.ts";
 import { selectPullRequest } from "./pull-requests.ts";
 import { emptyEngineSlice, reduceAll } from "./reducer.ts";
@@ -161,6 +164,11 @@ const compactionStarted = (s: Stream) =>
 interface RosterScenario {
   shows: string;
   event: RosterEvent;
+  /**
+   * Milestone 5: shown in the dawg's Memory view, which reads its notes again, rather than on the
+   * roster (the test of the Memory view below).
+   */
+  memory?: true;
 }
 
 const AT = T0 + 1000;
@@ -224,7 +232,27 @@ const ROSTER: Record<RosterEventName, RosterScenario[]> = {
       event: { event: "dawg.removed", payload: { dawgId: "d-rex00000", seq: 2, time: AT } },
     },
   ],
+  "dawg.memoryChanged": [
+    {
+      shows: "the Memory view that shows the dawg, with its notes and changes read again",
+      event: { event: "dawg.memoryChanged", payload: { dawgId: "d-rex00000", seq: 2, time: AT } },
+      memory: true,
+    },
+  ],
 };
+
+/** Milestone 5: a change to Rex's memory, made in a chat, as the engine tells it. */
+const remembered = (undone = false): DawgMemoryChange => ({
+  id: "c-000000000001",
+  time: AT,
+  note: "MEMORY.md",
+  kind: "added",
+  line: "You want release notes in the past tense.",
+  about: "line",
+  chat: { sessionId: ID, title: "Notes for 0.9" },
+  undone,
+  cannotUndo: null,
+});
 
 const COVERAGE: Record<SessionEventName, Scenario[]> & Record<RosterEventName, RosterScenario[]> = {
   ...ROSTER,
@@ -599,6 +627,39 @@ const COVERAGE: Record<SessionEventName, Scenario[]> & Record<RosterEventName, R
         }),
     },
   ],
+  // Phase 6, milestone 5: a dawg's chat remembered something, and an undo of it.
+  "memory.changed": [
+    {
+      shows: { view: "transcript", what: "the line that says what was remembered, with Undo" },
+      before: running,
+      event: (s) =>
+        s.emit("memory.changed", {
+          turnId: "t1",
+          toolCallId: "c1",
+          dawgId: "d-rex00000",
+          change: remembered(),
+        }),
+    },
+    {
+      shows: { view: "transcript", what: "the same line, forgotten, with Remember it" },
+      before: (s) => {
+        running(s);
+        s.emit("memory.changed", {
+          turnId: "t1",
+          toolCallId: "c1",
+          dawgId: "d-rex00000",
+          change: remembered(),
+        });
+      },
+      event: (s) =>
+        s.emit("memory.changed", {
+          turnId: null,
+          toolCallId: null,
+          dawgId: "d-rex00000",
+          change: remembered(true),
+        }),
+    },
+  ],
   "hook.skipped": [
     {
       shows: { view: "transcript", what: "the quiet line about hooks waiting for approval" },
@@ -909,7 +970,7 @@ describe("every protocol event has a visible representation", () => {
   });
 
   const roster = ROSTER_EVENT_NAMES.flatMap((name) =>
-    ROSTER[name].map((scenario) => ({ name, scenario })),
+    ROSTER[name].flatMap((scenario) => (scenario.memory ? [] : [{ name, scenario }])),
   );
   it.each(roster)("$name: the Dawgs side shows $scenario.shows", ({ name, scenario }) => {
     expect(scenario.event.event).toBe(name);
@@ -926,6 +987,53 @@ describe("every protocol event has a visible representation", () => {
         headline: headline(Object.values(dawgs.dawgs)),
       });
     expect(shown(after)).not.toBe(shown(before));
+  });
+
+  const memoryEvents = ROSTER_EVENT_NAMES.flatMap((name) =>
+    ROSTER[name].flatMap((scenario) => (scenario.memory ? [{ name, scenario }] : [])),
+  );
+  it.each(memoryEvents)("$name: $scenario.shows", async ({ name, scenario }) => {
+    expect(scenario.event.event).toBe(name);
+    // Rex's Memory view shows, read before the change.
+    const listing = (changes: DawgMemoryChange[]): MethodResult<"dawg.memory"> => ({
+      index: { name: "MEMORY.md", bytes: 10 },
+      notes: [],
+      unlisted: 0,
+      days: [],
+      changes,
+      problem: null,
+    });
+    let memory: MemoryState = {
+      about: null,
+      dawgs: {
+        "d-rex00000": {
+          ...NO_DAWG_MEMORY,
+          listing: listing([]),
+          texts: { "note:MEMORY.md": { text: "", version: "none", problem: null } },
+        },
+      },
+    };
+    const before = memory;
+    const runtime = createMemoryRuntime({
+      get: () => memory,
+      set: (next) => {
+        memory = next;
+      },
+      request: (async (method: string) =>
+        method === "dawg.memory"
+          ? listing([remembered()])
+          : {
+              text: "- You want release notes in the past tense.\n",
+              version: "v2",
+              problem: null,
+            }) as never,
+      sentence: String,
+      shown: () => "d-rex00000",
+    });
+    runtime.heard(scenario.event);
+    await vi.waitFor(() => expect(memory.dawgs["d-rex00000"]?.listing?.changes).toHaveLength(1));
+    expect(memory.dawgs["d-rex00000"]?.texts["note:MEMORY.md"]?.version).toBe("v2");
+    expect(memory).not.toEqual(before);
   });
 
   it("keeps the roster's events out of the sessions", () => {

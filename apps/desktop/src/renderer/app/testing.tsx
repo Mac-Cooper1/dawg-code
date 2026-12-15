@@ -274,6 +274,14 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     cancelImport: vi.fn(),
     exportDawg: vi.fn(async () => null),
     answerDawgProposal: vi.fn(async () => null),
+    // Phase 6, milestone 5: the Memory view.
+    openMemoryPage: vi.fn(),
+    editMemory: vi.fn(),
+    changeMemoryDraft: vi.fn(),
+    cancelMemoryEdit: vi.fn(),
+    saveMemory: vi.fn(done),
+    readDawgMemory: vi.fn(done),
+    undoDawgMemory: vi.fn(async () => null),
   };
 
   const base = initialAppState(HOME);

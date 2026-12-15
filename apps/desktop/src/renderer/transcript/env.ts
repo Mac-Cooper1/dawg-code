@@ -32,4 +32,12 @@ export interface TranscriptEnv {
    * nowhere to show it (inside an agent's transcript); the button is hidden then.
    */
   openSubagent: ((agentId: string) => void) | null;
+  /**
+   * Phase 6, milestone 5: undoes what a dawg remembered, or puts it back, from its line. Resolves
+   * with the engine's words when it refused, else null. Null where it cannot be done; the
+   * button is hidden then.
+   */
+  undoMemory:
+    | ((dawgId: string, changeId: string, undone: boolean) => Promise<string | null>)
+    | null;
 }
