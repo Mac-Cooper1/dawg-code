@@ -13,6 +13,8 @@ import type { Shortcut } from "./keys.ts";
 export const COMMAND_GROUPS = [
   "Sessions",
   "This session",
+  // Phase 6.
+  "Dawgs",
   "Composer",
   "Decision cards",
   "Panes",
@@ -47,7 +49,10 @@ export type ShortcutScope =
   | "files"
   | "terminal"
   | "settings"
-  | "regions";
+  | "regions"
+  // Phase 6: the roster's rows, and its search field.
+  | "roster"
+  | "roster-search";
 
 /** Said after a shortcut that works only in one place: "In the message field". */
 export const SCOPE_LABELS: Readonly<Record<ShortcutScope, string | null>> = {
@@ -69,6 +74,8 @@ export const SCOPE_LABELS: Readonly<Record<ShortcutScope, string | null>> = {
   terminal: "In the terminal",
   settings: "In Settings, outside a text field",
   regions: "Anywhere but a dialog or menu",
+  roster: "On a dawg in the sidebar",
+  "roster-search": "In the dawgs search field",
 };
 
 export interface CommandShortcut {

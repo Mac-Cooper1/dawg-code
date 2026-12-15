@@ -1,0 +1,107 @@
+/**
+ * What the Dawgs tab shows, from the state (Phase 6, milestone 4). Memoised as the sessions'
+ * selectors are (state/selectors.ts), so a chat's streamed words re-render nothing here.
+ */
+import type { Dawg, DawgState, SessionSummary, UnreadableDawg } from "@dawg/protocol";
+import { type DawgsState, rosterOrder, shownChat } from "../state/dawgs.ts";
+import { createKeyedMemo, stable } from "../state/memo.ts";
+import { selectSessionTitleBar } from "../state/selectors.ts";
+import type { AppStore, TitleBarView } from "../state/types.ts";
+import { STATE_NAMES, WORDS } from "./words.ts";
+
+/** One line of the roster: a dawg, or a folder that cannot be read. */
+export type RosterEntry =
+  | { kind: "dawg"; id: string; dawg: Dawg }
+  | { kind: "unreadable"; id: string; dawg: UnreadableDawg };
+
+const rosterMemo = createKeyedMemo<readonly RosterEntry[]>(2);
+
+/** Every dawg in the person's order. */
+export function selectRoster(state: Pick<AppStore, "dawgs">): readonly RosterEntry[] {
+  const { dawgs, unreadable, made, order } = state.dawgs;
+  return rosterMemo.get("roster", [dawgs, unreadable, made, order], () =>
+    rosterOrder({ made, order }).flatMap((id): RosterEntry[] => {
+      const dawg = dawgs[id];
+      if (dawg !== undefined) return [{ kind: "dawg", id, dawg }];
+      const broken = unreadable[id];
+      return broken === undefined ? [] : [{ kind: "unreadable", id, dawg: broken }];
+    }),
+  );
+}
+
+/** Those whose name or role holds what was typed. */
+export function matching(entries: readonly RosterEntry[], search: string): readonly RosterEntry[] {
+  const query = search.trim().toLowerCase();
+  if (query === "") return entries;
+  return entries.filter((entry) => {
+    const role = entry.kind === "dawg" ? entry.dawg.role : "";
+    return `${entryName(entry)} ${role}`.toLowerCase().includes(query);
+  });
+}
+
+export function entryName(entry: RosterEntry): string {
+  return entry.dawg.name ?? WORDS.unnamed;
+}
+
+/** Why it waits or what it does, in the words under its name. Null while it rests. */
+export function stateLine(dawg: Pick<Dawg, "state" | "stateDetail">): string | null {
+  const { state, stateDetail } = dawg;
+  if (state === "resting") return null;
+  if (state === "needs-you") return WORDS.needs(stateDetail);
+  return (state === "paused" ? null : stateDetail) ?? STATE_NAMES[state];
+}
+
+/** How a line about a state is coloured. */
+export function toneOf(state: DawgState): "need" | "failed" | "work" | undefined {
+  if (state === "needs-you") return "need";
+  if (state === "failed") return "failed";
+  return state === "working" ? "work" : undefined;
+}
+
+/** A dawg read out: "Scout, Researcher, Needs you: open a new site". */
+export function readOut(dawg: Dawg): string {
+  const state = STATE_NAMES[dawg.state];
+  const line = stateLine(dawg);
+  const said =
+    line === null || line === state ? state : line.startsWith(state) ? line : `${state}: ${line}`;
+  return [dawg.name, dawg.role, said].join(", ");
+}
+
+const titleMemo = createKeyedMemo<TitleBarView>(2);
+
+/** The title bar on the Dawgs side: the tab's name, and the panes' buttons while a chat shows. */
+export function selectDawgsTitleBar(state: AppStore): TitleBarView {
+  const chat = selectSessionTitleBar(state, shownChat(state.layout));
+  return titleMemo.get("title", [chat], (previous) =>
+    stable(previous, {
+      ...chat,
+      title: WORDS.tab,
+      projectName: null,
+      worktreeLabel: null,
+      worktreeTitle: null,
+      agentName: null,
+    }),
+  );
+}
+
+export interface ChatRow {
+  id: string;
+  name: string;
+  main: boolean;
+}
+
+/** A dawg's chats for the menu: the main one first, then the others by their latest activity. */
+export function chatRows(
+  dawgs: Pick<DawgsState, "chats" | "mainChats">,
+  dawgId: string,
+): readonly ChatRow[] {
+  const listed: readonly SessionSummary[] = dawgs.chats[dawgId] ?? [];
+  const main = dawgs.mainChats[dawgId];
+  const isMain = (chat: SessionSummary) =>
+    main === undefined ? chat.dawg?.main === true : chat.id === main;
+  const others = listed.filter((chat) => !isMain(chat) && !chat.archived);
+  return [
+    { id: main ?? "main", name: WORDS.mainChat, main: true },
+    ...others.map(({ id, title }) => ({ id, name: title ?? WORDS.untitledChat, main: false })),
+  ];
+}

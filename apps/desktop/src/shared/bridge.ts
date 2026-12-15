@@ -180,6 +180,24 @@ export const SavedSplitSchema = z.object({
 });
 export type SavedSplit = z.infer<typeof SavedSplitSchema>;
 
+/**
+ * Phase 6: where the Dawgs side of a window was. An older dawg-code drops it and opens on the
+ * sessions, which is what a window without it does.
+ */
+export const SavedDawgsSchema = z.object({
+  /** The Dawgs side was showing, and not the sessions. */
+  shown: z.boolean().default(false),
+  /** The dawg whose page was open; null for All dawgs. */
+  dawgId: z.string().min(1).max(64).nullable().default(null),
+  /** Which view of it. A name from a newer dawg-code is read as the chat. */
+  page: z.string().max(32).default("chat"),
+  /** The chat that was open, where it was not the dawg's main one. */
+  chatId: z.string().min(1).max(200).nullable().default(null),
+  /** For the unsent words in `composers`: which dawg's chat each of these sessions is. */
+  chatOwners: z.record(z.string(), z.string()).default({}),
+});
+export type SavedDawgs = z.infer<typeof SavedDawgsSchema>;
+
 /** What a window remembers between launches. Saved by the renderer, debounced. */
 export const WindowStateSchema = z.object({
   sidebarOpen: z.boolean().default(true),
@@ -205,6 +223,8 @@ export const WindowStateSchema = z.object({
   composers: z.record(z.string(), SavedComposerSchema).default({}),
   /** Round 6: the split view, or null for one session. */
   split: SavedSplitSchema.nullable().default(null),
+  /** Phase 6: the Dawgs side. */
+  dawgs: SavedDawgsSchema.optional(),
 });
 export type WindowState = z.infer<typeof WindowStateSchema>;
 

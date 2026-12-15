@@ -1,0 +1,374 @@
+/* All dawgs and the first visit (mockup .all, .say, .grid, .dc, .fv, .fvc). */
+
+.page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.all {
+  max-width: 1112px;
+  margin: 0 auto;
+  padding: 40px 40px 48px;
+}
+
+.headline {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.who {
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+.who[data-tone="need"] {
+  color: var(--amber);
+}
+
+.who[data-tone="failed"] {
+  color: var(--red);
+}
+
+.who:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+/* Three across at full width, fewer in a narrow window. */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 16px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  --ring: var(--panel);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 232px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-2xl);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+
+.card:hover {
+  border-color: var(--line-2);
+}
+
+.card[data-tone="need"] {
+  border-color: var(--amber);
+}
+
+.card[data-tone="failed"] {
+  border-color: var(--red);
+}
+
+/* The whole card opens the dawg; its buttons lie over this one. */
+.hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+}
+
+.hit:focus-visible {
+  outline-offset: -2px;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 18px 0;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+}
+
+.name {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.role {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+
+.description {
+  flex: 1;
+  margin: 0;
+  padding: 14px 18px 16px;
+  color: var(--ink-2);
+  line-height: 1.5;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 10px 0 18px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.foot[data-tone="work"] {
+  color: var(--ink-2);
+}
+
+.foot[data-tone="need"] {
+  background: var(--amber-bg);
+  border-top-color: transparent;
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.foot[data-tone="failed"] {
+  background: var(--red-bg);
+  border-top-color: transparent;
+  color: var(--red);
+  font-weight: 600;
+}
+
+.line {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.foot .button {
+  position: relative;
+  z-index: 2;
+}
+
+/* A folder that cannot be read, with what is wrong. */
+.broken {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-lg);
+  background: var(--hover);
+  color: var(--ink-3);
+}
+
+/* The last card makes a new one. */
+.add {
+  composes: card;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border-style: dashed;
+  border-color: var(--line-2);
+  background: none;
+  box-shadow: none;
+  color: var(--ink-2);
+  text-align: center;
+}
+
+.add:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.plus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-xl);
+  background: var(--hover);
+}
+
+.addTitle {
+  display: block;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* Past eleven the cards get smaller, four across. */
+.many {
+  composes: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 22px;
+}
+
+.many .card,
+.many .add {
+  min-height: 128px;
+  border-radius: var(--radius-xl);
+}
+
+.many .top {
+  gap: 12px;
+  padding: 12px 12px 0;
+}
+
+.many .name {
+  font-size: 14px;
+}
+
+.many .role {
+  font-size: var(--text-sm);
+}
+
+.many .description {
+  min-height: 55px;
+  padding: 9px 12px 10px;
+  font-size: var(--text-sm);
+  line-height: 18px;
+}
+
+.many .description > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.many .foot {
+  min-height: 30px;
+  padding: 0 6px 0 12px;
+  font-size: var(--text-sm);
+}
+
+.many .foot .button {
+  height: 22px;
+  padding: 0 7px;
+  font-size: var(--text-xs);
+}
+
+/* The roster on its way, or not to be had. */
+.waiting {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px;
+  text-align: center;
+  color: var(--ink-3);
+}
+
+.waiting p {
+  margin: 0;
+  max-width: 460px;
+}
+
+.waitingTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+/* The first visit. */
+
+.first {
+  max-width: 840px;
+  margin: 0 auto;
+  padding: 84px 40px 48px;
+  text-align: center;
+}
+
+.first .headline {
+  font-size: 26px;
+}
+
+.lead {
+  max-width: 520px;
+  margin: 10px auto 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.roles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 14px;
+  margin: 34px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.roleCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  width: 100%;
+  height: 100%;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-2xl);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+
+.roleCard:hover {
+  border-color: var(--ink-3);
+}
+
+.roleName {
+  display: block;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.roleText {
+  display: block;
+  margin-top: 3px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.own {
+  margin: 22px 0 0;
+}
+
+.link {
+  color: var(--acc-text);
+  font-weight: 500;
+}
+
+.link:hover {
+  text-decoration: underline;
+}

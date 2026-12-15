@@ -1,4 +1,5 @@
 import { run } from "../app/run.ts";
+import { SideSwitch } from "../dawgs/SideSwitch.tsx";
 import { selectModelFooter, selectSidebar } from "../state/selectors.ts";
 import { useActions, useAppStore } from "../state/store.ts";
 import { Sidebar } from "./Sidebar.tsx";
@@ -18,6 +19,7 @@ export function SidebarContainer() {
 
   return (
     <Sidebar
+      top={<SideSwitch />}
       groups={groups}
       search={search}
       footer={footer}

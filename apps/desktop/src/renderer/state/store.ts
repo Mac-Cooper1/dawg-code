@@ -18,6 +18,7 @@ import {
 } from "../../shared/bridge.ts";
 import { createRuntime } from "./actions.ts";
 import type { FrameScheduler } from "./batcher.ts";
+import { ALL_DAWGS, NO_DAWGS } from "./dawgs.ts";
 import type { AppActions, AppState, AppStore } from "./types.ts";
 
 export interface AppStoreDeps {
@@ -44,6 +45,8 @@ export function initialAppState(
     pending: {},
     layout: {
       view: "sessions",
+      back: "sessions",
+      dawgs: ALL_DAWGS,
       settingsPage: "general",
       sidebarOpen: windowState.sidebarOpen,
       sidebarWidth: windowState.sidebarWidth,
@@ -85,6 +88,7 @@ export function initialAppState(
     liveBatches: {},
     subagentTranscripts: {},
     keybindings: null,
+    dawgs: NO_DAWGS,
   };
 }
 

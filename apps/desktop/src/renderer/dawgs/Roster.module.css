@@ -1,0 +1,170 @@
+/*
+ * The roster: the sidebar's frame (sidebar/Sidebar.module.css) with the dawgs in it (mockup .nav1,
+ * .sh, .row, .rb, .rt, .rn, .rs).
+ */
+
+.all {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px 0 15px;
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.all:hover {
+  background: var(--hover);
+}
+
+.all[aria-current="page"] {
+  background: var(--active);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  margin: 12px 0 0;
+  padding-left: 8px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  --ring: var(--side);
+  position: relative;
+  border-radius: var(--radius);
+}
+
+.row:hover {
+  --ring: var(--side-hover);
+}
+
+.row[data-current="true"],
+.row[data-current="true"]:hover {
+  --ring: var(--side-active);
+}
+
+.button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 46px;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+.row:hover .button {
+  background: var(--hover);
+}
+
+.button[aria-current="page"],
+.row:hover .button[aria-current="page"] {
+  background: var(--active);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+}
+
+.name,
+.line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  font-weight: 500;
+}
+
+.line {
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.line[data-tone="need"] {
+  color: var(--amber);
+}
+
+.line[data-tone="failed"] {
+  color: var(--red);
+}
+
+/* On the fill of the selected row amber and red need a little more ink to stay readable. */
+.button[aria-current="page"] .line[data-tone="need"] {
+  color: color-mix(in srgb, var(--amber) 85%, var(--ink));
+}
+
+.button[aria-current="page"] .line[data-tone="failed"] {
+  color: color-mix(in srgb, var(--red) 85%, var(--ink));
+}
+
+/* Over the end of the row, on hover and keyboard focus. */
+.more {
+  position: absolute;
+  top: 11px;
+  right: 6px;
+  opacity: 0;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.row:hover .more,
+.row:focus-within .more,
+.more[data-state="open"] {
+  opacity: 1;
+}
+
+/* Where a dragged row would land. */
+.row[data-drop]::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--acc-text);
+  pointer-events: none;
+}
+
+.row[data-drop="before"]::after {
+  top: -1px;
+}
+
+.row[data-drop="after"]::after {
+  bottom: -1px;
+}
+
+.row[data-dragging="true"] {
+  opacity: 0.5;
+}
+
+/* A folder that cannot be read: a plain tile, so it is not taken for a dawg at rest. */
+.broken {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius);
+  background: var(--hover);
+  color: var(--ink-3);
+}

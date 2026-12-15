@@ -12,10 +12,13 @@ import {
   PROJECT_URL,
   type ToolCallDisplay,
 } from "../../../shared/bridge.ts";
+import { ROSTER_SEARCH_ID } from "../../dawgs/ids.ts";
+import { WORDS as DAWG_WORDS } from "../../dawgs/words.ts";
 import { openExportDiagnostics } from "../../diagnostics/open.ts";
 import { shortenPath } from "../../lib/format.ts";
 import { EFFORT_INFO, MODE_INFO, MODE_ORDER } from "../../lib/modes.ts";
 import { SIDEBAR_SEARCH_ID } from "../../sidebar/Sidebar.tsx";
+import { isCoding, rosterOrder, shownSession } from "../../state/dawgs.ts";
 import { selectComposer } from "../../state/selectors.ts";
 import { sidebarOrder } from "../../state/sidebar-order.ts";
 import { otherSide } from "../../state/split.ts";
@@ -58,19 +61,33 @@ function isFirstRun(state: AppStore): boolean {
   return state.onboarding !== null;
 }
 
-/** The session the window shows, while the sessions view is up. */
+/** The session the window shows, outside Settings. Phase 6: a dawg's chat on the Dawgs side. */
 export function currentSessionId(state: AppStore): SessionId | null {
-  if (isFirstRun(state) || state.layout.view !== "sessions") return null;
-  const id = state.layout.selectedSessionId;
+  if (isFirstRun(state) || state.layout.view === "settings") return null;
+  const id = shownSession(state.layout);
   return id !== null && selectComposer(state, id) !== null ? id : null;
 }
 
 /** For actions on the session the window shows. Not offered in Settings or on first run. */
 function forSession(state: AppStore, check?: (id: SessionId) => Availability): Availability {
-  if (isFirstRun(state) || state.layout.view !== "sessions") return false;
+  if (isFirstRun(state) || state.layout.view === "settings") return false;
   const id = currentSessionId(state);
-  if (id === null) return "Select a session first";
+  // Phase 6: the Dawgs side with no chat on screen has no session to speak of.
+  if (id === null) return state.layout.view === "sessions" ? "Select a session first" : false;
   return check ? check(id) : true;
+}
+
+/** Phase 6: for actions that make no sense in a chat with a dawg. */
+function forCodingSession(state: AppStore, check?: (id: SessionId) => Availability): Availability {
+  if (state.layout.view === "dawgs") return false;
+  return forSession(state, check);
+}
+
+/** Phase 6: the coding session the window shows, for the project it is in. */
+function currentCodingId(state: AppStore): SessionId | null {
+  const id = currentSessionId(state);
+  const session = id === null ? undefined : state.sessions[id];
+  return session !== undefined && isCoding(session.summary) ? id : null;
 }
 
 function onSession(task: (id: SessionId, context: CommandContext) => void) {
@@ -91,7 +108,7 @@ function toSessions(context: CommandContext): void {
 
 /** The project of the session the window shows. */
 function currentProject(state: AppStore): string | null {
-  const id = currentSessionId(state);
+  const id = currentCodingId(state);
   return id === null ? null : (state.sessions[id]?.summary.projectDir ?? null);
 }
 
@@ -128,7 +145,11 @@ function stepSession(step: 1 | -1) {
 }
 
 function focusSidebarSearch(): boolean {
-  const input = document.getElementById(SIDEBAR_SEARCH_ID);
+  return focusField(SIDEBAR_SEARCH_ID);
+}
+
+function focusField(id: string): boolean {
+  const input = document.getElementById(id);
   if (!(input instanceof HTMLInputElement)) return false;
   input.focus();
   input.select();
@@ -188,7 +209,7 @@ const SESSIONS: Command[] = [
     keywords: ["start", "create", "branch", "git", "checkout"],
     when: (state) => {
       if (isFirstRun(state)) return false;
-      const id = currentSessionId(state);
+      const id = currentCodingId(state);
       // A project known not to be a git repository has no worktrees.
       if (id !== null && state.workspaces[id] && state.workspaces[id].git === null) {
         return "This project is not a git repository";
@@ -335,7 +356,7 @@ const THIS_SESSION: Command[] = [
     title: "Open memory",
     group: "This session",
     keywords: ["/memory", "MEMORY.md", "remember", "notes", "CLAUDE.md", "instructions"],
-    when: (state) => forSession(state),
+    when: (state) => forCodingSession(state),
     run: onSession((id, { actions }) => run(actions.openMemory(id))),
   },
   {
@@ -351,7 +372,7 @@ const THIS_SESSION: Command[] = [
     title: "Fork the session",
     group: "This session",
     keywords: ["copy", "duplicate", "branch"],
-    when: (state) => forSession(state),
+    when: (state) => forCodingSession(state),
     run: onSession((id, { actions }) => run(actions.forkSession(id))),
   },
   {
@@ -359,7 +380,7 @@ const THIS_SESSION: Command[] = [
     title: "Mark the session as unread",
     group: "This session",
     keywords: ["unread", "later"],
-    when: (state) => forSession(state),
+    when: (state) => forCodingSession(state),
     run: onSession((id, { actions }) => actions.markUnread(id)),
   },
   {
@@ -367,7 +388,7 @@ const THIS_SESSION: Command[] = [
     title: "Archive the session",
     group: "This session",
     keywords: ["hide", "done", "close"],
-    when: (state) => forSession(state),
+    when: (state) => forCodingSession(state),
     run: onSession((id, { actions }) => run(actions.archiveSession(id))),
   },
   {
@@ -379,6 +400,88 @@ const THIS_SESSION: Command[] = [
     run: onSession((id, { palette }) => palette.confirmDelete(id)),
   },
 ];
+
+/** Phase 6: the two sides of the window, and the Dawgs tab (renderer/dawgs). */
+const DAWGS: Command[] = [
+  {
+    id: "view.code",
+    title: DAWG_WORDS.showCode,
+    group: "Dawgs",
+    keywords: ["sessions", "coding", "switch", "side"],
+    shortcut: inWindow(SHORTCUTS.code),
+    checked: (state) => state.layout.view === "sessions",
+    when: afterFirstRun,
+    run: ({ actions }) => actions.setView("sessions"),
+  },
+  {
+    id: "view.dawgs",
+    title: DAWG_WORDS.showDawgs,
+    group: "Dawgs",
+    keywords: ["helpers", "roster", "switch", "side"],
+    shortcut: inWindow(SHORTCUTS.dawgs),
+    checked: (state) => state.layout.view === "dawgs",
+    when: afterFirstRun,
+    run: ({ actions }) => actions.setView("dawgs"),
+  },
+  {
+    id: "dawgs.all",
+    title: DAWG_WORDS.commandAll,
+    group: "Dawgs",
+    keywords: ["helpers", "team", "roster"],
+    when: afterFirstRun,
+    run: ({ actions }) => actions.showAllDawgs(),
+  },
+  {
+    id: "dawgs.new",
+    title: DAWG_WORDS.commandNew,
+    group: "Dawgs",
+    keywords: ["make", "create", "helper", "role"],
+    when: afterFirstRun,
+    run: ({ actions }) => run(actions.newDawg()),
+  },
+  {
+    id: "dawgs.search",
+    title: DAWG_WORDS.search,
+    group: "Dawgs",
+    keywords: ["find", "filter", "roster"],
+    when: afterFirstRun,
+    run: (context) => {
+      context.actions.setView("dawgs");
+      if (!context.state.layout.sidebarOpen) context.actions.setSidebarOpen(true);
+      context.palette.whenClosed(() => focusSoon(() => focusField(ROSTER_SEARCH_ID)));
+    },
+  },
+  {
+    id: "roster.move-focus",
+    title: "Go to the next or previous dawg",
+    group: "Dawgs",
+    shortcut: handledIn("roster", key("ArrowUp"), key("ArrowDown"), key("Home"), key("End")),
+  },
+  {
+    id: "roster.clear-search",
+    title: "Clear the search",
+    group: "Dawgs",
+    shortcut: handledIn("roster-search", key("Escape")),
+  },
+];
+
+/** Phase 6: "Open Rex" for each dawg, in the roster's order. */
+function dawgCommands(state: AppStore): Command[] {
+  if (isFirstRun(state)) return [];
+  return rosterOrder(state.dawgs).flatMap((id): Command[] => {
+    const dawg = state.dawgs.dawgs[id];
+    if (dawg === undefined) return [];
+    return [
+      {
+        id: `dawg.open:${id}`,
+        title: DAWG_WORDS.commandOpen(dawg.name),
+        group: "Dawgs",
+        keywords: [dawg.role, `@${dawg.handle}`, "chat", "helper"],
+        run: ({ actions }) => actions.openDawg(id),
+      },
+    ];
+  });
+}
 
 const COMPOSER: Command[] = [
   {
@@ -420,7 +523,8 @@ const COMPOSER: Command[] = [
         const id = currentSessionId(state);
         return id !== null && selectComposer(state, id)?.mode === mode;
       },
-      when: (state) => forSession(state),
+      // Phase 6: a dawg never works in bypassPermissions mode.
+      when: (state) => (mode === "bypassPermissions" ? forCodingSession(state) : forSession(state)),
       run: onSession((id, { actions }) => run(actions.setMode(id, mode))),
     }),
   ),
@@ -649,7 +753,7 @@ const VIEW: Command[] = [
     group: "View",
     keywords: ["sessions", "toggle", "collapse"],
     shortcut: inWindow(SHORTCUTS.toggleSidebar),
-    when: (state) => !isFirstRun(state) && state.layout.view === "sessions",
+    when: (state) => !isFirstRun(state) && state.layout.view !== "settings",
     run: ({ state, actions }) => actions.setSidebarOpen(!state.layout.sidebarOpen),
   },
   {
@@ -709,7 +813,7 @@ const SPLIT_VIEW: Command[] = [
     keywords: ["split view", "side by side", "two sessions", "beside"],
     shortcut: inWindow(SHORTCUTS.splitOpen),
     when: (state) =>
-      forSession(state, () => {
+      forCodingSession(state, () => {
         if (state.layout.split !== null) return "The window is already split";
         return neighbourSession(state, 1) !== null || "There is no other session";
       }),
@@ -895,8 +999,17 @@ const SETTINGS: Command[] = [
     keywords: ["close settings", "leave"],
     // Settings handles Esc itself (SettingsView), so a text field keeps Esc for its own use.
     shortcut: handledIn("settings", key("Escape")),
-    when: (state) => state.layout.view === "settings",
+    when: (state) => state.layout.view === "settings" && state.layout.back === "sessions",
     run: ({ actions }) => actions.setView("sessions"),
+  },
+  {
+    // Phase 6: the same, with Settings opened from the Dawgs side.
+    id: "settings.back-to-dawgs",
+    title: DAWG_WORDS.backToDawgs,
+    group: "Settings",
+    keywords: ["close settings", "leave"],
+    when: (state) => state.layout.view === "settings" && state.layout.back === "dawgs",
+    run: ({ actions }) => actions.setView("dawgs"),
   },
 ];
 
@@ -994,6 +1107,7 @@ const HELP: Command[] = [
 export const COMMANDS: readonly Command[] = [
   ...SESSIONS,
   ...THIS_SESSION,
+  ...DAWGS,
   ...COMPOSER,
   ...DECISION_CARDS,
   ...PANE_COMMANDS,
@@ -1088,6 +1202,7 @@ function defaultModelCommands(state: AppStore): Command[] {
 export function dynamicCommands(state: AppStore): Command[] {
   return [
     ...projectCommands(state),
+    ...dawgCommands(state),
     ...modelCommands(state),
     ...effortCommands(state),
     ...defaultModelCommands(state),

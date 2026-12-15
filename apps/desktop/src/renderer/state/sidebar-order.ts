@@ -3,6 +3,7 @@
  * show when the selected one is deleted.
  */
 import type { SessionId } from "@dawg/protocol";
+import { isCoding } from "./dawgs.ts";
 import type { SessionView } from "./types.ts";
 
 export interface SidebarOrderGroup {
@@ -20,7 +21,8 @@ export function sidebarOrder(
 ): SidebarOrderGroup[] {
   const query = search.trim().toLowerCase();
   const ordered = Object.values(sessions)
-    .filter((session) => !session.summary.archived)
+    // Phase 6: a dawg's chats are on the Dawgs side only.
+    .filter((session) => !session.summary.archived && isCoding(session.summary))
     .sort(
       (a, b) => b.summary.lastActivityAt - a.summary.lastActivityAt || a.id.localeCompare(b.id),
     );

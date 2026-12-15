@@ -7,7 +7,8 @@ import { type RefObject, useLayoutEffect } from "react";
  */
 
 /** The composer's message field. */
-export const MESSAGE_FIELD_SELECTOR = 'textarea[aria-label="Message to dawg"]';
+export const MESSAGE_FIELD_SELECTOR =
+  ':is(textarea[data-composer-input], textarea[aria-label="Message to dawg"])';
 
 /** True when nothing in particular has focus (it fell to the page when its control went). */
 export function focusIsLost(): boolean {

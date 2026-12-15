@@ -64,7 +64,8 @@ interface Canvas {
   encode(type: string, quality?: number): Promise<Blob>;
 }
 
-function canvasOf(width: number, height: number): Canvas {
+/** Also for a dawg's picture (dawgs/own-picture.ts). */
+export function canvasOf(width: number, height: number): Canvas {
   if (typeof OffscreenCanvas === "function") {
     const canvas = new OffscreenCanvas(width, height);
     const context = canvas.getContext("2d");

@@ -31,6 +31,7 @@ import {
   type PreviewActionResult,
   type PreviewRequestedEvent,
   type RequestOptions,
+  type RosterEvent,
   RpcError,
   type SessionId,
   type SessionSnapshot,
@@ -56,6 +57,8 @@ export const MODEL_BOUND_METHODS: ReadonlySet<MethodName> = new Set<MethodName>(
   "session.resume",
   "session.fork",
   "session.setModel",
+  // Phase 6: opening a dawg's chat is resuming, or making, a session.
+  "dawg.openChat",
 ]);
 export const MODEL_BOUND_TIMEOUT_MS = 16 * 60_000;
 /** `session.prompt` may wait on the project's UserPromptSubmit hooks (30 s each by default). */
@@ -88,6 +91,8 @@ export interface ConnectionHooks {
    * has a preview (`preview` capability). Never rejects; its answer goes back to the engine.
    */
   onPreviewRequest?(request: PreviewRequestedEvent): Promise<PreviewActionResult>;
+  /** Phase 6: a dawg was made, changed or deleted, by whoever. Only after `dawg.watch`. */
+  onRosterEvent?(event: RosterEvent): void;
 }
 
 export interface EngineConnection {
@@ -224,8 +229,11 @@ export function createEngineConnection(hooks: ConnectionHooks): EngineConnection
   }
 
   function handleEvent(event: EngineEvent): void {
-    // Phase 6: this window asks for no dawg's events, and would hold them for a session to come.
-    if (!isSessionEvent(event)) return;
+    // Phase 6: the roster's events belong to no session, and go to the Dawgs tab (dawg-actions.ts).
+    if (!isSessionEvent(event)) {
+      hooks.onRosterEvent?.(event);
+      return;
+    }
     const id = event.payload.sessionId;
     if (event.event === "preview.requested") {
       previewRequest(event.payload);

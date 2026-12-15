@@ -93,6 +93,17 @@ const ICONS = {
       <rect x="9.25" y="3.5" width="2.75" height="9" rx="1" fill="currentColor" stroke="none" />
     </>
   ),
+  // Phase 6: going on after a pause, and every dawg at once.
+  play: <path d="M5 3.6l7 4.4-7 4.4z" />,
+  grid: (
+    <>
+      <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2" />
+      <rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2" />
+      <rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2" />
+      <rect x="9" y="9" width="4.5" height="4.5" rx="1.2" />
+    </>
+  ),
+  up: <path d="M4 10l4-4 4 4" />,
   send: <path d="M8 13V3M4 7l4-4 4 4" />,
   clock: (
     <>

@@ -1,0 +1,206 @@
+/*
+ * A dawg's picture: a line-drawn head on a tile tinted with its colour, or an image of the person's
+ * own, with its state as a mark at the corner (mockup .pic, .p16 to .p84, .mk). The colour is set
+ * inline as --c. --ring is what is behind the picture, drawn between it and the mark; a row or a
+ * card sets it.
+ */
+
+.picture {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+  border-radius: var(--corner);
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) var(--dawg-tile), var(--panel));
+}
+
+.head,
+.image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+.head {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.image {
+  object-fit: cover;
+}
+
+.outline {
+  fill: currentColor;
+  fill-opacity: 0.15;
+}
+
+.marks {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* The smaller the head, the heavier its line and the less of it there is. */
+.s16 {
+  --size: 16px;
+  --corner: 5px;
+  --stroke: 5;
+}
+
+.s24 {
+  --size: 24px;
+  --corner: 7px;
+  --stroke: 4.3;
+}
+
+.s30 {
+  --size: 30px;
+  --corner: 8px;
+  --stroke: 3.9;
+}
+
+.s40 {
+  --size: 40px;
+  --corner: 10px;
+  --stroke: 3.1;
+}
+
+.s64 {
+  --size: 64px;
+  --corner: 16px;
+  --stroke: 2.5;
+}
+
+.s84 {
+  --size: 84px;
+  --corner: 20px;
+  --stroke: 2.3;
+}
+
+.dim > .head,
+.dim > .image {
+  opacity: 0.5;
+}
+
+/* The state marks: the sidebar's shapes (sidebar/StatusMark.tsx), and two bars for paused. */
+
+.mark {
+  --ring-width: 2px;
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: var(--ring-width) solid var(--ring, var(--bg));
+  background: var(--ring, var(--bg));
+  background-clip: padding-box;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.s64 > .mark,
+.s84 > .mark {
+  --ring-width: 3px;
+  right: -7px;
+  bottom: -7px;
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+}
+
+.mark::after {
+  content: "";
+}
+
+.working::after {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--acc-text);
+  border-right-color: transparent;
+  animation: markSpin 0.9s linear infinite;
+}
+
+.s64 > .working::after,
+.s84 > .working::after {
+  width: 15px;
+  height: 15px;
+}
+
+.needs-you {
+  background: var(--amber);
+  background-clip: padding-box;
+  color: var(--on-amber);
+}
+
+.needs-you::after {
+  content: "!";
+}
+
+.paused {
+  background: var(--ink-3);
+  background-clip: padding-box;
+}
+
+.paused::after {
+  width: 6px;
+  height: 6px;
+  border: solid var(--bg);
+  border-width: 0 2px;
+}
+
+.s64 > .paused::after,
+.s84 > .paused::after {
+  width: 7px;
+  height: 8px;
+  border-width: 0 2.5px;
+}
+
+.waiting-for-model::after {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--ink-3);
+}
+
+.finished::after {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+
+.failed {
+  background: var(--red);
+  background-clip: padding-box;
+  color: var(--on-red);
+  font-size: 11px;
+}
+
+.failed::after {
+  content: "\00D7";
+}
+
+@keyframes markSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (forced-colors: active) {
+  .picture {
+    forced-color-adjust: none;
+  }
+}

@@ -5,6 +5,7 @@
  */
 import type { PermissionRequest, PermissionResponse } from "@dawg/protocol";
 import { Fragment, memo, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { useSpeaker } from "../app/speaker.tsx";
 import { agentTitle } from "../lib/agents.ts";
 import { displayPath } from "../lib/format.ts";
 import { visiblePromptText } from "../lib/schedules.ts";
@@ -79,6 +80,7 @@ function ScheduledPromptPreview({ cron, prompt }: { cron: string; prompt: string
  */
 function PreviewElements({ request }: { request: PermissionRequest }) {
   const elements = request.previewElements ?? [];
+  const { name } = useSpeaker();
   if (elements.length === 0) return null;
   return (
     <div className={styles.change}>
@@ -89,7 +91,7 @@ function PreviewElements({ request }: { request: PermissionRequest }) {
         {elements
           .map(({ ref, element }) =>
             element === null
-              ? `${ref}: not in a snapshot dawg has of this page`
+              ? `${ref}: not in a snapshot ${name} has of this page`
               : `${ref}: ${visiblePromptText(element)}`,
           )
           .join("\n")}
@@ -214,6 +216,8 @@ function PendingPermission({
   const { request } = item;
   const [mode, setMode] = useState<"main" | "deny">("main");
   const [note, setNote] = useState("");
+  // Phase 6: in a chat with a dawg, the dawg's own name.
+  const speaker = useSpeaker();
   const [editing, setEditing] = useState(false);
   const [rules, setRules] = useState<string[]>(() => [...request.suggestions]);
   const [sent, setSent] = useState(false);
@@ -329,7 +333,7 @@ function PendingPermission({
       ) : (
         <div className={styles.stack}>
           <label className={styles.fieldLabel} htmlFor={noteId}>
-            Tell dawg why, or what to do instead (optional)
+            Tell {speaker.name} why, or what to do instead (optional)
           </label>
           <textarea
             ref={noteRef}

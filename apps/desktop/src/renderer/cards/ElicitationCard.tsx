@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useSpeaker } from "../app/speaker.tsx";
 import { agentTitle } from "../lib/agents.ts";
 import type { ElicitationAnswer, ElicitationItem } from "../state/types.ts";
 import type { TranscriptEnv } from "../transcript/env.ts";
@@ -535,6 +536,7 @@ function ElicitationForm({ item, env, autoFocus, readOnly }: FormProps) {
 function ElicitationPage({ item, env, autoFocus, readOnly }: FormProps) {
   const url = item.url ?? "";
   const host = hostOf(url);
+  const speaker = useSpeaker();
   const [sent, setSent] = useState(false);
   // A page the server waits on (round 4): opened, and waiting for the person or the server.
   const waits = item.completion === true;
@@ -601,8 +603,8 @@ function ElicitationPage({ item, env, autoFocus, readOnly }: FormProps) {
       {readOnly ? null : opened ? (
         <>
           <p className={styles.hint} role="status">
-            Opened in your browser. Finish there; dawg goes on by itself when {item.server} says you
-            are done.
+            Opened in your browser. Finish there; {speaker.name} goes on by itself when{" "}
+            {item.server} says you are done.
           </p>
           <div className={styles.actions}>
             <Button
@@ -638,8 +640,10 @@ function ElicitationPage({ item, env, autoFocus, readOnly }: FormProps) {
       ) : (
         <>
           <p className={styles.hint}>
-            It opens in your browser. What you type there goes to the site, not through dawg.
-            {waits && ` ${item.server} waits until you finish there, then dawg tries again.`}
+            It opens in your browser. What you type there goes to the site, not through{" "}
+            {speaker.app}.
+            {waits &&
+              ` ${item.server} waits until you finish there, then ${speaker.name} tries again.`}
           </p>
           <div className={styles.actions}>
             <Button

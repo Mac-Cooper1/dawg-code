@@ -9,7 +9,7 @@ import { CheckLogAttachments } from "../pull-request/CheckLogAttachments.tsx";
 import type { CheckLogAttachment } from "../state/pull-requests.ts";
 import { selectComposer } from "../state/selectors.ts";
 import { useActions, useAppStore } from "../state/store.ts";
-import type { ImageAttachment, McpOffer } from "../state/types.ts";
+import type { ImageAttachment, McpOffer, PendingRef } from "../state/types.ts";
 import { Composer } from "./Composer.tsx";
 import { resourceMatches } from "./mcpResources.ts";
 
@@ -27,8 +27,12 @@ const SHIFT_TAB = { key: "Tab", shift: true } as const;
 const MENU_LIMIT = 50;
 
 /** The composer for one session, connected to the store. */
-export function ComposerContainer(props: { sessionId: SessionId }) {
-  const { sessionId } = props;
+export function ComposerContainer(props: {
+  sessionId: SessionId;
+  /** Phase 6: a chat with a dawg says who the message is for, and has its mode in its header. */
+  words?: { label: string; placeholder(answering: PendingRef["kind"] | null): string };
+}) {
+  const { sessionId, words } = props;
   const view = useAppStore((state) => selectComposer(state, sessionId));
   const models = useAppStore((state) => state.models);
   const loadedModelId = useAppStore((state) => state.modelStatus?.modelId ?? null);
@@ -107,7 +111,12 @@ export function ComposerContainer(props: { sessionId: SessionId }) {
 
   return (
     <Composer
-      view={shown}
+      view={
+        words === undefined
+          ? shown
+          : { ...shown, placeholder: words.placeholder(shown.answering?.kind ?? null) }
+      }
+      {...(words === undefined ? {} : { label: words.label, modeElsewhere: true })}
       models={models}
       loadedModelId={loadedModelId}
       canSend={phase === "ready"}

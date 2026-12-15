@@ -35,6 +35,8 @@ import { nextMode } from "../lib/modes.ts";
 import { autoModeRuleActions } from "./auto-mode-rules.ts";
 import type { FrameScheduler } from "./batcher.ts";
 import { createEngineConnection, type EngineConnection, type SyncInfo } from "./connection.ts";
+import { createDawgRuntime } from "./dawg-actions.ts";
+import { isCoding, shownSession } from "./dawgs.ts";
 import { followUps } from "./follow-ups.ts";
 import { shallowEqual } from "./memo.ts";
 import {
@@ -57,6 +59,7 @@ import { emptyEngineSlice, reduceAll } from "./reducer.ts";
 import { neighbourOf, sidebarOrder } from "./sidebar-order.ts";
 import {
   closeSide,
+  codingSessionIds,
   focusSide,
   openBeside,
   pruneSplit,
@@ -270,6 +273,17 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
 
   // --- Reducer and follow-ups ----------------------------------------------------------------
 
+  /** Phase 6: the Dawgs tab (dawg-actions.ts). */
+  const dawgs = createDawgRuntime({
+    get,
+    set: (partial) => store.setState(partial),
+    request: (method, params) => connection.request(method, params),
+    connected: () => connection.ready,
+    adopt: (snapshot) => connection.adoptSnapshot(snapshot),
+    notice,
+    sentence,
+  });
+
   function applyInputs(inputs: ReducerInput[]): void {
     const prev = get();
     const before = sliceOf(prev);
@@ -279,6 +293,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     const liveBatches = countLiveBatches(prev.liveBatches, inputs, before, slice, removed);
     store.setState({ ...slice, ui, liveBatches });
     for (const id of removed) void forgetWorkspace(id);
+    dawgs.chatsGone(removed);
     // Round 6: a deleted session's side of a split closes; the other side keeps the window.
     if (removed.length > 0 && get().layout.split !== null) {
       setLayout(pruneSplit(get().layout, (id) => !removed.includes(id)));
@@ -527,6 +542,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     getSlice: () => sliceOf(get()),
     setConnection: (state) => store.setState({ connection: state }),
     onSynced,
+    onRosterEvent: (event) => dawgs.heard(event),
     notice,
     onModelWaits(count) {
       modelWaits = count;
@@ -551,9 +567,13 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     if (!composersChecked) {
       // Unsent words were saved for sessions that may have gone since (deleted, archived).
       composersChecked = true;
-      const known = new Set(Object.keys(get().sessions));
+      // Phase 6: dawgs' chats are not in the list. Their words go with their dawg.
+      const chats = Object.keys(get().dawgs.chatOwners);
+      const known = new Set([...Object.keys(get().sessions), ...chats]);
       setUi((ui) => forgetComposersExcept(ui, known));
     }
+    // Phase 6: the roster, for the switch's count whichever side shows.
+    const roster = dawgs.synced();
     // Round 6: a side whose session has gone or was archived since closes.
     if (get().layout.split !== null) {
       setLayout(pruneSplit(get().layout, (id) => isShowable(get().sessions[id])));
@@ -563,7 +583,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     const current = selected ? state.sessions[selected] : undefined;
     if (!current) {
       const newest = Object.values(state.sessions)
-        .filter((session) => !session.summary.archived)
+        .filter((session) => !session.summary.archived && isCoding(session.summary))
         .sort((a, b) => b.summary.lastActivityAt - a.summary.lastActivityAt)[0];
       setLayout({ selectedSessionId: newest?.id ?? null });
       if (newest) setUi((ui) => markSeen(ui, newest.id));
@@ -579,8 +599,15 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       }
     }
     // The session the window shows, and the other side of a split.
-    for (const id of visibleSessionIds(get().layout)) toOpen.add(id);
-    await Promise.all([...toOpen].filter((id) => get().sessions[id]).map((id) => open(id)));
+    for (const id of codingSessionIds(get().layout)) toOpen.add(id);
+    // Phase 6: a dawg's chat is opened again when its page shows (dawg-actions.ts).
+    const isOpened = (id: SessionId) => {
+      const session = get().sessions[id];
+      return session !== undefined && isCoding(session.summary);
+    };
+    await Promise.all([...toOpen].filter(isOpened).map((id) => open(id)));
+    await roster;
+    dawgs.follow();
   }
 
   async function open(sessionId: SessionId): Promise<void> {
@@ -1332,11 +1359,25 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     unsubscribe.push(
       store.subscribe((state) => {
         if (state.connection.phase !== "ready") return;
-        const id = state.layout.selectedSessionId;
+        const id = shownSession(state.layout);
         const projectDir = id === null ? null : (state.sessions[id]?.summary.projectDir ?? null);
         if (projectDir === null || trustChecked.has(projectDir)) return;
         trustChecked.add(projectDir);
         void inspectTrust(projectDir, true);
+      }),
+    );
+
+    // Phase 6: the Dawgs tab asks for what the place it is in needs (dawg-actions.ts).
+    unsubscribe.push(
+      store.subscribe((state, prev) => {
+        if (
+          state.layout !== prev.layout ||
+          state.dawgs !== prev.dawgs ||
+          state.connection !== prev.connection ||
+          state.onboarding !== prev.onboarding
+        ) {
+          dawgs.follow();
+        }
       }),
     );
 
@@ -1381,15 +1422,14 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     // Round 6: in a split window the session replaces the focused side's (state/split.ts).
     place: (layout: Layout) => Layout = (layout) => selectInLayout(layout, id),
   ): void {
-    const layout = place(get().layout);
+    const placed = place(get().layout);
+    const layout: Layout = toSessions ? { ...placed, view: "sessions", back: "sessions" } : placed;
     // An agent's transcript belongs to its session: once that session is off screen, it closes.
     const agent = get().ui.openSubagent;
     if (agent !== null && !visibleSessionIds(layout).includes(agent.sessionId)) {
       setUi((ui) => ({ ...ui, openSubagent: null }));
     }
-    store.setState({
-      layout: { ...layout, view: toSessions ? "sessions" : get().layout.view },
-    });
+    store.setState({ layout });
     if (id === null) return;
     setUi((ui) => markSeen(ui, id));
     const session = get().sessions[id];
@@ -1433,7 +1473,10 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     },
 
     selectSession(id) {
-      show(id, true);
+      // Phase 6: a dawg's chat shows on its own side.
+      const dawg = get().sessions[id]?.summary.dawg;
+      if (dawg === undefined) show(id, true);
+      else dawgs.showChat(dawg.id, id);
     },
     openBeside(id, side) {
       show(id, true, (layout) => openBeside(layout, id, side));
@@ -1455,8 +1498,10 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       const layout = setRatio(get().layout, ratio);
       if (layout !== get().layout) setLayout(layout);
     },
-    setView: (view) => setLayout({ view }),
+    setView: (view) => setLayout(view === "settings" ? { view } : { view, back: view }),
     setSettingsPage: (settingsPage) => setLayout({ settingsPage, view: "settings" }),
+    // Phase 6: the Dawgs tab.
+    ...dawgs.actions,
     setSidebarOpen: (sidebarOpen) => setLayout({ sidebarOpen }),
     setSidebarWidth: (px) => setLayout({ sidebarWidth: clampSidebarWidth(px) }),
     openPane: (dockPane) => setLayout({ dockOpen: true, dockPane }),
@@ -2230,8 +2275,9 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     },
 
     openSubagent(sessionId, agentId) {
-      if (get().layout.selectedSessionId !== sessionId || get().layout.view !== "sessions") {
-        show(sessionId, true);
+      const { layout } = get();
+      if (shownSession(layout) !== sessionId || layout.view === "settings") {
+        actions.selectSession(sessionId);
       }
       setUi((ui) => {
         const open = ui.openSubagent;

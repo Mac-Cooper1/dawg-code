@@ -9,6 +9,7 @@
 import type { EventPayload, PreviewAction, PreviewActionResult } from "@dawg/protocol";
 import type { DawgBridge } from "../../shared/bridge.ts";
 import { previewFolder } from "../../shared/preview.ts";
+import { shownSession } from "./dawgs.ts";
 import { type Draft, type MutableSession, readItems, writeItems } from "./draft.ts";
 import { indexOfId, itemIds } from "./transcript-events.ts";
 import type { AppState, ToolCallItem } from "./types.ts";
@@ -35,7 +36,7 @@ export function createPreviewRelay(deps: {
     const opens = request.action.kind === "start" || request.action.kind === "navigate";
     const { layout } = state;
     const shown =
-      layout.selectedSessionId === request.sessionId &&
+      shownSession(layout) === request.sessionId &&
       (!layout.dockOpen || layout.dockPane === "preview");
     if (opens && shown) deps.showPreview();
     try {

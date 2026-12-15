@@ -87,6 +87,8 @@ import type {
 } from "../../shared/bridge.ts";
 import type { KeybindingsState } from "../../shared/keybindings.ts";
 import type { AutoModeRuleActions } from "./auto-mode-rules.ts";
+import type { DawgActions } from "./dawg-actions.ts";
+import type { DawgsLayout, DawgsState } from "./dawgs.ts";
 import type { SessionInternals } from "./internals.ts";
 import type { OutputStyleActions } from "./output-styles.ts";
 import type { PluginActions } from "./plugins.ts";
@@ -695,7 +697,12 @@ export interface SetUpModelOptions {
 }
 
 export interface Layout {
-  view: "sessions" | "settings";
+  /** Phase 6: "dawgs" is the Dawgs tab (renderer/dawgs). */
+  view: "sessions" | "dawgs" | "settings";
+  /** Phase 6: the side Settings was opened from, and goes back to. */
+  back: "sessions" | "dawgs";
+  /** Phase 6: where the Dawgs tab is. */
+  dawgs: DawgsLayout;
   settingsPage: SettingsPage;
   sidebarOpen: boolean;
   sidebarWidth: number;
@@ -850,6 +857,8 @@ export interface AppState {
    * them, kept current as they change. Null until loaded, and with a main that has none.
    */
   keybindings: KeybindingsState | null;
+  /** Phase 6: the roster, and the Dawgs tab's forms (dawgs.ts). */
+  dawgs: DawgsState;
 }
 
 /** One read of a background command's output (`background.output`). */
@@ -1094,7 +1103,8 @@ export interface AppActions
   extends PluginActions,
     OutputStyleActions,
     PullRequestActions,
-    AutoModeRuleActions {
+    AutoModeRuleActions,
+    DawgActions {
   // --- Lifecycle -----------------------------------------------------------------------------
   /**
    * Loads settings, window state and models through the bridge, connects to the engine

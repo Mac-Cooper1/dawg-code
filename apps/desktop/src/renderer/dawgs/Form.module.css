@@ -1,0 +1,419 @@
+/* A dawg's fields, in New dawg and in About (mockup .fm, .fs, .who, .lbl, .inp, .area, .roles, .rl,
+   .heads, .hdb, .cols, .sws, .tgs, .tgc, .fa, .bar, .ab). */
+
+.page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.form {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 40px 20px 48px;
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.section {
+  margin-top: 22px;
+}
+
+.label {
+  display: block;
+  margin: 0 0 5px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.input,
+.area {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.input {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.area {
+  padding: 7px 10px;
+  resize: none;
+  line-height: 1.5;
+}
+
+.input:focus-visible,
+.area:focus-visible {
+  outline-offset: 0;
+  border-color: var(--focus);
+}
+
+.input[aria-invalid="true"],
+.area[aria-invalid="true"] {
+  border-color: var(--red);
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: var(--text-code);
+}
+
+/* What the engine refused, under the field it is about. */
+.problem {
+  margin: 5px 0 0;
+  font-size: var(--text-sm);
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+
+.note {
+  margin: 5px 0 0;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+/* The picture beside the name and the role. */
+.identity {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.stack {
+  display: grid;
+  gap: 10px;
+}
+
+.face {
+  display: block;
+  line-height: 0;
+  border-radius: 20px;
+}
+
+.face:hover {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 3px var(--line-2);
+}
+
+/* The starting roles. */
+.roles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(92px, 100%), 1fr));
+  gap: 8px;
+}
+
+.role {
+  --ring: var(--panel);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.role:hover {
+  border-color: var(--line-2);
+  background: var(--panel-2);
+}
+
+.role[data-state="on"],
+.head[data-state="on"] {
+  border-color: var(--acc-text);
+  background: var(--sel);
+}
+
+.role[data-state="on"] {
+  font-weight: 600;
+}
+
+.fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-left: -4px;
+  padding: 0 8px 0 4px;
+  border-radius: 7px;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+
+.fold:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.chevron {
+  transition: transform 0.15s;
+}
+
+.fold[aria-expanded="true"] .chevron {
+  transform: rotate(90deg);
+}
+
+/* The drawings and their colours. */
+.heads {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(64px, 100%), 1fr));
+  gap: 6px;
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.head:hover,
+.head[data-state="on"] {
+  color: var(--ink);
+}
+
+.head:hover:not([data-state="on"]) {
+  background: var(--hover);
+}
+
+.colors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.color {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: inset 0 0 0 2px var(--bg);
+}
+
+.color[data-state="on"] {
+  box-shadow:
+    inset 0 0 0 3px var(--bg),
+    0 0 0 2px var(--c);
+}
+
+.own {
+  margin-left: auto;
+}
+
+/* Tools, skills, and the dawgs to copy. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.chipName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip:hover {
+  border-color: var(--line-2);
+  color: var(--ink);
+}
+
+.chip[aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.chip[aria-disabled="true"] {
+  cursor: default;
+}
+
+.chip[aria-disabled="true"]:hover {
+  border-color: var(--line);
+}
+
+.check {
+  color: var(--acc-text);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 26px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.promise {
+  margin: 0 0 0 auto;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+/* About: two columns where there is room. */
+.about {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container: about / inline-size;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px 40px;
+  max-width: 1112px;
+  margin: 0 auto;
+  /* Room for the save bar under the last line. */
+  padding: 26px 34px 84px;
+  align-items: start;
+}
+
+@container about (min-width: 780px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.heading {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.next {
+  margin-top: 24px;
+}
+
+.field {
+  margin-top: 14px;
+}
+
+.heading + .field {
+  margin-top: 0;
+}
+
+.card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 7px 10px 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+
+.cardText {
+  flex: 1;
+  min-width: 0;
+}
+
+.cardTitle {
+  display: block;
+  font-weight: 500;
+}
+
+.cardLine {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 22px;
+}
+
+/* Says what is not saved yet, over the foot of the page. */
+.bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 8;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-xl);
+  background: var(--panel);
+  box-shadow: var(--shadow-2);
+}
+
+.barText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Forced colours drop the fills that tell a chosen one from the others. */
+@media (forced-colors: active) {
+  .color {
+    forced-color-adjust: none;
+  }
+
+  .role[data-state="on"],
+  .head[data-state="on"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .role[data-state="on"],
+  .head[data-state="on"] {
+    outline: 1px solid var(--ink-2);
+    outline-offset: -1px;
+  }
+}

@@ -1,5 +1,5 @@
 import type { SessionId } from "@dawg/protocol";
-import { useEffect, useMemo } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useMemo } from "react";
 import { getBridge } from "../bridge/index.ts";
 import { ComposerContainer } from "../composer/ComposerContainer.tsx";
 import { selectSubagentPanel, selectTranscript } from "../state/selectors.ts";
@@ -30,6 +30,9 @@ export function SessionArea(props: {
    * to be seen (its side's header says so) rather than taking focus from the other side.
    */
   focused?: boolean;
+  /** Phase 6: a chat with a dawg: what its message field says, and what an empty one shows. */
+  words?: ComponentProps<typeof ComposerContainer>["words"];
+  empty?: ReactNode;
 }) {
   const { sessionId, focused = true } = props;
   const view = useAppStore((state) => selectTranscript(state, sessionId));
@@ -128,6 +131,7 @@ export function SessionArea(props: {
             onReviewProjectCode={(projectDir) => actions.reviewProjectCode(projectDir)}
             onOpenSubagent={(agentId) => actions.openSubagent(sessionId, agentId)}
             fork={fork}
+            empty={props.empty}
             onOpenOriginal={() => {
               if (fork !== null) actions.selectSession(fork.originalId);
             }}
@@ -136,7 +140,10 @@ export function SessionArea(props: {
           <p className={styles.loading}>Loading the session…</p>
         )}
       </div>
-      <ComposerContainer sessionId={sessionId} />
+      <ComposerContainer
+        sessionId={sessionId}
+        {...(props.words === undefined ? {} : { words: props.words })}
+      />
     </>
   );
 }

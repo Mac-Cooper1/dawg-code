@@ -5,6 +5,7 @@
  */
 import type { Question, QuestionAnswer, QuestionResponse } from "@dawg/protocol";
 import { memo, type RefObject, useId, useRef, useState } from "react";
+import { useSpeaker } from "../app/speaker.tsx";
 import { TextWithCode } from "../markdown/index.ts";
 import type { QuestionItem } from "../state/types.ts";
 import type { TranscriptEnv } from "../transcript/env.ts";
@@ -240,11 +241,13 @@ function QuestionForm({
   };
 
   const single = questions.length === 1 ? questions[0] : undefined;
-  const label = single ? `dawg is asking: ${single.question}` : "dawg is asking";
+  // Phase 6: in a chat with a dawg, the dawg's own name.
+  const { name } = useSpeaker();
+  const label = single ? `${name} is asking: ${single.question}` : `${name} is asking`;
   return (
     <DecisionFrame
       icon="question"
-      heading={readOnly ? "dawg asked" : "dawg is asking"}
+      heading={readOnly ? `${name} asked` : `${name} is asking`}
       aside={
         single?.header ? (
           <span className={styles.headerChip}>

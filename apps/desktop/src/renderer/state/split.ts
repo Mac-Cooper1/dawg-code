@@ -9,6 +9,7 @@
  */
 import type { SessionId } from "@dawg/protocol";
 import type { SavedSplit } from "../../shared/bridge.ts";
+import { shownChat, sideShown } from "./dawgs.ts";
 import type { Layout } from "./types.ts";
 
 export type SplitSide = "left" | "right";
@@ -42,12 +43,19 @@ export function sideOf(split: SplitLayout | null, id: SessionId): SplitSide | nu
   return null;
 }
 
-/** The sessions on screen: both sides of a split, else the selected one. */
-export function visibleSessionIds(
-  layout: Pick<Layout, "split" | "selectedSessionId">,
-): SessionId[] {
+/** The sessions the sessions side shows: both sides of a split, else the selected one. */
+export function codingSessionIds(layout: Pick<Layout, "split" | "selectedSessionId">): SessionId[] {
   if (layout.split) return [layout.split.left, layout.split.right];
   return layout.selectedSessionId === null ? [] : [layout.selectedSessionId];
+}
+
+/** The sessions on screen: the sessions side's or, phase 6, on the Dawgs side the chat there. */
+export function visibleSessionIds(
+  layout: Pick<Layout, "split" | "selectedSessionId" | "view" | "back" | "dawgs">,
+): SessionId[] {
+  if (sideShown(layout) !== "dawgs") return codingSessionIds(layout);
+  const chat = shownChat(layout);
+  return chat === null ? [] : [chat];
 }
 
 function withSplit(layout: Layout, split: SplitLayout): Layout {

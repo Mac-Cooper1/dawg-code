@@ -75,6 +75,8 @@ describe("the menu model", () => {
       "New session in a worktree…",
       "New session in the project folder",
       "—",
+      "New dawg…",
+      "—",
       "New terminal",
     ]);
     expect(labels(model.edit)).toEqual(["Search sessions"]);
@@ -83,6 +85,9 @@ describe("the menu model", () => {
       "Show panes",
       "Panes",
       "Split view",
+      "—",
+      "Code",
+      "Dawgs",
       "—",
       "Command palette",
       "—",

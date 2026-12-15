@@ -1,5 +1,5 @@
 import type { SessionId } from "@dawg/protocol";
-import { type KeyboardEvent, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import { ariaKeyShortcut, formatShortcut } from "../app/commands/keys.ts";
 import { SHORTCUTS } from "../app/commands/shortcuts.ts";
 import { usePlatformOs } from "../app/platform.tsx";
@@ -31,6 +31,8 @@ export interface SidebarProps {
   /** Round 6: opens the session beside the one that shows (split view). */
   onOpenBeside?(id: SessionId): void;
   onOpenModelSettings(): void;
+  /** Phase 6: drawn above New session: the switch between the two sides of the window. */
+  top?: ReactNode;
 }
 
 /**
@@ -83,6 +85,7 @@ export function Sidebar(props: SidebarProps) {
   return (
     <nav ref={ref} className={styles.sidebar} style={{ width: props.width }} aria-label="Sessions">
       <div className={styles.top}>
+        {props.top}
         <button
           type="button"
           className={styles.newButton}

@@ -29,6 +29,7 @@ import type { SessionId } from "@dawg/protocol";
 import type { StoreApi } from "zustand";
 import type { AttentionReason, DawgBridge, NotifyInput } from "../../shared/bridge.ts";
 import { originLabel } from "../lib/schedules.ts";
+import { isCoding } from "./dawgs.ts";
 import { scheduledOrigin, sessionMark } from "./session-marks.ts";
 import { visibleSessionIds } from "./split.ts";
 import type { AppStore, PendingRef, SessionView, TranscriptItem } from "./types.ts";
@@ -97,7 +98,7 @@ function needOf(session: SessionView, pending: readonly PendingRef[]): string | 
 export function countNeedingYou(state: Pick<AppStore, "sessions" | "pending">): number {
   let count = 0;
   for (const session of Object.values(state.sessions)) {
-    if (session.summary.archived) continue;
+    if (session.summary.archived || !isCoding(session.summary)) continue;
     if ((state.pending[session.id]?.length ?? 0) > 0 || session.status === "waiting") count++;
   }
   return count;
@@ -223,6 +224,8 @@ export function createAttentionWatcher(deps: AttentionWatcherDeps): AttentionWat
 
   function update(state: AppStore): void {
     for (const session of Object.values(state.sessions)) {
+      // Phase 6: dawgs' chats are told of with their reports, which are not built yet.
+      if (!isCoding(session.summary)) continue;
       const before = seen.get(session.id);
       const pending = state.pending[session.id] ?? EMPTY_PENDING;
       const live = state.liveBatches[session.id] ?? 0;

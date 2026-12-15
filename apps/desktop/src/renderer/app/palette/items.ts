@@ -7,6 +7,7 @@
  */
 import type { SessionId } from "@dawg/protocol";
 import { basename, formatRelativeTime, shortenPath } from "../../lib/format.ts";
+import { isCoding } from "../../state/dawgs.ts";
 import { selectComposer } from "../../state/selectors.ts";
 import { isQueuedForModel, MARK_LABELS, sessionMark } from "../../state/session-marks.ts";
 import type { AppStore, SidebarMark } from "../../state/types.ts";
@@ -118,7 +119,8 @@ export function buildSource(
   // First run shows in place of the sessions, until a model runs: nothing to open yet.
   const listed = state.onboarding === null ? Object.values(state.sessions) : [];
   const sessions = listed
-    .filter((session) => !session.summary.archived)
+    // Phase 6: dawgs are listed as dawgs; their chats are not sessions to switch to.
+    .filter((session) => !session.summary.archived && isCoding(session.summary))
     .sort((a, b) => b.summary.lastActivityAt - a.summary.lastActivityAt || a.id.localeCompare(b.id))
     .map((session): Entry<SessionRow> => {
       const { summary } = session;
