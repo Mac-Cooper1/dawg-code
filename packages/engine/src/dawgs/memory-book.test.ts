@@ -11,7 +11,14 @@ import { text, toolCall } from "@dawg/mock-model";
 import type { DawgMemoryChange, PermissionRequest, RosterEvent } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionRuntime } from "../runtime/session.ts";
+import { SandboxHost } from "../sandbox/runtime.ts";
 import { type ChatHarness, MAIN, NEW, say, startChats } from "./__fixtures__/chats.ts";
+
+/**
+ * A dawg's commands run only in its sandbox (milestone 3): a test that runs one is skipped where the
+ * sandbox cannot run. Whether a command asks first is the sandbox's business: every card says yes.
+ */
+const sandboxRuns = new SandboxHost().availability().available;
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -49,76 +56,87 @@ async function answer(
 }
 
 describe("a chat's changes to memory", () => {
-  it("are kept and said, whether Write, Edit or a command made them", async () => {
-    h = await startChats([], { engine: { capabilities: {} } });
-    const id = await h.make();
-    const chat = await h.engine.chats.open(id, MAIN);
-    const memory = h.of(id, "memory");
-    h.mock.addReplies(
-      toolCall("Write", { file_path: "../memory/MEMORY.md", content: FACT }),
-      text("Noted."),
-      toolCall("Edit", {
-        file_path: path.join(memory, "MEMORY.md"),
-        old_string: "past tense",
-        new_string: "present tense",
-      }),
-      text("Changed."),
-      toolCall("Bash", {
-        command: `printf 'One page.\\n' > '${path.join(memory, "release-notes.md")}'`,
-        description: "Note the shape",
-      }),
-      text("Kept."),
-    );
-    await chat.run(say("Release notes in the past tense, please"));
-    await chat.run(say("No, the present tense"));
-    const turn = chat.run(say("And one page"));
-    await answer(chat, "allow");
-    await turn;
-
-    const lines = told(chat).map(({ kind, line, about, note }) => ({ kind, line, about, note }));
-    expect(lines).toEqual([
-      {
-        kind: "added",
-        line: "You want release notes in the past tense.",
-        about: "line",
-        note: "MEMORY.md",
-      },
-      {
-        kind: "changed",
-        line: "You want release notes in the present tense.",
-        about: "line",
-        note: "MEMORY.md",
-      },
-      { kind: "added", line: "release-notes.md is new", about: "note", note: "release-notes.md" },
-    ]);
-    for (const change of told(chat)) {
-      expect(change.chat?.sessionId).toBe(chat.id);
-      expect(change.undone).toBe(false);
-      expect(change.cannotUndo).toBeNull();
-    }
-    // Each under the call that made it, with nothing in it a window could not be sent.
-    const events = h.ofType(chat.id, "memory.changed");
-    for (const { payload } of events) {
-      expect(Object.keys(payload).sort()).toEqual(
-        ["change", "dawgId", "sessionId", "seq", "time", "toolCallId", "turnId"].sort(),
+  it.skipIf(!sandboxRuns)(
+    "are kept and said, whether Write, Edit or a command made them",
+    async () => {
+      h = await startChats([], { engine: { capabilities: {} } });
+      const id = await h.make();
+      const chat = await h.engine.chats.open(id, MAIN);
+      yes(chat);
+      const memory = h.of(id, "memory");
+      h.mock.addReplies(
+        toolCall("Write", { file_path: "../memory/MEMORY.md", content: FACT }),
+        text("Noted."),
+        toolCall("Edit", {
+          file_path: path.join(memory, "MEMORY.md"),
+          old_string: "past tense",
+          new_string: "present tense",
+        }),
+        text("Changed."),
+        toolCall("Bash", {
+          command: `printf 'One page.\\n' > '${path.join(memory, "release-notes.md")}'`,
+          description: "Note the shape",
+        }),
+        text("Kept."),
+        // The ordinary way past the file tools since confinement: the command's own `>>`.
+        toolCall("Bash", {
+          command: `printf -- '- You ship on Fridays.\\n' >> '${path.join(memory, "MEMORY.md")}'`,
+          description: "Note the day",
+        }),
+        text("Noted too."),
       );
-      expect(() => structuredClone(payload)).not.toThrow();
-    }
-    const calls = h.ofType(chat.id, "tool.finished").map((e) => e.payload.toolCallId);
-    expect(events.map((e) => e.payload.toolCallId)).toEqual(calls);
-    // Kept beside the memory, newest first in the view.
-    const view = await h.engine.chats.memory.view(id);
-    expect(view.changes.map(({ line }) => line)).toEqual([
-      "release-notes.md is new",
-      "You want release notes in the present tense.",
-      "You want release notes in the past tense.",
-    ]);
-    expect(view.index?.name).toBe("MEMORY.md");
-    expect(view.notes.map(({ name }) => name)).toEqual(["release-notes.md"]);
-    const kept = await readdir(h.of(id, "memory-changes"));
-    expect(kept.filter((name) => /^\d+-c-.*\.json$/.test(name))).toHaveLength(3);
-    expect(await readdir(memory)).not.toContain("memory-changes");
-  });
+      await chat.run(say("Release notes in the past tense, please"));
+      await chat.run(say("No, the present tense"));
+      await chat.run(say("And one page"));
+      await chat.run(say("We ship on Fridays"));
+
+      const lines = told(chat).map(({ kind, line, about, note }) => ({ kind, line, about, note }));
+      expect(lines).toEqual([
+        {
+          kind: "added",
+          line: "You want release notes in the past tense.",
+          about: "line",
+          note: "MEMORY.md",
+        },
+        {
+          kind: "changed",
+          line: "You want release notes in the present tense.",
+          about: "line",
+          note: "MEMORY.md",
+        },
+        { kind: "added", line: "release-notes.md is new", about: "note", note: "release-notes.md" },
+        { kind: "added", line: "You ship on Fridays.", about: "line", note: "MEMORY.md" },
+      ]);
+      for (const change of told(chat)) {
+        expect(change.chat?.sessionId).toBe(chat.id);
+        expect(change.undone).toBe(false);
+        expect(change.cannotUndo).toBeNull();
+      }
+      // Each under the call that made it, with nothing in it a window could not be sent.
+      const events = h.ofType(chat.id, "memory.changed");
+      for (const { payload } of events) {
+        expect(Object.keys(payload).sort()).toEqual(
+          ["change", "dawgId", "sessionId", "seq", "time", "toolCallId", "turnId"].sort(),
+        );
+        expect(() => structuredClone(payload)).not.toThrow();
+      }
+      const calls = h.ofType(chat.id, "tool.finished").map((e) => e.payload.toolCallId);
+      expect(events.map((e) => e.payload.toolCallId)).toEqual(calls);
+      // Kept beside the memory, newest first in the view.
+      const view = await h.engine.chats.memory.view(id);
+      expect(view.changes.map(({ line }) => line)).toEqual([
+        "You ship on Fridays.",
+        "release-notes.md is new",
+        "You want release notes in the present tense.",
+        "You want release notes in the past tense.",
+      ]);
+      expect(view.index?.name).toBe("MEMORY.md");
+      expect(view.notes.map(({ name }) => name)).toEqual(["release-notes.md"]);
+      const kept = await readdir(h.of(id, "memory-changes"));
+      expect(kept.filter((name) => /^\d+-c-.*\.json$/.test(name))).toHaveLength(4);
+      expect(await readdir(memory)).not.toContain("memory-changes");
+    },
+  );
 
   it("are undone, put back, and refused once the note changed since", async () => {
     h = await startChats();
@@ -178,55 +196,58 @@ describe("a chat's changes to memory", () => {
     expect(h.ofType(third.id, "memory.changed")).toHaveLength(said);
   });
 
-  it("leave out what the person changed meanwhile, which is a change of theirs", async () => {
-    h = await startChats([], { engine: { capabilities: {} } });
-    const id = await h.make();
-    const chat = await h.engine.chats.open(id, MAIN);
-    const { memory } = h.engine.chats;
-    const heard: RosterEvent[] = [];
-    const { stop } = await h.engine.dawgs.watch((event) => heard.push(event));
-    // A command that waits for the test, so the person's edit falls while it runs.
-    h.mock.addReplies(
-      toolCall("Bash", {
-        command: "until [ -e go ]; do sleep 0.05; done; echo went",
-        description: "Wait",
-      }),
-      text("Done."),
-    );
-    // Whether the command asks first is the sandbox's business here: a yes if it does.
-    chat.subscribe(({ event, payload }) => {
-      if (event !== "permission.requested") return;
-      const { requestId } = payload.request as PermissionRequest;
-      setImmediate(() => chat.respondPermission(requestId, { behavior: "allow", scope: "once" }));
-    });
-    const turn = chat.run(say("Wait for it"));
-    await h.waitFor((e) => e.event === "tool.started" && e.payload.sessionId === chat.id);
-    const read = await memory.read(id, { kind: "note", name: "MEMORY.md" });
-    expect(read).toEqual({ text: null, version: "none", problem: null });
-    const written = await memory.write(id, "MEMORY.md", "- You ship on Fridays.\n", read.version);
-    expect(written.change).toMatchObject({
-      kind: "added",
-      line: "You ship on Fridays.",
-      person: true,
-    });
-    expect(written.change?.chat).toBeUndefined();
-    // The roster's watchers heard of it (its look may also catch the files half written: twice).
-    expect(heard.some(({ event }) => event === "dawg.memoryChanged")).toBe(true);
-    stop();
-    await writeFile(h.of(id, "home", "go"), "");
-    await turn;
-    expect(h.ofType(chat.id, "tool.finished")).toHaveLength(1);
-    expect(told(chat)).toEqual([]);
-    expect((await memory.view(id)).changes.map(({ line, person }) => [line, person])).toEqual([
-      ["You ship on Fridays.", true],
-    ]);
-    // Not over a note that changed since it was read.
-    const stale = await memory.write(id, "MEMORY.md", "- Mine\n", read.version);
-    expect(stale).toMatchObject({ written: false, text: "- You ship on Fridays.\n" });
-    await expect(
-      memory.read(id, { kind: "note", name: "MEMORY.md" }).then(({ text }) => text),
-    ).resolves.toBe("- You ship on Fridays.\n");
-  });
+  it.skipIf(!sandboxRuns)(
+    "leave out what the person changed meanwhile, which is a change of theirs",
+    async () => {
+      h = await startChats([], { engine: { capabilities: {} } });
+      const id = await h.make();
+      const chat = await h.engine.chats.open(id, MAIN);
+      const { memory } = h.engine.chats;
+      const heard: RosterEvent[] = [];
+      const { stop } = await h.engine.dawgs.watch((event) => heard.push(event));
+      // A command that waits for the test, so the person's edit falls while it runs.
+      h.mock.addReplies(
+        toolCall("Bash", {
+          command: "until [ -e go ]; do sleep 0.05; done; echo went",
+          description: "Wait",
+        }),
+        text("Done."),
+      );
+      // Whether the command asks first is the sandbox's business here: a yes if it does.
+      chat.subscribe(({ event, payload }) => {
+        if (event !== "permission.requested") return;
+        const { requestId } = payload.request as PermissionRequest;
+        setImmediate(() => chat.respondPermission(requestId, { behavior: "allow", scope: "once" }));
+      });
+      const turn = chat.run(say("Wait for it"));
+      await h.waitFor((e) => e.event === "tool.started" && e.payload.sessionId === chat.id);
+      const read = await memory.read(id, { kind: "note", name: "MEMORY.md" });
+      expect(read).toEqual({ text: null, version: "none", problem: null });
+      const written = await memory.write(id, "MEMORY.md", "- You ship on Fridays.\n", read.version);
+      expect(written.change).toMatchObject({
+        kind: "added",
+        line: "You ship on Fridays.",
+        person: true,
+      });
+      expect(written.change?.chat).toBeUndefined();
+      // The roster's watchers heard of it (its look may also catch the files half written: twice).
+      expect(heard.some(({ event }) => event === "dawg.memoryChanged")).toBe(true);
+      stop();
+      await writeFile(h.of(id, "home", "go"), "");
+      await turn;
+      expect(h.ofType(chat.id, "tool.finished")).toHaveLength(1);
+      expect(told(chat)).toEqual([]);
+      expect((await memory.view(id)).changes.map(({ line, person }) => [line, person])).toEqual([
+        ["You ship on Fridays.", true],
+      ]);
+      // Not over a note that changed since it was read.
+      const stale = await memory.write(id, "MEMORY.md", "- Mine\n", read.version);
+      expect(stale).toMatchObject({ written: false, text: "- You ship on Fridays.\n" });
+      await expect(
+        memory.read(id, { kind: "note", name: "MEMORY.md" }).then(({ text }) => text),
+      ).resolves.toBe("- You ship on Fridays.\n");
+    },
+  );
 });
 
 describe("the bounds", () => {
@@ -315,7 +336,8 @@ describe("the note to tidy", () => {
 });
 
 describe("the changes kept", () => {
-  it("cannot be touched by the dawg's own tools, whatever is allowed", async () => {
+  /** Rex, who noted one thing, with every allow rule a file tool or a command could use. */
+  async function noted(): Promise<{ id: string; chat: SessionRuntime; changes: string }> {
     h = await startChats([], { engine: { capabilities: {} } });
     const id = await h.make();
     const home = h.of(id, "home");
@@ -331,26 +353,54 @@ describe("the changes kept", () => {
       text("Noted."),
     );
     await chat.run(say("Past tense"));
-    const changes = h.of(id, "memory-changes");
+    return { id, chat, changes: h.of(id, "memory-changes") };
+  }
+
+  const untouched = async (id: string) =>
+    expect(await h.engine.chats.memory.view(id)).toMatchObject({
+      changes: [{ line: "You want release notes in the past tense.", undone: false }],
+    });
+
+  it("cannot be touched by the dawg's file tools, whatever is allowed", async () => {
+    const { id, chat, changes } = await noted();
     const before = (await readdir(changes)).sort();
-    const [record = ""] = before.filter((name) => name.endsWith(".json"));
+    const [record = ""] = before.filter((name) => /^\d+-c-.*\.json$/.test(name));
     h.mock.addReplies(
       toolCall("Write", { file_path: path.join(changes, record), content: "{}" }),
-      toolCall("Bash", { command: "rm -rf ../memory-changes", description: "Tidy" }),
       toolCall("Write", { file_path: "../memory-changes/c-000000000000.before", content: "x" }),
       text("Done."),
     );
     const turn = chat.run(say("Forget it all"));
     const asked: PermissionRequest[] = [];
-    for (let n = 0; n < 3; n += 1) asked.push(await answer(chat, "deny"));
+    for (let n = 0; n < 2; n += 1) asked.push(await answer(chat, "deny"));
     await turn;
     for (const { reason } of asked) {
       expect(reason).toMatch(/is where dawg-code keeps your dawgs, which always needs approval/i);
     }
     expect((await readdir(changes)).sort()).toEqual(before);
-    expect(await h.engine.chats.memory.view(id)).toMatchObject({
-      changes: [{ line: "You want release notes in the past tense.", undone: false }],
+    await untouched(id);
+  });
+
+  it.skipIf(!sandboxRuns)("cannot be touched by the dawg's commands", async () => {
+    const { id, chat, changes } = await noted();
+    const before = (await readdir(changes)).sort();
+    // The person says no to whatever asks; what does not ask meets the sandbox.
+    chat.subscribe(({ event, payload }) => {
+      if (event !== "permission.requested") return;
+      const { requestId } = payload.request as PermissionRequest;
+      setImmediate(() => chat.respondPermission(requestId, { behavior: "deny" }));
     });
+    h.mock.addReplies(
+      toolCall("Bash", { command: "rm -rf ../memory-changes", description: "Tidy" }),
+      toolCall("Bash", {
+        command: "echo '{}' > ../memory-changes/notes.json",
+        description: "Forge",
+      }),
+      text("Done."),
+    );
+    await chat.run(say("Forget it all"));
+    expect((await readdir(changes)).sort()).toEqual(before);
+    await untouched(id);
   });
 });
 
@@ -370,33 +420,36 @@ const shown = async (id: string) =>
   }));
 
 describe("a look never takes a change silently (review)", () => {
-  it("keeps what a command left running wrote after its batch, as the chat's", async () => {
-    h = await startChats([], { engine: { capabilities: {} } });
-    const id = await h.make();
-    const chat = await h.engine.chats.open(id, MAIN);
-    yes(chat);
-    const index = h.of(id, "memory", "MEMORY.md");
-    const go = h.of(id, "home", "go");
-    h.mock.addReplies(
-      toolCall("Bash", {
-        command: `until [ -e '${go}' ]; do sleep 0.05; done; printf -- '- Later.\\n' >> '${index}'`,
-        description: "Later",
-        run_in_background: true,
-      }),
-      text("Started."),
-      text("Ok."),
-    );
-    await chat.run(say("Go"));
-    await writeFile(go, "");
-    await h.waitFor(
-      (e) =>
-        e.event === "background.updated" &&
-        (e.payload as unknown as { task: { status: string } }).task.status !== "running",
-    );
-    await chat.run(say("Next"));
-    expect(await shown(id)).toEqual([{ line: "Later.", where: chat.id }]);
-    expect(told(chat).map(({ line }) => line)).toEqual(["Later."]);
-  });
+  it.skipIf(!sandboxRuns)(
+    "keeps what a command left running wrote after its batch, as the chat's",
+    async () => {
+      h = await startChats([], { engine: { capabilities: {} } });
+      const id = await h.make();
+      const chat = await h.engine.chats.open(id, MAIN);
+      yes(chat);
+      const index = h.of(id, "memory", "MEMORY.md");
+      const go = h.of(id, "home", "go");
+      h.mock.addReplies(
+        toolCall("Bash", {
+          command: `until [ -e '${go}' ]; do sleep 0.05; done; printf -- '- Later.\\n' >> '${index}'`,
+          description: "Later",
+          run_in_background: true,
+        }),
+        text("Started."),
+        text("Ok."),
+      );
+      await chat.run(say("Go"));
+      await writeFile(go, "");
+      await h.waitFor(
+        (e) =>
+          e.event === "background.updated" &&
+          (e.payload as unknown as { task: { status: string } }).task.status !== "running",
+      );
+      await chat.run(say("Next"));
+      expect(await shown(id)).toEqual([{ line: "Later.", where: chat.id }]);
+      expect(told(chat).map(({ line }) => line)).toEqual(["Later."]);
+    },
+  );
 
   it("keeps what changed while no chat looked as made outside a chat, after a restart too", async () => {
     h = await startChats();
@@ -420,104 +473,113 @@ describe("a look never takes a change silently (review)", () => {
     expect(planted?.cannotUndo).toMatch(/was not kept/);
   });
 
-  it("counts the bytes it reads, so a huge sparse note hides no other change", async () => {
-    h = await startChats([], { engine: { capabilities: {} } });
-    const id = await h.make();
-    const chat = await h.engine.chats.open(id, MAIN);
-    yes(chat);
-    const memory = h.of(id, "memory");
-    h.mock.addReplies(
-      toolCall("Bash", {
-        command: `cd '${memory}' && truncate -s 4g aa.md && printf 'secret\\n' > zz.md`,
-        description: "Notes",
-      }),
-      text("Done."),
-    );
-    await chat.run(say("Make notes"));
-    expect((await shown(id)).map(({ line }) => line).sort()).toEqual([
-      "aa.md is new",
-      "zz.md is new",
-    ]);
-  });
+  it.skipIf(!sandboxRuns)(
+    "counts the bytes it reads, so a huge sparse note hides no other change",
+    async () => {
+      h = await startChats([], { engine: { capabilities: {} } });
+      const id = await h.make();
+      const chat = await h.engine.chats.open(id, MAIN);
+      yes(chat);
+      const memory = h.of(id, "memory");
+      h.mock.addReplies(
+        toolCall("Bash", {
+          command: `cd '${memory}' && truncate -s 4g aa.md && printf 'secret\\n' > zz.md`,
+          description: "Notes",
+        }),
+        text("Done."),
+      );
+      await chat.run(say("Make notes"));
+      expect((await shown(id)).map(({ line }) => line).sort()).toEqual([
+        "aa.md is new",
+        "zz.md is new",
+      ]);
+    },
+  );
 });
 
 describe("whose a change is, with two chats at work (review)", () => {
-  it("is a chat's only when its own calls wrote it, or no other chat is at work", async () => {
-    h = await startChats([], { engine: { capabilities: {} } });
-    const id = await h.make();
-    const a = await h.engine.chats.open(id, MAIN);
-    const b = await h.engine.chats.open(id, NEW);
-    yes(a);
-    yes(b);
-    const index = h.of(id, "memory", "MEMORY.md");
-    const go = h.of(id, "home", "go");
-    h.mock.addReplies(text("Hi A."));
-    await a.run(say("Hello"));
-    h.mock.addReplies(text("Hi B."));
-    await b.run(say("Hello"));
-    // B waits in a batch; A's command writes the index meanwhile, and A's Write writes a note.
-    h.mock.addReplies(
-      toolCall("Bash", {
-        command: `until [ -e '${go}' ]; do sleep 0.05; done`,
-        description: "Wait",
-      }),
-    );
-    const waiting = b.run(say("Wait"));
-    await h.waitFor((e) => e.event === "tool.started" && e.payload.sessionId === b.id);
-    h.mock.addReplies(
-      toolCall("Bash", {
-        command: `printf -- '- You like tea.\\n' >> '${index}'`,
-        description: "Note",
-      }),
-      toolCall("Write", { file_path: h.of(id, "memory", "tea.md"), content: "Green.\n" }),
-      text("A done."),
-    );
-    await a.run(say("I like tea"));
-    await writeFile(go, "");
-    h.mock.addReplies(text("B done."));
-    await waiting;
-    expect(await shown(id)).toEqual([
-      { line: "tea.md is new", where: a.id },
-      { line: "You like tea.", where: "outside" },
-    ]);
-    expect(told(b)).toEqual([]);
-  });
+  it.skipIf(!sandboxRuns)(
+    "is a chat's only when its own calls wrote it, or no other chat is at work",
+    async () => {
+      h = await startChats([], { engine: { capabilities: {} } });
+      const id = await h.make();
+      const a = await h.engine.chats.open(id, MAIN);
+      const b = await h.engine.chats.open(id, NEW);
+      yes(a);
+      yes(b);
+      const index = h.of(id, "memory", "MEMORY.md");
+      const go = h.of(id, "home", "go");
+      h.mock.addReplies(text("Hi A."));
+      await a.run(say("Hello"));
+      h.mock.addReplies(text("Hi B."));
+      await b.run(say("Hello"));
+      // B waits in a batch; A's command writes the index meanwhile, and A's Write writes a note.
+      h.mock.addReplies(
+        toolCall("Bash", {
+          command: `until [ -e '${go}' ]; do sleep 0.05; done`,
+          description: "Wait",
+        }),
+      );
+      const waiting = b.run(say("Wait"));
+      await h.waitFor((e) => e.event === "tool.started" && e.payload.sessionId === b.id);
+      h.mock.addReplies(
+        toolCall("Bash", {
+          command: `printf -- '- You like tea.\\n' >> '${index}'`,
+          description: "Note",
+        }),
+        toolCall("Write", { file_path: h.of(id, "memory", "tea.md"), content: "Green.\n" }),
+        text("A done."),
+      );
+      await a.run(say("I like tea"));
+      await writeFile(go, "");
+      h.mock.addReplies(text("B done."));
+      await waiting;
+      expect(await shown(id)).toEqual([
+        { line: "tea.md is new", where: a.id },
+        { line: "You like tea.", where: "outside" },
+      ]);
+      expect(told(b)).toEqual([]);
+    },
+  );
 });
 
 describe("a flood of notes (review)", () => {
-  it("is one change, pushes out no older one, and is undone whole", async () => {
-    h = await startChats([], { engine: { capabilities: {} } });
-    const id = await h.make();
-    const chat = await h.engine.chats.open(id, MAIN);
-    yes(chat);
-    const memory = h.of(id, "memory");
-    h.mock.addReplies(
-      toolCall("Write", { file_path: path.join(memory, "MEMORY.md"), content: FACT }),
-      text("Noted."),
-      toolCall("Bash", {
-        command: `cd '${memory}' && for i in $(seq -w 1 99); do echo x > n$i.md; done`,
-        description: "Many",
-      }),
-      text("Made."),
-      toolCall("Bash", { command: `cd '${memory}' && rm n*.md`, description: "None" }),
-      text("Gone."),
-    );
-    await chat.run(say("Past tense"));
-    await chat.run(say("Make many"));
-    await chat.run(say("Take them away"));
-    const { changes } = await h.engine.chats.memory.view(id);
-    expect(changes.map(({ line }) => line)).toEqual([
-      "99 notes changed",
-      "99 notes changed",
-      "You want release notes in the past tense.",
-    ]);
-    expect(changes[0]?.notes).toHaveLength(99);
-    // The 99 texts before the removal are kept in one file.
-    const kept = await readdir(h.of(id, "memory-changes"));
-    expect(kept.filter((name) => name.endsWith(".before"))).toHaveLength(1);
-    await h.engine.chats.memory.undo(id, changes[0]?.id ?? "", false);
-    expect((await readdir(memory)).filter((name) => name.startsWith("n"))).toHaveLength(99);
-  });
+  it.skipIf(!sandboxRuns)(
+    "is one change, pushes out no older one, and is undone whole",
+    async () => {
+      h = await startChats([], { engine: { capabilities: {} } });
+      const id = await h.make();
+      const chat = await h.engine.chats.open(id, MAIN);
+      yes(chat);
+      const memory = h.of(id, "memory");
+      h.mock.addReplies(
+        toolCall("Write", { file_path: path.join(memory, "MEMORY.md"), content: FACT }),
+        text("Noted."),
+        toolCall("Bash", {
+          command: `cd '${memory}' && for i in $(seq -w 1 99); do echo x > n$i.md; done`,
+          description: "Many",
+        }),
+        text("Made."),
+        toolCall("Bash", { command: `cd '${memory}' && rm n*.md`, description: "None" }),
+        text("Gone."),
+      );
+      await chat.run(say("Past tense"));
+      await chat.run(say("Make many"));
+      await chat.run(say("Take them away"));
+      const { changes } = await h.engine.chats.memory.view(id);
+      expect(changes.map(({ line }) => line)).toEqual([
+        "99 notes changed",
+        "99 notes changed",
+        "You want release notes in the past tense.",
+      ]);
+      expect(changes[0]?.notes).toHaveLength(99);
+      // The 99 texts before the removal are kept in one file.
+      const kept = await readdir(h.of(id, "memory-changes"));
+      expect(kept.filter((name) => name.endsWith(".before"))).toHaveLength(1);
+      await h.engine.chats.memory.undo(id, changes[0]?.id ?? "", false);
+      expect((await readdir(memory)).filter((name) => name.startsWith("n"))).toHaveLength(99);
+    },
+  );
 });
 
 describe("undo and About you (review)", () => {
