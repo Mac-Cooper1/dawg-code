@@ -147,6 +147,26 @@ describe.each(THEMES)("the Dawgs tab (%s)", (theme) => {
     expect(screen.queryByText("Build it")).toBeNull();
   });
 
+  it("lists a dawg's chats, main first, opens a new one, and pauses from the head", async () => {
+    const { user, store } = await dawgsWindow(theme, "five");
+    await user.click(row("Moose"));
+    await screen.findByRole("heading", { name: "Moose is ready" });
+    await user.click(screen.getByRole("button", { name: "Moose’s chats" }));
+    expect(screen.getByRole("menuitemradio", { name: "Main chat" })).toBeChecked();
+    await user.click(screen.getByRole("menuitem", { name: "New chat" }));
+    expect(
+      await screen.findByRole("heading", { name: "A new chat with Moose" }),
+    ).toBeInTheDocument();
+    const { layout, dawgs } = store.getState();
+    const main = dawgs.mainChats["d-moose000"];
+    expect(main).toBeDefined();
+    expect(layout.dawgs.place).toMatchObject({ kind: "dawg", dawgId: "d-moose000" });
+    expect(layout.dawgs.place.kind === "dawg" && layout.dawgs.place.chatId).not.toBe(main);
+    await user.click(screen.getByRole("button", { name: "Pause Moose" }));
+    await waitFor(() => expect(row("Moose")).toHaveAccessibleName("Moose, Builder, Paused"));
+    expect(screen.getByRole("button", { name: "Resume Moose" })).toBeInTheDocument();
+  });
+
   it("changes a dawg in About, saving only what changed here", async () => {
     const { user, store, elsewhere } = await dawgsWindow(theme, "five");
     await act(async () => store.getState().actions.openDawg(REX, "about"));
