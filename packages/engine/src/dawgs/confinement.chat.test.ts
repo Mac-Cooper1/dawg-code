@@ -36,7 +36,11 @@ interface Result {
 /** The results of a chat's calls, in order. */
 function results(chat: SessionRuntime): Result[] {
   return h.ofType(chat.id, "tool.finished").map((e) => {
-    const p = e.payload as { toolName: string; outcome: string; content: { text?: string }[] };
+    const p = e.payload as unknown as {
+      toolName: string;
+      outcome: string;
+      content: { text?: string }[];
+    };
     return {
       tool: p.toolName,
       outcome: p.outcome,
@@ -362,7 +366,7 @@ async function writeJson(file: string, value: unknown): Promise<void> {
 const notices = (chat: SessionRuntime) =>
   h
     .ofType(chat.id, "error")
-    .map((e) => String((e.payload as { error: { message: string } }).error.message));
+    .map((e) => String((e.payload as unknown as { error: { message: string } }).error.message));
 
 describe("what is planted in its home", () => {
   it.skipIf(!sandboxRuns)("loosens nothing: settings, hooks, agents and skills", async () => {
