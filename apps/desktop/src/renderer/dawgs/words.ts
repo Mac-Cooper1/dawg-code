@@ -215,6 +215,26 @@ export const WORDS = {
   changesLater: "Not for dawgs yet",
   changesLaterText: (name: string) =>
     `What ${name} changes in its folder will show here in a later version of dawg-code.`,
+  // About's grants (milestone 3's): what a dawg may touch beside its own folder.
+  mcpServers: "MCP servers",
+  mcpNone: "None set up. Add one in Settings → MCP servers.",
+  mcpNote: "A server runs as you, outside its folder: granting one grants all it can do.",
+  folders: "Folders besides its own",
+  foldersNone: "None. It works in its own folder.",
+  sites: "Sites it opens without asking",
+  sitesNone: "None. It asks before it opens a new one.",
+  add: "Add…",
+  addFolder: (name: string) => `Add a folder for ${name}`,
+  addSite: (name: string) => `Add a site for ${name}`,
+  site: "Site",
+  siteHint: "A name like example.com, or *.example.com for every name under it.",
+  addIt: "Add",
+  chooseFolder: (name: string) => `Choose a folder for ${name}`,
+  readOnly: "Read only",
+  canChange: "Can change",
+  access: (folder: string) => `What it may do in ${folder}`,
+  takeBack: (what: string) => `Take back ${what}`,
+  takesBack: (name: string) => `Taking a grant back stops ${name}’s running commands at once.`,
   terminalLaterText: (name: string) =>
     `A terminal in ${name}’s folder will come in a later version of dawg-code.`,
   deleteUnanswered: (name: string) =>

@@ -105,6 +105,11 @@ export class MockDawgGrants {
     return { grants: this.of(dawgId) };
   }
 
+  /** Phase 6, milestone 4: a team's grants from the start (dawg-team.ts). */
+  seed(grants: Readonly<Record<string, DawgGrants>>): void {
+    for (const [dawgId, given] of Object.entries(grants)) this.#grants.set(dawgId, given);
+  }
+
   forget(dawgId: string): void {
     this.#grants.delete(dawgId);
   }

@@ -44,6 +44,7 @@ import { contextText, helpText } from "./commands.ts";
 import { mockSetupItems, sortReportItems } from "./compat.ts";
 import { MockDawgChats } from "./dawg-chats.ts";
 import { MockDawgGrants } from "./dawg-grants.ts";
+import { mockTeamGrants } from "./dawg-team.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "./dawgs.ts";
 import { asksForElicitation, elicitationTurn } from "./elicitation.ts";
 import { type LoadedScenario, pickBranch } from "./format.ts";
@@ -168,6 +169,9 @@ class Engine implements MockEngine {
     this.#agentFiles = new MockSubagentFiles(options.homeDir);
     this.#memory = new MockMemory(options.homeDir, () => this.#clock.now());
     this.#dawgs = new MockDawgs(() => this.#clock.now(), options.dawgs ?? null);
+    if (options.dawgs !== undefined && options.dawgs !== null) {
+      this.#dawgGrants.seed(mockTeamGrants(options.homeDir));
+    }
     this.#dawgChats = new MockDawgChats({
       dawgs: this.#dawgs,
       homeDir: options.homeDir,

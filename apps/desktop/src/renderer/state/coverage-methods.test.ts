@@ -28,7 +28,7 @@ import { createFakeBridge, type FakeBridge } from "./__fixtures__/fake-bridge.ts
 import { FAKE_PREVIEW_CHANNEL, FakeEngine } from "./__fixtures__/fake-engine.ts";
 import { makeBackgroundTask, makeSubagent, PROJECT } from "./__fixtures__/streams.ts";
 import { makeWorkflowRun } from "./__fixtures__/workflows.ts";
-import type { DawgFields } from "./dawgs.ts";
+import type { DawgFields, GrantChange } from "./dawgs.ts";
 import { type AppStoreApi, createAppStore } from "./store.ts";
 import type { AppActions, UiState } from "./types.ts";
 
@@ -189,6 +189,16 @@ async function makeHazel(
   await actions.newDawg({ kind: "startingRole", id: "planner" });
   if (picture !== undefined) actions.changeNewDawg({ picture });
   await actions.makeDawg();
+}
+
+/** About's grants, read, changed and saved. */
+async function saveGrant(actions: AppActions, change: GrantChange): Promise<void> {
+  const store = currentStore;
+  if (!store) throw new Error("no harness");
+  actions.openDawg(REX, "about");
+  await vi.waitFor(() => expect(store.getState().dawgs.details[REX]?.grants).toBeTruthy());
+  actions.editDawgGrant(REX, change);
+  await actions.saveDawg(REX);
 }
 
 /** About, read, changed and saved. */
@@ -1221,13 +1231,26 @@ const REACH: Record<MethodName, Reach> = {
       { file: "dawgs/ChatsMenu.tsx", action: "openDawgChat" },
     ],
   },
+  // Milestone 4: About's grants, sent with Save changes.
   "dawg.grant": {
-    notByTheWindow:
-      "Until a dawg's page shows its grants, they are given from the command line (dawg dawgs grant).",
+    wire: [
+      {
+        action: "saveDawg",
+        setup: team,
+        call: (a) => saveGrant(a, { section: "hosts", host: "docs.example.com", on: true }),
+      },
+    ],
+    components: [{ file: "dawgs/About.tsx", action: "saveDawg" }],
   },
   "dawg.revoke": {
-    notByTheWindow:
-      "Until a dawg's page shows its grants, they are taken back from the command line (dawg dawgs revoke).",
+    wire: [
+      {
+        action: "saveDawg",
+        setup: team,
+        call: (a) => saveGrant(a, { section: "mcp", server: "github", on: false }),
+      },
+    ],
+    components: [{ file: "dawgs/About.tsx", action: "saveDawg" }],
   },
 };
 
