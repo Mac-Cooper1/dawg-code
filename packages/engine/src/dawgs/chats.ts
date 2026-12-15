@@ -55,6 +55,7 @@ import { giveGrant, takeGrant } from "./grants.ts";
 import type { DawgRunLink, HandoffTeam, RanEntry } from "./handoffs.ts";
 import { TeammateLines } from "./line.ts";
 import { logSummary } from "./memory.ts";
+import { DawgMemoryBook } from "./memory-book.ts";
 import { chatInstructions, chatSkills } from "./parts.ts";
 import type { DawgRecord } from "./record.ts";
 import { DawgRole } from "./role.ts";
@@ -140,6 +141,8 @@ export class DawgChats implements HandoffTeam {
   readonly #stores = new Map<string, SessionStore>();
   readonly #queues = new Map<string, Promise<unknown>>();
   readonly #work: DawgWork;
+  /** Milestone 5: the dawgs' memory, as the person sees and corrects it. */
+  readonly memory: DawgMemoryBook;
   /** Milestone 3 (review): the record stamps of the dawgs with a chat open here, as last read. */
   readonly #recordStamps = new Map<string, string>();
   #recordTimer: ReturnType<typeof setInterval> | null = null;
@@ -155,6 +158,11 @@ export class DawgChats implements HandoffTeam {
   constructor(roster: DawgRoster, host: ChatHost) {
     this.#roster = roster;
     this.#host = host;
+    this.memory = new DawgMemoryBook({
+      roster,
+      dataRoot: host.ctx.storeRoot,
+      now: () => host.ctx.clock(),
+    });
     this.#work = new DawgWork({
       stored: (dawgId) => this.#stored(dawgId).catch(() => []),
       changed: () => roster.workChanged(),
@@ -166,6 +174,7 @@ export class DawgChats implements HandoffTeam {
   closed(chat: SessionRuntime): void {
     this.#runs.delete(chat);
     if (chat.dawg !== null) this.#work.closed(chat, chat.dawg.id);
+    chat.dawg?.detach();
   }
 
   /**
@@ -486,6 +495,7 @@ export class DawgChats implements HandoffTeam {
         ...(input.run === undefined
           ? { ran: (since: number) => this.#ranSince(place.dawgId, since), now: ctx.clock }
           : {}),
+        book: this.memory,
       });
       let { connection } = input;
       const changes: { mode?: PermissionMode; model?: string | null; effort?: string | null } = {};
@@ -545,6 +555,8 @@ export class DawgChats implements HandoffTeam {
       });
       this.#work.follow(chat, place.dawgId);
       this.#watchRecords();
+      // Milestone 5: what was undone of its changes to memory while it was closed.
+      await dawg.reconcile().catch(() => {});
       return chat;
     } catch (error) {
       if (!writer.closed) await writer.close().catch(() => {});

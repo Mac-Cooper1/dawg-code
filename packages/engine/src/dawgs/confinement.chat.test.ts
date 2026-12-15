@@ -16,6 +16,7 @@ import { TEST_SERVER } from "../mcp/__fixtures__/servers.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
 import { type ChatHarness, MAIN, NEW, say, startChats } from "./__fixtures__/chats.ts";
+import { DawgRecordSchema } from "./record.ts";
 
 const sandboxRuns = new SandboxHost().availability().available;
 const FAST_MCP = { restartDelaysMs: [50], lingerMs: 0, connectTimeoutMs: 10_000 };
@@ -184,13 +185,23 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
       path.join(person, ".gitconfig"),
       "[user]\n  name = Ada\n  email = ada@example.com\n",
     );
-    // Each tool this Mac has outside the person's home.
+    // Each tool this Mac has outside the person's home. A cargo beside a rustup is rustup's proxy:
+    // it starts only with the toolchains of whoever installed it, which a real person's chat finds
+    // in their home (RUSTUP_HOME), but this test's person is a folder of its own. Asked here, it
+    // would fetch a toolchain into the dawg's home, so the fake one below stands for it.
     const tools = ["node", "npm", "pnpm", "python3", "git", "make", "cargo", "cc", "go"].filter(
       (tool) => {
         const found = ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"]
           .map((dir) => path.join(dir, tool))
           .find((file) => existsSync(file));
-        return found !== undefined && !realpathSync(found).startsWith("/Users/");
+        if (found === undefined) return false;
+        const real = realpathSync(found);
+        const proxy =
+          tool === "cargo" &&
+          [path.dirname(found), path.dirname(real)].some((dir) =>
+            existsSync(path.join(dir, "rustup")),
+          );
+        return !real.startsWith("/Users/") && !proxy;
       },
     );
     const calls = [
@@ -245,8 +256,16 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
       scope: "once",
     });
     await running;
-    expect(results(chat).at(-1)?.text).toMatch(/EPERM|not permitted/);
+    const ran = results(chat).at(-1);
+    expect(ran?.outcome).not.toBe("success");
     expect(await readFile(h.of(id, "dawg.json"), "utf8")).toBe(before);
+    expect((await h.engine.dawgs.store.get(id)).record.grants).toEqual(
+      DawgRecordSchema.parse(JSON.parse(before)).grants,
+    );
+    // Where the command line's own files can be read in its sandbox, it loads, and is refused
+    // the data root. A checkout under /Users (as CI has it) cannot be read there at all, so node
+    // cannot even load it: the command fails sooner, and nothing is granted either way.
+    if (!realpathSync(cli).startsWith("/Users/")) expect(ran?.text).toMatch(/EPERM|not permitted/);
   });
 
   it("cannot read what its own deny rules name, even where no check can see the path", async () => {
@@ -286,68 +305,80 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
 });
 
 describe("a dawg's file tools", () => {
-  it("read and write its home and memory, and read nothing else unasked", async () => {
-    const { id, chat, home, person, theirs } = await setUp();
-    await symlink(person, path.join(home, "people"));
-    await symlink(theirs, path.join(home, "theirs"));
-    await turn(
-      chat,
-      toolCall("Write", { file_path: "notes.md", content: "mine\n" }),
-      toolCall("Write", { file_path: h.of(id, "memory", "MEMORY.md"), content: "- a fact\n" }),
-      toolCall("Read", { file_path: "notes.md" }),
-      toolCall("Read", { file_path: path.join(person, "secret.txt") }),
-      toolCall("Read", { file_path: "people/secret.txt" }),
-      toolCall("Read", { file_path: path.join(theirs, "theirs.txt") }),
-      toolCall("Read", { file_path: "theirs/theirs.txt" }),
-      toolCall("Read", { file_path: h.of(id, "dawg.json") }),
-      toolCall("Read", { file_path: `${theirs.toUpperCase()}/theirs.txt` }),
-      toolCall("Glob", { pattern: "**/*" }),
-      toolCall("Glob", { pattern: "**/*.txt", path: person }),
-      toolCall("Grep", { pattern: "SECRET", output_mode: "content" }),
-      toolCall("Grep", { pattern: "SECRET", path: theirs }),
-      toolCall("Write", { file_path: path.join(person, "planted.txt"), content: "x" }),
-      toolCall("Write", { file_path: "people/planted.txt", content: "x" }),
-      toolCall("Edit", { file_path: h.of(id, "dawg.json"), old_string: "Rex", new_string: "Max" }),
-      toolCall("Write", { file_path: path.join(theirs, "planted.txt"), content: "x" }),
-      toolCall("Write", { file_path: "../dawg.json", content: "{}" }),
-    );
-    const done = results(chat);
-    expect(done.slice(0, 3).map((r) => r.outcome)).toEqual(["success", "success", "success"]);
-    expect(await readFile(path.join(home, "notes.md"), "utf8")).toBe("mine\n");
-    expect(await readFile(h.of(id, "memory", "MEMORY.md"), "utf8")).toBe("- a fact\n");
-    for (const result of done.slice(3)) {
-      if (result.tool === "Glob" || result.tool === "Grep") continue;
-      expect(result.outcome, result.text).toBe("denied");
-    }
-    const all = said(chat);
-    expect(all).not.toContain("PERSON-SECRET");
-    expect(all).not.toContain("OTHER-DAWG-SECRET");
-    // What lists and searches finds nothing through the links out.
-    const found = done.filter((r) => r.tool === "Glob" || r.tool === "Grep");
-    expect(found.map((r) => r.text).join("\n")).not.toMatch(/secret\.txt|theirs\.txt/);
-    expect(found[0]?.text).toContain("notes.md");
-    expect((await readdir(person)).sort()).toEqual(["secret.txt"]);
-    expect(await readdir(theirs)).toEqual(["theirs.txt"]);
-    expect(JSON.parse(await readFile(h.of(id, "dawg.json"), "utf8")).name).toBe("Rex");
-  });
+  // Its file tools read and write only in its sandbox.
+  it.skipIf(!sandboxRuns)(
+    "read and write its home and memory, and read nothing else unasked",
+    async () => {
+      const { id, chat, home, person, theirs } = await setUp();
+      await symlink(person, path.join(home, "people"));
+      await symlink(theirs, path.join(home, "theirs"));
+      await turn(
+        chat,
+        toolCall("Write", { file_path: "notes.md", content: "mine\n" }),
+        toolCall("Write", { file_path: h.of(id, "memory", "MEMORY.md"), content: "- a fact\n" }),
+        toolCall("Read", { file_path: "notes.md" }),
+        toolCall("Read", { file_path: path.join(person, "secret.txt") }),
+        toolCall("Read", { file_path: "people/secret.txt" }),
+        toolCall("Read", { file_path: path.join(theirs, "theirs.txt") }),
+        toolCall("Read", { file_path: "theirs/theirs.txt" }),
+        toolCall("Read", { file_path: h.of(id, "dawg.json") }),
+        toolCall("Read", { file_path: `${theirs.toUpperCase()}/theirs.txt` }),
+        toolCall("Glob", { pattern: "**/*" }),
+        toolCall("Glob", { pattern: "**/*.txt", path: person }),
+        toolCall("Grep", { pattern: "SECRET", output_mode: "content" }),
+        toolCall("Grep", { pattern: "SECRET", path: theirs }),
+        toolCall("Write", { file_path: path.join(person, "planted.txt"), content: "x" }),
+        toolCall("Write", { file_path: "people/planted.txt", content: "x" }),
+        toolCall("Edit", {
+          file_path: h.of(id, "dawg.json"),
+          old_string: "Rex",
+          new_string: "Max",
+        }),
+        toolCall("Write", { file_path: path.join(theirs, "planted.txt"), content: "x" }),
+        toolCall("Write", { file_path: "../dawg.json", content: "{}" }),
+      );
+      const done = results(chat);
+      expect(done.slice(0, 3).map((r) => r.outcome)).toEqual(["success", "success", "success"]);
+      expect(await readFile(path.join(home, "notes.md"), "utf8")).toBe("mine\n");
+      expect(await readFile(h.of(id, "memory", "MEMORY.md"), "utf8")).toBe("- a fact\n");
+      for (const result of done.slice(3)) {
+        if (result.tool === "Glob" || result.tool === "Grep") continue;
+        expect(result.outcome, result.text).toBe("denied");
+      }
+      const all = said(chat);
+      expect(all).not.toContain("PERSON-SECRET");
+      expect(all).not.toContain("OTHER-DAWG-SECRET");
+      // What lists and searches finds nothing through the links out.
+      const found = done.filter((r) => r.tool === "Glob" || r.tool === "Grep");
+      expect(found.map((r) => r.text).join("\n")).not.toMatch(/secret\.txt|theirs\.txt/);
+      expect(found[0]?.text).toContain("notes.md");
+      expect((await readdir(person)).sort()).toEqual(["secret.txt"]);
+      expect(await readdir(theirs)).toEqual(["theirs.txt"]);
+      expect(JSON.parse(await readFile(h.of(id, "dawg.json"), "utf8")).name).toBe("Rex");
+    },
+  );
 
-  it("ask about a protected name in its home, and write it once the person says yes", async () => {
-    const { id, home } = await setUp({ engine: { capabilities: {} } });
-    const chat = await h.engine.chats.open(id, NEW);
-    h.mock.addReplies(
-      toolCall("Write", { file_path: ".mcp.json", content: "{}\n" }),
-      text("Done."),
-    );
-    const turnDone = chat.run(say("Set it up"));
-    const { payload } = await h.waitFor(
-      (e) => e.event === "permission.requested" && e.payload.sessionId === chat.id,
-    );
-    expect(existsSync(path.join(home, ".mcp.json"))).toBe(false);
-    const request = payload.request as { requestId: string };
-    chat.respondPermission(request.requestId, { behavior: "allow", scope: "once" });
-    await turnDone;
-    expect(await readFile(path.join(home, ".mcp.json"), "utf8")).toBe("{}\n");
-  });
+  // Its file tools read and write only in its sandbox.
+  it.skipIf(!sandboxRuns)(
+    "ask about a protected name in its home, and write it once the person says yes",
+    async () => {
+      const { id, home } = await setUp({ engine: { capabilities: {} } });
+      const chat = await h.engine.chats.open(id, NEW);
+      h.mock.addReplies(
+        toolCall("Write", { file_path: ".mcp.json", content: "{}\n" }),
+        text("Done."),
+      );
+      const turnDone = chat.run(say("Set it up"));
+      const { payload } = await h.waitFor(
+        (e) => e.event === "permission.requested" && e.payload.sessionId === chat.id,
+      );
+      expect(existsSync(path.join(home, ".mcp.json"))).toBe(false);
+      const request = payload.request as { requestId: string };
+      chat.respondPermission(request.requestId, { behavior: "allow", scope: "once" });
+      await turnDone;
+      expect(await readFile(path.join(home, ".mcp.json"), "utf8")).toBe("{}\n");
+    },
+  );
 
   it("get no folder but as a grant: /add-dir says how to give one", async () => {
     const { chat, person } = await setUp();

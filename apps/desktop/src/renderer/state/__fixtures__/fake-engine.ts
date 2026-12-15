@@ -26,10 +26,10 @@ import {
   type SessionSummary,
   type WorkflowRun,
 } from "@dawg/protocol";
-import type { MockTeamName } from "../../../mock-engine/dawg-team.ts";
+import { type MockTeamName, mockTeamGrants } from "../../../mock-engine/dawg-team.ts";
 import { MockDawgGrants } from "../../../mock-engine/dawg-grants.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "../../../mock-engine/dawgs.ts";
-import { makeEvent, makeSnapshot, makeSummary, T0 } from "./streams.ts";
+import { HOME, makeEvent, makeSnapshot, makeSummary, T0 } from "./streams.ts";
 
 type Fields<E extends EventName> = Omit<EventPayloadInput<E>, "sessionId" | "seq" | "time">;
 
@@ -146,8 +146,8 @@ export class FakeEngine {
   private counter = 0;
   /** Phase 6: the mock engine's dawgs, none until a test asks for a team (`startWithTeam`). */
   dawgs = new MockDawgs(() => this.time);
-  /** Phase 6, milestone 6: their grants, as the mock engine keeps them. */
-  readonly dawgGrants = new MockDawgGrants();
+  /** Phase 6: what each dawg may touch beside its own folder, as the mock engine keeps it. */
+  dawgGrants = new MockDawgGrants();
   /** Round 8: the files `workflow.save` wrote, by path. */
   readonly savedWorkflows = new Set<string>();
 
@@ -175,6 +175,8 @@ export class FakeEngine {
   /** Phase 6: starts over with one of the mock engine's teams of dawgs. */
   startWithTeam(team: MockTeamName): void {
     this.dawgs = new MockDawgs(() => this.time, team);
+    this.dawgGrants = new MockDawgGrants();
+    this.dawgGrants.seed(mockTeamGrants(HOME));
   }
 
   session(id: string): EngineSession {
@@ -996,7 +998,18 @@ export class FakeEngine {
       // Phase 6: dawgs, as the mock engine has them; a chat is a fake session of its dawg.
       "dawg.list": () => this.dawgs.list(),
       "dawg.watch": () => this.dawgs.watch(roster, (event) => roster.send(event)),
-      "dawg.get": (params) => this.dawgs.get(params.dawgId),
+      "dawg.get": (params) => ({
+        ...this.dawgs.get(params.dawgId),
+        grants: this.dawgGrants.of(params.dawgId),
+      }),
+      "dawg.grant": (params) => {
+        this.dawgs.get(params.dawgId);
+        return this.dawgGrants.grant(params);
+      },
+      "dawg.revoke": (params) => {
+        this.dawgs.get(params.dawgId);
+        return this.dawgGrants.revoke(params);
+      },
       "dawg.create": (params) => this.dawgs.create(params),
       "dawg.update": (params) => this.dawgs.update(params),
       "dawg.setInstructions": (params) =>
@@ -1007,9 +1020,6 @@ export class FakeEngine {
       "dawg.setSettings": (params) => this.dawgs.setSettings(params),
       "dawg.setPicture": (params) => this.dawgs.setPicture(params),
       "dawg.picture": (params) => this.dawgs.picture(params.dawgId),
-      // Milestone 6: About's "May hand work to".
-      "dawg.grant": (params) => this.dawgGrants.grant(params),
-      "dawg.revoke": (params) => this.dawgGrants.revoke(params),
       "dawg.chats": (params) => ({
         chats: [...this.sessions.values()]
           .map((session) => session.summary)
@@ -1030,6 +1040,13 @@ export class FakeEngine {
         open.add(id);
         return this.snapshotOf(id);
       },
+      // Phase 6, milestone 5: a dawg's memory, as the mock engine has it.
+      "dawg.memory": (params) => this.dawgs.memory.view(params.dawgId),
+      "dawg.memory.read": (params) => this.dawgs.memory.read(params),
+      "dawg.memory.write": (params) => this.dawgs.memory.write(params),
+      "dawg.memory.undo": (params) => this.dawgs.memory.undo(params),
+      "dawg.about": () => this.dawgs.memory.about(),
+      "dawg.setAbout": (params) => this.dawgs.memory.setAbout(params),
       // Round 5: no WorktreeCreate or WorktreeRemove hooks: git makes and removes worktrees.
       "worktreeHooks.create": () => ({ path: null, waitingForApproval: false }),
       "worktreeHooks.remove": () => ({ handled: false, removed: false, reason: null }),

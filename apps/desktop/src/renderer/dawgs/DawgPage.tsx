@@ -12,11 +12,16 @@ import { ChatsMenu } from "./ChatsMenu.tsx";
 import { ChatView } from "./ChatView.tsx";
 import styles from "./DawgPage.module.css";
 import { DawgPicture } from "./DawgPicture.tsx";
+import { MemoryView } from "./MemoryView.tsx";
 import { ModeMenu } from "./ModeMenu.tsx";
 import { stateLine, toneOf } from "./select.ts";
 import { STATE_NAMES, WORDS } from "./words.ts";
 
-const PAGE_NAMES: Readonly<Record<Page, string>> = { chat: WORDS.chat, about: WORDS.about };
+const PAGE_NAMES: Readonly<Record<Page, string>> = {
+  chat: WORDS.chat,
+  memory: WORDS.memory,
+  about: WORDS.about,
+};
 
 /** One dawg: who it is and how it is doing at the top, then its chat or what there is to it. */
 export function DawgPage(props: { dawg: Dawg; page: Page; chatId: string | null }) {
@@ -97,6 +102,9 @@ export function DawgPage(props: { dawg: Dawg; page: Page; chatId: string | null 
       </div>
       <Tabs.Content value="chat" className={styles.view} tabIndex={-1}>
         <ChatView dawg={dawg} chatId={chatId} />
+      </Tabs.Content>
+      <Tabs.Content value="memory" className={styles.view} tabIndex={-1}>
+        <MemoryView key={id} dawg={dawg} />
       </Tabs.Content>
       <Tabs.Content value="about" className={styles.view} tabIndex={-1}>
         <About key={id} dawg={dawg} />

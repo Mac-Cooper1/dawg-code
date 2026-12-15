@@ -15,6 +15,7 @@ import {
   type Dawg,
   type DawgField,
   type DawgListResult,
+  type DawgMemoryChange,
   type DawgPicture,
   type DawgStartingRole,
   dawgHandleFromName,
@@ -28,6 +29,7 @@ import {
   type UnreadableDawg,
   writtenDawgHandle,
 } from "@dawg/protocol";
+import { MockDawgMemory } from "./dawg-memory.ts";
 import { type MockTeamName, mockTeam } from "./dawg-team.ts";
 
 const FILES_AND_WEB = ["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch"];
@@ -134,9 +136,25 @@ export class MockDawgs {
   /** Milestone 6: how far a chain of handoffs reaches. */
   #hops = 1;
   #made = 0;
+  /** Milestone 5: their notes, changes and About you (dawg-memory.ts). */
+  readonly memory: MockDawgMemory;
+  /** Milestone 5: tells a chat open here what became of a change made in it. */
+  tellChat: (sessionId: string, dawgId: string, change: DawgMemoryChange) => void = () => {};
 
   constructor(now: () => number, team: MockTeamName | null = null) {
     this.#now = now;
+    this.memory = new MockDawgMemory(
+      {
+        now,
+        check: (dawgId) => {
+          this.#find(dawgId);
+        },
+        told: (dawgId) =>
+          this.#tell((base) => ({ event: "dawg.memoryChanged", payload: base }), dawgId),
+        tellChat: (sessionId, dawgId, change) => this.tellChat(sessionId, dawgId, change),
+      },
+      team,
+    );
     if (team === null) return;
     const { dawgs, unreadable } = mockTeam(team, now());
     for (const { dawg, instructions, shown } of dawgs) {
@@ -294,6 +312,7 @@ export class MockDawgs {
   delete(dawgId: string): Record<string, never> {
     if (!this.#unreadable.delete(dawgId)) this.#find(dawgId);
     this.#images.delete(dawgId);
+    this.memory.forget(dawgId);
     this.#dawgs.delete(dawgId);
     this.#shown.delete(dawgId);
     this.#tell((base) => ({ event: "dawg.removed", payload: base }), dawgId);

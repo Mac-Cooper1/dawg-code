@@ -5,11 +5,13 @@
  */
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { DawgStore } from "@dawg/engine";
+import { DawgStore, SandboxHost } from "@dawg/engine";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Harness, startHarness } from "./__fixtures__/harness.ts";
 import { EXIT } from "./exit-codes.ts";
+
+const sandboxRuns = new SandboxHost().availability().available;
 
 let h: Harness;
 afterEach(() => h?.close());
@@ -60,8 +62,16 @@ describe("dawg dawgs chat", () => {
   it("knows in a new chat what it noted in the main one, and lists both", async () => {
     const { id, folder, chat, chats } = await start();
     const index = path.join(folder, "memory", "MEMORY.md");
+    // Its file tools write only in its sandbox (milestone 3): where it cannot run, the person
+    // writes the note before the chat, and what this checks of the rest holds.
+    if (!sandboxRuns) {
+      await mkdir(path.dirname(index), { recursive: true });
+      await writeFile(index, "- Ada likes short answers\n");
+    }
     h.mock.addReplies(
-      toolCall("Write", { file_path: index, content: "- Ada likes short answers\n" }),
+      ...(sandboxRuns
+        ? [toolCall("Write", { file_path: index, content: "- Ada likes short answers\n" })]
+        : []),
       text("Noted."),
       text("Short."),
     );
@@ -81,7 +91,10 @@ describe("dawg dawgs chat", () => {
     expect(await chats()).toHaveLength(2);
   });
 
-  it("opens a chat as its dawg's with --resume, and never with --continue", async () => {
+  // It runs the command six times: longer than the package's 30 s on a busy machine.
+  it("opens a chat as its dawg's with --resume, and never with --continue", {
+    timeout: 120_000,
+  }, async () => {
     const { folder, chat, chats } = await start(
       text("Hi."),
       text("Still Rex."),

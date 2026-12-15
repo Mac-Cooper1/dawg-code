@@ -242,6 +242,66 @@ export const CHAT = {
     "What you change counts from the next chat, and in this one once it is shortened (/compact).",
 } as const;
 
+/**
+ * Milestone 5: a dawg's memory as the person reads of it, in the Memory view and a chat's
+ * "Remembered" line: how a change to a whole note is said, and what is refused.
+ */
+export const MEMORY = {
+  // A change to a note, said of the whole note. ----------------------------------------------
+  noteAdded: (note: string) => `${shown(note)} is new`,
+  noteChanged: (note: string) => `${shown(note)} changed`,
+  noteRemoved: (note: string) => `${shown(note)} was removed`,
+  noteBeyond: (note: string) =>
+    `${shown(note)} is past the first 100 notes, so dawg-code no longer keeps its changes`,
+
+  // Why a change cannot be undone. -------------------------------------------------------------
+  tooBigToKeep: (note: string) =>
+    `${shown(note)} was longer than 64 KB, so its text was not kept and this cannot be undone.`,
+  notText: (note: string) => `${shown(note)} was not a text file, so this cannot be undone.`,
+  notKept: "The text to undo this was not kept, so it cannot be undone.",
+  noneKept: (notes: number) =>
+    `The text of these ${notes} notes was too long to keep, or was no text, so this cannot be undone.`,
+  undoLeaves: (notes: readonly string[]) => {
+    const named = notes.slice(0, 3).map(shown).join(", ");
+    const more = notes.length > 3 ? ` and ${notes.length - 3} more` : "";
+    const one = notes.length === 1;
+    return `Undo puts back the others, and leaves ${named}${more} as ${one ? "it is: its" : "they are: their"} text was too long to keep.`;
+  },
+  notesChanged: (notes: number) => `${notes} notes changed`,
+  notesNew: (notes: number) => `${notes} notes are new`,
+  notesRemoved: (notes: number) => `${notes} notes were removed`,
+  notesBeyond: (notes: number) =>
+    `${notes} notes are past the first 100 notes, so dawg-code no longer keeps their changes`,
+  stillThere: (notes: number) =>
+    notes === 1
+      ? "It is still there, past the first 100 notes, so there is nothing to undo."
+      : "They are still there, past the first 100 notes, so there is nothing to undo.",
+
+  // Refused. -----------------------------------------------------------------------------------
+  changedSince: (note: string) =>
+    `${shown(note)} has changed since, so this was not undone. Look at it in Memory and change it there.`,
+  noSuchChange: "That change is no longer kept: only the last 200 are.",
+  alreadyUndone: "This was undone already, so nothing changed. Look at it in Memory.",
+  alreadyBack: "This was put back already, so nothing changed. Look at it in Memory.",
+  noFolder: (name: string) =>
+    `${name}'s memory folder is a link, or not a folder of its own, so it cannot be used here. Put a folder there.`,
+  tooLarge: (note: string) =>
+    `${shown(note)} is longer than 256 KB, so it is not shown or changed here.`,
+  notTextHere: (note: string) =>
+    `${shown(note)} is not a text file dawg-code can read, so it is not shown or changed here.`,
+  logIsRead: "The log is written by dawg-code. It can be read here, not changed.",
+  noteTooLong: "A note can hold at most 256 KB.",
+  aboutTooLong: "About you can hold at most 8 KB.",
+  aboutNotText:
+    "ABOUT.md is not a text file dawg-code can read, so it is not shown or changed here.",
+  tooManyNotes: "The memory folder has as many notes as it can list, so no new one is made here.",
+} as const;
+
+/** A note's name as a person reads it. */
+function shown(note: string): string {
+  return visibleLine(note, 128);
+}
+
 export const CHAT_HELP = `Usage: dawg dawgs chat <handle> [options] [message]
 
 Talk with a dawg in this terminal. Without --new it is the main chat, the one that goes on from

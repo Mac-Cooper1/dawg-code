@@ -5,6 +5,8 @@
  *   <id>/memory/    its notes, and log/ with what its long chats were about
  *   <id>/chats/     its chats: sessions, in the files of ../session
  *   <id>/runs/      milestone 6: work it did for a teammate, sessions in the same files
+ *   <id>/memory-changes/   what changed in its memory, to show and undo (milestone 5,
+ *                   ./memory-changes.ts): beside the memory, where the dawg's tools do not reach
  *
  * Each is made when the first chat needs it, private to the person. A command a model ran may have
  * put a link in the place of one, and a chat that followed it would work, remember or be kept
@@ -26,6 +28,8 @@ export const MEMORY_DIR = "memory";
 export const LOG_DIR = "log";
 export const CHATS_DIR = "chats";
 export const RUNS_DIR = "runs";
+/** Milestone 5: the changes to its memory, outside the memory folder. */
+export const CHANGES_DIR = "memory-changes";
 
 /** Whether a folder is some dawg's home, by its name: no project, whatever is in it. */
 export function isHome(dataRoot: string, folder: string): boolean {

@@ -2,13 +2,21 @@ import type { Dawg } from "@dawg/protocol";
 import { useMemo, useState } from "react";
 import { run } from "../app/run.ts";
 import { MODE_INFO } from "../lib/modes.ts";
-import { changedFields, type DawgFields, savedFields } from "../state/dawgs.ts";
+import {
+  changedFields,
+  changedGrants,
+  type DawgFields,
+  NO_GRANT_EDITS,
+  savedFields,
+  shownGrants,
+} from "../state/dawgs.ts";
 import { useActions, useAppStore } from "../state/store.ts";
 import { Button, Icon } from "../ui/index.ts";
 import { DawgPicture } from "./DawgPicture.tsx";
 import { DeleteDawg } from "./DeleteDawg.tsx";
 import { PictureChoice, problemOf, SkillChips, TextField, ToolChips } from "./Fields.tsx";
 import styles from "./Form.module.css";
+import { FolderGrants, McpGrants, SiteGrants } from "./Grants.tsx";
 import { HandoffGrants } from "./HandoffGrants.tsx";
 import { ModeMenu } from "./ModeMenu.tsx";
 import { MODE_WORDS, WORDS } from "./words.ts";
@@ -17,8 +25,8 @@ import { MODE_WORDS, WORDS } from "./words.ts";
  * Who a dawg is and what it can use. Text and lists are sent with Save changes, the fields changed
  * here and only those. The mode is set at once, here and in the header.
  *
- * What it may reach (MCP servers, folders, sites) and whom it may hand work to come as sections of
- * their own with the milestones that build them.
+ * What it may reach beside its own folder (MCP servers, folders, sites: milestone 3's grants) is
+ * changed here too and sent with the rest; whom it may hand work to comes with milestone 6.
  */
 export function About(props: { dawg: Dawg }) {
   const { dawg } = props;
@@ -28,6 +36,8 @@ export function About(props: { dawg: Dawg }) {
   const [deleting, setDeleting] = useState(false);
   const saved = useMemo(() => savedFields(dawgs, id), [dawgs, id]);
   const changed = useMemo(() => changedFields(dawgs, id), [dawgs, id]);
+  const grantSteps = useMemo(() => changedGrants(dawgs, id), [dawgs, id]);
+  const baseGrants = dawgs.details[id]?.grants ?? null;
   const edits = dawgs.edits[id];
   // The instructions are read when the page opens; the rest would show a moment without them.
   if (saved === null) return <div className={styles.about} aria-busy="true" />;
@@ -36,7 +46,14 @@ export function About(props: { dawg: Dawg }) {
   const refusal = edits?.refusal ?? null;
   const saving = edits?.saving ?? false;
   const change = (next: Partial<DawgFields>) => actions.editDawg(id, next);
-  const unsaved = Object.keys(changed).length > 0;
+  const unsaved = Object.keys(changed).length > 0 || grantSteps.length > 0;
+  const grants =
+    baseGrants === null ? null : shownGrants(baseGrants, edits?.grants ?? NO_GRANT_EDITS);
+  const grantProps =
+    grants === null
+      ? null
+      : { dawgId: id, name: dawg.name, grants, refusal: edits?.grantRefusal ?? null };
+  const takesBack = grantSteps.some((step) => step.op === "revoke");
   return (
     <div className={styles.about}>
       <div className={styles.page}>
@@ -103,6 +120,11 @@ export function About(props: { dawg: Dawg }) {
                 onChange={(skills) => change({ skills })}
               />
             </div>
+            {grantProps !== null && (
+              <div className={styles.field}>
+                <McpGrants {...grantProps} />
+              </div>
+            )}
             <h3 className={`${styles.heading} ${styles.next}`}>{WORDS.mayDo}</h3>
             <div className={styles.card}>
               <Icon name="shield" />
@@ -120,6 +142,12 @@ export function About(props: { dawg: Dawg }) {
             <div className={`${styles.field} ${styles.next}`}>
               <HandoffGrants dawg={dawg} />
             </div>
+            {grantProps !== null && (
+              <>
+                <FolderGrants {...grantProps} />
+                <SiteGrants {...grantProps} />
+              </>
+            )}
             <div className={styles.buttons}>
               <Button
                 icon="copy"
@@ -140,6 +168,7 @@ export function About(props: { dawg: Dawg }) {
             {refusal !== null && refusal.field === null
               ? refusal.message
               : WORDS.changed(dawg.name)}
+            {takesBack && <span className={styles.barStops}>{WORDS.takesBack(dawg.name)}</span>}
           </span>
           <Button variant="ghost" disabled={saving} onClick={() => actions.putBackDawg(id)}>
             {WORDS.putBack}

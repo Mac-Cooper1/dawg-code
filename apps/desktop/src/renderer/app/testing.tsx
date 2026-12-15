@@ -260,6 +260,8 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     setDawgPaused: vi.fn(done),
     deleteDawg: vi.fn(async () => true),
     keepDawg: vi.fn(),
+    editDawgGrant: vi.fn(),
+    chooseDawgFolder: vi.fn(done),
     editDawg: vi.fn(),
     putBackDawg: vi.fn(),
     saveDawg: vi.fn(done),
@@ -280,6 +282,14 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     setHandoffGrant: vi.fn(async (_dawgId: string, to: string, on: boolean) => ({
       dawgs: on ? [to] : [],
     })),
+    // Phase 6, milestone 5: the Memory view.
+    openMemoryPage: vi.fn(),
+    editMemory: vi.fn(),
+    changeMemoryDraft: vi.fn(),
+    cancelMemoryEdit: vi.fn(),
+    saveMemory: vi.fn(done),
+    readDawgMemory: vi.fn(done),
+    undoDawgMemory: vi.fn(async () => null),
   };
 
   const base = initialAppState(HOME);

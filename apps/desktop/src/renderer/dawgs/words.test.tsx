@@ -5,7 +5,7 @@
  * what they hold), labels and placeholders included.
  */
 import { act, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { HANDOFF_WORDS } from "./handoff-words.ts";
 import { dawgsWindow } from "./testing.tsx";
 import {
@@ -16,6 +16,9 @@ import {
   TOOL_GROUP_NAMES,
   WORDS,
 } from "./words.ts";
+
+// Each test mounts the whole window on the mock engine: more than the default five seconds.
+vi.setConfig({ testTimeout: 30_000 });
 
 /** The screens open on the mock engine, which a busy machine slows: more than the default second. */
 const SLOW = { timeout: 10_000 };

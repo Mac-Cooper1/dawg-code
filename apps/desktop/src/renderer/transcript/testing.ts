@@ -428,6 +428,7 @@ export function makeEnv(overrides: Partial<TranscriptEnv> = {}): TranscriptEnv {
     openInChanges: null,
     reviewProjectCode: null,
     openSubagent: null,
+    undoMemory: null,
     ...overrides,
   };
 }

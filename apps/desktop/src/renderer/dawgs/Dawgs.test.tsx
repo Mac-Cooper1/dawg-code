@@ -5,10 +5,13 @@
  */
 import { ErrorCodes, RpcError } from "@dawg/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FakeEngine } from "../state/__fixtures__/fake-engine.ts";
 import { THEMES } from "../test/render.tsx";
 import { dawgsWindow } from "./testing.tsx";
+
+// Each test mounts the whole window on the mock engine: more than the default five seconds.
+vi.setConfig({ testTimeout: 30_000 });
 
 const REX = "d-rex00000";
 const SCOUT = "d-scout000";
@@ -206,6 +209,58 @@ describe.each(THEMES)("the Dawgs tab (%s)", (theme) => {
       }),
     );
     expect(screen.queryByRole("region", { name: "Save changes" })).toBeNull();
+  });
+
+  it("shows its grants, and saving one taken back says its running commands stop", async () => {
+    const { user, store } = await dawgsWindow(theme, "five");
+    await act(async () => store.getState().actions.openDawg(REX, "about"));
+    const servers = await screen.findByRole("group", { name: "MCP servers" });
+    // The person's own server, which Rex was granted.
+    expect(within(servers).getByRole("button", { name: "github" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(servers.parentElement).toHaveTextContent("granting one grants all it can do");
+    const folders = screen.getByRole("list", { name: "Folders besides its own" });
+    expect(within(folders).getByText("~/code/tally")).toBeInTheDocument();
+    expect(
+      within(folders).getByRole("button", { name: "What it may do in ~/code/tally: Read only" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Sites it opens without asking" })).toHaveTextContent(
+      "None. It asks before it opens a new one.",
+    );
+
+    // Take back the folder and the server; give a site. Nothing is sent until Save.
+    await user.click(within(folders).getByRole("button", { name: "Take back ~/code/tally" }));
+    expect(folders).toHaveTextContent("None. It works in its own folder.");
+    await user.click(screen.getByRole("button", { name: "Add a site for Rex" }));
+    await user.type(screen.getByRole("textbox", { name: "Site" }), "docs.example.com{Enter}");
+    await user.click(within(servers).getByRole("button", { name: "github" }));
+    const bar = screen.getByRole("region", { name: "Save changes" });
+    expect(bar).toHaveTextContent("You changed Rex.");
+    expect(bar).toHaveTextContent("Taking a grant back stops Rex’s running commands at once.");
+    await user.click(within(bar).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Save changes" })).toBeNull());
+    const saved = store.getState().dawgs.details[REX]?.grants;
+    // Milestone 6: with whom it may hand work to, which no Save changes touches.
+    expect(saved).toEqual({ folders: [], hosts: ["docs.example.com"], mcp: [], dawgs: [] });
+  });
+
+  it("says a grant the engine refused at its section, with the rest as it was", async () => {
+    const { user, store } = await dawgsWindow(theme, "five");
+    await act(async () => store.getState().actions.openDawg(SCOUT, "about"));
+    await user.click(await screen.findByRole("button", { name: "Add a site for Scout" }));
+    await user.type(screen.getByRole("textbox", { name: "Site" }), "printer.local{Enter}");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const sites = screen.getByRole("list", { name: "Sites it opens without asking" });
+    await waitFor(() =>
+      expect(sites.parentElement).toHaveTextContent(/a name on a private network/),
+    );
+    expect(sites).toHaveTextContent("printer.local");
+    expect(store.getState().dawgs.details[SCOUT]?.grants?.hosts).toEqual([
+      "docs.python.org",
+      "*.wikipedia.org",
+    ]);
   });
 
   it("keeps what was typed when the engine refuses it, and says why at the field", async () => {

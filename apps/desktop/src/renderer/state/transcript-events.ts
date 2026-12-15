@@ -37,6 +37,7 @@ import type {
   PlanItem,
   QuestionItem,
   ReasoningItem,
+  RememberedItem,
   TasksItem,
   ToolCallItem,
   TranscriptItem,
@@ -73,6 +74,7 @@ export const itemIds = {
   summary: (turnId: string) => `summary:${turnId}`,
   hook: (seq: number) => `hook:${seq}`,
   hookSkipped: (seq: number) => `hook-skipped:${seq}`,
+  remembered: (changeId: string) => `remembered:${changeId}`,
 } as const;
 
 const ZERO_TOTALS: UsageTotals = Object.freeze({ requests: 0, promptTokens: 0, cachedTokens: 0 });
@@ -965,4 +967,34 @@ export function hookSkipped(
     sources: p.sources,
   };
   writeItems(draft, session.id).push(item);
+}
+
+/**
+ * Phase 6, milestone 5: what a dawg's chat remembered. A new change goes last, under the calls of
+ * the batch that made it (the engine tells it once their results are in); a change already shown
+ * takes its new state where it is: undone, put back, or one that can no longer be undone.
+ */
+export function memoryChanged(
+  draft: Draft,
+  session: MutableSession,
+  p: EventPayload<"memory.changed">,
+): void {
+  const id = itemIds.remembered(p.change.id);
+  const items = writeItems(draft, session.id);
+  const at = indexOfId(items, id);
+  if (at !== -1) {
+    const shown = items[at] as RememberedItem;
+    items[at] = { ...shown, change: p.change };
+    return;
+  }
+  const item: RememberedItem = {
+    kind: "remembered",
+    id,
+    turnId: p.turnId,
+    seq: p.seq,
+    dawgId: p.dawgId,
+    toolCallId: p.toolCallId,
+    change: p.change,
+  };
+  items.push(item);
 }

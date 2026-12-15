@@ -25,6 +25,7 @@ import type {
   CompatSource,
   ContentPart,
   ContextBreakdown,
+  DawgMemoryChange,
   DawgRun,
   ElicitationContent,
   ElicitationField,
@@ -378,6 +379,19 @@ export interface HookSkippedItem extends ItemBase {
   sources: CompatSource[];
 }
 
+/**
+ * Phase 6, milestone 5: a dawg's chat remembered something (`memory.changed`): a line under the
+ * message whose calls made the change, with Undo. The latest event for a change is its state, so
+ * an undo done anywhere shows here as "Forgotten", with "Remember it".
+ */
+export interface RememberedItem extends ItemBase {
+  kind: "remembered";
+  dawgId: string;
+  /** The call that made it, when one call alone did. */
+  toolCallId: string | null;
+  change: DawgMemoryChange;
+}
+
 export type TranscriptItem =
   | UserMessageItem
   | AssistantTextItem
@@ -394,7 +408,8 @@ export type TranscriptItem =
   | ErrorItem
   | CommandOutputItem
   | HookItem
-  | HookSkippedItem;
+  | HookSkippedItem
+  | RememberedItem;
 
 export type TranscriptItemKind = TranscriptItem["kind"];
 

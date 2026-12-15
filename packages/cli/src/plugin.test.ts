@@ -54,8 +54,11 @@ async function writePlugin(dir: string, marker: string, name = "acme"): Promise<
   );
 }
 
+/** Tests that run the command many times get longer than the package's 30 s. */
+const MANY_RUNS = 120_000;
+
 describe("dawg plugin", () => {
-  it("shows its commands, and refuses unknown ones", async () => {
+  it("shows its commands, and refuses unknown ones", { timeout: MANY_RUNS }, async () => {
     h = await startHarness();
     const bare = await h.run(["plugin"]);
     expect(bare.code).toBe(EXIT.usage);
@@ -70,9 +73,6 @@ describe("dawg plugin", () => {
     expect((await h.run(["--help"])).stdout).toContain("dawg plugin <command>");
   });
 });
-
-/** Tests that run the command many times get longer than the package's 30 s. */
-const MANY_RUNS = 120_000;
 
 describe("dawg plugin install", () => {
   it(

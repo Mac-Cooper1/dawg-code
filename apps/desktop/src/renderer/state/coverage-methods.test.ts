@@ -28,7 +28,8 @@ import { createFakeBridge, type FakeBridge } from "./__fixtures__/fake-bridge.ts
 import { FAKE_PREVIEW_CHANNEL, FakeEngine } from "./__fixtures__/fake-engine.ts";
 import { makeBackgroundTask, makeSubagent, PROJECT } from "./__fixtures__/streams.ts";
 import { makeWorkflowRun } from "./__fixtures__/workflows.ts";
-import type { DawgFields } from "./dawgs.ts";
+import { ABOUT_PAGE, INDEX_PAGE, type MemoryPage, pageText } from "./dawg-memory.ts";
+import type { DawgFields, GrantChange } from "./dawgs.ts";
 import { type AppStoreApi, createAppStore } from "./store.ts";
 import type { AppActions, UiState } from "./types.ts";
 
@@ -189,6 +190,53 @@ async function makeHazel(
   await actions.newDawg({ kind: "startingRole", id: "planner" });
   if (picture !== undefined) actions.changeNewDawg({ picture });
   await actions.makeDawg();
+}
+
+/** Milestone 5: Rex's Memory view, turned to a page. */
+async function openPage(actions: AppActions, page: MemoryPage): Promise<void> {
+  actions.openDawg(REX, "memory");
+  actions.openMemoryPage(REX, page);
+}
+
+/** Milestone 5: a topic file of Rex's, once the listing is in. */
+async function openReleaseNotes(actions: AppActions): Promise<void> {
+  const store = currentStore;
+  if (!store) throw new Error("no harness");
+  actions.openDawg(REX, "memory");
+  await vi.waitFor(() => expect(store.getState().dawgs.memory.dawgs[REX]?.listing).not.toBeNull());
+  actions.openMemoryPage(REX, { kind: "note", name: "release-notes.md" });
+}
+
+/** Milestone 5: a page of Rex's Memory view, read, edited and saved. */
+async function saveNotes(actions: AppActions, page: MemoryPage): Promise<void> {
+  const store = currentStore;
+  if (!store) throw new Error("no harness");
+  await openPage(actions, page);
+  await vi.waitFor(() => expect(pageText(store.getState().dawgs.memory, REX, page)).toBeDefined());
+  actions.editMemory(REX);
+  actions.changeMemoryDraft(REX, "- You ship on Thursdays now.\n");
+  await actions.saveMemory(REX);
+}
+
+/** Milestone 5: the newest of Rex's changes, undone from the rail. */
+async function undoLatest(actions: AppActions): Promise<void> {
+  const store = currentStore;
+  if (!store) throw new Error("no harness");
+  actions.openDawg(REX, "memory");
+  await vi.waitFor(() => expect(store.getState().dawgs.memory.dawgs[REX]?.listing).not.toBeNull());
+  const [latest] = store.getState().dawgs.memory.dawgs[REX]?.listing?.changes ?? [];
+  if (latest === undefined) throw new Error("Rex has no changes");
+  expect(await actions.undoDawgMemory(REX, latest.id, latest.undone)).toBeNull();
+}
+
+/** About's grants, read, changed and saved. */
+async function saveGrant(actions: AppActions, change: GrantChange): Promise<void> {
+  const store = currentStore;
+  if (!store) throw new Error("no harness");
+  actions.openDawg(REX, "about");
+  await vi.waitFor(() => expect(store.getState().dawgs.details[REX]?.grants).toBeTruthy());
+  actions.editDawgGrant(REX, change);
+  await actions.saveDawg(REX);
 }
 
 /** About, read, changed and saved. */
@@ -1221,27 +1269,85 @@ const REACH: Record<MethodName, Reach> = {
       { file: "dawgs/ChatsMenu.tsx", action: "openDawgChat" },
     ],
   },
-  // Milestone 6: About's "May hand work to" gives and takes back a handoff grant. Folders, hosts
-  // and MCP servers are given from the command line until About shows them.
+  // Phase 6, milestone 5: the Memory view, and the "Remembered" line in a chat.
+  "dawg.memory": {
+    wire: [
+      // Its Memory view shows: the notes are read then, and not before.
+      { action: "openDawg", setup: team, call: async (a) => a.openDawg(REX, "memory") },
+      { action: "readDawgMemory", setup: team, call: (a) => a.readDawgMemory(REX) },
+    ],
+    components: [
+      { file: "dawgs/DawgPage.tsx", action: "openDawg" },
+      { file: "dawgs/MemoryView.tsx", action: "readDawgMemory" },
+    ],
+  },
+  "dawg.memory.read": {
+    wire: [
+      { action: "openDawg", setup: team, call: async (a) => a.openDawg(REX, "memory") },
+      { action: "openMemoryPage", setup: team, call: openReleaseNotes },
+    ],
+    components: [
+      { file: "dawgs/DawgPage.tsx", action: "openDawg" },
+      { file: "dawgs/MemoryView.tsx", action: "openMemoryPage" },
+    ],
+  },
+  "dawg.memory.write": {
+    wire: [{ action: "saveMemory", setup: team, call: (a) => saveNotes(a, INDEX_PAGE) }],
+    components: [{ file: "dawgs/MemoryView.tsx", action: "saveMemory" }],
+  },
+  "dawg.memory.undo": {
+    wire: [{ action: "undoDawgMemory", setup: team, call: undoLatest }],
+    components: [
+      { file: "dawgs/MemoryView.tsx", action: "undoDawgMemory" },
+      // The "Remembered" line's Undo, through the transcript's environment.
+      { file: "app/SessionArea.tsx", action: "undoDawgMemory" },
+    ],
+  },
+  "dawg.about": {
+    wire: [{ action: "openMemoryPage", setup: team, call: (a) => openPage(a, ABOUT_PAGE) }],
+    components: [{ file: "dawgs/MemoryView.tsx", action: "openMemoryPage" }],
+  },
+  "dawg.setAbout": {
+    wire: [{ action: "saveMemory", setup: team, call: (a) => saveNotes(a, ABOUT_PAGE) }],
+    components: [{ file: "dawgs/MemoryView.tsx", action: "saveMemory" }],
+  },
+  // Milestone 4: About's grants, sent with Save changes.
   "dawg.grant": {
     wire: [
+      {
+        action: "saveDawg",
+        setup: team,
+        call: (a) => saveGrant(a, { section: "hosts", host: "docs.example.com", on: true }),
+      },
+      // Milestone 6: About's "May hand work to", given at once.
       {
         action: "setHandoffGrant",
         setup: team,
         call: (a) => a.setHandoffGrant(REX, "d-moose000", true),
       },
     ],
-    components: [{ file: "dawgs/HandoffGrants.tsx", action: "setHandoffGrant" }],
+    components: [
+      { file: "dawgs/About.tsx", action: "saveDawg" },
+      { file: "dawgs/HandoffGrants.tsx", action: "setHandoffGrant" },
+    ],
   },
   "dawg.revoke": {
     wire: [
+      {
+        action: "saveDawg",
+        setup: team,
+        call: (a) => saveGrant(a, { section: "mcp", server: "github", on: false }),
+      },
       {
         action: "setHandoffGrant",
         setup: team,
         call: (a) => a.setHandoffGrant(REX, "d-moose000", false),
       },
     ],
-    components: [{ file: "dawgs/HandoffGrants.tsx", action: "setHandoffGrant" }],
+    components: [
+      { file: "dawgs/About.tsx", action: "saveDawg" },
+      { file: "dawgs/HandoffGrants.tsx", action: "setHandoffGrant" },
+    ],
   },
 };
 

@@ -239,8 +239,10 @@ describe("roster events", () => {
       expect(isSessionEvent(parsed.event)).toBe("sessionId" in parsed.event.payload);
       expect(isRosterEventName(name)).toBe(!("sessionId" in parsed.event.payload));
     }
-    expect(ROSTER_EVENT_NAMES).toEqual(["dawg.updated", "dawg.removed"]);
-    expectTypeOf<RosterEventName>().toEqualTypeOf<"dawg.updated" | "dawg.removed">();
+    expect(ROSTER_EVENT_NAMES).toEqual(["dawg.updated", "dawg.removed", "dawg.memoryChanged"]);
+    expectTypeOf<RosterEventName>().toEqualTypeOf<
+      "dawg.updated" | "dawg.removed" | "dawg.memoryChanged"
+    >();
   });
 
   it("must be ruled out before a sessionId is read", () => {

@@ -59,6 +59,7 @@ function sameStamps(a: ReadonlyMap<string, DawgStamp>, b: ReadonlyMap<string, Da
   for (const [id, stamp] of a) {
     const other = b.get(id);
     if (other?.record !== stamp.record || other.instructions !== stamp.instructions) return false;
+    if (other.memory !== stamp.memory) return false;
   }
   return true;
 }
@@ -149,6 +150,14 @@ export class DawgRoster {
     });
   }
 
+  /**
+   * Milestone 5: after a change to a dawg's memory made here, whoever watches hears
+   * `dawg.memoryChanged` before this resolves, once. Never throws.
+   */
+  memoryChanged(): Promise<void> {
+    return this.changed();
+  }
+
   /** After a change made here: whoever watches is told before this resolves. Never throws. */
   async changed(): Promise<void> {
     if (!this.watching) return;
@@ -207,6 +216,11 @@ export class DawgRoster {
         before.instructions === instructions &&
         JSON.stringify(before.now) === JSON.stringify(now);
       if (!same) this.#tell("dawg.updated", id, now);
+      // Milestone 5: its notes or its changes, whoever changed them.
+      const memory = stamps.get(id)?.memory;
+      if (before !== undefined && memory !== known.stamps.get(id)?.memory) {
+        this.#tell("dawg.memoryChanged", id, {});
+      }
     }
     return next;
   }

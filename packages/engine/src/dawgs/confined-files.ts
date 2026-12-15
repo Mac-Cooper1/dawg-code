@@ -95,17 +95,27 @@ export function confinedFiles(input: ConfinedFilesInput): FileAccess {
       "set -e",
       "set -o noclobber",
       `beside=${quoted(beside)}`,
+      `file=${quoted(file)}`,
       // Whatever fails, the copy beside the file does not stay; once moved, it is the file.
       `trap 'rm -f -- "$beside"' EXIT`,
-      `if [ -d ${quoted(file)} ]; then echo 'It is a folder.' >&2; exit 3; fi`,
+      `if [ -d "$file" ]; then echo 'It is a folder.' >&2; exit 3; fi`,
+      // Not there, or not to be looked at: only "not there" goes on (a refused look would make
+      // the test above pass in silence).
+      `if [ ! -e "$file" ] && [ ! -L "$file" ]; then`,
+      `  said=$(ls -d -- "$file" 2>&1 >/dev/null) || true`,
+      `  case "$said" in ""|*"No such file"*) ;; *) echo "It cannot be looked at: $said" >&2; exit 4;; esac`,
+      "fi",
       `cat -- ${quoted(staged)} > "$beside"`,
       ...(mode === undefined ? [] : [`chmod ${(mode & 0o7777).toString(8)} "$beside"`]),
-      `mv -f -- "$beside" ${quoted(file)}`,
+      `mv -f -- "$beside" "$file"`,
     ].join("\n");
     try {
       const ran = await runInside(sandbox, script, {
         what: `(writing ${file})`,
-        ...(run === undefined ? {} : { run: { ...run, writes: [...(run.writes ?? []), beside] } }),
+        // The one path, and the copy beside it, are written and looked at, and nothing else:
+        // `cat` looks at what it writes to, `rm` and `mv` at what they remove and replace (macOS
+        // 26 checks this where the folder is closed for reading).
+        ...(run === undefined ? {} : { run: { writes: [file, beside], reads: [file, beside] } }),
         ...(signal === undefined ? {} : { signal }),
       });
       if (ran.code !== 0) throw new FileAccessError(ran.said || `exit code ${ran.code}`);
@@ -146,7 +156,8 @@ export function confinedFiles(input: ConfinedFilesInput): FileAccess {
         }
         if (missing.length === 0) return true;
         script = missing.map((folder) => `mkdir -- ${quoted(folder)}`).join(" && ");
-        run = { writes: missing };
+        // Each one made, and looked at, and nothing else.
+        run = { writes: missing, reads: missing };
       }
       const ran = await runInside(sandbox, script, {
         what: "(making a folder)",

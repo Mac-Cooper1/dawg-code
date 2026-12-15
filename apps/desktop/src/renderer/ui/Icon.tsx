@@ -184,6 +184,19 @@ const ICONS = {
   back: <path d="M13 8H3.5M7.5 4L3.5 8l4 4" />,
   forward: <path d="M3 8h9.5M8.5 4l4 4-4 4" />,
   reload: <path d="M13 3.5V7H9.5M12.6 6.8A5 5 0 1 0 13 9.5" />,
+  // Phase 6, milestone 5: a dawg's notes, and the page about the person.
+  book: (
+    <>
+      <rect x="3.5" y="2" width="9.5" height="12" rx="1.5" />
+      <path d="M6.2 2v12M8.6 5.5h2M2.3 5h1.2M2.3 8h1.2M2.3 11h1.2" />
+    </>
+  ),
+  person: (
+    <>
+      <circle cx="8" cy="5.4" r="2.6" />
+      <path d="M3 13.6c0-2.8 2.2-4.6 5-4.6s5 1.8 5 4.6" />
+    </>
+  ),
 } satisfies Record<string, ReactElement>;
 
 export type IconName = keyof typeof ICONS;
