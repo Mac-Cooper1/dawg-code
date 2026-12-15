@@ -14,7 +14,9 @@ import { defaultSandboxSettings, type PermissionRule, type SandboxSettings } fro
 import type { CommandSandbox, CompatSource } from "@dawg/protocol";
 import type { CommandSandboxPlan } from "../contracts/permissions.ts";
 import type { SessionStateBag } from "../contracts/tools.ts";
+import { isWithin } from "../permissions/paths.ts";
 import { isExcludedCommand } from "./excluded.ts";
+import { steadyPath } from "./inside.ts";
 import { rulesForSandbox } from "./rules.ts";
 import type { SandboxHost, WrappedCommand } from "./runtime.ts";
 import { describeViolations } from "./violations.ts";
@@ -49,6 +51,8 @@ export interface SessionSandboxOptions {
 export interface ConfinedCommands {
   /** The sandbox's settings: on, failing closed, nothing of the person's that loosens it. */
   settings: SandboxSettings;
+  /** Its home: there its commands write a repository's `.git` too, protected everywhere else. */
+  home: string;
   /** Where commands write, beside their own temp folder: its home and folders granted for that. */
   writable: string[];
   /** Read again inside what `unreadable` closes. */
@@ -59,6 +63,16 @@ export interface ConfinedCommands {
   hosts: string[];
   /** The name of its own temp folder inside the sandbox's, which no other dawg's commands read. */
   temp: string;
+  /** Review: the environment its commands start with, from the engine's: no secret passes. */
+  environment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+}
+
+/** Review (milestone 3): what one run of a dawg's file tools adds to, or takes from, the usual. */
+export interface ConfinedRun {
+  /** Only these files may be written (literal real paths), in place of its folders. */
+  writes?: readonly string[];
+  /** These files or folders may be read too (literal real paths). */
+  reads?: readonly string[];
 }
 
 /** The hosts a command may reach, and the project's hosts still waiting for approval. */
@@ -90,6 +104,12 @@ const PROTECTED_FILES = [
   ".dawg/mcp.json",
   ".git/config",
 ];
+/**
+ * Phase 6, milestone 3 (review): a repository's own git files, which a dawg's commands write in its
+ * home (`git init`, `git clone`): nothing outside its sandbox runs git there.
+ */
+const GIT_INSIDE: ReadonlySet<string> = new Set([".git/config", ".git/hooks"]);
+
 /** Folders that hold configuration that runs code, kept read-only in every working directory. */
 const PROTECTED_DIRS = [
   ".vscode",
@@ -110,13 +130,19 @@ const PROTECTED_DIRS = [
  * depth. The runtime's own list is anchored at the process's directory, not the session's, so
  * dawg lists them for every working directory itself.
  */
-export function protectedWriteEntries(dir: string): (string | { path: string; literal: true })[] {
+export function protectedWriteEntries(
+  dir: string,
+  /** Phase 6, milestone 3 (review): names left open, in a dawg's home. */
+  except: ReadonlySet<string> = new Set(),
+): (string | { path: string; literal: true })[] {
   const out: (string | { path: string; literal: true })[] = [];
   for (const name of PROTECTED_FILES) {
+    if (except.has(name)) continue;
     out.push({ path: path.join(dir, name), literal: true });
     out.push(path.join(dir, "**", name));
   }
   for (const name of PROTECTED_DIRS) {
+    if (except.has(name)) continue;
     out.push({ path: path.join(dir, name), literal: true });
     out.push(path.join(dir, "**", name, "**"));
   }
@@ -152,6 +178,8 @@ export class SessionSandbox {
   readonly #options: SessionSandboxOptions;
   /** The hosts each running command was given, for what its result says. */
   readonly #hostsFor = new Map<string, SandboxHosts>();
+  /** Review (Phase 6, milestone 3): a dawg's commands wrapped and not yet released. */
+  readonly #live = new Set<string>();
 
   constructor(options: SessionSandboxOptions) {
     this.#options = options;
@@ -166,6 +194,46 @@ export class SessionSandbox {
 
   get host(): SandboxHost {
     return this.#options.host;
+  }
+
+  /**
+   * Review (Phase 6, milestone 3): the environment a sandboxed command of this session starts with.
+   * A dawg's gets no variable of the engine's that could be a secret; every other session, `base`.
+   */
+  environment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    return this.#options.confined?.()?.environment(base) ?? base;
+  }
+
+  /** Whether this is a dawg's session, whose commands its confinement places. */
+  get confinedNow(): boolean {
+    return (this.#options.confined?.() ?? null) !== null;
+  }
+
+  /**
+   * Review (Phase 6, milestone 3): what a read of `target` by a dawg's file tools opens beside what
+   * its commands read: nothing for a path in a folder its commands write; for a path elsewhere
+   * (one the person said yes to reading), that one real path, found by following its links one at
+   * a time, and nothing when one of them is in a folder its commands write.
+   */
+  async approvedReads(target: string): Promise<string[]> {
+    const confined = this.#options.confined?.() ?? null;
+    if (confined === null) return [];
+    const temp = this.tempFolder();
+    const roots = [...confined.writable, ...(temp === null ? [] : [temp])].map(realOr);
+    const lexical = path.resolve(target);
+    if ([...confined.writable, ...roots].some((root) => isWithin(lexical, path.resolve(root)))) {
+      return [];
+    }
+    const real = await steadyPath(lexical, roots);
+    return real === null ? [] : [real];
+  }
+
+  /**
+   * Review (Phase 6, milestone 3): a grant was taken back. The commands of this session still
+   * running reach no host from now on (they are being stopped too).
+   */
+  dropHosts(): void {
+    for (const commandId of this.#live) this.#options.host.dropHosts(commandId);
   }
 
   /**
@@ -226,6 +294,13 @@ export class SessionSandbox {
     cwd: string;
     workingDirectories: readonly string[];
     signal?: AbortSignal;
+    /** Phase 6, milestone 3: for a dawg's file tools, what this one run may touch. */
+    run?: ConfinedRun;
+    /**
+     * Review (milestone 3): the environment the caller starts the command with. A dawg's command
+     * gets only the variables its confinement passes, whatever the caller gives it.
+     */
+    env?: NodeJS.ProcessEnv;
   }): Promise<WrappedCommand> {
     const host = this.#options.host;
     await host.start();
@@ -242,7 +317,7 @@ export class SessionSandbox {
     const denyWrite: (string | { path: string; literal: true })[] = [
       ...s.filesystem.denyWrite,
       ...fromRules.denyWrite,
-      ...workingDirectories.flatMap(protectedWriteEntries),
+      ...workingDirectories.flatMap((dir) => protectedWriteEntries(dir)),
     ];
     if (host.installDir !== null) denyWrite.push({ path: host.installDir, literal: true });
     // The runtime keeps a few places writable for its own convenience: its default temp folder
@@ -355,26 +430,38 @@ export class SessionSandbox {
     const s = confined.settings;
     const shared = host.tempDir;
     const tempDir = this.tempFolder();
+    const run = input.run;
     const writable = [...new Set(confined.writable.map(realOr))];
+    const home = realOr(confined.home);
     const fromRules = rulesForSandbox(this.#options.rules(), {
       cwd: input.cwd,
       homeDir: this.#options.homeDir,
     });
+    // A run of its file tools writes the files it was allowed and nothing else: no protected
+    // name is open but those. Its commands write its folders, with the protected names closed; in
+    // its home, a repository's own `.git` is its to write (review).
     const denyWrite: (string | { path: string; literal: true })[] = [
       ...s.filesystem.denyWrite,
       ...fromRules.denyWrite,
-      ...writable.flatMap(protectedWriteEntries),
+      ...(run?.writes !== undefined
+        ? []
+        : writable.flatMap((dir) =>
+            protectedWriteEntries(dir, dir === home ? GIT_INSIDE : undefined),
+          )),
     ];
     if (host.installDir !== null) denyWrite.push({ path: host.installDir, literal: true });
     for (const place of runtimeConvenienceWrites()) denyWrite.push({ path: place, literal: true });
     const temp = tempDir === null ? "" : `export TMPDIR=${shellQuote(tempDir)}; `;
     const script = `${temp}${input.script}`;
-    const hosts = { allowed: [...confined.hosts], pending: [] };
+    const hosts = { allowed: run?.writes !== undefined ? [] : [...confined.hosts], pending: [] };
     const wrapped = await host.wrap({
       script,
       commandText: input.commandText,
       shell: input.shell,
-      allowWrite: [...writable, ...(tempDir === null ? [] : [tempDir])],
+      allowWrite:
+        run?.writes !== undefined
+          ? run.writes.map((file) => ({ path: file, literal: true as const }))
+          : [...writable, ...(tempDir === null ? [] : [tempDir])],
       denyWrite,
       denyRead: [
         ...s.filesystem.denyRead,
@@ -382,7 +469,11 @@ export class SessionSandbox {
         ...confined.unreadable,
         ...(shared === null ? [] : [shared]),
       ],
-      allowRead: [...confined.readable, ...(tempDir === null ? [] : [tempDir])],
+      allowRead: [
+        ...confined.readable,
+        ...(tempDir === null ? [] : [tempDir]),
+        ...(run?.reads ?? []),
+      ],
       filesystemDisabled: false,
       allowedDomains: hosts.allowed,
       deniedDomains: [...s.network.deniedDomains, ...fromRules.deniedDomains],
@@ -397,11 +488,30 @@ export class SessionSandbox {
         allowAppleEvents: false,
         allowNestedUserNamespaces: false,
       },
+      // Review: the Keychain's services, which the runtime's own profile leaves open, are closed.
+      closeKeychain: true,
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     });
     this.#hostsFor.set(wrapped.commandId, hosts);
     if (this.#hostsFor.size > 64) this.#hostsFor.delete(this.#hostsFor.keys().next().value ?? "");
-    return wrapped;
+    // Review: only the variables its confinement passes reach the command, HOME its home. The
+    // caller's environment ends at `env -i`, before the sandbox starts.
+    const env = confined.environment({ ...process.env, ...(input.env ?? {}) });
+    const pairs = Object.entries(env)
+      .filter(
+        (pair): pair is [string, string] => pair[1] !== undefined && /^[A-Za-z_]\w*$/.test(pair[0]),
+      )
+      .map(([name, value]) => shellQuote(`${name}=${value}`));
+    const commandId = wrapped.commandId;
+    this.#live.add(commandId);
+    return {
+      ...wrapped,
+      command: `/usr/bin/env -i ${pairs.join(" ")} ${wrapped.command}`,
+      release: () => {
+        this.#live.delete(commandId);
+        wrapped.release();
+      },
+    };
   }
 
   /**
@@ -468,6 +578,15 @@ function shellQuote(value: string): string {
 }
 
 /** The session's sandbox, or null where none was set up (a session-less test, a subagent). */
+/**
+ * Phase 6, milestone 3 (review): the session's sandbox when it is a dawg's, whose file tools then
+ * read and search in it; null in every other session.
+ */
+export function confinedSandbox(ctx: { state: SessionStateBag }): SessionSandbox | null {
+  const sandbox = getSessionSandbox(ctx.state);
+  return sandbox?.confinedNow === true ? sandbox : null;
+}
+
 export function getSessionSandbox(state: SessionStateBag): SessionSandbox | null {
   return state.get<SessionSandbox | null>(SANDBOX_STATE_KEY, () => null);
 }

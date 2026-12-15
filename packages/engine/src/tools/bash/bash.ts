@@ -26,8 +26,10 @@ import {
   type ToolOutput,
   type ToolProbeContext,
 } from "../../contracts/tools.ts";
+import { readInside } from "../../sandbox/inside.ts";
 import type { WrappedCommand } from "../../sandbox/runtime.ts";
 import {
+  confinedSandbox,
   displayForPlan,
   getSessionSandbox,
   type SandboxPlan,
@@ -510,7 +512,14 @@ function unavailableNote(sandbox: SessionSandbox | null): string {
 /** Reads where the shell ended up and decides where the next command starts. */
 async function updateCwd(cwdFile: string, ctx: ToolContext): Promise<string | null> {
   const state = getShellState(ctx.state, ctx.cwd);
-  const reported = (await readFile(cwdFile, "utf8").catch(() => "")).replace(/\n$/, "");
+  // Phase 6, milestone 3 (review): a dawg's commands could put a link in its place; it is read in
+  // the sandbox, as they would read it.
+  const inside = confinedSandbox(ctx);
+  const read =
+    inside === null
+      ? readFile(cwdFile, "utf8")
+      : readInside(inside, cwdFile).then((bytes) => bytes.toString("utf8"));
+  const reported = (await read.catch(() => "")).replace(/\n$/, "");
   // No report (the shell was killed, or replaced itself with exec): the directory is unchanged.
   if (!reported || !path.isAbsolute(reported)) return null;
   if (!(await isDirectory(reported))) {

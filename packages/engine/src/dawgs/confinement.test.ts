@@ -4,6 +4,8 @@
  * disk changes under them, and taken back. The sessions that obey it are tested in
  * confinement.chat.test.ts; the judge in ../permissions/confined.test.ts.
  */
+import { execFileSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,7 +14,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   bringsOutsideText,
   Confinement,
-  TOOLCHAIN_FILES,
+  commandEnvironment,
+  PASSED_VARIABLES,
   TOOLCHAIN_FOLDERS,
   TOOLCHAIN_SECRETS,
 } from "./confinement.ts";
@@ -242,10 +245,48 @@ describe("a dawg's confinement", () => {
     );
     expect(commands.readable).toEqual(expect.arrayContaining([c.home, "/session/out"]));
     expect(commands.readable).toContain(path.join(homeDir, ".nvm"));
-    expect(commands.readable).toContain(path.join(homeDir, ".gitconfig"));
+    // Its HOME is its home (review): git's settings are its own, none of the person's.
+    expect(commands.readable).not.toContain(path.join(homeDir, ".gitconfig"));
+    expect(commands.home).toBe(c.home);
     expect(commands.unreadable).toContain(path.join(homeDir, ".cargo", "credentials.toml"));
     expect(commands.hosts).toEqual([]);
     expect(commands.temp).toBe("d-aaaaaaaa");
+    if (process.platform === "darwin") {
+      // Of the person's own temp folders, xcrun's cache alone.
+      const temp = realpathSync(
+        execFileSync("getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }).trim(),
+      );
+      expect(commands.unreadable).toContain(path.dirname(temp));
+      expect(commands.readable).toContain(path.join(temp, "xcrun_db"));
+    }
+  });
+
+  it("gives its commands only the variables that start tools, and its home as HOME", () => {
+    const tools = path.join(homeDir, ".rustup");
+    const env = commandEnvironment(
+      {
+        PATH: "/usr/bin:/bin",
+        LANG: "en_GB.UTF-8",
+        LC_ALL: "C",
+        HOME: homeDir,
+        AWS_SECRET_ACCESS_KEY: "made-up",
+        GITHUB_TOKEN: "made-up",
+        NODE_OPTIONS: "--require /tmp/x.js",
+        SSH_AUTH_SOCK: "/tmp/agent",
+        GIT_PAGER: "cat",
+      },
+      "/dawg/home",
+      homeDir,
+    );
+    expect(env).toEqual({
+      PATH: "/usr/bin:/bin",
+      LANG: "en_GB.UTF-8",
+      LC_ALL: "C",
+      GIT_PAGER: "cat",
+      HOME: "/dawg/home",
+      ...(existsSync(tools) ? { RUSTUP_HOME: tools } : {}),
+    });
+    for (const name of PASSED_VARIABLES) expect(name).not.toMatch(/TOKEN|SECRET|KEY|AUTH|PASS/);
   });
 });
 
@@ -267,12 +308,6 @@ describe("the toolchain list", () => {
     expect(open).toEqual([]);
     for (const never of [".ssh", ".aws", ".gnupg", ".docker", ".npmrc", ".netrc", ".config"]) {
       expect(TOOLCHAIN_FOLDERS).not.toContain(never);
-      expect(TOOLCHAIN_FILES).not.toContain(never);
-    }
-    // Of .config, git's own files alone.
-    for (const file of TOOLCHAIN_FILES) {
-      if (file.startsWith(".config/"))
-        expect(file).toMatch(/^\.config\/git\/(config|ignore|attributes)$/);
     }
   });
 });

@@ -26,6 +26,12 @@ export interface FileAccess {
    */
   readText(path: string, signal?: AbortSignal): Promise<string | null>;
   /**
+   * Added (Phase 6, milestone 3, review): the whole of `path` as bytes, text or not, or null when
+   * it is read from the disk as usual. A dawg's file tools read through its sandbox this way
+   * (../dawgs/confined-files.ts). Absent: `readText` alone.
+   */
+  readBytes?(path: string, signal?: AbortSignal): Promise<Buffer | null>;
+  /**
    * Writes `text` as the whole of `path` (absolute), creating it. False when it goes to the disk
    * as usual, true once it was written. Rejects with `FileAccessError` when it fails.
    */

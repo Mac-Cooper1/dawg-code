@@ -1,5 +1,4 @@
 import type { Stats } from "node:fs";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { FileDisplay } from "@dawg/protocol";
 import type { ToolContext, ToolDefinition, ToolOutput } from "../../contracts/index.ts";
@@ -16,6 +15,7 @@ import {
   plural,
   probePath,
   REPLACEMENT_CHAR,
+  readBinaryFile,
   readTextThrough,
   resolveToolPath,
   scanTextFile,
@@ -234,7 +234,8 @@ async function readImage(
       `${filePath} is too large to read as an image: ${formatBytes(stats.size)} (the limit is ${formatBytes(MAX_IMAGE_BYTES)}). Make a smaller copy first, for example \`sips -Z 2000 ${shellQuote(filePath)} --out /tmp/small.png\`, and read that.`,
     );
   }
-  const bytes = await readFile(filePath, { signal: ctx.signal });
+  // Phase 6, milestone 3 (review): through the session's file access, a dawg's sandbox.
+  const bytes = await readBinaryFile(ctx, filePath);
   const info = detectImage(bytes);
   if (info === null) return null;
   fileTracker(ctx.state).recordRead(

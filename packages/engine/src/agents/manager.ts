@@ -385,14 +385,21 @@ export class SubagentManager {
      */
     pluginWorkflows?: Parameters<typeof WorkflowManager.load>[0]["plugins"];
     pluginFolders?: readonly string[];
+    /**
+     * Added (Phase 6, milestone 3, review): a dawg's session, whose folders its commands write.
+     * Its workflows are the person's saved ones and those written in the call: none is read from
+     * its folders, or from a file it names, by the engine.
+     */
+    confined?: boolean;
   }): Promise<SubagentManager> {
     // Round 7: the saved workflows, which the Workflow tool's description lists.
     const [registry, workflows] = await Promise.all([
       AgentRegistry.load(input),
       WorkflowManager.load({
         homeDir: input.homeDir,
-        cwd: input.cwd,
-        projectDir: input.projectDir,
+        cwd: input.confined === true ? input.homeDir : input.cwd,
+        projectDir: input.confined === true ? input.homeDir : input.projectDir,
+        ...(input.confined === true ? { scriptFiles: false } : {}),
         ...(input.pluginWorkflows === undefined ? {} : { plugins: input.pluginWorkflows }),
         ...(input.pluginFolders === undefined ? {} : { pluginFolders: input.pluginFolders }),
       }),

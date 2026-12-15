@@ -215,7 +215,7 @@ export type PermissionReason =
    * root and not its own, which nothing opens. `outside`: it reads outside its own and granted
    * folders, which only the person's yes allows, in every mode that asks.
    */
-  | { type: "confined"; path: string; why: "refused" | "outside" }
+  | { type: "confined"; path: string; why: "refused" | "outside" | "sealed" }
   /**
    * Added (Phase 6, milestone 3): text from outside entered a dawg's turn, so no allow rule covers a
    * command that does more than read while it can reach a host, nor an MCP tool not marked

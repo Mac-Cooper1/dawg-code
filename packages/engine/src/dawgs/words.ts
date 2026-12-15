@@ -293,6 +293,8 @@ export const GRANTS = {
   yourFolders: "the extra folders in your settings",
   addDir: (handle: string) =>
     `A dawg gets a folder only as a grant, which you give with: dawg dawgs grant ${handle} --folder <path> [--write]`,
+  stoppedForGrant:
+    "A grant was taken back, so the dawg's turn and the commands it had running were stopped.",
   noEditor:
     "A chat with a dawg is not opened in an editor: its files and commands stay in its own sandbox. Open it in dawg-code, or with dawg dawgs chat.",
   noWorktree:
@@ -302,6 +304,8 @@ export const GRANTS = {
   mentionRefused: (file: string) =>
     `The person mentioned ${file}; it was not read, because it is in dawg-code's data folder, which a dawg never reads.`,
   // Why a call was refused or asked about.
+  sealed: (shown: string) =>
+    `${shown} is in the dawg's work log, which dawg-code keeps: the dawg reads it and does not change it`,
   refused: (shown: string) =>
     `${shown} is in dawg-code's data folder, where only a dawg's own home and memory are open to it`,
   outside: (shown: string) =>

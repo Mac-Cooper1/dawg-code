@@ -9,15 +9,28 @@ import { type AtomicWriteOptions, atomicWriteFile } from "./atomic-write.ts";
 
 type Where = Pick<ToolContext, "files" | "signal">;
 
-/** The file's bytes: the access's text as UTF-8, or the disk's. */
+/** The file's bytes: the access's (its bytes, or its text as UTF-8), or the disk's. */
 export async function readWholeFile(ctx: Where, filePath: string): Promise<Buffer> {
-  const text = ctx.files === undefined ? null : await ctx.files.readText(filePath, ctx.signal);
-  return text === null ? readFile(filePath, { signal: ctx.signal }) : Buffer.from(text, "utf8");
+  return (await readTextThrough(ctx, filePath)) ?? readFile(filePath, { signal: ctx.signal });
 }
 
-/** The access's text for a scan, or null to scan the disk. */
+/**
+ * Added (Phase 6, milestone 3, review): a file that is never text (an image): the access's bytes
+ * when it gives bytes (a dawg's sandbox), else the disk's. An editor is never asked for it.
+ */
+export async function readBinaryFile(ctx: Where, filePath: string): Promise<Buffer> {
+  return (
+    (await ctx.files?.readBytes?.(filePath, ctx.signal)) ??
+    readFile(filePath, { signal: ctx.signal })
+  );
+}
+
+/** The access's bytes or text for a scan, or null to scan the disk. */
 export async function readTextThrough(ctx: Where, filePath: string): Promise<Buffer | null> {
   if (ctx.files === undefined) return null;
+  // Phase 6, milestone 3 (review): a dawg's sandbox gives the bytes as they are.
+  const bytes = (await ctx.files.readBytes?.(filePath, ctx.signal)) ?? null;
+  if (bytes !== null) return bytes;
   const text = await ctx.files.readText(filePath, ctx.signal);
   return text === null ? null : Buffer.from(text, "utf8");
 }

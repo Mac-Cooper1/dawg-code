@@ -17,7 +17,8 @@
  *   other disks or the data root, except the toolchains below, without asking: the sandbox says no.
  * - The rest of the data root (another dawg, its own record, transcripts and chat state) is
  *   refused in every mode, to read and to write, and no answer or rule opens it.
- * - Its commands reach only granted hosts: none at first.
+ * - Its commands reach only granted hosts: none at first. They get no variable of the engine's
+ *   that could be a secret, and their HOME is its home. The Keychain is closed to them.
  * - The person's settings only tighten it: their deny rules and the sandbox's deny lists count;
  *   their allow lists for the sandbox, their folders and their hosts do not.
  * - The record is read when a turn starts, and again at once when this engine changes it, so a
@@ -26,7 +27,8 @@
  * A `Confinement` is a snapshot: it never changes. Folders are checked when it is made, so a
  * granted folder that has gone, or has become a link, grants nothing (`broken`).
  */
-import { lstatSync, realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import {
   defaultSandboxSettings,
@@ -81,14 +83,6 @@ export const TOOLCHAIN_FOLDERS: readonly string[] = [
   "Library/pnpm",
 ];
 
-/** Files in the person's home a tool will not start without: git stops when it cannot read them. */
-export const TOOLCHAIN_FILES: readonly string[] = [
-  ".gitconfig",
-  ".config/git/config",
-  ".config/git/ignore",
-  ".config/git/attributes",
-];
-
 /** Secrets the toolchains keep inside the folders above. Never readable by a command. */
 export const TOOLCHAIN_SECRETS: readonly string[] = [
   ".cargo/credentials",
@@ -102,6 +96,95 @@ export const TOOLCHAIN_SECRETS: readonly string[] = [
  * dawg's commands, as are the person's home folder wherever it is and the data root.
  */
 const OTHER_PEOPLE: readonly string[] = ["/Users", "/Volumes"];
+
+/**
+ * Review (milestone 3): the variables a dawg's commands take from the engine's environment. Any
+ * other may be a secret (a token, a key), and a command could send it to a granted host. `LC_*`
+ * pass too, and dawg-code's own variables that keep a command from waiting on a person.
+ */
+export const PASSED_VARIABLES: ReadonlySet<string> = new Set([
+  "PATH",
+  "LANG",
+  "LANGUAGE",
+  "TERM",
+  "COLORTERM",
+  "NO_COLOR",
+  "TZ",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "PWD",
+  "DEVELOPER_DIR",
+  "SDKROOT",
+  "JAVA_HOME",
+  "GOROOT",
+  // Where toolchains are, beside those found in the person's home below. Not where they keep
+  // what they download (CARGO_HOME, BUN_INSTALL): that goes in its home.
+  "RUSTUP_HOME",
+  "NVM_DIR",
+  "PYENV_ROOT",
+  "VOLTA_HOME",
+  "COREPACK_HOME",
+  "ASDF_DIR",
+  "ASDF_DATA_DIR",
+  "SDKMAN_DIR",
+  "RBENV_ROOT",
+  "MISE_DATA_DIR",
+  // What dawg-code itself sets for a command or a hook.
+  "PAGER",
+  "GIT_PAGER",
+  "MANPAGER",
+  "GH_PAGER",
+  "GIT_TERMINAL_PROMPT",
+  "GCM_INTERACTIVE",
+  "GH_PROMPT_DISABLED",
+  "GIT_EDITOR",
+  "EDITOR",
+  "VISUAL",
+  "DEBIAN_FRONTEND",
+  "CLAUDE_PROJECT_DIR",
+  "CLAUDE_ENV_FILE",
+  "CLAUDE_PLUGIN_ROOT",
+  "CLAUDE_PLUGIN_DATA",
+]);
+
+/**
+ * Where toolchains in the person's home keep themselves, for a command whose HOME is the dawg's:
+ * a variable, the folder it names by default. Set only when the folder is there and the engine's
+ * environment did not name another.
+ */
+const TOOL_HOMES: readonly [string, string][] = [
+  ["RUSTUP_HOME", ".rustup"],
+  ["NVM_DIR", ".nvm"],
+  ["PYENV_ROOT", ".pyenv"],
+  ["VOLTA_HOME", ".volta"],
+  ["COREPACK_HOME", ".cache/node/corepack"],
+  ["ASDF_DATA_DIR", ".asdf"],
+  ["RBENV_ROOT", ".rbenv"],
+  ["MISE_DATA_DIR", ".local/share/mise"],
+];
+
+let personalTemp: { folder: string; xcrun: string } | null | undefined;
+
+/**
+ * The person's own temporary folders (`/var/folders/<a>/<b>/`), where every app keeps what it is
+ * working on, and the one file in them the developer tools read: xcrun's cache, without which
+ * every git, make or cc takes seconds to start. Null away from macOS.
+ */
+function personsTemp(): { folder: string; xcrun: string } | null {
+  if (personalTemp !== undefined) return personalTemp;
+  personalTemp = null;
+  if (process.platform !== "darwin") return personalTemp;
+  try {
+    const temp = realpathSync(
+      execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8" }).trim(),
+    );
+    personalTemp = { folder: path.dirname(temp), xcrun: path.join(temp, "xcrun_db") };
+  } catch {
+    // Without it, the folder stays as readable as the rest of the system.
+  }
+  return personalTemp;
+}
 
 export interface ConfinementPlaces {
   /** `DAWG_HOME`, else `~/.dawg`. */
@@ -146,6 +229,11 @@ export interface SessionConfinement {
   allowAlways(rules: readonly string[]): Promise<void>;
   /** Its handle, for what is said to the person. */
   handle(): string;
+  /**
+   * Review: calls `narrowed` each time a grant is taken back (./grants.ts), so that what runs with
+   * it stops. Returns what stops the calls.
+   */
+  watch?(narrowed: () => void): () => void;
 }
 
 /** Tools whose results are text from outside: what the turn has read is no longer only the person's. */
@@ -251,6 +339,21 @@ export class Confinement {
   }
 
   /** Whether its MCP view may hold this server of the person's. */
+  /**
+   * Review: whether this takes something back from `before` (a folder, writing, a host, a server).
+   * What the dawg's commands then still run with is stopped.
+   */
+  narrows(before: Confinement): boolean {
+    const lost = (was: readonly string[], now: readonly string[]) =>
+      was.some((item) => !now.includes(item));
+    return (
+      lost(before.writeFolders, this.writeFolders) ||
+      lost(before.readFolders, this.readFolders) ||
+      lost(before.hosts, this.hosts) ||
+      lost(before.mcp, this.mcp)
+    );
+  }
+
   allowsServer(name: string): boolean {
     return this.mcp.includes(name);
   }
@@ -346,22 +449,56 @@ export class Confinement {
   commands(person: SandboxSettings | undefined, session: SessionPart): ConfinedCommands {
     const { homeDir, dataRoot } = this.#places;
     const inHome = (names: readonly string[]) => names.map((name) => path.join(homeDir, name));
+    const temp = personsTemp();
+    const home = this.home;
     return {
       settings: this.sandbox(person),
-      writable: [this.home, ...this.writeFolders],
+      home,
+      writable: [home, ...this.writeFolders],
       readable: [
-        this.home,
+        home,
         ...(this.memory === null ? [] : [this.memory]),
         ...session.output,
         ...this.readFolders,
         ...inHome(TOOLCHAIN_FOLDERS),
-        ...inHome(TOOLCHAIN_FILES),
+        ...(temp === null ? [] : [temp.xcrun]),
       ],
-      unreadable: [...OTHER_PEOPLE, homeDir, dataRoot, ...inHome(TOOLCHAIN_SECRETS)],
+      unreadable: [
+        ...OTHER_PEOPLE,
+        homeDir,
+        dataRoot,
+        ...inHome(TOOLCHAIN_SECRETS),
+        ...(temp === null ? [] : [temp.folder]),
+      ],
       hosts: [...this.hosts],
       temp: this.id,
+      environment: (base) => commandEnvironment(base, home, homeDir),
     };
   }
+}
+
+/**
+ * Review (milestone 3): a dawg's command's environment, from what the engine would give it: only
+ * `PASSED_VARIABLES` and `LC_*`, HOME its own home, and the toolchains of the person's home found
+ * where they are.
+ */
+export function commandEnvironment(
+  base: NodeJS.ProcessEnv,
+  home: string,
+  personHome: string,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(base)) {
+    if (value !== undefined && (PASSED_VARIABLES.has(name) || name.startsWith("LC_"))) {
+      env[name] = value;
+    }
+  }
+  for (const [name, folder] of TOOL_HOMES) {
+    const there = path.join(personHome, folder);
+    if (env[name] === undefined && existsSync(there)) env[name] = there;
+  }
+  env.HOME = home;
+  return env;
 }
 
 function unique(rules: readonly PermissionRule[]): PermissionRule[] {

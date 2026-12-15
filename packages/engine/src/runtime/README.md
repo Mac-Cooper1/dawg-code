@@ -563,14 +563,24 @@ keeps a `ConfinedSession` (`../dawgs/confined-session.ts`) that it asks at each 
 - **The sandbox** (`SessionSandbox`'s `confined`) places every command by the confinement alone:
   always on and failing closed, writes in the home, its own temp folder and granted folders, reads
   closed for every home folder, other disks and the data root but its own folders and the
-  toolchains, granted hosts only. `tempFolder()` is where the shell keeps its own files.
+  toolchains, granted hosts only. `tempFolder()` is where the shell keeps its own files. Each
+  command starts from `env -i` with the variables its confinement passes and HOME its home, and
+  its profile ends closing the Keychain's services. `dropHosts()` takes the hosts of the commands
+  still running when a grant is taken back.
 - **Settings** come from `loadDawgSettings` (`../dawgs/settings.ts`) when a chat opens and at each
   reload: the person's own files, and only the ask and deny rules of the files in the home. What
   was set aside is said once, as a notice.
-- **Writes** of the file tools in its own folders go through `confinedFiles` (the session's file
-  access, `../contracts/client-access.ts`): a sandboxed shell writes them. Glob, Grep and `@`
+- **Files** the file tools read and write go through `confinedFiles` (the session's file access,
+  `../contracts/client-access.ts`), and Grep's ripgrep and Glob's listing run in the sandbox too
+  (`../sandbox/inside.ts`); so do mentions, the files kept after shortening, a skill's referenced
+  files, nested instruction files (`readThrough`) and the shell's cwd report. Glob, Grep and `@`
   mentions leave out what it may not read unasked. `addDirectory` is refused; "always allow" saves
   to the record.
+- **Off** in a dawg's session: git for the context (`environment` with `git: false`), worktrees
+  (`worktreesOff`), language servers, the preview, file checkpoints, workflows from its folders or
+  a file, and an editor's access (`setClientAccess` throws). Command hooks run in its sandbox
+  (`SessionHooksOptions.wrap`). A grant taken back stops its background commands and monitors,
+  drops their hosts, and stops a running turn (`confinementChanged(true)`).
 - **MCP:** the chat's view holds the person's own servers in the record (`SessionMcp`'s `only`),
   reached through `ToolSearch` and `CallMcpTool`. `engine.chats.grant` and `revoke` write the record
   and call `confinementChanged()` on the dawg's open chats.

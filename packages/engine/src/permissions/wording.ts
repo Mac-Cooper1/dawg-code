@@ -128,7 +128,9 @@ export function describeReason(
     case "confined":
       return reason.why === "refused"
         ? GRANTS.refused(displayPath(reason.path, ctx))
-        : GRANTS.outside(displayPath(reason.path, ctx));
+        : reason.why === "sealed"
+          ? GRANTS.sealed(displayPath(reason.path, ctx))
+          : GRANTS.outside(displayPath(reason.path, ctx));
     case "outside_text":
       return GRANTS.outsideText;
     // Added in review (round 7).

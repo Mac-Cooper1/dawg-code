@@ -1,5 +1,6 @@
 export {
   makeParents,
+  readBinaryFile,
   readTextThrough,
   readWholeFile,
   utf8Text,

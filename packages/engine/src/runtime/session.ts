@@ -90,9 +90,9 @@ import type {
 import type { UtilityModel } from "../contracts/web.ts";
 import { ConfinedSession } from "../dawgs/confined-session.ts";
 import type { SessionConfinement } from "../dawgs/confinement.ts";
-import { chatInstructions, chatSkills } from "../dawgs/parts.ts";
+import { chatInstructions, chatSkills, readThrough } from "../dawgs/parts.ts";
 import { DAWG_MCP_TOOLS, type DawgRole } from "../dawgs/role.ts";
-import { CHAT } from "../dawgs/words.ts";
+import { CHAT, GRANTS } from "../dawgs/words.ts";
 import type { HookAgents } from "../hooks/agent.ts";
 import { ifRuleMatches } from "../hooks/if-rule.ts";
 import { instructionLoads } from "../hooks/instructions.ts";
@@ -158,6 +158,7 @@ import { PREVIEW_TOOL_NAMES, previewElements } from "../preview/tools.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
 import { PullRequestTracker } from "../pull-request/tracker.ts";
 import { trafficOffInSettings } from "../pull-request/traffic.ts";
+import { readInside } from "../sandbox/inside.ts";
 import { getSessionSandbox, SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
 import { readLoopPrompt } from "../schedule/loop-prompt.ts";
 import {
@@ -444,6 +445,8 @@ export class SessionRuntime {
   /** The shell's directory after the last tool batch, for CwdChanged hooks; null before one. */
   #shellCwd: string | null = null;
   #instructions: InstructionSet;
+  /** Review (Phase 6, milestone 3): stops the calls when a dawg's grant is taken back. */
+  #unwatch: (() => void) | null = null;
   /** The instruction files as rendered into the prefix, for the context breakdown. */
   #instructionsText: string;
   #prefix: PromptPrefix;
@@ -647,6 +650,7 @@ export class SessionRuntime {
     // Phase 6, milestone 3: a chat's confinement is its dawg's; a subagent's comes from its parent.
     const confinement = init.dawg?.confinement ?? init.confinement;
     this.#confined = confinement === undefined ? null : new ConfinedSession(confinement);
+    this.#unwatch = confinement?.watch?.(() => this.#confinementNarrowed()) ?? null;
     // Phase 6: a chat works in its dawg's home as it is now, wherever the data root was before.
     this.cwd = this.#dawg?.home ?? snapshot.meta.cwd;
     this.projectDir = init.sidecar?.projectDir ?? this.cwd;
@@ -684,6 +688,35 @@ export class SessionRuntime {
         agents: () => this.#hookAgents(),
         mcp: () => this.#hookMcp(),
       },
+      // Phase 6, milestone 3 (review): a dawg's command hooks run in its sandbox.
+      ...(this.#confined === null
+        ? {}
+        : {
+            wrap: async (hook: {
+              script: string;
+              cwd: string;
+              env: NodeJS.ProcessEnv;
+              signal?: AbortSignal;
+            }) => {
+              const sandbox = getSessionSandbox(this.#bag);
+              const available = sandbox?.host.availability();
+              if (sandbox === null || available?.available !== true) {
+                throw new Error(
+                  `${available?.reason ?? "The sandbox cannot run here."} A dawg's hooks run only in its sandbox.`,
+                );
+              }
+              await sandbox.host.start();
+              return sandbox.wrap({
+                script: hook.script,
+                commandText: hook.script,
+                shell: "/bin/bash",
+                cwd: hook.cwd,
+                workingDirectories: [this.cwd, ...this.#dirs],
+                env: hook.env,
+                ...(hook.signal === undefined ? {} : { signal: hook.signal }),
+              });
+            },
+          }),
       ...(this.#role === null
         ? {}
         : {
@@ -717,7 +750,11 @@ export class SessionRuntime {
       ask: [...init.settings.permissions.ask],
       deny: [...init.settings.permissions.deny],
     };
-    this.#instructions = init.instructions;
+    // Phase 6, milestone 3 (review): a dawg's instruction files are read in its sandbox.
+    this.#instructions =
+      this.#confined === null
+        ? init.instructions
+        : readThrough(init.instructions, (file) => this.#readConfined(file));
     this.#instructionsText = renderInstructions(init.instructions.files);
     const services = ctx.services();
     this.#tools = ctx.tools.filter((t) => t.offered === undefined || t.offered(services));
@@ -968,6 +1005,10 @@ export class SessionRuntime {
             homeDir: init.ctx.homeDir,
             cwd,
             projectDir: init.sidecar?.projectDir ?? cwd,
+            // Phase 6, milestone 3 (review): a dawg's workflows are read from none of its folders.
+            ...((init.dawg?.confinement ?? init.confinement) === undefined
+              ? {}
+              : { confined: true }),
             ...(plugins === null
               ? {}
               : {
@@ -2786,7 +2827,10 @@ export class SessionRuntime {
     const out: { path: string; content: string }[] = [];
     for (const record of fileTracker(this.#bag).list()) {
       if (out.length >= limits.compactionRecentFiles) break;
-      const text = await readFile(record.path, "utf8").catch(() => null);
+      const text =
+        this.#confined === null
+          ? await readFile(record.path, "utf8").catch(() => null)
+          : await this.#readConfined(record.path);
       if (text === null || text.includes("\u0000")) continue;
       out.push({ path: record.path, content: text.slice(0, limits.compactionRecentFileChars) });
     }
@@ -2994,7 +3038,23 @@ export class SessionRuntime {
       autoMode: () => this.#autoModeJudge(),
       sandbox: () => getSessionSandbox(this.#bag),
       workingDirectories: () => [this.cwd, ...this.#dirs],
+      // Phase 6, milestone 3 (review): what a dawg's skill refers to is read in its sandbox.
+      ...(this.#confined === null ? {} : { readFile: (file: string) => this.#readConfined(file) }),
     });
+  }
+
+  /**
+   * Phase 6, milestone 3 (review): a file of a dawg's chat that the engine shows the model (a
+   * mention, a file kept after shortening, one a skill refers to), read in its sandbox as its
+   * commands would; null when it cannot be.
+   */
+  async #readConfined(file: string): Promise<string | null> {
+    const sandbox = getSessionSandbox(this.#bag);
+    if (sandbox === null) return null;
+    return readInside(sandbox, file).then(
+      (bytes) => bytes.toString("utf8"),
+      () => null,
+    );
   }
 
   /** The session's skills and custom commands, for its slash commands. */
@@ -3047,6 +3107,7 @@ export class SessionRuntime {
       // Round 6: the project's language servers stop once none of its sessions is open.
       await this.#lsp?.release();
       this.#closed = true;
+      this.#unwatch?.();
       if (this.#titleJob !== null) {
         this.#titleJob.controller.abort();
         await this.#titleJob.done;
@@ -3158,9 +3219,26 @@ export class SessionRuntime {
    * Phase 6, milestone 3: this engine changed the dawg's record (a grant given or taken back): its
    * MCP servers are looked at again at once.
    */
-  confinementChanged(): void {
+  confinementChanged(narrowed = false): void {
     if (this.#confined === null || this.#closed) return;
     void this.#mcp.refresh();
+    // Review (milestone 3): a command of the running turn still has what was taken back; the turn
+    // stops with it. (Its background commands were stopped when the grant went.)
+    if (narrowed && this.interrupt()) {
+      this.notice(GRANTS.stoppedForGrant);
+    }
+  }
+
+  /**
+   * Review (milestone 3): a grant was taken back. What this session's commands still run with,
+   * started when it was there, stops: its background commands and monitors, and their hosts.
+   */
+  #confinementNarrowed(): void {
+    if (this.#closed) return;
+    getSessionSandbox(this.#bag)?.dropHosts();
+    void getBackgroundTasks(this.#bag)
+      .stopAll("requested")
+      .catch(() => {});
   }
 
   /** Picks up changed settings files; see settings-reload.ts for what applies live. */
@@ -3604,7 +3682,10 @@ export class SessionRuntime {
     const info = await stat(absolute).catch(() => null);
     if (info === null) return `The person mentioned ${absolute}, which does not exist.`;
     if (info.isDirectory()) return `The person mentioned the directory ${absolute}.`;
-    const text = await readFile(absolute, "utf8").catch(() => null);
+    const text =
+      this.#confined === null
+        ? await readFile(absolute, "utf8").catch(() => null)
+        : await this.#readConfined(absolute);
     if (text === null || text.includes("\u0000")) {
       return `The person mentioned the file ${absolute}; it is not a text file.`;
     }
@@ -3677,6 +3758,8 @@ export class SessionRuntime {
         lines: delivery.lines,
       };
       await this.#appendNote({ type: "text", text: monitorCaution(delivery) }, origin);
+      // Phase 6, milestone 3 (review): what a dawg's command printed may come from outside.
+      this.#confined?.commandOutput();
       await this.#writer.appendMessage({
         role: "user",
         kind: "note",
@@ -4675,8 +4758,13 @@ export class SessionRuntime {
       appendResult: async (message, extras) => {
         if (this.#frozen) return;
         // Phase 6, milestone 3: what a dawg's turn has read from outside.
-        this.#confined?.resultOf(message.toolName);
-        await writer.appendMessage(message, extras);
+        this.#confined?.resultOf(message.toolName, {
+          input: extras.input,
+          cwd: this.cwd,
+          saved: this.#ownOutput(),
+        });
+        const { input: _input, ...kept } = extras;
+        await writer.appendMessage(message, kept);
       },
       saveOutput: (name, content) => writer.saveOutput(name, content),
       quote: (text) => ctx.assembler.quote(text),
@@ -4708,20 +4796,25 @@ export class SessionRuntime {
         for (const watcher of this.#streamWatchers) watcher(kind);
       },
       ...(this.#outputTurn === null ? {} : { structuredOutput: this.#outputTurn }),
-      // A subagent's changes go to its parent's checkpoint (../agents/role.ts).
+      // A subagent's changes go to its parent's checkpoint (../agents/role.ts). Phase 6,
+      // milestone 3 (review): a dawg's chat keeps none: the engine would read and put back its
+      // files outside its sandbox.
       fileChanges:
-        this.#role?.fileChanges === undefined
-          ? {
-              before: (turnId, paths, signal) =>
-                this.#checkpoints.beforeChange(turnId, paths, null, signal),
-              after: (_turnId, paths, signal) =>
-                this.#checkpoints.afterChange(paths, signal === undefined ? {} : { signal }),
-            }
-          : {
-              before: (_turnId, paths) =>
-                this.#role?.fileChanges?.before(paths) ?? Promise.resolve(),
-              after: (_turnId, paths) => this.#role?.fileChanges?.after(paths) ?? Promise.resolve(),
-            },
+        this.#confined !== null
+          ? { before: async () => {}, after: async () => {} }
+          : this.#role?.fileChanges === undefined
+            ? {
+                before: (turnId, paths, signal) =>
+                  this.#checkpoints.beforeChange(turnId, paths, null, signal),
+                after: (_turnId, paths, signal) =>
+                  this.#checkpoints.afterChange(paths, signal === undefined ? {} : { signal }),
+              }
+            : {
+                before: (_turnId, paths) =>
+                  this.#role?.fileChanges?.before(paths) ?? Promise.resolve(),
+                after: (_turnId, paths) =>
+                  this.#role?.fileChanges?.after(paths) ?? Promise.resolve(),
+              },
     };
   }
 
@@ -4797,12 +4890,15 @@ export class SessionRuntime {
   async #renewDawg(dawg: DawgRole): Promise<void> {
     const ctx = this.#ctx;
     await dawg.refresh();
-    this.#instructions = await chatInstructions({
-      homeDir: ctx.homeDir,
-      cwd: this.cwd,
-      projectDir: this.projectDir,
-      externalImports: ctx.externalImports,
-    });
+    this.#instructions = readThrough(
+      await chatInstructions({
+        homeDir: ctx.homeDir,
+        cwd: this.cwd,
+        projectDir: this.projectDir,
+        externalImports: ctx.externalImports,
+      }),
+      (file) => this.#readConfined(file),
+    );
     const contextWindow = this.#contextWindow();
     this.#skills.adopt(await this.#dawgSkills({ cwd: this.cwd, contextWindow }), "its own");
     this.#memory = dawg.index;
@@ -5105,9 +5201,15 @@ export class SessionRuntime {
       }),
       note: (text) => ctx.assembler.note({ type: "text", text }),
       fileChanges: (turnId, agent) => ({
-        before: (paths) => this.#checkpoints.beforeChange(turnId, paths, agent),
+        before: (paths) =>
+          this.#confined !== null
+            ? Promise.resolve()
+            : this.#checkpoints.beforeChange(turnId, paths, agent),
         // Round 8: a subagent's change is on the disk, whatever the session's editor holds.
-        after: (paths) => this.#checkpoints.afterChange(paths, { local: true }),
+        after: (paths) =>
+          this.#confined !== null
+            ? Promise.resolve()
+            : this.#checkpoints.afterChange(paths, { local: true }),
       }),
       open: (input) =>
         openChildRuntime({

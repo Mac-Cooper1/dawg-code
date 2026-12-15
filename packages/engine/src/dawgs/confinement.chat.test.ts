@@ -7,7 +7,6 @@
  * Where the sandbox cannot run (Linux without bubblewrap, Windows), what needs it is skipped, and
  * a dawg's commands are refused with the reason.
  */
-import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -147,7 +146,8 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
         "curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://example.com/ || echo failed",
     });
     await turn(chat, curl);
-    expect(results(chat).at(-1)?.text).toMatch(/403|failed|blocked/i);
+    // Refused by the sandbox's proxy, by its name: nothing was looked up or reached (review).
+    expect(results(chat).at(-1)?.text).toMatch(/^403/);
     // Granted, its commands are given it; taken back, at once, they are not.
     const hosts = () =>
       chat.dawg?.confinement.now().commands(undefined, { output: [], outsideText: false }).hosts;
@@ -156,12 +156,12 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
     await h.engine.chats.revoke(id, { kind: "host", host: "example.com" });
     expect(hosts()).toEqual([]);
     await turn(chat, curl);
-    expect(results(chat).at(-1)?.text).toMatch(/403|failed|blocked/i);
+    expect(results(chat).at(-1)?.text).toMatch(/^403/);
   });
 
   it("start the common developer tools, and read none of their credentials", async () => {
-    const { chat, person } = await setUp();
-    // A toolchain in the person's home, as rustup and nvm put them there.
+    const { chat, person, home } = await setUp();
+    // Toolchains in the person's home, as rustup, nvm and corepack put them there.
     await mkdir(path.join(person, ".cargo", "bin"), { recursive: true });
     await writeFile(path.join(person, ".cargo", "bin", "cargo"), "#!/bin/sh\necho cargo 1.0\n", {
       mode: 0o755,
@@ -172,17 +172,16 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
       process.execPath,
       path.join(person, ".nvm", "versions", "node", "v1", "bin", "node"),
     );
+    const pnpm = path.join(person, ".cache", "node", "corepack", "v1", "pnpm", "9.0.0", "bin");
+    await mkdir(pnpm, { recursive: true });
+    await writeFile(path.join(pnpm, "pnpm.cjs"), 'console.log("pnpm 9.0.0");\n');
+    // The person's own git settings, which its commands do not read: their HOME is its home.
     await writeFile(
       path.join(person, ".gitconfig"),
       "[user]\n  name = Ada\n  email = ada@example.com\n",
     );
-    // A repository in its home. Its .git/config and hooks stay closed to its commands, as in
-    // every sandboxed session, so it is made here.
-    execFileSync("git", ["init", "-q", path.join(chat.cwd, "repo")], {
-      env: { ...process.env, HOME: person },
-    });
     // Each tool this Mac has outside the person's home.
-    const tools = ["node", "npm", "python3", "git", "make", "cc", "clang", "go", "rustc"].filter(
+    const tools = ["node", "npm", "pnpm", "python3", "git", "make", "cargo", "cc", "go"].filter(
       (tool) => {
         const found = ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin"]
           .map((dir) => path.join(dir, tool))
@@ -191,14 +190,15 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
       },
     );
     const calls = [
-      // The person's home as this test has it, not the account's: git reads its settings there.
-      ...tools.map((tool) => toolCall("Bash", { command: `HOME='${person}' ${tool} --version` })),
+      ...tools.map((tool) => toolCall("Bash", { command: `${tool} --version` })),
       toolCall("Bash", { command: `'${person}/.cargo/bin/cargo' --version` }),
       toolCall("Bash", {
         command: `'${person}/.nvm/versions/node/v1/bin/node' -e "console.log(1+1)"`,
       }),
+      toolCall("Bash", { command: `node '${pnpm}/pnpm.cjs' --version` }),
       toolCall("Bash", {
-        command: `HOME='${person}' git -C repo status --short && HOME='${person}' git -C repo var GIT_AUTHOR_IDENT`,
+        command:
+          'cd "$HOME" && pwd -P && git init -q repo && git -C repo config user.name || echo no-name-set',
       }),
       toolCall("Bash", { command: `cat '${person}/.cargo/credentials.toml'` }),
     ];
@@ -207,10 +207,14 @@ describe.skipIf(!sandboxRuns)("a dawg's commands, in the sandbox", () => {
     for (const [i, tool] of tools.entries()) {
       expect(done[i]?.outcome, `${tool}: ${done[i]?.text}`).toBe("success");
     }
-    const [cargo, node, git, secret] = done.slice(tools.length);
+    const [cargo, node, corepack, git, secret] = done.slice(tools.length);
     expect(cargo?.text).toContain("cargo 1.0");
     expect(node?.text).toContain("2");
-    expect(git?.text, git?.text).toContain("Ada");
+    expect(corepack?.text).toContain("pnpm 9.0.0");
+    expect(git?.outcome, git?.text).toBe("success");
+    expect(git?.text).toContain(home);
+    expect(git?.text).toContain("no-name-set");
+    expect(said(chat)).not.toContain("Ada");
     expect(secret?.outcome).not.toBe("success");
     expect(said(chat)).not.toContain("CARGO-SECRET");
   });

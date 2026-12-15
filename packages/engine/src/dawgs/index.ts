@@ -2,7 +2,6 @@ export { type ChatPlace, DawgChats } from "./chats.ts";
 export {
   Confinement,
   type ConfinementPlaces,
-  TOOLCHAIN_FILES,
   TOOLCHAIN_FOLDERS,
   TOOLCHAIN_SECRETS,
 } from "./confinement.ts";

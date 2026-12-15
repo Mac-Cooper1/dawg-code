@@ -643,8 +643,10 @@ class Judge {
    * only reads (its work log).
    */
   private refusedReason(c: Candidates, write = false): PermissionReason | null {
-    const hit = this.confined?.refused(c) ?? (write ? (this.confined?.sealed(c) ?? null) : null);
-    return hit === null ? null : { type: "confined", path: hit, why: "refused" };
+    const hit = this.confined?.refused(c) ?? null;
+    if (hit !== null) return { type: "confined", path: hit, why: "refused" };
+    const sealed = write ? (this.confined?.sealed(c) ?? null) : null;
+    return sealed === null ? null : { type: "confined", path: sealed, why: "sealed" };
   }
 
   /** Phase 6, milestone 3: a dawg reads this path without asking: its own, granted or output. */

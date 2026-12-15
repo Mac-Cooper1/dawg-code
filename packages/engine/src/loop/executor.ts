@@ -68,7 +68,12 @@ export interface ExecutorHost {
   /** Appends a result to history (and the transcript). */
   appendResult(
     message: ToolResultMessage,
-    extras: { display?: ToolDisplay; durationMs?: number },
+    extras: {
+      display?: ToolDisplay;
+      durationMs?: number;
+      /** Added (Phase 6, milestone 3, review): the call's input, as it ran. */
+      input?: unknown;
+    },
   ): Promise<void>;
   /** Saves an oversized result; returns the file's absolute path. */
   saveOutput(name: string, content: string): Promise<string>;
@@ -230,6 +235,7 @@ export async function executeToolCalls(
         await host.appendResult(done.result, {
           ...(done.display === null ? {} : { display: done.display }),
           ...(done.durationMs === null ? {} : { durationMs: done.durationMs }),
+          input: argumentsOf(done.call.arguments),
         });
         appended += 1;
       }
@@ -992,4 +998,13 @@ async function spillIfLarge(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** A call's arguments as an object, or null when they are not one. */
+function argumentsOf(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
 }

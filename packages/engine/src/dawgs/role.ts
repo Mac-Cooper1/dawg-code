@@ -112,6 +112,8 @@ export class DawgRole {
   readonly #memoryDir: string;
   #record: DawgRecord;
   #confined: Confinement;
+  /** Review: the sessions to tell when a grant is taken back. */
+  readonly #narrowedListeners = new Set<() => void>();
   /** The dawg's mode, as this chat last took it. */
   #mode: Dawg["mode"];
   #state: ChatState;
@@ -154,6 +156,10 @@ export class DawgRole {
         input.recordChanged?.(stored.record);
       },
       handle: () => this.#record.handle,
+      watch: (narrowed) => {
+        this.#narrowedListeners.add(narrowed);
+        return () => this.#narrowedListeners.delete(narrowed);
+      },
     };
     this.#mode = input.record.mode;
     this.#used = input.used;
@@ -347,10 +353,15 @@ export class DawgRole {
    * Milestone 3: the record as it is now, read at a turn's start or changed by this engine. Its
    * confinement holds from the next call. The mode is taken apart (`newMode`).
    */
-  takeRecord(record: DawgRecord): void {
-    if (record.id !== this.id) return;
+  takeRecord(record: DawgRecord): boolean {
+    if (record.id !== this.id) return false;
     this.#record = record;
-    this.#confined = Confinement.of(record, this.#confined.places);
+    const before = this.#confined;
+    this.#confined = Confinement.of(record, before.places);
+    // Review: a grant taken back stops what still runs with it, in the chat and what it started.
+    const narrowed = this.#confined.narrows(before);
+    if (narrowed) for (const listener of [...this.#narrowedListeners]) listener();
+    return narrowed;
   }
 
   /** After tool calls: an index this chat read or wrote itself is no news to it. */

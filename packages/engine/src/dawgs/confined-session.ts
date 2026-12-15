@@ -8,17 +8,25 @@
  * result, an MCP result, a subagent's answer) is in it, allow rules stop covering what could carry
  * that text out, until the next turn (../permissions/confined.ts).
  */
+
+import path from "node:path";
 import type { SandboxSettings, SettingsFlags } from "@dawg/compat";
 import type { FileAccess } from "../contracts/client-access.ts";
 import type { PermissionState } from "../contracts/permissions.ts";
 import type { McpServerPlan } from "../mcp/manager.ts";
 import type { McpToolFilter } from "../mcp/session-mcp.ts";
 import { confinedReadOf } from "../permissions/decide.ts";
+import { isWithin } from "../permissions/paths.ts";
 import type { ConfinedCommands, SessionSandbox } from "../sandbox/session.ts";
 import { confinedFiles } from "./confined-files.ts";
 import { bringsOutsideText, type Confinement, type SessionConfinement } from "./confinement.ts";
 import type { DawgSettings } from "./settings.ts";
 import { GRANTS } from "./words.ts";
+
+/** Tools whose result is what a command printed. */
+const COMMAND_OUTPUT: ReadonlySet<string> = new Set(["Bash", "TaskOutput"]);
+/** Tools that read files, and the input field that names where. */
+const READERS: ReadonlySet<string> = new Set(["Read", "Grep", "Glob", "NotebookRead"]);
 
 export class ConfinedSession {
   readonly confinement: SessionConfinement;
@@ -40,8 +48,28 @@ export class ConfinedSession {
   }
 
   /** A call's result entered the turn. */
-  resultOf(toolName: string): void {
+  /**
+   * After a call: whether what it brought may be text from outside. Review: besides the tools that
+   * bring it (`bringsOutsideText`), a command's output while the dawg has a host to reach, and a
+   * read of what the session saved (a tool's result kept whole, an MCP server's among them).
+   */
+  resultOf(
+    toolName: string,
+    call: { input: unknown; cwd: string; saved: readonly string[] } | null = null,
+  ): void {
     if (bringsOutsideText(toolName)) this.#outsideText = true;
+    if (COMMAND_OUTPUT.has(toolName)) this.commandOutput();
+    if (call === null || !READERS.has(toolName)) return;
+    const input = (call.input ?? {}) as { file_path?: unknown; path?: unknown };
+    const named = typeof input.file_path === "string" ? input.file_path : input.path;
+    if (typeof named !== "string") return;
+    const file = path.resolve(call.cwd, named);
+    if (call.saved.some((dir) => isWithin(file, path.resolve(dir)))) this.#outsideText = true;
+  }
+
+  /** Output of the dawg's commands reached the model (a call, a monitor's lines). */
+  commandOutput(): void {
+    if (this.now.hosts.length > 0) this.#outsideText = true;
   }
 
   /**

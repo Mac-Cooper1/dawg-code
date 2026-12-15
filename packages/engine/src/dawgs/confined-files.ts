@@ -1,93 +1,80 @@
 /**
- * How a dawg's file tools write in its own folders (Phase 6, milestone 3): inside its sandbox. The
- * permission check sees where a path leads when the call is judged; the dawg's own commands, one
- * left running in the background, could swap a folder of its home for a link to somewhere else
- * before the file is written. Written by a process the sandbox holds, the write can land only where
- * its commands may write, whatever was swapped and whenever.
+ * How a dawg's file tools read and write (Phase 6, milestone 3): inside its sandbox, never by the
+ * engine itself. The permission check sees where a path leads when the call is judged; the dawg's
+ * own commands, one left running in the background, could swap a folder of its home for a link to
+ * somewhere else before the file is read or written. Read or written by a process the sandbox
+ * holds, the file can only be one its commands may read or write, whatever was swapped and when.
  *
  * It is the session's file access (../contracts/client-access.ts), the seam an editor's buffers
- * use. Only what is written in its home or a folder granted for writing goes this way; a write
- * elsewhere, which the person approved, goes to the disk as before: nothing of the dawg's is on its
- * way. Where the sandbox cannot run, the file tools write as they did, and the check alone stands.
+ * use. Where the sandbox cannot run, a dawg's files are neither read nor written.
  *
- * The bytes go to a file in the dawg's own temp folder, which no other dawg's commands read, and
- * a sandboxed shell copies them beside the file and moves the copy into place: a reader sees the
- * old file or the new, never half.
+ * Writes come in two kinds:
+ * - In its home or a folder granted for writing, a name that is not protected: written with the
+ *   rules its commands have, where the protected names (`.git/hooks`, `.mcp.json`) stay closed.
+ * - A protected name the person said yes to, or a file elsewhere they said yes to (review): written
+ *   with that one real path open and nothing else. The path is found by following its links one by
+ *   one; a link in a place the dawg's commands write could be the dawg's, so none is followed
+ *   there. The sandbox then refuses the write if anything on the way changed since.
+ *
+ * The bytes go to a file in the dawg's own temp folder, which no other dawg's commands read, and a
+ * sandboxed shell copies them beside the file and moves the copy into place: a reader sees the old
+ * file or the new, never half.
  */
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type FileAccess, FileAccessError } from "../contracts/client-access.ts";
 import { isWithin, protectedKind } from "../permissions/paths.ts";
-import type { SessionSandbox } from "../sandbox/session.ts";
-
-/** Longest a write waits for the sandboxed shell; a write of a few MB takes milliseconds. */
-const WRITE_TIMEOUT_MS = 60_000;
-/** Bytes of what the shell said that are kept, for the message. */
-const MAX_SAID = 2_000;
-
-function quoted(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
+import { quoted, readInside, runInside, steadyPath } from "../sandbox/inside.ts";
+import type { ConfinedRun, SessionSandbox } from "../sandbox/session.ts";
 
 export interface ConfinedFilesInput {
   /** The session's sandbox, when it has one. */
   sandbox(): SessionSandbox | null;
-  /** Where the dawg's commands write now: its home and folders granted for writing. */
+  /** Where the dawg's commands write now: its home, folders granted for writing, its temp. */
   writable(): readonly string[];
 }
 
-/** Runs a script in the session's sandbox and waits for it. Rejects with what it said. */
-async function runConfined(
-  sandbox: SessionSandbox,
-  script: string,
-  what: string,
-  cwd: string,
-  signal: AbortSignal | undefined,
-): Promise<void> {
-  const wrapped = await sandbox.wrap({
-    script,
-    commandText: what,
-    shell: "/bin/bash",
-    cwd,
-    workingDirectories: [],
-    ...(signal === undefined ? {} : { signal }),
-  });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn("/bin/bash", ["-c", wrapped.command], {
-        cwd,
-        stdio: ["ignore", "ignore", "pipe"],
-        signal: signal ?? AbortSignal.timeout(WRITE_TIMEOUT_MS),
-      });
-      let said = "";
-      child.stderr.on("data", (chunk: Buffer) => {
-        if (said.length < MAX_SAID) said += chunk.toString("utf8");
-      });
-      child.once("error", (error) => reject(error));
-      child.once("close", (code) => {
-        if (code === 0) resolve();
-        else reject(new FileAccessError(said.trim().slice(0, MAX_SAID) || `exit code ${code}`));
-      });
-    });
-  } finally {
-    wrapped.release();
-  }
+/** The real path of each folder its commands write: where a link may be the dawg's. */
+async function realRoots(input: ConfinedFilesInput): Promise<string[]> {
+  const roots = await Promise.all(
+    input.writable().map((dir) => realpath(dir).catch(() => path.resolve(dir))),
+  );
+  const temp = input.sandbox()?.tempFolder() ?? null;
+  if (temp !== null) roots.push(await realpath(temp).catch(() => temp));
+  return roots;
 }
 
-/** A dawg's file access: writes in its own folders through its sandbox, the rest as usual. */
+/** A dawg's file access: everything read and written through its sandbox. */
 export function confinedFiles(input: ConfinedFilesInput): FileAccess {
-  /** The sandbox, when this write is the dawg's own and the sandbox can hold it. */
-  const holder = (target: string): SessionSandbox | null => {
+  const sandboxNow = (): SessionSandbox => {
     const sandbox = input.sandbox();
-    if (sandbox === null || !sandbox.host.availability().available) return null;
-    // As written: a path that only leads into its folders through a link it made is not let out.
+    if (sandbox === null) {
+      throw new FileAccessError("A dawg's files are read and written only in its sandbox.");
+    }
+    return sandbox;
+  };
+
+  /**
+   * What one write may touch: null for the rules its commands have (its folders, protected names
+   * closed), or the one real path (and the copy beside it) for anything else.
+   */
+  const placeFor = async (
+    target: string,
+  ): Promise<{ file: string; run: ConfinedRun | undefined }> => {
     const lexical = path.resolve(target);
-    // A protected name (`.git/hooks`, `.mcp.json`) the person said yes to stays closed to the
-    // sandbox: it is written as before.
-    if (protectedKind(lexical) !== null) return null;
-    return input.writable().some((dir) => isWithin(lexical, path.resolve(dir))) ? sandbox : null;
+    const ownFolder = input.writable().some((dir) => isWithin(lexical, path.resolve(dir)));
+    if (ownFolder && protectedKind(lexical) === null) {
+      // Written through a link as the disk would be; the sandbox decides where that may be.
+      return { file: await realpath(lexical).catch(() => lexical), run: undefined };
+    }
+    const file = await steadyPath(lexical, await realRoots(input));
+    if (file === null) {
+      throw new FileAccessError(
+        `${lexical} leads through a link in the dawg's own folders, so it is not written. Write it by its own path.`,
+      );
+    }
+    return { file, run: { writes: [file] } };
   };
 
   const writeBytes = async (
@@ -96,32 +83,32 @@ export function confinedFiles(input: ConfinedFilesInput): FileAccess {
     mode: number | undefined,
     signal?: AbortSignal,
   ): Promise<boolean> => {
-    const sandbox = holder(target);
-    if (sandbox === null) return false;
+    const sandbox = sandboxNow();
     await sandbox.host.start();
     const temp = sandbox.tempFolder();
-    if (temp === null) return false;
-    // Written through a link as the disk would be; the sandbox decides where that may be.
-    const lexical = path.resolve(target);
-    const destination = await realpath(lexical).catch(() => lexical);
+    if (temp === null) throw new FileAccessError("The dawg's sandbox has no temp folder.");
+    const { file, run } = await placeFor(target);
     const staged = path.join(temp, `.dawg-write-${randomBytes(8).toString("hex")}`);
     await writeFile(staged, bytes, { mode: 0o600, flag: "wx" });
-    const beside = path.join(
-      path.dirname(destination),
-      `.dawg-${randomBytes(6).toString("hex")}.tmp`,
-    );
+    const beside = path.join(path.dirname(file), `.dawg-${randomBytes(6).toString("hex")}.tmp`);
     const script = [
       "set -e",
+      "set -o noclobber",
       `beside=${quoted(beside)}`,
       // Whatever fails, the copy beside the file does not stay; once moved, it is the file.
       `trap 'rm -f -- "$beside"' EXIT`,
-      `if [ -d ${quoted(destination)} ]; then echo 'It is a folder.' >&2; exit 3; fi`,
+      `if [ -d ${quoted(file)} ]; then echo 'It is a folder.' >&2; exit 3; fi`,
       `cat -- ${quoted(staged)} > "$beside"`,
       ...(mode === undefined ? [] : [`chmod ${(mode & 0o7777).toString(8)} "$beside"`]),
-      `mv -f -- "$beside" ${quoted(destination)}`,
+      `mv -f -- "$beside" ${quoted(file)}`,
     ].join("\n");
     try {
-      await runConfined(sandbox, script, `(writing ${destination})`, temp, signal);
+      const ran = await runInside(sandbox, script, {
+        what: `(writing ${file})`,
+        ...(run === undefined ? {} : { run: { ...run, writes: [...(run.writes ?? []), beside] } }),
+        ...(signal === undefined ? {} : { signal }),
+      });
+      if (ran.code !== 0) throw new FileAccessError(ran.said || `exit code ${ran.code}`);
     } finally {
       await rm(staged, { force: true }).catch(() => {});
     }
@@ -129,23 +116,44 @@ export function confinedFiles(input: ConfinedFilesInput): FileAccess {
   };
 
   return {
-    readText: async () => null,
+    async readBytes(target, signal) {
+      return readInside(sandboxNow(), target, signal);
+    },
+    async readText(target, signal) {
+      return (await readInside(sandboxNow(), target, signal)).toString("utf8");
+    },
     writeText: (target, text, signal) =>
       writeBytes(target, Buffer.from(text, "utf8"), undefined, signal),
     writeBytes,
     async makeDirectory(dir, signal) {
-      const sandbox = holder(dir);
-      if (sandbox === null) return false;
-      await sandbox.host.start();
-      const temp = sandbox.tempFolder();
-      if (temp === null) return false;
-      await runConfined(
-        sandbox,
-        `mkdir -p -- ${quoted(path.resolve(dir))}`,
-        "(making a folder)",
-        temp,
-        signal,
-      );
+      const sandbox = sandboxNow();
+      const lexical = path.resolve(dir);
+      const ownFolder = input.writable().some((root) => isWithin(lexical, path.resolve(root)));
+      let script = `mkdir -p -- ${quoted(lexical)}`;
+      let run: ConfinedRun | undefined;
+      if (!ownFolder || protectedKind(lexical) !== null) {
+        // Each folder that is not there yet, and nothing else.
+        const real = await steadyPath(lexical, await realRoots(input));
+        if (real === null) {
+          throw new FileAccessError(
+            `${lexical} leads through a link in the dawg's own folders, so it is not made.`,
+          );
+        }
+        const missing: string[] = [];
+        for (let at = real; at !== "/"; at = path.dirname(at)) {
+          if ((await lstat(at).catch(() => null)) !== null) break;
+          missing.unshift(at);
+        }
+        if (missing.length === 0) return true;
+        script = missing.map((folder) => `mkdir -- ${quoted(folder)}`).join(" && ");
+        run = { writes: missing };
+      }
+      const ran = await runInside(sandbox, script, {
+        what: "(making a folder)",
+        ...(run === undefined ? {} : { run }),
+        ...(signal === undefined ? {} : { signal }),
+      });
+      if (ran.code !== 0) throw new FileAccessError(ran.said || `exit code ${ran.code}`);
       return true;
     },
   };

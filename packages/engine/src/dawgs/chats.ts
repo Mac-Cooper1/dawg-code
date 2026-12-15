@@ -620,8 +620,8 @@ export class DawgChats {
    */
   recordChanged(dawgId: string, record: DawgRecord): void {
     for (const chat of this.#of(dawgId)) {
-      chat.dawg?.takeRecord(record);
-      chat.confinementChanged();
+      const narrowed = chat.dawg?.takeRecord(record) ?? false;
+      chat.confinementChanged(narrowed);
     }
   }
 

@@ -184,6 +184,16 @@ export interface SessionHooksOptions {
    * the field is then left out, as documented when the registry is not reachable.
    */
   sessionCrons?: () => readonly SessionCron[] | null;
+  /**
+   * Added (Phase 6, milestone 3, review): where a command hook runs in a dawg's chat: its shell
+   * line, wrapped for the dawg's sandbox. Rejects when it cannot be. Absent: as written.
+   */
+  wrap?: (input: {
+    script: string;
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    signal?: AbortSignal;
+  }) => Promise<{ command: string; release(): void }>;
 }
 
 /** What hooks ask of the session, beyond the decision their event takes. */
@@ -1838,16 +1848,38 @@ export class SessionHooks {
           return interpretHandler(event, handler, run);
         }
         default: {
-          const run = await runCommand({
-            ...common,
-            command: handler.command ?? "",
-            args: handler.args,
-            cwd: this.#o.cwd,
-            // Round 5: a plugin's hooks also get its variables (CLAUDE_PLUGIN_ROOT and DATA).
-            env: handler.env === undefined ? input.env : { ...input.env, ...handler.env },
-            stdin: input.json,
-          });
-          return interpretRun(event, handler, run);
+          // Round 5: a plugin's hooks also get its variables (CLAUDE_PLUGIN_ROOT and DATA).
+          const env = handler.env === undefined ? input.env : { ...input.env, ...handler.env };
+          const command = handler.command ?? "";
+          // Phase 6, milestone 3 (review): in a dawg's chat, inside its sandbox. The dawg's files
+          // (a package.json's script) decide what a hook like `npm run format` runs.
+          const wrapped =
+            this.#o.wrap === undefined
+              ? null
+              : await this.#o.wrap({
+                  script:
+                    handler.args === null
+                      ? command
+                      : [command, ...handler.args]
+                          .map((word) => `'${word.replace(/'/g, `'\\''`)}'`)
+                          .join(" "),
+                  cwd: this.#o.cwd,
+                  env,
+                  ...(signal === undefined ? {} : { signal }),
+                });
+          try {
+            const run = await runCommand({
+              ...common,
+              command: wrapped?.command ?? command,
+              args: wrapped === null ? handler.args : null,
+              cwd: this.#o.cwd,
+              env,
+              stdin: input.json,
+            });
+            return interpretRun(event, handler, run);
+          } finally {
+            wrapped?.release();
+          }
         }
       }
     } catch (error) {
