@@ -134,3 +134,47 @@ describe("a yes to a proposed dawg", () => {
     await c.waitFor((e) => e.event === "turn.finished");
   });
 });
+
+describe("a yes to a change a dawg suggests to itself (review)", () => {
+  it("is refused at a field changed since the card, with its text now, until that is seen", async () => {
+    const c = await s.connect();
+    const { dawg } = await c.client.request("dawg.create", {
+      ...REX,
+      instructions: "You find papers.",
+    });
+    const { session } = await c.client.request("dawg.openChat", { dawgId: dawg.id });
+    s.mock.addReplies(toolCall("DawgEdit", { instructions: "You lead." }), text("Ok."));
+    await c.client.request("session.prompt", { sessionId: session.id, prompt: ask("Lead") });
+    const { payload } = await c.waitFor((e) => e.event === "permission.requested");
+    const { requestId, dawgEdit } = (payload as { request: PermissionRequest }).request;
+    expect(dawgEdit?.changes.instructions?.now).toBe("You find papers.");
+    // The person adds a rule of their own meanwhile.
+    const theirs = "You find papers.\nNever email anyone.";
+    await c.client.request("dawg.setInstructions", { dawgId: dawg.id, instructions: theirs });
+    const respond = (seen?: string) =>
+      c.client.request("permission.respond", {
+        sessionId: session.id,
+        requestId,
+        response: {
+          behavior: "allow",
+          scope: "once",
+          updatedInput: {
+            instructions: "You lead.",
+            ...(seen === undefined ? {} : { seen: { instructions: seen } }),
+          },
+        },
+      });
+    const refused = await refusal(respond());
+    expect(refused.code).toBe(ErrorCodes.InvalidParams);
+    expect(refused.data).toEqual({ field: "instructions", now: theirs });
+    expect(refused.message).toMatch(/changed since this was suggested/);
+    expect((await c.client.request("dawg.get", { dawgId: dawg.id })).instructions).toBe(theirs);
+    // Seen beside the suggestion, the yes is the person's own.
+    await respond(theirs);
+    await c.waitFor((e) => e.event === "turn.finished");
+    expect((await c.client.request("dawg.get", { dawgId: dawg.id })).instructions).toBe(
+      "You lead.",
+    );
+    expect(c.problems).toEqual([]);
+  });
+});
