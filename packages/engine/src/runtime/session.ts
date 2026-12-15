@@ -100,6 +100,7 @@ import {
   HANDOFF_WAIT_MS,
   HANDOFFS_STATE_KEY,
   type HandoffTeam,
+  waitLimit,
 } from "../dawgs/handoffs.ts";
 import { chatInstructions, chatSkills, readThrough } from "../dawgs/parts.ts";
 import { DAWG_MCP_TOOLS, type DawgRole } from "../dawgs/role.ts";
@@ -4573,7 +4574,12 @@ export class SessionRuntime {
         if (this.#role === null && run !== null) {
           const there = run.chain.target.elicit;
           if (there === undefined) return Promise.reject(new NoOneToAskError());
-          return there(request, waiting, this.#runLabel(run));
+          return this.#withinRunWait(
+            run,
+            waiting,
+            (within) => there(request, within, this.#runLabel(run)),
+            () => new NoOneToAskError(),
+          );
         }
         if (this.#role === null) return this.#elicit(request, turnId, waiting, null);
         const parent = this.#role.elicit;
@@ -5105,18 +5111,31 @@ export class SessionRuntime {
     if (run === null) {
       return this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal);
     }
-    const late = new AbortController();
-    const timer = setTimeout(() => late.abort(), run.waitMs);
+    return this.#withinRunWait(
+      run,
+      signal,
+      (waiting) => run.chain.target.ask({ ...request, dawg: run.label }, waiting),
+      () => new Error(HANDOFFS.nobodyAnswered(Math.round(run.waitMs / 60_000))),
+    );
+  }
+
+  /**
+   * What a run raises in the chat that started its chain waits no longer than its limit (review:
+   * an MCP server's request for input too); then `late` is thrown and the run goes on.
+   */
+  async #withinRunWait<T>(
+    run: DawgRunLink,
+    signal: AbortSignal,
+    work: (signal: AbortSignal) => Promise<T>,
+    late: () => Error,
+  ): Promise<T> {
+    const timeUp = new AbortController();
+    const timer = setTimeout(() => timeUp.abort(), run.waitMs);
     timer.unref?.();
     try {
-      return await run.chain.target.ask(
-        { ...request, dawg: run.label },
-        AbortSignal.any([signal, late.signal]),
-      );
+      return await work(AbortSignal.any([signal, timeUp.signal]));
     } catch (error) {
-      if (late.signal.aborted && !signal.aborted) {
-        throw new Error(HANDOFFS.nobodyAnswered(Math.round(run.waitMs / 60_000)));
-      }
+      if (timeUp.signal.aborted && !signal.aborted) throw late();
       throw error;
     } finally {
       clearTimeout(timer);
@@ -5167,7 +5186,7 @@ export class SessionRuntime {
       scheduler: () =>
         this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
       priority: this.priority,
-      waitMs: ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS,
+      waitMs: waitLimit(ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS),
     });
     this.#handoffs = handoffs;
     this.#bag.get(HANDOFFS_STATE_KEY, () => handoffs);

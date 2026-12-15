@@ -59,6 +59,17 @@ export const HANDOFFS_STATE_KEY = "dawgs.handoffs";
 /** The longest a handoff waits in line, and an ask of its run for an answer, by default. */
 export const HANDOFF_WAIT_MS = DAWG_CHAIN_LIMITS.waitMinutes * 60_000;
 
+/**
+ * Review: the longest any wait may be set to, a week. A timer of more than 2^31 - 1 ms fires at
+ * once, so a limit the person set larger is this one.
+ */
+export const MAX_WAIT_MS = 7 * 24 * 60 * 60_000;
+
+/** A wait limit as it is used: within a week, and at least one millisecond. */
+export function waitLimit(ms: number): number {
+  return Number.isFinite(ms) ? Math.min(Math.max(1, Math.round(ms)), MAX_WAIT_MS) : HANDOFF_WAIT_MS;
+}
+
 /** A handoff's id in its sender's session, beside the subagents' `agent-N`. */
 const HANDOFF_ID = /^handoff-(\d+)$/;
 
@@ -407,6 +418,8 @@ export class DawgHandoffs {
     const host = this.#host;
     const { target } = chain;
     if (!target.canAsk()) return HANDOFFS.noOneToAsk(teammate.name);
+    // Review: a mode that asks nobody raises no card, which would hold its turn with no limit.
+    if (ctx.session.getMode() === "dontAsk") return HANDOFFS.dontAsk(teammate.name);
     const request: PermissionRequest = {
       requestId: host.newId("request"),
       toolCallId: ctx.toolCallId,
@@ -466,7 +479,7 @@ export class DawgHandoffs {
     const { signal } = controller;
     // The teammate's own limit on waiting, where the person set one.
     const minutes = teammate.budgets.askWaitMinutes;
-    const waitMs = minutes === undefined ? host.waitMs : minutes * 60_000;
+    const waitMs = waitLimit(minutes === undefined ? host.waitMs : minutes * 60_000);
     const link: DawgRunLink = {
       chain,
       depth: (host.link?.depth ?? 0) + 1,

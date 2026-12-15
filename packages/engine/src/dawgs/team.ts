@@ -76,12 +76,9 @@ export function teamList(self: DawgRecord, team: readonly Dawg[]): string {
         : mayHandTo(self, dawg.id)
           ? "you may hand it work"
           : "the person is asked first";
-      const state =
-        dawg.state === "resting"
-          ? "free"
-          : dawg.stateDetail === null
-            ? dawg.state.replace("-", " ")
-            : `${dawg.state.replace("-", " ")}: ${dawg.stateDetail}`;
+      // Review: the state alone. Its line can name what a model chose (a file, a call), which is
+      // no text for a teammate's prompt.
+      const state = dawg.state === "resting" ? "free" : dawg.state.replace("-", " ");
       return `@${dawg.handle}: ${dawg.name}, ${dawg.role}. ${dawg.description} Now ${state}; ${may}.`;
     })
     .join("\n");

@@ -467,6 +467,8 @@ export const HANDOFFS = {
     `${count} handoffs have been made for this request, the most there may be. Do the rest yourself.`,
   paused: (name: string) =>
     `${name} is paused, so it takes no work now. Do it yourself, or tell the person.`,
+  dontAsk: (name: string) =>
+    `You work in a mode that asks the person nothing, and you may not hand work to ${name} yet, so it was not handed over. The person can let you in About, or with dawg dawgs grant.`,
   noOneToAsk: (name: string) =>
     `You may not hand work to ${name} yet, and nobody is here to allow it, so it was not handed over. Tell the person.`,
   refused: (name: string, said: string) =>

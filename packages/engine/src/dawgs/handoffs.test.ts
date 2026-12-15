@@ -194,10 +194,9 @@ describe("who may hand work to whom", () => {
     expect(handoffs(chat.id).map((info) => info.status)).toEqual(["completed", "completed"]);
   });
 
-  it("is never answered by a mode that asks nobody, and once is once", async () => {
+  it("asks once for once, and a no is the sender's to read", async () => {
     h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
     const { rex } = await team();
-    await h.engine.dawgs.store.update(rex, { mode: "dontAsk" });
     lane("scout", "scout", text("Done."));
     h.mock.addReplies(
       toolCall("DawgSend", { to: "scout", message: "Do it." }),
@@ -222,6 +221,23 @@ describe("who may hand work to whom", () => {
       .at(-1);
     expect(refused).toContain("The person did not let you hand this to Scout. They said: Not now.");
     expect(handoffs(chat.id)).toHaveLength(1);
+  });
+
+  // Review: the card has no wait limit, and in a mode that asks nobody it would hold the turn.
+  it("raises no card in a mode that asks nobody, and refuses in words", async () => {
+    h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
+    const { rex, scout } = await team();
+    await h.engine.dawgs.store.update(rex, { mode: "dontAsk" });
+    h.mock.addReplies(toolCall("DawgSend", { to: "scout", message: "Do it." }), text("No."));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    expect((await chat.run(say("Go."))).finalText).toBe("No.");
+    expect(h.ofType(chat.id, "permission.requested")).toEqual([]);
+    expect(
+      resultOf(chat.id, h.ofType(chat.id, "tool.finished")[0]?.payload.toolCallId as string),
+    ).toContain("a mode that asks the person nothing");
+    expect(handoffs(chat.id)).toEqual([]);
+    expect((await h.engine.dawgs.store.get(rex)).record.grants.dawgs).toEqual([]);
+    expect(await readdir(h.of(scout)).catch(() => [])).not.toContain("runs");
   });
 
   it("is refused when nobody can answer, and nothing starts", async () => {
