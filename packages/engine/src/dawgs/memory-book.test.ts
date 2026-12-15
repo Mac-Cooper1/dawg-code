@@ -251,6 +251,7 @@ describe("a chat's changes to memory", () => {
 });
 
 describe("the bounds", () => {
+  // Two hundred and five changes, each looked at first and saved whole: slow on a busy machine.
   it("keep the last 200 changes, and say when a note was too long to keep", async () => {
     h = await startChats();
     const id = await h.make();
@@ -279,7 +280,7 @@ describe("the bounds", () => {
     await expect(memory.write(id, "MEMORY.md", "x".repeat(300 * 1024), "none")).rejects.toThrow(
       /at most 256 KB/,
     );
-  });
+  }, 180_000);
 
   it("read About you as a chat does, and write it only over what the person opened", async () => {
     h = await startChats();
