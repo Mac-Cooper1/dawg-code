@@ -35,17 +35,26 @@ describe("a chat with a dawg", () => {
     const id = await h.make();
     await h.engine.dawgs.store.setInstructions(id, "Answer in French.");
     await writeFile(path.join(h.storeRoot, "dawgs", "ABOUT.md"), "I am Ada. I hate jargon.\n");
+    // Its file tools write only in its sandbox (milestone 3): where it cannot run, the person
+    // writes the same files before the chat opens, and what this checks of the rest holds.
+    const index = h.of(id, "memory", "MEMORY.md");
+    if (!sandboxRuns) {
+      await mkdir(h.of(id, "home"), { recursive: true });
+      await mkdir(h.of(id, "memory"), { recursive: true });
+      await writeFile(h.of(id, "home", "notes.md"), "Batteries.\n");
+      await writeFile(index, "- Ada likes short answers\n");
+    }
     const chat = await h.engine.chats.open(id, MAIN);
     // Changed before anything was said, so the chat has it.
     await h.engine.dawgs.store.update(id, { mode: "acceptEdits" });
-    const index = h.of(id, "memory", "MEMORY.md");
-    h.mock.addReplies(
-      toolCall("Write", { file_path: "notes.md", content: "Batteries.\n" }),
-      toolCall("Write", { file_path: index, content: "- Ada likes short answers\n" }),
-      toolCall("Read", { file_path: index }),
-      text("Noted."),
-      text("Encore."),
-    );
+    const calls = sandboxRuns
+      ? [
+          toolCall("Write", { file_path: "notes.md", content: "Batteries.\n" }),
+          toolCall("Write", { file_path: index, content: "- Ada likes short answers\n" }),
+          toolCall("Read", { file_path: index }),
+        ]
+      : [];
+    h.mock.addReplies(...calls, text("Noted."), text("Encore."));
     await chat.run(say("Remember that I like short answers"));
     expect(await readFile(h.of(id, "home", "notes.md"), "utf8")).toBe("Batteries.\n");
     expect(await readFile(index, "utf8")).toContain("short answers");
@@ -70,7 +79,7 @@ describe("a chat with a dawg", () => {
     h.mock.addReplies(text("Bonjour."));
     await back.run(say("Are you there?"));
     const all = h.bodies();
-    expect(all).toHaveLength(6);
+    expect(all).toHaveLength(3 + calls.length);
     for (const body of all) expect(startOf(body)).toBe(startOf(first));
     // Each request goes on from the one before, across the restart too.
     for (let i = 1; i < all.length; i += 1) {
@@ -90,7 +99,10 @@ describe("a chat with a dawg", () => {
     const main = await h.engine.chats.open(rex, MAIN);
     const index = h.of(rex, "memory", "MEMORY.md");
     h.mock.addReplies(
-      toolCall("Write", { file_path: index, content: "- The launch is on 3 May\n" }),
+      // Its own note where its file tools can write (milestone 3); else the person's, after.
+      ...(sandboxRuns
+        ? [toolCall("Write", { file_path: index, content: "- The launch is on 3 May\n" })]
+        : []),
       text("Noted."),
       text("3 May."),
       text("I do not know."),
@@ -98,11 +110,14 @@ describe("a chat with a dawg", () => {
       text("Yes."),
     );
     await main.run(say("The launch is on 3 May"));
+    if (!sandboxRuns) await writeFile(index, "- The launch is on 3 May\n");
     const next = await h.engine.chats.open(rex, NEW);
     expect(next.id).not.toBe(main.id);
     await next.run(say("When is it?"));
     await (await h.engine.chats.open(scout, MAIN)).run(say("When is it?"));
-    const [first, , inNext, inOther] = h.bodies();
+    // Its own write is one more request in the first chat.
+    const [first, ...rest] = h.bodies();
+    const [inNext, inOther] = rest.slice(sandboxRuns ? 1 : 0);
     expect(systemOf(first)).toContain("you have noted nothing yet");
     expect(systemOf(inNext)).toContain("The launch is on 3 May");
     expect(systemOf(inOther)).not.toContain("3 May");
@@ -214,7 +229,11 @@ describe("a chat with a dawg", () => {
     const all = JSON.stringify(h.bodies());
     expect(all).not.toContain("Use tabs everywhere");
     expect(systemOf(h.bodies()[0])).not.toContain("Small functions");
-    expect(JSON.stringify(h.bodies()[1]?.messages)).toContain("Small functions.");
+    // Read in its sandbox (milestone 3), with the file it read; where the sandbox cannot run,
+    // neither is read.
+    const later = JSON.stringify(h.bodies()[1]?.messages);
+    if (sandboxRuns) expect(later).toContain("Small functions.");
+    else expect(later).not.toContain("Small functions.");
     h.mock.assertDone();
   });
 });
