@@ -9,12 +9,15 @@ import {
   DAWG_LIMITS,
   DAWG_PROPOSAL_LIMITS,
   type Dawg,
+  type DawgEditProposal,
   type DawgGrantAsk,
   type DawgLineProblem,
   type DawgList,
+  type DawgProposal,
   type DawgStartingRole,
   type DawgState,
   visibleLine,
+  visibleText,
 } from "@dawg/protocol";
 import type { FileProblem } from "./files.ts";
 
@@ -577,6 +580,14 @@ Commands:
   edit <handle>             Change a dawg: --name <text>, and the options of new but --from
   rm <handle>               Delete a dawg and everything in its folder. Asks first;
                             -y (--yes) deletes without asking
+  export <handle> [folder]  Write a dawg's record and instructions to a folder, ./<handle> when
+                            none is given. Never its memory, chats, home or grants
+  import <folder>           Show the dawg a folder holds, whole, and ask before making it. It
+                            starts in default mode with nothing granted; -y (--yes) makes it
+                            without asking
+    --handle <handle>         A handle in place of its own, when that one is taken
+    --name <text>             A name in place of its own
+  chat <handle>             Talk with a dawg in this terminal. dawg dawgs chat --help says more
 
 Any command takes --json: the result is printed as JSON, and nothing is asked.
 
@@ -656,4 +667,97 @@ export const TERMINAL = {
   ],
   instructions: "Instructions:",
   noInstructions: "It has no instructions.",
+
+  // Milestone 9: a dawg as files, and a new dawg on a card in the terminal. ----------------------
+  exportWhat: "Say which dawg, and at most one folder: dawg dawgs export <handle> [folder].",
+  exported: (name: string, folder: string) =>
+    `Exported ${name} to ${folder}. Its memory, chats, home and grants were left out.`,
+  nameFolder: "Say which folder: dawg dawgs import <folder>.",
+  oneFolder: "Give one folder. Put a path with spaces in quotes.",
+  fromFolder: "A dawg from a folder. It is someone else's text: read all of it before you make it.",
+  proposed: (by: string) => `${by} suggests a new dawg. Nothing is made unless you say yes.`,
+  proposedChange: (by: string) =>
+    `${by} suggests a change to itself. Nothing changes unless you say yes.`,
+  proposalCard: (proposal: DawgProposal): string[] => [
+    `Name: ${visibleLine(proposal.name)}`,
+    `Handle: @${visibleLine(proposal.handle)}`,
+    `Role: ${visibleLine(proposal.role)}`,
+    `What it does: ${visibleLine(proposal.description)}`,
+    `Tools: ${visibleLine(listed(proposal.tools))}`,
+    `Skills: ${visibleLine(listed(proposal.skills))}`,
+    `Picture: the ${visibleLine(proposal.picture.drawing)}, ${proposal.picture.color}`,
+    ...(proposal.grants.length === 0
+      ? []
+      : [
+          "What it asks for (nothing is given unless you give it):",
+          ...proposal.grants.map(
+            (grant) => `  ${visibleLine(PROPOSALS.grant(grant))}. ${visibleLine(grant.why)}`,
+          ),
+        ]),
+    "Instructions:",
+    "",
+    ...(proposal.instructions.trim() === ""
+      ? ["None."]
+      : visibleText(proposal.instructions.trimEnd()).split("\n")),
+    "",
+  ],
+  changeCard: (change: DawgEditProposal): string[] =>
+    (["name", "role", "description", "instructions"] as const).flatMap((field) => {
+      const texts = change.changes[field];
+      if (texts === undefined) return [];
+      if (field !== "instructions") {
+        return [
+          `${FIELD_NAMES[field]}:`,
+          `  Now: ${visibleLine(texts.now)}`,
+          `  Suggested: ${visibleLine(texts.suggested)}`,
+          "",
+        ];
+      }
+      const block = (text: string) =>
+        text.trim() === "" ? ["None."] : visibleText(text.trimEnd()).split("\n");
+      return [
+        "Instructions now:",
+        "",
+        ...block(texts.now),
+        "",
+        "Instructions suggested:",
+        "",
+        ...block(texts.suggested),
+        "",
+      ];
+    }),
+  writtenOut:
+    "Characters that hide or reorder text are written out as \\u{…}, and are kept that way.",
+  mendFirst: "Before it can be made:",
+  mendChangeFirst: "Before it can change:",
+  problemAt: (field: string, problem: string) =>
+    `  ${Object.hasOwn(FIELD_NAMES, field) ? FIELD_NAMES[field as keyof typeof FIELD_NAMES] : visibleLine(field, 40)}: ${problem}`,
+  importBlocked: (byFlags: boolean) =>
+    byFlags
+      ? "It cannot be made as it stands. Give it another handle with --handle, or another name with --name, and run this again."
+      : "It cannot be made as it stands. Mend its files in the folder, then run this again.",
+  askImport: (name: string) => `Make ${name}? [y/N] `,
+  needsYesImport: "Nothing was made. Add --yes to make it without being asked.",
+  notMade: "Nothing was made.",
+  // In a chat with a dawg (packages/cli/src/dawg-proposals.ts).
+  askProposal: (name: string) => `Make ${name}? y = yes, n = not now (n <reason> to say why): `,
+  askChange: (name: string) => `Change ${name}? y = yes, n = not now (n <reason> to say why): `,
+  cannotMakeHere:
+    "It cannot be made as it stands, and its fields cannot be changed here: open the chat in the app to change them. n = not now (n <reason> to say why): ",
+  cannotChangeHere:
+    "It cannot change as it stands, and its text cannot be changed here: open the chat in the app to change it. n = not now (n <reason> to say why): ",
+  grantsLater:
+    "Nothing it asked for was given from here. You can give it in the app, on the dawg's About page.",
+} as const;
+
+/** The fields of a dawg as a card names them. */
+const FIELD_NAMES = {
+  name: "Name",
+  handle: "Handle",
+  role: "Role",
+  description: "What it does",
+  instructions: "Instructions",
+  tools: "Tools",
+  skills: "Skills",
+  picture: "Picture",
 } as const;

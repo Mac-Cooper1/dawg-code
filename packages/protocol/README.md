@@ -138,6 +138,8 @@ or forked on this connection; a connection receives events for the sessions it h
 | `dawg.picture` *added* | The image a dawg has | `dawgId` | `image` (base64) or null |
 | `dawg.chats` *added* | A dawg's chats, newest activity first (Phase 6, milestone 2: `dawgs.ts`) | `dawgId`, `includeArchived?` (the main chat is listed either way) | `chats: SessionSummary[]`, each with `dawg: {id, main}`; a `title` is the start of its first message while it has none, null when nothing was said; one not open has the dawg's `mode` |
 | `dawg.openChat` *added* | Opens a chat with a dawg on this connection; then every `session.*` method works on it | `dawgId`, `chat?`: `{kind: "main"}` (default; made the first time, and when its file is gone), `{kind: "new"}` or `{kind: "saved", sessionId}` | `SessionSnapshot`. `InvalidState` in words when another process has the chat open, `SessionNotFound` for a chat the dawg has not |
+| `dawg.export` *added* | Writes a dawg's record and instructions as a folder (milestone 9: `dawg-transfer.ts`): never its memory, chats, home, grants, rules, budgets or mode. Into `folder` when it is missing or empty, else into a new folder of the dawg's handle inside it | `dawgId`, `folder` (absolute) | `folder`, the one written. `InvalidParams` in words for a link, a path that is not whole, or a full folder that has the handle's folder already |
+| `dawg.importPreview` *added* | Reads a folder `dawg.export` wrote (bounded, no link followed, checked) and gives back the dawg it holds as the card shows it. Nothing is made: the person's yes is `dawg.create` with the fields as they left them | `folder` | `proposal: DawgProposal` with `by` null and no `grants`. `InvalidParams` in words for anything that is not an export, or one of a newer dawg-code |
 
 `SessionSnapshot` is `session: SessionSummary`, `modelInfo`, `additionalDirectories`, `tasks`,
 `usage` (null before the first request), `pending` (unanswered permission/question/plan/elicitation requests,
@@ -168,6 +170,18 @@ allowing it.
 Round 8 (review): *added* `PermissionRequest.onceOnly?: boolean`. When true (a durable
 `CronCreate`), the call is allowed one at a time: `suggestions` is empty, clients offer allow
 once and deny only, and the engine takes an answer with scope `always` as once.
+
+Phase 6, milestone 9: *added* `PermissionRequest.dawg?` and `.dawgEdit?` (`dawg-proposals.ts`).
+The first is a new dawg a dawg suggests (`DawgProposal`: `by`, `name`, `handle`, `role`,
+`description`, the whole `instructions`, `tools`, `skills`, `picture`, the `grants` it asks for,
+`writtenOut` and `problems` by field); the second a change it suggests to itself (`changes`, each
+field's text `now` and `suggested`). Every text is written out (`visibleDawgText`). Only the
+person answers either, once (`onceOnly`): no rule, hook or mode does, and where nobody can answer
+it waits. A client shows the card by these fields, never by the tool's name. "allow" with
+`updatedInput` (`DawgProposalAnswer`, `DawgEditAnswer`) gives the fields as the person left them,
+and for a new dawg the grants they ticked; without it, the card as shown, with no grant. The
+engine checks a yes before it takes it: one it refuses is `InvalidParams` with `data.field`
+(`refusedDawgField`) or `data.grant`, and the request stays open.
 
 `SessionSummary` is `id`, `title` (null until generated), `cwd`, `projectDir`, `createdAt`,
 `lastActivityAt`, `status`, `queuePosition` (see `session.status`), `mode`, `model`, `effort`,

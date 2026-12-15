@@ -373,6 +373,8 @@ started: the commands use the engine's store directly (`packages/engine/src/dawg
 | `new <name>` | Makes one, from `--role` and `--description`, or `--from` a starting role (`lead`, `researcher`, `writer`, `reviewer`, `planner`, `builder`) or a dawg to copy. `--handle` and `--instructions <file or ->` are optional |
 | `edit <handle>` | Changes `--name`, `--role`, `--description`, `--handle` or `--instructions` |
 | `rm <handle>` | Says what goes, asks, and deletes the dawg's whole folder |
+| `export <handle> [folder]` | Writes the dawg's record and instructions as a folder, `./<handle>` when none is given (milestone 9). Never its memory, chats, home or grants |
+| `import <folder>` | Shows the dawg an export holds, whole and written out, and asks before making it. It starts in `default` mode with nothing granted. `--handle` and `--name` stand in for its own (a taken handle is refused); `-y` (`--yes`) makes it without asking |
 
 A handle works as `rex` or `@rex`, and so does a dawg's id. With `--from`, a bare word that is both a
 starting role and a handle means the starting role. In a terminal `new` asks for what is missing and
@@ -399,6 +401,11 @@ refused, since the dawg has its own. `/resume` lists and opens its other chats, 
 where it keeps what it remembers, `/clear` starts a new chat (a new main chat, from the main one),
 and `/init`, `/output-style` and `/statusline` say they are for coding sessions. A chat is also
 opened, as its dawg's, by `dawg --resume <id>`; `--continue` never picks one.
+
+Milestone 9: what a dawg suggests (a new dawg, or a change to itself) is shown whole and written
+out, and answered `y` or `n` (`n <reason>` says why). A yes takes it as shown, with no grant given:
+nothing on the card can be changed here, and one dawg-code would refuse as it stands can only be
+answered not now. The app's card can change it.
 ## `dawg auto-mode`
 
 Auto mode's rules (Phase 5 spec, "Auto mode"), with the subcommands code.claude.com documents for

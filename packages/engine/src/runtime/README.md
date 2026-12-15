@@ -646,6 +646,23 @@ Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../
 - **The home** is in the permission state's `ownDirectories` for the chat and its subagents, while
   it is itself: only names below it are protected there. To every other session it is a path in a
   `.dawg` folder.
+- **Proposals** (milestone 9, `../dawgs/proposals.ts`). A chat has two more tools, whatever its
+  list says: `DawgCreate` suggests a new dawg, `DawgEdit` a change to its own name, role,
+  description or instructions. Neither makes anything, and neither asks a permission of the
+  ordinary kind: the tool raises its own card through `SessionServices.askThePerson`, which only a
+  chat has (not its subagents, forks or a workflow's steps, nor a coding session), so no rule,
+  hook, mode, auto mode's check or "always" answers it. Where nobody can answer it waits; after a
+  restart the tool takes its card back. A deny rule on the tool's name still refuses it.
+  - The card (`PermissionRequest.dawg`, `.dawgEdit`) shows every text written out. A yes is checked
+    by the host when it comes (a refused field leaves the card open) and again before anything is
+    written; what is saved is the card as shown, or as the person changed it. A new dawg starts in
+    `default` mode, keeps who suggested it in `createdBy`, and gets only the grants ticked
+    (`../dawgs/proposal-grants.ts`). A change applies from the dawg's next chat or compaction: the
+    chat under way keeps its start.
+  - Limits: 24 dawgs, three proposals of one dawg waiting in this engine, 32 KB of instructions.
+    Over one, nothing is asked and the model is told why. In `dontAsk` mode nothing is suggested.
+  - `dawg.export` and `dawg.importPreview` (`../dawgs/transfer.ts`): a dawg's record and
+    instructions as a folder, and such a folder read bounded, without links, as the same card.
 
 ## Not here
 

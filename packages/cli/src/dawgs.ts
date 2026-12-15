@@ -9,6 +9,10 @@
  * `list` and `show` change nothing, not even by making the data root. `new` asks for what is
  * missing and `rm` asks first, in a terminal only and never with `--json`; with nobody to ask,
  * what is missing is bad usage.
+ *
+ * Milestone 9: `export` writes a dawg's record and instructions as a folder, and `import` reads
+ * one back. An import is someone else's text, so it is shown whole, written out, as the card in
+ * the app shows it, and asked about first (or `--yes`).
  */
 import { createReadStream } from "node:fs";
 import path from "node:path";
@@ -18,7 +22,10 @@ import {
   DAWGS_HELP,
   DawgError,
   DawgStore,
+  exportDawg,
+  importPreview,
   listResult,
+  proposalOf,
   type RecordRead,
   STARTING_ROLES,
   type StoredDawg,
@@ -30,6 +37,8 @@ import {
   checkDawgLine,
   DAWG_LIMITS,
   type DawgFrom,
+  DawgPictureInputSchema,
+  type DawgProposal,
   visibleLine,
   visibleText,
   writtenDawgHandle,
@@ -187,6 +196,9 @@ const COMMANDS: Readonly<Record<string, readonly (ValueOption | Flag)[]>> = {
   new: ["--role", "--description", "--from", "--handle", "--instructions"],
   edit: ["--name", "--role", "--description", "--handle", "--instructions"],
   rm: ["--yes"],
+  // Milestone 9.
+  export: [],
+  import: ["--name", "--handle", "--yes"],
 };
 
 interface Parsed {
@@ -349,6 +361,36 @@ async function usable(store: DawgStore, text: string): Promise<StoredDawg> {
   return read.dawg;
 }
 
+/**
+ * Milestone 9: an import with the name or the handle the person gave in place of its own, checked
+ * again as the card checks them.
+ */
+async function withOwn(
+  store: DawgStore,
+  proposal: DawgProposal,
+  values: Parsed["values"],
+): Promise<DawgProposal> {
+  const name = values["--name"];
+  const handle = values["--handle"];
+  if (name === undefined && handle === undefined) return proposal;
+  const picture = DawgPictureInputSchema.safeParse(proposal.picture);
+  return proposalOf(
+    {
+      name: name ?? proposal.name,
+      handle: handle ?? proposal.handle,
+      role: proposal.role,
+      description: proposal.description,
+      instructions: proposal.instructions,
+      tools: proposal.tools,
+      skills: proposal.skills,
+      picture: picture.success ? picture.data : null,
+      grants: [],
+    },
+    await store.list(),
+    null,
+  );
+}
+
 export interface DawgsCliDeps {
   /** Asks for a line; default reads one from the terminal. Null where nobody can be asked. */
   ask?: Ask | null;
@@ -472,6 +514,72 @@ export async function runDawgs(
         );
         if (json) print({ dawg });
         else out(TERMINAL.changed(dawg));
+        return EXIT.ok;
+      }
+
+      case "export": {
+        const [handle, folder, ...more] = words;
+        if (handle === undefined || more.length > 0) throw new UsageError(TERMINAL.exportWhat);
+        const { record } = await usable(store, handle);
+        // ./<handle> where no folder is named, as it would be found again.
+        const written = await exportDawg(
+          store,
+          record.id,
+          path.resolve(io.cwd, folder ?? record.handle),
+        );
+        if (json) print({ folder: written });
+        else out(TERMINAL.exported(record.name, visibleText(written)));
+        return EXIT.ok;
+      }
+
+      case "import": {
+        const [folder, ...more] = words;
+        if (folder === undefined) throw new UsageError(TERMINAL.nameFolder);
+        if (more.length > 0) throw new UsageError(TERMINAL.oneFolder);
+        const proposal = await withOwn(
+          store,
+          await importPreview(store, path.resolve(io.cwd, folder)),
+          values,
+        );
+        // Someone else's text: shown whole, as the card in the app shows it, before anything.
+        if (!json) {
+          out(TERMINAL.fromFolder);
+          out("");
+          for (const line of TERMINAL.proposalCard(proposal)) out(line);
+          if (proposal.writtenOut.length > 0) out(TERMINAL.writtenOut);
+        }
+        const problems = Object.entries(proposal.problems);
+        if (problems.length > 0) {
+          if (!json) {
+            out(TERMINAL.mendFirst);
+            for (const [field, problem] of problems) out(TERMINAL.problemAt(field, problem));
+          }
+          const byFlags = problems.every(([field]) => field === "handle" || field === "name");
+          throw new UsageError(TERMINAL.importBlocked(byFlags));
+        }
+        if (!flags.has("--yes")) {
+          if (ask === null) throw new UsageError(TERMINAL.needsYesImport);
+          const answer = await ask(TERMINAL.askImport(visibleLine(proposal.name)));
+          if (answer === null || !/^y(es)?$/i.test(answer.trim())) {
+            out(TERMINAL.notMade);
+            return EXIT.ok;
+          }
+        }
+        // As shown: written out, in default mode, the person's own, with nothing granted.
+        const dawg = toDawg(
+          await store.create({
+            name: proposal.name,
+            handle: proposal.handle,
+            role: proposal.role,
+            description: proposal.description,
+            instructions: proposal.instructions,
+            tools: proposal.tools,
+            skills: proposal.skills,
+            picture: DawgPictureInputSchema.parse(proposal.picture),
+          }),
+        );
+        if (json) print({ dawg });
+        else out(TERMINAL.made(dawg));
         return EXIT.ok;
       }
 
