@@ -412,10 +412,15 @@ export class DawgRunner {
     }
   }
 
-  /** Runs at work here: started, and not waiting on the person. */
+  /**
+   * Runs at work here: started, and not waiting on the person. Review: one that waits while work
+   * it started goes on beside its turn (a subagent, a background command) still holds its room.
+   */
   #busy(): number {
     let busy = 0;
-    for (const held of this.#held.values()) if (held.info.status !== "waiting") busy += 1;
+    for (const held of this.#held.values()) {
+      if (held.info.status !== "waiting" || held.session?.workingBeside === true) busy += 1;
+    }
     return busy;
   }
 

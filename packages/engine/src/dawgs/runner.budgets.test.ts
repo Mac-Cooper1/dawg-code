@@ -3,8 +3,9 @@
  * the test, and the report names the limit.
  */
 import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
 
@@ -44,6 +45,30 @@ describe("a run's budgets", () => {
     expect(line.report).toMatchObject({ outcome: "limit", limit: "minutesPerRun" });
     expect(line.report.why).toContain("5 minutes of work in a run");
     expect(line.report.workMs).toBeGreaterThan(5 * MINUTE);
+  });
+
+  it("counts the work of a background subagent while the run's ask waits (review)", async () => {
+    h = await startRuns({ waitMs: 60 * MINUTE });
+    const rex = await h.make();
+    await h.engine.dawgs.store.update(rex, { budgets: { minutesPerRun: 30 } });
+    h.mock.addLane("helper", { match: { lastUser: "HELPER-JOB" }, replies: [endless] });
+    h.mock.addReplies(
+      toolCall("Agent", {
+        description: "Heavy job",
+        prompt: "HELPER-JOB grind for hours",
+        run_in_background: true,
+      }),
+      toolCall("Write", { file_path: path.join(h.project, "out.md"), content: "x\n" }),
+      text("Done within the limit."),
+    );
+    const sent = await h.engine.runner.send(rex, "Go.");
+    await runBecomes(h.engine, rex, sent.runId, (run) => run.status === "waiting");
+    await vi.waitFor(() =>
+      expect(h.mock.chatRequests.filter((r) => r.lane === "helper")).toHaveLength(1),
+    );
+    h.advanceClock(31 * MINUTE);
+    const line = await reportOf(h, rex, sent.runId);
+    expect(line.report).toMatchObject({ outcome: "limit", limit: "minutesPerRun" });
   });
 
   it("stops a run at its tokens", async () => {

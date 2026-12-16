@@ -528,6 +528,9 @@ export class SessionRuntime {
   #handoffs: DawgHandoffs | null = null;
   /** Phase 6, milestone 6: set when this session is a run for a teammate's handoff. */
   readonly #run: DawgRunLink | null;
+  /** Phase 6, milestone 12 (review): asks of this run waiting on the person, and who hears of it. */
+  #asking = 0;
+  readonly #askingListeners = new Set<() => void>();
   /** Added (round 5): its `initialPrompt`, until the first turn of a new session takes it. */
   #initialPrompt: string | null = null;
   /** The tools a subagent's subset is taken from: those offered before the agent tools. */
@@ -5234,13 +5237,55 @@ export class SessionRuntime {
     const timer = setTimeout(() => timeUp.abort(), run.waitMs);
     timer.unref?.();
     try {
-      return await work(AbortSignal.any([signal, timeUp.signal]));
+      // Milestone 12 (review): the run waits on the person meanwhile, wherever the ask is raised.
+      return await this.whileAsking(() => work(AbortSignal.any([signal, timeUp.signal])));
     } catch (error) {
       if (timeUp.signal.aborted && !signal.aborted) throw late();
       throw error;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * Phase 6, milestone 12 (review): `work` waits on the person for this run, whether its ask is
+   * raised here or in the chat that started its chain; its minutes do not count meanwhile.
+   */
+  async whileAsking<T>(work: () => Promise<T>): Promise<T> {
+    this.#asking += 1;
+    if (this.#asking === 1) for (const listener of [...this.#askingListeners]) listener();
+    try {
+      return await work();
+    } finally {
+      this.#asking -= 1;
+      if (this.#asking === 0) for (const listener of [...this.#askingListeners]) listener();
+    }
+  }
+
+  /** Phase 6, milestone 12 (review): whether an ask of this run waits on the person now. */
+  get asking(): boolean {
+    return this.#asking > 0 || this.#pending.size > 0;
+  }
+
+  /** Phase 6, milestone 12 (review): called each time `asking` may have changed. */
+  onAsking(listener: () => void): () => void {
+    this.#askingListeners.add(listener);
+    return () => {
+      this.#askingListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Phase 6, milestone 12 (review): whether work this session started goes on beside its turn: a
+   * background command or monitor, a subagent, a workflow. A run's minutes count while it does,
+   * an ask waiting on the person or not, and it keeps its room on the model.
+   */
+  get workingBeside(): boolean {
+    return (
+      this.background().some((task) => task.status === "running") ||
+      (this.#agents?.running ?? 0) > 0 ||
+      (this.#agents?.workflows.running ?? 0) > 0
+    );
   }
 
   /** A run as the chat that started its chain labels what it raises there for it. */

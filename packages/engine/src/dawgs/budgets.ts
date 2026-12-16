@@ -71,21 +71,28 @@ type UsagePayload = {
 /**
  * Measures one run's work and tokens as its session's events come, and says once when either
  * passes its limit. The run's turn is the runner's to interrupt.
+ *
+ * Review: time is work while the turn works with the model and no ask of it waits on the person
+ * (raised in the run, or in the chat that started its chain), and also whenever work it started
+ * goes on beside the turn (a background command, a subagent, a workflow), an ask waiting or not.
  */
 export class RunMeter {
+  readonly #session: MeteredSession;
   readonly #now: () => number;
   readonly #limits: { workMs: number; tokens: number; dayLeftMs: number };
   readonly #onLimit: (limit: DawgRunLimit) => void;
-  readonly #stop: () => void;
+  readonly #stops: (() => void)[];
   readonly #timer: ReturnType<typeof setInterval>;
   #workMs: number;
   #tokens = 0;
-  /** Since when it has been at work with the model, or null while it is not. */
+  #status = "idle";
+  #queued = false;
+  /** Since when it has been at work, or null while it is not. */
   #since: number | null = null;
   #limit: DawgRunLimit | null = null;
 
   constructor(
-    session: SessionRuntime,
+    session: MeteredSession,
     input: {
       now: () => number;
       /** The run's limits: its minutes and tokens, and what the day has left. */
@@ -96,13 +103,19 @@ export class RunMeter {
       tickMs?: number;
     },
   ) {
+    this.#session = session;
     this.#now = input.now;
     this.#limits = input.limits;
     this.#onLimit = input.onLimit;
     this.#workMs = input.workMs ?? 0;
-    this.#stop = session.subscribe((event) => this.#heard(event));
-    this.#timer = setInterval(() => this.#check(), input.tickMs ?? METER_TICK_MS);
+    this.#status = session.status;
+    this.#stops = [
+      session.subscribe((event) => this.#heard(event)),
+      session.onAsking(() => this.#look()),
+    ];
+    this.#timer = setInterval(() => this.#look(), input.tickMs ?? METER_TICK_MS);
     this.#timer.unref?.();
+    this.#settle(this.#working());
   }
 
   /** Milliseconds of work so far. */
@@ -122,23 +135,35 @@ export class RunMeter {
   /** Stops measuring. What was measured stays. */
   stop(): void {
     this.#settle(false);
-    this.#stop();
+    for (const stop of this.#stops) stop();
     clearInterval(this.#timer);
   }
 
   #heard(event: LoggedEvent): void {
     if (event.event === "session.status") {
       const { status, queuePosition } = event.payload as unknown as StatusPayload;
-      this.#settle(status === "working" && (queuePosition ?? null) === null);
+      this.#status = status;
+      this.#queued = (queuePosition ?? null) !== null;
     } else if (event.event === "usage.updated") {
       const { totals } = (event.payload as unknown as UsagePayload).usage;
       this.#tokens =
         Math.max(0, totals.promptTokens - totals.cachedTokens) + totals.completionTokens;
     }
+    this.#look();
+  }
+
+  #working(): boolean {
+    const session = this.#session;
+    if (session.workingBeside) return true;
+    return this.#status === "working" && !this.#queued && !session.asking;
+  }
+
+  #look(): void {
+    this.#settle(this.#working());
     this.#check();
   }
 
-  /** Counts the work since the last change, and whether it works from now on. */
+  /** Counts the work since the last look, and whether it works from now on. */
   #settle(working: boolean): void {
     const now = this.#now();
     if (this.#since !== null) this.#workMs += Math.max(0, now - this.#since);
@@ -162,6 +187,12 @@ export class RunMeter {
     this.#onLimit(limit);
   }
 }
+
+/** What a meter reads of a run's session. */
+export type MeteredSession = Pick<
+  SessionRuntime,
+  "subscribe" | "onAsking" | "status" | "asking" | "workingBeside"
+>;
 
 /** What a home holds, as one walk found it. */
 export interface HomeMeasure {

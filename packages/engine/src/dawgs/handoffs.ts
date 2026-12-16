@@ -492,7 +492,10 @@ export class DawgHandoffs {
         const timer = setTimeout(() => late.abort(), link.waitMs);
         timer.unref?.();
         try {
-          answer = await target.ask(request, AbortSignal.any([ctx.signal, late.signal]));
+          // Milestone 12 (review): the run waits on the person meanwhile; its minutes stop.
+          answer = await host.session.whileAsking(() =>
+            target.ask(request, AbortSignal.any([ctx.signal, late.signal])),
+          );
         } catch (error) {
           if (late.signal.aborted && !ctx.signal.aborted) {
             return HANDOFFS.cardUnanswered(teammate.name, Math.round(link.waitMs / 60_000));

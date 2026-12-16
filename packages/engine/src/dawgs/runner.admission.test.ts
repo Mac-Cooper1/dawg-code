@@ -6,7 +6,7 @@
 import path from "node:path";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { laneFor } from "./__fixtures__/handoffs.ts";
 import { askIn, reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
@@ -124,6 +124,34 @@ describe("across dawgs", () => {
     await runBecomes(h.engine, scout, forScout.runId, (run) => run.status === "working");
     await h.engine.runner.stop(rex, forRex.runId);
     await h.engine.runner.stop(scout, forScout.runId);
+  });
+
+  it("keeps the room of a run that waits while its subagent works (review)", async () => {
+    h = await startRuns({ slots: 1 });
+    const { rex, scout } = await two();
+    h.mock.addLane("helper", { match: { lastUser: "HELPER-JOB" }, replies: [endless] });
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      toolCall("Agent", { description: "Heavy", prompt: "HELPER-JOB", run_in_background: true }),
+      toolCall("Write", { file_path: path.join(h.project, "out.md"), content: "x\n" }),
+      text("Rex is done."),
+    );
+    laneFor(h, "scout", "scout", text("Scout's answer."));
+    const forRex = await h.engine.runner.send(rex, "Work beside.");
+    await runBecomes(h.engine, rex, forRex.runId, (run) => run.status === "waiting");
+    await vi.waitFor(() =>
+      expect(h.mock.chatRequests.filter((r) => r.lane === "helper")).toHaveLength(1),
+    );
+    const forScout = await h.engine.runner.send(scout, "Short work.");
+    // Several looks go by: Scout's message waits for the room Rex's helper holds.
+    await vi.waitFor(async () =>
+      expect(await stateOf(scout)).toMatchObject({ state: "waiting-for-model" }),
+    );
+    expect((await h.engine.runner.runs(scout))[0]?.status).toBe("queued");
+    await h.engine.runner.stop(rex, forRex.runId);
+    expect((await reportOf(h, scout, forScout.runId)).report.answer).toBe("Scout's answer.");
   });
 
   it("gives the room of a run that waits on the person to another dawg's", async () => {

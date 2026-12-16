@@ -184,23 +184,42 @@ describe("a run's budgets", () => {
     expect(budgetsOf(record({ askWaitMinutes: 2 }), {}, 1000).askWaitMs).toBe(120_000);
   });
 
-  it("count only work: not the time in line for the model, nor waiting on the person", () => {
-    let now = 0;
+  /** A run's session as a meter reads it, its status and work beside its turn set by the test. */
+  function fakeSession() {
     const listeners: ((event: LoggedEvent) => void)[] = [];
+    const asking: (() => void)[] = [];
     const session = {
+      status: "idle",
+      asking: false,
+      workingBeside: false,
       subscribe: (listener: (event: LoggedEvent) => void) => {
         listeners.push(listener);
         return () => {};
       },
-    } as unknown as SessionRuntime;
+      onAsking: (listener: () => void) => {
+        asking.push(listener);
+        return () => {};
+      },
+    };
     const status = (status: string, queuePosition: number | null = null) => {
+      session.status = status;
       for (const listener of listeners) {
         listener({
           event: "session.status",
-          payload: { sessionId: "s", seq: 1, time: now, status, queuePosition },
+          payload: { sessionId: "s", seq: 1, time: 0, status, queuePosition },
         } as unknown as LoggedEvent);
       }
     };
+    const askingNow = (on: boolean) => {
+      session.asking = on;
+      for (const listener of asking) listener();
+    };
+    return { session: session as unknown as SessionRuntime, fake: session, status, askingNow };
+  }
+
+  it("count only work: not the time in line for the model, nor waiting on the person", () => {
+    let now = 0;
+    const { session, status, askingNow } = fakeSession();
     const passed: string[] = [];
     const meter = new RunMeter(session, {
       now: () => now,
@@ -214,16 +233,42 @@ describe("a run's budgets", () => {
     now += 50_000;
     status("working");
     now += 2000;
-    status("waiting"); // An ask waits on the person.
+    status("waiting"); // An ask waits on the person in the run.
     now += 600_000;
     status("working");
     now += 1000;
+    askingNow(true); // Its ask waits in the chat that started its chain (review).
+    now += 600_000;
+    askingNow(false);
+    now += 500;
     status("idle");
-    expect(meter.workMs).toBe(6000);
+    expect(meter.workMs).toBe(6500);
     expect(passed).toEqual([]);
     status("working");
     now += 5000;
     status("working", null);
+    expect(passed).toEqual(["minutesPerRun"]);
+    meter.stop();
+  });
+
+  it("count work beside the turn as work, an ask waiting or not (review)", () => {
+    let now = 0;
+    const { session, fake, status } = fakeSession();
+    const passed: string[] = [];
+    const meter = new RunMeter(session, {
+      now: () => now,
+      limits: { workMs: 60_000, tokens: 100, dayLeftMs: 600_000 },
+      onLimit: (limit) => passed.push(limit),
+      tickMs: 60_000,
+    });
+    status("working");
+    now += 1000;
+    // A background subagent starts, and the turn's ask waits on the person.
+    fake.workingBeside = true;
+    status("waiting");
+    now += 59_500;
+    status("waiting");
+    expect(meter.workMs).toBe(60_500);
     expect(passed).toEqual(["minutesPerRun"]);
     meter.stop();
   });

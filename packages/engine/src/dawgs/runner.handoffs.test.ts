@@ -4,11 +4,12 @@
  * or tokens, and leaves a report in the teammate's activity.
  */
 import { mkdir, writeFile } from "node:fs/promises";
-import { text } from "@dawg/mock-model";
+import path from "node:path";
+import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { MAIN, say } from "./__fixtures__/chats.ts";
-import { grantHandoffs, laneFor, makeTeam, resultIn } from "./__fixtures__/handoffs.ts";
+import { askedIn, grantHandoffs, laneFor, makeTeam, resultIn } from "./__fixtures__/handoffs.ts";
 import { activityOf, startRuns } from "./__fixtures__/runs.ts";
 
 let h: ChatHarness;
@@ -74,6 +75,31 @@ describe("a handoff's run", () => {
     // Neither refused handoff ran, nor left a report.
     expect(await activityOf(h, scout)).toHaveLength(1);
     expect(await activityOf(h, biscuit)).toEqual([]);
+  });
+
+  it("is not charged the minutes the person takes to answer its ask (review)", async () => {
+    h = await startRuns();
+    const { rex, scout } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout);
+    await h.engine.dawgs.store.update(scout, { budgets: { minutesPerRun: 30 } });
+    laneFor(
+      h,
+      "scout",
+      "scout",
+      toolCall("Write", { file_path: path.join(h.project, "notes.md"), content: "x\n" }),
+      text("Wrote the notes."),
+    );
+    laneFor(h, "rex", "rex", send("scout", "Write the notes."), text("Back."));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.prompt(say("Get Scout to write the notes."));
+    const request = await askedIn(h, chat.id);
+    // The person takes 45 minutes to answer, within the wait of 60.
+    h.advanceClock(45 * 60_000);
+    chat.respondPermission(request.requestId, { behavior: "allow", scope: "once" });
+    await chat.waitForIdle();
+    const [line] = await activityOf(h, scout);
+    expect(line?.report).toMatchObject({ outcome: "finished", answer: "Wrote the notes." });
+    expect(line?.report.workMs).toBeLessThan(60_000);
   });
 
   it("is stopped at the teammate's tokens, and the sender is told why", async () => {
