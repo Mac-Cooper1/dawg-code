@@ -23,7 +23,14 @@
 import { randomInt } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { DAWG_RUN_ID_PATTERN, DAWG_RUN_LIMITS, type DawgRun, DawgRunSchema } from "@dawg/protocol";
+import {
+  askedText,
+  DAWG_RUN_ID_PATTERN,
+  DAWG_RUN_LIMITS,
+  type DawgRun,
+  type DawgRunInfo,
+  DawgRunSchema,
+} from "@dawg/protocol";
 import { z } from "zod";
 import { SessionStoreError } from "../session/errors.ts";
 import { acquireLock, type LockHandle } from "../session/lock.ts";
@@ -227,4 +234,20 @@ export class DawgInbox {
       return null;
     }
   }
+}
+
+/** A message in the inbox as `dawg.runs` lists it, before it runs. */
+export function queuedRun(dawgId: string, message: InboxMessage): DawgRunInfo {
+  return {
+    runId: message.id,
+    dawgId,
+    sessionId: null,
+    run: message.run,
+    asked: askedText(message.message),
+    status: "queued",
+    sentAt: message.sentAt,
+    startedAt: null,
+    endedAt: null,
+    report: null,
+  };
 }

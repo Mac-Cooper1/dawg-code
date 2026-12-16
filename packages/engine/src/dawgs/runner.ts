@@ -50,7 +50,7 @@ import type { DawgChats } from "./chats.ts";
 import { HOME_DIR } from "./folders.ts";
 import type { RunAccount } from "./handoffs.ts";
 import { waitLimit } from "./handoffs.ts";
-import { DawgInbox, type InboxHold, type InboxMessage, newRunId } from "./inbox.ts";
+import { DawgInbox, type InboxHold, type InboxMessage, newRunId, queuedRun } from "./inbox.ts";
 
 import type { DawgRoster } from "./roster.ts";
 import type { DawgStore } from "./store.ts";
@@ -148,7 +148,7 @@ export class DawgRunner {
   /** `dawg.send`: leaves a message, and looks at once when this runner works. */
   async send(dawgId: string, message: string): Promise<DawgRunInfo> {
     const left = await this.#inbox.leave(dawgId, message, { cause: "send", from: null });
-    const info = queuedInfo(dawgId, left);
+    const info = queuedRun(dawgId, left);
     this.#tell(dawgId, info);
     void this.look();
     return info;
@@ -164,11 +164,11 @@ export class DawgRunner {
     for (const message of waiting) {
       if (held?.message.id === message.id) continue;
       const started = await this.#inbox.started(dawgId, message.id);
-      if (started === null) queued.push(queuedInfo(dawgId, message));
+      if (started === null) queued.push(queuedRun(dawgId, message));
       else {
         // Another process at work on it, or one that stopped with it: its session says more.
         working.push({
-          ...queuedInfo(dawgId, message),
+          ...queuedRun(dawgId, message),
           sessionId: started.sessionId,
           status: "working",
           startedAt: started.startedAt,
@@ -421,7 +421,7 @@ export class DawgRunner {
       dawgId,
       hold,
       message,
-      info: queuedInfo(dawgId, message),
+      info: queuedRun(dawgId, message),
       session: null,
       meter: null,
       stopping: null,
@@ -731,21 +731,6 @@ export class DawgRunner {
   #tell(dawgId: string, info: DawgRunInfo): void {
     this.#host.roster.runUpdated(dawgId, info);
   }
-}
-
-function queuedInfo(dawgId: string, message: InboxMessage): DawgRunInfo {
-  return {
-    runId: message.id,
-    dawgId,
-    sessionId: null,
-    run: message.run,
-    asked: askedText(message.message),
-    status: "queued",
-    sentAt: message.sentAt,
-    startedAt: null,
-    endedAt: null,
-    report: null,
-  };
 }
 
 function emptyReport(

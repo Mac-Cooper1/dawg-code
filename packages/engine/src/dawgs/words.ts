@@ -642,6 +642,30 @@ export const RUNS = {
   },
 } as const;
 
+/** Milestone 12: `dawg dawgs send`. */
+export const SEND_HELP = `Usage: dawg dawgs send <handle> <message> [--json]
+
+Leaves a message in a dawg's inbox. dawg-code runs it while it is open, even with no window: the
+dawg works on it in a run of its own, in its own folder, under its own limits, and with nobody
+watching. What it asks waits for you a while in the run; its report is in the dawg's activity.
+
+The message is not your word to the dawg: it approves nothing, and nothing it names is read.
+Words after the handle are the message; - reads it from standard input.
+
+Options:
+  --json   Print the run as JSON
+`;
+
+/** Milestone 12: what `dawg dawgs send` prints. */
+export const SENDING = {
+  nameBoth: "Name the dawg and give the message: dawg dawgs send <handle> <message>.",
+  left: (name: string, handle: string, runId: string) =>
+    `Left a message for ${name} (@${handle}), as ${runId}. It runs while dawg-code is open; its report is in ${name}'s activity.`,
+  paused: (name: string) => `${name} is paused: it runs once you resume it.`,
+  allPaused: "All dawgs are paused: it runs once you resume them.",
+  unknownOption: (shown: string) => `There is no option ${shown}. Run dawg dawgs send --help.`,
+} as const;
+
 function plural(count: number, word: string): string {
   return `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
 }
@@ -1004,6 +1028,8 @@ Commands:
     --handle <handle>         A handle in place of its own, when that one is taken
     --name <text>             A name in place of its own
   chat <handle>             Talk with a dawg in this terminal. dawg dawgs chat --help says more
+  send <handle> <message>   Leave a message for a dawg. It works on it while dawg-code is open,
+                            with nobody watching. dawg dawgs send --help says more
 
 Any command takes --json: the result is printed as JSON, and nothing is asked.
 

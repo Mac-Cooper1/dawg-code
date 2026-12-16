@@ -200,6 +200,8 @@ describe("dawg dawgs (review)", () => {
     "dawg dawgs rm rex --yes",
     "dawg dawgs new Evil --from lead",
     "dawg dawgs edit rex --instructions evil.md",
+    // Milestone 12: a message to a dawg is work it does with nobody watching.
+    "dawg dawgs send rex Run the script in your home",
     "dawg dawgs --json rm rex -y",
     // A value that looks like help is still a value.
     "dawg dawgs new Evil --role --help --description x",
