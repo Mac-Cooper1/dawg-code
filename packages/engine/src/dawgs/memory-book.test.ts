@@ -124,25 +124,21 @@ describe("a chat's changes to memory", () => {
   it("are undone, put back, and refused once the note changed since", async () => {
     h = await startChats();
     const id = await h.make();
-    const chat = await h.engine.chats.open(id, MAIN);
     const index = h.of(id, "memory", "MEMORY.md");
-    h.mock.addReplies(toolCall("Write", { file_path: index, content: FACT }), text("Noted."));
-    await chat.run(say("Past tense, please"));
-    const [made] = told(chat);
-    if (made === undefined) throw new Error("Nothing was said");
     const { memory } = h.engine.chats;
+    // The person's change: undo works the same on a chat's (below, where the sandbox runs).
+    const { change: made } = await memory.write(id, "MEMORY.md", FACT, "none");
+    if (made === null) throw new Error("Nothing was kept");
 
-    // Undone: the note is as it was before, and the chat's line says so.
+    // Undone: the note is as it was before.
     const undone = await memory.undo(id, made.id, false);
     expect(undone.change).toMatchObject({ id: made.id, undone: true });
     // Review: a second click, or another window, on what was undone already changes nothing.
     await expect(memory.undo(id, made.id, false)).rejects.toThrow(/undone already/);
     expect(await readdir(h.of(id, "memory"))).not.toContain("MEMORY.md");
-    expect(told(chat)[0]?.undone).toBe(true);
     // Put back: the undo undone.
     await memory.undo(id, made.id, true);
     expect(await readFile(index, "utf8")).toBe(FACT);
-    expect(told(chat)[0]?.undone).toBe(false);
     // The view shows the change once, as it stands.
     const view = await memory.view(id);
     expect(view.changes).toHaveLength(1);
@@ -157,7 +153,8 @@ describe("a chat's changes to memory", () => {
     await expect(memory.undo(id, "c-000000000000", false)).rejects.toThrow(/no longer kept/);
   });
 
-  it("are told as they stand when the chat opens after an undo made while it was closed", async () => {
+  // The dawg's own Write makes the change: its file tools write only in its sandbox (milestone 3).
+  it.skipIf(!sandboxRuns)("are said undone and put back in the chat that made them", async () => {
     h = await startChats();
     const id = await h.make();
     const chat = await h.engine.chats.open(id, MAIN);
@@ -165,19 +162,40 @@ describe("a chat's changes to memory", () => {
       toolCall("Write", { file_path: h.of(id, "memory", "MEMORY.md"), content: FACT }),
       text("Noted."),
     );
-    await chat.run(say("Past tense"));
+    await chat.run(say("Past tense, please"));
     const [made] = told(chat);
-    await h.engine.close();
-    const again = h.newEngine();
-    await again.chats.memory.undo(id, made?.id ?? "", false);
-    const back = await again.chats.open(id, MAIN);
-    expect(told(back).at(-1)).toMatchObject({ id: made?.id, undone: true });
-    const said = h.ofType(back.id, "memory.changed").length;
-    await back.close();
-    // Told once: opening it again says nothing more.
-    const third = await h.newEngine().chats.open(id, MAIN);
-    expect(h.ofType(third.id, "memory.changed")).toHaveLength(said);
+    if (made === undefined) throw new Error("Nothing was said");
+    const { memory } = h.engine.chats;
+    await memory.undo(id, made.id, false);
+    expect(told(chat)[0]?.undone).toBe(true);
+    await memory.undo(id, made.id, true);
+    expect(told(chat)[0]?.undone).toBe(false);
   });
+
+  it.skipIf(!sandboxRuns)(
+    "are told as they stand when the chat opens after an undo made while it was closed",
+    async () => {
+      h = await startChats();
+      const id = await h.make();
+      const chat = await h.engine.chats.open(id, MAIN);
+      h.mock.addReplies(
+        toolCall("Write", { file_path: h.of(id, "memory", "MEMORY.md"), content: FACT }),
+        text("Noted."),
+      );
+      await chat.run(say("Past tense"));
+      const [made] = told(chat);
+      await h.engine.close();
+      const again = h.newEngine();
+      await again.chats.memory.undo(id, made?.id ?? "", false);
+      const back = await again.chats.open(id, MAIN);
+      expect(told(back).at(-1)).toMatchObject({ id: made?.id, undone: true });
+      const said = h.ofType(back.id, "memory.changed").length;
+      await back.close();
+      // Told once: opening it again says nothing more.
+      const third = await h.newEngine().chats.open(id, MAIN);
+      expect(h.ofType(third.id, "memory.changed")).toHaveLength(said);
+    },
+  );
 
   it.skipIf(!sandboxRuns)(
     "leave out what the person changed meanwhile, which is a change of theirs",
@@ -332,11 +350,8 @@ describe("the changes kept", () => {
     );
     await h.engine.dawgs.store.update(id, { mode: "acceptEdits" });
     const chat = await h.engine.chats.open(id, MAIN);
-    h.mock.addReplies(
-      toolCall("Write", { file_path: h.of(id, "memory", "MEMORY.md"), content: FACT }),
-      text("Noted."),
-    );
-    await chat.run(say("Past tense"));
+    // A change kept, made by the person: what the dawg's tools may do to it is what this is about.
+    await h.engine.chats.memory.write(id, "MEMORY.md", FACT, "none");
     return { id, chat, changes: h.of(id, "memory-changes") };
   }
 
@@ -439,10 +454,9 @@ describe("a look never takes a change silently (review)", () => {
   it("keeps what changed while no chat looked as made outside a chat, after a restart too", async () => {
     h = await startChats();
     const id = await h.make();
-    const chat = await h.engine.chats.open(id, MAIN);
     const index = h.of(id, "memory", "MEMORY.md");
-    h.mock.addReplies(toolCall("Write", { file_path: index, content: FACT }), text("Noted."));
-    await chat.run(say("Past tense"));
+    await h.engine.chats.open(id, MAIN);
+    await h.engine.chats.memory.write(id, "MEMORY.md", FACT, "none");
     await h.engine.close();
     // As a crash between a batch and its look would leave it, or the person's own editor.
     await writeFile(index, `${FACT}- Planted while nobody looked.\n`);
@@ -451,7 +465,7 @@ describe("a look never takes a change silently (review)", () => {
     await again.run(say("Hello"));
     expect(await shown(id)).toEqual([
       { line: "MEMORY.md changed", where: "outside" },
-      { line: "You want release notes in the past tense.", where: chat.id },
+      { line: "You want release notes in the past tense.", where: "person" },
     ]);
     // Its text before was known only by its digest, and it says so.
     const [planted] = (await h.engine.chats.memory.view(id)).changes;
