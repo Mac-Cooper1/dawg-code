@@ -41,6 +41,45 @@ afterEach(async () => {
 
 const FAST_MCP = { restartDelaysMs: [50], lingerMs: 0, connectTimeoutMs: 10_000 };
 
+/**
+ * A hook of the embedding program's own on a loopback server: it hears each input, and answers
+ * as `answer` says. It runs where no sandbox does, as a person's command hook in a dawg's chat
+ * would not.
+ */
+async function hookServer(
+  event: "UserPromptSubmit",
+  answer: (input: Record<string, unknown>) => object,
+) {
+  const heard: Record<string, unknown>[] = [];
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk: Buffer) => {
+      body += chunk.toString("utf8");
+    });
+    request.on("end", () => {
+      const input = JSON.parse(body) as Record<string, unknown>;
+      heard.push(input);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(answer(input)));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    heard,
+    hook: {
+      event,
+      matcher: null,
+      timeout: null,
+      onFailure: null,
+      url: `http://127.0.0.1:${port}/hook`,
+      authorization: "Bearer test",
+      name: "prompts",
+    },
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
 describe("the review of handoffs", () => {
   it("reads nothing a sender's message names: no MCP resource, past no deny rule", async () => {
     h = await startChats([], { engine: { mcp: FAST_MCP } });
@@ -80,32 +119,32 @@ describe("the review of handoffs", () => {
 
 describe("a run whose first turn does not start", () => {
   it("ends the handoff in words, never left at work", async () => {
-    h = await startChats();
-    const { rex, scout } = await makeTeam(h);
-    await mkdir(path.join(h.home, ".dawg"), { recursive: true });
-    // The person's hook refuses any message that holds the word FORBIDDEN.
-    const hook = "if grep -q FORBIDDEN; then echo 'not that' >&2; exit 2; fi; exit 0";
-    await writeFile(
-      path.join(h.home, ".dawg", "settings.json"),
-      JSON.stringify({
-        hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: hook }] }] },
-      }),
+    // The program's hook refuses any message that holds the word FORBIDDEN.
+    const hooks = await hookServer("UserPromptSubmit", (input) =>
+      String(input.prompt).includes("FORBIDDEN") ? { decision: "block", reason: "not that" } : {},
     );
-    await grantHandoffs(h, rex, scout);
-    laneFor(h, "scout", "scout", text("Never asked."));
-    h.mock.addReplies(
-      toolCall("DawgSend", { to: "scout", message: "Look at the FORBIDDEN file." }),
-      text("Rex done."),
-    );
-    const chat = await h.engine.chats.open(rex, MAIN);
-    await chat.run(say("Go."));
-    const [info] = handoffsIn(h, chat.id);
-    expect(info?.status).toBe("failed");
-    expect(info?.endedAt).not.toBeNull();
-    expect(resultIn(h, chat.id)).toContain("Scout could not start");
-    const team = await h.engine.chats.team();
-    expect(team.find((dawg) => dawg.id === scout)?.state).toBe("resting");
-    expect(h.mock.pending()).toMatchObject({ scout: 1 });
+    try {
+      h = await startChats([], { engine: { callbackHooks: [hooks.hook] } });
+      const { rex, scout } = await makeTeam(h);
+      await grantHandoffs(h, rex, scout);
+      laneFor(h, "scout", "scout", text("Never asked."));
+      h.mock.addReplies(
+        toolCall("DawgSend", { to: "scout", message: "Look at the FORBIDDEN file." }),
+        text("Rex done."),
+      );
+      const chat = await h.engine.chats.open(rex, MAIN);
+      await chat.run(say("Go."));
+      const [info] = handoffsIn(h, chat.id);
+      expect(info?.status).toBe("failed");
+      expect(info?.endedAt).not.toBeNull();
+      expect(resultIn(h, chat.id)).toContain("Scout could not start");
+      expect(resultIn(h, chat.id)).toContain("not that");
+      const team = await h.engine.chats.team();
+      expect(team.find((dawg) => dawg.id === scout)?.state).toBe("resting");
+      expect(h.mock.pending()).toMatchObject({ scout: 1 });
+    } finally {
+      await hooks.close();
+    }
   });
 });
 
@@ -194,25 +233,30 @@ describe("what the person reads of a handoff", () => {
 
 describe("the person's hooks", () => {
   it("are told that a run's prompt is another dawg's words", async () => {
-    h = await startChats();
-    const { rex, scout } = await makeTeam(h);
-    await mkdir(path.join(h.home, ".dawg"), { recursive: true });
-    // This hook refuses whatever another dawg wrote, and lets the person's own words through.
-    const hook =
-      'if grep -q \'"dawg_run":{"cause":"handoff","from":{"name":"Rex","handle":"rex"}}\'; then echo \'not from a dawg\' >&2; exit 2; fi; exit 0';
-    await writeFile(
-      path.join(h.home, ".dawg", "settings.json"),
-      JSON.stringify({
-        hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: hook }] }] },
-      }),
-    );
-    await grantHandoffs(h, rex, scout);
-    laneFor(h, "scout", "scout", text("Never asked."));
-    h.mock.addReplies(toolCall("DawgSend", { to: "scout", message: "Do it." }), text("Rex done."));
-    const chat = await h.engine.chats.open(rex, MAIN);
-    expect((await chat.run(say("Go."))).finalText).toBe("Rex done.");
-    expect(handoffsIn(h, chat.id)[0]?.status).toBe("failed");
-    expect(resultIn(h, chat.id)).toContain("not from a dawg");
+    const hooks = await hookServer("UserPromptSubmit", () => ({}));
+    try {
+      h = await startChats([], { engine: { callbackHooks: [hooks.hook] } });
+      const { rex, scout } = await makeTeam(h);
+      await grantHandoffs(h, rex, scout);
+      laneFor(h, "scout", "scout", text("Done."));
+      h.mock.addReplies(
+        toolCall("DawgSend", { to: "scout", message: "Do it." }),
+        text("Rex done."),
+      );
+      const chat = await h.engine.chats.open(rex, MAIN);
+      expect((await chat.run(say("Go."))).finalText).toBe("Rex done.");
+      const [person, run] = hooks.heard;
+      // The person's own message is theirs; the run's is Rex's words, and says so.
+      expect(person?.prompt).toBe("Go.");
+      expect(person?.dawg_run).toBeUndefined();
+      expect(run?.prompt).toBe("Do it.");
+      expect(run?.dawg_run).toEqual({
+        cause: "handoff",
+        from: { name: "Rex", handle: "rex" },
+      });
+    } finally {
+      await hooks.close();
+    }
   });
 });
 

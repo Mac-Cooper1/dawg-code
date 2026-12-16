@@ -8,6 +8,7 @@ import path from "node:path";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LoggedEvent } from "../runtime/event-log.ts";
+import { SandboxHost } from "../sandbox/runtime.ts";
 import { type ChatHarness, MAIN, say, startChats, systemOf } from "./__fixtures__/chats.ts";
 import * as fixtures from "./__fixtures__/handoffs.ts";
 
@@ -16,6 +17,9 @@ afterEach(async () => {
   expect(h.problems).toEqual([]);
   await h.close();
 });
+
+/** A confined dawg's file tools work only in the sandbox; some machines (CI's Linux) have none. */
+const sandboxRuns = new SandboxHost().availability().available;
 
 const bodiesOf = (handle: string) => fixtures.bodiesOf(h, handle);
 const handoffs = (sessionId: string) => fixtures.handoffsIn(h, sessionId);
@@ -104,8 +108,11 @@ describe("a handoff that waits", () => {
     expect(systemOf(toScout)).toContain(h.of(scout, "home"));
     expect(systemOf(toScout)).not.toContain(h.of(rex, "home"));
     expect(systemOf(bodiesOf("biscuit")[0])).toContain("Biscuit's own rule: past tense only.");
-    // What Scout wrote is in its home, not Rex's: Rex's rule against writing is not Scout's.
-    expect(await readFile(h.of(scout, "home", "found.md"), "utf8")).toBe("Nine changes.\n");
+    // What Scout wrote is in its home, not Rex's: Rex's rule against writing is not Scout's. A
+    // confined dawg writes only in the sandbox, so where there is none, nothing was written.
+    if (sandboxRuns) {
+      expect(await readFile(h.of(scout, "home", "found.md"), "utf8")).toBe("Nine changes.\n");
+    }
     expect(await readdir(h.of(rex, "home"))).not.toContain("found.md");
     // Biscuit's own rule holds in its run, though Biscuit's mode would have let it write.
     expect(JSON.stringify(h.ofType(biscuitRun as string, "tool.finished")[0]?.payload)).toContain(
@@ -422,11 +429,14 @@ describe("a teammate's run", () => {
     chat.respondPermission(write.requestId, { behavior: "allow", scope: "once" });
     expect((await chat.waitForIdle())?.finalText).toBe("Done.");
 
-    // Rex wrote without asking; Scout only with the person's yes, given in Rex's chat.
+    // Rex wrote without asking; Scout only with the person's yes, given in Rex's chat. The writes
+    // themselves land only where the sandbox runs: a confined dawg writes nowhere without it.
     expect(h.ofType(chat.id, "permission.requested")).toHaveLength(1);
-    expect(await readFile(path.join(h.project, "rex.md"), "utf8")).toBe("Rex.\n");
-    expect(await readFile(path.join(h.project, "scout.md"), "utf8")).toBe("Scout.\n");
-    expect(await readFile(h.of(scout, "home", "mine.md"), "utf8")).toBe("In my own home.\n");
+    if (sandboxRuns) {
+      expect(await readFile(path.join(h.project, "rex.md"), "utf8")).toBe("Rex.\n");
+      expect(await readFile(path.join(h.project, "scout.md"), "utf8")).toBe("Scout.\n");
+      expect(await readFile(h.of(scout, "home", "mine.md"), "utf8")).toBe("In my own home.\n");
+    }
     const [run] = handoffs(chat.id);
     // Nothing was raised in the run itself: the person answers in the chat they are in.
     expect(h.ofType(run?.sessionId as string, "permission.requested")).toEqual([]);
