@@ -22,8 +22,12 @@ export class TeammateLines {
   readonly #tails = new Map<string, Promise<void>>();
   /** By teammate: how many are in line or at work. */
   readonly #counts = new Map<string, number>();
-  /** By teammate whose line is held: the teammate whose line its holder waits in. */
-  readonly #waits = new Map<string, string>();
+  /**
+   * By teammate whose line is held: the teammates whose lines its holder waits in, each with how
+   * many of its waits are there. Second look: a run may wait in several lines at once (two
+   * handoffs of one reply), and each is an edge of the graph the circle is looked for in.
+   */
+  readonly #waits = new Map<string, Map<string, number>>();
 
   /** Whether anyone is at work for this teammate, or waits to be. */
   busy(teammateId: string): boolean {
@@ -33,16 +37,23 @@ export class TeammateLines {
   /** Whether the holder of `teammateId`'s line waits, at any remove, for the line `held`. */
   #circles(teammateId: string, held: string): boolean {
     const seen = new Set<string>();
-    for (
-      let line: string | undefined = teammateId;
-      line !== undefined;
-      line = this.#waits.get(line)
-    ) {
+    const next = [teammateId];
+    for (let line = next.pop(); line !== undefined; line = next.pop()) {
       if (line === held) return true;
-      if (seen.has(line)) return false;
+      if (seen.has(line)) continue;
       seen.add(line);
+      next.push(...(this.#waits.get(line)?.keys() ?? []));
     }
     return false;
+  }
+
+  #wait(held: string, line: string, by: 1 | -1): void {
+    const waits = this.#waits.get(held) ?? new Map<string, number>();
+    const count = (waits.get(line) ?? 0) + by;
+    if (count > 0) waits.set(line, count);
+    else waits.delete(line);
+    if (waits.size > 0) this.#waits.set(held, waits);
+    else this.#waits.delete(held);
   }
 
   /**
@@ -60,9 +71,12 @@ export class TeammateLines {
     if (waiting && this.#circles(teammateId, holding)) {
       return Promise.resolve({ kind: "crossing" });
     }
-    if (waiting) this.#waits.set(holding, teammateId);
+    if (waiting) this.#wait(holding, teammateId, 1);
+    let waited = waiting;
     const unwait = () => {
-      if (waiting && this.#waits.get(holding) === teammateId) this.#waits.delete(holding);
+      if (!waited || holding === null) return;
+      waited = false;
+      this.#wait(holding, teammateId, -1);
     };
     const ahead = this.#tails.get(teammateId) ?? Promise.resolve();
     let release = () => {};

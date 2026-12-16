@@ -24,6 +24,7 @@ import {
   setRecord,
 } from "./__fixtures__/handoffs.ts";
 import { MAX_WAIT_MS, waitLimit } from "./handoffs.ts";
+import { TeammateLines } from "./line.ts";
 import { teamList } from "./team.ts";
 
 let h: ChatHarness;
@@ -495,5 +496,24 @@ describe("a waiting turn found after the process ended", () => {
   it("brings back an ask of the session's own, and none of a teammate's run", () => {
     expect(stopped(null)?.requests).toHaveLength(1);
     expect(stopped({ id: "d-scout001", name: "Scout" })).toBeNull();
+  });
+});
+
+describe("a run waiting in two lines at once", () => {
+  it.each([
+    ["biscuit", "moose"],
+    ["moose", "biscuit"],
+  ])("is seen in a circle through either line (it waits for %s, then %s)", async (...order) => {
+    const lines = new TeammateLines();
+    const signal = new AbortController().signal;
+    // Biscuit, Moose and Scout each have a run at work, for three chains.
+    for (const at of ["biscuit", "moose", "scout"]) {
+      expect((await lines.enter(at, signal, 60_000, null)).kind).toBe("turn");
+    }
+    // Scout's run hands to both in one reply: it waits in both lines.
+    for (const to of order) void lines.enter(to, signal, 60_000, "scout");
+    // Biscuit's run now hands to Scout, whose run waits for Biscuit: a circle, said at once.
+    expect((await lines.enter("scout", signal, 60_000, "biscuit")).kind).toBe("crossing");
+    expect((await lines.enter("scout", signal, 60_000, "moose")).kind).toBe("crossing");
   });
 });
