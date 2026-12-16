@@ -7,6 +7,7 @@
  */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { availability, commandById, dynamicCommands } from "../app/commands/registry.ts";
 import { THEMES } from "../test/render.tsx";
 import { type DawgsWindow, dawgsWindow } from "./testing.tsx";
 
@@ -184,6 +185,36 @@ describe.each(THEMES)("group chats in the Dawgs tab (%s)", (theme) => {
     // No files are searched, and nothing that is a model's is offered.
     expect(within(main()).queryByRole("button", { name: /Attach/ })).toBeNull();
     expect(within(main()).queryByRole("button", { name: /^Model/ })).toBeNull();
+  });
+
+  // Review: what the engine always refuses on a group chat is not offered there.
+  it("offers none of a session's own commands, keys included, on a group chat", async () => {
+    const window = await dawgsWindow(theme, "five");
+    await release(window);
+    const state = window.store.getState();
+    const ids = [
+      "session.rename",
+      "session.delete",
+      "session.rewind",
+      "session.compact",
+      "mode.cycle",
+      "mode.plan",
+      "mode.acceptEdits",
+    ];
+    for (const id of ids) {
+      const command = commandById(id);
+      expect(command, id).toBeDefined();
+      expect(availability(command as NonNullable<typeof command>, state), id).toBe(false);
+    }
+    expect(dynamicCommands(state).filter(({ id }) => /^(model|effort):/.test(id))).toEqual([]);
+    // Shift+Tab leaves the field, and Esc twice opens no rewind.
+    const field = screen.getByRole("textbox", { name: "Message to Release 0.9" });
+    await window.user.click(field);
+    await window.user.keyboard("{Escape}{Escape}");
+    await window.user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(field).not.toHaveFocus();
+    expect(window.store.getState().rewind).toBeNull();
+    expect(window.store.getState().notices.filter((one) => one.tone === "error")).toEqual([]);
   });
 
   it("opens a member's work read-only from its message, and comes back", async () => {

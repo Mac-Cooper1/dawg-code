@@ -78,6 +78,20 @@ function forSession(state: AppStore, check?: (id: SessionId) => Availability): A
   return check ? check(id) : true;
 }
 
+/** Phase 6, milestone 8: a group chat's conversation, which refuses a session's own changes. */
+function isGroupChat(state: AppStore, id: SessionId): boolean {
+  return state.sessions[id]?.summary.group !== undefined;
+}
+
+/**
+ * Milestone 8 (review): for actions on a session's own conversation (its mode, model, title,
+ * checkpoints, compacting, deleting), which the engine refuses on a group chat. Its own menu
+ * deletes it.
+ */
+function forOwnSession(state: AppStore, check?: (id: SessionId) => Availability): Availability {
+  return forSession(state, (id) => (isGroupChat(state, id) ? false : (check?.(id) ?? true)));
+}
+
 /** Phase 6: for actions that make no sense in a chat with a dawg. */
 function forCodingSession(state: AppStore, check?: (id: SessionId) => Availability): Availability {
   if (state.layout.view === "dawgs") return false;
@@ -332,7 +346,7 @@ const THIS_SESSION: Command[] = [
     group: "This session",
     keywords: ["/compact", "context", "summarise", "summarize", "free"],
     when: (state) =>
-      forSession(
+      forOwnSession(
         state,
         (id) => !(selectComposer(state, id)?.context?.compacting ?? false) || "Already compacting",
       ),
@@ -344,7 +358,7 @@ const THIS_SESSION: Command[] = [
     group: "This session",
     keywords: ["/rewind", "undo", "checkpoint", "restore", "go back", "esc twice"],
     when: (state) =>
-      forSession(state, (id) => {
+      forOwnSession(state, (id) => {
         const status = selectComposer(state, id)?.status;
         return status === "idle" || status === "error" || "Wait for the turn to end";
       }),
@@ -365,7 +379,7 @@ const THIS_SESSION: Command[] = [
     title: "Rename the session…",
     group: "This session",
     keywords: ["title"],
-    when: (state) => forSession(state),
+    when: (state) => forOwnSession(state),
     run: onSession((id, { palette }) => palette.rename(id)),
   },
   {
@@ -397,7 +411,7 @@ const THIS_SESSION: Command[] = [
     title: "Delete the session…",
     group: "This session",
     keywords: ["remove", "trash"],
-    when: (state) => forSession(state),
+    when: (state) => forOwnSession(state),
     run: onSession((id, { palette }) => palette.confirmDelete(id)),
   },
 ];
@@ -549,7 +563,7 @@ const COMPOSER: Command[] = [
     group: "Composer",
     keywords: ["mode", "permission", "next mode", "shift tab"],
     shortcut: handledIn("composer", key("Tab", { shift: true })),
-    when: (state) => forSession(state),
+    when: (state) => forOwnSession(state),
     run: onSession((id, { actions }) => run(actions.cycleMode(id))),
   },
   ...MODE_ORDER.map(
@@ -562,8 +576,9 @@ const COMPOSER: Command[] = [
         const id = currentSessionId(state);
         return id !== null && selectComposer(state, id)?.mode === mode;
       },
-      // Phase 6: a dawg never works in bypassPermissions mode.
-      when: (state) => (mode === "bypassPermissions" ? forCodingSession(state) : forSession(state)),
+      // Phase 6: a dawg never works in bypassPermissions mode; a group chat has no mode.
+      when: (state) =>
+        mode === "bypassPermissions" ? forCodingSession(state) : forOwnSession(state),
       run: onSession((id, { actions }) => run(actions.setMode(id, mode))),
     }),
   ),
@@ -1196,7 +1211,8 @@ function projectCommands(state: AppStore): Command[] {
 /** "Model: …" for each model that can run, for the session the window shows. */
 function modelCommands(state: AppStore): Command[] {
   const id = currentSessionId(state);
-  if (id === null) return [];
+  // Milestone 8: a group chat calls no model of its own.
+  if (id === null || isGroupChat(state, id)) return [];
   const current = selectComposer(state, id)?.model.id ?? null;
   return state.models.map((model) => ({
     id: `model:${model.id}`,
@@ -1211,7 +1227,8 @@ function modelCommands(state: AppStore): Command[] {
 /** "Effort: high" for each level the session's model reports, and its default. */
 function effortCommands(state: AppStore): Command[] {
   const id = currentSessionId(state);
-  const effort = id === null ? null : (selectComposer(state, id)?.effort ?? null);
+  const effort =
+    id === null || isGroupChat(state, id) ? null : (selectComposer(state, id)?.effort ?? null);
   if (!effort || effort.levels.length === 0) return [];
   const levels: (string | null)[] = [null, ...effort.levels];
   return levels.map((level) => ({

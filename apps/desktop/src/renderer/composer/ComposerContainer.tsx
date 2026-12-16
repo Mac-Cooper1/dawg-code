@@ -137,7 +137,8 @@ export function ComposerContainer(props: {
       onInterrupt={() => run(actions.interrupt(sessionId))}
       onSetMode={(mode) => run(actions.setMode(sessionId, mode))}
       onCycleMode={() => run(actions.cycleMode(sessionId))}
-      cyclesMode={cyclesMode}
+      // Milestone 8 (review): a group chat has no mode of its own, and no checkpoints.
+      cyclesMode={cyclesMode && people === undefined}
       onSetModel={(id) => run(actions.setModel(sessionId, id))}
       onSetEffort={(effort) => run(actions.setEffort(sessionId, effort))}
       onCompact={() => run(actions.compact(sessionId))}
@@ -147,7 +148,7 @@ export function ComposerContainer(props: {
         actions.setSettingsPage("models");
         actions.setView("settings");
       }}
-      onRewind={() => run(actions.openRewind(sessionId))}
+      {...(people === undefined ? { onRewind: () => run(actions.openRewind(sessionId)) } : {})}
       pendingWakeup={pendingWakeup}
       onCancelWakeup={(id) => actions.cancelSchedule(sessionId, id)}
       logs={
