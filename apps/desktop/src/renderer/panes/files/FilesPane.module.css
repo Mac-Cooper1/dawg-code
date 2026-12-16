@@ -276,7 +276,10 @@
 }
 
 .error {
+  max-width: 100%;
   color: var(--red);
+  /* A folder's path has no spaces: it breaks anywhere rather than run past the pane. */
+  overflow-wrap: anywhere;
 }
 
 .status {
