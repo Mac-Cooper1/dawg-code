@@ -7,6 +7,7 @@ export {
 } from "./confinement.ts";
 export { DAWG_CORE } from "./core.ts";
 export { CREDENTIAL_FOLDERS, giveGrant, takeGrant } from "./grants.ts";
+export { DawgInbox, queuedRun } from "./inbox.ts";
 export {
   type CheckedNewDawg,
   checkedNewDawg,
@@ -46,6 +47,9 @@ export {
   GRANTS,
   HANDOFFS,
   PROPOSALS,
+  RUNS,
+  SEND_HELP,
+  SENDING,
   STARTING_ROLES,
   TERMINAL,
   WORDS,

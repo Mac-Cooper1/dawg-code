@@ -200,6 +200,8 @@ describe("dawg dawgs (review)", () => {
     "dawg dawgs rm rex --yes",
     "dawg dawgs new Evil --from lead",
     "dawg dawgs edit rex --instructions evil.md",
+    // Milestone 12: a message to a dawg is work it does with nobody watching.
+    "dawg dawgs send rex Run the script in your home",
     "dawg dawgs --json rm rex -y",
     // A value that looks like help is still a value.
     "dawg dawgs new Evil --role --help --description x",
@@ -381,6 +383,49 @@ describe("what is not a record", () => {
     const input = { memoryDirectories: [`${REX}/memory`] };
     expect(decide(editing(`${REX}/memory/MEMORY.md`), input).behavior).toBe("allow");
     expect(why(decide(editing(`${REX}/memory/../dawg.json`), input))).toBe("dawgs");
+  });
+});
+
+describe("a dawg's inbox and the reports of its runs (milestone 12)", () => {
+  const INBOX = `${REX}/inbox`;
+  const MESSAGE = `${INBOX}/001700000000000-r-0a1b2c3d4e5f.json`;
+  const ACTIVITY = `${REX}/activity.jsonl`;
+
+  it.each([MESSAGE, `${INBOX}/run.lock`, ACTIVITY])(
+    "%s needs the person, whatever is allowed",
+    (file) => {
+      for (const subject of [
+        editing(file),
+        running(`echo {} > ${file}`),
+        running(`echo {} >> ${file}`),
+        running(`rm ${file}`),
+      ]) {
+        const decision = decide(subject, { mode: "acceptEdits", allow: ALLOW });
+        expect([decision.behavior, why(decision)], JSON.stringify(subject)).toEqual([
+          "ask",
+          "dawgs",
+        ]);
+      }
+    },
+  );
+
+  it("cannot be made, filled, emptied or moved as a folder without asking", () => {
+    for (const command of [
+      `mkdir -p ${INBOX}`,
+      `cp evil.json ${INBOX}/`,
+      `rm -rf ${INBOX}`,
+      `mv ${INBOX} elsewhere`,
+      `rm ${REX}/*/*.json`,
+    ]) {
+      const decision = decide(running(command), { mode: "acceptEdits", allow: ALLOW });
+      expect([decision.behavior, why(decision)], command).toEqual(["ask", "dawgs"]);
+    }
+  });
+
+  it("is nothing special elsewhere", () => {
+    for (const file of [`${REX}/home/inbox/a.json`, `${PROJECT}/activity.jsonl`]) {
+      expect(decide(editing(file), { mode: "acceptEdits" }).behavior, file).toBe("allow");
+    }
   });
 });
 

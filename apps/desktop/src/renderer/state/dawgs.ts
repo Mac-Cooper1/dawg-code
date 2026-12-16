@@ -10,6 +10,7 @@
  */
 import {
   DAWG_ORDER_MAX,
+  DAWG_RUN_LIMITS,
   type Dawg,
   type DawgDrawing,
   type DawgField,
@@ -19,6 +20,7 @@ import {
   type DawgList,
   type DawgPicture,
   type DawgProposal,
+  type DawgRunInfo,
   type DawgStartingRole,
   dawgHandleFromName,
   freeDawgColor,
@@ -357,6 +359,11 @@ export interface DawgsState {
   servers: readonly string[] | null;
   /** Milestone 8: the group chats on the roster, and the form for a new one. */
   groups: GroupsState;
+  /**
+   * Milestone 12: each dawg's runs the engine told of while the window watched, the latest of
+   * each by its id, for the Activity view (milestone 13) to begin from.
+   */
+  runs: Readonly<Record<string, Readonly<Record<string, DawgRunInfo>>>>;
 }
 
 export const NO_DAWGS: DawgsState = {
@@ -381,7 +388,12 @@ export const NO_DAWGS: DawgsState = {
   memory: NO_MEMORY,
   servers: null,
   groups: NO_GROUPS,
+  runs: {},
 };
+
+function byRunId(list: readonly DawgRunInfo[]): Record<string, DawgRunInfo> {
+  return Object.fromEntries(list.map((run) => [run.runId, run]));
+}
 
 function byId<T extends { id: string }>(list: readonly T[]): Record<string, T> {
   return Object.fromEntries(list.map((one) => [one.id, one]));
@@ -430,6 +442,7 @@ function forget(state: DawgsState, id: string): DawgsState {
     edits: without(state.edits, id),
     forGood: state.forGood === id ? null : state.forGood,
     memory: withoutDawg(state.memory, id),
+    runs: without(state.runs, id),
   };
 }
 
@@ -478,6 +491,14 @@ export function applyRosterEvent(state: DawgsState, event: RosterEvent): DawgsSt
   const seen = { ...state, seqs: { ...state.seqs, [dawgId]: seq } };
   // Milestone 5: what a dawg's notes say is read again where it shows (dawg-memory.ts).
   if (event.event === "dawg.memoryChanged") return seen;
+  // Milestone 12: a run of the dawg's, kept as it is now; the latest few hundred.
+  if (event.event === "dawg.run.updated") {
+    const { run } = event.payload;
+    const kept = Object.values({ ...seen.runs[dawgId], [run.runId]: run })
+      .sort((a, b) => b.sentAt - a.sentAt)
+      .slice(0, DAWG_RUN_LIMITS.listed);
+    return { ...seen, runs: { ...seen.runs, [dawgId]: byRunId(kept) } };
+  }
   const { dawg, unreadable } = event.payload;
   if (dawg !== null) return applyDawg(seen, dawg);
   if (unreadable === null) return state;

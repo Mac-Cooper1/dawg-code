@@ -20,6 +20,8 @@ import { readSmallFile, utf8 } from "./files.ts";
 import { CHAT, HANDOFFS, TASK } from "./words.ts";
 
 type ToolStarted = { toolName: string; input: unknown };
+/** Milestone 12: the place of a dawg's inbox among its sessions; no session id looks like it. */
+const INBOX = "\u0000inbox";
 export type Shown = Pick<Dawg, "state" | "stateDetail">;
 
 /** The tools that give part of the work to a subagent. */
@@ -136,6 +138,16 @@ export class DawgWork {
     this.#set(dawgId, chat.id, { state: "working", stateDetail: this.#line(chat) });
   }
 
+  /**
+   * Milestone 12: what a dawg whose messages wait in its inbox shows until its run starts, under a
+   * place of its own beside its sessions'; null when none waits.
+   */
+  queued(dawgId: string, shown: Shown | null): void {
+    const before = this.#open.get(dawgId)?.get(INBOX);
+    if (JSON.stringify(before ?? null) === JSON.stringify(shown)) return;
+    this.#set(dawgId, INBOX, shown);
+  }
+
   /** A chat closed here: it may have been let go while it waited. */
   closed(chat: SessionRuntime, dawgId: string): void {
     this.#waiting.delete(dawgId);
@@ -154,7 +166,8 @@ export class DawgWork {
     if (waits !== undefined) return waits;
     const [stored] = this.#waiting.get(dawgId)?.values() ?? [];
     if (stored !== undefined) return { state: "needs-you", stateDetail: stored };
-    return open[0] ?? null;
+    // Milestone 12: work under way says more than a message waiting in the inbox.
+    return open.find(({ state }) => state === "working") ?? open[0] ?? null;
   }
 
   /**

@@ -927,7 +927,7 @@ Left:
 
 - The line, the runs and the roster's lines are per engine: a `dawg` in a terminal and the app do not see each other's runs.
 - A chat's note about runs comes from what this engine ran: after a restart only the work log has it.
-- After a restart a handoff that was at work shows stopped; its run stays in its folder. Run transcripts are kept for good until the runner's retention (milestone 12).
+- After a restart a handoff that was at work shows stopped; its run stays in its folder. Run transcripts are kept for the last 200 runs or 90 days (milestone 12).
 - Auto mode's check is not given the sender's message as another dawg's words beside the person's; it only never counts as theirs.
 - A grant taken back does not stop a handoff already made.
 - Settings → Dawgs has the hop limit; the limit of handoffs in a chain is the record's budget alone.
@@ -1012,7 +1012,7 @@ Spec lines this changed: the protocol's methods (no `dawg.import`), "Export and 
 Left:
 
 - A grant confinement would refuse is found when the person answers, not named in the card's `problems` before: the card shows the boxes as asked, and the app says the refusal under them.
-- A run (milestone 12) neither waits for a card nor says in its report that a dawg was suggested.
+- A run (milestone 12) is offered no `DawgCreate` or `DawgEdit`, as a teammate's run is not: what it would suggest it says in its last message, which is its report's answer.
 - In a terminal chat the fields cannot be changed, only answered.
 
 #### Milestone 10: priorities
@@ -1035,8 +1035,41 @@ Left:
 - What is not the model is not ordered: an MCP or language server that sessions share, the sandbox's queue for wrapping a command, the one worker that checks structured output.
 - A durable task made in a background session runs with the priority of the session it fires in.
 - A helper model's gate counts only the side requests that reach it. While the person's turn makes only conversation requests, a dawg's page summary may run on the helper at the same time. Nobody waits for it, but on the bundled runtime the two share the GPU.
-- Each stop adds a few short events to the session's log (its place in line, a message with no text), and never text. The tokens of a stopped reply are in no total, which the token budget of milestone 12 has to decide about.
+- Each stop adds a few short events to the session's log (its place in line, a message with no text), and never text. The tokens of a stopped reply are in no total, which the token budget of milestone 12 has to decide about (it counts them for nothing).
 - A terminal or an editor over ACP cannot take back text it has printed. If one ever shows a background session as it works, it will show a stopped reply and then the whole one.
+
+#### Milestone 12: runs
+
+Built 2026-12-15. Engine `dawgs/runner.ts` (`DawgRunner`, `engine.runner`), `inbox.ts`, `activity.ts`, `budgets.ts`, `unattended.ts`, `run-handlers.ts`; protocol `dawg-runs.ts` (`dawg.send`, `dawg.runs`, `dawg.stop`, `dawg.run.updated`) and `dawg-budgets.ts` (`DawgSettings.pauseAll` and `.budgets`, `dawg.update`'s and `dawg.get`'s `budgets`); `dawg dawgs send`; the app's engine host starts the runner.
+
+What it settled:
+
+- **The inbox** is `<id>/inbox/`, one file per message (`<sent>-<run id>.json`, the id `r-` and 12 characters), at most 100 waiting and 20,000 characters each. A process runs a dawg's messages only while it holds `inbox/run.lock`, the session store's lock, taken over from a dead holder: that one lock is the claim (tested with a second process: every message runs once) and one run per dawg from its inbox. `<run id>.started.json` names the run's session and its work so far, so whoever takes the lock over carries the run on, or ends it. `inbox/` and `activity.jsonl` join the protected paths in every session and are closed to sandboxed commands: no model leaves a dawg work that runs unwatched, nor rewrites a report.
+- **Who runs it.** The runner works only once started: the app's engine host starts it at launch, window or none. A terminal's `dawg` runs nothing by itself; `dawg dawgs send` writes the file with no engine. Runs at once across dawgs are `EngineOptions.dawgRuns.slots` (1 until milestone 11 sizes the background room). The oldest message of any dawg goes first.
+- **The day's budgets and the disk are checked before a run starts.** Over one, the message stays in the inbox (review, the lead's decision: a message is never dropped): for the day's limits until tomorrow, for the disk until there is room or the person raises the limit. The roster says "At today's limit of 48 runs: its messages wait until tomorrow", or "Needs you: no room in its home (12 GB of its 10 GB); its messages wait". The backlog is bounded by the 100 messages an inbox holds. A paused dawg, "Pause all" and a full model keep messages waiting too; the roster says "All dawgs are paused" or "Waiting for the model". Settings that cannot be used (a broken or newer `dawgs/settings.json`, or a "Pause all" or a limit that is not what dawg-code writes) start no run nobody watches, and the roster says which file to mend and that removing its `pauseAll` and `budgets` brings back the defaults: they fail closed. A handoff the person watches takes dawg-code's own limits meanwhile (second look). The day's limits and the home are looked at before a run is let start, the home walked on its own, holding no room on the model, never twice at once, and not while there is no room for its run (last check); a walk serves until a run starts, and for three minutes; after a walk that could not measure the whole home, the next waits two minutes, doubling to an hour, and the roster's reason stays put meanwhile.
+- **A run's session** is opened with `RuntimeInit.unattended`, which makes it the first of its own chain (`ownRunLink`), so milestone 6's machinery serves it unchanged. Its asks (permission requests, MCP servers' requests for input, the first-handoff card, and its teammates' asks when it hands work on, one hop) are raised in its own transcript and wait; questions and plans are not raised, as in a teammate's run. They are answered by the run's session id from any connection (`permission.respond`, `elicitation.respond`), and `session.replay` reads the run. After a restart each wait counts from when its ask was raised.
+- **Outcomes** are `finished`, `needs-you` (it finished, but an ask went unanswered, a hook waited for approval, or its home ended over its limit), `failed`, `limit` (naming `minutesPerRun`, `tokensPerRun`, `minutesPerDay`, `runsPerDay`, `homeBytes` or `requestsPerRun`) and `stopped` (by the person, or dawg-code closing while it worked): one more than this spec named, all fixed now. `turn.started.dawgRun` sends `send`, with `from` null.
+- **Minutes** count while the turn works with the model, on the engine's clock: never in line for the model, never while an ask of the run waits on the person, raised in it or in the chat that started its chain (`SessionRuntime.asking`). Review: whenever work the run started goes on beside its turn (a background command or monitor, a subagent, a workflow: `workingBeside`), the time is work, an ask waiting or not, and the run keeps its room on the model; a subagent or workflow that itself waits on the person is not at work (second look). Its minutes are kept in `inbox/<run>.started.json` as it goes, so a crash loses none. **Tokens** are the session's totals, prompt plus written, cached free; a reply the person's work stopped counts for nothing. **A day** is the local day; its runs and minutes are read back from `activity.jsonl`, whichever process ran them. **The home** is walked without following a link, at most 200,000 entries or a minute; a walk that stops there counts as over the limit. The same walk says which files changed.
+- **Paused** (review): a run whose dawg is paused, or under "Pause all", while it waits on the person keeps only its ask open. The person's answer carries it on, as their own act; a wait that runs out ends its turn there, `stopped`, the first-handoff card's included (second look). So is a run brought back after a restart, which takes its room on the model as a new one does.
+- **A member's turn in a group chat** (with milestone 7) is measured against its dawg's minutes and tokens in a turn, as a handoff's run is, and stopped at either, the group chat saying why under its name. It is the person's own turn there, bounded by the group chat's limits, so it is no run: it starts whatever the day's count or the home's size, is in no day's count, and leaves no report.
+- **Only the person's words name a skill only they may start** (review): never a run's message, a teammate's handoff, a wake or a prompt the model scheduled. **This changes coding sessions** for prompts the model scheduled, as milestone 6's second look did for what a prompt mentions.
+- **Handoffs' runs** are under the teammate's budgets too (`HandoffTeam.account`): refused in words to the sender while its day or home is over, stopped at its minutes or tokens, and reported in the teammate's activity with cause `handoff`.
+- **The report** is one line of `activity.jsonl`, at most 64 KB (the answer is cut first), never rewritten, and written once even when a process dies after writing it. Its answer, what was remembered, what went unanswered and the names of files are written out (`visibleText`); `why` is dawg-code's words. `notRun` names the hooks held for approval and, review, the files of other project code its home defines that waited for it (a skill's commands, an agent, a workflow, as the session asked consent for them). A dawg's session never runs MCP servers its home defines, so none is listed. The work log gets an entry and the chats a note at their next turn. A run's session is closed as its turn ends, before its home is measured, so nothing it left in the background works on unmeasured.
+- **Retention:** after each run, the dawg's run transcripts beyond the last 200 and older than 90 days are deleted, open ones kept. Activity lines are kept for good.
+
+Spec lines this changed: milestone 6's left line on run transcripts kept for good; milestone 9's left line on what a run suggests; milestone 10's left line on stopped replies' tokens.
+
+Left:
+
+- The Activity view, notifications and the report's card (milestone 13): the window keeps `dawg.run.updated` in its state for them, and sends none of the three methods yet. About's place for budgets and Settings → Dawgs's defaults and "Pause all" wait for the app; the protocol has them.
+- `dawg dawgs send --wait`, `runs` and `log` (milestone 19). `dawg dawgs edit` takes no budgets.
+- A run's subagents' tokens are not in its budget; their time is, as the run's.
+- A handoff's run and the same dawg's run from its inbox may both measure against the day's minutes at once, and a run at work in another process is not in this process's day.
+- `dawg.stop` of a run another process holds answers false, and deleting a dawg is not refused while another process runs it, as it is while a chat is open there. An inbox another live process holds (or one whose holder this Mac cannot see, its process id reused or the Mac renamed) is said on the roster with its lock to delete; nothing takes it over by itself.
+- A run in plan mode cannot have its plan approved; a first-handoff card brought back after a restart in a run is raised again when its call runs again.
+- The home's walk reads names and sizes in the engine, outside the sandbox (never a file's content). A folder swapped for a link between its two looks is left out; a narrower swap is not.
+- A record's `requestsPerRun` is not read: a run's turn has the engine's 200 requests.
+
 
 ## Testing
 

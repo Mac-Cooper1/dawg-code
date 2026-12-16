@@ -246,6 +246,8 @@ describe("roster events", () => {
       // Milestone 7: the group chats'.
       "dawg.group.updated",
       "dawg.group.removed",
+      // Milestone 12: a dawg's runs.
+      "dawg.run.updated",
     ]);
     expectTypeOf<RosterEventName>().toEqualTypeOf<
       | "dawg.updated"
@@ -253,6 +255,7 @@ describe("roster events", () => {
       | "dawg.memoryChanged"
       | "dawg.group.updated"
       | "dawg.group.removed"
+      | "dawg.run.updated"
     >();
   });
 

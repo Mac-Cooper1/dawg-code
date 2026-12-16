@@ -40,7 +40,7 @@ import type { DawgRecord } from "./record.ts";
 import { loadDawgSettings } from "./settings.ts";
 import type { DawgStore } from "./store.ts";
 import { teamText } from "./team.ts";
-import { CHAT, GROUPS, HANDOFFS } from "./words.ts";
+import { CHAT, GROUPS, HANDOFFS, RUNS } from "./words.ts";
 
 /** About the person, for every dawg. Only the person writes it. */
 export const ABOUT_FILE = "ABOUT.md";
@@ -435,8 +435,13 @@ export class DawgRole {
     const log = path.join(this.#memoryDir, LOG_DIR, `${localDate(last)}.md`);
     this.#state.ranSeen = last;
     await this.keep();
+    const lines = ran.map(DawgHandoffs.ranLine);
+    // Milestone 12: runs that were no teammate's work are said as runs of its own.
+    const ranNote = ran.some((entry) => entry.from === null)
+      ? RUNS.ranNote(lines, log)
+      : HANDOFFS.ranNote(lines, log);
     const notes = [
-      ...(ran.length === 0 ? [] : [HANDOFFS.ranNote(ran.map(DawgHandoffs.ranLine), log)]),
+      ...(ran.length === 0 ? [] : [ranNote]),
       ...(spoke.length === 0 ? [] : [GROUPS.spokeNote(spoke.map(spokeLine), log)]),
     ];
     return notes.join("\n\n");
