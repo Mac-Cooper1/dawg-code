@@ -59,7 +59,8 @@ describe("runs over the protocol", () => {
     // Its ask is in its own transcript, which replays though no connection opened it.
     const { events } = await watcher.client.request("session.replay", { sessionId, afterSeq: 0 });
     const asked = events.find((e) => e.event === "permission.requested");
-    const { request } = asked?.payload as { request: PermissionRequest };
+    if (asked === undefined) throw new Error("The run's ask was not in its transcript.");
+    const { request } = asked.payload as unknown as { request: PermissionRequest };
 
     // A connection that never opened the run answers it by the run's session id.
     const other = await s.connect();

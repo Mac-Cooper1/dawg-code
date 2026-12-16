@@ -28,7 +28,11 @@ export const DAWG_RUN_BUDGETS = {
 /** What the person may set, per dawg and as the defaults (`DawgSettings.budgets`). */
 const WEEK_MINUTES = 7 * 24 * 60;
 const minutes = z.number().int().positive().max(WEEK_MINUTES);
-const dayMinutes = z.number().int().positive().max(24 * 60);
+const dayMinutes = z
+  .number()
+  .int()
+  .positive()
+  .max(24 * 60);
 const tokens = z.number().int().positive().max(1e12);
 const runs = z.number().int().positive().max(10_000);
 const bytes = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
