@@ -483,8 +483,8 @@ export const HANDOFFS = {
     chain
       ? `The chat this work came from asks the person nothing, and you may not hand work to ${name} yet, so it was not handed over. The person can let you in About, or with dawg dawgs grant.`
       : `You work in a mode that asks the person nothing, and you may not hand work to ${name} yet, so it was not handed over. The person can let you in About, or with dawg dawgs grant.`,
-  dontSuggest:
-    "The chat this work came from asks the person nothing, so nothing was suggested. Say what you would suggest in your answer.",
+  noSuggestions:
+    "Work for a teammate suggests no dawg and no change to one. Put what you would suggest in your answer: the dawg that sent you can suggest it, if it agrees.",
   cardUnanswered: (name: string, minutes: number) =>
     `Nobody answered within ${minutes} ${minutes === 1 ? "minute" : "minutes"} whether you may hand work to ${name}, so it was not handed over.`,
   noOneToAsk: (name: string) =>

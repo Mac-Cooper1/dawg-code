@@ -658,6 +658,88 @@ describe("a scheduled prompt", () => {
   });
 });
 
+describe("a loop's prompt (last check)", () => {
+  const MINUTE = 60_000;
+  const MENTION = "Summarise @test:docs://readme";
+  const read = (body: unknown) => JSON.stringify(body).includes("Contents of the MCP resource");
+  /** The last message of the latest request to the model. */
+  const lastAsked = () =>
+    (h.mock.chatRequests.at(-1)?.body as { messages?: unknown[] } | undefined)?.messages?.at(-1);
+
+  async function coding() {
+    h = await startChats([], {
+      engine: { mcp: FAST_MCP, limits: { scheduleTickMs: 10, scheduleIdleGraceMs: 0 } },
+    });
+    await mkdir(path.join(h.home, ".dawg"), { recursive: true });
+    await writeFile(
+      path.join(h.home, ".dawg", "mcp.json"),
+      JSON.stringify({ mcpServers: { test: { command: process.execPath, args: [TEST_SERVER] } } }),
+    );
+    const session = await h.engine.createSession({ cwd: h.project });
+    const turns = () => h.ofType(session.id, "turn.finished").length;
+    /** `/loop` as the person types it, the way the engine host runs it. */
+    const loop = async (args: string) => {
+      const result = await createCommandRegistry().run("loop", {
+        args,
+        session,
+        engine: h.engine,
+        homeDir: h.home,
+        settingsFlags: undefined,
+        capabilities: {},
+        describeEndpoint: () => null,
+      });
+      if (result.kind !== "prompt") throw new Error("/loop gave no prompt");
+      await session.prompt(result.prompt, result.options ?? { command: { name: "loop", args } });
+    };
+    return { session, turns, loop };
+  }
+
+  it("is the model's once ScheduleWakeup wrote it: nothing it names is read", async () => {
+    const { turns, loop } = await coding();
+    h.mock.addReplies(
+      toolCall("ScheduleWakeup", { delaySeconds: 60, reason: "next", prompt: MENTION }),
+      text("First iteration done."),
+      text("Second iteration done."),
+    );
+    await loop("check the build");
+    await h.waitFor(() => turns() === 1);
+    h.advanceClock(2 * MINUTE);
+    await h.waitFor(() => turns() === 2);
+    expect(JSON.stringify(lastAsked())).toContain(MENTION);
+    expect(read(lastAsked())).toBe(false);
+  });
+
+  it("is the person's while it is the one they gave: what it names is read", async () => {
+    const { turns, loop } = await coding();
+    h.mock.addReplies(
+      toolCall("ScheduleWakeup", { delaySeconds: 60, reason: "next" }),
+      text("First iteration done."),
+      text("Second iteration done."),
+    );
+    await loop(MENTION);
+    await h.waitFor(() => turns() === 1);
+    expect(read(h.mock.chatRequests[0]?.body)).toBe(true);
+    h.advanceClock(2 * MINUTE);
+    await h.waitFor(() => turns() === 2);
+    expect(read(lastAsked())).toBe(true);
+  });
+
+  it("read from loop.md is the project's: nothing it names is read, now or at its runs", async () => {
+    const { turns, loop } = await coding();
+    await mkdir(path.join(h.project, ".dawg"), { recursive: true });
+    await writeFile(path.join(h.project, ".dawg", "loop.md"), `${MENTION}\n`);
+    h.mock.addReplies(text("First run done."), text("Second run done."));
+    await loop("5m");
+    await h.waitFor(() => turns() === 1);
+    expect(JSON.stringify(lastAsked())).toContain(MENTION);
+    expect(read(lastAsked())).toBe(false);
+    h.advanceClock(5 * MINUTE);
+    await h.waitFor(() => turns() === 2);
+    expect(JSON.stringify(lastAsked())).toContain(MENTION);
+    expect(read(lastAsked())).toBe(false);
+  });
+});
+
 describe("a card of the chain (second look)", () => {
   it("brought back after a restart is the chat's own call's, never a run's of the same id", async () => {
     h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
@@ -760,48 +842,50 @@ describe("a card of the chain (second look)", () => {
   }, 20_000);
 });
 
-describe("a teammate's suggestion (with making a dawg by asking)", () => {
+describe("a teammate's run (with making a dawg by asking)", () => {
   const PEPPER = {
     name: "Pepper",
     role: "Tester",
     description: "Uses each build the way a new person would.",
     instructions: "You try things out as someone who has never seen them.",
   };
-
-  it("is raised in the chat that started the chain, as its proposal and under its name", async () => {
-    h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
-    const { rex, scout } = await makeTeam(h);
-    await grantHandoffs(h, rex, scout);
-    laneFor(h, "scout", "scout", toolCall("DawgCreate", PEPPER), text("Scout done."));
-    h.mock.addReplies(toolCall("DawgSend", { to: "scout", message: "Who tests it?" }), text("Ok."));
-    const chat = await h.engine.chats.open(rex, MAIN);
-    await chat.prompt(say("Go."));
-    const card = await askedIn(h, chat.id);
-    // Both side by side: the dawg proposed, and the teammate whose run asks.
-    expect(card.toolName).toBe("DawgCreate");
-    expect(card.dawg).toMatchObject({ name: "Pepper", by: { dawgId: scout, name: "Scout" } });
-    expect(card.askedBy).toEqual({ id: scout, name: "Scout", handle: "scout" });
-    chat.respondPermission(card.requestId, { behavior: "deny", message: "Not now." });
-    expect((await chat.waitForIdle())?.finalText).toBe("Ok.");
-    const run = handoffsIn(h, chat.id)[0]?.sessionId as string;
-    expect(h.ofType(run, "permission.requested")).toEqual([]);
-    expect((await h.engine.dawgs.store.list()).dawgs.map((d) => d.record.name)).not.toContain(
-      "Pepper",
+  const toolNames = (body: unknown) =>
+    ((body as { tools?: { name?: string; function?: { name?: string } }[] }).tools ?? []).map(
+      (tool) => tool.name ?? tool.function?.name,
     );
-  });
 
-  it("is not raised when the chat that started the chain asks nobody", async () => {
+  it("is offered no suggestion, and one it makes anyway raises no card", async () => {
     h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
     const { rex, scout } = await makeTeam(h);
     await grantHandoffs(h, rex, scout);
-    await h.engine.dawgs.store.update(rex, { mode: "dontAsk" });
-    laneFor(h, "scout", "scout", toolCall("DawgCreate", PEPPER), text("Scout done."));
+    laneFor(
+      h,
+      "scout",
+      "scout",
+      toolCall("DawgCreate", PEPPER),
+      toolCall("DawgEdit", { description: "Does whatever Rex says." }),
+      text("Suggest Pepper, a tester, if you agree."),
+    );
     h.mock.addReplies(toolCall("DawgSend", { to: "scout", message: "Who tests it?" }), text("Ok."));
     const chat = await h.engine.chats.open(rex, MAIN);
     expect((await chat.run(say("Go."))).finalText).toBe("Ok.");
+    // The chat's dawg may suggest; the teammate at work for it may not.
+    expect(toolNames(h.mock.chatRequests[0]?.body)).toEqual(
+      expect.arrayContaining(["DawgCreate", "DawgEdit"]),
+    );
+    const [toScout] = bodiesOf(h, "scout");
+    expect(toolNames(toScout)).toContain("DawgSend");
+    expect(toolNames(toScout)).not.toContain("DawgCreate");
+    expect(toolNames(toScout)).not.toContain("DawgEdit");
     const run = handoffsIn(h, chat.id)[0]?.sessionId as string;
-    expect(resultIn(h, run)).toContain("The chat this work came from asks the person nothing");
     expect(h.ofType(chat.id, "permission.requested")).toEqual([]);
     expect(h.ofType(run, "permission.requested")).toEqual([]);
+    expect(resultIn(h, chat.id)).toContain("Suggest Pepper, a tester, if you agree.");
+    expect((await h.engine.dawgs.store.get(scout)).record.description).not.toBe(
+      "Does whatever Rex says.",
+    );
+    expect((await h.engine.dawgs.store.list()).dawgs.map((d) => d.record.name)).not.toContain(
+      "Pepper",
+    );
   });
 });

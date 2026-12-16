@@ -65,7 +65,13 @@ export interface ScheduleHost {
   /** Open, with no turn or compaction running. */
   idle(): boolean;
   /** Starts a turn the engine chose to run; the note goes to the model just before it. */
-  start(input: { text: string; origin: TurnOrigin; note: string | null }): Promise<void>;
+  start(input: {
+    text: string;
+    origin: TurnOrigin;
+    note: string | null;
+    /** Phase 6, milestone 6 (last check): the prompt is the person's own words, as they gave it. */
+    persons?: boolean;
+  }): Promise<void>;
   /** Queues a note for the model at the next safe point. */
   queueNote(text: string): void;
   /** The session's scheduled prompts changed. */
@@ -473,6 +479,7 @@ export class ScheduleRunner {
         recurring: true,
         loop: "fixed",
         defaultPrompt: prompt === null,
+        persons: prompt !== null,
       },
       now,
     );
@@ -681,6 +688,7 @@ export class ScheduleRunner {
         loop: firing.loop,
       },
       note: this.#noteFor(firing, text),
+      persons: firing.persons,
     });
   }
 
@@ -727,7 +735,7 @@ export class ScheduleRunner {
     await this.#start({ text: firing.prompt, origin, note: parts.join(" ") });
   }
 
-  async #start(input: { text: string; origin: TurnOrigin; note: string | null }): Promise<void> {
+  async #start(input: Parameters<ScheduleHost["start"]>[0]): Promise<void> {
     try {
       await this.#host.start(input);
     } catch (error) {

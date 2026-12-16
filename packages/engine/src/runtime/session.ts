@@ -1698,6 +1698,11 @@ export class SessionRuntime {
        * and dawg-code's note on whose words the prompt is, written just before it.
        */
       dawgRun?: { run: DawgRun; note: string };
+      /**
+       * Phase 6, milestone 6 (last check): whether the prompt is the person's own words, as they
+       * gave it. A scheduled turn is only when this says so; false for a bare /loop's file.
+       */
+      persons?: boolean;
     } = {},
   ): Promise<{ turnId: string }> {
     this.#assertOpen();
@@ -4592,12 +4597,9 @@ export class SessionRuntime {
         ? {}
         : {
             askThePerson: (prepare, admit) => {
-              // Phase 6, milestone 6: a run's suggestion goes where its other asks go, the chat
-              // that started its chain, judged by that chat's mode and waiting no longer than them.
-              const run = this.#run;
-              if (run !== null && run.chain.target.mode() === "dontAsk") {
-                return Promise.resolve({ refused: HANDOFFS.dontSuggest });
-              }
+              // Phase 6, milestone 6 (last check): a run is offered no suggestion; one that comes
+              // anyway is refused in words, and no card is raised anywhere.
+              if (this.#run !== null) return Promise.resolve({ refused: HANDOFFS.noSuggestions });
               return askThePerson(
                 {
                   toolCallId,
@@ -4611,12 +4613,10 @@ export class SessionRuntime {
                     );
                   },
                   raise: (request) =>
-                    run === null
-                      ? this.#raise<PermissionResponse>(
-                          { kind: "permission", turnId, request },
-                          signal,
-                        )
-                      : this.#ask(request, turnId, signal),
+                    this.#raise<PermissionResponse>(
+                      { kind: "permission", turnId, request },
+                      signal,
+                    ),
                 },
                 prepare,
                 admit,
@@ -5056,7 +5056,9 @@ export class SessionRuntime {
     const mcp = (this.#confined?.now.mcp.length ?? 0) > 0 ? DAWG_MCP_TOOLS : [];
     // Milestone 6: DawgList and DawgSend, for the chat or run itself and never for what it starts.
     const team = this.#team === null ? [] : DawgHandoffs.tools;
-    this.#tools = [...dawg.tools([...own, ...agents, ...team]), ...mcp, ...PROPOSAL_TOOLS];
+    // Milestone 6 (last check): a teammate's run suggests nothing; it says so in its answer.
+    const proposals = this.#run === null ? PROPOSAL_TOOLS : [];
+    this.#tools = [...dawg.tools([...own, ...agents, ...team]), ...mcp, ...proposals];
     this.#toolMap = new Map(this.#tools.map((t) => [t.name, t] as const));
   }
 
@@ -5428,12 +5430,12 @@ export class SessionRuntime {
       host: {
         now: () => this.#ctx.clock(),
         idle: () => this.#busy === null && !this.#closed && this.#closing === null && !this.#frozen,
-        start: async ({ text, origin, note }) => {
+        start: async ({ text, origin, note, persons }) => {
           if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is running.");
           // The note goes just before the prompt, written with it (never if it never starts).
           await this.prompt(
             { content: [{ type: "text", text }] },
-            { origin, ...(note === null ? {} : { originNote: note }) },
+            { origin, persons: persons === true, ...(note === null ? {} : { originNote: note }) },
           );
         },
         queueNote: (text) => this.#queuedNotes.push({ type: "text", text }),
@@ -5628,19 +5630,23 @@ export class SessionRuntime {
 }
 
 /**
- * Phase 6, milestone 6 (review, second look): whether a turn's prompt is words the person wrote,
- * and so may read what it mentions: one a client sent, or a scheduled prompt they made with
- * `/loop` (its task has a loop kind). Never a task the model made with CronCreate (durable ones
- * too), a wake, a monitor's lines or a dawg's run.
+ * Phase 6, milestone 6 (review, second look, last check): whether a turn's prompt is words the
+ * person wrote, and so may read what it mentions: one a client sent, or a `/loop` run whose prompt
+ * is exactly the one the person gave. Never a task the model made with CronCreate (durable ones
+ * too), a prompt ScheduleWakeup wrote, a bare /loop's file (loop.md), a wake, a monitor's lines
+ * or a dawg's run.
  */
 function personsWords(options: {
   origin?: TurnOrigin;
   wake?: boolean;
   dawgRun?: unknown;
+  persons?: boolean;
 }): boolean {
-  if (options.dawgRun !== undefined || options.wake === true) return false;
+  if (options.dawgRun !== undefined || options.wake === true || options.persons === false) {
+    return false;
+  }
   const { origin } = options;
-  return origin === undefined || (origin.kind === "schedule" && origin.loop !== null);
+  return origin === undefined || (origin.kind === "schedule" && options.persons === true);
 }
 
 /** A call's arguments as an object, for hooks; `{}` when they are not one. */
