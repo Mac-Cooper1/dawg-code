@@ -113,6 +113,20 @@ describe("what it needs", () => {
     expect(work.shown(ID)?.state).toBe("needs-you");
   });
 
+  // Milestone 6 (last check): a teammate's ask, raised in this dawg's chat, is the teammate's,
+  // whatever else the request carries: never credited to this dawg.
+  it("names the teammate whose ask it is before anything the request carries", () => {
+    const { ask } = start();
+    const scout = { id: "d-scout001", name: "Scout", handle: "scout" };
+    const proposal = { by: { dawgId: scout.id, name: "Scout" }, name: "Pepper" };
+    const edit = { by: { dawgId: scout.id, name: "Scout" }, changes: {} };
+    const asked = (request: object) =>
+      ask({ kind: "permission", request: { toolName: "DawgCreate", input: {}, ...request } });
+    expect(asked({ askedBy: scout, dawg: proposal })).toBe("Scout: use DawgCreate");
+    expect(asked({ askedBy: scout, dawgEdit: edit })).toBe("Scout: use DawgCreate");
+    expect(asked({ dawg: proposal })).toBe("a new dawg");
+  });
+
   it("comes before what another of its chats is doing, and goes with its chat", () => {
     const { work, runtime, ask } = start();
     const second = chatOf("two");

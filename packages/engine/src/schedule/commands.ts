@@ -102,6 +102,11 @@ export const loopCommand: SlashCommand = {
       kind: "prompt",
       prompt: { content: [{ type: "text", text: promptText }] },
       text,
+      // Phase 6, milestone 6 (last check): a bare /loop's prompt is a file's (loop.md) or
+      // dawg-code's, never the person's words, so nothing it names is read.
+      ...(loopFile === null
+        ? {}
+        : { options: { command: { name: "loop", args: ctx.args.trim() }, persons: false } }),
     };
   },
 };
