@@ -57,6 +57,7 @@ import { HOME_DIR } from "./folders.ts";
 import type { RunAccount } from "./handoffs.ts";
 import { waitLimit } from "./handoffs.ts";
 import { DawgInbox, type InboxHold, type InboxMessage, newRunId, queuedRun } from "./inbox.ts";
+import { DawgReads } from "./reads.ts";
 
 import type { DawgRecord } from "./record.ts";
 import type { DawgRoster } from "./roster.ts";
@@ -132,11 +133,13 @@ interface Held {
   meter: RunMeter | null;
   /**
    * Why the runner ends it: the person stopped it, the engine closes, or (review) its dawg is
-   * paused and the wait it was in ran out.
+   * paused and the wait it was in ran out; milestone 13: "Pause all" was turned on while it worked.
    */
-  stopping: "person" | "closing" | "paused" | null;
+  stopping: "person" | "closing" | "paused" | "pausedAll" | null;
   /** Review: its dawg is paused, or "Pause all" is on, as the last look found. */
   paused: boolean;
+  /** Milestone 13: "Pause all" was on at the last look, so turning it on is told from its being on. */
+  pausedAll: boolean;
   /** Second look: its home as measured when it was let start; null for one brought back. */
   measured: HomeMeasure | null;
   limit: DawgRunLimit | null;
@@ -150,6 +153,8 @@ export class DawgRunner {
   readonly #host: RunnerHost;
   readonly #inbox: DawgInbox;
   readonly #activity: DawgActivity;
+  /** Milestone 13: which reports the person has read. */
+  readonly #reads: DawgReads;
   readonly #slots: number;
   readonly #lookMs: number;
   readonly #tickMs: number | undefined;
@@ -182,6 +187,7 @@ export class DawgRunner {
     this.#host = host;
     this.#inbox = new DawgInbox({ store: host.store, dataRoot: host.dataRoot, now: host.now });
     this.#activity = new DawgActivity((dawgId) => host.store.folder(dawgId));
+    this.#reads = new DawgReads((dawgId) => host.store.folder(dawgId), this.#activity);
     this.#slots = Math.max(1, Math.floor(options.slots ?? 1));
     this.#lookMs = options.lookMs ?? RUNNER_LOOK_MS;
     this.#tickMs = options.tickMs;
@@ -200,6 +206,11 @@ export class DawgRunner {
 
   get activity(): DawgActivity {
     return this.#activity;
+  }
+
+  /** Milestone 13: which reports the person has read, for the roster too. */
+  get reads(): DawgReads {
+    return this.#reads;
   }
 
   /** Starts running the dawgs' inboxes in this process, until `close`. */
@@ -244,10 +255,33 @@ export class DawgRunner {
       }
     }
     if (held !== undefined) working.unshift({ ...held.info });
-    const ended = (await this.#activity.back(dawgId, { limit })).map((line) =>
-      runOfLine(dawgId, line),
+    // Milestone 13: and whether the person has opened each report.
+    const read = await this.#reads.read(dawgId);
+    const ended = (await this.#activity.back(dawgId, { limit })).map((line) => ({
+      ...runOfLine(dawgId, line),
+      read: read.has(line.runId),
+    }));
+    const unended = [...queued.reverse(), ...working].map((run) => ({ ...run, read: false }));
+    return [...unended, ...ended].slice(0, limit);
+  }
+
+  /**
+   * Milestone 13: `dawg.markRead`. Only runs that ended, among those `dawg.runs` lists, are
+   * marked; each one marked now is told again, read.
+   */
+  async markRead(dawgId: string, runIds: readonly string[]): Promise<void> {
+    await this.#host.store.get(dawgId);
+    const lines = await this.#activity.back(dawgId, { limit: DAWG_RUN_LIMITS.listed });
+    const before = await this.#reads.read(dawgId);
+    const wanted = new Set(runIds);
+    const marked = lines.filter(({ runId }) => wanted.has(runId) && !before.has(runId));
+    if (marked.length === 0) return;
+    await this.#reads.mark(
+      dawgId,
+      marked.map(({ runId }) => runId),
     );
-    return [...queued.reverse(), ...working, ...ended].slice(0, limit);
+    for (const line of marked) this.#tell(dawgId, { ...runOfLine(dawgId, line), read: true });
+    this.#host.roster.workChanged();
   }
 
   /** `dawg.stop`. False when it ended already, or another process holds it. */
@@ -271,12 +305,18 @@ export class DawgRunner {
         if (message === undefined) return false;
         if ((await this.#inbox.started(dawgId, runId)) !== null) return false;
         const now = this.#host.now();
-        await this.#report(dawgId, message, {
-          sessionId: null,
-          startedAt: null,
-          endedAt: now,
-          report: emptyReport("stopped", null, RUNS.stoppedBeforeStart),
-        });
+        // Milestone 13: the person's own act, so its report is read from the start.
+        await this.#report(
+          dawgId,
+          message,
+          {
+            sessionId: null,
+            startedAt: null,
+            endedAt: now,
+            report: emptyReport("stopped", null, RUNS.stoppedBeforeStart),
+          },
+          true,
+        );
         return true;
       } finally {
         await own?.release();
@@ -379,7 +419,13 @@ export class DawgRunner {
           report,
         };
         await this.#activity.append(dawgId, line).catch(() => {});
-        this.#tell(dawgId, runOfLine(dawgId, { v: 1, ...line }));
+        // Milestone 13: its answer is in the sender's chat, so its report is read from the start.
+        const read = await this.#reads.mark(dawgId, [runId]).then(
+          () => true,
+          () => false,
+        );
+        this.#tell(dawgId, { ...runOfLine(dawgId, { v: 1, ...line }), read });
+        this.#host.roster.workChanged();
         await this.#prune(dawgId);
       },
     };
@@ -487,6 +533,11 @@ export class DawgRunner {
         () => null,
       );
       held.paused = paused(record);
+      // Milestone 13 (the approved design): turning "Pause all" on stops a run at work where it
+      // is. One that waits on the person keeps its ask open; an answer carries it on, as theirs.
+      const all = settings.pauseAll === true;
+      if (all && !held.pausedAll) this.#stopForPauseAll(held);
+      held.pausedAll = all;
     }
     const candidates: { dawgId: string; first: InboxMessage }[] = [];
     for (const dawgId of await store.ids().catch(() => [] as string[])) {
@@ -635,6 +686,13 @@ export class DawgRunner {
     return measured;
   }
 
+  /** Milestone 13: "Pause all" was turned on while the run worked: it stops where it is. */
+  #stopForPauseAll(held: Held): void {
+    if (held.stopping !== null || held.session === null || held.info.status !== "working") return;
+    held.stopping = "pausedAll";
+    held.session.interrupt();
+  }
+
   /** A dawg's messages wait at a limit until `ms` from now, and the roster says why meanwhile. */
   #hold(dawgId: string, ms: number, shown: { state: Dawg["state"]; stateDetail: string }): void {
     this.#blocked.set(dawgId, Date.now() + ms);
@@ -668,6 +726,7 @@ export class DawgRunner {
       meter: null,
       stopping: null,
       paused: false,
+      pausedAll: false,
       limit: null,
       parked: false,
       notRun: [],
@@ -698,6 +757,9 @@ export class DawgRunner {
     const { record } = await store.get(dawgId);
     const { settings } = await store.settings();
     held.paused = record.paused || settings.pauseAll === true;
+    held.pausedAll = settings.pauseAll === true;
+    // Milestone 13: paused while it was being let start: nothing starts, and its message waits.
+    if (started === null && held.paused) return;
     const budgets = budgetsOf(record, settings, this.#host.askWaitMs);
     const today = await this.#activity.since(dawgId, startOfDay(now()));
     const home = `${store.folder(dawgId)}/${HOME_DIR}`;
@@ -706,7 +768,9 @@ export class DawgRunner {
     // From the moment its report is being written, the run is over: nothing stops it again.
     const end = (ended: Ended) => {
       held.info = { ...held.info, status: "ended" };
-      return this.#report(dawgId, message, ended);
+      // Milestone 13: stopped by the person's own act, its report is read from the start.
+      const theirs = held.stopping === "person" || held.stopping === "pausedAll";
+      return this.#report(dawgId, message, ended, theirs);
     };
 
     const unattended: UnattendedRun = {
@@ -941,6 +1005,7 @@ export class DawgRunner {
     if (held.stopping === "person") return ended("stopped", null, RUNS.stoppedByPerson);
     if (held.stopping === "closing") return ended("stopped", null, RUNS.stoppedByClosing);
     if (held.stopping === "paused") return ended("stopped", null, RUNS.stoppedPaused);
+    if (held.stopping === "pausedAll") return ended("stopped", null, RUNS.stoppedPausedAll);
     if (failed !== null) return ended("failed", null, RUNS.couldNotStart(failed));
     // Review: each way a turn ends without a word from it, said as it is.
     if (outcome === null) return ended("stopped", null, RUNS.noOutcome);
@@ -963,8 +1028,11 @@ export class DawgRunner {
     return base;
   }
 
-  /** The run's line in its dawg's activity, its work log, and its message gone from the inbox. */
-  async #report(dawgId: string, message: InboxMessage, ended: Ended): Promise<void> {
+  /**
+   * The run's line in its dawg's activity, its work log, and its message gone from the inbox.
+   * Milestone 13: `read` when the person ended it themselves, so its report is read already.
+   */
+  async #report(dawgId: string, message: InboxMessage, ended: Ended, read = false): Promise<void> {
     const line = {
       runId: message.id,
       sessionId: ended.sessionId,
@@ -992,7 +1060,15 @@ export class DawgRunner {
       await this.#activity.append(dawgId, line).catch(() => {});
     }
     await this.#inbox.done(dawgId, message);
-    this.#tell(dawgId, runOfLine(dawgId, { v: 1, ...line }));
+    const marked =
+      read &&
+      (await this.#reads.mark(dawgId, [message.id]).then(
+        () => true,
+        () => false,
+      ));
+    this.#tell(dawgId, { ...runOfLine(dawgId, { v: 1, ...line }), read: marked });
+    // Milestone 13: the roster says a report waits to be read, or no longer.
+    this.#host.roster.workChanged();
   }
 
   /** Run transcripts beyond the last 200, and older than 90 days, go. Never throws. */
@@ -1008,8 +1084,9 @@ export class DawgRunner {
       .catch(() => {});
   }
 
+  /** Milestone 13: a run not ended is unread; one that ended says whether it was read. */
   #tell(dawgId: string, info: DawgRunInfo): void {
-    this.#host.roster.runUpdated(dawgId, info);
+    this.#host.roster.runUpdated(dawgId, { ...info, read: info.read ?? false });
   }
 }
 

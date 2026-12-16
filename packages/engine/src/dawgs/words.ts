@@ -619,6 +619,8 @@ export const RUNS = {
   noOutcome: "Its turn ended, and dawg-code could not tell how.",
   stoppedPaused:
     "It was paused while it waited on you, and nobody answered in time, so it stopped there.",
+  /** Milestone 13: "Pause all" stops a run at work (the approved design, 2026-12-16). */
+  stoppedPausedAll: "You paused all dawgs, so it stopped where it was.",
   couldNotStart: (why: string) => `It could not run: ${why}`,
   noAnswer: "It ended with an error and no answer.",
   formUnanswered: "fill in a form",
@@ -675,6 +677,16 @@ export const RUNS = {
         return "It stopped at its limit of requests to the model in a run.";
     }
   },
+} as const;
+
+/**
+ * Milestone 13: a resting dawg's line on the roster while a report of its waits to be read. Never
+ * the report's own words, which are a model's.
+ */
+export const REPORTS = {
+  toRead: "A report to read",
+  atALimit: "Stopped at a limit",
+  couldNotFinish: "A run could not finish",
 } as const;
 
 /** Milestone 12: `dawg dawgs send`. */

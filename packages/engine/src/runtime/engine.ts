@@ -288,6 +288,8 @@ export class Engine {
       options.dawgRuns,
     );
     this.chats.useRunner(this.runner);
+    // Phase 6, milestone 13: a resting dawg with a report to read says so on the roster.
+    this.dawgs.followReports(this.runner.reads);
   }
 
   /** Events of every session open in this engine. Returns a function that stops them. */

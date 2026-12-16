@@ -12,7 +12,7 @@ import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { laneFor } from "./__fixtures__/handoffs.ts";
 import { askIn, reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
 import { type HomeMeasure, measureHome } from "./budgets.ts";
-import { RUNS } from "./words.ts";
+import { REPORTS, RUNS } from "./words.ts";
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -106,7 +106,10 @@ describe("one dawg", () => {
     await h.engine.dawgs.store.setSettings({ pauseAll: false });
     expect((await reportOf(h, rex, forRex.runId)).report.answer).toBe("Rex is back.");
     expect((await reportOf(h, scout, forScout.runId)).report.answer).toBe("Scout is back.");
-    expect((await stateOf(rex))?.state).toBe("resting");
+    // Milestone 13: resting, with its report to read.
+    await vi.waitFor(async () =>
+      expect(await stateOf(rex)).toMatchObject({ state: "finished", stateDetail: REPORTS.toRead }),
+    );
   });
 });
 

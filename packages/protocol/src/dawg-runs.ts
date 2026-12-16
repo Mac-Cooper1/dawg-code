@@ -132,6 +132,11 @@ export const DawgRunInfoSchema = z.object({
   endedAt: TimestampSchema.nullable(),
   /** Set once it has ended. */
   report: DawgRunReportSchema.nullable(),
+  /**
+   * Added (milestone 13, dawg-activity.ts): the person has opened its report. False until it has
+   * ended. Absent from an older engine, which keeps no such mark.
+   */
+  read: z.boolean().optional(),
 });
 export type DawgRunInfo = z.infer<typeof DawgRunInfoSchema>;
 
