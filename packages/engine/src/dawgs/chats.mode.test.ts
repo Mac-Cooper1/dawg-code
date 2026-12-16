@@ -74,7 +74,12 @@ describe("a dawg's mode", () => {
   });
 
   it("is not changed by a hook", async () => {
-    h = await startChats([toolCall("Bash", { command: "touch hi" }), text("Done.")], answering);
+    // A call that asks in a dawg's chat with or without its sandbox (milestone 3): a host it was
+    // not granted. The person's hook answers yes and asks for another mode; neither counts.
+    h = await startChats(
+      [toolCall("WebFetch", { url: "https://example.com/", prompt: "Read it" }), text("Done.")],
+      answering,
+    );
     const decision = {
       hookSpecificOutput: {
         hookEventName: "PermissionRequest",
@@ -90,8 +95,11 @@ describe("a dawg's mode", () => {
     await writeFile(path.join(h.home, ".dawg", "settings.json"), JSON.stringify({ hooks }));
     const id = await h.make();
     const chat = await h.engine.chats.open(id, MAIN);
-    await chat.run(say("Say hi"));
-    expect(h.ofType(chat.id, "tool.finished")[0]?.payload.outcome).toBe("success");
+    const turn = chat.run(say("Read the page"));
+    // The person is still asked, and says no: nothing is fetched.
+    chat.respondPermission(await requestOf(chat, "permission.requested"), { behavior: "deny" });
+    await turn;
+    expect(h.ofType(chat.id, "tool.finished")[0]?.payload.outcome).toBe("denied");
     expect([chat.mode, await recordMode(id)]).toEqual(["default", "default"]);
   });
 
@@ -149,7 +157,8 @@ describe("the roster while chats work", () => {
     h = await startChats(
       [
         toolCall("Read", { file_path: "notes.md" }),
-        toolCall("Bash", { command: "rm -rf secret-name" }),
+        // Milestone 3: a command the sandbox holds runs unasked; one on a protected name asks.
+        toolCall("Bash", { command: "rm -rf .git/secret-name" }),
         text("Done."),
       ],
       answering,
@@ -183,7 +192,11 @@ describe("the roster while chats work", () => {
   });
 
   it("still says what a chat waits for after a relaunch, until it is answered elsewhere", async () => {
-    h = await startChats([toolCall("Bash", { command: "touch hi" }), text("Done.")], answering);
+    // Milestone 3: a protected name, since a command the sandbox holds runs unasked.
+    h = await startChats(
+      [toolCall("Bash", { command: "touch .mcp.json" }), text("Done.")],
+      answering,
+    );
     const id = await h.make();
     const chat = await h.engine.chats.open(id, MAIN);
     void chat.prompt(say("Say hi"));
@@ -224,7 +237,11 @@ describe("the roster while chats work", () => {
   });
 
   it("puts a paused dawg back to paused when its chat is done", async () => {
-    h = await startChats([toolCall("Bash", { command: "touch hi" }), text("No.")], answering);
+    // Milestone 3: a protected name, since a command the sandbox holds runs unasked.
+    h = await startChats(
+      [toolCall("Bash", { command: "touch .mcp.json" }), text("No.")],
+      answering,
+    );
     const id = await h.make();
     await h.engine.dawgs.store.update(id, { paused: true });
     const chat = await h.engine.chats.open(id, MAIN);

@@ -1,4 +1,3 @@
-import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { ToolContext, ToolDefinition, ToolOutput } from "../../contracts/index.ts";
 import { withDiagnostics } from "../../lsp/after-edit.ts";
@@ -16,6 +15,7 @@ import {
   hashBytes,
   LINE_NUMBER_SEPARATOR,
   lineEndingStats,
+  makeParents,
   plural,
   probePath,
   REPLACEMENT_CHAR,
@@ -184,7 +184,8 @@ async function writePath(
   if (probe.kind === "missing") {
     const parent = path.dirname(filePath);
     try {
-      await mkdir(parent, { recursive: true });
+      // Phase 6, milestone 3: a dawg's through its sandbox.
+      await makeParents(ctx, parent);
     } catch (error) {
       const code = errorCode(error);
       if (code === "EEXIST" || code === "ENOTDIR") {

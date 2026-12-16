@@ -39,7 +39,7 @@ import {
   type Stream,
 } from "@agentclientprotocol/sdk/unstable";
 import { loadSettings } from "@dawg/compat";
-import type { ClientAccess } from "@dawg/engine";
+import { type ClientAccess, GRANTS } from "@dawg/engine";
 import {
   type Client,
   type CompatItem,
@@ -358,6 +358,12 @@ export function serveAcp(stream: Stream, deps: AcpAgentDeps): AcpAgent {
     hold: boolean,
     approved: string | null,
   ): Promise<AcpSession> => {
+    // Phase 6, milestone 3: a chat with a dawg is not opened in an editor, whose files and
+    // terminal would skip its sandbox; ACP for dawgs is left for later.
+    if (snapshot.session.dawg !== undefined) {
+      await deps.closeSession(snapshot.session.id).catch(() => {});
+      throw new RequestError(-32602, GRANTS.noEditor);
+    }
     const session = new AcpSession(sessionDeps(), snapshot, await allowedModes(snapshot));
     session.setModelChoices(await models());
     if (hold) session.holdLiveEvents();

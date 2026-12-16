@@ -51,8 +51,13 @@ export function mcpTool(server: string, fullName: string, tool: Tool, mcp: Sessi
     ),
     inputSchema: inputSchemaOf(tool),
     readOnly: tool.annotations?.readOnlyHint === true,
-    // Nothing the engine can judge inside: rules match the tool's name, as documented.
-    permission: () => ({ kind: "other", specifier: null }),
+    // Nothing the engine can judge inside: rules match the tool's name, as documented. Phase 6,
+    // milestone 3: and whether its server marks it read-only, which outside text does not stop.
+    permission: () => ({
+      kind: "other",
+      specifier: null,
+      ...(tool.annotations?.readOnlyHint === true ? { readOnly: true } : {}),
+    }),
     execute: (input, ctx) => mcp.callTool(server, tool.name, input, ctx),
   };
   return definition;

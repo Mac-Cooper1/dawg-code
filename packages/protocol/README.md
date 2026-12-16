@@ -134,6 +134,8 @@ or forked on this connection; a connection receives events for the sessions it h
 | `dawg.setInstructions` *added* | Replaces a dawg's instructions (at most 32 KB) | `dawgId`, `instructions` | `dawg` |
 | `dawg.delete` *added* | Deletes a dawg's whole folder for good, one that cannot be read too | `dawgId` | `{}` |
 | `dawg.startingRoles` *added* | The roles that come with dawg-code | none | `roles: {id, role, description, instructions, tools}[]` |
+| `dawg.grant` *added* | Lets a dawg touch one more thing beside its own folder (Phase 6, milestone 3: `dawg-grants.ts`). Only the person gives one | `dawgId`, `grant`: `{kind: "folder", path, write?}`, `{kind: "host", host}` (a name or `*.name`) or `{kind: "mcp", server}` (one in the person's `~/.dawg/mcp.json`) | `grants: DawgGrants` (`folders: {path, access read/write, broken}`, `hosts`, `mcp`). `InvalidParams` with the reason for one refused (a home folder, credentials, the data folder, an address) |
+| `dawg.revoke` *added* | Takes one back; the dawg's chats stop using it from their next call | as `dawg.grant`; a folder with `write` keeps reading | `grants` |
 
 `SessionSnapshot` is `session: SessionSummary`, `modelInfo`, `additionalDirectories`, `tasks`,
 `usage` (null before the first request), `pending` (unanswered permission/question/plan/elicitation requests,

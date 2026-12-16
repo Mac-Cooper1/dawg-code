@@ -65,6 +65,11 @@ The roster's events (Phase 6, `../dawgs/host-handlers.ts`) belong to no session.
 them from its first `dawg.watch` until it closes, and one that never asked gets none. The answer's
 list is taken in the same step as the connection joins, and events wait until that answer is sent.
 
+`dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
+(`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their
+next call. `dawg.get` answers with the grants, a folder that is gone or became a link marked
+`broken`. A refusal is `InvalidParams`, its message the reason for the person.
+
 ## Errors
 
 Runtime errors keep their protocol code (`SessionNotFound`, `SessionBusy`, `InvalidState`,

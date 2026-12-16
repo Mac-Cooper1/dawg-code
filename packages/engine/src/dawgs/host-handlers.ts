@@ -62,6 +62,8 @@ type DawgHandlers = Pick<
   | "dawg.setInstructions"
   | "dawg.delete"
   | "dawg.startingRoles"
+  | "dawg.grant"
+  | "dawg.revoke"
 >;
 
 export function dawgHandlers(
@@ -77,7 +79,9 @@ export function dawgHandlers(
     "dawg.get": async ({ dawgId }) => {
       const dawg = roster.show(await store.get(dawgId));
       const { text, problem } = await store.instructions(dawgId);
-      return { dawg, instructions: text, instructionsProblem: problem };
+      // Milestone 3: and what it may touch beside its own folder.
+      const grants = await chats.grants(dawgId);
+      return { dawg, instructions: text, instructionsProblem: problem, grants };
     },
     "dawg.create": async (params) => {
       const dawg = roster.show(await store.create(params));
@@ -105,5 +109,8 @@ export function dawgHandlers(
       return {};
     },
     "dawg.startingRoles": () => ({ roles: [...STARTING_ROLES] }),
+    // Milestone 3: only the person gives a grant, or takes one back (./grants.ts).
+    "dawg.grant": async ({ dawgId, grant }) => ({ grants: await chats.grant(dawgId, grant) }),
+    "dawg.revoke": async ({ dawgId, grant }) => ({ grants: await chats.revoke(dawgId, grant) }),
   };
 }

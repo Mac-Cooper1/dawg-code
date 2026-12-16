@@ -101,7 +101,15 @@ describe("tools", () => {
     expect(first).toEqual(expect.arrayContaining(["Read", "ToolSearch", "CallMcpTool"]));
     expect(first).not.toContain("mcp__notes__count");
     expect(first).not.toContain("Bash");
-    expect(results(messages)).toEqual([{ isError: false, text: "3 notes" }]);
+    // Phase 6, milestone 3: what the server said reaches the model as data.
+    expect(results(messages)).toEqual([
+      {
+        isError: false,
+        text: expect.stringMatching(
+          /<(mcp-result-[0-9a-f]{12}) server="notes" tool="count">\n3 notes\n<\/\1>$/,
+        ),
+      },
+    ]);
   });
 
   it("runs no skill's shell commands when Bash is left out, with a note in their place", async () => {

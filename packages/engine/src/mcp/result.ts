@@ -4,10 +4,14 @@
  * the conversation is saved whole to the session's `tool-results/` folder and replaced by its
  * start and the file's path, as Claude Code does (code.claude.com/docs/en/mcp, "MCP output
  * limits": more than 50,000 characters, or more than `MAX_MCP_OUTPUT_TOKENS`, default 25,000).
+ *
+ * Phase 6, milestone 3: the server's text reaches the model as data, in one wrapper that nothing in
+ * it can close (./as-data.ts), with images after it. The card and the saved file keep it as it was.
  */
 import type { ContentPart, McpDisplay } from "@dawg/protocol";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import type { ToolContext, ToolOutput } from "../contracts/tools.ts";
+import { mcpResultAsData } from "./as-data.ts";
 
 /** Characters of text an MCP result may put in the conversation (Claude Code's threshold). */
 export const MCP_RESULT_MAX_CHARS = 50_000;
@@ -87,6 +91,8 @@ export async function toolOutput(
     texts.push(text);
   }
   const isError = result.isError === true;
+  // What the server said, if anything: as data. Nothing said is said in dawg-code's words.
+  const fromServer = parts.length > 0;
   if (parts.length === 0) {
     const text = isError ? "The tool failed and said nothing more." : "The tool returned nothing.";
     parts.push({ type: "text", text });
@@ -97,26 +103,29 @@ export async function toolOutput(
     .filter((p): p is Extract<ContentPart, { type: "text" }> => p.type === "text")
     .map((p) => p.text)
     .join("\n");
-  let content = parts;
+  const pictures = parts.filter((p) => p.type === "image");
+  const asData = (text: string, note = ""): ContentPart[] => [
+    {
+      type: "text",
+      text: `${fromServer ? mcpResultAsData({ ...info, isError }, text) : text}${note === "" ? "" : `\n\n${note}`}`,
+    },
+    ...pictures,
+  ];
+  let content = asData(whole);
   let savedTo: string | null = null;
   if (!isError && whole.length > info.maxChars) {
     const size = whole.length.toLocaleString("en-US");
     try {
       savedTo = await ctx.saveOutput(`mcp-${info.server}-${info.tool}.txt`, whole);
-      content = [
-        {
-          type: "text",
-          text: `${whole.slice(0, MCP_RESULT_PREVIEW_CHARS)}\n\n[The whole result is ${size} characters, more than an MCP result may put in the conversation. It was saved to ${savedTo}. Read it in parts with Read (offset and limit), or search it with Grep.]`,
-        },
-        ...parts.filter((p) => p.type === "image"),
-      ];
+      content = asData(
+        whole.slice(0, MCP_RESULT_PREVIEW_CHARS),
+        `[The whole result is ${size} characters, more than an MCP result may put in the conversation. It was saved to ${savedTo}. Read it in parts with Read (offset and limit), or search it with Grep.]`,
+      );
     } catch (error) {
-      content = [
-        {
-          type: "text",
-          text: `${whole.slice(0, info.maxChars)}\n\n[The result was cut at ${info.maxChars.toLocaleString("en-US")} of ${size} characters and could not be saved (${error instanceof Error ? error.message : String(error)}).]`,
-        },
-      ];
+      content = asData(
+        whole.slice(0, info.maxChars),
+        `[The result was cut at ${info.maxChars.toLocaleString("en-US")} of ${size} characters and could not be saved (${error instanceof Error ? error.message : String(error)}).]`,
+      ).filter((p) => p.type === "text");
     }
   }
   const shown = texts.join("\n");

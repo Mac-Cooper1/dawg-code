@@ -6,7 +6,7 @@
  * pattern names one, since their contents are never what a search for project files wants.
  */
 import type { Dirent, Stats } from "node:fs";
-import { lstat, readdir, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { SearchDisplay } from "@dawg/protocol";
 import picomatch from "picomatch";
@@ -17,6 +17,8 @@ import type {
   ToolOutput,
   ToolProbeContext,
 } from "../../contracts/tools.ts";
+import { commandLine, runInside } from "../../sandbox/inside.ts";
+import { confinedSandbox, type SessionSandbox } from "../../sandbox/session.ts";
 
 export interface GlobInput {
   pattern: string;
@@ -111,8 +113,13 @@ export const globTool: ToolDefinition<GlobInput> = {
 
     // Files a deny rule forbids reading are left out silently, as if they did not exist.
     const denied = ctx.readDenied;
+    // Phase 6, milestone 3 (review): a dawg's folders are looked through in its sandbox.
+    const inside = confinedSandbox(ctx);
     if (plan.literal !== null) {
-      const info = await stat(plan.literal).catch(() => null);
+      const info =
+        inside === null
+          ? await stat(plan.literal).catch(() => null)
+          : await statInside(inside, plan.literal, ctx.signal);
       if (!info?.isFile() || denied?.(plan.literal)) {
         return {
           content: [{ type: "text", text: `No files found matching ${input.pattern}.` }],
@@ -124,13 +131,15 @@ export const globTool: ToolDefinition<GlobInput> = {
 
     const limit = Math.max(1, ctx.limits.globMaxResults);
     const timeLimitMs = ctx.limits.searchTimeoutMs;
-    const result = await walk(plan, {
+    const options = {
       limit,
       signal: ctx.signal,
       timeLimitMs,
       denied,
-      status: (message) => ctx.progress({ kind: "status", message }),
-    });
+      status: (message: string) => ctx.progress({ kind: "status", message }),
+    };
+    const result =
+      inside === null ? await walk(plan, options) : await walkInside(inside, plan, options);
     if (result.total === 0) {
       const text = result.timedOut
         ? `No files found matching ${input.pattern} before the search stopped after ${seconds(timeLimitMs)}. Narrow the path or pattern.`
@@ -252,6 +261,116 @@ async function walk(
   if (timedOut) await Promise.allSettled(active);
   if (signal.aborted) throw signal.reason ?? new Error("aborted");
   return { top: sortMatches(top).slice(0, limit), total, timedOut };
+}
+
+/**
+ * Phase 6, milestone 3 (review): the walk, made by a small program in a dawg's sandbox. It lists
+ * each file under the root with its modification time; what matches is chosen here, as `walk`
+ * chooses. A folder swapped for a link meanwhile leads only where the dawg's commands may read.
+ */
+const WALK_INSIDE = `const fs = require("fs"), p = require("path");
+const a = JSON.parse(process.argv[1]);
+const out = (rel, m) => process.stdout.write(JSON.stringify([rel, m]) + "\\n");
+if (a.literal !== null) {
+  try { const s = fs.statSync(a.literal); out(s.isFile() ? "file" : "other", s.mtimeMs); } catch {}
+  process.exit(0);
+}
+const vcs = new Set(a.vcs), named = new Set(a.named), q = [[a.root, "", 1]];
+while (q.length > 0) {
+  const [dir, rel, depth] = q.shift();
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+  for (const e of entries) {
+    const r = rel ? rel + "/" + e.name : e.name, f = p.join(dir, e.name);
+    if (e.isDirectory()) {
+      if (a.maxDepth >= 0 && depth >= a.maxDepth) continue;
+      if (vcs.has(e.name) && !named.has(e.name)) continue;
+      q.push([f, r, depth + 1]);
+      continue;
+    }
+    let s = null;
+    if (e.isSymbolicLink()) {
+      try { s = fs.statSync(f); } catch {}
+      if (s && s.isDirectory()) continue;
+      if (!s) { try { s = fs.lstatSync(f); } catch {} }
+    } else {
+      try { s = fs.lstatSync(f); } catch {}
+    }
+    if (s) out(r, s.mtimeMs);
+  }
+}`;
+
+function walkProgram(argument: object): string {
+  const node = process.execPath;
+  return `ELECTRON_RUN_AS_NODE=1 exec ${commandLine([node, "-e", WALK_INSIDE, JSON.stringify(argument)])}`;
+}
+
+async function statInside(
+  inside: SessionSandbox,
+  file: string,
+  signal: AbortSignal,
+): Promise<{ isFile(): boolean } | null> {
+  const node = await realpath(process.execPath).catch(() => process.execPath);
+  const ran = await runInside(inside, walkProgram({ literal: file }), {
+    what: "(looking for a file)",
+    run: { writes: [], reads: [node, ...(await inside.approvedReads(file))] },
+    signal,
+    maxBytes: 4096,
+  });
+  const line = ran.out.toString("utf8").trim();
+  if (line === "") return null;
+  const [kind] = JSON.parse(line) as [string, number];
+  return { isFile: () => kind === "file" };
+}
+
+async function walkInside(
+  inside: SessionSandbox,
+  plan: GlobPlan,
+  options: {
+    limit: number;
+    signal: AbortSignal;
+    timeLimitMs: number;
+    denied: ((absolutePath: string) => boolean) | undefined;
+    status: (message: string) => void;
+  },
+): Promise<WalkResult> {
+  const { limit, signal, timeLimitMs, denied } = options;
+  const matcher = picomatch(plan.glob, { dot: true });
+  const segments = plan.glob.split("/");
+  const maxDepth = segments.some((s) => s.includes("**")) ? -1 : segments.length;
+  const named = segments.filter((s) => VCS_DIRS.has(s));
+  const node = await realpath(process.execPath).catch(() => process.execPath);
+  let top: Match[] = [];
+  let total = 0;
+  let partial = "";
+  const take = (line: string) => {
+    if (line === "") return;
+    const [rel, mtimeMs] = JSON.parse(line) as [string, number];
+    const full = path.join(plan.root, rel);
+    if (!matcher(rel) || denied?.(full)) return;
+    total += 1;
+    top.push({ path: full, mtimeMs });
+    if (top.length >= limit * 4) top = sortMatches(top).slice(0, limit);
+  };
+  const ran = await runInside(
+    inside,
+    walkProgram({ literal: null, root: plan.root, maxDepth, named, vcs: [...VCS_DIRS] }),
+    {
+      what: "(looking for files)",
+      run: { writes: [], reads: [node, ...(await inside.approvedReads(plan.root))] },
+      signal,
+      timeoutMs: timeLimitMs,
+      onOutput: (chunk) => {
+        const lines = (partial + chunk.toString("utf8")).split("\n");
+        partial = lines.pop() ?? "";
+        for (const line of lines) take(line);
+        return undefined;
+      },
+    },
+  );
+  if (ran.code !== null) take(partial);
+  if (signal.aborted) throw signal.reason ?? new Error("aborted");
+  return { top: sortMatches(top).slice(0, limit), total, timedOut: ran.code === null };
 }
 
 /** Newest first; ties broken by path so the order is stable. */
