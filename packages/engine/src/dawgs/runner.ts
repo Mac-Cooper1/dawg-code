@@ -536,7 +536,9 @@ export class DawgRunner {
     let outcome: TurnOutcome | null = null;
     let failed: string | null = null;
     try {
-      if (started === null) {
+      // Stopped, or the engine closing, while its session opened: its turn never starts.
+      if (held.stopping !== null) outcome = null;
+      else if (started === null) {
         const { turnId } = await session.prompt(
           { content: [{ type: "text", text: message.message }] },
           { dawgRun: { run: message.run, note: unattended.note } },

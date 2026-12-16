@@ -14,6 +14,7 @@ dawg plugin <command>            install and manage plugins and marketplaces
 dawg dawgs <command>             make, list, change and delete dawgs
 dawg dawgs chat <handle>         talk with a dawg
 dawg dawgs grant <handle> ...    let a dawg read a folder, reach a host or use an MCP server
+dawg dawgs send <handle> <text>  leave a message a dawg works on with nobody watching
 dawg auto-mode <command>         show, review and reset auto mode's rules
 ```
 
@@ -390,6 +391,18 @@ that runs `dawg dawgs` to change a dawg is asked about every time, whatever rule
 Exit code 0 when done (also a declined `rm`), 2 for bad usage, a name or a handle that cannot be
 used, or an unknown dawg, 1 when a dawg cannot be used (made by a newer dawg-code, or broken), there
 are 24 already, or the disk refused, 130 for Ctrl+C at a question.
+
+## `dawg dawgs send`
+
+`dawg dawgs send <handle> <message>` leaves a message in a dawg's inbox (Phase 6, milestone 12). No
+engine starts: the message is a file under `$DAWG_HOME/dawgs/<id>/inbox/`, and the app's engine,
+while the app is open (with a window or without), makes it a run: a session of the dawg's own in its
+`runs/`, in its home, under its mode, rules, grants and limits, with nobody watching. Its report is a
+line of the dawg's `activity.jsonl`. Words after the handle are the message; `-` reads it from
+standard input (at most 20,000 characters). `--json` prints the run (`DawgRunInfo`). The message is
+not the person's word to the dawg: it approves nothing, and nothing it mentions is read. A paused
+dawg, or "Pause all", keeps it waiting, and the command says so. `--wait`, which waits for the
+report, is milestone 19's. Exit codes as `dawg dawgs`.
 
 ## `dawg dawgs chat`
 
