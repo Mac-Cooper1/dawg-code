@@ -15,6 +15,7 @@ import type {
   Usage,
 } from "../common.ts";
 import { PROTOCOL_VERSION } from "../common.ts";
+import type { DawgGroup } from "../dawg-groups.ts";
 import type { DawgEditProposal, DawgProposal } from "../dawg-proposals.ts";
 import type { DawgMemoryChange } from "../dawg-memory.ts";
 import type { Dawg, DawgStartingRole, UnreadableDawg } from "../dawgs.ts";
@@ -876,6 +877,32 @@ const memoryChange: DawgMemoryChange = {
   cannotUndo: null,
 };
 const noteVersion = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+/** Phase 6, milestone 7: a group chat of three, paused after its third round. */
+export const dawgGroup: DawgGroup = {
+  id: "g-4h8k2m0p",
+  name: "Release",
+  members: [dawg.id, "d-00000002", "d-00000003"],
+  lead: dawg.id,
+  answers: "lead",
+  limits: { rounds: 3, turns: 8 },
+  sessionId: "s-group",
+  state: "paused",
+  stateDetail: "Paused after 3 rounds",
+  pause: { limit: "rounds", count: 3 },
+  readOnly: false,
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_000,
+};
+const groupBase = { groupId: dawgGroup.id, seq: 1, time: 1_700_000_000_000 };
+/** The group chat's session, as `dawg.group.open` answers. */
+const groupChat: SessionSummary = {
+  ...summary,
+  id: "s-group",
+  cwd: "/Users/me/.dawg/dawgs/groups/g-4h8k2m0p",
+  projectDir: "/Users/me/.dawg/dawgs/groups/g-4h8k2m0p",
+  group: { id: dawgGroup.id, pause: { limit: "rounds", count: 3 } },
+};
 const dawgSamples = {
   "dawg.list": {
     params: {},
@@ -1089,6 +1116,58 @@ const dawgSamples = {
     result: { grants: { ...dawgGrants, hosts: [] } },
     badParams: { dawgId: dawg.id, grant: { kind: "address", host: "10.0.0.1" } },
     badResult: {},
+  },
+  // Milestone 7: group chats (dawg-groups.ts).
+  "dawg.group.list": {
+    params: {},
+    result: {
+      groups: [dawgGroup],
+      unreadable: [
+        {
+          id: "g-00000009",
+          problem: "newer" as const,
+          message: "Made by a newer dawg-code.",
+          name: "Launch",
+        },
+      ],
+    },
+    badParams: [],
+    badResult: { groups: [{ ...dawgGroup, id: "release" }], unreadable: [] },
+  },
+  "dawg.group.create": {
+    params: {
+      name: "Release",
+      members: [dawg.id, "d-00000002", "d-00000003"],
+      lead: dawg.id,
+      limits: { rounds: 4 },
+    },
+    result: { group: { ...dawgGroup, state: "resting" as const, stateDetail: null, pause: null } },
+    badParams: { name: "Release", members: ["rex", "scout"] },
+    badResult: { group: { ...dawgGroup, answers: "anyone" } },
+  },
+  "dawg.group.update": {
+    params: { groupId: dawgGroup.id, answers: "everyone" as const, limits: { turns: 12 } },
+    result: { group: { ...dawgGroup, answers: "everyone" as const } },
+    badParams: { groupId: dawgGroup.id, limits: { rounds: 0 } },
+    badResult: { group: { ...dawgGroup, limits: { rounds: 3 } } },
+  },
+  "dawg.group.delete": {
+    params: { groupId: dawgGroup.id },
+    result: {},
+    badParams: { groupId: dawg.id },
+    badResult: null,
+  },
+  "dawg.group.open": {
+    params: { groupId: dawgGroup.id },
+    result: { ...snapshot, session: groupChat },
+    badParams: { groupId: "../g-4h8k2m0p" },
+    badResult: { ...snapshot, session: { ...groupChat, group: { id: dawgGroup.id } } },
+  },
+  "dawg.group.continue": {
+    params: { groupId: dawgGroup.id },
+    result: { turnId: "turn-12" },
+    badParams: {},
+    badResult: { turnId: "" },
   },
 };
 
@@ -2248,6 +2327,14 @@ export const eventSamples: EventSamples = {
   "dawg.memoryChanged": {
     payload: { ...dawgBase, seq: 3 },
     bad: { ...dawgBase, seq: 0 },
+  },
+  "dawg.group.updated": {
+    payload: { ...groupBase, group: dawgGroup, unreadable: null },
+    bad: { ...groupBase, group: { ...dawgGroup, members: "all" }, unreadable: null },
+  },
+  "dawg.group.removed": {
+    payload: { ...groupBase, seq: 2 },
+    bad: { ...groupBase, groupId: dawg.id },
   },
   error: {
     payload: { ...base, turnId: null, error: errorInfo },

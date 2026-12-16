@@ -4,6 +4,8 @@ export * from "./auto-mode-rules.ts";
 export * from "./checkpoints.ts";
 export * from "./common.ts";
 export * from "./dawg-grants.ts";
+export * from "./dawg-group-fields.ts";
+export * from "./dawg-groups.ts";
 export * from "./dawg-handoffs.ts";
 export * from "./dawg-memory.ts";
 export * from "./dawg-proposals.ts";
