@@ -51,9 +51,10 @@ export const DAWG_RUN_ID_PATTERN = /^r-[0-9a-z]{12}$/;
 export const DawgRunIdSchema = z.string().regex(DAWG_RUN_ID_PATTERN);
 
 /**
- * Where a run is. `queued`: in the inbox, waiting for its dawg, for room on the model, or for the
- * person to unpause; `working`; `waiting`: an ask waits on the person, and the run holds no room on
- * the model meanwhile; `ended`: its report is written.
+ * Where a run is. `queued`: in the inbox, waiting for its dawg, for room on the model, for the
+ * person to unpause, for tomorrow at a day's limit, or for room in its home; `working`; `waiting`: an
+ * ask waits on the person, and the run holds no room on the model meanwhile unless work it started
+ * goes on beside it; `ended`: its report is written.
  */
 export const DawgRunStatusSchema = z.enum(["queued", "working", "waiting", "ended"]);
 export type DawgRunStatus = z.infer<typeof DawgRunStatusSchema>;
