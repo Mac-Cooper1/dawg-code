@@ -378,15 +378,13 @@ export class GroupChat {
   async prompt(input: PromptInput): Promise<{ turnId: string }> {
     this.#assertOpen();
     if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is already running.");
-    if (this.#record.members.length < DAWG_GROUP_LIMITS.minMembers) {
-      throw refused(GROUPS.readOnly(this.#record.name));
-    }
     const prompt = PromptSchema.parse(input);
     const text = textOf(prompt.content);
     if (text === "") throw new DawgError("InvalidParams", GROUPS.textOnly);
     // Who speaks is worked out before anything is written: a failure here changes nothing.
     const group = await this.#roundsGroup();
     if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is already running.");
+    this.#assertMembers(group);
     const busy = this.#begin();
     try {
       // Only the words: a member reads files itself, in its own folders.
@@ -419,9 +417,8 @@ export class GroupChat {
     if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is already running.");
     const paused = this.#state.paused;
     if (paused === null) throw refused(GROUPS.nothingPaused(this.#record.name));
-    if (this.#record.members.length < DAWG_GROUP_LIMITS.minMembers) {
-      throw refused(GROUPS.readOnly(this.#record.name));
-    }
+    this.#assertMembers(await this.#roundsGroup());
+    if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is already running.");
     const busy = this.#begin();
     try {
       const record = await this.#writer.appendMessage({
@@ -1048,6 +1045,16 @@ export class GroupChat {
 
   async #saveState(): Promise<void> {
     await writeGroupState(this.#dir, this.#state).catch(() => {});
+  }
+
+  /**
+   * Review: read-only with fewer than two members whose dawgs are there, as the roster counts them,
+   * whoever deleted the others (`dawg dawgs rm` in a terminal leaves the record as it was).
+   */
+  #assertMembers(group: RoundsGroup): void {
+    if (group.members.length < DAWG_GROUP_LIMITS.minMembers) {
+      throw refused(GROUPS.readOnly(this.#record.name));
+    }
   }
 
   #assertOpen(): void {

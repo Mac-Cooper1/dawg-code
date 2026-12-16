@@ -25,6 +25,7 @@ import {
   toldIn,
   turns,
 } from "./__fixtures__/groups.ts";
+import { makeTeam } from "./__fixtures__/handoffs.ts";
 
 let h: ChatHarness;
 /** A confined dawg's file tools work only in the sandbox; some machines (CI's Linux) have none. */
@@ -341,6 +342,20 @@ describe("a group chat over time", () => {
     expect(told).toContain("You joined this group chat after it began");
     expect(told).toContain('You are a member of the group chat \\"Release\\"');
     expect(told).toContain("Before Moose.");
+  });
+
+  it("is read-only with one member left, however the other was deleted", async () => {
+    h = await startChats();
+    const team = await makeTeam(h);
+    const group = await h.engine.groups.create({ name: "Pair", members: [team.rex, team.scout] });
+    const chat = await h.engine.groups.open(group.id, HOLDER, {});
+    // As `dawg dawgs rm scout --yes` in a terminal does it: the store alone, the record as it was.
+    await h.engine.dawgs.store.delete(team.scout);
+    expect(await h.engine.groups.get(group.id)).toMatchObject({ readOnly: true });
+    await expect(chat.prompt({ content: [{ type: "text", text: "Anyone?" }] })).rejects.toThrow(
+      /can be read but not written to/,
+    );
+    expect(h.ofType(chat.id, "turn.started")).toEqual([]);
   });
 
   it("refuses a change of members while the rounds run, and is read-only with one left", async () => {
