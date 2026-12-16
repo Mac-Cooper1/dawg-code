@@ -1,0 +1,601 @@
+/**
+ * Git in a dawg's sandbox, for its copies of the person's repositories (Phase 6, milestone 17).
+ *
+ * Nothing of the app's runs in a dawg's folder (milestone 4): a copy's `.git` is the dawg's to
+ * write, and git runs what a repository's config names (`core.fsmonitor`, hooks, filters, diff
+ * drivers) as whoever runs it. So every git here runs inside the dawg's sandbox, under its
+ * confinement (../sandbox/inside.ts), as its own commands do: whatever the copy makes git run, it
+ * runs as the dawg could anyway.
+ *
+ * What it says is the dawg's to shape, so it is read as data: bounded, parsed by fixed rules, and
+ * every name and line written out where it hides or reorders characters. And it is asked so that the
+ * copy's own settings cannot make it say something else: no global or system config, no
+ * replacement objects or grafts, no external diff or text conversion, no pager, no colour.
+ *
+ * A copy is made with git's own transport (`--no-local`): objects are copied, never linked to the
+ * repository's, and the repository is read through the sandbox as a folder granted for reading,
+ * so nothing in it can be written. The files the sandbox keeps from a dawg's commands (settings,
+ * MCP servers, skills, editor folders: `PROTECTED_FILES`, `PROTECTED_DIRS`) are left out of the
+ * copy's files by a sparse checkout; they stay in its repository, unchanged on every branch.
+ */
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { closeSync, openSync, writeSync } from "node:fs";
+import {
+  DAWG_WORKSPACE_LIMITS,
+  type DawgChange,
+  type DawgCodeKind,
+  type DawgCommit,
+  type DawgDiffLine,
+  type DawgLeftOut,
+  visibleText,
+} from "@dawg/protocol";
+import { commandLine, runInside } from "../sandbox/inside.ts";
+import { PROTECTED_DIRS, PROTECTED_FILES, type SessionSandbox } from "../sandbox/session.ts";
+import { WORKSPACE } from "./words.ts";
+
+/** Making a copy reads the whole repository: a large one takes minutes. */
+export const COPY_TIMEOUT_MS = 20 * 60_000;
+/** Reading a copy: its branches, one branch, one file's changes. */
+const READ_TIMEOUT_MS = 60_000;
+/** A branch's bundle, to bring it in. */
+export const BUNDLE_TIMEOUT_MS = 20 * 60_000;
+/** What one read may print. */
+const READ_MAX_BYTES = 16 * 1024 * 1024;
+/** One file's changes, as printed. */
+const DIFF_MAX_BYTES = 2 * 1024 * 1024;
+
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+let gitPath: string | undefined;
+
+/**
+ * The git program itself. On a Mac `/usr/bin/git` asks xcrun for the developer tools' git each time
+ * and complains inside the sandbox that it cannot keep its cache there; the tools' own git does not.
+ */
+export function gitProgram(): string {
+  if (gitPath !== undefined) return gitPath;
+  gitPath = "git";
+  if (process.platform === "darwin") {
+    try {
+      const found = execFileSync("/usr/bin/xcrun", ["--find", "git"], {
+        encoding: "utf8",
+        timeout: 10_000,
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      if (found.startsWith("/") && !found.includes("\n")) gitPath = found;
+    } catch {
+      gitPath = "/usr/bin/git";
+    }
+  }
+  return gitPath;
+}
+
+/**
+ * Said before every git here: none of the dawg's own global config (its HOME is its home), none
+ * of the system's, no replacement objects or grafts, no locks taken for reading, nobody asked.
+ */
+const PRELUDE = [
+  "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1",
+  "GIT_GRAFT_FILE=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat PAGER=cat",
+  "GIT_ATTR_NOSYSTEM=1 LC_ALL=C;",
+].join(" ");
+
+/** Settings given on git's line, over whatever the copy's own config says. */
+const OVER = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.untrackedCache=false",
+  "-c",
+  "color.ui=false",
+  "-c",
+  "log.showSignature=false",
+  "-c",
+  "i18n.logOutputEncoding=UTF-8",
+  "-c",
+  "diff.noprefix=false",
+  "-c",
+  "diff.mnemonicPrefix=false",
+  "-c",
+  "diff.relative=false",
+  "-c",
+  "core.quotePath=false",
+];
+
+/** A git line of argv, run in `folder`, with the settings above. */
+function git(folder: string, ...args: string[]): string {
+  return commandLine([gitProgram(), "-C", folder, ...OVER, ...args]);
+}
+
+/** Thrown with a sentence for the person. */
+export class CopyError extends Error {}
+
+/** The start of what git said, for a person: written out, and without xcrun's complaint. */
+function said(text: string): string {
+  const lines = text
+    .split("\n")
+    .filter((line) => line.trim() !== "" && !line.includes("xcrun_db"))
+    .slice(-4)
+    .join(" ")
+    .slice(0, 600);
+  return visibleText(lines);
+}
+
+/**
+ * Runs `sections` of shell (each built from argv, never from a dawg's text) in the dawg's
+ * sandbox, and gives each one's output and exit status. Sections are told apart by a mark made
+ * for this run, which nothing the dawg wrote can know.
+ */
+async function sectioned(
+  sandbox: SessionSandbox,
+  what: string,
+  sections: readonly string[],
+  options: { maxBytes?: number; timeoutMs?: number; reads?: string[] } = {},
+): Promise<{ out: Buffer; code: number | null }[]> {
+  const mark = randomBytes(16).toString("hex");
+  const script = `${PRELUDE} ${sections
+    .map((section) => `{ ${section}; }; printf '\\n%s %d\\n' '${mark}' "$?"`)
+    .join("; ")}`;
+  const ran = await runInside(sandbox, script, {
+    what,
+    maxBytes: options.maxBytes ?? READ_MAX_BYTES,
+    timeoutMs: options.timeoutMs ?? READ_TIMEOUT_MS,
+    ...(options.reads === undefined ? {} : { run: { reads: options.reads } }),
+  });
+  if (ran.cut) throw new CopyError(WORKSPACE.saidTooMuch);
+  if (ran.code === null) throw new CopyError(WORKSPACE.tookTooLong);
+  const out: { out: Buffer; code: number | null }[] = [];
+  let rest = ran.out;
+  const marker = Buffer.from(`\n${mark} `);
+  while (out.length < sections.length) {
+    const at = rest.indexOf(marker);
+    if (at < 0) break;
+    const end = rest.indexOf(0x0a, at + marker.length);
+    const code = Number.parseInt(rest.subarray(at + marker.length, end).toString("ascii"), 10);
+    out.push({ out: rest.subarray(0, at), code: Number.isNaN(code) ? null : code });
+    rest = rest.subarray(end + 1);
+  }
+  if (out.length !== sections.length) {
+    throw new CopyError(WORKSPACE.couldNotRead(said(ran.said)));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// What is left out of a copy
+// ---------------------------------------------------------------------------------------------
+
+/** A protected name, as one part of a path or more, and what it would have done. */
+const LEFT_OUT: readonly { name: string; kind: DawgCodeKind; folder: boolean }[] = [
+  ...PROTECTED_FILES.filter((name) => !name.startsWith(".git/")).map((name) => ({
+    name,
+    kind: fileKind(name),
+    folder: false,
+  })),
+  ...PROTECTED_DIRS.filter((name) => !name.startsWith(".git/")).map((name) => ({
+    name,
+    kind: folderKind(name),
+    folder: true,
+  })),
+];
+
+function fileKind(name: string): DawgCodeKind {
+  if (name.endsWith("mcp.json")) return "mcp";
+  if (name.endsWith("settings.json") || name.endsWith("settings.local.json")) return "settings";
+  if (name === ".gitmodules") return "submodules";
+  return "shell";
+}
+
+function folderKind(name: string): DawgCodeKind {
+  const last = name.split("/").at(-1) ?? "";
+  if (last === "skills" || last === "commands" || last === "agents" || last === "hooks") {
+    return last;
+  }
+  return "editor";
+}
+
+/** The sparse checkout's patterns: everything but the protected names, at any depth. */
+export function sparsePatterns(): string[] {
+  return ["/*", ...LEFT_OUT.map(({ name, folder }) => `!**/${name}${folder ? "/" : ""}`)];
+}
+
+/** The same names as pathspecs, to list what was left out. */
+function leftOutPathspecs(): string[] {
+  return LEFT_OUT.map(({ name, folder }) => `:(glob,icase)**/${name}${folder ? "/**" : ""}`);
+}
+
+/** What a path in the repository is, of the protected names, and where it is. */
+function leftOutOf(file: string): { path: string; kind: DawgCodeKind } | null {
+  const lower = file.toLowerCase();
+  for (const { name, kind, folder } of LEFT_OUT) {
+    const n = name.toLowerCase();
+    if (folder) {
+      const at = lower === n || lower.startsWith(`${n}/`) ? 0 : lower.indexOf(`/${n}/`);
+      if (at < 0) continue;
+      const start = at === 0 ? 0 : at + 1;
+      return { path: `${file.slice(0, start + name.length)}/`, kind };
+    }
+    if (lower === n || lower.endsWith(`/${n}`)) return { path: file, kind };
+  }
+  return null;
+}
+
+/** Splits output on NUL, the empty end left off. */
+function nulSplit(out: Buffer): string[] {
+  const parts = out.toString("utf8").split("\0");
+  if (parts.at(-1) === "") parts.pop();
+  return parts;
+}
+
+function shown(text: string): string {
+  return visibleText(text).slice(0, DAWG_WORKSPACE_LIMITS.text);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Making a copy
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Copies the repository at `source` into `dest`, a folder of the dawg's home not there yet, in
+ * its sandbox, the repository read for this one run. The commit and branch it started from.
+ */
+export async function makeCopy(
+  sandbox: SessionSandbox,
+  input: { source: string; dest: string },
+): Promise<{ base: string; branch: string | null }> {
+  const { source, dest } = input;
+  const clone = commandLine([
+    gitProgram(),
+    ...OVER,
+    "clone",
+    "--quiet",
+    "--no-local",
+    "--no-checkout",
+    "--no-recurse-submodules",
+    "--template=",
+    "--",
+    source,
+    dest,
+  ]);
+  const ran = await sectioned(
+    sandbox,
+    "(making a copy of a repository)",
+    [
+      `( set -o pipefail; ${clone} 2>&1 | tail -n 20 )`,
+      git(dest, "sparse-checkout", "set", "--no-cone", ...sparsePatterns()),
+      git(dest, "checkout", "--quiet"),
+      git(dest, "rev-parse", "--verify", "-q", "HEAD^{commit}"),
+      `${git(dest, "symbolic-ref", "-q", "--short", "HEAD")} || true`,
+    ],
+    { timeoutMs: COPY_TIMEOUT_MS, reads: [source] },
+  ).catch((error: unknown) => {
+    throw error instanceof CopyError ? error : new CopyError(String(error));
+  });
+  const failed = ran.findIndex((section) => section.code !== 0);
+  if (failed >= 0) {
+    throw new CopyError(WORKSPACE.copyFailed(said(ran[failed]?.out.toString("utf8") ?? "")));
+  }
+  const base = ran[3]?.out.toString("ascii").trim() ?? "";
+  if (!COMMIT.test(base)) throw new CopyError(WORKSPACE.copyFailed(WORKSPACE.noCommit));
+  const branch = ran[4]?.out.toString("utf8").trim() ?? "";
+  return { base, branch: branch === "" ? null : branch };
+}
+
+/** Takes away what a copy that failed left in the home, inside the sandbox. */
+export async function removeCopy(sandbox: SessionSandbox, dest: string): Promise<void> {
+  await runInside(sandbox, `exec /bin/rm -rf -- ${commandLine([dest])}`, {
+    what: "(taking away a copy that was not made)",
+    timeoutMs: COPY_TIMEOUT_MS,
+  }).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reading a copy
+// ---------------------------------------------------------------------------------------------
+
+export interface CopyState {
+  /** The branch it has out, or null. */
+  current: string | null;
+  branches: { name: string; commit: string; commits: number | null }[];
+  uncommitted: number | null;
+  leftOut: DawgLeftOut[];
+  leftOutMore: number;
+}
+
+/** Its branches, the one it has out, what is not committed and what was left out. */
+export async function readCopy(
+  sandbox: SessionSandbox,
+  folder: string,
+  base: string,
+): Promise<CopyState> {
+  if (!COMMIT.test(base)) throw new CopyError(WORKSPACE.noCommit);
+  const limit = String(DAWG_WORKSPACE_LIMITS.branches);
+  const refs = git(
+    folder,
+    "for-each-ref",
+    `--count=${limit}`,
+    "--format=%(objectname) %(refname)",
+    "refs/heads/",
+  );
+  // Commits on each branch since the copy was made, one line each, by a loop over the same list.
+  const counts = `${refs} | while IFS=' ' read -r id ref; do n=$(${git(folder, "rev-list", "--count")} ${commandLine([`^${base}`])} "$id" 2>/dev/null || echo -); printf '%s %s\\n' "$n" "$ref"; done`;
+  const ran = await sectioned(sandbox, "(reading a copy's branches)", [
+    `${git(folder, "symbolic-ref", "-q", "HEAD")} || true`,
+    refs,
+    counts,
+    `( set -o pipefail; ${git(folder, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal")} | tr -cd '\\000' | wc -c )`,
+    git(folder, "ls-files", "-z", "--", ...leftOutPathspecs()),
+  ]);
+  if (ran[1]?.code !== 0)
+    throw new CopyError(WORKSPACE.couldNotRead(said(ran[1]?.out.toString() ?? "")));
+  const head = ran[0]?.out.toString("utf8").trim() ?? "";
+  const current = head.startsWith("refs/heads/") ? head.slice("refs/heads/".length) : null;
+  const ahead = new Map<string, number>();
+  for (const line of (ran[2]?.out.toString("utf8") ?? "").split("\n")) {
+    const space = line.indexOf(" ");
+    const n = Number.parseInt(line.slice(0, space), 10);
+    if (space > 0 && !Number.isNaN(n) && n >= 0) ahead.set(line.slice(space + 1), n);
+  }
+  const branches: CopyState["branches"] = [];
+  for (const line of (ran[1]?.out.toString("utf8") ?? "").split("\n")) {
+    const space = line.indexOf(" ");
+    const commit = line.slice(0, space);
+    const ref = line.slice(space + 1);
+    if (!COMMIT.test(commit) || !ref.startsWith("refs/heads/")) continue;
+    branches.push({
+      name: ref.slice("refs/heads/".length),
+      commit,
+      commits: ahead.get(ref) ?? null,
+    });
+  }
+  const changed = Number.parseInt(ran[3]?.out.toString("ascii").trim() ?? "", 10);
+  const found = new Map<string, DawgLeftOut>();
+  let more = 0;
+  if (ran[4]?.code === 0) {
+    for (const file of nulSplit(ran[4].out)) {
+      const left = leftOutOf(file);
+      if (left === null) continue;
+      const key = left.path;
+      if (found.has(key)) continue;
+      if (found.size >= DAWG_WORKSPACE_LIMITS.leftOut) {
+        more += 1;
+        continue;
+      }
+      found.set(key, { path: shown(left.path), kind: left.kind });
+    }
+  }
+  return {
+    current,
+    branches,
+    uncommitted: ran[3]?.code === 0 && !Number.isNaN(changed) ? changed : null,
+    leftOut: [...found.values()],
+    leftOutMore: more,
+  };
+}
+
+/** The last commit of a branch now; null when there is no such branch. */
+export async function tipOf(
+  sandbox: SessionSandbox,
+  folder: string,
+  branch: string,
+): Promise<string | null> {
+  const [tip] = await sectioned(sandbox, "(reading a branch of a copy)", [
+    git(folder, "rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`),
+  ]);
+  const commit = tip?.out.toString("ascii").trim() ?? "";
+  return tip?.code === 0 && COMMIT.test(commit) ? commit : null;
+}
+
+/** What `readBranch` says of a branch. */
+export interface BranchState {
+  commit: string;
+  /** Whether the copy has it out. */
+  current: boolean;
+  /** Commits on it since the copy was made; null when that cannot be told. */
+  count: number | null;
+  /** The newest of them. */
+  commits: DawgCommit[];
+  changes: DawgChange[];
+  more: number;
+}
+
+/**
+ * What a branch holds beyond the commit the copy started from: its commits, newest first, and
+ * the files it changed, from where it parted from that commit. Null when there is no such branch.
+ */
+export async function readBranch(
+  sandbox: SessionSandbox,
+  folder: string,
+  base: string,
+  branch: string,
+): Promise<BranchState | null> {
+  if (!COMMIT.test(base)) throw new CopyError(WORKSPACE.noCommit);
+  const ref = `refs/heads/${branch}`;
+  const range = `${base}...${ref}`;
+  const diff = ["diff", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"];
+  const ran = await sectioned(sandbox, "(reading a branch of a copy)", [
+    git(folder, "rev-parse", "--verify", "-q", `${ref}^{commit}`),
+    git(
+      folder,
+      "log",
+      "-z",
+      `--max-count=${DAWG_WORKSPACE_LIMITS.commits}`,
+      "--format=%H%x1f%ct%x1f%s",
+      `^${base}`,
+      ref,
+      "--",
+    ),
+    git(folder, ...diff, "--numstat", range, "--"),
+    git(folder, ...diff, "--name-status", range, "--"),
+    `${git(folder, "symbolic-ref", "-q", "HEAD")} || true`,
+    git(folder, "rev-list", "--count", `^${base}`, ref, "--"),
+  ]);
+  const tip = ran[0]?.out.toString("ascii").trim() ?? "";
+  if (ran[0]?.code !== 0 || !COMMIT.test(tip)) return null;
+  const commits: DawgCommit[] = [];
+  for (const record of nulSplit(ran[1]?.out ?? Buffer.alloc(0))) {
+    const [commit = "", time = "", ...subject] = record.replace(/^\n/, "").split("\x1f");
+    const at = Number.parseInt(time, 10);
+    if (!COMMIT.test(commit) || Number.isNaN(at)) continue;
+    commits.push({ commit, subject: shown(subject.join("\x1f")), at: at * 1000 });
+  }
+  // --name-status -z: the status, then the path, each ended by NUL.
+  const statuses = new Map<string, DawgChange["status"]>();
+  const names = nulSplit(ran[3]?.out ?? Buffer.alloc(0));
+  for (let i = 0; i + 1 < names.length; i += 2) {
+    const letter = names[i] ?? "";
+    statuses.set(
+      names[i + 1] ?? "",
+      letter === "A" ? "added" : letter === "D" ? "removed" : "changed",
+    );
+  }
+  // --numstat -z: "added<TAB>removed<TAB>path", "-" for each count of a file not read as text.
+  const changes: DawgChange[] = [];
+  let more = 0;
+  for (const record of nulSplit(ran[2]?.out ?? Buffer.alloc(0))) {
+    const [added = "", removed = "", ...rest] = record.split("\t");
+    const file = rest.join("\t");
+    if (file === "") continue;
+    if (changes.length >= DAWG_WORKSPACE_LIMITS.changes) {
+      more += 1;
+      continue;
+    }
+    const count = (n: string) => (/^\d+$/.test(n) ? Number.parseInt(n, 10) : null);
+    changes.push({
+      path: shown(file),
+      status: statuses.get(file) ?? "changed",
+      added: count(added),
+      removed: count(removed),
+    });
+  }
+  const count = Number.parseInt(ran[5]?.out.toString("ascii").trim() ?? "", 10);
+  return {
+    commit: tip,
+    current: ran[4]?.out.toString("utf8").trim() === ref,
+    count: ran[5]?.code === 0 && !Number.isNaN(count) ? count : null,
+    commits,
+    changes,
+    more,
+  };
+}
+
+/** One file's changes on a branch, since it parted from the commit the copy started from. */
+export async function readDiff(
+  sandbox: SessionSandbox,
+  folder: string,
+  base: string,
+  branch: string,
+  file: string,
+): Promise<{ lines: DawgDiffLine[]; cut: boolean }> {
+  if (!COMMIT.test(base)) throw new CopyError(WORKSPACE.noCommit);
+  // A path is a literal (`--literal-pathspecs`), after `--`; one git could not be given is none.
+  if (file.includes("\0") || file.length > DAWG_WORKSPACE_LIMITS.text) {
+    return { lines: [{ kind: "note", text: WORKSPACE.noDiff }], cut: false };
+  }
+  const ran = await sectioned(
+    sandbox,
+    "(reading a file's changes in a copy)",
+    [
+      git(
+        folder,
+        "--literal-pathspecs",
+        "diff",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--unified=3",
+        `${base}...refs/heads/${branch}`,
+        "--",
+        file,
+      ),
+    ],
+    { maxBytes: DIFF_MAX_BYTES + 4096 },
+  ).catch((error: unknown) => {
+    if (error instanceof CopyError && error.message === WORKSPACE.saidTooMuch) return null;
+    throw error;
+  });
+  if (ran === null) return { lines: [{ kind: "note", text: WORKSPACE.diffTooLong }], cut: true };
+  const lines: DawgDiffLine[] = [];
+  let cut = false;
+  let body = false;
+  for (const raw of (ran[0]?.out.toString("utf8") ?? "").split("\n")) {
+    if (lines.length >= DAWG_WORKSPACE_LIMITS.diffLines) {
+      cut = true;
+      break;
+    }
+    if (raw.startsWith("diff --git ")) {
+      body = false;
+      continue;
+    }
+    if (raw.startsWith("@@")) {
+      body = true;
+      lines.push({ kind: "hunk", text: shown(raw) });
+      continue;
+    }
+    if (!body) {
+      if (raw.startsWith("Binary files ")) lines.push({ kind: "note", text: WORKSPACE.notText });
+      continue;
+    }
+    const sign = raw[0];
+    const rest = shown(raw.slice(1));
+    if (sign === "+") lines.push({ kind: "added", text: rest });
+    else if (sign === "-") lines.push({ kind: "removed", text: rest });
+    else if (sign === " ") lines.push({ kind: "same", text: rest });
+    else if (sign === "\\") lines.push({ kind: "note", text: WORKSPACE.noNewline });
+  }
+  if (lines.length === 0) lines.push({ kind: "note", text: WORKSPACE.noDiff });
+  return { lines, cut };
+}
+
+// ---------------------------------------------------------------------------------------------
+// A branch as data, to bring it in
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Writes a bundle of a branch to `file`, a file of the engine's own outside the dawg's folders: git
+ * in the sandbox prints it, and nothing of the dawg's is read here but what it printed. Without the
+ * commits `exclude` holds when it is given, which the person's repository has. At most `maxBytes`.
+ */
+export async function writeBundle(
+  sandbox: SessionSandbox,
+  input: {
+    folder: string;
+    branch: string;
+    exclude: string | null;
+    file: string;
+    maxBytes: number;
+  },
+): Promise<void> {
+  const { folder, branch, exclude, file, maxBytes } = input;
+  if (exclude !== null && !COMMIT.test(exclude)) throw new CopyError(WORKSPACE.noCommit);
+  const fd = openSync(file, "wx", 0o600);
+  let size = 0;
+  let over = false;
+  try {
+    const ran = await runInside(
+      sandbox,
+      `${PRELUDE} exec ${git(folder, "bundle", "create", "--quiet", "-", `refs/heads/${branch}`, ...(exclude === null ? [] : [`^${exclude}`]))}`,
+      {
+        what: "(making a bundle of a branch)",
+        timeoutMs: BUNDLE_TIMEOUT_MS,
+        onOutput: (chunk) => {
+          size += chunk.length;
+          if (size > maxBytes) {
+            over = true;
+            return false;
+          }
+          writeSync(fd, chunk);
+          return undefined;
+        },
+      },
+    );
+    if (over) throw new CopyError(WORKSPACE.bundleTooLarge(maxBytes));
+    if (ran.code !== 0) throw new CopyError(WORKSPACE.bundleFailed(said(ran.said)));
+  } finally {
+    closeSync(fd);
+  }
+}

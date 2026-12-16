@@ -243,9 +243,12 @@ describe.skipIf(!onMac)("a sandboxed command", () => {
     await mkdir(inbox, { recursive: true });
     await writeFile(path.join(folder, ".dawg", "settings.local.json"), JSON.stringify(SANDBOX));
     await writeFile(path.join(folder, "activity.jsonl"), "kept\n");
+    // Milestone 17: nor where its copies came from.
+    await writeFile(path.join(folder, "clones.json"), "kept\n");
     await opaque(folder, [
       "echo x > inbox/001700000000000-r-0a1b2c3d4e5f.json",
       "echo forged >> activity.jsonl",
+      "echo forged > clones.json",
       "rm -rf inbox",
       "echo mine > notes.md",
     ]);
@@ -253,6 +256,7 @@ describe.skipIf(!onMac)("a sandboxed command", () => {
     expect(await readFile(path.join(folder, "notes.md"), "utf8")).toBe("mine\n");
     expect(await readdir(inbox)).toEqual([]);
     expect(await readFile(path.join(folder, "activity.jsonl"), "utf8")).toBe("kept\n");
+    expect(await readFile(path.join(folder, "clones.json"), "utf8")).toBe("kept\n");
   });
 
   it("cannot write the record of the dawg whose folder it works in", async () => {

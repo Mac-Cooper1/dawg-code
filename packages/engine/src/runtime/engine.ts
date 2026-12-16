@@ -36,6 +36,7 @@ import type { DawgRole } from "../dawgs/role.ts";
 import { DawgRoster } from "../dawgs/roster.ts";
 import { DawgRunner } from "../dawgs/runner.ts";
 import { DawgStore } from "../dawgs/store.ts";
+import { DawgWorkspace } from "../dawgs/workspace.ts";
 import { AppWorktreeHooks } from "../hooks/app-worktrees.ts";
 import { DEFAULT_LOOP_LIMITS, type IdKind } from "../loop/types.ts";
 import { DEFAULT_LSP_OPTIONS, LspManager } from "../lsp/manager.ts";
@@ -105,6 +106,8 @@ export class Engine {
   readonly groups: DawgGroups;
   /** Added (Phase 6, milestone 12): their runs with nobody there (../dawgs/runner.ts). */
   readonly runner: DawgRunner;
+  /** Added (Phase 6, milestone 17): their homes and copies of repositories (../dawgs/workspace.ts). */
+  readonly workspace: DawgWorkspace;
   readonly #ctx: EngineContext;
   readonly #open = new Map<string, SessionRuntime>();
   readonly #listeners = new Set<(event: LoggedEvent) => void>();
@@ -288,6 +291,13 @@ export class Engine {
       options.dawgRuns,
     );
     this.chats.useRunner(this.runner);
+    this.workspace = new DawgWorkspace({
+      ctx: this.#ctx,
+      store: this.dawgs.store,
+      chats: this.chats,
+      askWaitMs: this.#ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS,
+      now: clock,
+    });
   }
 
   /** Events of every session open in this engine. Returns a function that stops them. */

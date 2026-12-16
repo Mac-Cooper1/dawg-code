@@ -163,7 +163,7 @@ export async function writeNewFile(file: string, content: string | Uint8Array): 
 }
 
 const TEMPORARY =
-  /^\.(?:dawg\.json|INSTRUCTIONS\.md|picture\.png|settings\.json|chat\.json)\.[0-9a-f]{12}\.tmp$/;
+  /^\.(?:dawg\.json|INSTRUCTIONS\.md|picture\.png|settings\.json|chat\.json|clones\.json)\.[0-9a-f]{12}\.tmp$/;
 
 /**
  * Puts `content` at `file` in one step, so a reader sees the old file or the new one. The rename

@@ -14,6 +14,8 @@
  * - milestone 12: `<id>/inbox/` and what is in it, the messages that become runs with nobody
  *   watching, which only `dawg.send` and `dawg dawgs send` leave; and `<id>/activity.jsonl`, the
  *   reports of its runs, which nothing may rewrite to steer the person.
+ * - milestone 17: `<id>/clones.json`, where its copies of the person's repositories came from, which
+ *   names the repository a branch is brought into.
  *
  * Names are compared as a disk that ignores case compares them, so `DAWG.JSON` is `dawg.json`.
  *
@@ -54,6 +56,8 @@ const FILES: ReadonlySet<string> = new Set(
     "host.lock",
     // Milestone 12: the reports of a dawg's runs.
     "activity.jsonl",
+    // Milestone 17: where its copies came from, and so where a branch is brought.
+    "clones.json",
   ].map(folded),
 );
 const GROUPS = "groups";
