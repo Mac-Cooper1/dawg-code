@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { personMessages } from "../permissions/auto/input.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
 import { type ChatHarness, startChats } from "./__fixtures__/chats.ts";
-import { lane, makeGroup, requestsOf, spoke, talk, turns } from "./__fixtures__/groups.ts";
+import { lane, makeGroup, requestsOf, settled, spoke, talk, turns } from "./__fixtures__/groups.ts";
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -217,7 +217,8 @@ describe("no dawg", () => {
       const now = await h.engine.groups.get(group.id);
       expect(now.members).toEqual([rex, scout, biscuit]);
       expect(now.state).toBe("paused");
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // At rest, with nothing after the turn: nothing Rex did continues it.
+      expect(await settled(h, chat)).toEqual(["session.status"]);
       expect(chat.busy).toBe(false);
       expect(spoke(h, chat)).toEqual(["rex"]);
       // No tool of a dawg's makes, changes or continues one.

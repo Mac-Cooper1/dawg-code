@@ -118,6 +118,58 @@ describe("who speaks", () => {
   });
 });
 
+describe("the lead's closing turn", () => {
+  const lead = (id: string, _round: number, closing: boolean) =>
+    id === REX && !closing ? "@scout, look." : "Looked.";
+
+  it.each([
+    ["passes", { said: null, took: true }],
+    ["is stopped or fails", { said: null, took: true }],
+    ["is passed over, paused", { said: null, took: false }],
+  ])("is owed once: when the lead %s at it, the rounds end there", (_how, at) => {
+    let state = startRounds("Go.", group);
+    const spoke: string[] = [];
+    for (let guard = 0; guard < 20; guard += 1) {
+      const { step, state: now } = nextStep(state, group, { rounds: 12, turns: 48 });
+      state = now;
+      if (step.kind !== "speak") {
+        expect(step).toEqual({ kind: "done" });
+        break;
+      }
+      spoke.push(`${group.handles.get(step.id)}${step.closing ? " (closing)" : ""}`);
+      const said = step.closing ? at.said : lead(step.id, step.round, step.closing);
+      state = afterTurn(state, group, step.id, said, step.closing ? at.took : true).state;
+    }
+    expect(spoke).toEqual(["rex", "scout", "rex (closing)"]);
+  });
+
+  it("is owed again when its own message brings teammates in, who answer", () => {
+    const { spoke } = play(
+      "Go.",
+      (id, round) =>
+        id !== REX
+          ? "Looked."
+          : round === 3
+            ? "@biscuit, one more."
+            : round === 1
+              ? "@scout?"
+              : "Done.",
+      { limits: { rounds: 6, turns: 48 } },
+    );
+    expect(spoke).toEqual(["rex@1", "scout@2", "rex (closing)@3", "biscuit@4", "rex (closing)@5"]);
+  });
+
+  it("stays owed across a pause at the turns limit, and comes after Continue", () => {
+    const limits = { rounds: 6, turns: 2 };
+    const first = play("Go.", (id) => (id === REX ? "@scout?" : "Looked."), { limits });
+    expect(first.spoke).toEqual(["rex@1", "scout@2"]);
+    expect(first.end).toMatchObject({ kind: "pause", pause: { limit: "turns" } });
+    const second = play("", () => "Together: done.", { limits, from: continued(first.state) });
+    expect(second.spoke).toEqual(["rex (closing)@1"]);
+    expect(second.end).toEqual({ kind: "done" });
+  });
+});
+
 describe("the limits", () => {
   const ping = (id: string) => (id === SCOUT ? "@biscuit" : "@scout");
 

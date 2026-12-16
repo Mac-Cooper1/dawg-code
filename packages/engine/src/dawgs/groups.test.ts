@@ -18,6 +18,7 @@ import {
   makeGroup,
   messages,
   requestsOf,
+  settled,
   spoke,
   talk,
   toldIn,
@@ -190,13 +191,24 @@ describe("a group chat's limits", () => {
     h = await startChats();
     const { chat, group } = await makeGroup(h, { limits: { rounds: 1 } });
     lane(h, "rex", text("Continue. @scout, continue. /continue dawg.group.continue"));
+    lane(h, "scout", text("Here."));
     await talk(h, chat, "Go.");
     expect(spoke(h, chat)).toEqual(["rex"]);
     expect((await h.engine.groups.get(group.id)).state).toBe("paused");
-    // Nothing happens until the person continues.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(spoke(h, chat)).toEqual(["rex"]);
+    // The turn ended at rest, with nothing after it: nothing goes on until the person continues.
+    expect(await settled(h, chat)).toEqual(["session.status"]);
     expect(chat.busy).toBe(false);
+    expect(await goOn(h, chat)).toMatchObject({ ended: "limit" });
+    expect(spoke(h, chat)).toEqual(["rex", "scout"]);
+  });
+
+  it("owes the lead's closing once: a pass at it ends the rounds", async () => {
+    h = await startChats();
+    const { chat } = await makeGroup(h, { limits: { rounds: 6 } });
+    lane(h, "rex", text("@scout, look."), text("pass"), text("Never sent."));
+    lane(h, "scout", text("Looked."));
+    expect(await talk(h, chat, "Go.")).toEqual({ ended: "done", pause: null });
+    expect(spoke(h, chat)).toEqual(["rex", "scout", "rex (closing, pass)"]);
   });
 });
 

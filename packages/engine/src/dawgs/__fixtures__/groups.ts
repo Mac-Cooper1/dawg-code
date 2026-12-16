@@ -54,6 +54,19 @@ export async function ended(h: ChatHarness, chat: GroupChat, turnId: string): Pr
   return event.payload.group as DawgGroupEnd;
 }
 
+/**
+ * The group chat is at rest: its `session.status` "idle" after its last turn has come, which the
+ * engine sends as the turn's last step. Resolves with the names of its events after that turn's end.
+ */
+export async function settled(h: ChatHarness, chat: GroupChat): Promise<string[]> {
+  await h.waitFor(
+    (e) =>
+      e.event === "session.status" && e.payload.sessionId === chat.id && e.payload.status === "idle",
+  );
+  const names = h.names(chat.id);
+  return names.slice(names.lastIndexOf("turn.finished") + 1);
+}
+
 /** The messages that joined the group chat, by who said them. */
 export function messages(h: ChatHarness, chat: GroupChat): { by: string; text: string }[] {
   const by = new Map<string, MessageDawg>();

@@ -8,7 +8,8 @@
  * 2. Those members speak one at a time, the lead first, then in the members' order.
  * 3. A member's message may name teammates: each one named speaks in the next round. After the
  *    first round, a member nobody named stays silent.
- * 4. The lead closes: if it spoke and a teammate spoke after it, it gets one more turn at the end.
+ * 4. The lead closes: if it spoke and a teammate spoke after it, it gets one more turn at the end,
+ *    once: a pass, a stop, a failure or a pause at that turn does not bring it back.
  * 5. A member whose whole message is `pass` adds nothing, and names nobody.
  * 6. The rounds end when nobody is left, when a member names the person (`@you`), or at a limit,
  *    where they pause. Continue goes on from there under the same limits.
@@ -146,7 +147,16 @@ export function nextStep(
     if (now.round >= limits.rounds) {
       return { step: { kind: "pause", pause: { limit: "rounds", count: now.round } }, state: now };
     }
-    now = { ...now, round: now.round + 1, current: coming, next: [], closing };
+    // The closing is owed once: however the lead's closing turn goes (it speaks, passes, is
+    // stopped, fails or is passed over), it is not owed again unless teammates speak after it.
+    now = {
+      ...now,
+      round: now.round + 1,
+      current: coming,
+      next: [],
+      closing,
+      ...(closing ? { afterLead: false } : {}),
+    };
   }
   if (now.turns >= limits.turns) {
     return { step: { kind: "pause", pause: { limit: "turns", count: now.turns } }, state: now };
