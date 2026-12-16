@@ -147,7 +147,8 @@ describe.each(THEMES)("group chats in the Dawgs tab (%s)", (theme) => {
         name: "Release 0.9, group chat, Paused after 1 round",
       }),
     ).toBeInTheDocument();
-    await window.user.click(within(pause).getByRole("button", { name: "Continue" }));
+    // Review: pressed twice in a hurry, it goes on once, and nothing is refused.
+    await window.user.dblClick(within(pause).getByRole("button", { name: "Continue" }));
     // Scout speaks in the next round; the lead's closing turn is past the limit again.
     await waitFor(() => expect(said("Scout")).toHaveLength(1), SLOW);
     expect(within(log()).getByText("You chose Continue")).toBeInTheDocument();
@@ -160,6 +161,7 @@ describe.each(THEMES)("group chats in the Dawgs tab (%s)", (theme) => {
     expect(
       within(now as HTMLElement).getByRole("button", { name: "Continue" }),
     ).toBeInTheDocument();
+    expect(window.store.getState().notices.filter((one) => one.tone === "error")).toEqual([]);
   });
 
   it("completes @ with the members' handles and @all, and says what @you means", async () => {

@@ -12,7 +12,7 @@
  * - In a member session, its turn's prompt is what was said in the group chat, never typed.
  */
 import { visibleDawgText, visibleLine, visibleText } from "@dawg/protocol";
-import { memo, useMemo } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { run } from "../app/run.ts";
 import { DawgPicture } from "../dawgs/DawgPicture.tsx";
 import { GROUP_WORDS } from "../dawgs/group-words.ts";
@@ -140,6 +140,9 @@ export function RoundsEnd({ item, env }: { item: RoundsEndItem; env: TranscriptE
       session.lastTurn?.turnId === item.turnId
     );
   });
+  // Review: one Continue at a time; a second press while the first is on its way is refused.
+  const [continuing, setContinuing] = useState(false);
+  const sent = useRef(false);
   if (end.ended === "you") {
     return (
       <p className={styles.line} data-tone="need">
@@ -162,7 +165,18 @@ export function RoundsEnd({ item, env }: { item: RoundsEndItem; env: TranscriptE
         <Button
           size="sm"
           title={GROUP_WORDS.continueHint}
-          onClick={() => run(actions.continueGroup(group.id))}
+          disabled={continuing}
+          onClick={() => {
+            if (sent.current) return;
+            sent.current = true;
+            setContinuing(true);
+            run(
+              actions.continueGroup(group.id).finally(() => {
+                sent.current = false;
+                setContinuing(false);
+              }),
+            );
+          }}
         >
           {GROUP_WORDS.continue}
         </Button>
