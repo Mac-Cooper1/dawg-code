@@ -29,7 +29,12 @@ import {
 } from "@dawg/protocol";
 import { GROUP_WORDS } from "../dawgs/group-words.ts";
 import { WORDS } from "../dawgs/words.ts";
-import { createGroupRuntime, type GroupActions, groupOfSession } from "./dawg-groups.ts";
+import {
+  createGroupRuntime,
+  type GroupActions,
+  groupAsking,
+  groupOfSession,
+} from "./dawg-groups.ts";
 import { createMemoryRuntime, type MemoryActions } from "./dawg-memory.ts";
 import {
   applyDawg,
@@ -516,11 +521,19 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   const actions: DawgActions = {
     ...memory.actions,
     ...groups.actions,
-    openDawg(dawgId, page = "chat") {
+    openDawg(dawgId, asked) {
       const { layout, dawgs } = get();
       if (!(dawgId in dawgs.dawgs)) return;
       const { place } = layout.dawgs;
       const there = place.kind === "dawg" && place.dawgId === dawgId;
+      // Milestone 8: a dawg that waits on the person in a group chat is answered there, from its
+      // row, its card or the palette. A view asked for by name is the dawg's own.
+      const asking = groupAsking(dawgs.groups, dawgId);
+      if (asked === undefined && !there && asking !== null) {
+        actions.openGroup(asking);
+        return;
+      }
+      const page = asked ?? "chat";
       // Asked for again after it could not be opened: try again.
       if (page === "chat" && dawgId in dawgs.chatProblems) {
         const { [dawgId]: _said, ...chatProblems } = dawgs.chatProblems;

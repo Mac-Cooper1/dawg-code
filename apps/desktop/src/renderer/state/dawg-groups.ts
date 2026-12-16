@@ -142,6 +142,18 @@ export function groupsNeedingPerson(state: Pick<GroupsState, "groups">): number 
   return Object.values(state.groups).filter((group) => group.state === "needs-you").length;
 }
 
+/**
+ * The group chat that waits on the person's answer to a dawg's ask, if one does (`asking`, from an
+ * engine that says): that dawg's row opens it, not the dawg's own chat.
+ */
+export function groupAsking(state: GroupsState, dawgId: string): string | null {
+  for (const id of state.made) {
+    const group = state.groups[id];
+    if (group?.state === "needs-you" && group.asking?.id === dawgId) return id;
+  }
+  return null;
+}
+
 /** The group chat whose conversation a session is, if it is one this window knows. */
 export function groupOfSession(state: GroupsState, sessionId: SessionId): DawgGroup | null {
   for (const group of Object.values(state.groups)) {

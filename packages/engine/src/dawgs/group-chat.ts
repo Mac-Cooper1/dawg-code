@@ -97,9 +97,12 @@ export interface GroupChatView {
   state: "resting" | "working" | "needs-you" | "paused";
   stateDetail: string | null;
   pause: DawgGroupPause | null;
+  /** Milestone 8: whose ask it waits on, so the roster's row of that dawg opens it. */
+  asking: { id: string; name: string } | null;
 }
 
-type Pending = { ask: PendingRequest; member: SessionRuntime };
+/** An ask raised here, the member session it came from, and the member speaking then. */
+type Pending = { ask: PendingRequest; member: SessionRuntime; by: DawgLabel | null };
 
 type Spoken =
   | { kind: "spoke"; text: string }
@@ -286,10 +289,11 @@ export class GroupChat {
         state: "needs-you",
         stateDetail: by === null ? null : GROUPS.asks(by.name),
         pause: null,
+        asking: askerOf(asking),
       };
     }
     if (this.#speaking !== null) {
-      return { state: "working", stateDetail: this.#status.message, pause: null };
+      return { state: "working", stateDetail: this.#status.message, pause: null, asking: null };
     }
     return stateView(this.#state, this.#lastSpeakerName());
   }
@@ -981,7 +985,8 @@ export class GroupChat {
 
   #raise(member: SessionRuntime, ask: PendingRequest): void {
     const requestId = ask.kind === "permission" ? ask.request.requestId : ask.requestId;
-    this.#pending.set(requestId, { ask, member });
+    // Milestone 8: asks are raised while a member speaks; which one, for the roster.
+    this.#pending.set(requestId, { ask, member, by: this.#speaking?.label ?? null });
     const { kind: _kind, ...fields } = ask;
     const event =
       ask.kind === "permission"
@@ -1105,16 +1110,18 @@ function linesOf(records: readonly SessionRecord[]): GroupLine[] {
 /** The roster's view of a group chat that is not at work, from what it kept. */
 export function stateView(state: GroupState | null, lastSpeaker: string | null): GroupChatView {
   if (state?.pause != null) {
-    return { state: "paused", stateDetail: GROUPS.paused(state.pause), pause: state.pause };
+    const pause = state.pause;
+    return { state: "paused", stateDetail: GROUPS.paused(pause), pause, asking: null };
   }
   if (state?.needsYou === true) {
     return {
       state: "needs-you",
       stateDetail: lastSpeaker === null ? null : GROUPS.handedToYou(lastSpeaker),
       pause: null,
+      asking: null,
     };
   }
-  return { state: "resting", stateDetail: null, pause: null };
+  return { state: "resting", stateDetail: null, pause: null, asking: null };
 }
 
 /**
@@ -1138,6 +1145,23 @@ export function memberAgent(
     agentType: "dawg",
     description: agent == null ? about : `${about}: ${agent.agentType}, ${agent.description}`,
   };
+}
+
+/**
+ * Milestone 8: the dawg whose ask it is, by its id, for the roster's row of that dawg to open the
+ * group chat: the one a request names, else the member speaking when it was raised. A form an MCP
+ * server of a teammate's run raised names no id: none, rather than the wrong dawg.
+ */
+function askerOf({ ask, by }: Pending): { id: string; name: string } | null {
+  const named =
+    ask.kind === "permission"
+      ? (ask.request.askedBy ?? by)
+      : ask.kind === "elicitation"
+        ? ask.agent == null || ask.agent.agentId === by?.name
+          ? by
+          : null
+        : (ask.askedBy ?? by);
+  return named === null ? null : { id: named.id, name: named.name };
 }
 
 /** Who asks, by name, for the roster's line. */

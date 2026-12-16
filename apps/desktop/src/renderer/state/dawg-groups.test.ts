@@ -343,6 +343,39 @@ describe("the window and a group chat", () => {
   });
 });
 
+describe("a dawg that waits on the person in a group chat", () => {
+  it("is answered there from its row, and its own views stay its own", async () => {
+    const engine = new FakeEngine();
+    engine.startWithTeam("five");
+    const group = engine.addGroup({
+      id: "g-00000001",
+      members: [REX, SCOUT, BISCUIT],
+      state: "needs-you",
+      stateDetail: "Scout asks you",
+      asking: { id: SCOUT, name: "Scout" },
+    });
+    const bridge = createFakeBridge({ engine });
+    const store = createAppStore({ bridge });
+    try {
+      await store.getState().actions.start();
+      await vi.waitFor(() => expect(store.getState().dawgs.groups.made).toEqual([group.id]));
+      store.getState().actions.openDawg(SCOUT);
+      expect(store.getState().layout.dawgs.place).toMatchObject({
+        kind: "group",
+        groupId: group.id,
+      });
+      // About, asked for by name, is Scout's; so is a dawg the group chat does not wait on.
+      store.getState().actions.openDawg(SCOUT, "about");
+      expect(store.getState().layout.dawgs.place).toMatchObject({ kind: "dawg", dawgId: SCOUT });
+      store.getState().actions.openDawg(REX);
+      expect(store.getState().layout.dawgs.place).toMatchObject({ kind: "dawg", dawgId: REX });
+    } finally {
+      store.getState().actions.stop();
+      bridge.close();
+    }
+  });
+});
+
 describe("a message while the rounds run", () => {
   const harnesses: { store: AppStoreApi; bridge: FakeBridge }[] = [];
   afterEach(() => {
