@@ -71,6 +71,34 @@ describe("a run's budgets", () => {
     expect(line.report).toMatchObject({ outcome: "limit", limit: "minutesPerRun" });
   });
 
+  it("does not count the time a subagent's ask waits on the person (second look)", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    await h.engine.dawgs.store.update(rex, { budgets: { minutesPerRun: 30 } });
+    h.mock.addLane("helper", {
+      match: { lastUser: "HELPER-JOB" },
+      replies: [
+        toolCall("Write", { file_path: path.join(h.project, "out.md"), content: "x\n" }),
+        text("Helper done."),
+      ],
+    });
+    h.mock.addReplies(
+      toolCall("Agent", { description: "Write it", prompt: "HELPER-JOB write out.md" }),
+      text("Done."),
+    );
+    const sent = await h.engine.runner.send(rex, "Go.");
+    const waiting = await runBecomes(h.engine, rex, sent.runId, (run) => run.status === "waiting");
+    const held = h.engine.runner.session(waiting.sessionId as string);
+    // The person takes 45 minutes to answer the helper's ask, within the wait of 60.
+    h.advanceClock(45 * MINUTE);
+    const [ask] = held?.pending() ?? [];
+    if (ask?.kind !== "permission") throw new Error("The helper's ask was not raised in the run.");
+    held?.respondPermission(ask.request.requestId, { behavior: "allow", scope: "once" });
+    const line = await reportOf(h, rex, sent.runId);
+    expect(line.report).toMatchObject({ outcome: "finished", answer: "Done." });
+    expect(line.report.workMs).toBeLessThan(MINUTE);
+  });
+
   it("stops a run at its tokens", async () => {
     h = await startRuns();
     const rex = await h.make();

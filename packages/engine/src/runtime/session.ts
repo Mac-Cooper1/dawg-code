@@ -544,6 +544,8 @@ export class SessionRuntime {
   /** Phase 6, milestone 12 (review): asks of this run waiting on the person, and who hears of it. */
   #asking = 0;
   readonly #askingListeners = new Set<() => void>();
+  /** Phase 6, milestone 12 (second look): its subagents waiting on the person, by session. */
+  readonly #childrenAsking = new Map<string, number>();
   /** Phase 6, milestone 12: what the runner gave a run it holds; null for every other session. */
   readonly #unattended: UnattendedRun | null;
   /** Phase 6, milestone 12 (review): project code held back for want of consent. */
@@ -5354,11 +5356,31 @@ export class SessionRuntime {
    * an ask waiting on the person or not, and it keeps its room on the model.
    */
   get workingBeside(): boolean {
-    return (
-      this.background().some((task) => task.status === "running") ||
-      (this.#agents?.running ?? 0) > 0 ||
-      (this.#agents?.workflows.running ?? 0) > 0
-    );
+    if (this.background().some((task) => task.status === "running")) return true;
+    // Second look: a subagent or a workflow that waits on the person is not at work.
+    const going = (this.#agents?.running ?? 0) + (this.#agents?.workflows.running ?? 0);
+    return going > this.#childrenAsking.size;
+  }
+
+  /**
+   * Phase 6, milestone 12 (second look): `work` is an ask of one of this session's subagents (by its
+   * session), which waits on the person meanwhile. Those who measure the session hear of it.
+   */
+  async #childAsks<T>(child: string | undefined, work: () => Promise<T>): Promise<T> {
+    if (child === undefined) return work();
+    const tell = () => {
+      for (const listener of [...this.#askingListeners]) listener();
+    };
+    this.#childrenAsking.set(child, (this.#childrenAsking.get(child) ?? 0) + 1);
+    tell();
+    try {
+      return await work();
+    } finally {
+      const left = (this.#childrenAsking.get(child) ?? 1) - 1;
+      if (left > 0) this.#childrenAsking.set(child, left);
+      else this.#childrenAsking.delete(child);
+      tell();
+    }
   }
 
   /** A run as the chat that started its chain labels what it raises there for it. */
@@ -5689,9 +5711,12 @@ export class SessionRuntime {
       modeAllowed: (mode) => this.#modeAllowed(mode),
       permissionState: () => this.#permissionState(),
       canAskPermission: () => this.#canAsk(),
-      // Phase 6, milestone 6: a run's subagents ask where the run asks.
-      askPermission: (request, turnId, signal) => this.#ask(request, turnId, signal),
-      elicit: (request, turnId, signal, agent) => this.#elicit(request, turnId, signal, agent),
+      // Phase 6, milestone 6: a run's subagents ask where the run asks. Milestone 12 (second look):
+      // one that waits on the person is not at work beside the turn meanwhile.
+      askPermission: (request, turnId, signal) =>
+        this.#childAsks(request.agent?.sessionId, () => this.#ask(request, turnId, signal)),
+      elicit: (request, turnId, signal, agent) =>
+        this.#childAsks(agent?.sessionId, () => this.#elicit(request, turnId, signal, agent)),
       allowAlways: (rules) => this.#allowAlways(rules),
       activeTurnId: () => this.activeTurnId,
       busy: () => this.#busy !== null,
