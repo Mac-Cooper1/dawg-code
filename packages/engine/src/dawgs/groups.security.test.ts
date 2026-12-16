@@ -414,6 +414,52 @@ describe("a teammate's run's subagent (review, milestone 6's too)", () => {
   });
 });
 
+describe("a teammate's run that a member hands work to", () => {
+  it("asks for an MCP server's input under the teammate's name, not the member's", async () => {
+    h = await startChats([], {
+      engine: {
+        mcp: { restartDelaysMs: [50], lingerMs: 0, connectTimeoutMs: 10_000 },
+        capabilities: { permissionPrompts: true, elicitation: true },
+      },
+    });
+    const forms = fileURLToPath(new URL("../mcp/__fixtures__/elicit-server.ts", import.meta.url));
+    await put(path.join(h.home, ".dawg", "mcp.json"), {
+      mcpServers: { forms: { command: process.execPath, args: [forms] } },
+    });
+    const { chat, rex, scout } = await makeGroup(h);
+    // Only Scout has the server; Rex may hand Scout work.
+    await h.engine.chats.grant(scout, { kind: "mcp", server: "forms" });
+    await grantHandoffs(h, rex, scout);
+    lane(
+      h,
+      "rex",
+      calls(["send", "DawgSend", { to: "scout", message: "Ask for a name." }]),
+      text("Scout asked."),
+      text("Done."),
+    );
+    lane(
+      h,
+      "scout",
+      calls(["ask", "CallMcpTool", { name: "mcp__forms__ask_name", arguments: {} }]),
+      text("Asked."),
+    );
+    const { turnId } = await chat.prompt({ content: [{ type: "text", text: "Get a name." }] });
+    const call = await h.waitFor(
+      (e) => e.event === "permission.requested" && e.payload.sessionId === chat.id,
+    );
+    const request = call.payload.request as { requestId: string; askedBy?: { name: string } };
+    expect(request.askedBy?.name).toBe("Scout");
+    chat.respondPermission(request.requestId, { behavior: "allow", scope: "once" });
+    const form = await h.waitFor(
+      (e) => e.event === "elicitation.requested" && e.payload.sessionId === chat.id,
+    );
+    expect(form.payload.agent).toMatchObject({ agentId: "Scout", agentType: "dawg" });
+    expect((await h.engine.groups.get(chat.groupId)).stateDetail).toBe("Scout asks you");
+    chat.respondElicitation(String(form.payload.requestId), { action: "decline" });
+    await h.waitFor((e) => e.event === "turn.finished" && e.payload.turnId === turnId, 20_000);
+  });
+});
+
 describe("the group's note", () => {
   it("is given on the first turn that starts, however many did not", async () => {
     // Review: a hook refuses the member's first prompt, so that turn never starts.

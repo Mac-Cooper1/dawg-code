@@ -1118,8 +1118,9 @@ export function stateView(state: GroupState | null, lastSpeaker: string | null):
 }
 
 /**
- * Review: whose request for input an MCP server's is, in the group chat: always the member's, by its
- * name, though one of its subagents' calls raised it (said in the description).
+ * Review: whose request for input an MCP server's is, in the group chat: the member's, by its name,
+ * though one of its subagents' calls raised it (said in the description); a teammate's whose run
+ * the member handed work to keeps the teammate's.
  */
 export function memberAgent(
   name: string,
@@ -1127,6 +1128,9 @@ export function memberAgent(
   group: string,
   agent: SubagentLabel | null | undefined,
 ): SubagentLabel {
+  // Second look: a teammate's run that the member handed work to has its own label, by the
+  // teammate's name, and its ask is the teammate's (as its permission requests' `askedBy` are).
+  if (agent?.agentType === "dawg") return agent;
   const about = GROUPS.memberDescription(name, group);
   return {
     agentId: name,
