@@ -49,7 +49,6 @@ import {
   type SubagentLabel,
   startRounds,
 } from "@dawg/protocol";
-import { activityOf } from "../agents/manager.ts";
 import { errorInfo } from "../loop/errors.ts";
 import type { EventFields } from "../loop/types.ts";
 import type { EngineContext } from "../runtime/context.ts";
@@ -74,6 +73,7 @@ import { logSummary } from "./memory.ts";
 import type { StoredDawg } from "./record.ts";
 import { DawgError, type DawgStore } from "./store.ts";
 import { GROUPS, type GroupMemberWords } from "./words.ts";
+import { doingOf } from "./work.ts";
 
 const EVENTS_FILE = "events.jsonl";
 const MEMBER_ID = /^member-(\d+)$/;
@@ -907,11 +907,8 @@ export class GroupChat {
     const askedBy = speaking.label;
     switch (event.event) {
       case "tool.started": {
-        speaking.activity = activityOf(
-          String(payload.toolName),
-          payload.input,
-          speaking.member.cwd,
-        );
+        // Review: in the roster's words, never the model's own text (a command, a path).
+        speaking.activity = doingOf(String(payload.toolName), payload.input);
         speaking.toolUses += 1;
         update({ activity: speaking.activity, toolUses: speaking.toolUses });
         this.#refreshStatus();
@@ -957,17 +954,16 @@ export class GroupChat {
         return;
       case "elicitation.requested": {
         const { sessionId: _s, seq: _q, time: _t, ...fields } = payload;
-        const agent: SubagentLabel = (fields.agent as SubagentLabel | null | undefined) ?? {
-          agentId: askedBy.name,
-          sessionId: speaking.member.id,
-          agentType: "dawg",
-          description: GROUPS.memberDescription(askedBy.name, this.#record.name),
-        };
         this.#raise(speaking.member, {
           ...(fields as Omit<Extract<PendingRequest, { kind: "elicitation" }>, "kind">),
           kind: "elicitation",
           turnId,
-          agent,
+          agent: memberAgent(
+            askedBy.name,
+            speaking.member.id,
+            this.#record.name,
+            fields.agent as SubagentLabel | null | undefined,
+          ),
         });
         return;
       }
@@ -1112,6 +1108,25 @@ export function stateView(state: GroupState | null, lastSpeaker: string | null):
     };
   }
   return { state: "resting", stateDetail: null, pause: null };
+}
+
+/**
+ * Review: whose request for input an MCP server's is, in the group chat: always the member's, by its
+ * name, though one of its subagents' calls raised it (said in the description).
+ */
+export function memberAgent(
+  name: string,
+  sessionId: string,
+  group: string,
+  agent: SubagentLabel | null | undefined,
+): SubagentLabel {
+  const about = GROUPS.memberDescription(name, group);
+  return {
+    agentId: name,
+    sessionId,
+    agentType: "dawg",
+    description: agent == null ? about : `${about}: ${agent.agentType}, ${agent.description}`,
+  };
 }
 
 /** Who asks, by name, for the roster's line. */

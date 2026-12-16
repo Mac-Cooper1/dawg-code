@@ -27,6 +27,14 @@ const HELPERS: ReadonlySet<string> = new Set(["Agent", "SendMessage", "Workflow"
 
 const toolFor = (name: string) => (HELPERS.has(name) ? TASK : name);
 
+/**
+ * Milestone 7 (review): what a call does, in the roster's words, for a group chat's line too: no
+ * command or path, and what hides text written out.
+ */
+export function doingOf(toolName: string, input: unknown): string {
+  return CHAT.doing(toolFor(toolName), input);
+}
+
 function needs(ask: PendingRequest | undefined): string {
   switch (ask?.kind) {
     case "question":
