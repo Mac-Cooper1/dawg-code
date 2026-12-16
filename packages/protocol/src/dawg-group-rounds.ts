@@ -67,7 +67,7 @@ const CODE = /(^|\n)[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:\n[ \t]*\2[^\n]*(?=\n|$)|$
  * name that goes on as a domain does (`@rex.dev`); a full stop after it ends a sentence.
  */
 const MENTION =
-  /(^|[^A-Za-z0-9._%+\-/\\@])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?)(?![A-Za-z0-9_-]|\.[A-Za-z0-9]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0])/g;
+  /(^|[^A-Za-z0-9._%+\-/\\@])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?)(?![A-Za-z0-9_-]|\.[A-Za-z0-9]|\u034f|[\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0])/g;
 
 /** Review: what a rendered message does not show: an HTML comment, and a tag itself. */
 const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
