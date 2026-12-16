@@ -476,6 +476,9 @@ describe("a message while the rounds run", () => {
     await vi.waitFor(() =>
       expect(store.getState().sessions[group.sessionId]?.activeTurnId).toBe("t1"),
     );
+    // A message waits in line (its rounds being stopped), then the person presses Stop too.
+    await store.getState().actions.submit(group.sessionId, "Actually, the dates.");
+    expect(store.getState().ui.queues[group.sessionId]).toHaveLength(1);
     await store.getState().actions.interrupt(group.sessionId);
     engine.emit(group.sessionId, "turn.finished", {
       turnId: "t1",
@@ -488,6 +491,47 @@ describe("a message while the rounds run", () => {
     await vi.waitFor(() =>
       expect(store.getState().sessions[group.sessionId]?.activeTurnId).toBeNull(),
     );
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect(engine.callsOf("session.prompt")).toEqual([]);
+    expect(store.getState().ui.queues[group.sessionId]?.map((one) => one.state)).toEqual(["held"]);
+  });
+
+  // Review: a second message typed meanwhile goes with the first, not after its rounds.
+  it("sends every message typed while the rounds stopped as one", async () => {
+    const engine = new FakeEngine();
+    engine.startWithTeam("five");
+    const group = engine.addGroup({ id: "g-00000001", members: [REX, SCOUT, BISCUIT] });
+    const bridge = createFakeBridge({ engine });
+    const store = createAppStore({ bridge });
+    harnesses.push({ store, bridge });
+    await store.getState().actions.start();
+    await vi.waitFor(() => expect(store.getState().dawgs.groups.made).toEqual([group.id]));
+    store.getState().actions.openGroup(group.id);
+    await vi.waitFor(() => expect(store.getState().sessions[group.sessionId]?.loaded).toBe(true));
+    engine.emit(group.sessionId, "turn.started", {
+      turnId: "t1",
+      prompt: { content: [{ type: "text", text: "First" }], mentions: [] },
+      command: null,
+    });
+    await vi.waitFor(() =>
+      expect(store.getState().sessions[group.sessionId]?.activeTurnId).toBe("t1"),
+    );
+    await store.getState().actions.submit(group.sessionId, "Start with the dates.");
+    await store.getState().actions.submit(group.sessionId, "And skip the changelog.");
+    engine.emit(group.sessionId, "turn.finished", {
+      turnId: "t1",
+      stopReason: "interrupted",
+      finalText: null,
+      error: null,
+      durationMs: 300,
+      group: { ended: "stopped", pause: null },
+    });
+    await vi.waitFor(() => expect(engine.callsOf("session.prompt")).toHaveLength(1));
+    expect(engine.callsOf("session.prompt")[0]).toMatchObject({
+      prompt: {
+        content: [{ type: "text", text: "Start with the dates.\n\nAnd skip the changelog." }],
+      },
+    });
+    await vi.waitFor(() => expect(store.getState().ui.queues[group.sessionId] ?? []).toEqual([]));
   });
 });
