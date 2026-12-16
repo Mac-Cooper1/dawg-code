@@ -772,7 +772,8 @@ speaks).
   its rounds run.
 - **A turn** is the rounds after the person's message (or Continue): at each step the protocol's
   rules say who speaks next, or that the rounds are done, paused at a limit, or handed to the person
-  (`@you`). Members, lead and limits are read at each step; a change of members or lead while the
+  (`@you`); `@` names count only in what a message shows, outside code, and the lead's closing is
+  owed once. Members, lead and limits are read at each step; a change of members or lead while the
   rounds run is refused. Only `continue` goes on after a pause: no member's text, tool, hook or rule
   reaches it.
 - **A member's turn** runs in its member session, in its own `chats/` (meta `dawg: {id, kind:
@@ -783,7 +784,9 @@ speaks).
   turn it is. The turn is `turn.started.group`: never read for what it mentions, no person's words
   to auto mode's check (which reads the group chat's person messages through the link), told to
   UserPromptSubmit hooks as `dawg_group`, and holding text from outside when a teammate's lines are
-  in it. Its whole message `pass` adds nothing; a paused member is passed over.
+  in it. Its whole message `pass` adds nothing; a paused member is passed over. The note counts as
+  given once a turn has started with it. A member's session goes when the group chat is deleted, or
+  when the member is taken out of it.
 - **What the group chat shows.** Each member's turn is a `subagent.updated` with `agent.member`
   (`member-N`, its session, what it is doing); its message joins with `message.started.dawg`. Its
   permission requests, questions, plans and MCP requests for input are raised in its own session,
