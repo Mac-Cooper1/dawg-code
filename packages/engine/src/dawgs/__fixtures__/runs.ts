@@ -6,7 +6,10 @@ import type { LoggedEvent } from "../../runtime/event-log.ts";
 import type { ActivityLine } from "../activity.ts";
 import { type ChatHarness, startChats } from "./chats.ts";
 
-/** A whole engine whose runner works, its runs' asks waiting `waitMs` (default an hour). */
+/**
+ * A whole engine whose runner works, its runs' asks waiting `waitMs` (default an hour). `sandbox:
+ * false` reports the sandbox unavailable, as on a Linux CI runner.
+ */
 export async function startRuns(
   options: { waitMs?: number; slots?: number; sandbox?: boolean } = {},
 ): Promise<ChatHarness> {

@@ -4,7 +4,7 @@
  * whatever it tries (real Seatbelt, so macOS only).
  */
 import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
@@ -233,6 +233,26 @@ describe.skipIf(!onMac)("a sandboxed command", () => {
     expect(await readFile(kept, "utf8")).toBe("{}\n");
     expect(existsSync(path.join(changes, "c-0a1b2c3d4e5f.before"))).toBe(false);
     expect(existsSync(path.join(folder, "gone"))).toBe(false);
+  });
+
+  it("cannot leave work in a dawg's inbox, or rewrite its reports, from its folder (milestone 12)", async () => {
+    await start({ script: RUN }, {});
+    const folder = path.join(store.dir, ID);
+    const inbox = path.join(folder, "inbox");
+    await mkdir(path.join(folder, ".dawg"), { recursive: true });
+    await mkdir(inbox, { recursive: true });
+    await writeFile(path.join(folder, ".dawg", "settings.local.json"), JSON.stringify(SANDBOX));
+    await writeFile(path.join(folder, "activity.jsonl"), "kept\n");
+    await opaque(folder, [
+      "echo x > inbox/001700000000000-r-0a1b2c3d4e5f.json",
+      "echo forged >> activity.jsonl",
+      "rm -rf inbox",
+      "echo mine > notes.md",
+    ]);
+    expect(await turn(folder)).toEqual([]);
+    expect(await readFile(path.join(folder, "notes.md"), "utf8")).toBe("mine\n");
+    expect(await readdir(inbox)).toEqual([]);
+    expect(await readFile(path.join(folder, "activity.jsonl"), "utf8")).toBe("kept\n");
   });
 
   it("cannot write the record of the dawg whose folder it works in", async () => {
