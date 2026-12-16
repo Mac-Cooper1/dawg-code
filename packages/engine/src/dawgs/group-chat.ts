@@ -719,6 +719,10 @@ export class GroupChat {
     else busy.controller.signal.addEventListener("abort", stop, { once: true });
     const onAbort = () => member.interrupt();
     controller.signal.addEventListener("abort", onAbort, { once: true });
+    // Milestone 12: its turn is under its dawg's limits of minutes and tokens, as a handoff's run.
+    const meter = await this.#host.chats
+      .meterTurn(step.id, member, () => member.interrupt())
+      .catch(() => ({ passed: null, stop: () => {} }));
     try {
       const members = await this.#membersInWords(group, step.id);
       const message = linesMessage({
@@ -775,6 +779,16 @@ export class GroupChat {
         ...(this.#state.members[step.id] ?? { sessionId: member.id, logged: null }),
         seen: this.#lines.length,
       };
+      // Milestone 12: stopped at its dawg's limit, which the group chat says.
+      if (meter.passed !== null && !controller.signal.aborted) {
+        update({
+          status: "failed",
+          endedAt: ctx.clock(),
+          activity: null,
+          error: errorInfo("other", GROUPS.couldNotSpeak(label.name, meter.passed), null, false),
+        });
+        return { kind: "failed" };
+      }
       if (controller.signal.aborted || outcome === null || outcome.stopReason === "interrupted") {
         update({ status: "stopped", endedAt: ctx.clock(), activity: null });
         return busy.controller.signal.aborted ? { kind: "stopped" } : { kind: "skipped" };
@@ -809,6 +823,7 @@ export class GroupChat {
       await this.#logged(step.id, group);
       return { kind: "spoke", text };
     } finally {
+      meter.stop();
       busy.controller.signal.removeEventListener("abort", stop);
       controller.signal.removeEventListener("abort", onAbort);
       stopListening();

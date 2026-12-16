@@ -92,6 +92,15 @@ export interface RunKeeper {
     run: DawgRun,
     asked: string,
   ): Promise<RunAccount | { refused: string }>;
+  /** A member's turn in a group chat, measured against its dawg's limits on a turn. */
+  meterTurn(dawgId: string, session: SessionRuntime, onLimit: () => void): Promise<TurnMeter>;
+}
+
+/** Milestone 12: one turn measured against its dawg's minutes and tokens. */
+export interface TurnMeter {
+  /** The limit it passed, in words; null while it has not. */
+  readonly passed: string | null;
+  stop(): void;
 }
 
 /** Milestone 12: with no runner (a test's engine pieces), a run is measured by nothing. */
@@ -1027,6 +1036,15 @@ export class DawgChats implements HandoffTeam {
   /** Milestone 12: the runner the engine made, which keeps the budgets of handoffs' runs too. */
   useRunner(runner: RunKeeper): void {
     this.#runner = runner;
+  }
+
+  /**
+   * Milestone 12 (with group chats): a member's turn under its dawg's limits of minutes and tokens
+   * in a turn, as a handoff's run is (./runner.ts); nothing measured where there is no runner.
+   */
+  meterTurn(dawgId: string, session: SessionRuntime, onLimit: () => void): Promise<TurnMeter> {
+    if (this.#runner === null) return Promise.resolve({ passed: null, stop: () => {} });
+    return this.#runner.meterTurn(dawgId, session, onLimit);
   }
 
   /** Milestone 12: a handoff's run under the teammate's budgets (./runner.ts). */

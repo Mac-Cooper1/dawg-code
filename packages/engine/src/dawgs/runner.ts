@@ -375,6 +375,42 @@ export class DawgRunner {
     };
   }
 
+  /**
+   * Milestone 12, with group chats: a member's turn is measured against its dawg's minutes and
+   * tokens in a turn, as a handoff's run is, and its turn interrupted at either. It is the person's
+   * own turn in the group chat, bounded by the group chat's own limits, so it is no run: it starts
+   * at any time of day, is in no day's count, and leaves no report.
+   */
+  async meterTurn(
+    dawgId: string,
+    session: SessionRuntime,
+    onLimit: () => void,
+  ): Promise<{ readonly passed: string | null; stop(): void }> {
+    const { record } = await this.#host.store.get(dawgId);
+    const { settings, problem } = await this.#host.store.settings();
+    const budgets = budgetsOf(record, problem === null ? settings : {}, this.#host.askWaitMs);
+    let passed: string | null = null;
+    const meter = new RunMeter(session, {
+      now: () => this.#host.now(),
+      limits: {
+        workMs: budgets.minutesPerRun * 60_000,
+        tokens: budgets.tokensPerRun,
+        dayLeftMs: Number.POSITIVE_INFINITY,
+      },
+      onLimit: (limit) => {
+        passed ??= RUNS.limitWhy(limit, budgets, 0);
+        onLimit();
+      },
+      ...(this.#tickMs === undefined ? {} : { tickMs: this.#tickMs }),
+    });
+    return {
+      get passed() {
+        return passed;
+      },
+      stop: () => meter.stop(),
+    };
+  }
+
   /** A run's session held here, by its id: its asks are answered through it. */
   session(sessionId: string): SessionRuntime | undefined {
     for (const held of this.#held.values()) {
