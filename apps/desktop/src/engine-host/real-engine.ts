@@ -105,6 +105,8 @@ export function createRealEngine(config: RealEngineConfig): RealHostedEngine {
     // service name (DAWG_CREDENTIAL_STORE=file or memory chooses otherwise; tests set file).
     mcp: { credentials: createCredentialStore({ dataRoot: config.dataRoot }) },
   });
+  // Phase 6, milestone 12: the app runs the dawgs' inboxes, with or without a window open.
+  engine.runner.start();
   let disposed: Promise<void> | null = null;
   return {
     kind: "real",

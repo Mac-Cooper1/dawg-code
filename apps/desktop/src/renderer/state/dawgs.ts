@@ -19,6 +19,7 @@ import {
   type DawgList,
   type DawgPicture,
   type DawgProposal,
+  type DawgRunInfo,
   type DawgStartingRole,
   dawgHandleFromName,
   freeDawgColor,
@@ -336,6 +337,11 @@ export interface DawgsState {
   memory: MemoryState;
   /** The person's own MCP servers, which a dawg may be granted. Null until read for About. */
   servers: readonly string[] | null;
+  /**
+   * Milestone 12: each dawg's runs the engine told of while the window watched, the latest of
+   * each by its id, for the Activity view (milestone 13) to begin from.
+   */
+  runs: Readonly<Record<string, Readonly<Record<string, DawgRunInfo>>>>;
 }
 
 export const NO_DAWGS: DawgsState = {
@@ -359,6 +365,7 @@ export const NO_DAWGS: DawgsState = {
   forGood: null,
   memory: NO_MEMORY,
   servers: null,
+  runs: {},
 };
 
 function byId<T extends { id: string }>(list: readonly T[]): Record<string, T> {
@@ -408,6 +415,7 @@ function forget(state: DawgsState, id: string): DawgsState {
     edits: without(state.edits, id),
     forGood: state.forGood === id ? null : state.forGood,
     memory: withoutDawg(state.memory, id),
+    runs: without(state.runs, id),
   };
 }
 
@@ -449,6 +457,14 @@ export function applyRosterEvent(state: DawgsState, event: RosterEvent): DawgsSt
   const seen = { ...state, seqs: { ...state.seqs, [dawgId]: seq } };
   // Milestone 5: what a dawg's notes say is read again where it shows (dawg-memory.ts).
   if (event.event === "dawg.memoryChanged") return seen;
+  // Milestone 12: a run of the dawg's, kept as it is now.
+  if (event.event === "dawg.run.updated") {
+    const { run } = event.payload;
+    return {
+      ...seen,
+      runs: { ...seen.runs, [dawgId]: { ...seen.runs[dawgId], [run.runId]: run } },
+    };
+  }
   const { dawg, unreadable } = event.payload;
   if (dawg !== null) return applyDawg(seen, dawg);
   if (unreadable === null) return state;

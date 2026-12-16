@@ -17,6 +17,8 @@ import {
   type DawgListResult,
   type DawgMemoryChange,
   type DawgPicture,
+  type DawgRunBudgets,
+  type DawgRunInfo,
   type DawgStartingRole,
   dawgHandleFromName,
   dawgHandleProblem,
@@ -136,6 +138,10 @@ export class MockDawgs {
   #order: string[] = [];
   /** Milestone 6: how far a chain of handoffs reaches. */
   #hops = 1;
+  /** Milestone 12: "Pause all", the default limits on runs, and each dawg's own. */
+  #pauseAll = false;
+  #budgets: DawgRunBudgets = {};
+  readonly #ownBudgets = new Map<string, DawgRunBudgets>();
   #made = 0;
   /** Milestone 9: dawgs exported, by the folder they were written to. */
   readonly #exports = new Map<string, MockDawg>();
@@ -175,16 +181,33 @@ export class MockDawgs {
   }
 
   settings(): MethodResult<"dawg.settings"> {
-    return { settings: { order: [...this.#order], hopsPerChain: this.#hops }, problem: null };
+    return {
+      settings: {
+        order: [...this.#order],
+        hopsPerChain: this.#hops,
+        pauseAll: this.#pauseAll,
+        budgets: { ...this.#budgets },
+      },
+      problem: null,
+    };
   }
 
   setSettings({
     order,
     hopsPerChain,
+    pauseAll,
+    budgets,
   }: ParsedParams<"dawg.setSettings">): MethodResult<"dawg.settings"> {
     if (order !== undefined) this.#order = [...new Set(order)];
     if (hopsPerChain !== undefined) this.#hops = hopsPerChain;
+    if (pauseAll !== undefined) this.#pauseAll = pauseAll;
+    if (budgets !== undefined) this.#budgets = { ...budgets };
     return this.settings();
+  }
+
+  /** Milestone 12: a run of a dawg's, to the roster's watchers (dawg-runs.ts). */
+  tellRun(dawgId: string, run: DawgRunInfo): void {
+    this.#tell((base) => ({ event: "dawg.run.updated", payload: { ...base, run } }), dawgId);
   }
 
   picture(dawgId: string): MethodResult<"dawg.picture"> {
@@ -225,7 +248,11 @@ export class MockDawgs {
   get(dawgId: string): MethodResult<"dawg.get"> {
     const unreadable = this.#unreadable.get(dawgId);
     if (unreadable !== undefined) throw new RpcError(ErrorCodes.InvalidState, unreadable.message);
-    return { ...this.#find(dawgId), instructionsProblem: null };
+    return {
+      ...this.#find(dawgId),
+      instructionsProblem: null,
+      budgets: { ...(this.#ownBudgets.get(dawgId) ?? {}) },
+    };
   }
 
   create(params: ParsedParams<"dawg.create">): { dawg: Dawg } {
@@ -325,8 +352,17 @@ export class MockDawgs {
     return { proposal: mockProposal(given, this.proposals(), null) };
   }
 
-  update({ dawgId, ...edit }: ParsedParams<"dawg.update">): { dawg: Dawg } {
+  update({ dawgId, budgets, ...edit }: ParsedParams<"dawg.update">): { dawg: Dawg } {
     const { dawg, instructions } = this.#find(dawgId);
+    // Milestone 12: limits of its own; null puts one back to the default.
+    if (budgets !== undefined) {
+      const own: Record<string, number> = { ...(this.#ownBudgets.get(dawgId) ?? {}) };
+      for (const [name, value] of Object.entries(budgets)) {
+        if (value === null) delete own[name];
+        else if (value !== undefined) own[name] = value;
+      }
+      this.#ownBudgets.set(dawgId, own);
+    }
     const next = { ...dawg, ...edit };
     const paused = next.paused;
     return this.#keep(
