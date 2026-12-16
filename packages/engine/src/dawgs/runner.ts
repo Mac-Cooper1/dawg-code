@@ -42,8 +42,8 @@ import {
   changedFiles,
   type HomeMeasure,
   measureHome,
-  RunMeter,
   type RunBudgets,
+  RunMeter,
 } from "./budgets.ts";
 import type { DawgChats } from "./chats.ts";
 import { HOME_DIR } from "./folders.ts";
@@ -94,7 +94,6 @@ interface Held {
   limit: DawgRunLimit | null;
   /** Let go waiting, to be brought back by the next runner. */
   parked: boolean;
-  unanswered: string[];
   notRun: string[];
   done: Promise<void>;
 }
@@ -339,7 +338,6 @@ export class DawgRunner {
       stopping: null,
       limit: null,
       parked: false,
-      unanswered: [],
       notRun: [],
       done: Promise.resolve(),
     };
@@ -477,7 +475,8 @@ export class DawgRunner {
     }
     const after = await measureHome(home);
     const remembered = await chats.memory.madeIn(dawgId, session.id).catch(() => []);
-    const report = this.#reportOf(held, outcome, failed, budgets, after);
+    const unanswered = unansweredIn(session, waitLimit(budgets.askWaitMs));
+    const report = this.#reportOf(held, outcome, failed, budgets, after, unanswered);
     report.files = changedFiles(before, after);
     report.remembered = remembered
       .slice(0, DAWG_RUN_LIMITS.lines)
@@ -522,9 +521,8 @@ export class DawgRunner {
     });
   }
 
-  /** Follows the run's session: its status for the person, and what it asked that went unanswered. */
+  /** Follows the run's session: its status for the person, and what did not run for want of them. */
   #follow(held: Held, session: SessionRuntime, startedAt: number): () => void {
-    const asks = new Map<string, string>();
     const update = (status: DawgRunInfo["status"]) => {
       if (held.info.status === status && held.info.sessionId === session.id) return;
       held.info = { ...held.info, status, sessionId: session.id, startedAt };
@@ -533,45 +531,14 @@ export class DawgRunner {
       void this.look();
     };
     update(session.status === "waiting" ? "waiting" : "working");
-    for (const pending of session.pending()) asks.set(requestIdOf(pending), unansweredLine(pending));
     return session.subscribe((event) => {
-      switch (event.event) {
-        case "session.status":
-          if (session.status === "waiting") update("waiting");
-          else if (session.status === "working") update("working");
-          break;
-        case "permission.requested":
-        case "elicitation.requested": {
-          const pending = session.pending().at(-1);
-          if (pending !== undefined) asks.set(requestIdOf(pending), unansweredLine(pending));
-          break;
-        }
-        case "request.resolved": {
-          const { requestId, outcome } = event.payload as unknown as {
-            requestId: string;
-            outcome: string;
-          };
-          const asked = asks.get(requestId);
-          asks.delete(requestId);
-          // Refused at the end of its wait: nobody answered it. One cut short by a stop is not.
-          if (
-            asked !== undefined &&
-            outcome === "cancelled" &&
-            held.stopping === null &&
-            held.limit === null &&
-            !held.parked &&
-            held.unanswered.length < DAWG_RUN_LIMITS.lines
-          ) {
-            held.unanswered.push(asked);
-          }
-          break;
-        }
-        case "hook.skipped": {
-          const { sources } = event.payload as unknown as { sources: { path: string }[] };
-          const files = sources.map((source) => source.path).join(", ");
-          if (held.notRun.length < DAWG_RUN_LIMITS.lines) held.notRun.push(RUNS.hooksNotRun(files));
-          break;
-        }
+      if (event.event === "session.status") {
+        if (session.status === "waiting") update("waiting");
+        else if (session.status === "working") update("working");
+      } else if (event.event === "hook.skipped") {
+        const { sources } = event.payload as unknown as { sources: { path: string }[] };
+        const files = sources.map((source) => source.path).join(", ");
+        if (held.notRun.length < DAWG_RUN_LIMITS.lines) held.notRun.push(RUNS.hooksNotRun(files));
       }
     });
   }
@@ -582,6 +549,7 @@ export class DawgRunner {
     failed: string | null,
     budgets: RunBudgets,
     after: HomeMeasure,
+    unanswered: string[],
   ): DawgRunReport {
     const answer = outcome?.finalText?.trim() ?? "";
     const base = {
@@ -590,7 +558,7 @@ export class DawgRunner {
       workMs: Math.round(held.meter?.workMs ?? 0),
       tokens: held.meter?.tokens ?? 0,
       homeBytes: after.bytes,
-      unanswered: held.unanswered,
+      unanswered,
       notRun: held.notRun,
     };
     const ended = (o: DawgRunOutcome, limit: DawgRunLimit | null, why: string | null) => ({
@@ -612,22 +580,22 @@ export class DawgRunner {
       return ended("failed", null, outcome.error?.message ?? RUNS.noAnswer);
     }
     if (outcome.stopReason === "turn_limit") {
-      return ended("limit", "requestsPerRun", RUNS.limitWhy("requestsPerRun", budgets, after.bytes));
+      return ended(
+        "limit",
+        "requestsPerRun",
+        RUNS.limitWhy("requestsPerRun", budgets, after.bytes),
+      );
     }
     // It finished; what waits on the person says it needs them.
     if (after.bytes > budgets.homeBytes) {
       return ended("needs-you", null, RUNS.limitWhy("homeBytes", budgets, after.bytes));
     }
-    if (held.unanswered.length > 0 || held.notRun.length > 0) return ended("needs-you", null, null);
+    if (unanswered.length > 0 || held.notRun.length > 0) return ended("needs-you", null, null);
     return base;
   }
 
   /** The run's line in its dawg's activity, its work log, and its message gone from the inbox. */
-  async #report(
-    dawgId: string,
-    message: InboxMessage,
-    ended: Ended,
-  ): Promise<void> {
+  async #report(dawgId: string, message: InboxMessage, ended: Ended): Promise<void> {
     const line = {
       runId: message.id,
       sessionId: ended.sessionId,
@@ -662,7 +630,12 @@ export class DawgRunner {
   async #prune(dawgId: string): Promise<void> {
     const cutoff = this.#host.now() - KEPT_RUNS.days * 24 * 60 * 60_000;
     await this.#host.chats
-      .pruneRuns(dawgId, KEPT_RUNS.runs, cutoff, (sessionId) => this.session(sessionId) !== undefined)
+      .pruneRuns(
+        dawgId,
+        KEPT_RUNS.runs,
+        cutoff,
+        (sessionId) => this.session(sessionId) !== undefined,
+      )
       .catch(() => {});
   }
 
@@ -706,6 +679,37 @@ function emptyReport(
   };
 }
 
+/**
+ * What a run asked that nobody answered: each ask refused at the end of its wait, told from one a
+ * stop cut short by how long it waited. From the run's whole log, so a wait that ran over a
+ * restart counts too.
+ */
+function unansweredIn(session: SessionRuntime, waitMs: number): string[] {
+  const asked = new Map<string, { time: number; line: string }>();
+  const lines: string[] = [];
+  let after = 0;
+  for (;;) {
+    const page = session.eventsAfter(after, 500);
+    for (const event of page.events) {
+      after = event.payload.seq;
+      const payload = event.payload as unknown as Record<string, unknown> & { time: number };
+      if (event.event === "permission.requested" || event.event === "elicitation.requested") {
+        const pending = {
+          kind: event.event === "permission.requested" ? "permission" : "elicitation",
+          ...payload,
+        } as unknown as PendingRequest;
+        asked.set(requestIdOf(pending), { time: payload.time, line: unansweredLine(pending) });
+      } else if (event.event === "request.resolved" && payload.outcome === "cancelled") {
+        const ask = asked.get(String(payload.requestId));
+        // A little early is still its wait: timers are not exact to the millisecond.
+        if (ask !== undefined && payload.time - ask.time >= waitMs * 0.95) lines.push(ask.line);
+      }
+    }
+    if (!page.hasMore || page.events.length === 0) break;
+  }
+  return lines.slice(0, DAWG_RUN_LIMITS.lines);
+}
+
 function requestIdOf(pending: PendingRequest): string {
   return pending.kind === "permission" ? pending.request.requestId : pending.requestId;
 }
@@ -727,5 +731,3 @@ function cut(text: string, max: number): string {
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
-
