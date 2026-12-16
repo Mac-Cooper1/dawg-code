@@ -32,6 +32,7 @@ import path from "node:path";
 import {
   DAWG_MEMORY_CHANGE_ID_PATTERN,
   DAWG_MEMORY_LIMITS,
+  DawgGroupIdSchema,
   type DawgMemoryChange,
   DawgMemoryChangeIdSchema,
   DawgNoteNameSchema,
@@ -88,6 +89,8 @@ const StoredChangeSchema = z.object({
     .max(DAWG_MEMORY_LIMITS.lineCharacters * 4)
     .optional(),
   chat: z.object({ sessionId: SessionIdSchema, title: z.string().max(1024).nullable() }).optional(),
+  /** Milestone 7: the chat was a member session, in this group chat. */
+  group: z.object({ id: DawgGroupIdSchema, name: z.string().max(1024) }).optional(),
   person: z.boolean().optional(),
   outside: z.boolean().optional(),
   /** The turn and the call that made it, for the chat's line. */
@@ -158,6 +161,7 @@ export function shownChange({ first, last, undone }: FoldedChange): DawgMemoryCh
     about: first.about,
     ...(first.was === undefined ? {} : { was: first.was }),
     ...(first.chat === undefined ? {} : { chat: first.chat }),
+    ...(first.group === undefined ? {} : { group: first.group }),
     ...(first.person === true ? { person: true } : {}),
     ...(first.outside === true ? { outside: true } : {}),
     undone,

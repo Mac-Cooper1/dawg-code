@@ -41,6 +41,7 @@ import { z } from "zod";
 import type { SessionStore } from "../session/index.ts";
 import { errorCode, readSmallFile, removeTemporaryFiles, replaceFile, utf8 } from "./files.ts";
 import { isItself, lockChats } from "./folders.ts";
+import { newGroupState, writeGroupState } from "./group-state.ts";
 import { MAX_TIME } from "./record.ts";
 import { DAWGS_DIR, DawgError, type DawgStore } from "./store.ts";
 import { GROUPS } from "./words.ts";
@@ -262,12 +263,17 @@ export class GroupStore {
       await mkdir(path.join(aside, GROUP_CHAT_DIR), { recursive: true, mode: 0o700 });
       try {
         // Its conversation is made first, filed under the place it will have.
-        const writer = await this.#newStore(path.join(aside, GROUP_CHAT_DIR)).create({
+        const chats = this.#newStore(path.join(aside, GROUP_CHAT_DIR));
+        const writer = await chats.create({
           cwd: folder,
           title: name,
           dawg: { id, kind: "group" },
         });
         await writer.close();
+        // Its first members have seen everything said in it: nothing.
+        const { dir } = await chats.paths(folder, writer.sessionId);
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        await writeGroupState(dir, newGroupState(members));
         const now = this.#now();
         const raw: Record<string, unknown> = {
           v: GROUP_VERSION,

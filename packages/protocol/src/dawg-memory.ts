@@ -24,6 +24,7 @@
  */
 import { z } from "zod";
 import { SessionIdSchema, TimestampSchema } from "./common.ts";
+import { DawgGroupIdSchema } from "./dawg-group-fields.ts";
 import { DawgIdSchema } from "./dawgs.ts";
 import { hiddenCharacter } from "./visible-text.ts";
 
@@ -123,6 +124,11 @@ export const DawgMemoryChangeSchema = z.object({
    * `person`. Later milestones add other places, each as a field of its own.
    */
   chat: z.object({ sessionId: SessionIdSchema, title: z.string().nullable() }).optional(),
+  /**
+   * Added (milestone 7): the chat was the dawg's session in a group chat, named here: the change
+   * was made in a group chat. Only with `chat`.
+   */
+  group: z.object({ id: DawgGroupIdSchema, name: z.string() }).optional(),
   /** Made by the person: an edit in the Memory view. */
   person: z.boolean().optional(),
   /**

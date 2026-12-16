@@ -16,6 +16,7 @@
  */
 import type {
   Dawg,
+  DawgGroupListResult,
   DawgListResult,
   EventPayload,
   MethodResult,
@@ -47,6 +48,14 @@ export type RosterListener = (event: RosterEvent) => void;
 export interface RosterWork {
   shown(dawgId: string): Shown | null;
   look(dawgIds: readonly string[]): Promise<boolean>;
+}
+
+/**
+ * Milestone 7: the group chats, told to the same watchers (./groups.ts). Looked at with the dawgs,
+ * each time: what a group chat is doing changes with no file.
+ */
+export interface RosterGroups {
+  list(): Promise<DawgGroupListResult>;
 }
 
 /** The list as the protocol gives it. */
@@ -82,11 +91,20 @@ export class DawgRoster {
   #work: RosterWork | null = null;
   /** A dawg's work changed since the last look, which no file shows. */
   #stale = false;
+  /** Milestone 7: the group chats, and what the watchers were last told of each. */
+  #groups: RosterGroups | null = null;
+  #groupList: DawgGroupListResult | null = null;
+  readonly #groupSeen = new Map<string, string>();
 
   constructor(options: DawgRosterOptions) {
     this.store = options.store;
     this.#now = options.now ?? Date.now;
     this.#lookMs = options.lookMs ?? ROSTER_LOOK_MS;
+  }
+
+  /** Milestone 7: from now on the group chats are told to the watchers too. */
+  followGroups(groups: RosterGroups): void {
+    this.#groups = groups;
   }
 
   /** Milestone 2: from now on a dawg's state comes from its chats too. */
@@ -136,6 +154,14 @@ export class DawgRoster {
           return seq === undefined ? [] : [[id, seq]];
         }),
       );
+      // Milestone 7: the group chats, and the last event of each the list holds.
+      const groups = this.#groupList;
+      const groupLastSeqs = Object.fromEntries(
+        [...(groups?.groups ?? []), ...(groups?.unreadable ?? [])].flatMap(({ id }) => {
+          const seq = this.#seqs.get(id);
+          return seq === undefined ? [] : [[id, seq]];
+        }),
+      );
       this.#listeners.add(listener);
       joined();
       this.#lookAgain();
@@ -145,8 +171,15 @@ export class DawgRoster {
         if (this.#timer !== null) clearTimeout(this.#timer);
         this.#timer = null;
         this.#known = null;
+        this.#groupList = null;
+        this.#groupSeen.clear();
       };
-      return { answer: { ...list, lastSeqs }, stop };
+      const answer = {
+        ...list,
+        lastSeqs,
+        ...(groups === null ? {} : { groups, groupLastSeqs }),
+      };
+      return { answer, stop };
     });
   }
 
@@ -190,6 +223,8 @@ export class DawgRoster {
     // Taken first: what changes while the records are read differs again at the next look.
     const stamps = await this.store.stamps();
     const known = this.#known;
+    // Milestone 7: the group chats, told on their own; the first look tells nothing.
+    await this.#lookAtGroups(known === null);
     const worked = this.#stale;
     this.#stale = false;
     const found = (await this.#work?.look([...stamps.keys()])) === true;
@@ -225,10 +260,50 @@ export class DawgRoster {
     return next;
   }
 
+  async #lookAtGroups(first: boolean): Promise<void> {
+    if (this.#groups === null) return;
+    const list = await this.#groups.list().catch(() => null);
+    if (list === null) return;
+    this.#groupList = list;
+    const now = new Map<string, string>();
+    for (const group of list.groups) now.set(group.id, JSON.stringify({ group, unreadable: null }));
+    for (const group of list.unreadable) {
+      now.set(group.id, JSON.stringify({ group: null, unreadable: group }));
+    }
+    const tell = !first && this.watching;
+    for (const id of [...this.#groupSeen.keys()]) {
+      if (now.has(id)) continue;
+      this.#groupSeen.delete(id);
+      if (tell) this.#tellGroup("dawg.group.removed", id, {});
+    }
+    for (const [id, json] of now) {
+      if (this.#groupSeen.get(id) === json) continue;
+      this.#groupSeen.set(id, json);
+      if (tell) this.#tellGroup("dawg.group.updated", id, JSON.parse(json));
+    }
+  }
+
+  #tellGroup<E extends "dawg.group.updated" | "dawg.group.removed">(
+    event: E,
+    groupId: string,
+    fields: Omit<EventPayload<E>, "groupId" | "seq" | "time">,
+  ): void {
+    const seq = (this.#seqs.get(groupId) ?? 0) + 1;
+    this.#seqs.set(groupId, seq);
+    const payload = { groupId, seq, time: this.#now(), ...fields };
+    for (const listener of [...this.#listeners]) {
+      try {
+        listener({ event, payload } as unknown as RosterEvent);
+      } catch {
+        // One failing listener must not affect the others.
+      }
+    }
+  }
+
   #tell<E extends RosterEventName>(
     event: E,
     dawgId: string,
-    fields: Omit<EventPayload<E>, "dawgId" | "seq" | "time">,
+    fields: Omit<Extract<EventPayload<E>, { dawgId: string }>, "dawgId" | "seq" | "time">,
   ): void {
     const seq = (this.#seqs.get(dawgId) ?? 0) + 1;
     this.#seqs.set(dawgId, seq);

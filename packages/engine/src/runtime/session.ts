@@ -55,6 +55,7 @@ import {
   type SubagentLabel,
   type TaskItem,
   type ToolDisplay,
+  type TurnGroup,
   type TurnOrigin,
 } from "@dawg/protocol";
 import { readAgentEnvironment } from "../agents/env.ts";
@@ -93,6 +94,7 @@ import type {
 import type { UtilityModel } from "../contracts/web.ts";
 import { ConfinedSession } from "../dawgs/confined-session.ts";
 import type { SessionConfinement } from "../dawgs/confinement.ts";
+import type { DawgMemberLink } from "../dawgs/group-member.ts";
 import {
   type AskTarget,
   DawgHandoffs,
@@ -370,6 +372,12 @@ export interface RuntimeInit {
    * asks go (the chat that started the chain), and the chain it is part of. Comes with `dawg`.
    */
   run?: DawgRunLink;
+  /**
+   * Added (Phase 6, milestone 7): this session is a dawg's member session in a group chat
+   * (../dawgs/group-chat.ts): the group chat it speaks in, and where the person's own messages are
+   * read for auto mode's check. Comes with `dawg`.
+   */
+  member?: DawgMemberLink;
 }
 
 interface PendingEntry {
@@ -518,6 +526,10 @@ export class SessionRuntime {
   #handoffs: DawgHandoffs | null = null;
   /** Phase 6, milestone 6: set when this session is a run for a teammate's handoff. */
   readonly #run: DawgRunLink | null;
+  /** Phase 6, milestone 7: a member session's group chat; null for every other session. */
+  readonly #member: DawgMemberLink | null;
+  /** Phase 6, milestone 7: the turn about to run holds a teammate's lines. */
+  #groupLinesFromTeammates = false;
   /** Added (round 5): its `initialPrompt`, until the first turn of a new session takes it. */
   #initialPrompt: string | null = null;
   /** The tools a subagent's subset is taken from: those offered before the agent tools. */
@@ -693,6 +705,7 @@ export class SessionRuntime {
     this.#team =
       init.dawg !== undefined && init.subagent === undefined ? (init.team ?? null) : null;
     this.#run = init.dawg !== undefined ? (init.run ?? null) : null;
+    this.#member = init.dawg !== undefined ? (init.member ?? null) : null;
     // Phase 6, milestone 3: a chat's confinement is its dawg's; a subagent's comes from its parent.
     const confinement = init.dawg?.confinement ?? init.confinement;
     this.#confined = confinement === undefined ? null : new ConfinedSession(confinement);
@@ -1703,6 +1716,12 @@ export class SessionRuntime {
        * gave it. A scheduled turn is only when this says so; false for a bare /loop's file.
        */
       persons?: boolean;
+      /**
+       * Phase 6, milestone 7: a member's turn in a group chat, which nobody typed: its prompt is
+       * dawg-code's labelled lines, after dawg-code's note; `teammates` when a teammate's lines
+       * are among them.
+       */
+      dawgGroup?: { group: TurnGroup; note: string; teammates: boolean };
     } = {},
   ): Promise<{ turnId: string }> {
     this.#assertOpen();
@@ -1740,6 +1759,7 @@ export class SessionRuntime {
         options,
         controller.signal,
         options.dawgRun?.run ?? null,
+        options.dawgGroup?.group ?? null,
       );
       // Phase 6: what changed for a dawg since its last turn in this chat.
       if (this.#dawg !== null) await this.#dawgTurn(this.#dawg);
@@ -1754,6 +1774,10 @@ export class SessionRuntime {
       // Phase 6, milestone 6: the teammate's words come after dawg-code's note saying whose they are.
       if (options.dawgRun !== undefined) {
         await this.#appendNote({ type: "text", text: options.dawgRun.note });
+      }
+      // Phase 6, milestone 7: so do a group chat's lines.
+      if (options.dawgGroup !== undefined) {
+        await this.#appendNote({ type: "text", text: options.dawgGroup.note });
       }
       // The assembler makes text that imitates a note harmless (pasted text, mentioned files).
       const message = {
@@ -1808,6 +1832,7 @@ export class SessionRuntime {
       ...(options.origin === undefined ? {} : { origin: options.origin }),
       ...(options.wake === true ? { wake: true } : {}),
       ...(options.dawgRun === undefined ? {} : { dawgRun: options.dawgRun.run }),
+      ...(options.dawgGroup === undefined ? {} : { group: options.dawgGroup.group }),
     });
     this.#schedules?.turnStarted(
       options.origin ?? null,
@@ -1824,6 +1849,7 @@ export class SessionRuntime {
             toolName: WORKFLOW_TOOL_NAME,
             input: { name: call.name, ...(call.args === undefined ? {} : { args: call.args }) },
           };
+    this.#groupLinesFromTeammates = options.dawgGroup?.teammates === true;
     void this.#runTurn(turnId, controller, startedAt, undefined, seed).finally(release);
     return { turnId };
   }
@@ -1861,7 +1887,10 @@ export class SessionRuntime {
     let result: LoopResult;
     // Phase 6, milestone 3: a new turn of a dawg's has read nothing from outside yet. Milestone 6:
     // a run's has: it begins with a teammate's words.
-    this.#confined?.turnStarts(resume !== undefined || this.#run !== null);
+    // Milestone 7: so has a member's whose lines hold a teammate's.
+    const teammates = this.#groupLinesFromTeammates;
+    this.#groupLinesFromTeammates = false;
+    this.#confined?.turnStarts(resume !== undefined || this.#run !== null || teammates);
     // Round 7 follow-up: the answer this turn owes, if the session has an output schema.
     if (this.#output !== null) {
       const started = this.#output.startTurn({ ...process.env, ...this.#settings.env });
@@ -3295,8 +3324,12 @@ export class SessionRuntime {
         return problem === null ? null : `${problem} Auto mode's safety check runs only inside it.`;
       },
       // Phase 6, milestone 6: a run's are the person's in the chat that started its chain.
+      // Milestone 7: a member session's are the person's in its group chat.
       personEvents: () =>
-        this.#role?.personEvents?.() ?? this.#run?.chain.target.personEvents() ?? this.#log.all(),
+        this.#role?.personEvents?.() ??
+        this.#run?.chain.target.personEvents() ??
+        this.#member?.personEvents() ??
+        this.#log.all(),
       ownEvents: () => this.#log.all(),
       cwd: () => this.cwd,
       ...(this.#role === null ? {} : { agent: this.#role.label.agentType }),
@@ -4063,6 +4096,8 @@ export class SessionRuntime {
     signal: AbortSignal,
     /** Phase 6, milestone 6 (review): a run's prompt, which is another dawg's words. */
     run: DawgRun | null = null,
+    /** Phase 6, milestone 7: a member's turn, whose prompt holds a group chat's lines. */
+    group: TurnGroup | null = null,
   ): Promise<string[]> {
     this.#clearIdleTimer();
     this.#hookStop = false;
@@ -4077,6 +4112,7 @@ export class SessionRuntime {
       text,
       signal,
       ...(run === null ? {} : { run }),
+      ...(group === null ? {} : { group }),
     });
     if (verdict.blocked !== null) {
       throw new RuntimeError(
@@ -5215,7 +5251,8 @@ export class SessionRuntime {
       ask: (request, signal) =>
         this.#raise<PermissionResponse>({ kind: "permission", turnId: turnOf(), request }, signal),
       elicit: (request, signal, label) => this.#elicit(request, turnOf(), signal, label),
-      personEvents: () => this.#log.all(),
+      // Milestone 7: a member session's chains read the person's messages in its group chat.
+      personEvents: () => this.#member?.personEvents() ?? this.#log.all(),
       // Review: the first-handoff card brought back after a restart, for the same teammate.
       mode: () => this.#mode,
       restored: (toolCallId, teammateId, senderId) => {
@@ -5641,10 +5678,13 @@ function personsWords(options: {
   wake?: boolean;
   dawgRun?: unknown;
   persons?: boolean;
+  dawgGroup?: unknown;
 }): boolean {
   if (options.dawgRun !== undefined || options.wake === true || options.persons === false) {
     return false;
   }
+  // Phase 6, milestone 7: nor a group chat's lines, which hold teammates' words.
+  if (options.dawgGroup !== undefined) return false;
   const { origin } = options;
   return origin === undefined || (origin.kind === "schedule" && options.persons === true);
 }

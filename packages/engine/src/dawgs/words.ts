@@ -1175,6 +1175,7 @@ export const GROUPS = {
     `${name} is open in another dawg-code, such as dawg in a terminal. Close it there first.`,
   notOpen: (name: string) => `${name} is not open here. Open it first.`,
   notHere: "A group chat does not do that. Its members do their work in their own chats.",
+  textOnly: "A group chat takes words. Write what you want to say.",
   deletedInPart: (name: string, folder: string) =>
     `${name} is deleted, but some of its files could not be removed. They are in ${folder} in dawg-code's data folder.`,
 
@@ -1231,6 +1232,10 @@ export const GROUPS = {
   couldNotSpeak: (name: string, why: string) => `${name} could not answer: ${why}`,
   noAnswer: (name: string) => `${name} finished without an answer.`,
   continued: "Continue",
+  /** In the conversation's transcript, where the person went on after a pause. */
+  continuedNote: "The person chose Continue.",
+  /** A member whose record cannot be read just now. */
+  unavailableName: "A member",
 
   // The member's own record of it. -------------------------------------------------------------
   logTitle: (group: string) => `Group chat: ${visibleLine(group, 60)}`,

@@ -29,6 +29,8 @@ import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/in
 import type { RequestPriority } from "../contracts/model.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
 import { DawgChats } from "../dawgs/chats.ts";
+import type { DawgMemberLink } from "../dawgs/group-member.ts";
+import { DawgGroups } from "../dawgs/groups.ts";
 import type { DawgRunLink, HandoffTeam } from "../dawgs/handoffs.ts";
 import type { DawgRole } from "../dawgs/role.ts";
 import { DawgRoster } from "../dawgs/roster.ts";
@@ -98,6 +100,8 @@ export class Engine {
   readonly dawgs: DawgRoster;
   /** Added (Phase 6, milestone 2): their chats (../dawgs/chats.ts). */
   readonly chats: DawgChats;
+  /** Added (Phase 6, milestone 7): their group chats (../dawgs/groups.ts). */
+  readonly groups: DawgGroups;
   readonly #ctx: EngineContext;
   readonly #open = new Map<string, SessionRuntime>();
   readonly #listeners = new Set<(event: LoggedEvent) => void>();
@@ -261,6 +265,14 @@ export class Engine {
       start: ({ writer, ...init }) => this.#start(writer, init.dawg.home, init),
       summary: (place, stored) => this.#summaryOf(place, stored),
     });
+    this.groups = new DawgGroups({
+      ctx: this.#ctx,
+      dawgs: this.dawgs.store,
+      chats: this.chats,
+      roster: this.dawgs,
+      newStore: (folder) => new SessionStore({ ...storeOptions, folder }),
+    });
+    this.dawgs.followGroups(this.groups);
   }
 
   /** Events of every session open in this engine. Returns a function that stops them. */
@@ -803,6 +815,11 @@ export class Engine {
     // Phase 6, milestone 6: a dawg's run for a teammate, while it works or after.
     const run = await this.#replayRun(sessionId, afterSeq, limit);
     if (run !== null) return run;
+    // Phase 6, milestone 7: a group chat, and a member's session in one.
+    const group = await this.groups.replay(sessionId, afterSeq, limit);
+    if (group !== null) return group;
+    const member = await this.#replayMember(sessionId, afterSeq, limit);
+    if (member !== null) return member;
     const { store, cwd } = await this.#locate(sessionId);
     const paths = await store.paths(cwd, sessionId);
     const file = path.join(paths.dir, EVENTS_FILE);
@@ -870,6 +887,8 @@ export class Engine {
 
   /** Closes every open session. */
   async close(): Promise<void> {
+    // Phase 6, milestone 7: a group chat closes its member first.
+    await this.groups.close();
     await Promise.all([...this.#open.values()].map((s) => s.close()));
     // Runs claimed for the sessions just closed go back to their files first (review, round 8).
     await this.#ctx.durable?.close();
@@ -1018,6 +1037,8 @@ export class Engine {
       team?: HandoffTeam;
       /** Added (Phase 6, milestone 6): a run, held by the handoff that started it, not here. */
       run?: DawgRunLink;
+      /** Added (Phase 6, milestone 7): a member session, held by its group chat, not here. */
+      member?: DawgMemberLink;
     } & Pick<RuntimeInit, "memory" | "skills" | "pluginParts" | "outputStyle">,
   ): Promise<SessionRuntime> {
     const ctx = init.ctx ?? this.#ctx;
@@ -1067,13 +1088,15 @@ export class Engine {
         ...(init.dawg === undefined ? {} : { dawg: init.dawg }),
         ...(init.team === undefined ? {} : { team: init.team }),
         ...(init.run === undefined ? {} : { run: init.run }),
+        ...(init.member === undefined ? {} : { member: init.member }),
         ...(init.memory === undefined ? {} : { memory: init.memory }),
         ...(init.skills === undefined ? {} : { skills: init.skills }),
         ...(init.pluginParts === undefined ? {} : { pluginParts: init.pluginParts }),
         ...(init.outputStyle === undefined ? {} : { outputStyle: init.outputStyle }),
       });
-      // Phase 6, milestone 6: a run is no connection's to open: its handoff holds it.
-      if (init.run === undefined) this.#open.set(sessionId, runtime);
+      // Phase 6, milestone 6: a run is no connection's to open: its handoff holds it. Milestone 7:
+      // nor is a member session, which its group chat holds.
+      if (init.run === undefined && init.member === undefined) this.#open.set(sessionId, runtime);
       return runtime;
     } catch (error) {
       log?.close();
@@ -1124,6 +1147,22 @@ export class Engine {
     if (live !== undefined) return live.eventsAfter(afterSeq, limit);
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) return null;
     const place = await this.chats.findRun(id).catch(() => null);
+    if (place === null) return null;
+    const { dir } = await place.store.paths(place.cwd, id);
+    const file = path.join(dir, EVENTS_FILE);
+    if (EventLog.hasEvents(file)) return EventLog.read(file, afterSeq, limit);
+    return { events: [], lastSeq: 0, hasMore: false };
+  }
+
+  /**
+   * Phase 6, milestone 7: a member session's events, read-only: from its session while it speaks,
+   * else from its log in its dawg's `chats/`. Null when the id is no member session's.
+   */
+  async #replayMember(id: string, afterSeq: number, limit?: number): Promise<ReplayPage | null> {
+    const live = this.chats.memberOf(id);
+    if (live !== undefined) return live.eventsAfter(afterSeq, limit);
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) return null;
+    const place = await this.chats.findMember(id).catch(() => null);
     if (place === null) return null;
     const { dir } = await place.store.paths(place.cwd, id);
     const file = path.join(dir, EVENTS_FILE);

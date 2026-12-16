@@ -93,6 +93,8 @@ export interface ChatLink {
   working(): boolean;
   /** Work it started in the background ran at some time since `time`, or still runs. */
   backgroundSince(time: number): boolean;
+  /** Milestone 7: the group chat a member session speaks in; absent for a chat. */
+  readonly group?: { id: string; name: string };
 }
 
 /** A chat's look at its dawg's notes. */
@@ -423,6 +425,11 @@ export class DawgMemoryBook {
       ...(place.kind === "chat"
         ? {
             chat: { sessionId: place.link.sessionId, title: titleOf(place.link.title()) },
+            ...(place.link.group === undefined
+              ? {}
+              : {
+                  group: { id: place.link.group.id, name: visibleLine(place.link.group.name, 200) },
+                }),
             turnId: place.at.turnId,
             toolCallId: place.at.toolCallId,
           }

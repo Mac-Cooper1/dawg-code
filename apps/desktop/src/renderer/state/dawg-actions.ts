@@ -860,6 +860,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
         return;
       }
       leaveGone(before);
+      if (!("dawgId" in event.payload)) return;
       const { dawgId } = event.payload;
       if (dawgId in get().dawgs.details) void readDetails(dawgId);
     },

@@ -44,6 +44,7 @@ import {
   type ElicitationResponse,
   elicitationIssues,
   type PermissionMode,
+  type TurnGroup,
 } from "@dawg/protocol";
 import type { UtilityModel } from "../contracts/web.ts";
 import type { Emit } from "../loop/types.ts";
@@ -805,8 +806,14 @@ export class SessionHooks {
      * told whose words it is (`dawg_run`), never the person's.
      */
     run?: DawgRun;
+    /**
+     * Added (Phase 6, milestone 7): a member's turn in a group chat: its prompt is dawg-code's
+     * labelled lines, a teammate's among them, so hooks are told (`dawg_group`) it is not the
+     * person's typing.
+     */
+    group?: TurnGroup;
   }): Promise<PromptVerdict> {
-    const { run } = prompt;
+    const { run, group } = prompt;
     const from = run?.from ?? null;
     const ran = await this.#run("UserPromptSubmit", {
       matchValue: null,
@@ -820,6 +827,7 @@ export class SessionHooks {
                 from: from === null ? null : { name: from.name, handle: from.handle ?? null },
               },
             }),
+        ...(group === undefined ? {} : { dawg_group: { name: group.name } }),
       },
       turnId: null,
       toolCallId: null,
