@@ -10,6 +10,7 @@
  */
 import {
   DAWG_ORDER_MAX,
+  DAWG_RUN_LIMITS,
   type Dawg,
   type DawgDrawing,
   type DawgField,
@@ -368,6 +369,10 @@ export const NO_DAWGS: DawgsState = {
   runs: {},
 };
 
+function byRunId(list: readonly DawgRunInfo[]): Record<string, DawgRunInfo> {
+  return Object.fromEntries(list.map((run) => [run.runId, run]));
+}
+
 function byId<T extends { id: string }>(list: readonly T[]): Record<string, T> {
   return Object.fromEntries(list.map((one) => [one.id, one]));
 }
@@ -457,13 +462,13 @@ export function applyRosterEvent(state: DawgsState, event: RosterEvent): DawgsSt
   const seen = { ...state, seqs: { ...state.seqs, [dawgId]: seq } };
   // Milestone 5: what a dawg's notes say is read again where it shows (dawg-memory.ts).
   if (event.event === "dawg.memoryChanged") return seen;
-  // Milestone 12: a run of the dawg's, kept as it is now.
+  // Milestone 12: a run of the dawg's, kept as it is now; the latest few hundred.
   if (event.event === "dawg.run.updated") {
     const { run } = event.payload;
-    return {
-      ...seen,
-      runs: { ...seen.runs, [dawgId]: { ...seen.runs[dawgId], [run.runId]: run } },
-    };
+    const kept = Object.values({ ...seen.runs[dawgId], [run.runId]: run })
+      .sort((a, b) => b.sentAt - a.sentAt)
+      .slice(0, DAWG_RUN_LIMITS.listed);
+    return { ...seen, runs: { ...seen.runs, [dawgId]: byRunId(kept) } };
   }
   const { dawg, unreadable } = event.payload;
   if (dawg !== null) return applyDawg(seen, dawg);
