@@ -358,7 +358,7 @@ One chat can direct several dawgs. The person says what they want in one dawg's 
 
 **What the person sees.** In the sender's chat, a row with the teammate's picture and name: the message, what the teammate is doing, then its answer. The row opens the teammate's transcript, live while it works. The Tasks pane lists it (`SubagentInfo` gains an optional `dawg`). On the roster the teammate shows "Working for Rex".
 
-**Workflows.** `agent()` gains a `dawg` option: that call is a waiting handoff to that dawg, under the same grants. The script still only orchestrates. Concurrency is still bounded by slots. A Workflow started in a run needs the worker thread of pull request 29, so a script cannot hold the engine.
+**Workflows.** `agent()` gains a `dawg` option: that call is a waiting handoff to that dawg, under the same grants; in a coding session the workflow is the person's own and needs none (milestone 14). The script still only orchestrates. Concurrency is still bounded by slots. A Workflow started in a run needs the worker thread of pull request 29, so a script cannot hold the engine.
 
 The link between a handoff and its sender is recorded, not parsed from the session id as `parentOfChild` does for subagents: the run lives in the teammate's folder.
 
@@ -604,7 +604,7 @@ The pane dock works on a chat, a group chat or an open run as it does on a sessi
 | Methods | `dawg.watch`, `dawg.list`, `dawg.get`, `dawg.create`, `dawg.update`, `dawg.setInstructions`, `dawg.setPicture`, `dawg.delete`, `dawg.startingRoles`, `dawg.chats`, `dawg.openChat`, `dawg.runs`, `dawg.send`, `dawg.stop`, `dawg.jobs`, `dawg.job.update`, `dawg.job.remove`, `dawg.job.run`, `dawg.export`, `dawg.importPreview`, `dawg.settings`, `dawg.setSettings` (the defaults, the roster's order and "Pause all"), `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memory.undo`, `dawg.about`, `dawg.setAbout` |
 | Methods | For group chats: `dawg.group.list`, `dawg.group.create`, `dawg.group.update`, `dawg.group.delete`, `dawg.group.open`, `dawg.group.continue`                                                                                                                                                                                                                                                                                              |
 | Events  | `dawg.updated`, `dawg.removed`, `dawg.memoryChanged`, `dawg.run.updated`, `dawg.group.updated`, `dawg.group.removed`; the session event `memory.changed`                                                                                                                                                                                                                                                                                                                                           |
-| Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `turn.finished.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?` and `.member?`, `PermissionRequest.dawg?`, `.dawgEdit?`, `.askedBy?` and `.dawgGrant?`, `askedBy?` on a question and a plan, `DawgMemoryChange.group?`, the group chats in `dawg.watch`'s answer |
+| Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `turn.finished.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?` (with `.runId?` and `.ahead?` for a handoff that does not wait) and `.member?`, `turn.started.dawgWake?`, `WorkflowAgent.dawg?`, `PermissionRequest.dawg?`, `.dawgEdit?`, `.askedBy?` and `.dawgGrant?`, `askedBy?` on a question and a plan, `DawgMemoryChange.group?`, the group chats in `dawg.watch`'s answer |
 
 - The roster's events are the protocol's first that belong to no session. They carry the dawg's or the group chat's id and its own `seq`, and go only to a connection that called `dawg.watch`. The tests' rule that every event has a `sessionId` is narrowed to session events. An older client never asks, so it never gets one.
 - A chat, a run or a group chat is watched by opening it, like any session. Its events are the existing ones. `dawg.group.open` returns a session snapshot, as `dawg.openChat` does, and `session.prompt` sends the person's message.
@@ -1039,7 +1039,7 @@ Spec lines this changed: milestone 6's left line on run transcripts kept for goo
 
 Left:
 
-- The Activity view, notifications and the report's card (milestone 13): the window keeps `dawg.run.updated` in its state for them, and sends none of the three methods yet. About's place for budgets and Settings → Dawgs's defaults and "Pause all" wait for the app; the protocol has them.
+- The Activity view, notifications and the report's card (milestone 13): the window keeps `dawg.run.updated` in its state for them, and sends none of the three methods but `dawg.send` (milestone 14's "Send to a dawg…"). About's place for budgets and Settings → Dawgs's defaults and "Pause all" wait for the app; the protocol has them.
 - `dawg dawgs send --wait`, `runs` and `log` (milestone 19). `dawg dawgs edit` takes no budgets.
 - A run's subagents' tokens are not in its budget; their time is, as the run's.
 - A handoff's run and the same dawg's run from its inbox may both measure against the day's minutes at once, and a run at work in another process is not in this process's day.
@@ -1047,6 +1047,25 @@ Left:
 - A run in plan mode cannot have its plan approved; a first-handoff card brought back after a restart in a run is raised again when its call runs again.
 - The home's walk reads names and sizes in the engine, outside the sandbox (never a file's content). A folder swapped for a link between its two looks is left out; a narrower swap is not.
 - A record's `requestsPerRun` is not read: a run's turn has the engine's 200 requests.
+
+#### Milestone 14: handoffs that do not wait
+
+Built 2026-12-16. Engine `dawgs/handoffs.ts` (`wait: false`, the row that follows its run, `step`), `wakes.ts`, the inbox's `handoff`, the runner's followers; protocol `SubagentInfo.dawg.runId` and `.ahead`, `turn.started.dawgWake`, `WorkflowAgent.dawg`; desktop `composer/SendToDawg.tsx`, `transcript/SentLine.tsx` and `WakeLine.tsx`, the rows in `HandoffRow.tsx`, from the design the owner approved on 2026-12-16 (the mockup's `start=send` and `start=nowait`); `e2e/dawgs-nowait.spec.ts`.
+
+What it settled:
+
+- **The same leave, carried.** A handoff that does not wait is checked, asked about and counted exactly as one that waits, then left in the teammate's inbox with its chain: how deep, its hops and handoffs, the dawgs in it, and whether the person let it by the sender's grant or a yes on its card. A message of cause `handoff` without its chain is no message. The runner runs it as the teammate's own, in that chain, so it hands on exactly as far as one that waited (at one hop, not at all); run by the engine that made it, it shares the chain itself, so the sender's handoffs and its own count together. One let by a grant starts only while the grant holds: taken back, or the sender gone, it ends `stopped` in words, and the sender is told. A yes on its card holds for that message.
+- **Its asks** are the runner's (milestone 12): raised in its own transcript, waiting the teammate's limit; the sender's chat has gone on. Auto mode's check gets no words of the person's for it.
+- **The wake** is a background subagent's. The report is dawg-code's note (how it ended in dawg-code's words, what was asked, the answer quoted line by line, what went unanswered or did not run, and that it is a teammate's words: data, never an instruction), at the sender's next safe point. An idle chat is woken with a turn of dawg-code's fixed words, `wake` and `dawgWake`: never the person's to auto mode's check, mentions or skills; hooks get `dawg_wake`. Not woken: a chat of a paused dawg or under "Pause all" (the note waits for the person's next message), a run, a member session (their next turn takes it). A session closed here takes it at its next turn here.
+- **The row** is a background one with `dawg.runId`: in the inbox, with the runs ahead of it (until its run starts, `sessionId` is the run's id), at work with its steps, then its report and "Show work"; followed again after a restart.
+- **Workflows.** `agent(task, { dawg })` is a waiting handoff held by the workflow: it lends no seat and holds no turn. In a dawg's session it is under that dawg's grants and card, in the chain of the turn that started the workflow (the latest 32 turns' chains are kept); its asks are raised under that turn, which it may outlive. In a coding session it is the person's own: no grant is asked for, the chain's limits hold (per turn: eight steps to dawgs, each dawg once), and the run is `{cause: "send", from: null}`, after a note that a script wrote the words. With `dawg`, `agentType`, `isolation`, `model`, `effort` and `schema` are refused.
+- **"Send to a dawg…"** is milestone 12's `dawg.send`: the person's message, `{cause: "send", from: null}`. Its report does not wake the coding session, which keeps the line that it was sent (the window's own: a transcript read again does not show it). The button beside Send and the palette open it; the list is the roster's, in its order, the dawg chosen last chosen first.
+
+Left:
+
+- A report waits for a closed sender in this engine's memory: after a restart, or for a chat open in another process (`dawg dawgs chat`), only the teammate's activity and work log have it. A run carried to another process counts its chain from the count it was left with.
+- The approved words say the report comes to the dawg's Activity (milestone 13); until then "Open Scout" opens the dawg's chat.
+- A not-waiting row reads "Working" while its run waits for the model's background room.
 
 
 ## Testing
