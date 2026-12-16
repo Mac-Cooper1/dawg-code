@@ -46,6 +46,7 @@ import { contextText, helpText } from "./commands.ts";
 import { mockSetupItems, sortReportItems } from "./compat.ts";
 import { MockDawgChats } from "./dawg-chats.ts";
 import { MockDawgGrants } from "./dawg-grants.ts";
+import { MockGroups } from "./dawg-groups.ts";
 import { rememberTurn, toRemember } from "./dawg-memory.ts";
 import { asksForProposal, checkedMockAnswer, proposalTurn } from "./dawg-proposals.ts";
 import { mockTeamGrants } from "./dawg-team.ts";
@@ -146,6 +147,8 @@ class Engine implements MockEngine {
   readonly #memory: MockMemory;
   /** Phase 6: dawgs, none to start with (dawgs.ts). */
   readonly #dawgs: MockDawgs;
+  /** Phase 6, milestone 7: group chats, scripted (dawg-groups.ts). */
+  readonly #groups: MockGroups;
   readonly #dawgChats: MockDawgChats;
   /** Phase 6, milestone 3: what each dawg may touch beside its own folder (dawg-grants.ts). */
   readonly #dawgGrants = new MockDawgGrants();
@@ -187,6 +190,16 @@ class Engine implements MockEngine {
       sessions: () => this.#sessions.values(),
       make: (settings) => this.#newSession(settings),
       remove: (session) => this.#delete(session),
+    });
+    this.#groups = new MockGroups({
+      dawgs: this.#dawgs,
+      homeDir: options.homeDir,
+      now: () => this.#clock.now(),
+      speed: () => this.#speed,
+      make: (settings) => this.#newSession(settings),
+      remove: (session) => this.#delete(session),
+      play: (session, steps) => this.#play(session, steps),
+      session: (id) => this.#sessions.get(id),
     });
     this.#plugins = new MockPlugins(options.homeDir);
     this.#outputStyles = new MockOutputStyles(options.homeDir);
@@ -253,6 +266,7 @@ class Engine implements MockEngine {
     transport.onClose(() => {
       this.#connections.delete(connection);
       this.#dawgs.unwatch(connection);
+      this.#groups.unwatch(connection);
       for (const id of connection.open)
         this.#sessions.get(id)?.subscribers.delete(connection.subscriber);
       connection.open.clear();
@@ -667,7 +681,11 @@ class Engine implements MockEngine {
       // Importing Claude Code's auto memory (memory.ts).
       // Phase 6: dawgs (dawgs.ts).
       "dawg.list": () => this.#dawgs.list(),
-      "dawg.watch": () => this.#dawgs.watch(connection, connection.sendRoster),
+      "dawg.watch": () => ({
+        ...this.#dawgs.watch(connection, connection.sendRoster),
+        // Milestone 7: and the group chats.
+        ...this.#groups.watch(connection, connection.sendRoster),
+      }),
       "dawg.get": (params) => ({
         ...this.#dawgs.get(params.dawgId),
         grants: this.#dawgGrants.of(params.dawgId),
@@ -691,6 +709,13 @@ class Engine implements MockEngine {
       // Milestone 9: a dawg as files; the yes to an import is `dawg.create`.
       "dawg.export": (params) => this.#dawgs.export(params),
       "dawg.importPreview": (params) => this.#dawgs.importPreview(params),
+      // Milestone 7: group chats, scripted (dawg-groups.ts). Opening one opens its session.
+      "dawg.group.list": () => this.#groups.list(),
+      "dawg.group.create": (params) => this.#groups.create(params),
+      "dawg.group.update": (params) => this.#groups.update(params),
+      "dawg.group.delete": (params) => this.#groups.delete(params),
+      "dawg.group.open": (params) => this.#open(connection, this.#groups.open(params)).snapshot(),
+      "dawg.group.continue": (params) => this.#groups.continue(params),
       // Phase 6, milestone 5: a dawg's memory, and About you (dawg-memory.ts).
       "dawg.memory": (params) => this.#dawgs.memory.view(params.dawgId),
       "dawg.memory.read": (params) => this.#dawgs.memory.read(params),
@@ -791,7 +816,7 @@ class Engine implements MockEngine {
     const all = [...this.#sessions.values()]
       .map((s) => s.summary())
       // Phase 6: a dawg's chats are under their dawg only.
-      .filter((s) => s.dawg === undefined)
+      .filter((s) => s.dawg === undefined && s.group === undefined)
       .filter((s) => projectDir === undefined || s.projectDir === projectDir)
       .filter((s) => params.includeArchived === true || !s.archived)
       .filter((s) => query === "" || (s.title?.toLowerCase().includes(query) ?? false))
@@ -888,6 +913,8 @@ class Engine implements MockEngine {
         "A turn is running; wait for it to end or interrupt it",
       );
     }
+    // Phase 6, milestone 7: a group chat's rounds, scripted (dawg-groups.ts).
+    if (this.#groups.owns(session)) return this.#groups.prompt(session, promptText(prompt));
     if (session.state.turns === 0 && session.settings.title === null)
       session.pendingTitle = titleFrom(prompt);
     const scenario = session.scenario;

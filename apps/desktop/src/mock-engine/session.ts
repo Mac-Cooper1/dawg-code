@@ -6,6 +6,7 @@
 import {
   type BackgroundTask,
   type CommandInfo,
+  type DawgGroupPause,
   type EngineEvent,
   type EventName,
   isSessionEvent,
@@ -39,6 +40,8 @@ export interface SessionSettings {
   agent?: string | null;
   /** Phase 6: the dawg whose chat this is (dawg-chats.ts); absent for a coding session. */
   dawg?: { id: string; main: boolean };
+  /** Phase 6, milestone 7: the group chat this session is (dawg-groups.ts). */
+  group?: { id: string; pause: DawgGroupPause | null };
 }
 
 const SETTING_KEYS = [
@@ -417,6 +420,7 @@ export class MockSession {
       lastSeq: this.#seq,
       ...(s.agent == null ? {} : { agent: s.agent }),
       ...(s.dawg === undefined ? {} : { dawg: { ...s.dawg } }),
+      ...(s.group === undefined ? {} : { group: { ...s.group } }),
     };
   }
 
