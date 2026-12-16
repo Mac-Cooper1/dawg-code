@@ -8,20 +8,29 @@
   flex-direction: column;
 }
 
+/*
+ * The head: who it is, the views in the middle, the mode and the pause at the end. The two sides
+ * share what the views leave, so the views stay centred while there is room. The controls never
+ * shrink below what they hold and the name keeps a little room, so when the three do not fit in
+ * one row they wrap to a second rather than lie over each other; in a narrow page the views take
+ * a row of their own. Zoom narrows the page in CSS pixels too, so larger text is the same case.
+ */
 .head {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  height: 64px;
-  padding: 0 16px 0 20px;
+  column-gap: 12px;
+  row-gap: 6px;
+  min-height: 64px;
+  padding: 8px 16px 8px 20px;
   border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
 
 .who {
   flex: 1 1 0;
-  min-width: 0;
+  min-width: 120px;
   display: flex;
   align-items: center;
   gap: 13px;
@@ -159,7 +168,7 @@
 
 .controls {
   flex: 1 1 0;
-  min-width: 0;
+  min-width: max-content;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -228,11 +237,17 @@
   color: var(--ink-3);
 }
 
-/* Beside the dock, or in a small window, the role goes before the name is cut. */
+/* Beside the dock, or in a small window, the role goes before the name is cut, and the views take
+   a row of their own under the name and the controls. */
 @container dawg (max-width: 560px) {
   .role,
   .pauseText {
     display: none;
+  }
+
+  .tabs {
+    order: 1;
+    flex-basis: 100%;
   }
 }
 

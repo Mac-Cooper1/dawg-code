@@ -322,6 +322,103 @@ test.describe("the team of five", () => {
   });
 });
 
+/** A dawg page's head: its name, views and controls, as boxes; none may lie over another. */
+async function expectHeadClear(name: string): Promise<void> {
+  const parts = [
+    page.getByRole("heading", { level: 2, name: new RegExp(`^${name}`) }),
+    page.getByRole("tab", { name: /^Chat/ }),
+    page.getByRole("button", { name: `${name}’s chats` }),
+    page.getByRole("tab", { name: "About" }),
+    page.getByRole("button", { name: /^Mode: / }),
+    page.getByRole("button", { name: new RegExp(`^(Pause|Resume) ${name}$`) }),
+  ];
+  const boxes = [];
+  for (const part of parts) {
+    const box = await part.boundingBox();
+    expect(box, String(part)).not.toBeNull();
+    if (box !== null) boxes.push({ part: String(part), ...box });
+  }
+  const head = await page
+    .getByRole("tablist", { name: `${name}’s pages` })
+    .locator("..")
+    .boundingBox();
+  expect(head).not.toBeNull();
+  for (const [i, a] of boxes.entries()) {
+    // Inside the head, and clear of every other part.
+    if (head !== null) {
+      expect(a.x, a.part).toBeGreaterThanOrEqual(head.x - 0.5);
+      expect(a.x + a.width, a.part).toBeLessThanOrEqual(head.x + head.width + 0.5);
+    }
+    for (const b of boxes.slice(i + 1)) {
+      const apart =
+        a.x + a.width <= b.x + 0.5 ||
+        b.x + b.width <= a.x + 0.5 ||
+        a.y + a.height <= b.y + 0.5 ||
+        b.y + b.height <= a.y + 0.5;
+      expect(apart, `${a.part} lies over ${b.part}`).toBe(true);
+    }
+  }
+}
+
+/** Every view and control of the head, used by pointer, the way a person would. */
+async function useEveryHeadControl(name: string): Promise<void> {
+  await page.getByRole("tab", { name: "About" }).click();
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue(name);
+  await page.getByRole("tab", { name: /^Chat/ }).click();
+  await page.getByRole("button", { name: `${name}’s chats` }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Main chat" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /^Mode: / }).click();
+  await expect(page.getByRole("menuitemradio", { name: /^Plan/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: `Pause ${name}` }).click();
+  await page.getByRole("button", { name: `Resume ${name}` }).click();
+  await expect(page.getByRole("button", { name: `Pause ${name}` })).toBeVisible();
+}
+
+test.describe("a dawg's head at the smallest window", () => {
+  test.beforeAll(async () => {
+    dawgHome = await mkdtemp(path.join(tmpdir(), "dawg-dawgs-"));
+    await launch("five");
+  });
+  test.afterAll(async () => {
+    await quit();
+    await rm(dawgHome, { recursive: true, force: true });
+  });
+
+  test("never lies over itself, with the dock open, and zoomed in", async () => {
+    await app?.evaluate(({ BrowserWindow }) => {
+      const [window] = BrowserWindow.getAllWindows();
+      const [width, height] = window?.getMinimumSize() ?? [960, 600];
+      window?.setContentSize(width ?? 960, height ?? 600);
+    });
+    await page.keyboard.press("Meta+2");
+    await sidebar()
+      .getByRole("button", { name: /^Rex, / })
+      .click();
+    await expect(page.getByRole("tab", { name: /^Chat/ })).toBeVisible();
+    await expectHeadClear("Rex");
+    await useEveryHeadControl("Rex");
+    // The dock beside it leaves the page its least.
+    await page.keyboard.press("Meta+Alt+2");
+    await expect(page.getByRole("complementary", { name: "Side panes" })).toBeVisible();
+    await expectHeadClear("Rex");
+    await useEveryHeadControl("Rex");
+    await shoot("20-head-smallest");
+    // Larger text: the page zoomed in, which narrows it in CSS pixels. (With the dock open too, a
+    // window this small at this zoom has less room than the sidebar, the page and the dock need.)
+    await page.getByRole("button", { name: "Close the panes" }).click();
+    await app?.evaluate(({ webContents }) => {
+      for (const contents of webContents.getAllWebContents()) contents.setZoomFactor(1.25);
+    });
+    await expectHeadClear("Rex");
+    await useEveryHeadControl("Rex");
+    await app?.evaluate(({ webContents }) => {
+      for (const contents of webContents.getAllWebContents()) contents.setZoomFactor(1);
+    });
+  });
+});
+
 for (const team of ["twenty", "unreadable"] as const) {
   test(`the front page with ${team}`, async () => {
     dawgHome = await mkdtemp(path.join(tmpdir(), "dawg-dawgs-"));
