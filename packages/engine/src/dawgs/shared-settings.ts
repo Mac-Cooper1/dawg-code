@@ -52,12 +52,7 @@ export interface StoredSettings {
   problem: string | null;
 }
 
-const defaults = (): DawgSettings => ({
-  order: [],
-  hopsPerChain: DAWG_CHAIN_LIMITS.hops,
-  pauseAll: false,
-  budgets: {},
-});
+const defaults = (): DawgSettings => ({ order: [], hopsPerChain: DAWG_CHAIN_LIMITS.hops });
 
 /** The settings in a file's bytes, or the defaults and what is wrong with it. */
 export function parseSettings(read: FileRead): StoredSettings {
@@ -83,8 +78,9 @@ export function parseSettings(read: FileRead): StoredSettings {
     settings: {
       order: [...new Set(order)],
       hopsPerChain: hopsPerChain ?? DAWG_CHAIN_LIMITS.hops,
-      pauseAll: pauseAll ?? false,
-      budgets: budgets ?? {},
+      // Milestone 12: absent while the file has none, which is "not paused" and no defaults.
+      ...(pauseAll === undefined ? {} : { pauseAll }),
+      ...(budgets === undefined ? {} : { budgets }),
     },
     raw: raw as Record<string, unknown>,
     problem: null,
