@@ -580,7 +580,8 @@ export class DawgHandoffs {
 
       // One at a time for each teammate, in order.
       // A run holds its own dawg's line while it works: that is what a crossing chain waits for.
-      const holding = host.link?.label.id ?? null;
+      // Milestone 12: a run the runner holds is in no line of handoffs, so it holds none.
+      const holding = host.link !== null && host.link.depth > 0 ? host.link.label.id : null;
       const entered = await team.lines.enter(teammate.id, signal, waitMs, holding);
       if (entered.kind === "crossing") {
         const why = HANDOFFS.crossing(teammate.name);

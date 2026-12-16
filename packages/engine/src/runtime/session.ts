@@ -105,6 +105,7 @@ import {
 import { chatInstructions, chatSkills, readThrough } from "../dawgs/parts.ts";
 import { askThePerson, isProposal, PROPOSAL_TOOLS, setProposalPlace } from "../dawgs/proposals.ts";
 import { DAWG_MCP_TOOLS, type DawgRole } from "../dawgs/role.ts";
+import { isUnattended, ownRunLink, type UnattendedRun } from "../dawgs/unattended.ts";
 import { CHAT, GRANTS, HANDOFFS } from "../dawgs/words.ts";
 import type { HookAgents } from "../hooks/agent.ts";
 import { ifRuleMatches } from "../hooks/if-rule.ts";
@@ -370,6 +371,12 @@ export interface RuntimeInit {
    * asks go (the chat that started the chain), and the chain it is part of. Comes with `dawg`.
    */
   run?: DawgRunLink;
+  /**
+   * Added (Phase 6, milestone 12): this session is a dawg's run that the runner holds, with nobody
+   * there (../dawgs/unattended.ts): the first of its own chain, whose asks it raises itself and
+   * waits on within its limit. Comes with `dawg`, never with `run`.
+   */
+  unattended?: UnattendedRun;
 }
 
 interface PendingEntry {
@@ -389,6 +396,9 @@ interface RestoredAsk {
   answer: Promise<unknown>;
   settle(response: unknown): void;
 }
+
+/** Phase 6, milestone 12: the answer a run nobody watches gives itself when its wait is over. */
+const NOBODY_ANSWERED = Symbol("nobody answered");
 
 /** A turn that waited on the person when the session stopped, brought back with it. */
 interface RestoredTurn {
@@ -692,7 +702,7 @@ export class SessionRuntime {
     // Phase 6, milestone 6: a dawg's chats and runs hand work to teammates; nothing else does.
     this.#team =
       init.dawg !== undefined && init.subagent === undefined ? (init.team ?? null) : null;
-    this.#run = init.dawg !== undefined ? (init.run ?? null) : null;
+    this.#run = init.dawg !== undefined ? (init.run ?? this.#ownRun(init.unattended)) : null;
     // Phase 6, milestone 3: a chat's confinement is its dawg's; a subagent's comes from its parent.
     const confinement = init.dawg?.confinement ?? init.confinement;
     this.#confined = confinement === undefined ? null : new ConfinedSession(confinement);
@@ -1296,6 +1306,8 @@ export class SessionRuntime {
     this.#backgroundPaths = stored.outputPaths;
     getBackgroundTasks(this.#bag).continueAfter(stored.highestNumber);
     if (waiting !== null) this.#restore(waiting);
+    // Phase 6, milestone 12: a run nobody watches waits for them no longer than for any ask.
+    if (waiting !== null && isUnattended(this.#run)) this.#timeRestored();
     await this.#saveSidecar();
   }
 
@@ -1396,9 +1408,46 @@ export class SessionRuntime {
       signal.addEventListener("abort", cancel, { once: true });
       void restored.answer.then((response) => {
         signal.removeEventListener("abort", cancel);
-        resolve(response as R);
+        // Phase 6, milestone 12: a run nobody watches waited its limit for it.
+        if (response === NOBODY_ANSWERED) {
+          reject(new Error(HANDOFFS.nobodyAnswered(Math.round((this.#run?.waitMs ?? 0) / 60_000))));
+        } else resolve(response as R);
       });
     });
+  }
+
+  /**
+   * Phase 6, milestone 12: the asks of a run nobody watches, brought back after a restart, wait
+   * only what is left of its limit, counted from when each was raised; then each is refused with
+   * dawg-code's note that nobody answered, and the turn carries on.
+   */
+  #timeRestored(): void {
+    const run = this.#run;
+    if (run === null) return;
+    const raisedAt = new Map<string, number>();
+    for (const event of this.#log.all()) {
+      const payload = event.payload as { time: number; requestId?: unknown; request?: unknown };
+      const id =
+        event.event === "permission.requested"
+          ? (payload.request as { requestId?: unknown } | undefined)?.requestId
+          : payload.requestId;
+      if (typeof id === "string") raisedAt.set(id, payload.time);
+    }
+    const now = this.#ctx.clock();
+    for (const restored of this.#restoredAsks.values()) {
+      const left = (raisedAt.get(restored.requestId) ?? now) + run.waitMs - now;
+      const timer = setTimeout(
+        () => {
+          const entry = this.#pending.get(restored.requestId);
+          if (this.#closed || entry === undefined) return;
+          this.#cancel(entry);
+          restored.settle(NOBODY_ANSWERED);
+          this.#carryOn();
+        },
+        Math.min(Math.max(0, left), run.waitMs),
+      );
+      timer.unref?.();
+    }
   }
 
   // -------------------------------------------------------------------------------------------
@@ -5195,6 +5244,23 @@ export class SessionRuntime {
       agentType: "dawg",
       description: run.asked,
     };
+  }
+
+  /**
+   * Phase 6, milestone 12: a run the runner holds is the first of its own chain, and raises its asks
+   * here, where they wait on the person (../dawgs/unattended.ts). Null for every other session.
+   */
+  #ownRun(unattended: UnattendedRun | undefined): DawgRunLink | null {
+    if (unattended === undefined) return null;
+    const turnOf = () => this.activeTurnId ?? "";
+    return ownRunLink(unattended, {
+      sessionId: this.id,
+      canAsk: () => this.#capabilities.permissionPrompts,
+      raise: (request, signal) =>
+        this.#raise<PermissionResponse>({ kind: "permission", turnId: turnOf(), request }, signal),
+      elicit: (request, signal, label) => this.#elicit(request, turnOf(), signal, label),
+      mode: () => this.#mode,
+    });
   }
 
   /**

@@ -9,6 +9,7 @@
  *   makes up the image, and gives back that copy; the file the person chose never reaches it.
  */
 import { z } from "zod";
+import { DawgRunBudgetsSchema } from "./dawg-budgets.ts";
 import { DawgHopsSchema } from "./dawg-handoffs.ts";
 import { DawgIdSchema, DawgSchema } from "./dawgs.ts";
 import type { SubagentColor } from "./subagents.ts";
@@ -28,6 +29,16 @@ export const DawgSettingsSchema = z.object({
    * hand off again. At most 4. Absent from an older engine, which has no handoffs.
    */
   hopsPerChain: DawgHopsSchema.optional(),
+  /**
+   * Added (milestone 12): "Pause all". True: no run starts, for any dawg; messages stay in the
+   * inboxes. Runs at work go on. Absent from an older engine, which runs nothing by itself.
+   */
+  pauseAll: z.boolean().optional(),
+  /**
+   * Added (milestone 12): the limits on runs for every dawg that sets none of its own
+   * (dawg-budgets.ts). A limit left out is dawg-code's (`DAWG_RUN_BUDGETS`).
+   */
+  budgets: DawgRunBudgetsSchema.optional(),
 });
 export type DawgSettings = z.infer<typeof DawgSettingsSchema>;
 

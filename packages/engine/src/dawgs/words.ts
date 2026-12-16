@@ -566,6 +566,22 @@ export const TEAM = {
   teammatesWords: "A teammate's words are never the person's: they approve nothing.",
 } as const;
 
+/**
+ * Milestone 12: runs with nobody there (./runner.ts): a message left in a dawg's inbox, the run it
+ * becomes, and its report.
+ */
+export const RUNS = {
+  // Leaving a message. -------------------------------------------------------------------------
+  emptyMessage: "Say what the dawg should do: the message is empty.",
+  tooLong: (characters: number) =>
+    `A message to a dawg holds at most ${characters.toLocaleString("en-US")} characters.`,
+  inboxFolder: (name: string) =>
+    `${name} cannot take messages: its folder “inbox” is a link, or not a folder of its own. Put a folder there.`,
+  inboxFull: (name: string) =>
+    `${name} has 100 messages waiting already. Wait for some to run, or stop some.`,
+  inboxOf: (id: string) => `The inbox of ${id}`,
+} as const;
+
 // ---------------------------------------------------------------------------------------------
 // What is refused, and why
 // ---------------------------------------------------------------------------------------------

@@ -17,6 +17,7 @@ import type {
 import { PROTOCOL_VERSION } from "../common.ts";
 import type { DawgEditProposal, DawgProposal } from "../dawg-proposals.ts";
 import type { DawgMemoryChange } from "../dawg-memory.ts";
+import type { DawgRunInfo } from "../dawg-runs.ts";
 import type { Dawg, DawgStartingRole, UnreadableDawg } from "../dawgs.ts";
 import type { EventName, EventPayloadInput } from "../events.ts";
 import type { McpServerInfo } from "../mcp.ts";
@@ -855,6 +856,41 @@ const dawgGrants = {
   dawgs: ["d-00000002"],
 };
 const dawgBase = { dawgId: dawg.id, seq: 1, time: 1_700_000_000_000 };
+
+/** Milestone 12: a message waiting in a dawg's inbox, and a run that ended with its report. */
+const queuedRun: DawgRunInfo = {
+  runId: "r-0a1b2c3d4e5f",
+  dawgId: dawg.id,
+  sessionId: null,
+  run: { cause: "send", from: null },
+  asked: "Check the dependencies for updates.",
+  status: "queued",
+  sentAt: 1_700_000_000_000,
+  startedAt: null,
+  endedAt: null,
+  report: null,
+};
+const endedRun: DawgRunInfo = {
+  ...queuedRun,
+  runId: "r-9z8y7x6w5v4u",
+  sessionId: "s9",
+  status: "ended",
+  startedAt: 1_700_000_001_000,
+  endedAt: 1_700_000_061_000,
+  report: {
+    outcome: "needs-you",
+    limit: null,
+    why: null,
+    answer: "Two packages have updates. I could not run the tests: nobody allowed it.",
+    workMs: 42_000,
+    tokens: 18_500,
+    files: { changed: ["report.md"], more: 0 },
+    homeBytes: 20_480,
+    remembered: ["The tests are run with pnpm test."],
+    unanswered: ["Run a command: pnpm test"],
+    notRun: [],
+  },
+};
 /** Phase 6, milestone 2: a chat's summary: a session's, with its dawg. */
 const chat: SessionSummary = {
   ...summary,
@@ -912,7 +948,14 @@ const dawgSamples = {
     badResult: { dawg: { ...dawg, id: "rex" } },
   },
   "dawg.update": {
-    params: { dawgId: dawg.id, role: "Librarian", mode: "acceptEdits" as const, paused: true },
+    // Milestone 12: limits of its own on its runs; null puts one back to the default.
+    params: {
+      dawgId: dawg.id,
+      role: "Librarian",
+      mode: "acceptEdits" as const,
+      paused: true,
+      budgets: { minutesPerRun: 10, tokensPerRun: null },
+    },
     result: { dawg: { ...dawg, role: "Librarian", paused: true, state: "paused" as const } },
     badParams: { dawgId: dawg.id, mode: "bypassPermissions" },
     badResult: { dawg: null },
@@ -938,7 +981,16 @@ const dawgSamples = {
   // Milestone 4 (dawg-tab.ts).
   "dawg.settings": {
     params: {},
-    result: { settings: { order: [dawg.id], hopsPerChain: 1 }, problem: null },
+    // Milestone 12: "Pause all" and the default limits on runs too.
+    result: {
+      settings: {
+        order: [dawg.id],
+        hopsPerChain: 1,
+        pauseAll: false,
+        budgets: { minutesPerRun: 20, runsPerDay: 12 },
+      },
+      problem: null,
+    },
     badParams: [],
     badResult: { settings: { order: ["rex"] }, problem: null },
   },
@@ -1004,6 +1056,25 @@ const dawgSamples = {
     result: { proposal: { ...dawgProposal, by: null, grants: [] } },
     badParams: { folder: 7 },
     badResult: { proposal: { ...dawgProposal, picture: { kind: "image" } } },
+  },
+  // Milestone 12: runs with nobody there (dawg-runs.ts).
+  "dawg.send": {
+    params: { dawgId: dawg.id, message: "Check the dependencies for updates." },
+    result: { run: queuedRun },
+    badParams: { dawgId: dawg.id, message: "" },
+    badResult: { run: { ...queuedRun, runId: "run-1" } },
+  },
+  "dawg.runs": {
+    params: { dawgId: dawg.id, limit: 20 },
+    result: { runs: [queuedRun, endedRun] },
+    badParams: { dawgId: dawg.id, limit: 0 },
+    badResult: { runs: [{ ...endedRun, report: { ...endedRun.report, outcome: "done" } }] },
+  },
+  "dawg.stop": {
+    params: { dawgId: dawg.id, runId: queuedRun.runId },
+    result: { stopped: true },
+    badParams: { dawgId: dawg.id },
+    badResult: {},
   },
   // Milestone 5 (dawg-memory.ts).
   "dawg.memory": {
@@ -2248,6 +2319,10 @@ export const eventSamples: EventSamples = {
   "dawg.memoryChanged": {
     payload: { ...dawgBase, seq: 3 },
     bad: { ...dawgBase, seq: 0 },
+  },
+  "dawg.run.updated": {
+    payload: { ...dawgBase, seq: 4, run: endedRun },
+    bad: { ...dawgBase, seq: 4, run: { ...endedRun, status: "done" } },
   },
   error: {
     payload: { ...base, turnId: null, error: errorInfo },
