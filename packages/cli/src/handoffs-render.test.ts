@@ -20,7 +20,7 @@ const base: PermissionRequest = {
 describe("a handoff's requests in a terminal", () => {
   it("names the teammate whose ask it is, not the chat's dawg", () => {
     const lines = permissionLines(
-      { ...base, dawg: { id: "d-scout001", name: "Scout", handle: "scout" } },
+      { ...base, askedBy: { id: "d-scout001", name: "Scout", handle: "scout" } },
       "/p",
     );
     expect(lines[0]).toBe("Permission needed, asked by Scout (@scout): Edit /p/notes.md");

@@ -726,7 +726,7 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   wrote are read for what they mention: a prompt a client sent, or one scheduled with `/loop`;
   never one the model scheduled, a wake or a monitor's lines.
 - **Asks.** Nothing is raised in a run itself. Its permission requests (and its subagents') go to
-  the chat that started the chain, labelled `request.dawg`; one unanswered after the wait limit
+  the chat that started the chain, labelled `request.askedBy`; one unanswered after the wait limit
   (`limits.handoffWaitMs`, 60 minutes) is refused and the run goes on. An MCP server's request for
   input goes there too; questions and plans are not raised.
 - **The grant and the card.** A teammate the sender's record does not name in `grants.dawgs` raises

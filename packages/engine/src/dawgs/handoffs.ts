@@ -449,7 +449,7 @@ export class DawgHandoffs {
       suggestions: [],
       dawgGrant: { from: labelOf(sender), to: labelOf(teammate), message: askedText(message) },
       // A run's card says whose call it is, in the chat that started the chain.
-      ...(host.link === null ? {} : { dawg: host.link.label }),
+      ...(host.link === null ? {} : { askedBy: host.link.label }),
     };
     let answer: PermissionResponse;
     const link = host.link;

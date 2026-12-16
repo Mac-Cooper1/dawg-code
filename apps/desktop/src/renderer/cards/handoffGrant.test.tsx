@@ -143,7 +143,7 @@ describe.each(THEMES)("the first-handoff card (%s)", (theme) => {
     render(
       theme,
       permissionItem({
-        request: permissionRequest({ dawg: { id: MOOSE.id, name: "Moose" } }),
+        request: permissionRequest({ askedBy: { id: MOOSE.id, name: "Moose" } }),
       }),
     );
     const asked = screen.getByRole("region", { name: /^Permission needed for Moose:/ });
@@ -175,7 +175,7 @@ describe.each(THEMES)("the first-handoff card (%s)", (theme) => {
     render(
       theme,
       permissionItem({
-        request: permissionRequest({ dawg: { id: MOOSE.id, name: "Moose", handle: "moose" } }),
+        request: permissionRequest({ askedBy: { id: MOOSE.id, name: "Moose", handle: "moose" } }),
       }),
     );
     const asked = screen.getByRole("region", { name: /^Permission needed for Moose:/ });

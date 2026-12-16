@@ -424,7 +424,7 @@ describe("a teammate's run", () => {
     const write = await asked(chat.id);
     expect(write, JSON.stringify(write)).toMatchObject({
       toolName: "Write",
-      dawg: { id: scout, name: "Scout" },
+      askedBy: { id: scout, name: "Scout" },
     });
     chat.respondPermission(write.requestId, { behavior: "allow", scope: "once" });
     expect((await chat.waitForIdle())?.finalText).toBe("Done.");

@@ -6,7 +6,7 @@
  */
 import { z } from "zod";
 import { AutoModeCheckSchema } from "./auto-mode.ts";
-import { DawgGrantAskSchema, DawgLabelSchema } from "./dawg-handoffs.ts";
+import { DawgHandoffAskSchema, DawgLabelSchema } from "./dawg-handoffs.ts";
 import { DawgEditProposalSchema, DawgProposalSchema } from "./dawg-proposals.ts";
 import {
   EditDiagnosticsSchema,
@@ -331,7 +331,7 @@ export const PermissionRequestSchema = z.object({
    * Added (Phase 6, milestone 6): the first handoff from one dawg to another (dawg-handoffs.ts).
    * Only the person answers it; "always" keeps the grant in the sender's record.
    */
-  dawgGrant: DawgGrantAskSchema.optional(),
+  dawgGrant: DawgHandoffAskSchema.optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 

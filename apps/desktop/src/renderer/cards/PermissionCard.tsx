@@ -8,8 +8,8 @@ import { Fragment, memo, type ReactNode, useEffect, useId, useRef, useState } fr
 import { useSpeaker } from "../app/speaker.tsx";
 import { DawgPicture } from "../dawgs/DawgPicture.tsx";
 import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
-import { useRosterDawg } from "../dawgs/roster-dawg.ts";
 import { ProposalCard } from "../dawgs/Proposal.tsx";
+import { useRosterDawg } from "../dawgs/roster-dawg.ts";
 import { agentTitle } from "../lib/agents.ts";
 import { displayPath } from "../lib/format.ts";
 import { visiblePromptText } from "../lib/schedules.ts";
@@ -43,7 +43,8 @@ function joinWithAnd(items: readonly ReactNode[]): ReactNode[] {
 /** "Asked by the Explore agent: Find the config loader", for a request a subagent raised. */
 function AgentLine({ request }: { request: PermissionRequest }) {
   // Phase 6, milestone 6: a teammate's run asks in the chat that started it, under its name.
-  if (request.dawg) return <TeammateLine request={request} dawg={request.dawg} />;
+  // Never `request.dawg`: that is a dawg proposed (milestone 9).
+  if (request.askedBy) return <TeammateLine request={request} dawg={request.askedBy} />;
   if (!request.agent) return null;
   return (
     <p className={styles.agent}>
@@ -59,7 +60,7 @@ function TeammateLine({
   dawg,
 }: {
   request: PermissionRequest;
-  dawg: NonNullable<PermissionRequest["dawg"]>;
+  dawg: NonNullable<PermissionRequest["askedBy"]>;
 }) {
   const shown = useRosterDawg(dawg.id, dawg.name);
   return (
@@ -73,8 +74,8 @@ function TeammateLine({
 
 /** The card's accessible name: what it asks, and which agent or teammate asks when one does. */
 function cardLabel(prefix: string, request: PermissionRequest): string {
-  const who = request.dawg
-    ? ` for ${request.dawg.name}`
+  const who = request.askedBy
+    ? ` for ${request.askedBy.name}`
     : request.agent
       ? ` for the ${agentTitle(request.agent)}`
       : "";
@@ -501,8 +502,8 @@ export const PermissionCard = memo(function PermissionCard({
       <DecisionRecord
         icon="shield"
         text={
-          item.request.dawg
-            ? `${permissionRecord(item)} · ${item.request.dawg.name}`
+          item.request.askedBy
+            ? `${permissionRecord(item)} · ${item.request.askedBy.name}`
             : item.request.agent
               ? `${permissionRecord(item)} · ${agentTitle(item.request.agent)}`
               : permissionRecord(item)

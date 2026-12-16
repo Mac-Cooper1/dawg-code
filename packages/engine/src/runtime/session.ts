@@ -2305,7 +2305,7 @@ export class SessionRuntime {
                 this.#notify(
                   "permission_prompt",
                   // Phase 6, milestone 6 (review): a teammate's ask is the teammate's.
-                  `${ask.request.dawg?.name ?? this.#who} needs your permission to use ${toolName}`,
+                  `${ask.request.askedBy?.name ?? this.#who} needs your permission to use ${toolName}`,
                   ask.turnId,
                 );
               }
@@ -5150,7 +5150,7 @@ export class SessionRuntime {
     return this.#withinRunWait(
       run,
       signal,
-      (waiting) => run.chain.target.ask({ ...request, dawg: run.label }, waiting),
+      (waiting) => run.chain.target.ask({ ...request, askedBy: run.label }, waiting),
       () => new Error(HANDOFFS.nobodyAnswered(Math.round(run.waitMs / 60_000))),
     );
   }
@@ -5211,7 +5211,7 @@ export class SessionRuntime {
         const ask = this.#restoredAsks.get(toolCallId)?.ask;
         const grant = ask?.kind === "permission" ? ask.request.dawgGrant : undefined;
         // Second look: the chat's own card, from this sender to this teammate, and no run's.
-        if (ask?.kind !== "permission" || ask.request.dawg !== undefined) return null;
+        if (ask?.kind !== "permission" || ask.request.askedBy !== undefined) return null;
         if (grant?.to.id !== teammateId || grant.from.id !== senderId) return null;
         const restored = this.#takeRestored("permission", toolCallId);
         if (restored === null) return null;

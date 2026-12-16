@@ -99,13 +99,13 @@ export type SubagentDawg = z.infer<typeof SubagentDawgSchema>;
  * `PermissionRequest.dawgGrant`: "Let Rex hand work to Scout?" Answered allow once, allow always
  * (the grant is kept in the sender's record, and no rule is saved), or deny.
  */
-export const DawgGrantAskSchema = z.object({
+export const DawgHandoffAskSchema = z.object({
   from: DawgLabelSchema,
   to: DawgLabelSchema,
   /** The message the sender wrote, cut at `askedCharacters`. */
   message: z.string().max(DAWG_CHAIN_LIMITS.askedCharacters + 1),
 });
-export type DawgGrantAsk = z.infer<typeof DawgGrantAskSchema>;
+export type DawgHandoffAsk = z.infer<typeof DawgHandoffAskSchema>;
 
 /** The teammates a dawg may hand work to: every other dawg, or these, by id. */
 export const DawgHandoffGrantSchema = z.union([z.literal("all"), z.array(DawgIdField)]);

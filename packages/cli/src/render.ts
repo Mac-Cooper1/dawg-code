@@ -213,7 +213,8 @@ export function permissionLines(request: PermissionRequest, cwd: string): string
       : ` (${request.agent.agentId}, ${request.agent.agentType} agent: ${oneLine(request.agent.description, 60)})`;
   // Phase 6, milestone 6 (review): a teammate's ask, raised in the chat that started its chain, is
   // the teammate's, not the chat's dawg's.
-  const dawg = request.dawg === undefined ? "" : `, ${HANDOFFS.askedBy(request.dawg)}`;
+  // Never `request.dawg`: that is a dawg proposed (milestone 9).
+  const dawg = request.askedBy === undefined ? "" : `, ${HANDOFFS.askedBy(request.askedBy)}`;
   const lines = [`Permission needed${dawg}${who}: ${request.title}`];
   // The first handoff to a teammate: what the sender asked, and what "always" keeps.
   const grant = request.dawgGrant;

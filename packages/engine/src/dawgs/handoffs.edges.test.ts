@@ -199,7 +199,7 @@ describe("waiting", () => {
     const chat = await h.engine.chats.open(rex, MAIN);
     await chat.prompt(say("Go."));
     const ask = await askedIn(h, chat.id);
-    expect(ask.dawg?.name).toBe("Scout");
+    expect(ask.askedBy?.name).toBe("Scout");
     await chat.waitForIdle();
     const run = handoffsIn(h, chat.id)[0]?.sessionId as string;
     expect(resultIn(h, run)).toContain("nobody answered it within");

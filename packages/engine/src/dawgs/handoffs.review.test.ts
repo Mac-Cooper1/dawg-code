@@ -195,7 +195,7 @@ describe("a teammate's ask, said to the person", () => {
       const chat = await h.engine.chats.open(rex, MAIN);
       await chat.prompt(say("Go."));
       const ask = await askedIn(h, chat.id);
-      expect(ask.dawg).toEqual({ id: scout, name: "Scout", handle: "scout" });
+      expect(ask.askedBy).toEqual({ id: scout, name: "Scout", handle: "scout" });
       await h.waitFor(() => heard.length > 0);
       expect(heard[0]?.message).toBe("Scout needs your permission to use Write");
       chat.respondPermission(ask.requestId, { behavior: "deny" });
@@ -469,7 +469,7 @@ describe("after a restart", () => {
     const chat = await h.engine.chats.open(rex, MAIN);
     await chat.prompt(say("Go."));
     const ask = await askedIn(h, chat.id);
-    expect(ask.dawg?.name).toBe("Scout");
+    expect(ask.askedBy?.name).toBe("Scout");
     await h.engine.close();
 
     const again = h.newEngine();
@@ -702,7 +702,7 @@ describe("a card of the chain (second look)", () => {
     await again.dawgs.store.update(biscuit, { paused: false });
     // Scout's call of the same id raises a card of its own, which the person refuses.
     const scouts = await askedIn(h, chat.id, 1);
-    expect(scouts.dawg?.name).toBe("Scout");
+    expect(scouts.askedBy?.name).toBe("Scout");
     back.respondPermission(scouts.requestId, { behavior: "deny" });
     await back.waitForIdle();
     expect((await again.dawgs.store.get(scout)).record.grants.dawgs).toEqual([]);

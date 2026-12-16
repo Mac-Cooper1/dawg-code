@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { dawgEditProposal, dawgProposal } from "./__fixtures__/samples.ts";
 import { PermissionRequestSchema } from "./common.ts";
 import { DawgGrantSchema } from "./dawg-grants.ts";
 import { askedText, DAWG_CHAIN_LIMITS, DawgRunSchema } from "./dawg-handoffs.ts";
@@ -72,11 +73,44 @@ describe("handoffs in the protocol", () => {
       dawgGrant: { from: rex, to: scout, message: "Find every change" },
     };
     expect(PermissionRequestSchema.parse(request).dawgGrant?.to.id).toBe(scout.id);
-    expect(PermissionRequestSchema.parse({ ...request, dawg: scout }).dawg?.name).toBe("Scout");
+    expect(PermissionRequestSchema.parse({ ...request, askedBy: scout }).askedBy?.name).toBe(
+      "Scout",
+    );
     expect(
       PermissionRequestSchema.safeParse({ ...request, dawgGrant: { from: rex, to: "scout" } })
         .success,
     ).toBe(false);
+  });
+
+  // Milestone 9's `dawg` is a dawg proposed; the teammate who asks is `askedBy`. A teammate's
+  // proposal, raised in the chat that started its chain, carries both.
+  it("keeps a proposal and the teammate who asks apart, side by side", () => {
+    const request = {
+      requestId: "r2",
+      toolCallId: "c2",
+      toolName: "DawgCreate",
+      input: { name: "Pepper", role: "Tester", description: "Uses each build." },
+      title: "Scout suggests a new dawg",
+      reason: "Only you can make a dawg.",
+      suggestions: [],
+      onceOnly: true,
+    };
+    const both = PermissionRequestSchema.parse({ ...request, dawg: dawgProposal, askedBy: scout });
+    expect(both.dawg).toEqual(dawgProposal);
+    expect(both.askedBy).toEqual(scout);
+    const edit = PermissionRequestSchema.parse({
+      ...request,
+      dawgEdit: dawgEditProposal,
+      askedBy: scout,
+    });
+    expect(edit.dawgEdit).toEqual(dawgEditProposal);
+    expect(edit.askedBy).toEqual(scout);
+    expect(edit.dawg).toBeUndefined();
+    // Neither passes for the other: a label is no proposal, and a proposal no label.
+    expect(PermissionRequestSchema.safeParse({ ...request, dawg: scout }).success).toBe(false);
+    expect(PermissionRequestSchema.safeParse({ ...request, askedBy: dawgProposal }).success).toBe(
+      false,
+    );
   });
 
   it("grants a handoff to one dawg or every one, and shows it", () => {
