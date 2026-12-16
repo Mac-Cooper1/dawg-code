@@ -7,6 +7,7 @@ import { DawgSettingsSchema } from "./dawg-tab.ts";
 import { DawgGrantsSchema } from "./dawgs.ts";
 import { TurnStartedEventSchema } from "./events.ts";
 import { SubagentInfoSchema } from "./subagents.ts";
+import { WorkflowAgentSchema } from "./workflows.ts";
 
 const rex = { id: "d-rex00001", name: "Rex" };
 const scout = { id: "d-scout001", name: "Scout" };
@@ -143,5 +144,71 @@ describe("handoffs in the protocol", () => {
     expect(cut.endsWith("…")).toBe(true);
     expect(cut).toBe(`${"a".repeat(max - 1)}…`);
     expect(askedText("b".repeat(max + 5))).toHaveLength(max + 1);
+  });
+});
+
+describe("handoffs that do not wait (milestone 14)", () => {
+  it("lists one as a background row with its run's id, and where it is in the inbox", () => {
+    const row = {
+      ...info,
+      sessionId: "r-0123456789ab",
+      background: true,
+      status: "queued",
+      dawg: {
+        ...scout,
+        handle: "scout",
+        from: rex,
+        asked: "Find two pages",
+        runId: "r-0123456789ab",
+        ahead: 1,
+      },
+    };
+    const parsed = SubagentInfoSchema.parse(row);
+    expect(parsed.dawg).toMatchObject({ runId: "r-0123456789ab", ahead: 1 });
+    // An older row is as it was; a run's id is a run's.
+    expect(SubagentInfoSchema.parse(info).dawg).toBeUndefined();
+    const bad = { ...row, dawg: { ...row.dawg, runId: "../run" } };
+    expect(SubagentInfoSchema.safeParse(bad).success).toBe(false);
+    expect(SubagentInfoSchema.safeParse({ ...row, dawg: { ...row.dawg, ahead: -1 } }).success).toBe(
+      false,
+    );
+  });
+
+  it("marks the turn a report woke with whose report it is", () => {
+    const turn = {
+      sessionId: "chat-1",
+      seq: 9,
+      time: 1,
+      turnId: "t2",
+      prompt: { content: [{ type: "text", text: "Scout (@scout) ended the work you handed it." }] },
+      command: null,
+      wake: true,
+      dawgWake: { ...scout, handle: "scout" },
+    };
+    expect(TurnStartedEventSchema.parse(turn).dawgWake?.name).toBe("Scout");
+    const { dawgWake: _wake, ...plain } = turn;
+    expect(TurnStartedEventSchema.parse(plain).dawgWake).toBeUndefined();
+  });
+
+  it("names the dawg a Workflow's step was handed to", () => {
+    const agent = {
+      index: 0,
+      label: "Scout finds the date",
+      phase: null,
+      state: "completed",
+      agentId: null,
+      sessionId: "run-1",
+      queuePosition: null,
+      replayed: false,
+      activity: null,
+      result: "2 March",
+      error: null,
+      startedAt: 1,
+      endedAt: 2,
+      dawg: { ...scout, handle: "scout" },
+    };
+    expect(WorkflowAgentSchema.parse(agent).dawg?.id).toBe(scout.id);
+    const { dawg: _dawg, ...plain } = agent;
+    expect(WorkflowAgentSchema.parse(plain).dawg).toBeUndefined();
   });
 });

@@ -56,7 +56,7 @@ import { Confinement } from "./confinement.ts";
 import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder, RUNS_DIR } from "./folders.ts";
 import { checkedGrant, type GrantOptions, giveGrant, takeGrant } from "./grants.ts";
 import type { DawgMemberLink, SpokeEntry } from "./group-member.ts";
-import type { DawgRunLink, HandoffTeam, RanEntry, RunAccount } from "./handoffs.ts";
+import type { Chain, DawgRunLink, HandoffTeam, RanEntry, RunAccount } from "./handoffs.ts";
 import type { InboxHandoff } from "./inbox.ts";
 import { TeammateLines } from "./line.ts";
 import { logSummary } from "./memory.ts";
@@ -124,6 +124,8 @@ const NO_ACCOUNT: RunAccount = {
   end: async () => {},
 };
 
+/** Milestone 14: chains kept for runs left without waiting that have not started yet, at most. */
+const LIVE_CHAINS = 500;
 /** Milestone 6: the runs each dawg's chats are told of, the latest of them. */
 const RAN_KEPT = 20;
 const MAX_META_BYTES = 64 * 1024;
@@ -222,6 +224,8 @@ export class DawgChats implements HandoffTeam {
    * Milestone 14: the reports of handoffs that did not wait, for the sessions that handed the work
    * over: now when one is open here, else at its next turn here (./wakes.ts).
    */
+  /** Milestone 14: the chains of handoffs this engine left without waiting, by run, until it runs. */
+  readonly #liveChains = new Map<string, Chain>();
   readonly wakes = new DawgWakes({
     find: (sessionId) =>
       this.#host.get(sessionId) ?? this.runOf(sessionId) ?? this.memberOf(sessionId),
@@ -1084,9 +1088,29 @@ export class DawgChats implements HandoffTeam {
     message: string,
     run: DawgRun,
     handoff: InboxHandoff,
+    live?: Chain,
   ): Promise<DawgRunInfo> {
     if (this.#runner === null) throw refused(NO_WAIT.noInbox);
-    return this.#runner.leave(teammateId, message, run, handoff);
+    const left = await this.#runner.leave(teammateId, message, run, handoff);
+    if (live !== undefined) {
+      this.#liveChains.set(left.runId, live);
+      while (this.#liveChains.size > LIVE_CHAINS) {
+        const [oldest] = this.#liveChains.keys();
+        if (oldest === undefined) break;
+        this.#liveChains.delete(oldest);
+      }
+    }
+    return left;
+  }
+
+  /**
+   * Milestone 14: the chain a handoff that did not wait was made in, when this engine made it, for
+   * its run to share: its handoffs then count with the sender's. Taken once.
+   */
+  takeChain(runId: string): Chain | null {
+    const live = this.#liveChains.get(runId) ?? null;
+    this.#liveChains.delete(runId);
+    return live;
   }
 
   /** Milestone 14: each change to a dawg's runs here, for a handoff's row that did not wait. */

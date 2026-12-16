@@ -750,6 +750,25 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   subagent manager leaves those to the handoffs. The roster says "Working for Rex" for the teammate
   and "Waiting for Scout" for the sender. When a run ends, the teammate's work log gets an entry
   (`DawgChats.ran`), and its chats a note at their next turn, from what this engine ran.
+- **Not waiting** (milestone 14). `DawgSend` with `wait: false` makes the same checks, raises the
+  same card and counts in the same chain; then the message goes to the teammate's inbox
+  (`HandoffTeam.leave`, `InboxMessage.handoff`: how deep in the chain, its hops, its count, its
+  dawgs, and whether the person let it by a grant or a card) and the call returns at once. The
+  runner runs it as the teammate's own (`UnattendedRun.chain`: a run in that chain, never the first
+  of its own), its prompt after `NO_WAIT.fromTeammate`; one let by a grant starts only while the
+  grant still holds. Its row is a background one with `dawg.runId`, which follows the runner
+  (`followRuns`, `runPlace`), and is followed again when the session opens after a restart. When
+  the run ends, the sender hears (`../dawgs/wakes.ts`): the report as dawg-code's note, the
+  teammate's words quoted line by line, and an idle chat of an unpaused dawg woken with a turn of
+  its own (`wake`, `turn.started.dawgWake`; hooks get `dawg_wake`). A run or a member session is
+  never woken; a session closed here takes the note at its next turn here (`HandoffTeam.woken`).
+- **A Workflow's step** (milestone 14, `agent()`'s `dawg`, `DawgHandoffs.step`): a handoff that
+  waits, held by the workflow, not the sender's turn (it lends no seat), shown with the workflow
+  (`WorkflowAgent.dawg`). In a dawg's session it is under that dawg's grants and card and the chain
+  of the turn that started the workflow (`#chains` keeps the latest turns'); asks of a chain are
+  raised under its turn (`Chain.turnId`), which the step may outlive. In a coding session the
+  workflow is the person's own (`EngineContext.dawgTeam`, a `DawgHandoffs` with no record): no grant
+  is asked for, the chain's limits hold, and the run is `{cause: "send", from: null}`.
 
 ## Group chats
 

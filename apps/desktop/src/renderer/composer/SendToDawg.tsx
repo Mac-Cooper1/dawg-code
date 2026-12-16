@@ -54,6 +54,13 @@ export function SendToDawg(props: {
   const listId = useId();
   const optionId = (id: string) => `${listId}-${id}`;
   const options = useRef(new Map<string, HTMLButtonElement>());
+  const trigger = useRef<HTMLButtonElement>(null);
+  const anchor = useRef({
+    getBoundingClientRect: () =>
+      (
+        trigger.current?.closest("[data-composer-box]") ?? trigger.current
+      )?.getBoundingClientRect() ?? new DOMRect(),
+  });
   const target =
     dawgs.find((dawg) => dawg.id === chosen) ??
     dawgs.find((dawg) => dawg.id === last) ??
@@ -116,8 +123,11 @@ export function SendToDawg(props: {
       open={open}
       onOpenChange={(next) => actions.openSendToDawg(next ? sessionId : null)}
     >
+      {/* It stands over the composer's box, edge to edge, as the mockup draws it. */}
+      <Popover.Anchor virtualRef={anchor} />
       <Popover.Trigger asChild disabled={props.disabled}>
         <button
+          ref={trigger}
           type="button"
           className={
             open
@@ -135,9 +145,7 @@ export function SendToDawg(props: {
           className={`${menu.content} ${styles.pop}`}
           side="top"
           align="end"
-          sideOffset={10}
-          // The Send button's width and the gap before it: the list's edge is the composer's.
-          alignOffset={-40}
+          sideOffset={8}
           role="dialog"
           aria-label={NO_WAIT_WORDS.heading}
           onOpenAutoFocus={(event) => {

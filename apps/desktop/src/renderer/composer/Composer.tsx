@@ -460,6 +460,8 @@ export function Composer(props: ComposerProps) {
         {/* biome-ignore lint/a11y/noStaticElementInteractions: see above */}
         <div
           className={styles.box}
+          // Phase 6, milestone 14: what "Send to a dawg…" stands over, edge to edge.
+          data-composer-box=""
           data-disabled={props.disabled ? "true" : undefined}
           data-dropping={dragging ? (view.canAttachImages ? "yes" : "no") : undefined}
           onDragEnter={(event) => {

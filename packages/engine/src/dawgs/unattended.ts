@@ -29,7 +29,7 @@ import type {
   SubagentLabel,
 } from "@dawg/protocol";
 import type { ElicitationRequest } from "../contracts/tools.ts";
-import type { AskTarget, DawgRunLink } from "./handoffs.ts";
+import type { AskTarget, Chain, DawgRunLink } from "./handoffs.ts";
 
 /** What the runner gives a run's session (`RuntimeInit.unattended`). */
 export interface UnattendedRun {
@@ -51,6 +51,11 @@ export interface UnattendedRun {
    * own: how deep, the dawgs in it so far (its own included), and the handoffs made in it.
    */
   readonly chain?: { depth: number; dawgs: readonly string[]; handoffs: number };
+  /**
+   * Milestone 14: that chain itself, when this engine made it: its dawgs and its count are shared,
+   * so the sender's handoffs and the run's never make more than the chain may together.
+   */
+  readonly live?: Chain;
   /**
    * Review: asked when one of its waits on the person runs out. True: its dawg is paused, so the
    * run does no more and its turn ends there; false: it goes on without the answer.
@@ -88,14 +93,33 @@ export function ownRunLink(run: UnattendedRun, own: OwnAsks): DawgRunLink {
     personEvents: () => [],
   };
   const handed = run.chain;
+  const live = run.live;
+  const chain: Chain =
+    live === undefined
+      ? {
+          target,
+          dawgs: new Set([...(handed?.dawgs ?? []), run.label.id]),
+          handoffs: handed?.handoffs ?? 0,
+          hops: run.hops,
+          most: run.most,
+        }
+      : {
+          // Its own place to ask; the chain's dawgs and count are the sender's own.
+          target,
+          get dawgs() {
+            return live.dawgs;
+          },
+          get handoffs() {
+            return live.handoffs;
+          },
+          set handoffs(count: number) {
+            live.handoffs = count;
+          },
+          hops: run.hops,
+          most: run.most,
+        };
   return {
-    chain: {
-      target,
-      dawgs: new Set([...(handed?.dawgs ?? []), run.label.id]),
-      handoffs: handed?.handoffs ?? 0,
-      hops: run.hops,
-      most: run.most,
-    },
+    chain,
     depth: handed?.depth ?? 0,
     run: run.run,
     note: run.note,

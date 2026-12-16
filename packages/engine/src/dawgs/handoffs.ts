@@ -213,6 +213,8 @@ export interface HandoffTeam {
     message: string,
     run: DawgRun,
     handoff: InboxHandoff,
+    /** The chain itself, which the run shares when this engine runs it. */
+    live?: Chain,
   ): Promise<DawgRunInfo>;
   /** Milestone 14: hears of each change to a dawg's runs, until the function returned is called. */
   followRuns?(dawgId: string, listener: () => void): () => void;
@@ -718,14 +720,20 @@ export class DawgHandoffs {
     const run: DawgRun = { cause: "handoff", from: { ...from, sessionId: host.sessionId } };
     let left: DawgRunInfo;
     try {
-      left = await team.leave(teammate.id, message, run, {
-        depth: (host.link?.depth ?? 0) + 1,
-        hops: chain.hops,
-        most: chain.most,
-        handoffs: chain.handoffs,
-        dawgs: [...chain.dawgs],
-        consent,
-      });
+      left = await team.leave(
+        teammate.id,
+        message,
+        run,
+        {
+          depth: (host.link?.depth ?? 0) + 1,
+          hops: chain.hops,
+          most: chain.most,
+          handoffs: chain.handoffs,
+          dawgs: [...chain.dawgs],
+          consent,
+        },
+        chain,
+      );
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
       return text(NO_WAIT.notLeft(teammate.name, why), true);

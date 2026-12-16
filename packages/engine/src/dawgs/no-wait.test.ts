@@ -207,6 +207,47 @@ describe.each([
   });
 });
 
+describe("a chain with more than one hop", () => {
+  it("counts the run's handoffs with the sender's: together never more than the chain's", async () => {
+    h = await startRuns({ share: true });
+    const { rex, scout, biscuit } = await makeTeam(h);
+    const moose = await h.make({ name: "Moose", role: "Builder", description: "Builds things." });
+    await grantHandoffs(h, rex, scout, biscuit);
+    await grantHandoffs(h, scout, moose);
+    // Two hops, two handoffs in a chain.
+    await h.engine.dawgs.store.update(rex, { budgets: { hopsPerChain: 2, handoffsPerChain: 2 } });
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      later("scout", "Find it, and have Moose build it."),
+      {
+        toolCalls: [
+          { id: "send-biscuit", name: "DawgSend", arguments: { to: "biscuit", message: "Write." } },
+        ],
+      },
+      text("Two handed over."),
+      text("Heard from Scout."),
+    );
+    laneFor(h, "biscuit", "biscuit", text("Written."));
+    laneFor(h, "scout", "scout", later("moose", "Build it."), text("Could not pass it on."));
+    laneFor(h, "moose", "moose", text("Built."));
+    // Scout's run starts only once Rex's turn has made its second handoff.
+    await h.engine.dawgs.store.setSettings({ pauseAll: true });
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Go."));
+    expect(resultIn(h, chat.id, "send-biscuit")).toContain("Written.");
+    const runId = handoffsIn(h, chat.id)[0]?.dawg?.runId as string;
+    await h.engine.dawgs.store.setSettings({ pauseAll: false });
+    const line = await reportOf(h, scout, runId);
+    expect(resultIn(h, line.sessionId as string, "later-moose")).toContain(
+      "2 handoffs have been made for this request",
+    );
+    expect(await readdir(h.of(moose)).catch(() => [])).not.toContain("inbox");
+    expect(await activityOf(h, biscuit)).toHaveLength(1);
+  });
+});
+
 describe("the wake", () => {
   it("never counts as the person's words for auto mode's check", async () => {
     h = await startRuns({ share: true });

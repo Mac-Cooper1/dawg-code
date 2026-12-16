@@ -777,6 +777,7 @@ export class DawgRunner {
 
     // Milestone 14: a teammate's handoff that did not wait runs in the chain it was handed over in.
     const handoff = message.handoff ?? null;
+    const liveChain = handoff === null ? null : chats.takeChain(message.id);
     const from = message.run.from;
     const unattended: UnattendedRun = {
       run: message.run,
@@ -799,6 +800,8 @@ export class DawgRunner {
         : {
             chain: { depth: handoff.depth, dawgs: handoff.dawgs, handoffs: handoff.handoffs },
           }),
+      // Milestone 14: made in this engine, the chain itself is shared with the sender.
+      ...(liveChain === null ? {} : { live: liveChain }),
       // Review: a wait that runs out while its dawg is paused ends the run there.
       stopWhenPaused: () => {
         if (!held.paused) return false;
