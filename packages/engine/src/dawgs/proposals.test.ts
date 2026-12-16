@@ -598,7 +598,11 @@ describe("a folder a proposal asks for (review)", () => {
 
   it("takes back a folder left with more than was ticked for it, and says so of its box", async () => {
     const taken: string[] = [];
-    const folder = await realpath(tmpdir());
+    // A folder and the one it is in, both of the test's own: the system's temp folder may be
+    // `/tmp`, whose parent is the root, which is refused before any grant.
+    const parent = await realpath(await mkdtemp(path.join(tmpdir(), "dawg-widen-")));
+    const folder = path.join(parent, "taxes");
+    await mkdir(folder);
     const host = {
       dataRoot: "/nowhere/data",
       checkGrant: async () => {},
@@ -621,13 +625,14 @@ describe("a folder a proposal asks for (review)", () => {
     const outcome = await giveTicked(host, "d-aaaaaaaa", [
       { kind: "folder", path: folder, write: false, why: "" },
       { kind: "host", host: "tally.example", why: "" },
-      { kind: "folder", path: path.dirname(folder), write: true, why: "" },
+      { kind: "folder", path: parent, write: true, why: "" },
     ]);
+    await rm(parent, { recursive: true, force: true });
     expect(taken).toEqual([folder]);
     expect(outcome.given).toEqual([{ kind: "host", host: "tally.example", why: "" }]);
     expect(outcome.refused.map(({ grant }) => grant.kind === "folder" && grant.path)).toEqual([
       folder,
-      path.dirname(folder),
+      parent,
     ]);
   });
 });
