@@ -91,8 +91,8 @@
   outline-offset: -2px;
 }
 
-.box:has(input:checked) > span:first-of-type,
-.box[data-on="true"] > span:first-of-type {
+.box[data-on="true"] > span:first-of-type,
+.box:has(input:checked) > span:first-of-type {
   background: var(--acc-text);
   border-color: var(--acc-text);
   color: var(--panel);
