@@ -14,7 +14,7 @@ export interface MentionPerson {
   handle: string;
   /** What the person reads: "Scout", "Everyone". */
   name: string;
-  /** Beside it: a role, "Leads here", "@all". */
+  /** At its end: a role, "Leads here", or nothing. */
   note: string;
   /** Its picture, drawn by the page that offers it. */
   icon: ReactNode;
@@ -55,7 +55,7 @@ export function PeopleMenu(props: {
             id={props.optionId(index)}
             role="option"
             aria-selected={index === props.active}
-            aria-label={`${person.name}, @${person.handle}, ${person.note}`}
+            aria-label={[person.name, `@${person.handle}`, person.note].filter(Boolean).join(", ")}
             tabIndex={-1}
             className={`${menu.item} ${menu.simple}`}
             data-highlighted={index === props.active ? "" : undefined}
@@ -70,6 +70,8 @@ export function PeopleMenu(props: {
           >
             <span className={styles.personIcon}>{person.icon}</span>
             <b className={styles.personName}>{person.name}</b>
+            {/* The handle is what is written, and what the engine reads. */}
+            <span className={styles.personHandle}>@{person.handle}</span>
             <span className={styles.personNote}>{person.note}</span>
           </div>
         ))}

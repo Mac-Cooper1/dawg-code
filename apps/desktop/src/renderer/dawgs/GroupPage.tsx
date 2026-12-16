@@ -255,7 +255,7 @@ function GroupChat({ group: chat, sessionId }: { group: DawgGroup; sessionId: st
       {
         handle: "all",
         name: GROUP_WORDS.everyoneName,
-        note: "@all",
+        note: "",
         icon: <Icon name="people" size={16} />,
       },
     ];

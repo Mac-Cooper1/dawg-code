@@ -168,7 +168,7 @@ describe.each(THEMES)("group chats in the Dawgs tab (%s)", (theme) => {
     const list = screen.getByRole("listbox", { name: "Who should answer" });
     const options = within(list).getAllByRole("option");
     expect(options.map((one) => one.getAttribute("aria-label"))).toEqual([
-      "Everyone, @all, @all",
+      "Everyone, @all",
       "Rex, @rex, Leads here",
       "Scout, @scout, Researcher",
       "Biscuit, @biscuit, Writer",
