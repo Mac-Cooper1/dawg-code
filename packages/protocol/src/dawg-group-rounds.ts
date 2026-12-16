@@ -1,6 +1,7 @@
 /**
  * Who speaks in a group chat (Phase 6, milestone 7; the spec's "Who speaks"), as data: no model, no
- * file, no clock. ./group-chat.ts asks it at each step and does what it says.
+ * file, no clock. The engine's group chat (engine `dawgs/group-chat.ts`) asks it at each step and
+ * does what it says, and the mock engine plays its scripted group chats by it.
  *
  * 1. The person's message names members with `@handle`, or every member with `@all`. With no name,
  *    the group chat's setting decides: the lead, or everyone.
@@ -14,7 +15,8 @@
  *
  * `@` names count outside code only: in a fenced block or between backticks they are plain text.
  */
-import type { DawgGroupAnswers, DawgGroupLimits, DawgGroupPause } from "@dawg/protocol";
+import type { DawgGroupPause } from "./dawg-group-fields.ts";
+import type { DawgGroupAnswers, DawgGroupLimits } from "./dawg-groups.ts";
 
 /** The members of a group chat as the rounds see them. */
 export interface RoundsGroup {

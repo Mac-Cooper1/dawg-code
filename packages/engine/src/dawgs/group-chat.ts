@@ -20,12 +20,16 @@
  */
 import path from "node:path";
 import {
+  afterTurn,
   type ClientCapabilities,
+  continued,
   DAWG_GROUP_LIMITS,
   type DawgGroupEnd,
   type DawgGroupPause,
   type DawgLabel,
   type ElicitationResponse,
+  isPass,
+  nextStep,
   type PendingRequest,
   type PermissionRequest,
   type PermissionResponse,
@@ -33,13 +37,17 @@ import {
   type PromptInput,
   PromptSchema,
   type QuestionResponse,
+  type RoundsGroup,
+  type RoundsState,
   type SessionEventName,
   type SessionSnapshot,
   type SessionStatus,
   type SessionSummary,
+  type Step,
   type StopReason,
   type SubagentInfo,
   type SubagentLabel,
+  startRounds,
 } from "@dawg/protocol";
 import { activityOf } from "../agents/manager.ts";
 import { errorInfo } from "../loop/errors.ts";
@@ -60,16 +68,6 @@ import { SessionStoreError } from "../session/index.ts";
 import type { DawgChats } from "./chats.ts";
 import { MEMORY_DIR } from "./folders.ts";
 import { type DawgMemberLink, type GroupLine, linesMessage, memberNote } from "./group-member.ts";
-import {
-  afterTurn,
-  continued,
-  isPass,
-  nextStep,
-  type RoundsGroup,
-  type RoundsState,
-  type Step,
-  startRounds,
-} from "./group-rounds.ts";
 import { type GroupState, newGroupState, readGroupState, writeGroupState } from "./group-state.ts";
 import type { GroupRecord, GroupStore } from "./group-store.ts";
 import { logSummary } from "./memory.ts";

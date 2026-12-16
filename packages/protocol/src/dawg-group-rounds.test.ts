@@ -1,7 +1,6 @@
 /**
  * Phase 6, milestone 7: who speaks in a group chat, and each of its limits, as data.
  */
-import type { DawgGroupLimits } from "@dawg/protocol";
 import { describe, expect, it } from "vitest";
 import {
   afterTurn,
@@ -14,7 +13,8 @@ import {
   type RoundsState,
   type Step,
   startRounds,
-} from "./group-rounds.ts";
+} from "./dawg-group-rounds.ts";
+import type { DawgGroupLimits } from "./dawg-groups.ts";
 
 const REX = "d-rex00001";
 const SCOUT = "d-scout001";

@@ -5,6 +5,7 @@ export * from "./checkpoints.ts";
 export * from "./common.ts";
 export * from "./dawg-grants.ts";
 export * from "./dawg-group-fields.ts";
+export * from "./dawg-group-rounds.ts";
 export * from "./dawg-groups.ts";
 export * from "./dawg-handoffs.ts";
 export * from "./dawg-memory.ts";
