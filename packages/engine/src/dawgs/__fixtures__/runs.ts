@@ -4,6 +4,7 @@ import type { DawgRunInfo } from "@dawg/protocol";
 import type { Engine } from "../../runtime/engine.ts";
 import type { LoggedEvent } from "../../runtime/event-log.ts";
 import type { ActivityLine } from "../activity.ts";
+import type { HomeMeasure } from "../budgets.ts";
 import { type ChatHarness, startChats } from "./chats.ts";
 
 /**
@@ -16,6 +17,8 @@ export async function startRuns(
     slots?: number;
     sandbox?: boolean;
     homeWalk?: { entries: number; ms: number };
+    walkWaitMs?: number;
+    measure?: (home: string, limits: { entries: number; ms: number }) => Promise<HomeMeasure>;
   } = {},
 ): Promise<ChatHarness> {
   const h = await startChats([], {
@@ -30,6 +33,8 @@ export async function startRuns(
         recheckMs: 50,
         keepMs: 200,
         ...(options.homeWalk === undefined ? {} : { homeWalk: options.homeWalk }),
+        ...(options.walkWaitMs === undefined ? {} : { walkWaitMs: options.walkWaitMs }),
+        ...(options.measure === undefined ? {} : { measure: options.measure }),
       },
       ...(options.sandbox === false
         ? {

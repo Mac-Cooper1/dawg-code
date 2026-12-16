@@ -102,6 +102,20 @@ describe("a handoff's run", () => {
     expect(line?.report.workMs).toBeLessThan(60_000);
   });
 
+  it("is not refused for Dawgs settings that cannot be read, the person watching (second look)", async () => {
+    h = await startRuns();
+    const { rex, scout } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout);
+    await writeFile(path.join(h.storeRoot, "dawgs", "settings.json"), "{");
+    laneFor(h, "scout", "scout", text("Found it."));
+    laneFor(h, "rex", "rex", send("scout", "Find it."), text("Back."));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Ask Scout."));
+    expect(resultIn(h, chat.id, "send-scout")).toContain("Found it.");
+    const [line] = await activityOf(h, scout);
+    expect(line?.report.outcome).toBe("finished");
+  });
+
   it("is stopped at the teammate's tokens, and the sender is told why", async () => {
     h = await startRuns();
     const { rex, scout } = await makeTeam(h);

@@ -641,8 +641,9 @@ export const RUNS = {
     `no room in its home (${bytesInWords(homeBytes)} of its ${bytesInWords(limit)}); its messages wait`,
   tooBig: (entries: number) =>
     `its home has more than ${entries.toLocaleString("en-US")} files and folders, more than dawg-code measures; its messages wait`,
-  settingsProblem: (problem: string) =>
-    `mend the Dawgs settings; no run starts until then. ${problem}`,
+  /** Second look: what to mend, and where, worded to follow "Needs you: ". */
+  settingsProblem: (file: string, problem: string) =>
+    `mend ${file}, so its messages can run with nobody watching. ${problem}`,
   heldElsewhere: (pid: number, host: string, lock: string) =>
     `Its messages are run by another dawg-code (process ${pid} on ${host}). If none is open, delete ${lock}`,
   limitWhy: (
@@ -845,7 +846,7 @@ export const WORDS = {
     "The order of your dawgs was saved by a newer dawg-code. Update dawg-code to use it and to change it.",
   /** Milestone 12 (review): what holds runs back cannot be read, so none starts. */
   settingsRunsBroken:
-    "“Pause all” or the default limits on runs in dawgs/settings.json are not what dawg-code writes, so no run starts until they are set again in Settings, or the file is deleted.",
+    "Its “pauseAll” or “budgets” is not what dawg-code writes, so nothing runs with nobody watching. Removing those two fields from the file brings back the defaults: not paused, and dawg-code's own limits.",
 
   // Changing the files themselves, in any session. A fragment, as the permission check words it.
   protectedPath: (shown: string) =>

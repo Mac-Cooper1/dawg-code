@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { laneFor } from "./__fixtures__/handoffs.ts";
 import { askIn, reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
+import { type HomeMeasure, measureHome } from "./budgets.ts";
 import { RUNS } from "./words.ts";
 
 let h: ChatHarness;
@@ -121,8 +122,11 @@ describe("what holds runs back (review)", () => {
     );
     const sent = await h.engine.runner.send(rex, "When you can.");
     await vi.waitFor(async () =>
-      expect((await stateOf(rex))?.stateDetail).toContain("mend the Dawgs settings"),
+      expect((await stateOf(rex))?.stateDetail).toContain(
+        `mend ${path.join(h.storeRoot, "dawgs", "settings.json")}`,
+      ),
     );
+    expect((await stateOf(rex))?.stateDetail).toContain("Removing those two fields");
     expect((await stateOf(rex))?.state).toBe("needs-you");
     expect(h.mock.chatRequests).toHaveLength(0);
     // A file that is no JSON at all holds them back too.
@@ -136,6 +140,74 @@ describe("what holds runs back (review)", () => {
     expect((await reportOf(h, rex, sent.runId)).report.answer).toBe(
       "Ran once the settings were mended.",
     );
+  });
+
+  it("walks a home before a run holding no room on the model (second look)", async () => {
+    let finish = (_measured: HomeMeasure) => {};
+    const slow = new Promise<HomeMeasure>((resolve) => {
+      finish = resolve;
+    });
+    let rexHome = "";
+    h = await startRuns({
+      slots: 1,
+      measure: (home, limits) => (home === rexHome ? slow : measureHome(home, limits)),
+    });
+    const { rex, scout } = await two();
+    rexHome = h.of(rex, "home");
+    laneFor(h, "rex", "rex", text("Rex's answer."));
+    laneFor(h, "scout", "scout", text("Scout's answer."));
+    const forRex = await h.engine.runner.send(rex, "First, and slow to measure.");
+    const forScout = await h.engine.runner.send(scout, "Second.");
+    // Rex's home is still being walked: Scout's run has the one room meanwhile.
+    expect((await reportOf(h, scout, forScout.runId)).report.answer).toBe("Scout's answer.");
+    expect((await h.engine.runner.runs(rex))[0]?.status).toBe("queued");
+    finish({ bytes: 0, files: new Map(), complete: true });
+    expect((await reportOf(h, rex, forRex.runId)).report.answer).toBe("Rex's answer.");
+  });
+
+  it("walks a home too big to measure again only after waits that grow, saying why throughout (second look)", async () => {
+    const walks: number[] = [];
+    let rexHome = "";
+    h = await startRuns({
+      walkWaitMs: 60_000,
+      measure: async (home, limits) => {
+        if (home !== rexHome) return measureHome(home, limits);
+        walks.push(Date.now());
+        return { bytes: 0, files: new Map(), complete: false };
+      },
+    });
+    const rex = await h.make();
+    rexHome = h.of(rex, "home");
+    await h.engine.runner.send(rex, "Tidy up.");
+    await vi.waitFor(async () =>
+      expect((await stateOf(rex))?.stateDetail).toContain("more than dawg-code measures"),
+    );
+    const said = (await stateOf(rex))?.stateDetail;
+    for (let i = 0; i < 5; i += 1) {
+      await looks();
+      expect((await stateOf(rex))?.stateDetail).toBe(said);
+    }
+    expect(walks).toHaveLength(1);
+  });
+
+  it("waits longer each time a home is too big to measure (second look)", async () => {
+    const walks: number[] = [];
+    let rexHome = "";
+    h = await startRuns({
+      walkWaitMs: 100,
+      measure: async (home, limits) => {
+        if (home !== rexHome) return measureHome(home, limits);
+        walks.push(Date.now());
+        return { bytes: 0, files: new Map(), complete: false };
+      },
+    });
+    const rex = await h.make();
+    rexHome = h.of(rex, "home");
+    await h.engine.runner.send(rex, "Tidy up.");
+    await vi.waitFor(() => expect(walks.length).toBeGreaterThanOrEqual(3), { timeout: 10_000 });
+    const [first = 0, second = 0, third = 0] = walks;
+    expect(second - first).toBeGreaterThanOrEqual(100);
+    expect(third - second).toBeGreaterThanOrEqual(200);
   });
 
   it("says when another dawg-code holds a dawg's inbox, and how to free it", async () => {

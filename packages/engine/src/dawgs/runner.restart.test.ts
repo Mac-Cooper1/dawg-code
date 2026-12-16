@@ -164,11 +164,17 @@ describe("a paused dawg's run (review)", () => {
     const scout = await h.make({ name: "Scout", role: "Scout", description: "Finds things." });
     laneFor(h, "scout", "scout", { text: "Working", fault: { type: "stall", afterEvents: 1 } });
     const again = h.newEngine();
-    // Scout's message is the oldest: its run takes the one room before Rex's is brought back.
-    const inbox = new DawgInbox({ store: again.dawgs.store, dataRoot: h.storeRoot, now: () => 0 });
+    // Rex's inbox is held a moment, so that Scout's run has the one room first.
+    const inbox = new DawgInbox({ store: again.dawgs.store, dataRoot: h.storeRoot });
+    const holding = await inbox.hold(rex);
     const forScout = await inbox.leave(scout, "Long work.", { cause: "send", from: null });
     await runBefore(again, scout, forScout.id);
-    await again.runner.look();
+    await holding?.release();
+    // Looks go by: Rex's run, carried over, waits for the room as a new run would.
+    await vi.waitFor(async () => {
+      const { dawgs } = await again.dawgs.list();
+      expect(dawgs.find((dawg) => dawg.id === rex)?.state).toBe("waiting-for-model");
+    });
     expect(again.runner.session(sessionId)).toBeUndefined();
     await again.runner.stop(scout, forScout.id);
     await runBecomes(again, rex, sent.runId, (run) => run.sessionId === sessionId);
