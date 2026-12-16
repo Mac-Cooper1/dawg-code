@@ -92,9 +92,17 @@ async function pressUntilFocused(
   key = "Tab",
   limit = 12,
 ): Promise<void> {
+  const focused = () => page.evaluate(() => document.activeElement?.outerHTML.slice(0, 300) ?? "");
   for (let i = 0; i < limit; i++) {
     if (await target.evaluate((element) => element === document.activeElement)) return;
+    const before = await focused();
     await press(key);
+    // A key moves focus a frame later on a busy machine: look only once it has landed, or a
+    // second key passes the target. A key that moves nothing goes on after a second.
+    await expect
+      .poll(focused, { timeout: 1_000 })
+      .not.toBe(before)
+      .catch(() => {});
   }
   await expect(target).toBeFocused();
 }
