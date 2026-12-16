@@ -3,6 +3,7 @@
  * the dawg that handed it the work. Drawn under that dawg's picture and name ("Rex asked"), never
  * as the person's message.
  */
+import { visibleText } from "@dawg/protocol";
 import { memo } from "react";
 import { DawgPicture } from "../dawgs/DawgPicture.tsx";
 import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
@@ -27,7 +28,8 @@ export const TeammateMessage = memo(function TeammateMessage({
         <b className={styles.name}>{name}</b>
         <span>{HANDOFF_WORDS.askedLine}</span>
       </p>
-      {item.text !== "" && <p className={styles.text}>{withInlineCode(item.text)}</p>}
+      {/* Second look: what hides or reorders text is written out, as everywhere it is shown. */}
+      {item.text !== "" && <p className={styles.text}>{withInlineCode(visibleText(item.text))}</p>}
     </article>
   );
 });

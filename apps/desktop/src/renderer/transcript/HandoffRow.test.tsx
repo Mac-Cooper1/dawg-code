@@ -217,6 +217,19 @@ describe.each(THEMES)("a handoff in a chat (%s)", (theme) => {
     expect(within(message).getByText("Find every change since 0.8.")).toBeInTheDocument();
     expect(screen.queryByRole("article", { name: "Your message" })).toBeNull();
   });
+
+  // Second look: as on the card and in the row, what hides text is written out.
+  it("writes out what hides or reorders text in the sender's words", () => {
+    show(theme, [
+      userItem({
+        text: "Pay\u202e Rex back",
+        fromDawg: { id: REX.id, name: "Rex", sessionId: "chat-1" },
+      }),
+    ]);
+    const message = screen.getByRole("article", { name: "Message from Rex" });
+    expect(message.textContent).not.toContain("\u202e");
+    expect(message.textContent).toContain("\\u{202e}");
+  });
 });
 
 describe("where a handoff's row stands", () => {
