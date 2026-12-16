@@ -242,6 +242,38 @@ describe("names", () => {
     expect([...namedIn("<b>@scout</b>").handles]).toEqual(["scout"]);
   });
 
+  it("count nowhere a rendered message does not show as text (second look)", () => {
+    const none = (text: string) => {
+      const named = namedIn(text);
+      return [...named.handles].length === 0 && !named.all && !named.you;
+    };
+    for (const text of [
+      "Thanks, [all done](@you).",
+      "Thanks, [all done](mailto:@scout).",
+      "Thanks, [all done](<@scout>).",
+      "Thanks, [all done](https://example.com/(x)/@scout).",
+      'See [notes](https://example.com "@scout").',
+      "See [notes](https://example.com '@all').",
+      "See [notes](https://example.com (@scout)).",
+      "All good.\n\n[r]: @you",
+      'All good.\n\n[r]: https://example.com\n  "@scout"',
+      "![chart](@scout)",
+      "![@scout's chart](https://example.com/c.png)",
+      "@scout\u0301 please",
+      "@scout\u0430 please",
+      "\u0430@scout",
+    ]) {
+      expect([text, none(text)]).toEqual([text, true]);
+    }
+    // A link's own text shows, and so does a name beside one.
+    expect([...namedIn("[@scout](https://example.com) and @rex.").handles]).toEqual([
+      "scout",
+      "rex",
+    ]);
+    expect(namedIn("Over to [you](https://example.com), @you.").you).toBe(true);
+    expect([...namedIn("@scout, é bien.").handles]).toEqual(["scout"]);
+  });
+
   it("tell a pass from a message", () => {
     for (const text of ["pass", " Pass. ", "*pass*", "PASS", "`pass`"])
       expect(isPass(text)).toBe(true);

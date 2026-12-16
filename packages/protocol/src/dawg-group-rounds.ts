@@ -68,11 +68,23 @@ const CODE = /(^|\n)[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:\n[ \t]*\2[^\n]*(?=\n|$)|$
  * name that goes on as a domain does (`@rex.dev`); a full stop after it ends a sentence.
  */
 const MENTION =
-  /(^|[^A-Za-z0-9._%+\-/\\@])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/g;
+  /(^|[^\p{L}\p{M}\p{N}._%+\-/\\@])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?)(?![\p{L}\p{M}\p{N}_-]|\.[\p{L}\p{N}])/gu;
 
 /** Review: what a rendered message does not show: an HTML comment, and a tag itself. */
 const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
 const TAG = /<\/?[A-Za-z][^<>]*>/g;
+
+/**
+ * Second look: what Markdown (with GFM, as the app renders it) does not show as text. A link's or an
+ * image's destination and title, `[text](here "and here")`, the destination in `<>` or with
+ * parentheses one deep; an image's text, which is its description; and a reference definition,
+ * `[r]: here`, which shows nothing.
+ */
+const DESTINATION =
+  /\]\((?:\s*(?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))+))?(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\s*\)/g;
+const IMAGE_TEXT = /!\[[^\]\n]*\]/g;
+const DEFINITION =
+  /^ {0,3}\[[^\]\n]+\]:[^\n]*(?:\n[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))[ \t]*)?$/gm;
 
 /**
  * Review: an indented code block, as Markdown reads one: lines that start with four spaces or a tab,
@@ -102,12 +114,17 @@ const blanked = (whole: string) => whole.replace(/[^\n]/g, " ");
 
 /**
  * The names a message gives, in what it shows outside code: not in a fenced or indented code block,
- * a span between backticks, an HTML comment or a tag, nor one a character that does not show cuts
- * short (`@sc` and a zero-width space before `out`).
+ * a span between backticks, an HTML comment or a tag, a link's destination or title, an image or a
+ * reference definition, nor one a character that does not show cuts short (`@sc` and a zero-width
+ * space before `out`). A name ends where its handle does: a letter, a digit or a mark of any script
+ * after it makes another word (`@scoutа`, with a Cyrillic a).
  */
 export function namedIn(text: string): Named {
   const prose = blankIndentedCode(text.replace(CODE, blanked))
     .replace(COMMENT, blanked)
+    .replace(DEFINITION, blanked)
+    .replace(DESTINATION, (whole) => `]${blanked(whole.slice(1))}`)
+    .replace(IMAGE_TEXT, blanked)
     .replace(TAG, blanked);
   const named: Named = { handles: new Set(), all: false, you: false };
   for (const match of prose.matchAll(MENTION)) {

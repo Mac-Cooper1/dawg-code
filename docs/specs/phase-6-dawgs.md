@@ -949,8 +949,8 @@ What it settled:
   - The lead's closing turn is owed once: a pass, a stop, a failure or a pause at it no longer brings it back every round until a limit.
   - A member's group's note counts as given only once a turn has started with it: a first turn that never starts (Stop, a hook's refusal) no longer leaves it without the members and the rules.
   - Deleting a group chat deletes its members' sessions, and a member taken out of one loses its session there at once; one another process holds stays.
-  - `@` names count in what a message shows only: not in an indented code block, an HTML comment or a tag, nor one a character that does not show cuts short.
-  - The group chat's status and roster lines say what a member does in the roster's words, never its command or path; an MCP server's request for input raised by a member's subagent names the member.
+  - `@` names count in what a message shows only: not in an indented code block, an HTML comment or a tag, nor one a character that does not show cuts short. Second look: nor in a link's or an image's destination or title, an image's text or a reference definition, which the app's Markdown does not show; and a name ends where its handle does, so a letter or a mark of any script after it makes another word.
+  - The group chat's status and roster lines say what a member does in the roster's words, never its command or path; an MCP server's request for input raised by a member's subagent names the member, and one raised by a teammate's run the member handed work to keeps the teammate's name (second look).
   - Read-only counts the members whose dawgs are there, whoever deleted the others.
   - A dawg's subagents are judged by auto mode's check against the person's words where they are: the group chat's for a member session, the chain's chat for a teammate's run (milestone 6's gap too).
 
