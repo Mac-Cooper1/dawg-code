@@ -342,13 +342,17 @@ export class GroupChat {
     this.#speaking?.member.setCapabilities(this.#capabilities);
   }
 
-  /** The record changed (the person's `dawg.group.update`): from the next step on. */
-  takeRecord(record: GroupRecord): void {
+  /**
+   * The record changed (the person's `dawg.group.update`): from the next step on. Answers with the
+   * sessions of the members it no longer has, which keep nothing of the group chat (review).
+   */
+  takeRecord(record: GroupRecord): MemberSession[] {
     const before = this.#record;
     this.#record = record;
     if (before.name !== record.name) {
       void this.#writer.setState({ title: record.name }).catch(() => {});
     }
+    const gone = dropMembers(this.#state, record.members);
     // Members added since start from the group's note and the last lines.
     for (const id of record.members) {
       if (this.#state.members[id] !== undefined) continue;
@@ -360,6 +364,12 @@ export class GroupChat {
       };
     }
     void this.#saveState();
+    return gone;
+  }
+
+  /** Every member's session in this group chat, for deleting it with the group chat. */
+  memberSessions(): MemberSession[] {
+    return sessionsOf(this.#state);
   }
 
   // The person's acts ------------------------------------------------------------------------------
@@ -1049,6 +1059,30 @@ export class GroupChat {
       throw new RuntimeError("InvalidState", `Session ${this.id} is closed.`);
     }
   }
+}
+
+/** A member's session in a group chat, by its dawg. */
+export interface MemberSession {
+  dawgId: string;
+  sessionId: string;
+}
+
+/** The members' sessions a group chat's state names. */
+export function sessionsOf(state: GroupState): MemberSession[] {
+  return Object.entries(state.members).flatMap(([dawgId, member]) =>
+    member.sessionId === null ? [] : [{ dawgId, sessionId: member.sessionId }],
+  );
+}
+
+/** Takes out of the state the members no longer among `members`, and answers with their sessions. */
+export function dropMembers(state: GroupState, members: readonly string[]): MemberSession[] {
+  const gone: MemberSession[] = [];
+  for (const [dawgId, member] of Object.entries(state.members)) {
+    if (members.includes(dawgId)) continue;
+    delete state.members[dawgId];
+    if (member.sessionId !== null) gone.push({ dawgId, sessionId: member.sessionId });
+  }
+  return gone;
 }
 
 /** The lines of a group chat from its transcript: the person's messages and the members'. */

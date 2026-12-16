@@ -841,6 +841,22 @@ export class DawgChats implements HandoffTeam {
     });
   }
 
+  /**
+   * Milestone 7 (review): deletes a dawg's member session when its group chat is deleted or the dawg
+   * leaves it. Only a member session of that dawg, in its own folder, not at work here; one another
+   * process holds stays.
+   */
+  async deleteMember(dawgId: string, sessionId: string): Promise<void> {
+    await this.#inTurn(dawgId, async () => {
+      if (this.runOf(sessionId) !== undefined) return;
+      const file = path.join(this.#roster.store.folder(dawgId), CHATS_DIR, `${sessionId}.jsonl`);
+      if (!(await isSessionOf(file, dawgId, sessionId, MEMBER_KIND)) || !this.#sound(dawgId))
+        return;
+      const { store, cwd } = this.#place(dawgId);
+      await store.delete(cwd, sessionId);
+    });
+  }
+
   /** Milestone 7: a member session's live session, for replaying it while it works. */
   memberOf(sessionId: string): SessionRuntime | undefined {
     return this.runOf(sessionId);

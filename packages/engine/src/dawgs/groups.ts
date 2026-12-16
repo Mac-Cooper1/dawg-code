@@ -22,9 +22,21 @@ import type { EngineContext } from "../runtime/context.ts";
 import { EventLog, type ReplayPage } from "../runtime/event-log.ts";
 import type { SessionStore } from "../session/index.ts";
 import type { DawgChats } from "./chats.ts";
-import { GroupChat, type GroupChatView, stateView } from "./group-chat.ts";
-import { groupStateStamp, readGroupState } from "./group-state.ts";
-import { GroupStore, type StoredGroup } from "./group-store.ts";
+import {
+  dropMembers,
+  GroupChat,
+  type GroupChatView,
+  type MemberSession,
+  sessionsOf,
+  stateView,
+} from "./group-chat.ts";
+import {
+  type GroupState,
+  groupStateStamp,
+  readGroupState,
+  writeGroupState,
+} from "./group-state.ts";
+import { type GroupRecord, GroupStore, type StoredGroup } from "./group-store.ts";
 import type { DawgRoster } from "./roster.ts";
 import { DawgError, type DawgStore } from "./store.ts";
 import { GROUPS } from "./words.ts";
@@ -165,7 +177,12 @@ export class DawgGroups {
         throw refused(GROUPS.talking(record.name));
       }
     });
-    live?.takeRecord(stored.record);
+    // Review: a member taken out keeps nothing of the group chat: its session there goes.
+    const gone =
+      live !== undefined
+        ? live.takeRecord(stored.record)
+        : await this.#dropKept(stored.record, (state) => dropMembers(state, stored.record.members));
+    await this.#deleteSessions(gone);
     await this.#roster.changed();
     return this.#view(stored, new Set(await this.#dawgs.ids()));
   }
@@ -177,10 +194,20 @@ export class DawgGroups {
       if (!(await this.store.ids()).includes(groupId)) throw error;
     });
     const live = this.#byGroup(groupId);
-    if (live !== undefined) await live.closeDeleted();
+    // Review: its members' sessions hold what each saw of it, and go with it.
+    let sessions: MemberSession[] = [];
+    if (live !== undefined) {
+      sessions = live.memberSessions();
+      await live.closeDeleted();
+    } else {
+      const stored = await this.store.get(groupId).catch(() => null);
+      if (stored !== null)
+        sessions = await this.#dropKept(stored.record, (state) => sessionsOf(state));
+    }
     await this.store.delete(groupId);
     this.#sessions.delete(groupId);
     this.#seen.delete(groupId);
+    await this.#deleteSessions(sessions);
     await this.#roster.changed();
   }
 
@@ -288,6 +315,40 @@ export class DawgGroups {
   }
 
   // Internals ------------------------------------------------------------------------------------
+
+  /**
+   * What a group chat not open here kept, changed by `edit` under its conversation's lock, so no
+   * other process writes it meanwhile. Open in another process: nothing is changed, and nothing
+   * named.
+   */
+  async #dropKept(
+    record: GroupRecord,
+    edit: (state: GroupState) => MemberSession[],
+  ): Promise<MemberSession[]> {
+    const store = this.#sessionStore(record.id);
+    const cwd = this.store.folder(record.id);
+    const writer = await store.open(cwd, record.sessionId).catch(() => null);
+    if (writer === null) return [];
+    try {
+      const { dir } = await store.paths(cwd, record.sessionId);
+      const state = await readGroupState(dir);
+      if (state === null) return [];
+      const named = edit(state);
+      await writeGroupState(dir, state);
+      return named;
+    } catch {
+      return [];
+    } finally {
+      await writer.close().catch(() => {});
+    }
+  }
+
+  /** Deletes members' sessions in their own folders. Never throws: what cannot go stays. */
+  async #deleteSessions(sessions: readonly MemberSession[]): Promise<void> {
+    for (const { dawgId, sessionId } of sessions) {
+      await this.#chats.deleteMember(dawgId, sessionId).catch(() => {});
+    }
+  }
 
   #byGroup(groupId: string): GroupChat | undefined {
     for (const chat of this.#open.values()) {

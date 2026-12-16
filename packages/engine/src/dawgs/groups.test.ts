@@ -5,6 +5,7 @@
  * ends them. Each member speaks in a session of its own.
  */
 import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import { personMessages } from "../permissions/auto/input.ts";
@@ -280,6 +281,51 @@ describe("a group chat over time", () => {
       chat: { sessionId: memberSession, title: "Group chat: Release" },
       group: { id: group.id, name: "Release" },
     });
+  });
+
+  it("takes its members' sessions with it when deleted, and a removed member's at once", async () => {
+    h = await startChats();
+    const { chat, group, rex, scout, biscuit } = await makeGroup(h);
+    lane(h, "rex", text("@scout @biscuit, the code word is PINEAPPLE-42."), text("Wrapped."));
+    lane(h, "scout", text("Got it."));
+    lane(h, "biscuit", text("Me too."));
+    await talk(h, chat, "Plan the launch.");
+    const sessionOf = (id: string) => turns(h, chat).find((t) => t.member?.id === id)?.sessionId;
+    const files = async (id: string) =>
+      (await readdir(h.of(id, "chats"))).filter((name) => name.endsWith(".jsonl"));
+    const biscuitSession = sessionOf(biscuit) as string;
+    expect(await files(biscuit)).toEqual([`${biscuitSession}.jsonl`]);
+    // Biscuit leaves: its session there goes, the others stay.
+    await h.engine.groups.update({ groupId: group.id, members: [rex, scout] });
+    expect(await files(biscuit)).toEqual([]);
+    expect(await files(scout)).toEqual([`${sessionOf(scout)}.jsonl`]);
+    // The group chat goes, and every member session with it; nothing of it is left to replay.
+    await h.engine.groups.delete(group.id);
+    expect(await files(rex)).toEqual([]);
+    expect(await files(scout)).toEqual([]);
+    for (const id of [sessionOf(rex), sessionOf(scout), biscuitSession]) {
+      await expect(h.engine.replay(id as string, 0)).rejects.toThrow();
+    }
+    // Nothing under the dawgs' folders holds the conversation any more.
+    const dawgs = path.join(h.storeRoot, "dawgs");
+    const all = await readdir(dawgs, { recursive: true });
+    const holding: string[] = [];
+    for (const name of all) {
+      const body = await readFile(path.join(dawgs, name), "utf8").catch(() => "");
+      if (body.includes("PINEAPPLE-42")) holding.push(name);
+    }
+    expect(holding).toEqual([]);
+  });
+
+  it("deletes the members' sessions of a group chat that is not open here", async () => {
+    h = await startChats();
+    const { chat, group, rex } = await makeGroup(h);
+    lane(h, "rex", text("Fine."));
+    await talk(h, chat, "Hi.");
+    const member = turns(h, chat)[0]?.sessionId as string;
+    await chat.close();
+    await h.engine.groups.delete(group.id);
+    expect(await readdir(h.of(rex, "chats"))).not.toContain(`${member}.jsonl`);
   });
 
   it("starts a member added later from the group's note and the last lines", async () => {
