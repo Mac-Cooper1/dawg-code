@@ -34,6 +34,8 @@ import {
   type DawgRunOutcome,
   type DawgRunReport,
   type PendingRequest,
+  visibleLine,
+  visibleText,
 } from "@dawg/protocol";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { TurnOutcome } from "../runtime/types.ts";
@@ -270,6 +272,7 @@ export class DawgRunner {
       end: async (ended) => {
         const used = meter as RunMeter | null;
         used?.stop();
+        // The handoff has closed its run already: nothing of it works on unmeasured.
         const after = await measureHome(home);
         const remembered = await this.#host.chats.memory
           .madeIn(dawgId, ended.sessionId)
@@ -278,14 +281,14 @@ export class DawgRunner {
         const report: DawgRunReport = {
           ...emptyReport(outcome, used?.limit ?? null, ended.why),
           answer:
-            ended.answer === null ? null : cut(ended.answer, DAWG_RUN_LIMITS.answerCharacters),
+            ended.answer === null
+              ? null
+              : cut(visibleText(ended.answer), DAWG_RUN_LIMITS.answerCharacters),
           workMs: Math.round(used?.workMs ?? 0),
           tokens: used?.tokens ?? 0,
           files: changedFiles(before, after),
           homeBytes: after.bytes,
-          remembered: remembered
-            .slice(0, DAWG_RUN_LIMITS.lines)
-            .map(({ change }) => change.line.slice(0, 4000)),
+          remembered: rememberedLines(remembered),
         };
         if (report.outcome === "limit" && report.limit === null) report.limit = "requestsPerRun";
         const line = {
@@ -562,15 +565,14 @@ export class DawgRunner {
       await session.close().catch(() => {});
       return;
     }
+    // Closed at once: nothing it scheduled or started in the background works on unmeasured.
+    const unanswered = unansweredIn(session, waitLimit(budgets.askWaitMs));
+    await session.close().catch(() => {});
     const after = await measureHome(home);
     const remembered = await chats.memory.madeIn(dawgId, session.id).catch(() => []);
-    const unanswered = unansweredIn(session, waitLimit(budgets.askWaitMs));
     const report = this.#reportOf(held, outcome, failed, budgets, after, unanswered);
     report.files = changedFiles(before, after);
-    report.remembered = remembered
-      .slice(0, DAWG_RUN_LIMITS.lines)
-      .map(({ change }) => change.line.slice(0, 4000));
-    await session.close().catch(() => {});
+    report.remembered = rememberedLines(remembered);
     await end({
       sessionId: session.id,
       startedAt,
@@ -643,7 +645,8 @@ export class DawgRunner {
     const answer = outcome?.finalText?.trim() ?? "";
     const base = {
       ...emptyReport("finished", null, null),
-      answer: answer === "" ? null : cut(answer, DAWG_RUN_LIMITS.answerCharacters),
+      // Written out: what hides or reorders text in a model's words never reaches the person so.
+      answer: answer === "" ? null : cut(visibleText(answer), DAWG_RUN_LIMITS.answerCharacters),
       workMs: Math.round(held.meter?.workMs ?? 0),
       tokens: held.meter?.tokens ?? 0,
       homeBytes: after.bytes,
@@ -792,8 +795,15 @@ function requestIdOf(pending: PendingRequest): string {
 function unansweredLine(pending: PendingRequest): string {
   if (pending.kind !== "permission") return RUNS.formUnanswered;
   const { request } = pending;
-  const asking = CHAT.asking(request.toolName, request.input);
-  return request.askedBy === undefined ? asking : `${request.askedBy.name}: ${asking}`;
+  const asking = visibleText(CHAT.asking(request.toolName, request.input));
+  return request.askedBy === undefined ? asking : `${visibleLine(request.askedBy.name)}: ${asking}`;
+}
+
+/** What a run remembered, one line each, written out as the "Remembered" line writes it. */
+function rememberedLines(changes: readonly { change: { line: string } }[]): string[] {
+  return changes
+    .slice(0, DAWG_RUN_LIMITS.lines)
+    .map(({ change }) => visibleText(change.line).slice(0, 4000));
 }
 
 function cut(text: string, max: number): string {

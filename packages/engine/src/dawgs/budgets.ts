@@ -22,6 +22,7 @@ import {
   DAWG_RUN_LIMITS,
   type DawgRunLimit,
   type DawgSettings,
+  visibleText,
 } from "@dawg/protocol";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
@@ -235,6 +236,9 @@ export function changedFiles(
   for (const [name, stamp] of after.files) if (before.files.get(name) !== stamp) changed.push(name);
   for (const name of before.files.keys()) if (!after.files.has(name)) changed.push(name);
   changed.sort();
-  const named = changed.slice(0, DAWG_RUN_LIMITS.files).map((name) => name.slice(0, 4096));
+  // A file's name is the dawg's to choose: what hides or reorders text in it is written out.
+  const named = changed
+    .slice(0, DAWG_RUN_LIMITS.files)
+    .map((name) => visibleText(name).slice(0, 4096));
   return { changed: named, more: changed.length - named.length };
 }

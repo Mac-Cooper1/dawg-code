@@ -7,7 +7,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { askIn, reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
@@ -64,8 +64,10 @@ describe.each([
 
       // The report is one line, private to the person, and the message has left the inbox.
       expect((await stat(h.of(rex, "activity.jsonl"))).mode & 0o777).toBe(0o600);
-      const inbox = await readdir(h.of(rex, "inbox"));
-      expect(inbox.filter((name) => name.endsWith(".json"))).toEqual([]);
+      // The message leaves the inbox just after its report is written.
+      const left = async () =>
+        (await readdir(h.of(rex, "inbox"))).filter((name) => name.endsWith(".json"));
+      await vi.waitFor(async () => expect(await left()).toEqual([]));
       // Its work log says what it was sent and how it ended.
       const logs = await readdir(h.of(rex, "memory", "log"));
       const log = await readFile(h.of(rex, "memory", "log", logs[0] as string), "utf8");
