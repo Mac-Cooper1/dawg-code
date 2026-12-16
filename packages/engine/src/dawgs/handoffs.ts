@@ -24,6 +24,16 @@
  * Each handoff is listed among the sender session's subagents (`subagent.updated` with
  * `SubagentInfo.dawg`), so its row, the Tasks pane and "Show work" follow it as they follow a
  * subagent. The subagent manager leaves those entries to this class (../agents/manager.ts).
+ *
+ * Milestone 14:
+ * - **Not waiting** (`wait: false`). The same checks, card, chain and limits as a handoff that
+ *   waits; then the message goes to the teammate's inbox with its chain (`HandoffTeam.leave`), and
+ *   the call returns at once. The runner runs it as the teammate's own (./runner.ts), and the
+ *   sender hears of its report when it ends (./wakes.ts).
+ * - **A Workflow's step** (`agent()`'s `dawg`, `step`): a handoff that waits, held by the workflow
+ *   rather than the sender's turn. In a dawg's session it is under that dawg's grants, card and the
+ *   chain of the turn that started the workflow. In a coding session (no record: the person's own
+ *   session) the workflow is the person's, so no grant is asked for; the chain's limits hold.
  */
 import {
   askedText,
@@ -48,11 +58,13 @@ import type { SlotScheduler } from "../model/slots.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { TurnOutcome } from "../runtime/types.ts";
+import type { AgentOutcome, AgentProgress, WorkflowAgentRequest } from "../workflows/run.ts";
+import type { InboxHandoff } from "./inbox.ts";
 import type { TeammateLines } from "./line.ts";
 import type { DawgRecord } from "./record.ts";
 import type { DawgStore } from "./store.ts";
 import { DAWG_LIST, DAWG_SEND, mayHandTo, teamList } from "./team.ts";
-import { HANDOFFS, RUNS } from "./words.ts";
+import { HANDOFFS, NO_WAIT, RUNS } from "./words.ts";
 
 /** Where a dawg session's handoffs are found by its tools (`ToolContext.state`). */
 export const HANDOFFS_STATE_KEY = "dawgs.handoffs";
@@ -73,6 +85,12 @@ export function waitLimit(ms: number): number {
 
 /** A handoff's id in its sender's session, beside the subagents' `agent-N`. */
 const HANDOFF_ID = /^handoff-(\d+)$/;
+
+/**
+ * Milestone 14: the chains of a session's latest turns. A workflow's steps join the chain of the
+ * turn that started it, which may no longer be the latest.
+ */
+const KEPT_CHAINS = 32;
 
 /**
  * Where a chain's asks go: the chat that started it. Asks raised there are the person's to answer,
@@ -132,6 +150,11 @@ export interface DawgRunLink {
   readonly asked: string;
   /** The longest one of its asks waits for an answer. */
   readonly waitMs: number;
+  /**
+   * Milestone 14: the runner holds this run, with nobody there (./unattended.ts): its asks are
+   * raised in it. It may be a handoff that did not wait, deeper in its chain than the first.
+   */
+  readonly unattended?: boolean;
 }
 
 /** What the engine lends every dawg session's handoffs (./chats.ts). */
@@ -166,6 +189,16 @@ export interface HandoffTeam {
     run: DawgRun,
     asked: string,
   ): Promise<RunAccount | { refused: string }>;
+  /**
+   * Milestone 14: leaves a handoff that does not wait in the teammate's inbox, with its chain, for
+   * the runner to run as the teammate's own. Absent: nothing can be left from here.
+   */
+  leave?(teammateId: string, message: string, run: DawgRun, handoff: InboxHandoff): Promise<void>;
+  /**
+   * Milestone 14: the reports of work a session handed over without waiting that ended while it
+   * was closed here, for its next turn; each taken once.
+   */
+  woken?(sessionId: string): string[];
 }
 
 /** Milestone 12: one run's budgets and report (./runner.ts). */
@@ -198,8 +231,11 @@ export interface RanEntry {
 /** What a dawg session lends its handoffs (../runtime/session.ts). */
 export interface HandoffHost {
   readonly sessionId: string;
-  /** The dawg whose session it is, as last read. */
-  record(): DawgRecord;
+  /**
+   * The dawg whose session it is, as last read. Milestone 14: null for the person's own coding
+   * session, whose Workflows alone hand steps to dawgs.
+   */
+  record(): DawgRecord | null;
   /** The session, for the roster's line while it waits. */
   readonly session: SessionRuntime;
   readonly team: HandoffTeam;
@@ -224,7 +260,29 @@ interface Handoff {
   controller: AbortController | null;
   /** How its run ended, for the teammate's log; absent while it has not, or never ran. */
   ended?: RanEntry["outcome"];
+  /**
+   * Milestone 14: a Workflow's step is shown with its workflow, through this, and is no row of
+   * the session's own.
+   */
+  progress: ((update: AgentProgress) => void) | null;
 }
+
+/**
+ * What one handoff is asked from: a call of DawgSend, or (milestone 14) a Workflow's step. The
+ * checks and the card are the same for both.
+ */
+interface Call {
+  signal: AbortSignal;
+  toolCallId: string;
+  mode(): PermissionMode;
+  /** The turn whose chain it joins. */
+  turnId: string | null;
+  /** A Workflow's step: it holds its run itself, and its sender's turn is not waiting. */
+  step: WorkflowAgentRequest | null;
+}
+
+/** How the person let a handoff go ahead: the sender's grant, or a yes on its card. */
+type Consent = InboxHandoff["consent"];
 
 export interface DawgSendInput {
   to: string;
@@ -253,10 +311,10 @@ export class DawgHandoffs {
   readonly #host: HandoffHost;
   readonly #handoffs = new Map<string, Handoff>();
   /**
-   * The chain of a chat's latest turn; a run has the one it was started in. Kept as it is being
-   * made, so calls of one reply that ask at once share it.
+   * The chains of a chat's latest turns, by turn; a run has the one it was started in. Kept as each
+   * is being made, so calls of one reply that ask at once share it.
    */
-  #chain: { turnId: string | null; chain: Promise<Chain> } | null = null;
+  readonly #chains = new Map<string | null, Promise<Chain>>();
   #next = 1;
   #closing = false;
   /**
@@ -278,7 +336,7 @@ export class DawgHandoffs {
     for (const info of latest.values()) {
       const number = Number(HANDOFF_ID.exec(info.agentId)?.[1] ?? 0);
       this.#next = Math.max(this.#next, number + 1);
-      const handoff: Handoff = { info, controller: null };
+      const handoff: Handoff = { info, controller: null, progress: null };
       this.#handoffs.set(info.agentId, handoff);
       if (info.status === "queued" || info.status === "running") {
         this.#update(handoff, {
@@ -322,55 +380,106 @@ export class DawgHandoffs {
   async list_(ctx: ToolContext): Promise<ToolOutput> {
     if (ctx.sessionId !== this.#host.sessionId) return text(HANDOFFS.notHere, true);
     const self = await this.#fresh();
+    if (self === null) return text(HANDOFFS.notHere, true);
     const team = await this.#host.team.team().catch(() => [] as Dawg[]);
     return text(teamList(self, team));
   }
 
   async send(input: DawgSendInput, ctx: ToolContext): Promise<ToolOutput> {
     const host = this.#host;
-    if (ctx.sessionId !== host.sessionId) return text(HANDOFFS.notHere, true);
+    if (ctx.sessionId !== host.sessionId || host.record() === null) {
+      return text(HANDOFFS.notHere, true);
+    }
     // Numbered in the order the calls came, before anything is awaited: calls of one reply run
     // side by side, and their rows keep that order. One refused leaves its number unused.
     const number = this.#next;
     this.#next += 1;
-    const ready = this.#before.then(() => this.#prepare(input, ctx));
+    const call: Call = {
+      signal: ctx.signal,
+      toolCallId: ctx.toolCallId,
+      mode: () => ctx.session.getMode(),
+      turnId: host.activeTurnId(),
+      step: null,
+    };
+    const ready = this.#before.then(() => this.#prepare(input, call));
     this.#before = ready.catch(() => {});
     const prepared = await ready.finally(() => {
       // Second look: a card brought back for this call that it did not take goes, granting nothing.
       if (host.link === null) host.target.dropRestored?.(ctx.toolCallId);
     });
     if ("refused" in prepared) return text(prepared.refused, true);
-    const { chain, sender, teammate, message, notes } = prepared;
-    return this.#handOff(number, chain, sender, teammate, message, ctx, notes);
+    const { chain, sender, teammate, message, notes, consent } = prepared;
+    // Milestone 14: checked, and asked about, exactly as one that waits; then left in the inbox.
+    if (input.wait === false && sender !== null) {
+      return this.#leave(chain, sender, teammate, message, notes, consent);
+    }
+    return this.#handOff(number, chain, sender, teammate, message, call, notes, { handoff: null });
+  }
+
+  /**
+   * Milestone 14: one step of a Workflow handed to a dawg (`agent()`'s `dawg`). A handoff that
+   * waits, held by the workflow, with the checks, card, chain and limits of a call of DawgSend in
+   * this session: in a dawg's session its grants and the chain of the turn that started the
+   * workflow; in a coding session, the person's own, no grant, and a chain of that turn's.
+   */
+  async step(request: WorkflowAgentRequest): Promise<AgentOutcome> {
+    const host = this.#host;
+    if (this.#closing || host.closed()) return { kind: "refused", message: HANDOFFS.closing };
+    if (request.signal.aborted) return { kind: "stopped" };
+    const call: Call = {
+      signal: request.signal,
+      toolCallId: `${request.runId}-dawg-${request.index}`,
+      mode: () => host.session.mode,
+      turnId: request.turnId,
+      step: request,
+    };
+    const input = { to: request.dawg ?? "", message: request.prompt };
+    const ready = this.#before.then(() => this.#prepare(input, call));
+    this.#before = ready.catch(() => {});
+    const prepared = await ready;
+    if ("refused" in prepared) {
+      return request.signal.aborted
+        ? { kind: "stopped" }
+        : { kind: "refused", message: prepared.refused };
+    }
+    const { chain, sender, teammate, message } = prepared;
+    const box: { handoff: Handoff | null } = { handoff: null };
+    const output = await this.#handOff(0, chain, sender, teammate, message, call, [], box);
+    const said = output.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+    const handoff = box.handoff;
+    if (output.isError !== true) return { kind: "completed", text: handoff?.info.result ?? said };
+    if (request.signal.aborted || handoff?.info.status === "stopped") return { kind: "stopped" };
+    return { kind: "failed", message: said };
   }
 
   /** The checks before a handoff, and the person's card where there is no grant. */
   async #prepare(
     input: DawgSendInput,
-    ctx: ToolContext,
+    call: Call,
   ): Promise<
     | { refused: string }
     | {
         chain: Chain;
-        sender: DawgRecord;
+        /** Null: the person's own coding session, whose Workflow hands a step to a dawg. */
+        sender: DawgRecord | null;
         teammate: DawgRecord;
         message: string;
         notes: string[];
+        consent: Consent;
       }
   > {
     const host = this.#host;
     const text = (refused: string) => ({ refused });
-    if (ctx.signal.aborted) return text(HANDOFFS.stopped(String(input.to ?? "")));
+    if (call.signal.aborted) return text(HANDOFFS.stopped(String(input.to ?? "")));
     if (this.#closing || host.closed()) return text(HANDOFFS.closing);
-    if (input.wait === false) return text(HANDOFFS.noWaitYet);
     const message = typeof input.message === "string" ? input.message.trim() : "";
     if (message === "") return text(HANDOFFS.emptyMessage);
-    if (ctx.session.getMode() === "plan") return text(HANDOFFS.inPlan);
+    if (call.mode() === "plan") return text(HANDOFFS.inPlan);
     const sender = await this.#fresh();
     const found = await this.#teammate(String(input.to ?? ""), sender);
     if ("problem" in found) return text(found.problem);
     const teammate = found.record;
-    const chain = await this.#chainNow();
+    const chain = await this.#chainNow(call.turnId);
     // Checked before the person is asked anything: what is refused anyway is never asked about.
     const depth = host.link?.depth ?? 0;
     if (depth >= chain.hops) return text(HANDOFFS.hops(teammate.name, chain.hops));
@@ -378,23 +487,30 @@ export class DawgHandoffs {
     if (chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most));
     if (teammate.paused) return text(HANDOFFS.paused(teammate.name));
     const notes: string[] = [];
-    if (!mayHandTo(sender, teammate.id)) {
-      const allowed = await this.#askGrant(chain, sender, teammate, message, ctx, notes);
+    let consent: Consent = "grant";
+    // Milestone 14: a coding session's Workflow is the person's own, and needs no grant.
+    if (sender !== null && !mayHandTo(sender, teammate.id)) {
+      const allowed = await this.#askGrant(chain, sender, teammate, message, call, notes);
       if (allowed !== null) return text(allowed);
+      consent = "card";
       // The person may have paused it, or a call of another chat taken its place, meanwhile.
       if (chain.dawgs.has(teammate.id)) return text(HANDOFFS.twice(teammate.name));
       if (chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most));
     }
     chain.dawgs.add(teammate.id);
     chain.handoffs += 1;
-    return { chain, sender, teammate, message, notes };
+    return { chain, sender, teammate, message, notes, consent };
   }
 
   // Before -------------------------------------------------------------------------------------
 
-  /** The dawg as it is now; as last read when its record cannot be read just now. */
-  async #fresh(): Promise<DawgRecord> {
+  /**
+   * The dawg as it is now; as last read when its record cannot be read just now. Null in a coding
+   * session.
+   */
+  async #fresh(): Promise<DawgRecord | null> {
     const known = this.#host.record();
+    if (known === null) return null;
     return this.#host.team.store.get(known.id).then(
       ({ record }) => record,
       () => known,
@@ -402,7 +518,7 @@ export class DawgHandoffs {
   }
 
   /** The teammate a call names, by handle (with or without its @) or id. */
-  async #teammate(to: string, sender: DawgRecord): Promise<Teammate> {
+  async #teammate(to: string, sender: DawgRecord | null): Promise<Teammate> {
     const shown = visibleLine(to.trim(), 60) || "(none)";
     const { dawgs, unreadable } = await this.#host.team.store.list();
     const wanted = to.trim().replace(/^@/, "").toLowerCase();
@@ -414,20 +530,23 @@ export class DawgHandoffs {
         return { problem: HANDOFFS.unreadableTeammate(shown) };
       }
       const handles = dawgs
-        .filter(({ record: r }) => r.id !== sender.id)
+        .filter(({ record: r }) => r.id !== sender?.id)
         .map(({ record: r }) => r.handle);
       return { problem: HANDOFFS.noSuchTeammate(shown, handles) };
     }
-    if (record.id === sender.id) return { problem: HANDOFFS.notYourself };
+    if (record.id === sender?.id) return { problem: HANDOFFS.notYourself };
     return { record };
   }
 
-  /** The chain this call is part of: the run's, or a new one for each turn of a chat. */
-  #chainNow(): Promise<Chain> {
+  /**
+   * The chain a call is part of: the run's, or one for each turn of a chat (milestone 14: of a
+   * coding session too, for its Workflows' steps), the turn's own.
+   */
+  #chainNow(turnId: string | null): Promise<Chain> {
     const host = this.#host;
     if (host.link !== null) return Promise.resolve(host.link.chain);
-    const turnId = host.activeTurnId();
-    if (this.#chain !== null && this.#chain.turnId === turnId) return this.#chain.chain;
+    const kept = this.#chains.get(turnId);
+    if (kept !== undefined) return kept;
     const self = host.record();
     const chain = host.team
       .hops()
@@ -435,15 +554,20 @@ export class DawgHandoffs {
       .then(
         (hops): Chain => ({
           target: host.target,
-          dawgs: new Set([self.id]),
+          // Milestone 14: a coding session is no dawg of the chain's.
+          dawgs: new Set(self === null ? [] : [self.id]),
           handoffs: 0,
           // A dawg's own limits, where the person set them, within what dawg-code allows.
-          hops: Math.min(self.budgets.hopsPerChain ?? hops, DAWG_CHAIN_LIMITS.maxHops),
-          most: self.budgets.handoffsPerChain ?? DAWG_CHAIN_LIMITS.handoffs,
+          hops: Math.min(self?.budgets.hopsPerChain ?? hops, DAWG_CHAIN_LIMITS.maxHops),
+          most: self?.budgets.handoffsPerChain ?? DAWG_CHAIN_LIMITS.handoffs,
         }),
       );
-    // Only one chain is kept, the latest turn's: an older turn has ended.
-    this.#chain = { turnId, chain };
+    // Milestone 14: the latest turns' chains are kept, for workflows they started; older go.
+    this.#chains.set(turnId, chain);
+    while (this.#chains.size > KEPT_CHAINS) {
+      const [oldest] = this.#chains.keys();
+      this.#chains.delete(oldest ?? null);
+    }
     return chain;
   }
 
@@ -456,7 +580,7 @@ export class DawgHandoffs {
     sender: DawgRecord,
     teammate: DawgRecord,
     message: string,
-    ctx: ToolContext,
+    ctx: Call,
     notes: string[],
   ): Promise<string | null> {
     const host = this.#host;
@@ -482,8 +606,11 @@ export class DawgHandoffs {
     try {
       // The chat's card raised before a restart is this one: its answer counts, and no second is
       // raised. A run never takes one (second look): its calls' ids are the model's to repeat.
+      // Milestone 14: nor a Workflow's step, which no turn of the chat calls again.
       const restored =
-        link === null ? (target.restored?.(ctx.toolCallId, teammate.id, sender.id) ?? null) : null;
+        link === null && ctx.step === null
+          ? (target.restored?.(ctx.toolCallId, teammate.id, sender.id) ?? null)
+          : null;
       if (restored !== null) answer = await restored(ctx.signal);
       else if (link === null) answer = await target.ask(request, ctx.signal);
       else {
@@ -529,29 +656,73 @@ export class DawgHandoffs {
     return null;
   }
 
+  // Not waiting ------------------------------------------------------------------------------------
+
+  /**
+   * Milestone 14: a handoff that does not wait. Its checks and card are done; the message goes to
+   * the teammate's inbox with the chain it is part of and how the person let it go ahead, and the
+   * call returns at once. The runner runs it as the teammate's own, under the teammate's budgets,
+   * and the sender hears when it ends.
+   */
+  async #leave(
+    chain: Chain,
+    sender: DawgRecord,
+    teammate: DawgRecord,
+    message: string,
+    notes: readonly string[],
+    consent: Consent,
+  ): Promise<ToolOutput> {
+    const host = this.#host;
+    const { team } = host;
+    if (team.leave === undefined) return text(NO_WAIT.noInbox, true);
+    const run: DawgRun = {
+      cause: "handoff",
+      from: { ...labelOf(sender), sessionId: host.sessionId },
+    };
+    try {
+      await team.leave(teammate.id, message, run, {
+        depth: (host.link?.depth ?? 0) + 1,
+        hops: chain.hops,
+        most: chain.most,
+        handoffs: chain.handoffs,
+        dawgs: [...chain.dawgs],
+        consent,
+      });
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      return text(NO_WAIT.notLeft(teammate.name, why), true);
+    }
+    const output = text(NO_WAIT.left(teammate.name, teammate.handle));
+    if (notes.length === 0) return output;
+    return { ...output, content: [...output.content, { type: "text", text: notes.join(" ") }] };
+  }
+
   // The run ---------------------------------------------------------------------------------------
 
   async #handOff(
     number: number,
     chain: Chain,
-    sender: DawgRecord,
+    sender: DawgRecord | null,
     teammate: DawgRecord,
     message: string,
-    ctx: ToolContext,
+    ctx: Call,
     notes: readonly string[],
+    /** Milestone 14: the handoff, for a Workflow's step to read how it ended. */
+    box: { handoff: Handoff | null },
   ): Promise<ToolOutput> {
     const host = this.#host;
     const { team } = host;
-    const from = labelOf(sender);
+    const step = ctx.step;
+    // Milestone 14: a coding session's Workflow is no dawg's: its step is sent, by nobody named.
+    const from = sender === null ? null : labelOf(sender);
+    const sent: DawgRun =
+      from === null
+        ? { cause: "send", from: null }
+        : { cause: "handoff", from: { ...from, sessionId: host.sessionId } };
     const asked = askedText(message);
     // Milestone 12: its run is a run, under the teammate's budgets: its day and its home first.
     // Review: before anything is listened to, so a refusal leaves nothing attached.
-    const account =
-      (await team.account?.(
-        teammate.id,
-        { cause: "handoff", from: { ...labelOf(sender), sessionId: host.sessionId } },
-        message,
-      )) ?? null;
+    const account = (await team.account?.(teammate.id, sent, message)) ?? null;
     if (account !== null && "refused" in account) return text(account.refused, true);
     const controller = new AbortController();
     const forward = () => controller.abort();
@@ -564,16 +735,23 @@ export class DawgHandoffs {
     const link: DawgRunLink = {
       chain,
       depth: (host.link?.depth ?? 0) + 1,
-      run: { cause: "handoff", from: { ...from, sessionId: host.sessionId } },
-      note: HANDOFFS.fromTeammate({ name: sender.name, handle: sender.handle }),
+      run: sent,
+      note:
+        sender === null
+          ? NO_WAIT.fromWorkflow
+          : HANDOFFS.fromTeammate({ name: sender.name, handle: sender.handle }),
       label: labelOf(teammate),
       asked,
       waitMs,
     };
     // The sender waits from now on, so its seat is lent: the run takes it when its turn comes.
+    // Milestone 14: a Workflow's step does not hold its sender's turn, which lends nothing.
     const seats = seatsFor(host.scheduler());
-    const giveBack = seats?.lend(host.sessionId);
-    const unsay = host.team.saying(host.session, sender.id, HANDOFFS.waitingFor(teammate.name));
+    const giveBack = step === null ? seats?.lend(host.sessionId) : undefined;
+    const unsay =
+      step === null && sender !== null
+        ? host.team.saying(host.session, sender.id, HANDOFFS.waitingFor(teammate.name))
+        : () => {};
     let unsayRun = () => {};
     let run: SessionRuntime | null = null;
     let handoff: Handoff | null = null;
@@ -594,6 +772,7 @@ export class DawgHandoffs {
       }
       handoff = {
         controller,
+        progress: step?.progress ?? null,
         info: {
           agentId: `handoff-${number}`,
           sessionId: run.id,
@@ -612,16 +791,24 @@ export class DawgHandoffs {
           activity: team.lines.busy(teammate.id) ? HANDOFFS.inLine(teammate.name) : null,
           result: null,
           error: null,
-          dawg: { ...labelOf(teammate), handle: teammate.handle, from, asked },
+          ...(from === null
+            ? {}
+            : { dawg: { ...labelOf(teammate), handle: teammate.handle, from, asked } }),
+          ...(step === null ? {} : { workflowRunId: step.runId }),
         },
       };
-      this.#handoffs.set(handoff.info.agentId, handoff);
+      box.handoff = handoff;
+      // Milestone 14: a Workflow's step shows with its workflow, not among the session's rows,
+      // with the dawg it went to and the run's session, which opens as a run does.
+      if (step === null) this.#handoffs.set(handoff.info.agentId, handoff);
+      else step.progress({ dawg: labelOf(teammate), sessionId: run.id });
       this.#emit(handoff);
 
       // One at a time for each teammate, in order.
       // A run holds its own dawg's line while it works: that is what a crossing chain waits for.
       // Milestone 12: a run the runner holds is in no line of handoffs, so it holds none.
-      const holding = host.link !== null && host.link.depth > 0 ? host.link.label.id : null;
+      const holding =
+        host.link !== null && host.link.unattended !== true ? host.link.label.id : null;
       const entered = await team.lines.enter(teammate.id, signal, waitMs, holding);
       if (entered.kind === "crossing") {
         const why = HANDOFFS.crossing(teammate.name);
@@ -669,7 +856,11 @@ export class DawgHandoffs {
         seat = null;
       }
       this.#update(handoff, { status: "running", queuePosition: null, activity: null });
-      unsayRun = team.saying(run, teammate.id, HANDOFFS.workingFor(sender.name));
+      unsayRun = team.saying(
+        run,
+        teammate.id,
+        from === null ? NO_WAIT.workingForWorkflow : HANDOFFS.workingFor(from.name),
+      );
       // Milestone 12: at the teammate's limit of minutes or tokens its turn is interrupted.
       const working = run;
       account?.watch(working, () => working.interrupt());
@@ -846,6 +1037,13 @@ export class DawgHandoffs {
 
   #emit(handoff: Handoff): void {
     const host = this.#host;
+    // Milestone 14: a Workflow's step tells its workflow where it is; the workflow ends it.
+    if (handoff.progress !== null) {
+      const { status, sessionId, queuePosition, activity } = handoff.info;
+      if (status !== "queued" && status !== "running") return;
+      handoff.progress({ sessionId, state: status, queuePosition, activity });
+      return;
+    }
     if (host.closed()) return;
     try {
       host.emit("subagent.updated", { agent: { ...handoff.info } });
@@ -891,7 +1089,7 @@ function makeDawgSendTool(): AnyTool {
   return {
     name: DAWG_SEND,
     description:
-      "Hands part of the work to a teammate and waits for its answer, which is this call's result. The teammate does it in its own folder, with its own instructions, memory, tools and limits. It sees nothing of this conversation but your message, so give it everything it needs: the goal, what you know, the files or facts involved, and what to send back. The person is asked the first time you hand work to a teammate. Several calls in one reply run one after another, or side by side when the model has room.",
+      "Hands part of the work to a teammate. By default you wait for its answer, which is this call's result. With wait set to false the work goes to the teammate's inbox and the call returns at once: you go on with your own work, and are told when its run ends, with its report. The teammate does it in its own folder, with its own instructions, memory, tools and limits. It sees nothing of this conversation but your message, so give it everything it needs: the goal, what you know, the files or facts involved, and what to send back. The person is asked the first time you hand work to a teammate. Several calls in one reply run one after another, or side by side when the model has room.",
     inputSchema: {
       type: "object",
       properties: {
@@ -906,7 +1104,8 @@ function makeDawgSendTool(): AnyTool {
         },
         wait: {
           type: "boolean",
-          description: "Leave it out: every handoff waits for the answer.",
+          description:
+            "Leave it out to wait for the answer. false: hand the work over and go on; you are told when it ends.",
         },
       },
       required: ["to", "message"],

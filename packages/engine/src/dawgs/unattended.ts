@@ -15,6 +15,9 @@
  * - **It may hand work on** as a chat may: one hop, under its dawg's grants.
  * - **Paused** (review): while its dawg is paused, or "Pause all" is on, only its ask stays open.
  *   An answer carries it on, as the person's own act; a wait that runs out ends its turn there.
+ * - **A teammate's handoff that did not wait** (milestone 14) is such a run too, in the chain it
+ *   was handed over in: as deep in it, with its dawgs, its count and its limits, so it may hand
+ *   on exactly as far as a handoff that waited could.
  */
 import type {
   DawgLabel,
@@ -43,6 +46,11 @@ export interface UnattendedRun {
   /** How far the chain it starts reaches, and how many handoffs it may make. */
   readonly hops: number;
   readonly most: number;
+  /**
+   * Milestone 14: a teammate's handoff that did not wait is in that chain, not the first of its
+   * own: how deep, the dawgs in it so far (its own included), and the handoffs made in it.
+   */
+  readonly chain?: { depth: number; dawgs: readonly string[]; handoffs: number };
   /**
    * Review: asked when one of its waits on the person runs out. True: its dawg is paused, so the
    * run does no more and its turn ends there; false: it goes on without the answer.
@@ -79,24 +87,26 @@ export function ownRunLink(run: UnattendedRun, own: OwnAsks): DawgRunLink {
     // Nobody typed anything to it: auto mode's check has no words of the person's to read.
     personEvents: () => [],
   };
+  const handed = run.chain;
   return {
     chain: {
       target,
-      dawgs: new Set([run.label.id]),
-      handoffs: 0,
+      dawgs: new Set([...(handed?.dawgs ?? []), run.label.id]),
+      handoffs: handed?.handoffs ?? 0,
       hops: run.hops,
       most: run.most,
     },
-    depth: 0,
+    depth: handed?.depth ?? 0,
     run: run.run,
     note: run.note,
     label: run.label,
     asked: run.asked,
     waitMs: run.waitMs,
+    unattended: true,
   };
 }
 
-/** Whether a run's link is one the runner holds: the first of its chain. */
+/** Whether a run's link is one the runner holds, with nobody there. */
 export function isUnattended(link: DawgRunLink | null): boolean {
-  return link !== null && link.depth === 0;
+  return link?.unattended === true;
 }

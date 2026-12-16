@@ -192,6 +192,11 @@ export interface AgentHost {
    * folders git must not run in outside its sandbox), or null. Absent: they may.
    */
   worktreesOff?(): string | null;
+  /**
+   * Added (Phase 6, milestone 14): a workflow's step handed to a dawg (`agent()`'s `dawg`): a run
+   * of the dawg's own, which the workflow waits for (../dawgs/handoffs.ts). Absent: none can be.
+   */
+  dawgStep?(request: WorkflowAgentRequest): Promise<AgentOutcome>;
   /** Added (round 7): whether one definition, by its hash, has the person's consent. */
   allowsDefinition?(source: CompatSource, id: string): Promise<boolean>;
   /** Added (round 7): why the settings turn workflows off (`disableWorkflows`), or null. */
@@ -1140,6 +1145,16 @@ export class SubagentManager {
       return { kind: "refused", message: "The session is closing." };
     }
     if (request.signal.aborted) return { kind: "stopped" };
+    // Phase 6, milestone 14: a step handed to a dawg is a run of the dawg's, not a subagent.
+    if (request.dawg !== null) {
+      return (
+        host.dawgStep?.(request) ??
+        Promise.resolve({
+          kind: "refused" as const,
+          message: "No dawg can be handed a step of a workflow here.",
+        })
+      );
+    }
     const type = request.agentType ?? GENERAL_PURPOSE;
     if (type === FORK_TYPE) {
       return {

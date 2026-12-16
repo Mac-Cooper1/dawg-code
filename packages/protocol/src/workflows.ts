@@ -16,6 +16,7 @@
  * This file imports nothing from common.ts, which imports `WorkflowPlanSchema` from it.
  */
 import { z } from "zod";
+import { DawgLabelSchema } from "./dawg-handoffs.ts";
 
 const IdSchema = z.string().min(1);
 const TimeSchema = z.number().int().nonnegative();
@@ -153,6 +154,12 @@ export const WorkflowAgentSchema = z.object({
   attempt: z.number().int().positive().optional(),
   /** Added (round 8): why the latest attempt began; absent on the first attempt. */
   retryReason: WorkflowRetryReasonSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 14): the step was handed to this dawg (`agent()`'s `dawg`): a run of
+   * the dawg's own, under its grants, budgets and confinement, whose session `sessionId` names.
+   * `agentId` is then null: it is no subagent of the session.
+   */
+  dawg: DawgLabelSchema.optional(),
 });
 export type WorkflowAgent = z.infer<typeof WorkflowAgentSchema>;
 

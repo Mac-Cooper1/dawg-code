@@ -56,6 +56,7 @@ import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder, RUNS_DIR } from 
 import { checkedGrant, type GrantOptions, giveGrant, takeGrant } from "./grants.ts";
 import type { DawgMemberLink, SpokeEntry } from "./group-member.ts";
 import type { DawgRunLink, HandoffTeam, RanEntry, RunAccount } from "./handoffs.ts";
+import type { InboxHandoff } from "./inbox.ts";
 import { TeammateLines } from "./line.ts";
 import { logSummary } from "./memory.ts";
 import { DawgMemoryBook } from "./memory-book.ts";
@@ -67,7 +68,8 @@ import type { DawgRoster } from "./roster.ts";
 import { loadDawgSettings } from "./settings.ts";
 import { DawgError, type DawgStore } from "./store.ts";
 import type { UnattendedRun } from "./unattended.ts";
-import { CHAT, GROUPS, HANDOFFS, RUNS } from "./words.ts";
+import { DawgWakes } from "./wakes.ts";
+import { CHAT, GROUPS, HANDOFFS, NO_WAIT, RUNS } from "./words.ts";
 import { DawgWork, type StoredChat } from "./work.ts";
 
 /** What a session is to its dawg, in the meta record: a chat, or (milestone 6) a run. */
@@ -92,6 +94,8 @@ export interface RunKeeper {
     run: DawgRun,
     asked: string,
   ): Promise<RunAccount | { refused: string }>;
+  /** Milestone 14: a teammate's handoff that does not wait, left in its inbox with its chain. */
+  leave(teammateId: string, message: string, run: DawgRun, handoff: InboxHandoff): Promise<unknown>;
   /** A member's turn in a group chat, measured against its dawg's limits on a turn. */
   meterTurn(dawgId: string, session: SessionRuntime, onLimit: () => void): Promise<TurnMeter>;
 }
@@ -204,6 +208,20 @@ export class DawgChats implements HandoffTeam {
   readonly #ran = new Map<string, RanEntry[]>();
   /** Milestone 7: by dawg, the group chats it spoke in lately, for its chats' next turn. */
   readonly #spoke = new Map<string, SpokeEntry[]>();
+  /**
+   * Milestone 14: the reports of handoffs that did not wait, for the sessions that handed the work
+   * over: now when one is open here, else at its next turn here (./wakes.ts).
+   */
+  readonly wakes = new DawgWakes({
+    find: (sessionId) =>
+      this.#host.get(sessionId) ?? this.runOf(sessionId) ?? this.memberOf(sessionId),
+    paused: async (dawgId) => {
+      const { store } = this.#roster;
+      const { record } = await store.get(dawgId);
+      const { settings, problem } = await store.settings();
+      return record.paused || settings.pauseAll === true || problem !== null;
+    },
+  });
 
   constructor(roster: DawgRoster, host: ChatHost) {
     this.#roster = roster;
@@ -1045,6 +1063,25 @@ export class DawgChats implements HandoffTeam {
   meterTurn(dawgId: string, session: SessionRuntime, onLimit: () => void): Promise<TurnMeter> {
     if (this.#runner === null) return Promise.resolve({ passed: null, stop: () => {} });
     return this.#runner.meterTurn(dawgId, session, onLimit);
+  }
+
+  /**
+   * Milestone 14: a handoff that does not wait goes to the teammate's inbox, for the runner. Any
+   * process may leave one: the one that runs the dawgs' inboxes runs it.
+   */
+  async leave(
+    teammateId: string,
+    message: string,
+    run: DawgRun,
+    handoff: InboxHandoff,
+  ): Promise<void> {
+    if (this.#runner === null) throw refused(NO_WAIT.noInbox);
+    await this.#runner.leave(teammateId, message, run, handoff);
+  }
+
+  /** Milestone 14: the reports a session's next turn is told of, taken once (./wakes.ts). */
+  woken(sessionId: string): string[] {
+    return this.wakes.take(sessionId);
   }
 
   /** Milestone 12: a handoff's run under the teammate's budgets (./runner.ts). */

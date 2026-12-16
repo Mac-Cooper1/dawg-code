@@ -26,6 +26,8 @@ import { hostname } from "node:os";
 import path from "node:path";
 import {
   askedText,
+  DAWG_CHAIN_LIMITS,
+  DAWG_ID_PATTERN,
   DAWG_RUN_ID_PATTERN,
   DAWG_RUN_LIMITS,
   type DawgRun,
@@ -54,13 +56,49 @@ const ID_CHARACTERS = "0123456789abcdefghijklmnopqrstuvwxyz";
 
 const time = z.number().int().nonnegative().max(8.64e15);
 
-const MessageSchema = z.object({
-  v: z.literal(VERSION),
-  id: z.string().regex(DAWG_RUN_ID_PATTERN),
-  run: DawgRunSchema,
-  message: z.string().min(1).max(DAWG_RUN_LIMITS.messageCharacters),
-  sentAt: time,
+/**
+ * Milestone 14: a teammate's handoff that does not wait. The chain it is part of comes with it, so
+ * its run has exactly the limits a handoff that waits would have, and how the person let it be
+ * handed over, which is looked at again before the run starts.
+ */
+const HandoffSchema = z.object({
+  /** Handoffs from the chat that started the chain to this run: 1 for one a chat made. */
+  depth: z
+    .number()
+    .int()
+    .min(1)
+    .max(DAWG_CHAIN_LIMITS.maxHops + 1),
+  /** How far the chain may reach, and how many handoffs it may make, as when it began. */
+  hops: z.number().int().min(1).max(DAWG_CHAIN_LIMITS.maxHops),
+  most: z.number().int().nonnegative().max(1000),
+  /** Handoffs made in the chain so far, this one included. */
+  handoffs: z.number().int().min(1).max(1000),
+  /** The dawgs in the chain so far, this run's own included. */
+  dawgs: z.array(z.string().regex(DAWG_ID_PATTERN)).min(1).max(1001),
+  /**
+   * `grant`: the sender's record let it hand work to the teammate, which must still hold when the
+   * run starts. `card`: the person said yes to this handoff on its card.
+   */
+  consent: z.enum(["grant", "card"]),
 });
+export type InboxHandoff = z.infer<typeof HandoffSchema>;
+
+const MessageSchema = z
+  .object({
+    v: z.literal(VERSION),
+    id: z.string().regex(DAWG_RUN_ID_PATTERN),
+    run: DawgRunSchema,
+    message: z.string().min(1).max(DAWG_RUN_LIMITS.messageCharacters),
+    sentAt: time,
+    handoff: HandoffSchema.optional(),
+  })
+  // Milestone 14: a teammate's handoff carries its chain, and nothing else does. One without it
+  // is no message, and never runs: it would have no limits of a chain.
+  .refine((message) =>
+    message.handoff === undefined
+      ? message.run.cause !== "handoff"
+      : message.run.cause === "handoff" && message.run.from !== null,
+  );
 
 const StartedSchema = z.object({
   v: z.literal(VERSION),
@@ -107,7 +145,12 @@ export class DawgInbox {
    * Leaves a message for a dawg that is there and can be used. Refused when its inbox is full, or
    * the folder is not its own. The message is checked as `dawg.send` checks it.
    */
-  async leave(dawgId: string, message: string, run: DawgRun): Promise<InboxMessage> {
+  async leave(
+    dawgId: string,
+    message: string,
+    run: DawgRun,
+    handoff?: InboxHandoff,
+  ): Promise<InboxMessage> {
     const { record } = await this.#store.get(dawgId);
     const text = message.trim();
     if (text === "") throw new DawgError("InvalidParams", RUNS.emptyMessage);
@@ -127,7 +170,11 @@ export class DawgInbox {
       run: DawgRunSchema.parse(run),
       message: text,
       sentAt: this.#now(),
+      ...(handoff === undefined ? {} : { handoff: HandoffSchema.parse(handoff) }),
     };
+    if (!MessageSchema.safeParse(left).success) {
+      throw new DawgError("InvalidParams", RUNS.notAMessage);
+    }
     const name = `${String(left.sentAt).padStart(15, "0")}-${left.id}.json`;
     await replaceFile(path.join(folder, name), `${JSON.stringify(left)}\n`);
     return left;

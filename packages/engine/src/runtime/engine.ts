@@ -288,6 +288,8 @@ export class Engine {
       options.dawgRuns,
     );
     this.chats.useRunner(this.runner);
+    // Phase 6, milestone 14: a coding session's workflows hand their dawg steps to the chats.
+    this.#ctx.dawgTeam = this.chats;
   }
 
   /** Events of every session open in this engine. Returns a function that stops them. */
