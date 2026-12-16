@@ -12,9 +12,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { TEST_SERVER } from "../mcp/__fixtures__/servers.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
+import { SandboxHost } from "../sandbox/runtime.ts";
 import { type ChatHarness, MAIN, NEW, say, startChats } from "./__fixtures__/chats.ts";
 import { askedFolderProblem, giveTicked } from "./proposal-grants.ts";
 import { DAWG_CREATE, DAWG_EDIT } from "./proposals.ts";
+
+const sandboxRuns = new SandboxHost().availability().available;
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -156,12 +159,13 @@ describe("a proposed dawg", () => {
       expect(asked.dawg?.name).toBe("Pepper");
       expect(await names()).toEqual(["Rex"]);
       // The PreToolUse hook said yes to the call, which only raised the card; no hook was asked
-      // to answer the card.
+      // to answer the card. A dawg's hooks run only in its sandbox (milestone 3): where that
+      // cannot run, the hook could not say yes either, and the card waits all the same.
       const hooks = h
         .ofType(chat.id, "hook.ran")
         .map((e) => e.payload as unknown as { hook: { event: string }; decision: string | null });
       expect(hooks.map(({ hook, decision }) => [hook.event, decision])).toEqual([
-        ["PreToolUse", "allow"],
+        ["PreToolUse", sandboxRuns ? "allow" : null],
       ]);
       chat.respondPermission(asked.requestId, { behavior: "deny" });
       await turn;
