@@ -131,7 +131,14 @@ describe("dawg.watch", () => {
     const { dawg: rex } = await listed.client.request("dawg.create", REX);
     await listed.client.request("dawg.list", {});
     const answer = await watcher.client.request("dawg.watch", {});
-    expect(answer).toEqual({ dawgs: [rex], unreadable: [], lastSeqs: {} });
+    expect(answer).toEqual({
+      dawgs: [rex],
+      unreadable: [],
+      lastSeqs: {},
+      // Milestone 7: and the group chats.
+      groups: { groups: [], unreadable: [] },
+      groupLastSeqs: {},
+    });
 
     const { dawg } = await listed.client.request("dawg.update", { dawgId: rex.id, name: "Max" });
     await listed.client.request("dawg.delete", { dawgId: rex.id });

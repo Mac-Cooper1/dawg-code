@@ -374,6 +374,9 @@ export class GroupChat {
     const prompt = PromptSchema.parse(input);
     const text = textOf(prompt.content);
     if (text === "") throw new DawgError("InvalidParams", GROUPS.textOnly);
+    // Who speaks is worked out before anything is written: a failure here changes nothing.
+    const group = await this.#roundsGroup();
+    if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is already running.");
     const busy = this.#begin();
     try {
       // Only the words: a member reads files itself, in its own folders.
@@ -390,7 +393,7 @@ export class GroupChat {
     this.#lines.push({ from: null, text });
     // A message starts the rounds again: a pause or a hand-off before it is over.
     this.#state = { ...this.#state, paused: null, pause: null, needsYou: false };
-    const rounds = startRounds(text, await this.#roundsGroup());
+    const rounds = startRounds(text, group);
     this.#emit("turn.started", {
       turnId: busy.turnId,
       prompt: { content: [{ type: "text", text }], mentions: [] },
@@ -685,7 +688,8 @@ export class GroupChat {
       });
       return { kind: "failed" };
     }
-    const first = known?.sessionId == null;
+    // A session made now has had no turn here: the group's note goes first.
+    const first = member.id !== (known?.sessionId ?? null);
     // From its first turn on it is told what was said since it last spoke.
     this.#state.members[step.id] = { sessionId: member.id, seen, logged: known?.logged ?? null };
     await this.#saveState();
