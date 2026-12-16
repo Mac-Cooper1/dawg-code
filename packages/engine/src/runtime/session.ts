@@ -5552,6 +5552,12 @@ export class SessionRuntime {
       },
       subscribe: (listener) => this.#log.subscribe(listener),
       storedEvents: () => this.#log.all(),
+      // Phase 6, milestone 7 (review): its agents are judged against the person's words as it is.
+      personEvents: () =>
+        this.#role?.personEvents?.() ??
+        this.#run?.chain.target.personEvents() ??
+        this.#member?.personEvents() ??
+        this.#log.all(),
       // Round 9 (review): its agents' request time and edits count in this session's totals.
       work: this.#work,
       priority: this.priority,

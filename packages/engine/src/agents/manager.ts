@@ -160,6 +160,12 @@ export interface AgentHost {
   subscribe(listener: (event: LoggedEvent) => void): () => void;
   /** The parent's stored events, to rebuild its agents when it opens again. */
   storedEvents(): readonly LoggedEvent[];
+  /**
+   * Added (Phase 6, milestone 7, review): the events holding the person's messages, for auto mode's
+   * check of its agents' calls, where they are not the parent's own: a dawg's member session's are
+   * its group chat's, a run's those of the chat that started its chain. Absent: `storedEvents`.
+   */
+  personEvents?(): readonly { event: string; payload: Record<string, unknown> }[];
   /** Added (round 9, review): the parent's totals, which its agents' work adds to. */
   readonly work?: SessionWork;
   /** Phase 6, milestone 10: the session's priority, which its agents have too. */
@@ -1829,7 +1835,7 @@ export class SubagentManager {
       projectDirectories: () => host.permissionState().projectDirectories,
       canAskPermission: () => host.canAskPermission(),
       // Round 7: auto mode judges its calls against what the person asked the parent.
-      personEvents: () => host.storedEvents(),
+      personEvents: () => host.personEvents?.() ?? host.storedEvents(),
       // Round 9 (review): its request time and edits count in the parent's totals too.
       ...(host.work === undefined ? {} : { work: host.work }),
       askPermission: (request, turnId, signal) => {

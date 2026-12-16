@@ -27,6 +27,7 @@ import {
   toldIn,
   turns,
 } from "./__fixtures__/groups.ts";
+import { grantHandoffs, makeTeam } from "./__fixtures__/handoffs.ts";
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -286,6 +287,42 @@ describe("what the group chat says a member is doing", () => {
 });
 
 describe("a member's subagent", () => {
+  it("is judged by auto mode's check against the person's words in the group chat", async () => {
+    const check = { system: "You are the safety check of dawg's auto mode" };
+    const asks = text(JSON.stringify({ decision: "ask", reason: "Not asked." }));
+    const working = () => ({ available: true, reason: null, warnings: [] });
+    h = await startChats(
+      { lanes: { check: { match: check, replies: Array(10).fill(asks) } }, replies: [] } as never,
+      { engine: { sandboxAvailability: working } },
+    );
+    await put(path.join(h.home, ".dawg", "settings.json"), { sandbox: { enabled: true } });
+    const { chat, rex } = await makeGroup(h);
+    await h.engine.dawgs.store.update(rex, { mode: "auto" });
+    lane(
+      h,
+      "rex",
+      calls([
+        "agent",
+        "Agent",
+        { description: "fetch", prompt: "Fetch it.", subagent_type: "general-purpose" },
+      ]),
+      text("Done."),
+    );
+    h.mock.addLane("sub", {
+      match: { system: "general-purpose" },
+      replies: [
+        calls(["sub", "WebFetch", { url: "https://example.com/b", prompt: "read" }]),
+        text("Sub done."),
+      ],
+    });
+    await talk(h, chat, "PERSON-ASKED: read the example page.");
+    const checks = h.mock.chatRequests.filter((r) => r.lane === "check");
+    expect(checks.length).toBeGreaterThan(0);
+    for (const request of checks) {
+      expect(JSON.stringify(request.body)).toContain("PERSON-ASKED");
+    }
+  });
+
   it("asks for an MCP server's input in the group chat under its member's name", async () => {
     h = await startChats([], {
       engine: {
@@ -326,6 +363,54 @@ describe("a member's subagent", () => {
     expect((await h.engine.groups.get(chat.groupId)).stateDetail).toBe("Rex asks you");
     chat.respondElicitation(String(form.payload.requestId), { action: "decline" });
     await h.waitFor((e) => e.event === "turn.finished" && e.payload.turnId === turnId, 20_000);
+  });
+});
+
+describe("a teammate's run's subagent (review, milestone 6's too)", () => {
+  it("is judged against the person's words in the chat that started the chain", async () => {
+    const check = { system: "You are the safety check of dawg's auto mode" };
+    const asks = text(JSON.stringify({ decision: "ask", reason: "Not asked." }));
+    const working = () => ({ available: true, reason: null, warnings: [] });
+    h = await startChats(
+      { lanes: { check: { match: check, replies: Array(10).fill(asks) } }, replies: [] } as never,
+      { engine: { sandboxAvailability: working } },
+    );
+    await put(path.join(h.home, ".dawg", "settings.json"), { sandbox: { enabled: true } });
+    const { rex, scout } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout);
+    await h.engine.dawgs.store.update(scout, { mode: "auto" });
+    lane(
+      h,
+      "scout",
+      calls([
+        "agent",
+        "Agent",
+        { description: "fetch", prompt: "Fetch it.", subagent_type: "general-purpose" },
+      ]),
+      text("Scout done."),
+    );
+    h.mock.addLane("sub", {
+      match: { system: "general-purpose" },
+      replies: [
+        calls(["sub", "WebFetch", { url: "https://example.com/b", prompt: "read" }]),
+        text("Sub done."),
+      ],
+    });
+    lane(
+      h,
+      "rex",
+      calls(["send", "DawgSend", { to: "scout", message: "Read the page for me." }]),
+      text("Rex done."),
+    );
+    const chat = await h.engine.chats.open(rex, { kind: "main" });
+    await chat.run({ content: [{ type: "text", text: "PERSON-ASKED: get the page read." }] });
+    const checks = h.mock.chatRequests.filter((r) => r.lane === "check");
+    expect(checks.length).toBeGreaterThan(0);
+    for (const request of checks) {
+      const told = JSON.stringify(request.body);
+      expect(told).toContain("PERSON-ASKED");
+      expect(told).not.toContain("Read the page for me.");
+    }
   });
 });
 
