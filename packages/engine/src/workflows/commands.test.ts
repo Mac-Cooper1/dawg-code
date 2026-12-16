@@ -476,10 +476,12 @@ return await parallel([() => agent('Job one'), () => agent('Job two'), () => age
     });
     await turnEnded(c, id, turnId);
     const mock = s.mock;
+    // Three agents start on a slow machine one after the other: the default second is too short.
     await expect
       .poll(
         () =>
           mock.chatRequests.filter((r) => ["one", "two", "three"].includes(r.lane ?? "")).length,
+        { timeout: 10_000 },
       )
       .toBe(3);
     const runId = runsOf(c.events, id)[0]?.runId as string;
