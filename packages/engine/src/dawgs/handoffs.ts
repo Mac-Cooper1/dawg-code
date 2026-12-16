@@ -81,6 +81,14 @@ export interface AskTarget {
   readonly sessionId: string;
   canAsk(): boolean;
   ask(request: PermissionRequest, signal: AbortSignal): Promise<PermissionResponse>;
+  /**
+   * Review: the answer to this call's card as it was raised before a restart, which the person
+   * answers once the chat is open again; null when there is none. Taken once.
+   */
+  restored?(
+    toolCallId: string,
+    teammateId: string,
+  ): ((signal: AbortSignal) => Promise<PermissionResponse>) | null;
   /** An MCP server's request for input during a run's call, labelled with it. Absent: nobody. */
   elicit?(
     request: ElicitationRequest,
@@ -434,7 +442,10 @@ export class DawgHandoffs {
     };
     let answer: PermissionResponse;
     try {
-      answer = await target.ask(request, ctx.signal);
+      // The card raised before a restart is this one: its answer counts, and no second is raised.
+      const restored = target.restored?.(ctx.toolCallId, teammate.id) ?? null;
+      answer =
+        restored === null ? await target.ask(request, ctx.signal) : await restored(ctx.signal);
     } catch {
       return HANDOFFS.stopped(teammate.name);
     }

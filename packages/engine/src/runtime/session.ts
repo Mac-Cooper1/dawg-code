@@ -4882,6 +4882,10 @@ export class SessionRuntime {
           : this.#ask(request, turnId, signal);
       },
       restoredPermission: (toolCallId) => {
+        // Phase 6, milestone 6 (review): a first-handoff card is the tool's own, raised in it,
+        // not a permission for the call: DawgSend takes its answer itself.
+        const kept = this.#restoredAsks.get(toolCallId)?.ask;
+        if (kept?.kind === "permission" && kept.request.dawgGrant !== undefined) return null;
         const restored = this.#takeRestored("permission", toolCallId);
         if (restored === null || restored.ask.kind !== "permission") return null;
         return {
@@ -5169,6 +5173,14 @@ export class SessionRuntime {
         this.#raise<PermissionResponse>({ kind: "permission", turnId: turnOf(), request }, signal),
       elicit: (request, signal, label) => this.#elicit(request, turnOf(), signal, label),
       personEvents: () => this.#log.all(),
+      // Review: the first-handoff card brought back after a restart, for the same teammate.
+      restored: (toolCallId, teammateId) => {
+        const ask = this.#restoredAsks.get(toolCallId)?.ask;
+        if (ask?.kind !== "permission" || ask.request.dawgGrant?.to.id !== teammateId) return null;
+        const restored = this.#takeRestored("permission", toolCallId);
+        if (restored === null) return null;
+        return (signal) => this.#awaitRestored<PermissionResponse>(restored, signal);
+      },
     };
     const handoffs = new DawgHandoffs({
       sessionId: this.id,

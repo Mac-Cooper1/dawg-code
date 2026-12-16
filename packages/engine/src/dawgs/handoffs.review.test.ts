@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import { TEST_SERVER } from "../mcp/__fixtures__/servers.ts";
+import type { LoggedEvent } from "../runtime/event-log.ts";
+import { findWaitingTurn } from "../runtime/waiting-turn.ts";
 import { type ChatHarness, MAIN, say, startChats } from "./__fixtures__/chats.ts";
 import {
   askedIn,
@@ -26,8 +28,12 @@ import { teamList } from "./team.ts";
 
 let h: ChatHarness;
 afterEach(async () => {
-  expect(h.problems).toEqual([]);
-  await h.close();
+  // A test of a part alone starts no harness.
+  const done: ChatHarness | undefined = h;
+  h = undefined as unknown as ChatHarness;
+  if (done === undefined) return;
+  expect(done.problems).toEqual([]);
+  await done.close();
 });
 
 const FAST_MCP = { restartDelaysMs: [50], lingerMs: 0, connectTimeoutMs: 10_000 };
@@ -366,4 +372,128 @@ describe("chains that cross", () => {
     expect(inner.filter((info) => info.status === "completed")).toHaveLength(1);
     for (const chat of [a, b]) expect(handoffsIn(h, chat.id)[0]?.status).toBe("completed");
   }, 30_000);
+});
+
+describe("after a restart", () => {
+  it("takes the answer to the first-handoff card brought back, and asks no second time", async () => {
+    h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
+    const { rex, scout } = await makeTeam(h);
+    laneFor(h, "scout", "scout", text("Found it."));
+    h.mock.addReplies(toolCall("DawgSend", { to: "scout", message: "Find it." }), text("Done."));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.prompt(say("Go."));
+    const card = await askedIn(h, chat.id);
+    await h.engine.close();
+
+    const again = h.newEngine();
+    const back = await again.chats.open(rex, MAIN);
+    expect(back.id).toBe(chat.id);
+    expect(back.pending().map((p) => (p.kind === "permission" ? p.request.requestId : ""))).toEqual(
+      [card.requestId],
+    );
+    back.respondPermission(card.requestId, { behavior: "allow", scope: "always" });
+    expect((await back.waitForIdle())?.finalText).toBe("Done.");
+    // "Always" was kept, and the person was not asked again.
+    expect((await again.dawgs.store.get(rex)).record.grants.dawgs).toEqual([scout]);
+    expect(h.ofType(chat.id, "permission.requested")).toHaveLength(1);
+    expect(handoffsIn(h, chat.id).at(-1)).toMatchObject({
+      status: "completed",
+      result: "Found it.",
+    });
+  });
+
+  it("brings back no teammate's ask, whose run is gone: the turn ends instead", async () => {
+    h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
+    const { rex, scout } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout);
+    // The teammate's call has the id of the sender's own, as a model may give it.
+    laneFor(h, "scout", "scout", {
+      toolCalls: [
+        {
+          id: "same",
+          name: "Write",
+          arguments: { file_path: path.join(h.project, "x.md"), content: "x" },
+        },
+      ],
+    });
+    h.mock.addReplies({
+      toolCalls: [{ id: "same", name: "DawgSend", arguments: { to: "scout", message: "Write." } }],
+    });
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.prompt(say("Go."));
+    const ask = await askedIn(h, chat.id);
+    expect(ask.dawg?.name).toBe("Scout");
+    await h.engine.close();
+
+    const again = h.newEngine();
+    const back = await again.chats.open(rex, MAIN);
+    // Nothing waits for an answer that would reach nobody.
+    expect(back.pending()).toEqual([]);
+    expect(back.status).not.toBe("waiting");
+    expect(() =>
+      back.respondPermission(ask.requestId, { behavior: "allow", scope: "once" }),
+    ).toThrow();
+  });
+});
+
+describe("a waiting turn found after the process ended", () => {
+  /** The log of a turn whose DawgSend call waits on a request, as a process that died left it. */
+  function stopped(dawg: { id: string; name: string } | null) {
+    const at = (seq: number, event: string, fields: Record<string, unknown>) =>
+      ({
+        event,
+        payload: { sessionId: "s1", seq, time: seq, ...fields },
+      }) as unknown as LoggedEvent;
+    const request = {
+      requestId: "r1",
+      toolCallId: "same",
+      toolName: "Write",
+      input: { file_path: "/p/x.md", content: "x" },
+      title: "Edit /p/x.md",
+      reason: "Outside.",
+      suggestions: [],
+      ...(dawg === null ? {} : { dawg }),
+    };
+    const events = [
+      at(1, "turn.started", { turnId: "turn-3", prompt: { content: [] }, command: null }),
+      at(2, "message.started", { turnId: "turn-3", messageId: "m1" }),
+      at(3, "message.finished", {
+        turnId: "turn-3",
+        messageId: "m1",
+        text: "",
+        reasoning: null,
+        toolCalls: [{ toolCallId: "same", toolName: "DawgSend" }],
+      }),
+      at(4, "tool.started", {
+        turnId: "turn-3",
+        messageId: "m1",
+        toolCallId: "same",
+        toolName: "DawgSend",
+        input: { to: "scout", message: "Write." },
+      }),
+      at(5, "permission.requested", { turnId: "turn-3", request }),
+    ];
+    const view = [
+      {
+        role: "assistant" as const,
+        content: "",
+        toolCalls: [
+          { id: "same", name: "DawgSend", arguments: '{"to":"scout","message":"Write."}' },
+        ],
+      },
+    ];
+    const tools = [{ name: "DawgSend", description: "", parameters: { type: "object" } }];
+    const capabilities = {
+      permissionPrompts: true,
+      questions: true,
+      planApproval: true,
+      elicitation: true,
+    };
+    return findWaitingTurn(events, view as never, tools as never, capabilities as never);
+  }
+
+  it("brings back an ask of the session's own, and none of a teammate's run", () => {
+    expect(stopped(null)?.requests).toHaveLength(1);
+    expect(stopped({ id: "d-scout001", name: "Scout" })).toBeNull();
+  });
 });
