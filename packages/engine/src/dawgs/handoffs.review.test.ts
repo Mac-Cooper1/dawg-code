@@ -9,7 +9,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
+import { createCommandRegistry } from "../commands/index.ts";
 import { TEST_SERVER } from "../mcp/__fixtures__/servers.ts";
+import { BASE_TIME } from "../runtime/__fixtures__/harness.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import { findWaitingTurn } from "../runtime/waiting-turn.ts";
 import { type ChatHarness, MAIN, say, startChats } from "./__fixtures__/chats.ts";
@@ -515,5 +517,99 @@ describe("a run waiting in two lines at once", () => {
     // Biscuit's run now hands to Scout, whose run waits for Biscuit: a circle, said at once.
     expect((await lines.enter("scout", signal, 60_000, "biscuit")).kind).toBe("crossing");
     expect((await lines.enter("scout", signal, 60_000, "moose")).kind).toBe("crossing");
+  });
+});
+
+describe("a scheduled prompt", () => {
+  const MINUTE = 60_000;
+  const cronAt = (minutes: number) => {
+    const d = new Date(BASE_TIME + minutes * MINUTE);
+    return `${d.getMinutes()} ${d.getHours()} ${d.getDate()} ${d.getMonth() + 1} *`;
+  };
+  const MENTION = "Summarise @test:docs://readme";
+  const read = (body: unknown) => JSON.stringify(body).includes("Contents of the MCP resource");
+
+  async function withServer() {
+    h = await startChats([], {
+      engine: { mcp: FAST_MCP, limits: { scheduleTickMs: 10, scheduleIdleGraceMs: 0 } },
+    });
+    await mkdir(path.join(h.home, ".dawg"), { recursive: true });
+    await writeFile(
+      path.join(h.home, ".dawg", "mcp.json"),
+      JSON.stringify({ mcpServers: { test: { command: process.execPath, args: [TEST_SERVER] } } }),
+    );
+  }
+
+  it("the model made reads nothing it names, in a dawg's chat, past no deny rule", async () => {
+    await withServer();
+    const { rex } = await makeTeam(h);
+    await h.engine.chats.grant(rex, { kind: "mcp", server: "test" });
+    await h.engine.dawgs.store.confine(rex, (record) => ({
+      rules: {
+        ...record.rules,
+        deny: ["ReadMcpResourceTool", "ListMcpResourcesTool", "mcp__test"],
+      },
+    }));
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      toolCall("CronCreate", { cron: cronAt(7), prompt: MENTION, recurring: false }),
+      text("Scheduled."),
+      text("Summarised."),
+    );
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Go."));
+    h.advanceClock(8 * MINUTE);
+    await h.waitFor(
+      (e) =>
+        e.event === "turn.finished" &&
+        e.payload.sessionId === chat.id &&
+        h.ofType(chat.id, "turn.started").length === 2,
+    );
+    const fired = bodiesOf(h, "rex").at(-1);
+    expect(JSON.stringify(fired?.messages)).toContain(MENTION);
+    expect(read(fired?.messages)).toBe(false);
+  });
+
+  it("is read for what it names in a coding session only when the person scheduled it", async () => {
+    await withServer();
+    h.mock.addReplies(
+      toolCall("CronCreate", { cron: cronAt(7), prompt: MENTION, recurring: false }),
+      text("Scheduled."),
+      text("The model's prompt ran."),
+      text("The loop began."),
+      text("The loop ran."),
+    );
+    const session = await h.engine.createSession({ cwd: h.project });
+    await session.run(say("Schedule it."));
+    h.advanceClock(8 * MINUTE);
+    const turns = () => h.ofType(session.id, "turn.finished").length;
+    await h.waitFor(() => turns() === 2);
+    const model = h.mock.chatRequests.at(-1)?.body as { messages: unknown[] };
+    expect(JSON.stringify(model.messages)).toContain(MENTION);
+    expect(read(model.messages.at(-1))).toBe(false);
+
+    // The person's own loop, with the same words: read, as the person's prompt always is.
+    const result = await createCommandRegistry().run("loop", {
+      args: `5m ${MENTION}`,
+      session,
+      engine: h.engine,
+      homeDir: h.home,
+      settingsFlags: undefined,
+      capabilities: {},
+      describeEndpoint: () => null,
+    });
+    if (result.kind === "prompt") {
+      await session.prompt(
+        result.prompt,
+        result.options ?? { command: { name: "loop", args: "" } },
+      );
+    }
+    await h.waitFor(() => turns() === 3);
+    h.advanceClock(5 * MINUTE);
+    await h.waitFor(() => turns() === 4);
+    const loop = h.mock.chatRequests.at(-1)?.body as { messages: unknown[] };
+    expect(read(loop.messages.at(-1))).toBe(true);
   });
 });

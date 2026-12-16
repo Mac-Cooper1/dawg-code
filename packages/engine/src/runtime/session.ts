@@ -1735,12 +1735,8 @@ export class SessionRuntime {
       if (this.#dawg !== null) await this.#dawgTurn(this.#dawg);
       // The start of a turn is a safe point for notes: they go before the prompt.
       await this.#flushNotes();
-      // Phase 6, milestone 6 (review): only the person's own words are read for what they mention.
-      // A run's prompt is another dawg's, and a monitor's lines are a command's.
-      const content = await this.#promptContent(
-        prompt,
-        options.dawgRun === undefined && options.origin?.kind !== "monitor",
-      );
+      // Phase 6, milestone 6 (review): only words the person wrote are read for what they mention.
+      const content = await this.#promptContent(prompt, personsWords(options));
       const origin = options.origin;
       if (origin !== undefined && options.originNote !== undefined) {
         await this.#appendNote({ type: "text", text: options.originNote }, origin);
@@ -5573,6 +5569,22 @@ export class SessionRuntime {
   static readSidecar(sessionDir: string): Promise<Sidecar | null> {
     return readSidecar(sessionDir);
   }
+}
+
+/**
+ * Phase 6, milestone 6 (review, second look): whether a turn's prompt is words the person wrote,
+ * and so may read what it mentions: one a client sent, or a scheduled prompt they made with
+ * `/loop` (its task has a loop kind). Never a task the model made with CronCreate (durable ones
+ * too), a wake, a monitor's lines or a dawg's run.
+ */
+function personsWords(options: {
+  origin?: TurnOrigin;
+  wake?: boolean;
+  dawgRun?: unknown;
+}): boolean {
+  if (options.dawgRun !== undefined || options.wake === true) return false;
+  const { origin } = options;
+  return origin === undefined || (origin.kind === "schedule" && origin.loop !== null);
 }
 
 /** A call's arguments as an object, for hooks; `{}` when they are not one. */
