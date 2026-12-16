@@ -13,6 +13,8 @@
  *   refused with dawg-code's note that nobody answered, and the run goes on. Its teammates' asks,
  *   when it hands work on, are raised here too, under their names.
  * - **It may hand work on** as a chat may: one hop, under its dawg's grants.
+ * - **Paused** (review): while its dawg is paused, or "Pause all" is on, only its ask stays open.
+ *   An answer carries it on, as the person's own act; a wait that runs out ends its turn there.
  */
 import type {
   DawgLabel,
@@ -41,6 +43,11 @@ export interface UnattendedRun {
   /** How far the chain it starts reaches, and how many handoffs it may make. */
   readonly hops: number;
   readonly most: number;
+  /**
+   * Review: asked when one of its waits on the person runs out. True: its dawg is paused, so the
+   * run does no more and its turn ends there; false: it goes on without the answer.
+   */
+  readonly stopWhenPaused?: () => boolean;
 }
 
 /** What the run's own session lends the chain it starts: its own place to ask. */

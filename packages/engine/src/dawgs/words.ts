@@ -609,11 +609,40 @@ export const RUNS = {
   stoppedBeforeStart: "The person stopped it before it started.",
   stoppedByPerson: "The person stopped it.",
   stoppedByClosing: "dawg-code closed while it worked, so it stopped.",
+  // Review: each way a turn ends without a word from it is said as it is.
+  interrupted: "Its turn was interrupted before it finished.",
+  noOutcome: "Its turn ended, and dawg-code could not tell how.",
+  stoppedPaused:
+    "It was paused while it waited on you, and nobody answered in time, so it stopped there.",
   couldNotStart: (why: string) => `It could not run: ${why}`,
   noAnswer: "It ended with an error and no answer.",
   formUnanswered: "fill in a form",
   hooksNotRun: (files: string) =>
     `Hooks in ${files} were not run: they wait for your approval. Open a chat with the dawg to review them.`,
+  /** Review: a skill's commands, an agent or a workflow its home defines, held for approval. */
+  codeNotRun: (file: string) =>
+    `Code in ${file} was not run: it waits for your approval. Open a chat with the dawg to review it.`,
+  /** Review: a home with more in it than a walk measures counts as over its limit. */
+  unmeasured: (entries: number) =>
+    `Its home holds more than ${entries.toLocaleString("en-US")} files and folders, more than dawg-code measures, so it counts as over its limit. No run starts until it holds fewer.`,
+
+  // On the roster, while messages wait (review: a message is never dropped at a limit). ----------
+  atDayLimit: (
+    limit: "runsPerDay" | "minutesPerDay",
+    budgets: { minutesPerDay: number; runsPerDay: number },
+  ) =>
+    limit === "runsPerDay"
+      ? `At today's limit of ${plural(budgets.runsPerDay, "run")}: its messages wait until tomorrow`
+      : `At today's limit of ${plural(budgets.minutesPerDay, "minute")} of work: its messages wait until tomorrow`,
+  /** Worded to follow "Needs you: ". */
+  noRoom: (homeBytes: number, limit: number) =>
+    `no room in its home (${bytesInWords(homeBytes)} of its ${bytesInWords(limit)}); its messages wait`,
+  tooBig: (entries: number) =>
+    `its home has more than ${entries.toLocaleString("en-US")} files and folders, more than dawg-code measures; its messages wait`,
+  settingsProblem: (problem: string) =>
+    `mend the Dawgs settings; no run starts until then. ${problem}`,
+  heldElsewhere: (pid: number, host: string, lock: string) =>
+    `Its messages are run by another dawg-code (process ${pid} on ${host}). If none is open, delete ${lock}`,
   limitWhy: (
     limit: DawgRunLimit,
     budgets: {
@@ -812,6 +841,9 @@ export const WORDS = {
     "The order of your dawgs cannot be read, so they are in the order they were made. To start again, delete dawgs/settings.json in dawg-code's data folder.",
   settingsNewer:
     "The order of your dawgs was saved by a newer dawg-code. Update dawg-code to use it and to change it.",
+  /** Milestone 12 (review): what holds runs back cannot be read, so none starts. */
+  settingsRunsBroken:
+    "“Pause all” or the default limits on runs in dawgs/settings.json are not what dawg-code writes, so no run starts until they are set again in Settings, or the file is deleted.",
 
   // Changing the files themselves, in any session. A fragment, as the permission check words it.
   protectedPath: (shown: string) =>

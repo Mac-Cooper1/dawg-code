@@ -43,6 +43,7 @@ import { type ActivityLine, DawgActivity, runOfLine, startOfDay } from "./activi
 import {
   budgetsOf,
   changedFiles,
+  HOME_WALK,
   type HomeMeasure,
   measureHome,
   type RunBudgets,
@@ -80,7 +81,21 @@ export interface RunnerOptions {
   lookMs?: number;
   /** How often a run at work is measured between its events. */
   tickMs?: number;
+  /**
+   * Review: how often a dawg whose messages wait at a day's limit or for room in its home is looked
+   * at again. Default 10 seconds.
+   */
+  recheckMs?: number;
+  /** How far a walk of a home goes before it counts as over the limit (`HOME_WALK`). */
+  homeWalk?: { entries: number; ms: number };
+  /** How often a run at work keeps its minutes so far, for after a crash. Default 15 seconds. */
+  keepMs?: number;
 }
+
+/** Review: how often a run at work keeps its minutes so far. */
+const KEEP_MS = 15_000;
+/** Review: how often a dawg held back at a limit is looked at again. */
+const RECHECK_MS = 10_000;
 
 /** How a run ended, for its line in the activity. */
 type Ended = Pick<ActivityLine, "sessionId" | "startedAt" | "endedAt" | "report">;
@@ -93,8 +108,13 @@ interface Held {
   info: DawgRunInfo;
   session: SessionRuntime | null;
   meter: RunMeter | null;
-  /** Why the runner ends it: the person stopped it, or the engine closes. */
-  stopping: "person" | "closing" | null;
+  /**
+   * Why the runner ends it: the person stopped it, the engine closes, or (review) its dawg is
+   * paused and the wait it was in ran out.
+   */
+  stopping: "person" | "closing" | "paused" | null;
+  /** Review: its dawg is paused, or "Pause all" is on, as the last look found. */
+  paused: boolean;
   limit: DawgRunLimit | null;
   /** Let go waiting, to be brought back by the next runner. */
   parked: boolean;
@@ -109,7 +129,15 @@ export class DawgRunner {
   readonly #slots: number;
   readonly #lookMs: number;
   readonly #tickMs: number | undefined;
+  readonly #recheckMs: number;
+  readonly #homeWalk: { entries: number; ms: number };
+  readonly #keepMs: number;
   readonly #held = new Map<string, Held>();
+  /**
+   * Review: dawgs whose messages wait at a limit (a day's, or the room in their home), until when
+   * they are looked at again: their messages are never dropped.
+   */
+  readonly #blocked = new Map<string, number>();
   /** Dawgs whose inbox a stop is looking at here, which a look leaves alone meanwhile. */
   readonly #stopping = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | null = null;
@@ -125,6 +153,9 @@ export class DawgRunner {
     this.#slots = Math.max(1, Math.floor(options.slots ?? 1));
     this.#lookMs = options.lookMs ?? RUNNER_LOOK_MS;
     this.#tickMs = options.tickMs;
+    this.#recheckMs = options.recheckMs ?? RECHECK_MS;
+    this.#homeWalk = options.homeWalk ?? HOME_WALK;
+    this.#keepMs = options.keepMs ?? KEEP_MS;
   }
 
   /** The inboxes, for whatever leaves a message without an engine (`dawg dawgs send`). */
@@ -233,17 +264,17 @@ export class DawgRunner {
     const { store } = this.#host;
     const now = () => this.#host.now();
     const { record } = await store.get(dawgId);
-    const { settings } = await store.settings();
+    const { settings, problem } = await store.settings();
+    // Review: settings that cannot be read start no run, a handoff's neither.
+    if (problem !== null) return { refused: RUNS.teammateAtLimit(record.name, problem) };
     const budgets = budgetsOf(record, settings, this.#host.askWaitMs);
     const today = await this.#activity.since(dawgId, startOfDay(now()));
     const home = `${store.folder(dawgId)}/${HOME_DIR}`;
-    const before = await measureHome(home);
+    const before = await measureHome(home, this.#homeWalk);
     const over =
-      this.#refused(budgets, today) ?? (before.bytes > budgets.homeBytes ? "homeBytes" : null);
+      this.#refused(budgets, today) ?? (this.#full(before, budgets) ? "homeBytes" : null);
     if (over !== null) {
-      return {
-        refused: RUNS.teammateAtLimit(record.name, RUNS.limitWhy(over, budgets, before.bytes)),
-      };
+      return { refused: RUNS.teammateAtLimit(record.name, this.#why(over, budgets, before)) };
     }
     const runId = newRunId();
     const sentAt = now();
@@ -273,7 +304,7 @@ export class DawgRunner {
         const used = meter as RunMeter | null;
         used?.stop();
         // The handoff has closed its run already: nothing of it works on unmeasured.
-        const after = await measureHome(home);
+        const after = await measureHome(home, this.#homeWalk);
         const remembered = await this.#host.chats.memory
           .madeIn(dawgId, ended.sessionId)
           .catch(() => []);
@@ -291,6 +322,11 @@ export class DawgRunner {
           remembered: rememberedLines(remembered),
         };
         if (report.outcome === "limit" && report.limit === null) report.limit = "requestsPerRun";
+        // Review: a home over its limit, or too big to measure, needs the person.
+        if (report.outcome === "finished" && this.#full(after, budgets)) {
+          report.outcome = "needs-you";
+          report.why = this.#why("homeBytes", budgets, after);
+        }
         const line = {
           runId,
           sessionId: ended.sessionId,
@@ -363,13 +399,24 @@ export class DawgRunner {
   }
 
   async #look(): Promise<void> {
-    const { store } = this.#host;
-    const { settings } = await store.settings();
+    const { store, chats } = this.#host;
+    const { settings, problem } = await store.settings();
+    const paused = (record: { paused: boolean } | null) =>
+      record === null || record.paused || settings.pauseAll === true || problem !== null;
+    // Review: a run held here learns at each look whether its dawg is paused meanwhile.
+    for (const held of this.#held.values()) {
+      const record = await store.get(held.dawgId).then(
+        ({ record: r }) => r,
+        () => null,
+      );
+      held.paused = paused(record);
+    }
     const candidates: { dawgId: string; first: InboxMessage }[] = [];
     for (const dawgId of await store.ids().catch(() => [] as string[])) {
       if (this.#held.has(dawgId) || this.#stopping.has(dawgId)) continue;
       if (!(await this.#inbox.any(dawgId))) {
-        this.#host.chats.queued(dawgId, null);
+        this.#blocked.delete(dawgId);
+        chats.queued(dawgId, null);
         continue;
       }
       const [first] = await this.#inbox.waiting(dawgId);
@@ -378,8 +425,13 @@ export class DawgRunner {
     candidates.sort((a, b) => a.first.sentAt - b.first.sentAt);
     for (const { dawgId, first } of candidates) {
       if (this.#closed) return;
-      // One that started already, here before a restart or in a process that died, carries on
-      // whatever holds new work back: it holds no room while it waits on the person.
+      // Review: settings that cannot be read hold every run back, and say why.
+      if (problem !== null) {
+        chats.queued(dawgId, { state: "needs-you", stateDetail: RUNS.settingsProblem(problem) });
+        continue;
+      }
+      // One that started already, here before a restart or in a process that died, is brought back
+      // paused or not, so that its ask stays open; while paused it does no more (`#follow`).
       const carried = (await this.#inbox.started(dawgId, first.id)) !== null;
       if (!carried) {
         const record = await store.get(dawgId).then(
@@ -387,27 +439,38 @@ export class DawgRunner {
           () => null,
         );
         if (record === null || record.paused) {
-          this.#host.chats.queued(dawgId, null);
+          chats.queued(dawgId, null);
           continue;
         }
         if (settings.pauseAll === true) {
-          this.#host.chats.queued(dawgId, { state: "paused", stateDetail: RUNS.allPaused });
+          chats.queued(dawgId, { state: "paused", stateDetail: RUNS.allPaused });
           continue;
         }
-        if (this.#busy() >= this.#slots) {
-          this.#host.chats.queued(dawgId, { state: "waiting-for-model", stateDetail: CHAT.inLine });
-          continue;
-        }
+        // At a limit: its messages wait, and the roster says why, until the next look at it.
+        if ((this.#blocked.get(dawgId) ?? 0) > Date.now()) continue;
+      }
+      // Review: a run brought back takes its room too, until it waits on the person.
+      if (this.#busy() >= this.#slots) {
+        chats.queued(dawgId, { state: "waiting-for-model", stateDetail: CHAT.inLine });
+        continue;
       }
       const hold = await this.#inbox.hold(dawgId).catch(() => null);
-      if (hold === null) continue;
+      if (hold === null) {
+        // Review: an inbox another live process holds is said to be, with its lock to remove
+        // when no such process runs.
+        const holder = await this.#inbox.holder(dawgId);
+        if (holder !== null) {
+          const detail = RUNS.heldElsewhere(holder.pid, visibleLine(holder.host), holder.lock);
+          chats.queued(dawgId, { state: "resting", stateDetail: detail });
+        }
+        continue;
+      }
       // Under the hold: the first message as it is now. Another process may have run it.
       const [message] = await this.#inbox.waiting(dawgId);
       if (message === undefined || this.#held.has(dawgId) || this.#closed) {
         await hold.release();
         continue;
       }
-      this.#host.chats.queued(dawgId, null);
       this.#begin(dawgId, hold, message);
     }
   }
@@ -433,12 +496,14 @@ export class DawgRunner {
       session: null,
       meter: null,
       stopping: null,
+      paused: false,
       limit: null,
       parked: false,
       notRun: [],
       done: Promise.resolve(),
     };
     this.#held.set(dawgId, held);
+    this.#host.chats.queued(dawgId, null);
     held.done = this.#run(held)
       .catch(() => {})
       .finally(async () => {
@@ -458,6 +523,7 @@ export class DawgRunner {
     const started = await this.#inbox.started(dawgId, message.id);
     const { record } = await store.get(dawgId);
     const { settings } = await store.settings();
+    held.paused = record.paused || settings.pauseAll === true;
     const budgets = budgetsOf(record, settings, this.#host.askWaitMs);
     const today = await this.#activity.since(dawgId, startOfDay(now()));
     const home = `${store.folder(dawgId)}/${HOME_DIR}`;
@@ -469,22 +535,29 @@ export class DawgRunner {
     };
 
     if (started === null) {
-      // The day's budgets and the home's size, before anything starts.
+      // The day's budgets and the home's size, before anything starts. Review: at a limit the
+      // message stays in the inbox, the roster says why, and it is looked at again later.
       const refused = this.#refused(budgets, today);
-      before = await measureHome(home);
-      const limit = refused ?? (before.bytes > budgets.homeBytes ? "homeBytes" : null);
-      if (limit !== null) {
-        await end({
-          sessionId: null,
-          startedAt: null,
-          endedAt: now(),
-          report: {
-            ...emptyReport("limit", limit, RUNS.limitWhy(limit, budgets, before.bytes)),
-            homeBytes: before.bytes,
-          },
-        });
+      before = refused === null ? await measureHome(home, this.#homeWalk) : null;
+      const full = before !== null && this.#full(before, budgets);
+      if (refused !== null || full) {
+        this.#blocked.set(dawgId, Date.now() + this.#recheckMs);
+        this.#host.chats.queued(
+          dawgId,
+          refused !== null
+            ? { state: "resting", stateDetail: RUNS.atDayLimit(refused, budgets) }
+            : {
+                state: "needs-you",
+                stateDetail:
+                  before?.complete === false
+                    ? RUNS.tooBig(this.#homeWalk.entries)
+                    : RUNS.noRoom(before?.bytes ?? 0, budgets.homeBytes),
+              },
+        );
+        held.info = { ...held.info, status: "queued" };
         return;
       }
+      this.#blocked.delete(dawgId);
     }
 
     const unattended: UnattendedRun = {
@@ -498,6 +571,12 @@ export class DawgRunner {
         DAWG_CHAIN_LIMITS.maxHops,
       ),
       most: record.budgets.handoffsPerChain ?? DAWG_CHAIN_LIMITS.handoffs,
+      // Review: a wait that runs out while its dawg is paused ends the run there.
+      stopWhenPaused: () => {
+        if (!held.paused) return false;
+        held.stopping ??= "paused";
+        return true;
+      },
     };
     let session: SessionRuntime;
     const startedAt = started?.startedAt ?? now();
@@ -523,7 +602,7 @@ export class DawgRunner {
         workMs: 0,
       });
     }
-    held.meter = new RunMeter(session, {
+    const meter = new RunMeter(session, {
       now,
       limits: {
         workMs: budgets.minutesPerRun * 60_000,
@@ -537,7 +616,28 @@ export class DawgRunner {
       },
       ...(this.#tickMs === undefined ? {} : { tickMs: this.#tickMs }),
     });
-    const stopFollowing = this.#follow(held, session, startedAt);
+    held.meter = meter;
+    // Review: its minutes are kept as it goes, so a crash loses none of them from the budgets:
+    // one write at a time, and none while they have not grown.
+    let kept = started?.workMs ?? 0;
+    let keeping: Promise<void> | null = null;
+    const keep = (): Promise<void> => {
+      const workMs = Math.round(meter.workMs);
+      if (keeping !== null || workMs === kept) return keeping ?? Promise.resolve();
+      keeping = this.#inbox
+        .markStarted(dawgId, message.id, { sessionId: session.id, startedAt, workMs })
+        .then(() => {
+          kept = workMs;
+        })
+        .catch(() => {})
+        .finally(() => {
+          keeping = null;
+        });
+      return keeping;
+    };
+    const keeper = setInterval(() => void keep(), this.#keepMs);
+    keeper.unref?.();
+    const stopFollowing = this.#follow(held, session, startedAt, keep);
     let outcome: TurnOutcome | null = null;
     let failed: string | null = null;
     try {
@@ -557,25 +657,25 @@ export class DawgRunner {
     } catch (error) {
       failed = errorText(error);
     } finally {
+      clearInterval(keeper);
       stopFollowing();
-      held.meter.stop();
+      meter.stop();
     }
     if (held.parked) {
       // Let go waiting: what it worked so far is kept for whoever brings it back.
-      await this.#inbox
-        .markStarted(dawgId, message.id, {
-          sessionId: session.id,
-          startedAt,
-          workMs: Math.round(held.meter.workMs),
-        })
-        .catch(() => {});
+      await keep();
+      await keep();
       await session.close().catch(() => {});
       return;
     }
     // Closed at once: nothing it scheduled or started in the background works on unmeasured.
     const unanswered = unansweredIn(session, waitLimit(budgets.askWaitMs));
+    // Review: project code its home defines that waited for approval, beside its hooks.
+    for (const file of session.heldBack()) {
+      if (held.notRun.length < DAWG_RUN_LIMITS.lines) held.notRun.push(RUNS.codeNotRun(file));
+    }
     await session.close().catch(() => {});
-    const after = await measureHome(home);
+    const after = await measureHome(home, this.#homeWalk);
     const remembered = await chats.memory.madeIn(dawgId, session.id).catch(() => []);
     const report = this.#reportOf(held, outcome, failed, budgets, after, unanswered);
     report.files = changedFiles(before, after);
@@ -590,7 +690,10 @@ export class DawgRunner {
   }
 
   /** The day's limit a new run would pass, or null. */
-  #refused(budgets: RunBudgets, today: { runs: number; workMs: number }): DawgRunLimit | null {
+  #refused(
+    budgets: RunBudgets,
+    today: { runs: number; workMs: number },
+  ): "runsPerDay" | "minutesPerDay" | null {
     if (today.runs >= budgets.runsPerDay) return "runsPerDay";
     if (today.workMs >= budgets.minutesPerDay * 60_000) return "minutesPerDay";
     return null;
@@ -620,11 +723,17 @@ export class DawgRunner {
   }
 
   /** Follows the run's session: its status for the person, and what did not run for want of them. */
-  #follow(held: Held, session: SessionRuntime, startedAt: number): () => void {
+  #follow(
+    held: Held,
+    session: SessionRuntime,
+    startedAt: number,
+    keep: () => Promise<void>,
+  ): () => void {
     const update = (status: DawgRunInfo["status"]) => {
       if (held.info.status === status && held.info.sessionId === session.id) return;
       held.info = { ...held.info, status, sessionId: session.id, startedAt };
       this.#tell(held.dawgId, held.info);
+      void keep();
       // A run that waits on the person holds no room: another may start.
       void this.look();
     };
@@ -639,6 +748,17 @@ export class DawgRunner {
         if (held.notRun.length < DAWG_RUN_LIMITS.lines) held.notRun.push(RUNS.hooksNotRun(files));
       }
     });
+  }
+
+  /** Review: whether a home is over its limit, or holds more than a walk measures. */
+  #full(measured: HomeMeasure, budgets: RunBudgets): boolean {
+    return !measured.complete || measured.bytes > budgets.homeBytes;
+  }
+
+  /** A limit in words; the home's says when it was too big to measure. */
+  #why(limit: DawgRunLimit, budgets: RunBudgets, home: HomeMeasure): string {
+    if (limit === "homeBytes" && !home.complete) return RUNS.unmeasured(this.#homeWalk.entries);
+    return RUNS.limitWhy(limit, budgets, home.bytes);
   }
 
   #reportOf(
@@ -667,14 +787,15 @@ export class DawgRunner {
       why,
     });
     if (held.limit !== null) {
-      return ended("limit", held.limit, RUNS.limitWhy(held.limit, budgets, after.bytes));
+      return ended("limit", held.limit, this.#why(held.limit, budgets, after));
     }
     if (held.stopping === "person") return ended("stopped", null, RUNS.stoppedByPerson);
     if (held.stopping === "closing") return ended("stopped", null, RUNS.stoppedByClosing);
+    if (held.stopping === "paused") return ended("stopped", null, RUNS.stoppedPaused);
     if (failed !== null) return ended("failed", null, RUNS.couldNotStart(failed));
-    if (outcome === null || outcome.stopReason === "interrupted") {
-      return ended("stopped", null, RUNS.stoppedByClosing);
-    }
+    // Review: each way a turn ends without a word from it, said as it is.
+    if (outcome === null) return ended("stopped", null, RUNS.noOutcome);
+    if (outcome.stopReason === "interrupted") return ended("stopped", null, RUNS.interrupted);
     if (outcome.stopReason === "error") {
       return ended("failed", null, outcome.error?.message ?? RUNS.noAnswer);
     }
@@ -686,8 +807,8 @@ export class DawgRunner {
       );
     }
     // It finished; what waits on the person says it needs them.
-    if (after.bytes > budgets.homeBytes) {
-      return ended("needs-you", null, RUNS.limitWhy("homeBytes", budgets, after.bytes));
+    if (this.#full(after, budgets)) {
+      return ended("needs-you", null, this.#why("homeBytes", budgets, after));
     }
     if (unanswered.length > 0 || held.notRun.length > 0) return ended("needs-you", null, null);
     return base;

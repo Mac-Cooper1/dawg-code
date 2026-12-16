@@ -3,6 +3,7 @@
  * background room, a run waiting on the person holding none of it; a paused dawg, or "Pause all",
  * starts nothing; the person stops a run at work or one still in the inbox.
  */
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
@@ -19,7 +20,11 @@ afterEach(async () => {
 });
 
 const endless: ScriptReply = { text: "Working", fault: { type: "stall", afterEvents: 1 } };
-const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+/** Two whole looks at the inboxes, the second begun after anything sent before the call. */
+const looks = async () => {
+  await h.engine.runner.look();
+  await h.engine.runner.look();
+};
 
 async function two() {
   const rex = await h.make({ name: "Rex" });
@@ -36,17 +41,22 @@ describe("one dawg", () => {
   it("runs one message at a time, in order; the person stops one at work or still waiting", async () => {
     h = await startRuns();
     const rex = await h.make();
-    h.mock.addReplies(endless, text("The second."));
+    // The first run waits on the person: it is at work, and holds its dawg.
+    h.mock.addReplies(
+      toolCall("Write", { file_path: path.join(h.project, "out.md"), content: "x\n" }),
+      text("The second."),
+    );
     const first = await h.engine.runner.send(rex, "First.");
     const second = await h.engine.runner.send(rex, "Second.");
     const third = await h.engine.runner.send(rex, "Third.");
-    await runBecomes(h.engine, rex, first.runId, (run) => run.status === "working");
-    await settle();
+    await runBecomes(h.engine, rex, first.runId, (run) => run.status === "waiting");
+    // Whole looks go by, and the others wait their turn.
+    await looks();
     const listed = await h.engine.runner.runs(rex);
     expect(listed.map((run) => [run.runId, run.status])).toEqual([
       [third.runId, "queued"],
       [second.runId, "queued"],
-      [first.runId, "working"],
+      [first.runId, "waiting"],
     ]);
 
     // Taken out of the inbox before it starts: it ends stopped, and never runs.
@@ -72,7 +82,7 @@ describe("one dawg", () => {
     await h.engine.dawgs.store.update(rex, { paused: true });
     h.mock.addReplies(text("Back to work."));
     const sent = await h.engine.runner.send(rex, "When you can.");
-    await settle();
+    await looks();
     expect((await h.engine.runner.runs(rex))[0]?.status).toBe("queued");
     expect(h.mock.chatRequests).toHaveLength(0);
     await h.engine.dawgs.store.update(rex, { paused: false });
@@ -87,13 +97,86 @@ describe("one dawg", () => {
     laneFor(h, "scout", "scout", text("Scout is back."));
     const forRex = await h.engine.runner.send(rex, "When you can.");
     const forScout = await h.engine.runner.send(scout, "You too.");
-    await settle();
+    await vi.waitFor(async () =>
+      expect(await stateOf(rex)).toMatchObject({ state: "paused", stateDetail: RUNS.allPaused }),
+    );
+    await looks();
     expect(h.mock.chatRequests).toHaveLength(0);
-    expect(await stateOf(rex)).toMatchObject({ state: "paused", stateDetail: RUNS.allPaused });
     await h.engine.dawgs.store.setSettings({ pauseAll: false });
     expect((await reportOf(h, rex, forRex.runId)).report.answer).toBe("Rex is back.");
     expect((await reportOf(h, scout, forScout.runId)).report.answer).toBe("Scout is back.");
     expect((await stateOf(rex))?.state).toBe("resting");
+  });
+});
+
+describe("what holds runs back (review)", () => {
+  it("starts nothing while the Dawgs settings cannot be used, and says why", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    h.mock.addReplies(text("Ran once the settings were mended."));
+    // One limit that is not what dawg-code writes: no default limit is taken as none.
+    await writeFile(
+      path.join(h.storeRoot, "dawgs", "settings.json"),
+      JSON.stringify({ v: 1, order: [], budgets: { runsPerDay: "many" } }),
+    );
+    const sent = await h.engine.runner.send(rex, "When you can.");
+    await vi.waitFor(async () =>
+      expect((await stateOf(rex))?.stateDetail).toContain("mend the Dawgs settings"),
+    );
+    expect((await stateOf(rex))?.state).toBe("needs-you");
+    expect(h.mock.chatRequests).toHaveLength(0);
+    // A file that is no JSON at all holds them back too.
+    await writeFile(path.join(h.storeRoot, "dawgs", "settings.json"), "{");
+    await h.engine.runner.look();
+    expect(h.mock.chatRequests).toHaveLength(0);
+    await writeFile(
+      path.join(h.storeRoot, "dawgs", "settings.json"),
+      JSON.stringify({ v: 1, order: [], budgets: {} }),
+    );
+    expect((await reportOf(h, rex, sent.runId)).report.answer).toBe(
+      "Ran once the settings were mended.",
+    );
+  });
+
+  it("says when another dawg-code holds a dawg's inbox, and how to free it", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const inbox = h.of(rex, "inbox");
+    await mkdir(inbox, { recursive: true, mode: 0o700 });
+    // A holder this Mac cannot see into: as after the Mac was renamed.
+    const holder = {
+      pid: 4242,
+      hostname: "another-mac",
+      since: new Date().toISOString(),
+      token: "t",
+    };
+    await writeFile(path.join(inbox, "run.lock"), `${JSON.stringify(holder)}\n`);
+    await h.engine.runner.send(rex, "When you can.");
+    await vi.waitFor(async () =>
+      expect((await stateOf(rex))?.stateDetail).toContain(
+        "Its messages are run by another dawg-code (process 4242 on another-mac)",
+      ),
+    );
+    expect((await stateOf(rex))?.stateDetail).toContain(path.join(inbox, "run.lock"));
+    expect(h.mock.chatRequests).toHaveLength(0);
+  });
+
+  it("lists in the report what its home defines that waits for approval", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const skill = h.of(rex, "home", ".dawg", "skills", "build");
+    await mkdir(skill, { recursive: true });
+    await writeFile(
+      path.join(skill, "SKILL.md"),
+      "---\nname: build\ndescription: Builds\n---\nRun this:\n\n!`echo built`\n",
+    );
+    h.mock.addReplies(toolCall("Skill", { skill: "build" }), text("Could not build."));
+    const sent = await h.engine.runner.send(rex, "Build it.");
+    const line = await reportOf(h, rex, sent.runId);
+    expect(line.report.outcome).toBe("needs-you");
+    expect(line.report.notRun).toEqual([
+      expect.stringContaining(`Code in ${path.join(skill, "SKILL.md")} was not run`),
+    ]);
   });
 });
 
@@ -106,9 +189,10 @@ describe("across dawgs", () => {
     const forRex = await h.engine.runner.send(rex, "Long work.");
     await runBecomes(h.engine, rex, forRex.runId, (run) => run.status === "working");
     const forScout = await h.engine.runner.send(scout, "Short work.");
-    await settle();
+    await vi.waitFor(async () =>
+      expect(await stateOf(scout)).toMatchObject({ state: "waiting-for-model" }),
+    );
     expect((await h.engine.runner.runs(scout))[0]?.status).toBe("queued");
-    expect(await stateOf(scout)).toMatchObject({ state: "waiting-for-model" });
     await h.engine.runner.stop(rex, forRex.runId);
     expect((await reportOf(h, scout, forScout.runId)).report.answer).toBe("Scout's answer.");
   });

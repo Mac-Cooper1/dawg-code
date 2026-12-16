@@ -22,6 +22,7 @@
  */
 import { randomInt } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
 import {
   askedText,
@@ -33,7 +34,7 @@ import {
 } from "@dawg/protocol";
 import { z } from "zod";
 import { SessionStoreError } from "../session/errors.ts";
-import { acquireLock, type LockHandle } from "../session/lock.ts";
+import { acquireLock, isHolderLive, type LockHandle, readLockFile } from "../session/lock.ts";
 import { readSmallFile, replaceFile, utf8 } from "./files.ts";
 import { isItself, madeFolder } from "./folders.ts";
 import { DawgError, type DawgStore } from "./store.ts";
@@ -171,6 +172,21 @@ export class DawgInbox {
       throw error;
     }
     return { dawgId, release: () => lock.release() };
+  }
+
+  /**
+   * Review: who holds the inbox, when a live process other than this one does, and its lock's path,
+   * for the person to remove when no such process runs (its process id reused, or the Mac renamed).
+   * Null when nobody, or this process, holds it. Never throws.
+   */
+  async holder(dawgId: string): Promise<{ pid: number; host: string; lock: string } | null> {
+    const folder = this.#own(dawgId);
+    if (folder === null) return null;
+    const lock = path.join(folder, RUN_LOCK);
+    const read = await readLockFile(lock).catch(() => null);
+    if (read?.kind !== "held" || !isHolderLive(read.info)) return null;
+    if (read.info.pid === process.pid && read.info.hostname === hostname()) return null;
+    return { pid: read.info.pid, host: read.info.hostname, lock };
   }
 
   /** The session a message's run has, when it has started. Never throws. */

@@ -886,11 +886,6 @@ export class DawgChats implements HandoffTeam {
     return this.#runner.account(teammateId, run, asked);
   }
 
-  /** Milestone 12: the dawg's open runs nobody watches, by their sessions. */
-  get unattended(): SessionRuntime[] {
-    return [...this.#runs].filter((run) => !run.closed && run.isUnattended);
-  }
-
   /** A run's live session, for replaying it while it works. */
   runOf(sessionId: string): SessionRuntime | undefined {
     for (const run of this.#runs) if (run.id === sessionId && !run.closed) return run;

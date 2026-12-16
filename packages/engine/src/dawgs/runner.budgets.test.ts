@@ -2,12 +2,13 @@
  * Phase 6, milestone 12: each of the person's limits stops a run, on the engine's clock moved by
  * the test, and the report names the limit.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
+import type { PermissionRequest } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
-import { reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
+import { askIn, reportOf, runBecomes, startRuns, stateOf } from "./__fixtures__/runs.ts";
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -38,7 +39,6 @@ describe("a run's budgets", () => {
     await requests(1);
     h.advanceClock(4 * MINUTE);
     // Under its limit, it works on.
-    await new Promise((resolve) => setTimeout(resolve, 100));
     expect((await h.engine.runner.runs(rex))[0]?.status).toBe("working");
     h.advanceClock(2 * MINUTE);
     const line = await reportOf(h, rex, sent.runId);
@@ -101,27 +101,35 @@ describe("a run's budgets", () => {
     expect(line.report).toMatchObject({ outcome: "finished", tokens: 320 });
   });
 
-  it("stops a run at the day's minutes, and starts none more that day", async () => {
+  it("stops a run at the day's minutes; the next message waits for tomorrow (review)", async () => {
     h = await startRuns();
     const rex = await h.make();
     await h.engine.dawgs.store.update(rex, { budgets: { minutesPerDay: 3 } });
-    h.mock.addReplies(endless);
+    h.mock.addReplies(endless, text("Next day."));
     const first = await h.engine.runner.send(rex, "Work on this.");
     await requests(1);
     h.advanceClock(4 * MINUTE);
     const stopped = await reportOf(h, rex, first.runId);
     expect(stopped.report).toMatchObject({ outcome: "limit", limit: "minutesPerDay" });
 
-    // The day's minutes are spent: the next run does not start, and says why.
+    // The day's minutes are spent: the next message is kept, and the dawg says why.
     const second = await h.engine.runner.send(rex, "And this.");
-    const refused = await reportOf(h, rex, second.runId);
-    expect(refused).toMatchObject({ startedAt: null, sessionId: null });
-    expect(refused.report).toMatchObject({ outcome: "limit", limit: "minutesPerDay" });
-    expect(refused.report.why).toContain("tomorrow");
+    await vi.waitFor(async () =>
+      expect((await stateOf(h, rex))?.stateDetail).toContain("At today's limit of 3 minutes"),
+    );
+    expect((await h.engine.runner.runs(rex))[0]).toMatchObject({
+      runId: second.runId,
+      status: "queued",
+    });
     expect(h.mock.chatRequests.filter((r) => r.lane === "main")).toHaveLength(1);
+    h.advanceClock(24 * 60 * MINUTE);
+    expect((await reportOf(h, rex, second.runId)).report).toMatchObject({
+      outcome: "finished",
+      answer: "Next day.",
+    });
   });
 
-  it("starts no more runs than the day allows, and starts again the next day", async () => {
+  it("starts no more runs than the day allows; the rest wait for tomorrow (review)", async () => {
     h = await startRuns();
     const rex = await h.make();
     await h.engine.dawgs.store.update(rex, { budgets: { runsPerDay: 1 } });
@@ -129,45 +137,85 @@ describe("a run's budgets", () => {
     const first = await h.engine.runner.send(rex, "One.");
     expect((await reportOf(h, rex, first.runId)).report.outcome).toBe("finished");
     const second = await h.engine.runner.send(rex, "Two.");
-    const refused = await reportOf(h, rex, second.runId);
-    expect(refused.report).toMatchObject({ outcome: "limit", limit: "runsPerDay" });
-    expect(refused.report.why).toContain("its 1 run today");
-
+    await vi.waitFor(async () =>
+      expect(await stateOf(h, rex)).toMatchObject({
+        state: "resting",
+        stateDetail: "At today's limit of 1 run: its messages wait until tomorrow",
+      }),
+    );
+    expect((await h.engine.runner.runs(rex))[0]?.status).toBe("queued");
     h.advanceClock(24 * 60 * MINUTE);
-    const third = await h.engine.runner.send(rex, "Three.");
-    expect((await reportOf(h, rex, third.runId)).report).toMatchObject({
+    expect((await reportOf(h, rex, second.runId)).report).toMatchObject({
       outcome: "finished",
       answer: "Next day.",
     });
   });
 
-  it("starts no run while the home holds more than its limit", async () => {
+  it("keeps a message while the home holds more than its limit, and runs it once there is room (review)", async () => {
     h = await startRuns();
     const rex = await h.make();
     await h.engine.dawgs.store.update(rex, { budgets: { homeBytes: 1000 } });
     await mkdir(h.of(rex, "home"), { recursive: true });
     await writeFile(h.of(rex, "home", "big.bin"), Buffer.alloc(64 * 1024, 1));
+    h.mock.addReplies(text("Tidied."));
     const sent = await h.engine.runner.send(rex, "Tidy up.");
-    const line = await reportOf(h, rex, sent.runId);
-    expect(line.sessionId).toBeNull();
-    expect(line.report).toMatchObject({ outcome: "limit", limit: "homeBytes" });
-    expect(line.report.homeBytes).toBeGreaterThanOrEqual(64 * 1024);
-    expect(line.report.why).toContain("over its limit of 1000 bytes");
+    await vi.waitFor(async () =>
+      expect((await stateOf(h, rex))?.stateDetail).toContain("no room in its home"),
+    );
+    expect((await stateOf(h, rex))?.state).toBe("needs-you");
+    expect(h.mock.chatRequests).toHaveLength(0);
+    await rm(h.of(rex, "home", "big.bin"));
+    expect((await reportOf(h, rex, sent.runId)).report.answer).toBe("Tidied.");
+  });
+
+  it("counts a home with more in it than a walk measures as full (review)", async () => {
+    h = await startRuns({ homeWalk: { entries: 5, ms: 60_000 } });
+    const rex = await h.make();
+    await mkdir(h.of(rex, "home"), { recursive: true });
+    for (let i = 0; i < 10; i += 1) await writeFile(h.of(rex, "home", `f${i}`), "");
+    await h.engine.runner.send(rex, "Work.");
+    await vi.waitFor(async () =>
+      expect((await stateOf(h, rex))?.stateDetail).toContain("more than 5 files and folders"),
+    );
     expect(h.mock.chatRequests).toHaveLength(0);
   });
 
   it("says when a run leaves its home over the limit, and what it changed there", async () => {
-    h = await startRuns();
+    h = await startRuns({ homeWalk: { entries: 20, ms: 60_000 } });
     const rex = await h.make();
     await h.engine.dawgs.store.update(rex, { budgets: { homeBytes: 4096 } });
-    // A slow answer: the run is at work while its home fills, as a command of its own would fill it.
-    h.mock.addReplies({ text: "Done.", pacing: { firstEventDelayMs: 1500 } });
+    h.mock.addReplies(
+      toolCall("Write", { file_path: path.join(h.project, "out.md"), content: "x\n" }),
+      text("Done."),
+      toolCall("Write", { file_path: path.join(h.project, "out.md"), content: "x\n" }),
+      text("Done again."),
+    );
+    // While its ask waits, its home fills, as a command of its own would fill it.
     const sent = await h.engine.runner.send(rex, "Make a big file.");
-    await runBecomes(h.engine, rex, sent.runId, (run) => run.status === "working");
+    const waiting = await runBecomes(h.engine, rex, sent.runId, (run) => run.status === "waiting");
     await writeFile(h.of(rex, "home", "big.bin"), Buffer.alloc(64 * 1024, 1));
+    const asked = await askIn(h, waiting.sessionId as string);
+    const { requestId } = (asked.payload as unknown as { request: PermissionRequest }).request;
+    h.engine.runner.session(waiting.sessionId as string)?.respondPermission(requestId, {
+      behavior: "deny",
+    });
     const line = await reportOf(h, rex, sent.runId);
     expect(line.report.files).toEqual({ changed: ["big.bin"], more: 0 });
     expect(line.report.outcome).toBe("needs-you");
     expect(line.report.why).toContain("No run starts until there is room");
+
+    // Review: one that leaves more in its home than a walk measures says so, as full.
+    await rm(h.of(rex, "home", "big.bin"));
+    const next = await h.engine.runner.send(rex, "Make many files.");
+    const again = await runBecomes(h.engine, rex, next.runId, (run) => run.status === "waiting");
+    for (let i = 0; i < 30; i += 1) await writeFile(h.of(rex, "home", `f${i}`), "");
+    const second = await askIn(h, again.sessionId as string);
+    const ask = (second.payload as unknown as { request: PermissionRequest }).request;
+    h.engine.runner.session(again.sessionId as string)?.respondPermission(ask.requestId, {
+      behavior: "deny",
+    });
+    const full = await reportOf(h, rex, next.runId);
+    expect(full.report).toMatchObject({ outcome: "needs-you", files: null });
+    expect(full.report.why).toContain("more than 20 files and folders");
   });
 });

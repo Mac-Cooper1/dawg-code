@@ -74,6 +74,12 @@ export function parseSettings(read: FileRead): StoredSettings {
   const parsed = SettingsSchema.safeParse(raw);
   if (!parsed.success) return unusable(WORDS.settingsBroken);
   const { order, hopsPerChain, pauseAll, budgets } = parsed.data;
+  // Review: what holds runs back fails closed. One that is there but not what dawg-code writes is a
+  // problem, which starts no run, though the order and the hops still count.
+  const record = raw as Record<string, unknown>;
+  const runsBroken =
+    (record.pauseAll !== undefined && pauseAll === undefined) ||
+    (record.budgets !== undefined && budgets === undefined);
   return {
     settings: {
       order: [...new Set(order)],
@@ -82,8 +88,8 @@ export function parseSettings(read: FileRead): StoredSettings {
       ...(pauseAll === undefined ? {} : { pauseAll }),
       ...(budgets === undefined ? {} : { budgets }),
     },
-    raw: raw as Record<string, unknown>,
-    problem: null,
+    raw: record,
+    problem: runsBroken ? WORDS.settingsRunsBroken : null,
   };
 }
 

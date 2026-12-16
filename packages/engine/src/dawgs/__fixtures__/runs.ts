@@ -11,14 +11,26 @@ import { type ChatHarness, startChats } from "./chats.ts";
  * false` reports the sandbox unavailable, as on a Linux CI runner.
  */
 export async function startRuns(
-  options: { waitMs?: number; slots?: number; sandbox?: boolean } = {},
+  options: {
+    waitMs?: number;
+    slots?: number;
+    sandbox?: boolean;
+    homeWalk?: { entries: number; ms: number };
+  } = {},
 ): Promise<ChatHarness> {
   const h = await startChats([], {
     engine: {
       // As the app's: whoever holds a run can answer its asks.
       capabilities: { permissionPrompts: true },
       limits: { handoffWaitMs: options.waitMs ?? 60 * 60_000 },
-      dawgRuns: { slots: options.slots ?? 1, lookMs: 20, tickMs: 20 },
+      dawgRuns: {
+        slots: options.slots ?? 1,
+        lookMs: 20,
+        tickMs: 20,
+        recheckMs: 50,
+        keepMs: 200,
+        ...(options.homeWalk === undefined ? {} : { homeWalk: options.homeWalk }),
+      },
       ...(options.sandbox === false
         ? {
             sandboxAvailability: () => ({
@@ -79,4 +91,10 @@ export async function runBecomes(
 /** The first permission request raised in a session, once it is. */
 export async function askIn(h: ChatHarness, sessionId: string): Promise<LoggedEvent> {
   return h.waitFor((e) => e.event === "permission.requested" && e.payload.sessionId === sessionId);
+}
+
+/** A dawg as the roster shows it now. */
+export async function stateOf(h: ChatHarness, dawgId: string) {
+  const { dawgs } = await h.engine.dawgs.list();
+  return dawgs.find((dawg) => dawg.id === dawgId);
 }

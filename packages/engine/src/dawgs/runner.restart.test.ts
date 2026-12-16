@@ -9,9 +9,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Engine } from "../runtime/engine.ts";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
-import { activityOf, askIn, reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
+import { laneFor } from "./__fixtures__/handoffs.ts";
+import {
+  activityOf,
+  askIn,
+  reportOf,
+  runBecomes,
+  startRuns,
+  stateOf,
+} from "./__fixtures__/runs.ts";
 import { DawgInbox } from "./inbox.ts";
 import { RUNS } from "./words.ts";
 
@@ -22,6 +31,12 @@ afterEach(async () => {
 });
 
 const PROCESS = fileURLToPath(new URL("./__fixtures__/runner-process.ts", import.meta.url));
+
+/** Starts an engine's runner and waits until this message's run is at work. */
+async function runBefore(engine: Engine, dawgId: string, runId: string): Promise<void> {
+  engine.runner.start();
+  await runBecomes(engine, dawgId, runId, (run) => run.status === "working");
+}
 
 /** A run of Rex's that asks to write outside its home, and waits. */
 async function waitingRun() {
@@ -75,6 +90,82 @@ describe("a run waiting on the person", () => {
     expect(line.report.outcome).toBe("needs-you");
     expect(line.report.unanswered).toHaveLength(1);
     expect(line.report.answer).toBe("Went on after the restart.");
+  });
+});
+
+describe("a paused dawg's run (review)", () => {
+  it("brought back after a restart keeps only its ask open, and ends at the end of its wait", async () => {
+    h = await startRuns({ waitMs: 10 * 60_000 });
+    const { rex, sent, sessionId } = await waitingRun();
+    const before = h.mock.chatRequests.filter((r) => r.lane === "main").length;
+    await h.engine.close();
+    await h.engine.dawgs.store.update(rex, { paused: true });
+    await h.engine.dawgs.store.setSettings({ pauseAll: true });
+    h.advanceClock(11 * 60_000);
+    const again = h.newEngine({ limits: { handoffWaitMs: 10 * 60_000 } });
+    again.runner.start();
+    const line = await reportOf(h, rex, sent.runId);
+    expect(line.sessionId).toBe(sessionId);
+    expect(line.report).toMatchObject({ outcome: "stopped", why: RUNS.stoppedPaused });
+    expect(h.mock.chatRequests.filter((r) => r.lane === "main")).toHaveLength(before);
+  });
+
+  it("paused while it waits, ends at the end of its wait", async () => {
+    // Long enough for the pause to be written and seen first, on a busy machine.
+    h = await startRuns({ waitMs: 4000 });
+    const { rex, sent } = await waitingRun();
+    const before = h.mock.chatRequests.filter((r) => r.lane === "main").length;
+    await h.engine.dawgs.store.update(rex, { paused: true });
+    const line = await reportOf(h, rex, sent.runId);
+    expect(line.report).toMatchObject({ outcome: "stopped", why: RUNS.stoppedPaused });
+    expect(h.mock.chatRequests.filter((r) => r.lane === "main")).toHaveLength(before);
+  });
+
+  it("paused while it waits, goes on when the person answers: the answer is theirs", async () => {
+    h = await startRuns();
+    const { rex, sent, sessionId, requestId } = await waitingRun();
+    await h.engine.dawgs.store.update(rex, { paused: true });
+    // The runner has seen the pause: no new run of Rex's would start now.
+    await vi.waitFor(async () => expect((await stateOf(h, rex))?.paused).toBe(true));
+    h.engine.runner.session(sessionId)?.respondPermission(requestId, {
+      behavior: "allow",
+      scope: "once",
+    });
+    expect((await reportOf(h, rex, sent.runId)).report.answer).toBe("Went on after the restart.");
+  });
+
+  it("brought back takes its room as a new run does", async () => {
+    h = await startRuns({ slots: 1 });
+    const { rex, sent, sessionId } = await waitingRun();
+    await h.engine.close();
+    const scout = await h.make({ name: "Scout", role: "Scout", description: "Finds things." });
+    laneFor(h, "scout", "scout", { text: "Working", fault: { type: "stall", afterEvents: 1 } });
+    const again = h.newEngine();
+    // Scout's message is the oldest: its run takes the one room before Rex's is brought back.
+    const inbox = new DawgInbox({ store: again.dawgs.store, dataRoot: h.storeRoot, now: () => 0 });
+    const forScout = await inbox.leave(scout, "Long work.", { cause: "send", from: null });
+    await runBefore(again, scout, forScout.id);
+    await again.runner.look();
+    expect(again.runner.session(sessionId)).toBeUndefined();
+    await again.runner.stop(scout, forScout.id);
+    await runBecomes(again, rex, sent.runId, (run) => run.sessionId === sessionId);
+    await vi.waitFor(() => expect(again.runner.session(sessionId)).toBeDefined());
+    await again.close();
+  });
+
+  it("keeps its minutes as it goes, so a crash loses none of them", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    h.mock.addReplies({ text: "Working", fault: { type: "stall", afterEvents: 1 } });
+    const sent = await h.engine.runner.send(rex, "Long work.");
+    // At work with the model, which is when minutes count.
+    await vi.waitFor(() => expect(h.mock.chatRequests.length).toBeGreaterThan(0));
+    h.advanceClock(7 * 60_000);
+    const inbox = new DawgInbox({ store: h.engine.dawgs.store, dataRoot: h.storeRoot });
+    await vi.waitFor(async () =>
+      expect((await inbox.started(rex, sent.runId))?.workMs).toBeGreaterThanOrEqual(7 * 60_000),
+    );
+    await h.engine.runner.stop(rex, sent.runId);
   });
 });
 

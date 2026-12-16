@@ -32,6 +32,7 @@ import {
   type BackgroundTask,
   type Checkpoint,
   type ClientCapabilities,
+  type CompatSource,
   type ContentPart,
   type ContextBreakdown,
   type DawgRun,
@@ -531,6 +532,10 @@ export class SessionRuntime {
   /** Phase 6, milestone 12 (review): asks of this run waiting on the person, and who hears of it. */
   #asking = 0;
   readonly #askingListeners = new Set<() => void>();
+  /** Phase 6, milestone 12: what the runner gave a run it holds; null for every other session. */
+  readonly #unattended: UnattendedRun | null;
+  /** Phase 6, milestone 12 (review): project code held back for want of consent. */
+  readonly #heldBack = new Set<string>();
   /** Added (round 5): its `initialPrompt`, until the first turn of a new session takes it. */
   #initialPrompt: string | null = null;
   /** The tools a subagent's subset is taken from: those offered before the agent tools. */
@@ -706,6 +711,8 @@ export class SessionRuntime {
     this.#team =
       init.dawg !== undefined && init.subagent === undefined ? (init.team ?? null) : null;
     this.#run = init.dawg !== undefined ? (init.run ?? this.#ownRun(init.unattended)) : null;
+    this.#unattended =
+      init.dawg !== undefined && init.run === undefined ? (init.unattended ?? null) : null;
     // Phase 6, milestone 3: a chat's confinement is its dawg's; a subagent's comes from its parent.
     const confinement = init.dawg?.confinement ?? init.confinement;
     this.#confined = confinement === undefined ? null : new ConfinedSession(confinement);
@@ -1443,6 +1450,11 @@ export class SessionRuntime {
         () => {
           const entry = this.#pending.get(restored.requestId);
           if (this.#closed || entry === undefined) return;
+          // Review: paused meanwhile, it does no more: its turn ends there, as an interrupt ends it.
+          if (this.#unattended?.stopWhenPaused?.() === true) {
+            this.interrupt();
+            return;
+          }
           this.#cancel(entry);
           restored.settle(NOBODY_ANSWERED);
           this.#carryOn();
@@ -1828,7 +1840,10 @@ export class SessionRuntime {
       // Review (round 8): told only now the prompt is accepted and the notes are written.
       workflowNotes.told();
       // The person's message ends the last skill's grants; a skill they ran grants its own.
-      this.#skills.startTurn(promptText(prompt.content) ?? "", options.invocation ?? null);
+      // Phase 6, milestone 12 (review): only words the person wrote name a skill only they may
+      // start: never a run's message, a teammate's, a wake or a prompt the model scheduled.
+      const said = personsWords(options) ? (promptText(prompt.content) ?? "") : "";
+      this.#skills.startTurn(said, options.invocation ?? null);
     } catch (error) {
       this.#busy = null;
       release();
@@ -3174,7 +3189,7 @@ export class SessionRuntime {
         }),
       contextWindow: () => this.#contextWindow(),
       // Project code in skills runs only with the person's approval (principle 3).
-      allows: (source) => ctx.trust.allows(source, this.projectDir),
+      allows: (source) => this.#allowsCode(source),
       // Added (Phase 4, round 4): PreSkillShellCommand hooks, `if` rules matched as for Bash.
       shellHooks: (load, signal) =>
         this.#hooks.preSkillShellCommand({
@@ -5240,7 +5255,11 @@ export class SessionRuntime {
       // Milestone 12 (review): the run waits on the person meanwhile, wherever the ask is raised.
       return await this.whileAsking(() => work(AbortSignal.any([signal, timeUp.signal])));
     } catch (error) {
-      if (timeUp.signal.aborted && !signal.aborted) throw late();
+      if (timeUp.signal.aborted && !signal.aborted) {
+        // Milestone 12 (review): paused meanwhile, a run nobody watches does no more.
+        if (this.#unattended?.stopWhenPaused?.() === true) this.interrupt();
+        throw late();
+      }
       throw error;
     } finally {
       clearTimeout(timer);
@@ -5260,6 +5279,24 @@ export class SessionRuntime {
       this.#asking -= 1;
       if (this.#asking === 0) for (const listener of [...this.#askingListeners]) listener();
     }
+  }
+
+  /**
+   * Phase 6, milestone 12 (review): project code (a skill's commands, an agent, a workflow) this
+   * session asked consent for and did not run, by the file that defines it, for a run's report.
+   */
+  heldBack(): string[] {
+    return [...this.#heldBack];
+  }
+
+  #allowsCode(source: CompatSource): Promise<boolean> {
+    return this.#heard(source, this.#ctx.trust.allows(source, this.projectDir));
+  }
+
+  async #heard(source: CompatSource, allowed: Promise<boolean>): Promise<boolean> {
+    const yes = await allowed;
+    if (!yes && this.#heldBack.size < 100) this.#heldBack.add(source.path);
+    return yes;
   }
 
   /** Phase 6, milestone 12 (review): whether an ask of this run waits on the person now. */
@@ -5634,7 +5671,7 @@ export class SessionRuntime {
       // Round 9 (review): its agents' request time and edits count in this session's totals.
       work: this.#work,
       priority: this.priority,
-      allows: (source) => ctx.trust.allows(source, this.projectDir),
+      allows: (source) => this.#allowsCode(source),
       effortLevels: () => this.#effortLevels(),
       // Round 5: the subagent model and effort variables, with the settings' env laid over.
       agentEnvironment: () => readAgentEnvironment({ ...process.env, ...this.#settings.env }),
@@ -5644,8 +5681,11 @@ export class SessionRuntime {
       // Phase 6, milestone 3: a dawg's session makes no worktree: git would run in its folders.
       worktreesOff: () => this.#confined?.worktreesOff() ?? null,
       allowsDefinition: (source, id) =>
-        ctx.trust.allowsDefinition?.(source, id, this.projectDir) ??
-        ctx.trust.allows(source, this.projectDir),
+        this.#heard(
+          source,
+          ctx.trust.allowsDefinition?.(source, id, this.projectDir) ??
+            ctx.trust.allows(source, this.projectDir),
+        ),
       workflowsOff: () => workflowsOff(this.#settings.files),
       // Round 8: the size guideline, ultracode and the keyword trigger, and consent for a
       // workflow the person saved into the project themselves.

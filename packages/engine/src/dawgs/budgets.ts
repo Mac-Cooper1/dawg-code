@@ -205,7 +205,7 @@ export interface HomeMeasure {
 }
 
 /** How far a walk of a home goes. */
-export const HOME_WALK = { entries: 50_000, ms: 10_000 } as const;
+export const HOME_WALK = { entries: 200_000, ms: 60_000 } as const;
 
 /**
  * Walks a home without following a link: what its files hold on disk, and each one's size and

@@ -542,12 +542,8 @@ export class DawgHandoffs {
     const { team } = host;
     const from = labelOf(sender);
     const asked = askedText(message);
-    const controller = new AbortController();
-    const forward = () => controller.abort();
-    if (ctx.signal.aborted) controller.abort();
-    else ctx.signal.addEventListener("abort", forward, { once: true });
-    const { signal } = controller;
     // Milestone 12: its run is a run, under the teammate's budgets: its day and its home first.
+    // Review: before anything is listened to, so a refusal leaves nothing attached.
     const account =
       (await team.account?.(
         teammate.id,
@@ -555,6 +551,11 @@ export class DawgHandoffs {
         message,
       )) ?? null;
     if (account !== null && "refused" in account) return text(account.refused, true);
+    const controller = new AbortController();
+    const forward = () => controller.abort();
+    if (ctx.signal.aborted) controller.abort();
+    else ctx.signal.addEventListener("abort", forward, { once: true });
+    const { signal } = controller;
     // The teammate's own limit on waiting, where the person set one.
     const minutes = teammate.budgets.askWaitMinutes;
     const waitMs = waitLimit(minutes === undefined ? host.waitMs : minutes * 60_000);
