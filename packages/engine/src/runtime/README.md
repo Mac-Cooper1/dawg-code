@@ -813,8 +813,9 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
   across dawgs. A paused dawg, or the settings' `pauseAll`, starts nothing.
 - **Admission.** Before a run starts, the day's runs and minutes (read back from `activity.jsonl`)
   and the home's size (`measureHome`, no link followed, bounded; a walk that stops at its bound
-  counts as over) are measured in the runner's look (`#admitted`), the home walked on its own and
-  holding no room. Over a limit the message stays in the inbox, the roster says why ("At today's
+  counts as over) are measured in the runner's look (`#admitted`), the home walked on its own,
+  holding no room, and only once there is room for the run; a walk serves until a run starts, and
+  for `walkFreshMs`. Over a limit the message stays in the inbox, the roster says why ("At today's
   limit…", "Needs you: no room in its home…"), and it is looked at again every `recheckMs`; after a
   walk that could not measure the whole home, after `walkWaitMs`, doubling to an hour. Settings with
   a `problem` start no run nobody watches (they fail closed); a handoff takes `DAWG_RUN_BUDGETS`.
