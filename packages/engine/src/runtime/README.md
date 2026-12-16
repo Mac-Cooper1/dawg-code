@@ -725,7 +725,8 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   mention), and UserPromptSubmit hooks get `dawg_run`. In every session, only words the person
   wrote are read for what they mention: a prompt a client sent, or a `/loop` run whose prompt is
   exactly the one the person gave; never one the model scheduled or wrote with ScheduleWakeup, a
-  bare `/loop`'s `loop.md`, a wake or a monitor's lines.
+  bare `/loop`'s `loop.md`, a wake or a monitor's lines. Milestone 12 (review): nor do any other
+  words name a skill only the person may start (`disable-model-invocation`).
 - **Asks.** Nothing is raised in a run itself. Its permission requests (and its subagents') go to
   the chat that started the chain, labelled `request.askedBy`; one unanswered after the wait limit
   (`limits.handoffWaitMs`, 60 minutes) is refused and the run goes on. An MCP server's request for
