@@ -4597,12 +4597,9 @@ export class SessionRuntime {
         ? {}
         : {
             askThePerson: (prepare, admit) => {
-              // Phase 6, milestone 6: a run's suggestion goes where its other asks go, the chat
-              // that started its chain, judged by that chat's mode and waiting no longer than them.
-              const run = this.#run;
-              if (run !== null && run.chain.target.mode() === "dontAsk") {
-                return Promise.resolve({ refused: HANDOFFS.dontSuggest });
-              }
+              // Phase 6, milestone 6 (last check): a run is offered no suggestion; one that comes
+              // anyway is refused in words, and no card is raised anywhere.
+              if (this.#run !== null) return Promise.resolve({ refused: HANDOFFS.noSuggestions });
               return askThePerson(
                 {
                   toolCallId,
@@ -4616,12 +4613,10 @@ export class SessionRuntime {
                     );
                   },
                   raise: (request) =>
-                    run === null
-                      ? this.#raise<PermissionResponse>(
-                          { kind: "permission", turnId, request },
-                          signal,
-                        )
-                      : this.#ask(request, turnId, signal),
+                    this.#raise<PermissionResponse>(
+                      { kind: "permission", turnId, request },
+                      signal,
+                    ),
                 },
                 prepare,
                 admit,
@@ -5061,7 +5056,9 @@ export class SessionRuntime {
     const mcp = (this.#confined?.now.mcp.length ?? 0) > 0 ? DAWG_MCP_TOOLS : [];
     // Milestone 6: DawgList and DawgSend, for the chat or run itself and never for what it starts.
     const team = this.#team === null ? [] : DawgHandoffs.tools;
-    this.#tools = [...dawg.tools([...own, ...agents, ...team]), ...mcp, ...PROPOSAL_TOOLS];
+    // Milestone 6 (last check): a teammate's run suggests nothing; it says so in its answer.
+    const proposals = this.#run === null ? PROPOSAL_TOOLS : [];
+    this.#tools = [...dawg.tools([...own, ...agents, ...team]), ...mcp, ...proposals];
     this.#toolMap = new Map(this.#tools.map((t) => [t.name, t] as const));
   }
 

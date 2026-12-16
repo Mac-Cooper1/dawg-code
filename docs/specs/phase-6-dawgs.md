@@ -920,7 +920,7 @@ What it settled:
   - A run's first-handoff card waits no longer than its other asks, and is refused while the chat that started the chain is in `dontAsk`.
   - A run waiting in two lines at once is an edge of each: a circle through either is seen.
   - "Show work" writes out what hides text in the sender's words.
-- **With making a dawg by asking (2026-12-15).** Asking merged first, so its `PermissionRequest.dawg` is the dawg proposed; the teammate who asks is `askedBy`, and handoffs' card type is `DawgHandoffAsk`. A teammate's suggestion goes where its other asks go: raised in the chat that started the chain with both fields, under the run's wait limit, and refused while that chat is in `dontAsk`.
+- **With making a dawg by asking (2026-12-15).** Asking merged first, so its `PermissionRequest.dawg` is the dawg proposed; the teammate who asks is `askedBy`, and handoffs' card type is `DawgHandoffAsk`. A teammate's run is not offered `DawgCreate` or `DawgEdit`, as it raises no questions or plans: it puts a suggestion in its answer, for the sender's chat to suggest if it agrees. A call that comes anyway is refused in words and raises no card (last check). The roster names a teammate's ask by the teammate before anything else the request carries.
 - **In the app.** The row and the card as the mockup shows them; "Show work" opens the run in the subagent panel, its first turn drawn as the sender's message; the Tasks pane's "Handed to teammates"; the roster's "Working for Rex", "Waiting for Scout" and "Needs you: hand work to Moose"; About's "May hand work to" (given at once, as the mode is); Settings → Dawgs with the hop limit and the sandbox's honest line.
 
 Left:

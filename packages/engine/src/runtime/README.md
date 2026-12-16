@@ -729,9 +729,9 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
 - **Asks.** Nothing is raised in a run itself. Its permission requests (and its subagents') go to
   the chat that started the chain, labelled `request.askedBy`; one unanswered after the wait limit
   (`limits.handoffWaitMs`, 60 minutes) is refused and the run goes on. An MCP server's request for
-  input goes there too, and so does a suggestion (`DawgCreate`, `DawgEdit`), with both `dawg` or
-  `dawgEdit` and `askedBy`, refused while that chat is in `dontAsk`; questions and plans are not
-  raised.
+  input goes there too; questions, plans and suggestions are not raised. A run is not offered
+  `DawgCreate` or `DawgEdit`: it puts a suggestion in its answer, and a call that comes anyway is
+  refused in words.
 - **The grant and the card.** A teammate the sender's record does not name in `grants.dawgs` raises
   `request.dawgGrant` in the chat that started the chain, from the tool itself: no rule, hook, mode or
   check sees it. "Always" writes the grant to the sender's record. Nobody to ask, or `dontAsk`:
