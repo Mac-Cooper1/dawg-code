@@ -619,7 +619,7 @@ export const RUNS = {
   formUnanswered: "fill in a form",
   hooksNotRun: (files: string) =>
     `Hooks in ${files} were not run: they wait for your approval. Open a chat with the dawg to review them.`,
-  /** Review: a skill's commands, an agent or a workflow its home defines, held for approval. */
+  /** Review: a skill's commands, a helper or a workflow its home defines, held for approval. */
   codeNotRun: (file: string) =>
     `Code in ${file} was not run: it waits for your approval. Open a chat with the dawg to review it.`,
   /** Review: a home with more in it than a walk measures counts as over its limit. */
