@@ -124,10 +124,10 @@ describe("what is refused in words", () => {
     expect(resultIn(h, chat.id, "none")).toContain(
       "There is no teammate @nobody. Your teammates are @scout, @biscuit.",
     );
-    // Milestone 14: one that does not wait is left in the teammate's inbox, and is no row here.
+    // Milestone 14: one that does not wait is left in the teammate's inbox, its row the only one.
     expect(resultIn(h, chat.id, "later")).toContain("Handed to Scout (@scout) without waiting");
     expect(resultIn(h, chat.id, "empty")).toContain("the message is empty");
-    expect(handoffsIn(h, chat.id)).toEqual([]);
+    expect(handoffsIn(h, chat.id).map((info) => info.toolCallId)).toEqual(["later"]);
   });
 
   it("hands nothing over in plan mode", async () => {

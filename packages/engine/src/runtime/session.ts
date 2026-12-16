@@ -1905,6 +1905,10 @@ export class SessionRuntime {
       command,
       ...(options.origin === undefined ? {} : { origin: options.origin }),
       ...(options.wake === true ? { wake: true } : {}),
+      // Phase 6, milestone 14: whose report woke it.
+      ...(options.wake === true && options.dawgWake !== undefined
+        ? { dawgWake: options.dawgWake }
+        : {}),
       ...(options.dawgRun === undefined ? {} : { dawgRun: options.dawgRun.run }),
       ...(options.dawgGroup === undefined ? {} : { group: options.dawgGroup.group }),
     });
@@ -4696,7 +4700,7 @@ export class SessionRuntime {
           return this.#withinRunWait(
             run,
             waiting,
-            (within) => there(request, within, this.#runLabel(run)),
+            (within) => there(request, within, this.#runLabel(run), run.chain.turnId),
             () => new NoOneToAskError(),
           );
         }
@@ -5304,12 +5308,13 @@ export class SessionRuntime {
       target: {
         sessionId: this.id,
         canAsk: () => this.#capabilities.permissionPrompts,
-        ask: (request, signal) =>
+        ask: (request, signal, turnId) =>
           this.#raise<PermissionResponse>(
-            { kind: "permission", turnId: turnOf(), request },
+            { kind: "permission", turnId: turnId ?? turnOf(), request },
             signal,
           ),
-        elicit: (request, signal, label) => this.#elicit(request, turnOf(), signal, label),
+        elicit: (request, signal, label, turnId) =>
+          this.#elicit(request, turnId ?? turnOf(), signal, label),
         // The person's own words in this session, for auto mode's check of the dawg's calls.
         personEvents: () => this.#log.all(),
         mode: () => this.#mode,
@@ -5359,7 +5364,8 @@ export class SessionRuntime {
     return this.#withinRunWait(
       run,
       signal,
-      (waiting) => run.chain.target.ask({ ...request, askedBy: run.label }, waiting),
+      (waiting) =>
+        run.chain.target.ask({ ...request, askedBy: run.label }, waiting, run.chain.turnId),
       () => new Error(HANDOFFS.nobodyAnswered(Math.round(run.waitMs / 60_000))),
     );
   }
@@ -5521,9 +5527,14 @@ export class SessionRuntime {
     const target: AskTarget = this.#run?.chain.target ?? {
       sessionId: this.id,
       canAsk: () => this.#capabilities.permissionPrompts,
-      ask: (request, signal) =>
-        this.#raise<PermissionResponse>({ kind: "permission", turnId: turnOf(), request }, signal),
-      elicit: (request, signal, label) => this.#elicit(request, turnOf(), signal, label),
+      // Milestone 14: under the chain's turn, which a Workflow's step may outlive.
+      ask: (request, signal, turnId) =>
+        this.#raise<PermissionResponse>(
+          { kind: "permission", turnId: turnId ?? turnOf(), request },
+          signal,
+        ),
+      elicit: (request, signal, label, turnId) =>
+        this.#elicit(request, turnId ?? turnOf(), signal, label),
       // Milestone 7: a member session's chains read the person's messages in its group chat.
       personEvents: () => this.#member?.personEvents() ?? this.#log.all(),
       // Review: the first-handoff card brought back after a restart, for the same teammate.

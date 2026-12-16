@@ -20,6 +20,11 @@ export async function startRuns(
     walkWaitMs?: number;
     walkFreshMs?: number;
     measure?: (home: string, limits: { entries: number; ms: number }) => Promise<HomeMeasure>;
+    /**
+     * Milestone 14: background work runs beside the person's own at once, rather than half a
+     * minute after their last request: a run a chat left in an inbox starts while the test waits.
+     */
+    share?: boolean;
   } = {},
 ): Promise<ChatHarness> {
   const h = await startChats([], {
@@ -38,6 +43,7 @@ export async function startRuns(
         walkFreshMs: options.walkFreshMs ?? 50,
         ...(options.measure === undefined ? {} : { measure: options.measure }),
       },
+      ...(options.share === true ? { backgroundWork: { behaviour: () => "share" as const } } : {}),
       ...(options.sandbox === false
         ? {
             sandboxAvailability: () => ({

@@ -689,6 +689,9 @@ export const NO_WAIT = {
     `${name} could not be handed the work, so nothing was handed over: ${why}`,
   noInbox:
     "Work cannot be handed over without waiting here. Call DawgSend again without wait, and wait for the answer.",
+  /** A row's line while the run waits on the person's answer in its own transcript. */
+  waitsOnPerson: (name: string) => `Waiting for the person in ${name}'s run`,
+  noReport: "It ended without a report.",
 
   // What the teammate is told, before the message. --------------------------------------------------
   fromTeammate: (from: { name: string; handle: string }) =>

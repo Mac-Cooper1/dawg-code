@@ -92,6 +92,17 @@ export const SubagentDawgSchema = DawgLabelSchema.extend({
   from: DawgLabelSchema,
   /** What it was asked, as the sender wrote it, cut at `askedCharacters`. */
   asked: z.string().max(DAWG_CHAIN_LIMITS.askedCharacters + 1),
+  /**
+   * Added (milestone 14): a handoff that did not wait (`SubagentInfo.background`): its run's id in
+   * the teammate's inbox and activity, as `dawg.runs` and `dawg.run.updated` give it. While the run
+   * waits in the inbox (`status` queued), `sessionId` is this id: it has no session to replay yet.
+   */
+  runId: z
+    .string()
+    .regex(/^r-[0-9a-z]{12}$/)
+    .optional(),
+  /** Added (milestone 14): while its run waits in the inbox, the runs ahead of it there. */
+  ahead: z.number().int().nonnegative().optional(),
 });
 export type SubagentDawg = z.infer<typeof SubagentDawgSchema>;
 

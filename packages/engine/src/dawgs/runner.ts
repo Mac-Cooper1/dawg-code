@@ -169,6 +169,8 @@ export class DawgRunner {
   readonly #homeWalk: { entries: number; ms: number };
   readonly #keepMs: number;
   readonly #held = new Map<string, Held>();
+  /** Milestone 14: by dawg, who follows its runs: the rows of handoffs that did not wait. */
+  readonly #followers = new Map<string, Set<() => void>>();
   /**
    * Review: dawgs whose messages wait at a limit (a day's, or the room in their home), until when
    * they are looked at again: their messages are never dropped.
@@ -249,6 +251,41 @@ export class DawgRunner {
     this.#tell(dawgId, info);
     void this.look();
     return info;
+  }
+
+  /**
+   * Milestone 14: `listener` hears each time a run of this dawg is sent, starts, waits, goes on or
+   * ends here, until the function returned is called.
+   */
+  follow(dawgId: string, listener: () => void): () => void {
+    const set = this.#followers.get(dawgId) ?? new Set<() => void>();
+    set.add(listener);
+    this.#followers.set(dawgId, set);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0 && this.#followers.get(dawgId) === set) this.#followers.delete(dawgId);
+    };
+  }
+
+  /**
+   * Milestone 14: where one run of a dawg is now, and while it waits in the inbox, how many runs
+   * are ahead of it there; null when it is not among the dawg's runs. Never throws.
+   */
+  async place(dawgId: string, runId: string): Promise<{ run: DawgRunInfo; ahead: number } | null> {
+    const runs = await this.runs(dawgId).catch(() => [] as DawgRunInfo[]);
+    const run = runs.find((r) => r.runId === runId);
+    if (run === undefined) return null;
+    const ahead =
+      run.status !== "queued"
+        ? 0
+        : runs.filter(
+            (r) =>
+              r.runId !== runId &&
+              (r.status === "working" ||
+                r.status === "waiting" ||
+                (r.status === "queued" && r.sentAt <= run.sentAt)),
+          ).length;
+    return { run, ahead };
   }
 
   /** `dawg.runs`: in the inbox, at work, then ended, newest first in each. */
@@ -1111,6 +1148,13 @@ export class DawgRunner {
 
   #tell(dawgId: string, info: DawgRunInfo): void {
     this.#host.roster.runUpdated(dawgId, info);
+    for (const listener of [...(this.#followers.get(dawgId) ?? [])]) {
+      try {
+        listener();
+      } catch {
+        // One failing follower must not keep the others from hearing.
+      }
+    }
   }
 }
 

@@ -41,6 +41,7 @@ import {
   type Dawg,
   type DawgLabel,
   type DawgRun,
+  type DawgRunInfo,
   type ElicitationResponse,
   type PermissionMode,
   type PermissionRequest,
@@ -99,7 +100,15 @@ const KEPT_CHAINS = 32;
 export interface AskTarget {
   readonly sessionId: string;
   canAsk(): boolean;
-  ask(request: PermissionRequest, signal: AbortSignal): Promise<PermissionResponse>;
+  /**
+   * `turnId` (milestone 14): the turn of the chain the ask is for, when that turn may have ended
+   * (a Workflow's step goes on after it): the ask is raised under it.
+   */
+  ask(
+    request: PermissionRequest,
+    signal: AbortSignal,
+    turnId?: string | null,
+  ): Promise<PermissionResponse>;
   /** Second look: the chat's mode now, by which its chain's cards are judged. */
   mode(): PermissionMode;
   /**
@@ -119,6 +128,7 @@ export interface AskTarget {
     request: ElicitationRequest,
     signal: AbortSignal,
     label: SubagentLabel,
+    turnId?: string | null,
   ): Promise<ElicitationResponse>;
   /** The events holding the person's messages, for auto mode's check of a run's calls. */
   personEvents(): readonly LoggedEvent[];
@@ -134,6 +144,11 @@ export interface Chain {
   /** How far it may reach, and how many handoffs it may make, as they were when it began. */
   readonly hops: number;
   readonly most: number;
+  /**
+   * Milestone 14: the turn it is of, under which its asks are raised in its chat, also once that
+   * turn has ended (a Workflow's steps go on after it). Absent for a run nobody watches.
+   */
+  readonly turnId?: string | null;
 }
 
 /** What a run's session is given: where its asks go, and the chain it is part of. */
@@ -193,7 +208,18 @@ export interface HandoffTeam {
    * Milestone 14: leaves a handoff that does not wait in the teammate's inbox, with its chain, for
    * the runner to run as the teammate's own. Absent: nothing can be left from here.
    */
-  leave?(teammateId: string, message: string, run: DawgRun, handoff: InboxHandoff): Promise<void>;
+  leave?(
+    teammateId: string,
+    message: string,
+    run: DawgRun,
+    handoff: InboxHandoff,
+  ): Promise<DawgRunInfo>;
+  /** Milestone 14: hears of each change to a dawg's runs, until the function returned is called. */
+  followRuns?(dawgId: string, listener: () => void): () => void;
+  /** Milestone 14: where a run left in a dawg's inbox is now, and the runs ahead of it; or null. */
+  runPlace?(dawgId: string, runId: string): Promise<{ run: DawgRunInfo; ahead: number } | null>;
+  /** A run's live session, while one is open here. */
+  runOf?(sessionId: string): SessionRuntime | undefined;
   /**
    * Milestone 14: the reports of work a session handed over without waiting that ended while it
    * was closed here, for its next turn; each taken once.
@@ -317,6 +343,8 @@ export class DawgHandoffs {
   readonly #chains = new Map<string | null, Promise<Chain>>();
   #next = 1;
   #closing = false;
+  /** Milestone 14: the rows of handoffs that did not wait whose runs are followed, by row. */
+  readonly #following = new Map<string, () => void>();
   /**
    * What a call does before its run, one call at a time in the order they came: the checks, and
    * the person's card. So of the calls of one reply, the first are handed over when a limit
@@ -338,7 +366,13 @@ export class DawgHandoffs {
       this.#next = Math.max(this.#next, number + 1);
       const handoff: Handoff = { info, controller: null, progress: null };
       this.#handoffs.set(info.agentId, handoff);
-      if (info.status === "queued" || info.status === "running") {
+      const going = info.status === "queued" || info.status === "running";
+      // Milestone 14: one that did not wait went on without this session: it is followed again.
+      if (going && info.background && info.dawg?.runId !== undefined) {
+        this.#followLeft(handoff);
+        continue;
+      }
+      if (going) {
         this.#update(handoff, {
           status: "stopped",
           queuePosition: null,
@@ -373,6 +407,8 @@ export class DawgHandoffs {
   close(): void {
     this.#closing = true;
     for (const { controller } of this.#handoffs.values()) controller?.abort();
+    // Milestone 14: runs that did not wait go on; only this session stops following them.
+    for (const stop of [...this.#following.values()]) stop();
   }
 
   // The tools -------------------------------------------------------------------------------------
@@ -411,7 +447,7 @@ export class DawgHandoffs {
     const { chain, sender, teammate, message, notes, consent } = prepared;
     // Milestone 14: checked, and asked about, exactly as one that waits; then left in the inbox.
     if (input.wait === false && sender !== null) {
-      return this.#leave(chain, sender, teammate, message, notes, consent);
+      return this.#leave(number, call, chain, sender, teammate, message, notes, consent);
     }
     return this.#handOff(number, chain, sender, teammate, message, call, notes, { handoff: null });
   }
@@ -554,6 +590,7 @@ export class DawgHandoffs {
       .then(
         (hops): Chain => ({
           target: host.target,
+          turnId,
           // Milestone 14: a coding session is no dawg of the chain's.
           dawgs: new Set(self === null ? [] : [self.id]),
           handoffs: 0,
@@ -612,7 +649,7 @@ export class DawgHandoffs {
           ? (target.restored?.(ctx.toolCallId, teammate.id, sender.id) ?? null)
           : null;
       if (restored !== null) answer = await restored(ctx.signal);
-      else if (link === null) answer = await target.ask(request, ctx.signal);
+      else if (link === null) answer = await target.ask(request, ctx.signal, chain.turnId);
       else {
         // Second look: a run's card waits no longer than its other asks.
         const late = new AbortController();
@@ -621,7 +658,7 @@ export class DawgHandoffs {
         try {
           // Milestone 12 (review): the run waits on the person meanwhile; its minutes stop.
           answer = await host.session.whileAsking(() =>
-            target.ask(request, AbortSignal.any([ctx.signal, late.signal])),
+            target.ask(request, AbortSignal.any([ctx.signal, late.signal]), chain.turnId),
           );
         } catch (error) {
           if (late.signal.aborted && !ctx.signal.aborted) {
@@ -665,6 +702,8 @@ export class DawgHandoffs {
    * and the sender hears when it ends.
    */
   async #leave(
+    number: number,
+    call: Call,
     chain: Chain,
     sender: DawgRecord,
     teammate: DawgRecord,
@@ -675,12 +714,11 @@ export class DawgHandoffs {
     const host = this.#host;
     const { team } = host;
     if (team.leave === undefined) return text(NO_WAIT.noInbox, true);
-    const run: DawgRun = {
-      cause: "handoff",
-      from: { ...labelOf(sender), sessionId: host.sessionId },
-    };
+    const from = labelOf(sender);
+    const run: DawgRun = { cause: "handoff", from: { ...from, sessionId: host.sessionId } };
+    let left: DawgRunInfo;
     try {
-      await team.leave(teammate.id, message, run, {
+      left = await team.leave(teammate.id, message, run, {
         depth: (host.link?.depth ?? 0) + 1,
         hops: chain.hops,
         most: chain.most,
@@ -692,9 +730,145 @@ export class DawgHandoffs {
       const why = error instanceof Error ? error.message : String(error);
       return text(NO_WAIT.notLeft(teammate.name, why), true);
     }
+    // Its row, as a background subagent's: in the inbox, at work, then its report. Until its run
+    // starts it has no session: `sessionId` is the run's id there.
+    const handoff: Handoff = {
+      controller: null,
+      progress: null,
+      info: {
+        agentId: `handoff-${number}`,
+        sessionId: left.runId,
+        agentType: "dawg",
+        description: visibleLine(message, 120),
+        toolCallId: call.toolCallId,
+        turnId: host.activeTurnId(),
+        fork: false,
+        background: true,
+        status: "queued",
+        queuePosition: null,
+        worktree: null,
+        startedAt: host.now(),
+        endedAt: null,
+        toolUses: 0,
+        activity: null,
+        result: null,
+        error: null,
+        dawg: {
+          ...labelOf(teammate),
+          handle: teammate.handle,
+          from,
+          asked: askedText(message),
+          runId: left.runId,
+        },
+      },
+    };
+    this.#handoffs.set(handoff.info.agentId, handoff);
+    this.#emit(handoff);
+    this.#followLeft(handoff);
     const output = text(NO_WAIT.left(teammate.name, teammate.handle));
     if (notes.length === 0) return output;
     return { ...output, content: [...output.content, { type: "text", text: notes.join(" ") }] };
+  }
+
+  /**
+   * Milestone 14: a row of a handoff that did not wait follows its run, wherever the runner has it:
+   * its place in the inbox, its steps while it works, and its report. It stops when the run has
+   * ended, or this session closes; one brought back after a restart follows it again.
+   */
+  #followLeft(handoff: Handoff): void {
+    const { team } = this.#host;
+    const dawg = handoff.info.dawg;
+    const runId = dawg?.runId;
+    if (dawg === undefined || runId === undefined || this.#closing) return;
+    if (team.followRuns === undefined || team.runPlace === undefined) return;
+    const place = team.runPlace.bind(team);
+    let live: { sessionId: string; stop(): void } | null = null;
+    let looking: Promise<void> = Promise.resolve();
+    let over = false;
+    const stop = () => {
+      over = true;
+      unfollow();
+      live?.stop();
+      live = null;
+      this.#following.delete(handoff.info.agentId);
+    };
+    const look = () => {
+      looking = looking.then(async () => {
+        if (over) return;
+        const now = await place(dawg.id, runId).catch(() => null);
+        if (over) return;
+        if (now === null) {
+          // Gone from the teammate's runs (the teammate deleted): it will not end otherwise.
+          this.#end(handoff, { status: "stopped" });
+          stop();
+          return;
+        }
+        const { run, ahead } = now;
+        if (run.status === "queued") {
+          if (handoff.info.dawg?.ahead !== ahead || handoff.info.status !== "queued") {
+            this.#update(handoff, {
+              status: "queued",
+              dawg: { ...dawg, ahead },
+            });
+          }
+          return;
+        }
+        if (run.status === "working" || run.status === "waiting") {
+          const sessionId = run.sessionId ?? handoff.info.sessionId;
+          const activity =
+            run.status === "waiting" ? NO_WAIT.waitsOnPerson(dawg.name) : handoff.info.activity;
+          if (live?.sessionId !== sessionId) {
+            live?.stop();
+            live = this.#watchSteps(handoff, sessionId);
+          }
+          this.#update(handoff, {
+            status: "running",
+            sessionId,
+            activity,
+            dawg: withoutAhead(dawg),
+          });
+          return;
+        }
+        // Ended: its report is the row's end.
+        const report = run.report;
+        const sessionId = run.sessionId ?? handoff.info.sessionId;
+        const done = { sessionId, dawg: withoutAhead(dawg), toolUses: handoff.info.toolUses };
+        if (report === null || report.outcome === "stopped") {
+          this.#update(handoff, done);
+          this.#end(handoff, { status: "stopped" });
+        } else if (report.outcome === "failed") {
+          this.#update(handoff, done);
+          this.#end(handoff, { status: "failed", error: report.why ?? NO_WAIT.noReport });
+        } else {
+          this.#update(handoff, done);
+          this.#end(handoff, {
+            status: "completed",
+            result: report.answer ?? report.why ?? HANDOFFS.noAnswer(dawg.name),
+            ...(report.outcome === "limit" ? { limit: true } : {}),
+          });
+        }
+        stop();
+      });
+    };
+    const unfollow = team.followRuns(dawg.id, look);
+    this.#following.set(handoff.info.agentId, stop);
+    look();
+  }
+
+  /** Milestone 14: a run the runner holds, while it works here: its steps, for its row. */
+  #watchSteps(handoff: Handoff, sessionId: string): { sessionId: string; stop(): void } {
+    const run = this.#host.team.runOf?.(sessionId);
+    if (run === undefined) return { sessionId, stop: () => {} };
+    const cwd = run.cwd;
+    const stop = run.subscribe((event) => {
+      if (event.event !== "tool.started" || handoff.info.status !== "running") return;
+      const payload = event.payload as unknown as { toolName: string; input: unknown };
+      this.#update(handoff, {
+        toolUses: handoff.info.toolUses + 1,
+        activity: activityOf(payload.toolName, payload.input, cwd),
+      });
+    });
+    return { sessionId, stop };
   }
 
   // The run ---------------------------------------------------------------------------------------
@@ -1123,4 +1297,10 @@ function makeDawgSendTool(): AnyTool {
       return handoffs.send(input, ctx);
     },
   };
+}
+
+/** A row's teammate once its run has left the inbox: no place in it to say. */
+function withoutAhead(dawg: NonNullable<SubagentInfo["dawg"]>): NonNullable<SubagentInfo["dawg"]> {
+  const { ahead: _ahead, ...rest } = dawg;
+  return rest;
 }
