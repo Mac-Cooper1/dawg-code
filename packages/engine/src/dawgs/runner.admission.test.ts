@@ -165,6 +165,59 @@ describe("what holds runs back (review)", () => {
     expect((await reportOf(h, rex, forRex.runId)).report.answer).toBe("Rex's answer.");
   });
 
+  it("walks no home while there is no room for its run (last check)", async () => {
+    let walks = 0;
+    let rexHome = "";
+    h = await startRuns({
+      slots: 1,
+      measure: (home, limits) => {
+        if (home === rexHome) walks += 1;
+        return measureHome(home, limits);
+      },
+    });
+    const { rex, scout } = await two();
+    rexHome = h.of(rex, "home");
+    laneFor(h, "scout", "scout", endless);
+    laneFor(h, "rex", "rex", text("Rex's answer."));
+    const long = await h.engine.runner.send(scout, "Long work.");
+    await runBecomes(h.engine, scout, long.runId, (run) => run.status === "working");
+    const forRex = await h.engine.runner.send(rex, "Small job.");
+    await vi.waitFor(async () =>
+      expect(await stateOf(rex)).toMatchObject({ state: "waiting-for-model" }),
+    );
+    for (let i = 0; i < 5; i += 1) await looks();
+    expect(walks).toBe(0);
+    await h.engine.runner.stop(scout, long.runId);
+    expect((await reportOf(h, rex, forRex.runId)).report.answer).toBe("Rex's answer.");
+    expect(walks).toBe(1);
+  });
+
+  it("keeps a walk of a home until a run starts, and walks again only once it is stale (last check)", async () => {
+    let walks = 0;
+    let rexHome = "";
+    h = await startRuns({
+      walkFreshMs: 60_000,
+      measure: (home, limits) => {
+        if (home === rexHome) walks += 1;
+        return measureHome(home, limits);
+      },
+    });
+    const rex = await h.make();
+    rexHome = h.of(rex, "home");
+    await h.engine.dawgs.store.update(rex, { budgets: { homeBytes: 1000 } });
+    await mkdir(rexHome, { recursive: true });
+    await writeFile(path.join(rexHome, "big.bin"), Buffer.alloc(64 * 1024, 1));
+    await h.engine.runner.send(rex, "Tidy up.");
+    await vi.waitFor(async () =>
+      expect((await stateOf(rex))?.stateDetail).toContain("no room in its home"),
+    );
+    // Looked at again many times over (`recheckMs` is 50 ms), and walked no more while the walk is
+    // fresh: nothing to wait for, so the looks go on for a while.
+    const until = Date.now() + 500;
+    while (Date.now() < until) await looks();
+    expect(walks).toBe(1);
+  });
+
   it("walks a home too big to measure again only after waits that grow, saying why throughout (second look)", async () => {
     const walks: number[] = [];
     let rexHome = "";

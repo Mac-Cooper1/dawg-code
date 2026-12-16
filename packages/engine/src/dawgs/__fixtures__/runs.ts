@@ -18,6 +18,7 @@ export async function startRuns(
     sandbox?: boolean;
     homeWalk?: { entries: number; ms: number };
     walkWaitMs?: number;
+    walkFreshMs?: number;
     measure?: (home: string, limits: { entries: number; ms: number }) => Promise<HomeMeasure>;
   } = {},
 ): Promise<ChatHarness> {
@@ -34,6 +35,7 @@ export async function startRuns(
         keepMs: 200,
         ...(options.homeWalk === undefined ? {} : { homeWalk: options.homeWalk }),
         ...(options.walkWaitMs === undefined ? {} : { walkWaitMs: options.walkWaitMs }),
+        walkFreshMs: options.walkFreshMs ?? 50,
         ...(options.measure === undefined ? {} : { measure: options.measure }),
       },
       ...(options.sandbox === false

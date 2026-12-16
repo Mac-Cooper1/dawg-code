@@ -100,6 +100,11 @@ export interface RunnerOptions {
    * again, the first time; it doubles each time after, up to an hour. Default two minutes.
    */
   walkWaitMs?: number;
+  /**
+   * Last check: how long a walk of a home serves, kept until a run starts, before the home is
+   * walked again. Default three minutes.
+   */
+  walkFreshMs?: number;
   /** For tests: how a home is walked (`measureHome`). */
   measure?: (home: string, limits: { entries: number; ms: number }) => Promise<HomeMeasure>;
 }
@@ -111,6 +116,8 @@ const RECHECK_MS = 10_000;
 /** Second look: the first wait after a home too big to measure, and the longest. */
 const WALK_WAIT_MS = 2 * 60_000;
 const WALK_WAIT_MAX_MS = 60 * 60_000;
+/** Last check: how long a walk of a home serves before the home is walked again. */
+const WALK_FRESH_MS = 3 * 60_000;
 
 /** How a run ended, for its line in the activity. */
 type Ended = Pick<ActivityLine, "sessionId" | "startedAt" | "endedAt" | "report">;
@@ -156,7 +163,9 @@ export class DawgRunner {
    */
   readonly #blocked = new Map<string, number>();
   /** Second look: each dawg's walk of its home before a run, one at a time, and what it found. */
-  readonly #walks = new Map<string, { done: HomeMeasure | null }>();
+  readonly #walks = new Map<string, { done: HomeMeasure | null; at: number }>();
+  /** Last check: how long a walk's result serves before the home is walked again. */
+  readonly #walkFreshMs: number;
   /** Second look: how long a dawg whose home was too big to measure waited last. */
   readonly #walkWaits = new Map<string, number>();
   readonly #walkWaitMs: number;
@@ -180,6 +189,7 @@ export class DawgRunner {
     this.#homeWalk = options.homeWalk ?? HOME_WALK;
     this.#keepMs = options.keepMs ?? KEEP_MS;
     this.#walkWaitMs = options.walkWaitMs ?? WALK_WAIT_MS;
+    this.#walkFreshMs = options.walkFreshMs ?? WALK_FRESH_MS;
     this.#measure = options.measure ?? measureHome;
   }
 
@@ -520,6 +530,11 @@ export class DawgRunner {
         }
         // At a limit: its messages wait, and the roster says why, until the next look at it.
         if ((this.#blocked.get(dawgId) ?? 0) > Date.now()) continue;
+        // Last check: no walk of its home starts while there is no room for its run anyway.
+        if (this.#busy() >= this.#slots) {
+          chats.queued(dawgId, { state: "waiting-for-model", stateDetail: CHAT.inLine });
+          continue;
+        }
         // Second look: the day's budgets and the home's size come first, the home measured on its
         // own, holding no room on the model and never twice at once.
         measured = await this.#admitted(dawgId, record, settings);
@@ -573,13 +588,19 @@ export class DawgRunner {
       });
       return null;
     }
-    const walk = this.#walks.get(dawgId);
+    // Last check: a walk's result is kept until a run starts, and walked again only once stale.
+    let walk = this.#walks.get(dawgId);
+    if (walk?.done != null && Date.now() - walk.at > this.#walkFreshMs) {
+      this.#walks.delete(dawgId);
+      walk = undefined;
+    }
     if (walk === undefined) {
-      const started: { done: HomeMeasure | null } = { done: null };
+      const started: { done: HomeMeasure | null; at: number } = { done: null, at: 0 };
       this.#walks.set(dawgId, started);
       void this.#measure(`${this.#host.store.folder(dawgId)}/${HOME_DIR}`, this.#homeWalk)
         .then((measured) => {
           started.done = measured;
+          started.at = Date.now();
         })
         .catch(() => {
           this.#walks.delete(dawgId);
@@ -588,9 +609,10 @@ export class DawgRunner {
       return null;
     }
     if (walk.done === null) return null;
-    this.#walks.delete(dawgId);
     const measured = walk.done;
     if (!measured.complete) {
+      // Walked again when its wait is over, whatever the age of this one.
+      this.#walks.delete(dawgId);
       // A home too big to measure is looked at again after minutes that grow each time.
       const last = this.#walkWaits.get(dawgId);
       const wait = last === undefined ? this.#walkWaitMs : Math.min(last * 2, WALK_WAIT_MAX_MS);
@@ -654,6 +676,8 @@ export class DawgRunner {
     };
     this.#held.set(dawgId, held);
     this.#host.chats.queued(dawgId, null);
+    // Its home changes from now on: the next run's is walked afresh.
+    this.#walks.delete(dawgId);
     held.done = this.#run(held)
       .catch(() => {})
       .finally(async () => {
