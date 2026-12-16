@@ -914,6 +914,12 @@ What it settled:
   - Chains that cross no longer wait for each other: a run at work holds its dawg's line, and a handoff whose wait would close a circle of lines is refused at once.
   - `DawgList` gives each teammate's state, never the line of what it is doing.
   - The first-handoff card brought back after a restart is answered as itself; a teammate's ask is never brought back, its run being gone.
+- **Second look (2026-12-15),** kept in the same tests:
+  - Only words the person wrote are read for what they mention: a prompt a client sent, or a scheduled one the person made with `/loop`. Never a prompt the model scheduled with `CronCreate` (durable ones too), a wake, a monitor's lines or a run. **This changes coding sessions** for prompts the model scheduled, and only those. A task's `loop` kind already says the person made it, so no field was added: a task without one is the model's.
+  - A card brought back after a restart is taken only by the chat's own call of its id, from the same sender to the same teammate; one its call does not take goes, granting nothing.
+  - A run's first-handoff card waits no longer than its other asks, and is refused while the chat that started the chain is in `dontAsk`.
+  - A run waiting in two lines at once is an edge of each: a circle through either is seen.
+  - "Show work" writes out what hides text in the sender's words.
 - **In the app.** The row and the card as the mockup shows them; "Show work" opens the run in the subagent panel, its first turn drawn as the sender's message; the Tasks pane's "Handed to teammates"; the roster's "Working for Rex", "Waiting for Scout" and "Needs you: hand work to Moose"; About's "May hand work to" (given at once, as the mode is); Settings → Dawgs with the hop limit and the sandbox's honest line.
 
 Left:

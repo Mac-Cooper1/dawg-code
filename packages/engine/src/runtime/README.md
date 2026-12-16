@@ -701,7 +701,9 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   says whose words follow, and `turn.started.dawgRun` marks it; that turn begins as holding text
   from outside, and auto mode's check reads the person's messages of the chat that started the
   chain, never the run's prompt. Nothing the prompt names is read into it (review: an `@server:`
-  mention), and UserPromptSubmit hooks get `dawg_run`.
+  mention), and UserPromptSubmit hooks get `dawg_run`. In every session, only words the person
+  wrote are read for what they mention: a prompt a client sent, or one scheduled with `/loop`;
+  never one the model scheduled, a wake or a monitor's lines.
 - **Asks.** Nothing is raised in a run itself. Its permission requests (and its subagents') go to
   the chat that started the chain, labelled `request.dawg`; one unanswered after the wait limit
   (`limits.handoffWaitMs`, 60 minutes) is refused and the run goes on. An MCP server's request for
