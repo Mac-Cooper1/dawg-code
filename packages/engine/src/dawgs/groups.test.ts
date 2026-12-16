@@ -5,10 +5,11 @@
  * ends them. Each member speaks in a session of its own.
  */
 import { readdir, readFile } from "node:fs/promises";
-import { text } from "@dawg/mock-model";
+import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import { personMessages } from "../permissions/auto/input.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
+import { SandboxHost } from "../sandbox/runtime.ts";
 import { type ChatHarness, startChats, systemOf } from "./__fixtures__/chats.ts";
 import {
   goOn,
@@ -24,6 +25,8 @@ import {
 } from "./__fixtures__/groups.ts";
 
 let h: ChatHarness;
+/** A confined dawg's file tools work only in the sandbox; some machines (CI's Linux) have none. */
+const sandboxRuns = new SandboxHost().availability().available;
 afterEach(async () => {
   expect(h.problems).toEqual([]);
   await h.close();
@@ -46,6 +49,11 @@ describe("who speaks in a group chat", () => {
       (await readFile(h.of(rex, "chats", `${memberId}.jsonl`), "utf8")).split("\n")[0] ?? "",
     );
     expect(meta.dawg).toEqual({ id: rex, kind: "member" });
+    // Nobody opens it, nor the group chat, as a session; Rex's chats do not list it.
+    await expect(h.engine.resumeSession(memberId)).rejects.toThrow();
+    await expect(h.engine.resumeSession(chat.id)).rejects.toThrow();
+    await expect(h.engine.forkSession(memberId)).rejects.toThrow();
+    expect(await h.engine.chats.list(rex, true)).toEqual([]);
     const started = h.ofType(chat.id, "message.started")[0] as LoggedEvent;
     expect(started.payload.dawg).toEqual({
       id: rex,
@@ -236,6 +244,30 @@ describe("a group chat over time", () => {
     expect(toldIn(requestsOf(h, "rex").at(-1))).toContain(
       "Since your last turn here you spoke in group chats",
     );
+  });
+
+  it("says a change to memory was made in the group chat", async () => {
+    h = await startChats();
+    const { chat, rex, group } = await makeGroup(h);
+    lane(
+      h,
+      "rex",
+      toolCall("Write", {
+        file_path: h.of(rex, "memory", "MEMORY.md"),
+        content: "- Release notes go out on Fridays.\n",
+      }),
+      text("Noted for next time."),
+    );
+    await talk(h, chat, "Remember: release notes go out on Fridays.");
+    // A dawg's file tools write only in its sandbox; where there is none, nothing was written.
+    if (!sandboxRuns) return;
+    const { changes } = await h.engine.chats.memory.view(rex);
+    const memberSession = turns(h, chat)[0]?.sessionId;
+    expect(changes[0]).toMatchObject({
+      line: "Release notes go out on Fridays.",
+      chat: { sessionId: memberSession, title: "Group chat: Release" },
+      group: { id: group.id, name: "Release" },
+    });
   });
 
   it("starts a member added later from the group's note and the last lines", async () => {
