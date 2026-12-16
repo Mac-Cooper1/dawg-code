@@ -813,9 +813,11 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
   across dawgs. A paused dawg, or the settings' `pauseAll`, starts nothing.
 - **Admission.** Before a run starts, the day's runs and minutes (read back from `activity.jsonl`)
   and the home's size (`measureHome`, no link followed, bounded; a walk that stops at its bound
-  counts as over) are measured. Over a limit the message stays in the inbox, the roster says why
-  ("At today's limit…", "Needs you: no room in its home…"), and it is looked at again every
-  `recheckMs`. Settings with a `problem` start no run (they fail closed), a handoff's neither.
+  counts as over) are measured in the runner's look (`#admitted`), the home walked on its own and
+  holding no room. Over a limit the message stays in the inbox, the roster says why ("At today's
+  limit…", "Needs you: no room in its home…"), and it is looked at again every `recheckMs`; after a
+  walk that could not measure the whole home, after `walkWaitMs`, doubling to an hour. Settings with
+  a `problem` start no run nobody watches (they fail closed); a handoff takes `DAWG_RUN_BUDGETS`.
 - **The run** is a session of the dawg in its `runs/` (`DawgChats.openUnattended`, meta `dawg:
   {id, kind: "run"}`), background work on the model, held by the runner and in no connection's open
   sessions. It is opened with `RuntimeInit.unattended`: the session is the first of its own chain
@@ -833,11 +835,12 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
   (`DawgSettings.budgets`), else `DAWG_RUN_BUDGETS`. `RunMeter` counts minutes while the turn works
   with the model and no ask of it waits (`session.asking`, `whileAsking`, an ask raised in the run
   or in the chat that started its chain), and always while work it started goes on beside its turn
-  (`session.workingBeside`: a background command or monitor, a subagent, a workflow), which also
-  keeps its room. Tokens are prompt plus written, cached free; at a limit the turn is interrupted.
+  (`session.workingBeside`: a background command or monitor, a subagent, a workflow, one that waits
+  on the person left out), which also keeps its room. Tokens are prompt plus written, cached free; at a limit the turn is interrupted.
   Its minutes are kept as it goes (`keepMs`). They cover a handoff's run too
   (`HandoffTeam.account`): refused while the teammate's day or home is over, stopped at its minutes
-  or tokens, reported.
+  or tokens, reported. A member's turn in a group chat is measured against its dawg's minutes and
+  tokens in a turn too (`DawgChats.meterTurn`), and is no run: no day's count, no report.
 - **Paused.** While its dawg is paused or "Pause all" is on, a run that waits keeps only its ask
   open: an answer carries it on; a wait that runs out ends its turn (`UnattendedRun.stopWhenPaused`).
 - **Closing.** A run waiting on the person when the engine closes is let go as it is (its work so far
