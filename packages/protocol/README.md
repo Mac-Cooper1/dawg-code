@@ -289,8 +289,10 @@ that called `dawg.watch`, whoever made the change: another connection, or anothe
 | `dawg.group.updated` | A group chat was made, or it changed: its record, or what it is doing (milestone 7) | `groupId`, `group` or null, `unreadable` or null |
 | `dawg.group.removed` | A group chat is gone | `groupId` |
 
-- `seq` grows by one per event of that dawg while the engine runs. It is not kept across restarts,
-  and these events are never stored or replayed.
+- `seq` grows by one per event of that dawg (or group chat) while the engine runs. It is not kept
+  across restarts, and these events are never stored or replayed.
+- Milestone 7: `dawg.watch`'s answer also lists the group chats (`groups`, as `dawg.group.list`),
+  with `groupLastSeqs`, read in the same step as the dawgs.
 - Nothing that changes after the list in `dawg.watch`'s answer is missed, and the engine sends the
   answer first. A client whose transport may hand it both at once compares an event's `seq` with the
   answer's `lastSeqs[dawgId]`: one no higher is older than the list.
@@ -323,9 +325,9 @@ the person and two to six dawgs. Only the person makes, changes, continues or de
 
 - A group chat is a session. `dawg.group.open` opens it on the connection; `session.prompt` sends
   the person's message, `session.interrupt` is Stop, `session.replay` reads it, `schedules.hold`
-  keeps a draft, and a member's asks are answered with `permission.respond`, `question.respond`,
-  `plan.respond` or `elicitation.respond` there. Every other session method answers
-  `InvalidState`. `session.prompt` while the rounds run is `SessionBusy`, as in any session: a
+  answers `held: false` (it schedules nothing), and a member's asks are answered with
+  `permission.respond`, `question.respond`, `plan.respond` or `elicitation.respond` there. Every
+  other session method answers `InvalidState`. `session.prompt` while the rounds run is `SessionBusy`, as in any session: a
   client stops them first.
 - A message's rounds are one turn of the group chat. Each member's turn is a `subagent.updated`
   with `agent.member` (`round`, `closing`, `passed`), whose `sessionId` is the member's own session
@@ -443,3 +445,7 @@ received before the first listener is added are held for it.
   milestone 4 also `freeDawgColor` (the colour a new dawg gets), `dawgNotTrashed` (a delete the
   Trash could not take) and `refusedDawgField`: a refused `dawg.*` request carries the field it is
   about in its error's `data` (`{ field: "handle" }`).
+- For group chats (milestone 7): `DAWG_GROUP_LIMITS`, and who speaks, as data, which the engine and
+  the mock engine both follow (`dawg-group-rounds.ts`): `namedIn` (the `@` names of a message,
+  outside code), `isPass`, `inOrder`, `startRounds`, `nextStep`, `afterTurn` and `continued`. A
+  refused `dawg.group.*` request carries its field in `data.field`: `name`, `members`, `lead`.
