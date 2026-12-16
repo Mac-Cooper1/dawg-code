@@ -50,6 +50,8 @@ const MemberStateSchema = z.object({
     .nullable(),
   /** It was added after the group chat began, and has not spoken yet. */
   joined: z.boolean().optional(),
+  /** False while its session has had no turn begin with the group's note. Absent: it has. */
+  noted: z.boolean().optional(),
 });
 export type MemberState = z.infer<typeof MemberStateSchema>;
 

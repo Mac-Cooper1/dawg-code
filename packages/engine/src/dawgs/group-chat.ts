@@ -688,10 +688,16 @@ export class GroupChat {
       });
       return { kind: "failed" };
     }
-    // A session made now has had no turn here: the group's note goes first.
-    const first = member.id !== (known?.sessionId ?? null);
-    // From its first turn on it is told what was said since it last spoke.
-    this.#state.members[step.id] = { sessionId: member.id, seen, logged: known?.logged ?? null };
+    // A session made now, or one whose first turn never started, has not had the group's note:
+    // it goes first. Review: given only once a turn has started with it.
+    const first = member.id !== (known?.sessionId ?? null) || known?.noted === false;
+    this.#state.members[step.id] = {
+      sessionId: member.id,
+      seen,
+      logged: known?.logged ?? null,
+      ...(first ? { noted: false } : {}),
+      ...(joined ? { joined: true } : {}),
+    };
     await this.#saveState();
     const controller = new AbortController();
     const speaking: Speaking = { agentId, member, controller, label, toolUses: 0, activity: null };
@@ -738,6 +744,13 @@ export class GroupChat {
             },
           },
         );
+        // Its turn started with the note, and with what it joined to: both are given now.
+        const given = this.#state.members[step.id];
+        if (given !== undefined) {
+          const { noted: _noted, joined: _joined, ...rest } = given;
+          this.#state.members[step.id] = rest;
+          await this.#saveState();
+        }
         const ended = await member.waitForIdle();
         outcome = ended?.turnId === turnId ? ended : null;
       } catch (error) {

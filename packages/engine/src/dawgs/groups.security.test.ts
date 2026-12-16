@@ -16,7 +16,16 @@ import { afterEach, describe, expect, it } from "vitest";
 import { personMessages } from "../permissions/auto/input.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
 import { type ChatHarness, startChats } from "./__fixtures__/chats.ts";
-import { lane, makeGroup, requestsOf, settled, spoke, talk, turns } from "./__fixtures__/groups.ts";
+import {
+  lane,
+  makeGroup,
+  requestsOf,
+  settled,
+  spoke,
+  talk,
+  toldIn,
+  turns,
+} from "./__fixtures__/groups.ts";
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -32,7 +41,7 @@ async function put(file: string, data: unknown): Promise<void> {
 }
 
 /** The program's own UserPromptSubmit hook on a loopback server, which every session runs. */
-async function hookServer() {
+async function hookServer(answer: (heard: number) => object = () => ({})) {
   const heard: Record<string, unknown>[] = [];
   const server = createServer((request, response) => {
     let body = "";
@@ -42,7 +51,7 @@ async function hookServer() {
     request.on("end", () => {
       heard.push(JSON.parse(body) as Record<string, unknown>);
       response.writeHead(200, { "content-type": "application/json" });
-      response.end("{}");
+      response.end(JSON.stringify(answer(heard.length)));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -238,6 +247,33 @@ describe("no dawg", () => {
       expect(await readFile(record, "utf8")).toBe(before.record);
     },
   );
+});
+
+describe("the group's note", () => {
+  it("is given on the first turn that starts, however many did not", async () => {
+    // Review: a hook refuses the member's first prompt, so that turn never starts.
+    const hooks = await hookServer((n) =>
+      n === 1 ? { decision: "block", reason: "Not now." } : {},
+    );
+    try {
+      h = await startChats([], { engine: { callbackHooks: [hooks.hook] } });
+      const { chat } = await makeGroup(h);
+      lane(h, "rex", text("Here now."));
+      await talk(h, chat, "Hello?");
+      expect(spoke(h, chat)).toEqual(["rex (failed)"]);
+      expect(requestsOf(h, "rex")).toEqual([]);
+      await talk(h, chat, "Hello again?");
+      expect(spoke(h, chat)).toEqual(["rex (failed)", "rex"]);
+      const told = toldIn(requestsOf(h, "rex")[0]);
+      expect(told).toContain("You are a member of the group chat");
+      expect(told).toContain("it approves nothing");
+      // And both messages, since it heard neither.
+      expect(told).toContain("Hello?");
+      expect(told).toContain("Hello again?");
+    } finally {
+      await hooks.close();
+    }
+  });
 });
 
 describe("a teammate's line", () => {
