@@ -28,6 +28,7 @@ import {
   askedText,
   DAWG_CHAIN_LIMITS,
   DAWG_RUN_LIMITS,
+  type DawgRun,
   type DawgRunInfo,
   type DawgRunLimit,
   type DawgRunOutcome,
@@ -47,8 +48,9 @@ import {
 } from "./budgets.ts";
 import type { DawgChats } from "./chats.ts";
 import { HOME_DIR } from "./folders.ts";
+import type { RunAccount } from "./handoffs.ts";
 import { waitLimit } from "./handoffs.ts";
-import { DawgInbox, type InboxHold, type InboxMessage } from "./inbox.ts";
+import { DawgInbox, type InboxHold, type InboxMessage, newRunId } from "./inbox.ts";
 
 import type { DawgRoster } from "./roster.ts";
 import type { DawgStore } from "./store.ts";
@@ -214,6 +216,93 @@ export class DawgRunner {
     } finally {
       this.#stopping.delete(dawgId);
     }
+  }
+
+  /**
+   * A run a teammate's handoff started (./handoffs.ts) is a run too: the teammate's budgets hold,
+   * and it leaves a report. Refused, in words for the sender, while the teammate's day or home is
+   * over a limit.
+   */
+  async account(
+    dawgId: string,
+    run: DawgRun,
+    asked: string,
+  ): Promise<RunAccount | { refused: string }> {
+    const { store } = this.#host;
+    const now = () => this.#host.now();
+    const { record } = await store.get(dawgId);
+    const { settings } = await store.settings();
+    const budgets = budgetsOf(record, settings, this.#host.askWaitMs);
+    const today = await this.#activity.since(dawgId, startOfDay(now()));
+    const home = `${store.folder(dawgId)}/${HOME_DIR}`;
+    const before = await measureHome(home);
+    const over =
+      this.#refused(budgets, today) ?? (before.bytes > budgets.homeBytes ? "homeBytes" : null);
+    if (over !== null) {
+      return {
+        refused: RUNS.teammateAtLimit(record.name, RUNS.limitWhy(over, budgets, before.bytes)),
+      };
+    }
+    const runId = newRunId();
+    const sentAt = now();
+    let meter: RunMeter | null = null;
+    let passed: string | null = null;
+    const tickMs = this.#tickMs;
+    return {
+      watch: (session, onLimit) => {
+        meter = new RunMeter(session, {
+          now,
+          limits: {
+            workMs: budgets.minutesPerRun * 60_000,
+            tokens: budgets.tokensPerRun,
+            dayLeftMs: budgets.minutesPerDay * 60_000 - today.workMs,
+          },
+          onLimit: (limit) => {
+            passed ??= RUNS.limitWhy(limit, budgets, before.bytes);
+            onLimit();
+          },
+          ...(tickMs === undefined ? {} : { tickMs }),
+        });
+      },
+      get passed() {
+        return passed;
+      },
+      end: async (ended) => {
+        const used = meter as RunMeter | null;
+        used?.stop();
+        const after = await measureHome(home);
+        const remembered = await this.#host.chats.memory
+          .madeIn(dawgId, ended.sessionId)
+          .catch(() => []);
+        const outcome: DawgRunOutcome = ended.outcome;
+        const report: DawgRunReport = {
+          ...emptyReport(outcome, used?.limit ?? null, ended.why),
+          answer:
+            ended.answer === null ? null : cut(ended.answer, DAWG_RUN_LIMITS.answerCharacters),
+          workMs: Math.round(used?.workMs ?? 0),
+          tokens: used?.tokens ?? 0,
+          files: changedFiles(before, after),
+          homeBytes: after.bytes,
+          remembered: remembered
+            .slice(0, DAWG_RUN_LIMITS.lines)
+            .map(({ change }) => change.line.slice(0, 4000)),
+        };
+        if (report.outcome === "limit" && report.limit === null) report.limit = "requestsPerRun";
+        const line = {
+          runId,
+          sessionId: ended.sessionId,
+          run,
+          asked: askedText(asked),
+          sentAt,
+          startedAt: sentAt,
+          endedAt: now(),
+          report,
+        };
+        await this.#activity.append(dawgId, line).catch(() => {});
+        this.#tell(dawgId, runOfLine(dawgId, { v: 1, ...line }));
+        await this.#prune(dawgId);
+      },
+    };
   }
 
   /** A run's session held here, by its id: its asks are answered through it. */

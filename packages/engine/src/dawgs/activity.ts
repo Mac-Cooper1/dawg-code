@@ -75,7 +75,10 @@ export function lineText(line: Omit<ActivityLine, "v">): string {
   if (fits(whole)) return text(whole);
   const report: DawgRunReport = { ...whole.report };
   for (const cut of [
-    (r: DawgRunReport) => ({ ...r, answer: r.answer === null ? null : `${r.answer.slice(0, 2000)}…` }),
+    (r: DawgRunReport) => ({
+      ...r,
+      answer: r.answer === null ? null : `${r.answer.slice(0, 2000)}…`,
+    }),
     (r: DawgRunReport) =>
       r.files === null
         ? r

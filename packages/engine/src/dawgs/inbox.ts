@@ -23,12 +23,7 @@
 import { randomInt } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import {
-  DAWG_RUN_ID_PATTERN,
-  DAWG_RUN_LIMITS,
-  DawgRunSchema,
-  type DawgRun,
-} from "@dawg/protocol";
+import { DAWG_RUN_ID_PATTERN, DAWG_RUN_LIMITS, type DawgRun, DawgRunSchema } from "@dawg/protocol";
 import { z } from "zod";
 import { SessionStoreError } from "../session/errors.ts";
 import { acquireLock, type LockHandle } from "../session/lock.ts";
@@ -77,7 +72,8 @@ export interface InboxHold {
   release(): Promise<void>;
 }
 
-function newRunId(): string {
+/** A new run's id: in its inbox message, and in its report. */
+export function newRunId(): string {
   let id = "r-";
   for (let i = 0; i < 12; i += 1) id += ID_CHARACTERS[randomInt(ID_CHARACTERS.length)];
   return id;

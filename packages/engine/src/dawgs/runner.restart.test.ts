@@ -51,12 +51,15 @@ describe("a run waiting on the person", () => {
     const back = await runBecomes(again, rex, sent.runId, (run) => run.status === "waiting");
     expect(back.sessionId).toBe(sessionId);
     const held = again.runner.session(sessionId);
-    expect(held?.pending().map((p) => (p.kind === "permission" ? p.request.requestId : ""))).toEqual(
-      [requestId],
-    );
+    expect(
+      held?.pending().map((p) => (p.kind === "permission" ? p.request.requestId : "")),
+    ).toEqual([requestId]);
     held?.respondPermission(requestId, { behavior: "allow", scope: "once" });
     const line = await reportOf(h, rex, sent.runId);
-    expect(line.report).toMatchObject({ outcome: "finished", answer: "Went on after the restart." });
+    expect(line.report).toMatchObject({
+      outcome: "finished",
+      answer: "Went on after the restart.",
+    });
     expect(line.sessionId).toBe(sessionId);
   });
 
@@ -85,8 +88,9 @@ describe("a run at work when the engine closes", () => {
     await h.engine.close();
     const [line] = await activityOf(h, rex);
     expect(line?.report).toMatchObject({ outcome: "stopped", why: RUNS.stoppedByClosing });
-    expect(await new DawgInbox({ store: h.engine.dawgs.store, dataRoot: h.storeRoot }).waiting(rex))
-      .toEqual([]);
+    expect(
+      await new DawgInbox({ store: h.engine.dawgs.store, dataRoot: h.storeRoot }).waiting(rex),
+    ).toEqual([]);
   });
 });
 

@@ -138,7 +138,12 @@ describe("across dawgs", () => {
     );
     laneFor(h, "scout", "scout", text("Scout's answer."));
     const forRex = await h.engine.runner.send(rex, "Write out.md in the project.");
-    const waiting = await runBecomes(h.engine, rex, forRex.runId, (run) => run.status === "waiting");
+    const waiting = await runBecomes(
+      h.engine,
+      rex,
+      forRex.runId,
+      (run) => run.status === "waiting",
+    );
     const forScout = await h.engine.runner.send(scout, "Short work.");
     expect((await reportOf(h, scout, forScout.runId)).report.answer).toBe("Scout's answer.");
 

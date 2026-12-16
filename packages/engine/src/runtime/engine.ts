@@ -30,9 +30,9 @@ import type { RequestPriority } from "../contracts/model.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
 import { DawgChats } from "../dawgs/chats.ts";
 import { type DawgRunLink, HANDOFF_WAIT_MS, type HandoffTeam } from "../dawgs/handoffs.ts";
-import { DawgRunner } from "../dawgs/runner.ts";
 import type { DawgRole } from "../dawgs/role.ts";
 import { DawgRoster } from "../dawgs/roster.ts";
+import { DawgRunner } from "../dawgs/runner.ts";
 import { DawgStore } from "../dawgs/store.ts";
 import { AppWorktreeHooks } from "../hooks/app-worktrees.ts";
 import { DEFAULT_LOOP_LIMITS, type IdKind } from "../loop/types.ts";
@@ -275,6 +275,7 @@ export class Engine {
       },
       options.dawgRuns,
     );
+    this.chats.useRunner(this.runner);
   }
 
   /** Events of every session open in this engine. Returns a function that stops them. */

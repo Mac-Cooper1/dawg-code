@@ -157,6 +157,30 @@ export interface HandoffTeam {
   saying(session: SessionRuntime, dawgId: string, line: string): () => void;
   /** A run ended: its teammate's work log, and a note for its chats. Never throws. */
   ran(entry: RanEntry): Promise<void>;
+  /**
+   * Milestone 12: a handoff's run is a run, under the teammate's budgets (./runner.ts): refused
+   * when its day or its home is over a limit; else measured while it works, and reported.
+   */
+  account?(
+    teammateId: string,
+    run: DawgRun,
+    asked: string,
+  ): Promise<RunAccount | { refused: string }>;
+}
+
+/** Milestone 12: one run's budgets and report (./runner.ts). */
+export interface RunAccount {
+  /** Measures the run's work; `onLimit` is called once, when it passes one. */
+  watch(run: SessionRuntime, onLimit: () => void): void;
+  /** The limit it passed, in words for the sender; null while it has not. */
+  readonly passed: string | null;
+  /** Its report, once it has ended. Never throws. */
+  end(ended: {
+    sessionId: string;
+    outcome: RanEntry["outcome"];
+    why: string | null;
+    answer: string | null;
+  }): Promise<void>;
 }
 
 export interface RanEntry {
@@ -520,6 +544,14 @@ export class DawgHandoffs {
     if (ctx.signal.aborted) controller.abort();
     else ctx.signal.addEventListener("abort", forward, { once: true });
     const { signal } = controller;
+    // Milestone 12: its run is a run, under the teammate's budgets: its day and its home first.
+    const account =
+      (await team.account?.(
+        teammate.id,
+        { cause: "handoff", from: { ...labelOf(sender), sessionId: host.sessionId } },
+        message,
+      )) ?? null;
+    if (account !== null && "refused" in account) return text(account.refused, true);
     // The teammate's own limit on waiting, where the person set one.
     const minutes = teammate.budgets.askWaitMinutes;
     const waitMs = waitLimit(minutes === undefined ? host.waitMs : minutes * 60_000);
@@ -632,6 +664,9 @@ export class DawgHandoffs {
       }
       this.#update(handoff, { status: "running", queuePosition: null, activity: null });
       unsayRun = team.saying(run, teammate.id, HANDOFFS.workingFor(sender.name));
+      // Milestone 12: at the teammate's limit of minutes or tokens its turn is interrupted.
+      const working = run;
+      account?.watch(working, () => working.interrupt());
       let outcome: TurnOutcome | null;
       try {
         outcome = await this.#work(handoff, run, message, link, signal);
@@ -646,6 +681,12 @@ export class DawgHandoffs {
         this.#end(handoff, { status: "failed", error: why });
         return text(HANDOFFS.couldNotStart(teammate.name, why), true);
       }
+      // Milestone 12: stopped at one of the teammate's budgets, which the sender is told.
+      const passed = account?.passed ?? null;
+      if (passed !== null && !signal.aborted) {
+        this.#end(handoff, { status: "completed", result: passed, limit: true });
+        return text(RUNS.teammateStopped(teammate.name, passed), true);
+      }
       return this.#answer(handoff, teammate, outcome, signal, notes);
     } finally {
       ctx.signal.removeEventListener("abort", forward);
@@ -659,6 +700,16 @@ export class DawgHandoffs {
       giveBack?.();
       unsay();
       // A handoff whose run never began leaves nothing in the teammate's log.
+      if (handoff?.ended !== undefined && run !== null) {
+        // Milestone 12: and no report; one that began leaves one, as every run does.
+        await account?.end({
+          sessionId: run.id,
+          outcome: handoff.ended,
+          why:
+            handoff.info.error?.message ?? (handoff.ended === "limit" ? handoff.info.result : null),
+          answer: handoff.ended === "finished" ? handoff.info.result : null,
+        });
+      }
       if (handoff?.ended !== undefined) {
         await team.ran({
           dawgId: teammate.id,
@@ -799,7 +850,8 @@ export class DawgHandoffs {
 
   /** For the teammate's chats: when a run of it ended, in its words. */
   static ranLine(entry: RanEntry): string {
-    const outcome = entry.outcome === "needs-you" ? RUNS.outcome.needsYou : HANDOFFS.outcome[entry.outcome];
+    const outcome =
+      entry.outcome === "needs-you" ? RUNS.outcome.needsYou : HANDOFFS.outcome[entry.outcome];
     // Milestone 12: a message sent from elsewhere has no teammate to name.
     if (entry.from === null) return RUNS.ranLine(clock(entry.time), outcome);
     return HANDOFFS.ranLine(clock(entry.time), entry.from.name, outcome);

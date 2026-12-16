@@ -25,6 +25,7 @@ import {
   type DawgChatChoice,
   type DawgGrant,
   type DawgGrants,
+  type DawgRun,
   type ForkPoint,
   type PermissionMode,
   type SessionSummary,
@@ -53,11 +54,10 @@ import { readChatState, writeChatState } from "./chat-state.ts";
 import { Confinement } from "./confinement.ts";
 import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder, RUNS_DIR } from "./folders.ts";
 import { checkedGrant, type GrantOptions, giveGrant, takeGrant } from "./grants.ts";
-import type { DawgRunLink, HandoffTeam, RanEntry } from "./handoffs.ts";
+import type { DawgRunLink, HandoffTeam, RanEntry, RunAccount } from "./handoffs.ts";
 import { TeammateLines } from "./line.ts";
 import { logSummary } from "./memory.ts";
 import { DawgMemoryBook } from "./memory-book.ts";
-import type { UnattendedRun } from "./unattended.ts";
 import { chatInstructions, chatSkills } from "./parts.ts";
 import { proposalsWaiting } from "./proposals.ts";
 import type { DawgRecord } from "./record.ts";
@@ -65,6 +65,7 @@ import { DawgRole } from "./role.ts";
 import type { DawgRoster } from "./roster.ts";
 import { loadDawgSettings } from "./settings.ts";
 import { DawgError, type DawgStore } from "./store.ts";
+import type { UnattendedRun } from "./unattended.ts";
 import { CHAT, HANDOFFS, RUNS } from "./words.ts";
 import { DawgWork, type StoredChat } from "./work.ts";
 
@@ -81,6 +82,22 @@ const UNATTENDED_CAPABILITIES = {
   planApproval: false,
   elicitation: true,
 } as const;
+/** Milestone 12: what keeps every run's budgets and report: the runner (./runner.ts). */
+export interface RunKeeper {
+  account(
+    teammateId: string,
+    run: DawgRun,
+    asked: string,
+  ): Promise<RunAccount | { refused: string }>;
+}
+
+/** Milestone 12: with no runner (a test's engine pieces), a run is measured by nothing. */
+const NO_ACCOUNT: RunAccount = {
+  watch: () => {},
+  passed: null,
+  end: async () => {},
+};
+
 /** Milestone 6: the runs each dawg's chats are told of, the latest of them. */
 const RAN_KEPT = 20;
 const MAX_META_BYTES = 64 * 1024;
@@ -167,6 +184,8 @@ export class DawgChats implements HandoffTeam {
   /** Milestone 6: the runs open here, which no connection holds. */
   readonly #runs = new Set<SessionRuntime>();
   readonly #runStores = new Map<string, SessionStore>();
+  /** Milestone 12: the runner, which keeps every run's budgets and report, handoffs' too. */
+  #runner: RunKeeper | null = null;
   /** Milestone 6: by dawg, the runs that ended here lately, for its chats' next turn. */
   readonly #ran = new Map<string, RanEntry[]>();
 
@@ -852,6 +871,21 @@ export class DawgChats implements HandoffTeam {
     });
   }
 
+  /** Milestone 12: the runner the engine made, which keeps the budgets of handoffs' runs too. */
+  useRunner(runner: RunKeeper): void {
+    this.#runner = runner;
+  }
+
+  /** Milestone 12: a handoff's run under the teammate's budgets (./runner.ts). */
+  account(
+    teammateId: string,
+    run: DawgRun,
+    asked: string,
+  ): Promise<RunAccount | { refused: string }> {
+    if (this.#runner === null) return Promise.resolve(NO_ACCOUNT);
+    return this.#runner.account(teammateId, run, asked);
+  }
+
   /** Milestone 12: the dawg's open runs nobody watches, by their sessions. */
   get unattended(): SessionRuntime[] {
     return [...this.#runs].filter((run) => !run.closed && run.isUnattended);
@@ -910,9 +944,7 @@ export class DawgChats implements HandoffTeam {
     await logSummary(this.#host.ctx.storeRoot, memoryDir, {
       title: from === null ? RUNS.logTitle : HANDOFFS.logTitle(from.name),
       summary:
-        from === null
-          ? RUNS.logEntry(asked, ended)
-          : HANDOFFS.logEntry(from.name, asked, ended),
+        from === null ? RUNS.logEntry(asked, ended) : HANDOFFS.logEntry(from.name, asked, ended),
       time: entry.time,
     }).catch(() => {});
   }

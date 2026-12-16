@@ -131,7 +131,8 @@ export class RunMeter {
       this.#settle(status === "working" && (queuePosition ?? null) === null);
     } else if (event.event === "usage.updated") {
       const { totals } = (event.payload as unknown as UsagePayload).usage;
-      this.#tokens = Math.max(0, totals.promptTokens - totals.cachedTokens) + totals.completionTokens;
+      this.#tokens =
+        Math.max(0, totals.promptTokens - totals.cachedTokens) + totals.completionTokens;
     }
     this.#check();
   }

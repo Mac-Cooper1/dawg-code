@@ -589,6 +589,12 @@ export const RUNS = {
   // On the roster. -------------------------------------------------------------------------------
   allPaused: "All dawgs are paused",
 
+  // A teammate's run, under its budgets. -----------------------------------------------------------
+  teammateAtLimit: (name: string, why: string) =>
+    `${name} cannot take work now, so it was not handed over. ${why} Do it yourself, or tell the person.`,
+  teammateStopped: (name: string, why: string) =>
+    `${name} was stopped before it finished. ${why} Do the rest yourself, or tell the person.`,
+
   // Its record of it. ------------------------------------------------------------------------------
   runTitle: (asked: string) => `Sent: ${visibleLine(asked, 80)}`,
   logTitle: "A message sent from elsewhere",
@@ -610,7 +616,13 @@ export const RUNS = {
     `Hooks in ${files} were not run: they wait for your approval. Open a chat with the dawg to review them.`,
   limitWhy: (
     limit: DawgRunLimit,
-    budgets: { minutesPerRun: number; tokensPerRun: number; minutesPerDay: number; runsPerDay: number; homeBytes: number },
+    budgets: {
+      minutesPerRun: number;
+      tokensPerRun: number;
+      minutesPerDay: number;
+      runsPerDay: number;
+      homeBytes: number;
+    },
     homeBytes: number,
   ) => {
     switch (limit) {
