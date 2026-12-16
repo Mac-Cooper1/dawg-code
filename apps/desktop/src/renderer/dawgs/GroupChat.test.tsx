@@ -62,6 +62,8 @@ describe.each(THEMES)("group chats in the Dawgs tab (%s)", (theme) => {
     expect(screen.getByRole("menuitem", { name: /^New dawg/ })).toBeInTheDocument();
     await user.click(screen.getByRole("menuitem", { name: /^New group chat/ }));
     const form = await screen.findByRole("form", { name: "New group chat" });
+    // The menu gives focus to the form's first field, not back to New.
+    await waitFor(() => expect(within(form).getByRole("textbox", { name: "Name" })).toHaveFocus());
     const start = within(form).getByRole("button", { name: "Start the group chat" });
     expect(start).toBeDisabled();
     await user.type(within(form).getByRole("textbox", { name: "Name" }), "Help pages");
