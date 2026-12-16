@@ -3,7 +3,7 @@
  * yes makes it so: in every mode, whatever rule, hook or auto mode says. What the card shows is
  * written out, what the person changes on it is what is saved, and the limits refuse in words.
  */
-import { mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
@@ -13,7 +13,7 @@ import { TEST_SERVER } from "../mcp/__fixtures__/servers.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { type ChatHarness, MAIN, NEW, say, startChats } from "./__fixtures__/chats.ts";
-import { giveTicked } from "./proposal-grants.ts";
+import { askedFolderProblem, giveTicked } from "./proposal-grants.ts";
 import { DAWG_CREATE, DAWG_EDIT } from "./proposals.ts";
 
 let h: ChatHarness;
@@ -500,6 +500,30 @@ describe("a folder a proposal asks for (review)", () => {
     expect(resultOf(chat, DAWG_CREATE)).toMatch(
       /Not given: Read and change files in the folder .*leads to/,
     );
+  });
+
+  it("says a path written otherwise than the folder's name on disk is that, not a link", async () => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), "dawg-asked-")));
+    try {
+      const site = path.join(root, "code", "site");
+      await mkdir(site, { recursive: true });
+      await symlink(path.join(root, "code"), path.join(root, "work"));
+      const data = path.join(root, "data");
+      const upper = path.join(root, "CODE", "site");
+      // Where the disk takes CODE for code, as a Mac's does unless set otherwise.
+      const sameOnDisk = (await realpath(upper).catch(() => null)) === site;
+      expect(await askedFolderProblem(upper, data)).toBe(
+        sameOnDisk
+          ? `This path differs from the folder's own name on disk, ${site}, for example in letter case. Only a folder asked for by its own path is granted.`
+          : "There is no folder at this path.",
+      );
+      expect(await askedFolderProblem(path.join(root, "work", "site"), data)).toBe(
+        `This path leads to ${site} through a link. Only a folder asked for by its own path is granted.`,
+      );
+      expect(await askedFolderProblem(site, data)).toBeNull();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("is taken back when it went elsewhere in the moment it was given", async () => {

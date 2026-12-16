@@ -690,6 +690,8 @@ export const PROPOSALS = {
   folderMissing: "There is no folder at this path.",
   folderLeads: (real: string) =>
     `This path leads to ${real} through a link. Only a folder asked for by its own path is granted.`,
+  folderNamedOtherwise: (real: string) =>
+    `This path differs from the folder's own name on disk, ${real}, for example in letter case. Only a folder asked for by its own path is granted.`,
   folderMoved:
     "The folder at this path changed as it was granted, so nothing was given. Ask again if it is still wanted.",
   fieldNotSuggested: "Only the fields suggested can change here.",

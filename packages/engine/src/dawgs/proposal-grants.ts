@@ -13,7 +13,7 @@
  * and the look that decides where the grant goes must find the folder shown. Once given, no
  * folder may be left with more than the person ticked for it: one that is is taken back.
  */
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import type { DawgGrant, DawgGrantAsk } from "@dawg/protocol";
 import { within } from "../permissions/confined.ts";
@@ -70,8 +70,24 @@ export async function askedFolderProblem(asked: string, dataRoot: string): Promi
   }
   const real = await realpath(asked).catch(() => null);
   if (real === null) return PROPOSALS.folderMissing;
-  if (real !== asked) return PROPOSALS.folderLeads(real);
-  return null;
+  if (real === asked) return null;
+  // Refused either way; said as it is: a link on the way, or a name written otherwise than on disk
+  // (letter case, or how an accent is spelt), which the disk takes for the same.
+  return (await throughLink(asked))
+    ? PROPOSALS.folderLeads(real)
+    : PROPOSALS.folderNamedOtherwise(real);
+}
+
+/** Whether any folder on the way to `asked`, or itself, is a link. */
+async function throughLink(asked: string): Promise<boolean> {
+  let at = asked;
+  for (;;) {
+    const stat = await lstat(at).catch(() => null);
+    if (stat?.isSymbolicLink() === true) return true;
+    const up = path.dirname(at);
+    if (up === at) return false;
+    at = up;
+  }
 }
 
 /** Why the grant at each place cannot be given, keyed `grants.N` as a card's problems are. */
