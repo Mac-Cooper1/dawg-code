@@ -5170,12 +5170,23 @@ export class SessionRuntime {
       elicit: (request, signal, label) => this.#elicit(request, turnOf(), signal, label),
       personEvents: () => this.#log.all(),
       // Review: the first-handoff card brought back after a restart, for the same teammate.
-      restored: (toolCallId, teammateId) => {
+      mode: () => this.#mode,
+      restored: (toolCallId, teammateId, senderId) => {
         const ask = this.#restoredAsks.get(toolCallId)?.ask;
-        if (ask?.kind !== "permission" || ask.request.dawgGrant?.to.id !== teammateId) return null;
+        const grant = ask?.kind === "permission" ? ask.request.dawgGrant : undefined;
+        // Second look: the chat's own card, from this sender to this teammate, and no run's.
+        if (ask?.kind !== "permission" || ask.request.dawg !== undefined) return null;
+        if (grant?.to.id !== teammateId || grant.from.id !== senderId) return null;
         const restored = this.#takeRestored("permission", toolCallId);
         if (restored === null) return null;
         return (signal) => this.#awaitRestored<PermissionResponse>(restored, signal);
+      },
+      dropRestored: (toolCallId) => {
+        const ask = this.#restoredAsks.get(toolCallId)?.ask;
+        if (ask?.kind !== "permission" || ask.request.dawgGrant === undefined) return;
+        const taken = this.#takeRestored("permission", toolCallId);
+        const entry = taken === null ? undefined : this.#pending.get(taken.requestId);
+        if (entry !== undefined) this.#cancel(entry);
       },
     };
     const handoffs = new DawgHandoffs({

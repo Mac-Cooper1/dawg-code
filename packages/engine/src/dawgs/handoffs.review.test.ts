@@ -613,3 +613,105 @@ describe("a scheduled prompt", () => {
     expect(read(loop.messages.at(-1))).toBe(true);
   });
 });
+
+describe("a card of the chain (second look)", () => {
+  it("brought back after a restart is the chat's own call's, never a run's of the same id", async () => {
+    h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
+    const { rex, scout, biscuit } = await makeTeam(h);
+    await h.engine.dawgs.store.setSettings({ hopsPerChain: 2 });
+    await grantHandoffs(h, rex, scout);
+    const send = (id: string, to: string, message: string) => ({
+      toolCalls: [{ id, name: "DawgSend", arguments: { to, message } }],
+    });
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      send("same", "biscuit", "Write it."),
+      send("c2", "scout", "Find it, and have Biscuit write it."),
+      text("Rex done."),
+    );
+    // Scout's call has the id of Rex's, as a model may give it, and comes well after Rex's.
+    laneFor(
+      h,
+      "scout",
+      "scout",
+      { ...send("same", "biscuit", "Write this up."), pacing: { firstEventDelayMs: 1500 } },
+      text("Scout done."),
+    );
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.prompt(say("Go."));
+    const card = await askedIn(h, chat.id);
+    await h.engine.close();
+
+    const again = h.newEngine();
+    const back = await again.chats.open(rex, MAIN);
+    // Biscuit is paused for now, so Rex's own call does not take the card back.
+    await again.dawgs.store.update(biscuit, { paused: true });
+    back.respondPermission(card.requestId, { behavior: "allow", scope: "always" });
+    await h.waitFor(
+      (e) =>
+        e.event === "tool.finished" &&
+        e.payload.sessionId === chat.id &&
+        e.payload.toolCallId === "same",
+    );
+    await again.dawgs.store.update(biscuit, { paused: false });
+    // Scout's call of the same id raises a card of its own, which the person refuses.
+    const scouts = await askedIn(h, chat.id, 1);
+    expect(scouts.dawg?.name).toBe("Scout");
+    back.respondPermission(scouts.requestId, { behavior: "deny" });
+    await back.waitForIdle();
+    expect((await again.dawgs.store.get(scout)).record.grants.dawgs).toEqual([]);
+    // The card Rex's call did not take granted nothing.
+    expect((await again.dawgs.store.get(rex)).record.grants.dawgs).toEqual([scout]);
+  });
+
+  it("of a run is raised under the chat's mode: none when it asks nobody", async () => {
+    h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
+    const { rex, scout } = await makeTeam(h);
+    await h.engine.dawgs.store.setSettings({ hopsPerChain: 2 });
+    await grantHandoffs(h, rex, scout);
+    await h.engine.dawgs.store.update(rex, { mode: "dontAsk" });
+    laneFor(
+      h,
+      "scout",
+      "scout",
+      toolCall("DawgSend", { to: "biscuit", message: "Write it." }),
+      text("Scout done."),
+    );
+    h.mock.addReplies(toolCall("DawgSend", { to: "scout", message: "Find it." }), text("Ok."));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    expect((await chat.run(say("Go."))).finalText).toBe("Ok.");
+    const run = handoffsIn(h, chat.id)[0]?.sessionId as string;
+    expect(resultIn(h, run)).toContain("The chat this work came from asks the person nothing");
+    expect(h.ofType(chat.id, "permission.requested")).toEqual([]);
+  });
+
+  it("of a run waits no longer than the run's other asks", async () => {
+    h = await startChats([], {
+      engine: { capabilities: { permissionPrompts: true }, limits: { handoffWaitMs: 300 } },
+    });
+    const { rex, scout } = await makeTeam(h);
+    await h.engine.dawgs.store.setSettings({ hopsPerChain: 2 });
+    await grantHandoffs(h, rex, scout);
+    laneFor(
+      h,
+      "scout",
+      "scout",
+      toolCall("DawgSend", { to: "biscuit", message: "Write it." }),
+      text("Scout done."),
+    );
+    h.mock.addReplies(toolCall("DawgSend", { to: "scout", message: "Find it." }), text("Ok."));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.prompt(say("Go."));
+    const card = await askedIn(h, chat.id);
+    expect(card.dawgGrant?.to.name).toBe("Biscuit");
+    await chat.waitForIdle();
+    const run = handoffsIn(h, chat.id)[0]?.sessionId as string;
+    expect(resultIn(h, run)).toContain("Nobody answered within");
+    const resolved = h
+      .ofType(chat.id, "request.resolved")
+      .find((e) => e.payload.requestId === card.requestId);
+    expect(resolved?.payload.outcome).toBe("cancelled");
+  }, 20_000);
+});

@@ -32,6 +32,7 @@ import {
   type DawgLabel,
   type DawgRun,
   type ElicitationResponse,
+  type PermissionMode,
   type PermissionRequest,
   type PermissionResponse,
   type SubagentInfo,
@@ -81,14 +82,20 @@ export interface AskTarget {
   readonly sessionId: string;
   canAsk(): boolean;
   ask(request: PermissionRequest, signal: AbortSignal): Promise<PermissionResponse>;
+  /** Second look: the chat's mode now, by which its chain's cards are judged. */
+  mode(): PermissionMode;
   /**
    * Review: the answer to this call's card as it was raised before a restart, which the person
-   * answers once the chat is open again; null when there is none. Taken once.
+   * answers once the chat is open again; null when there is none. Taken once, and only by the
+   * chat's own call of that id, from that sender to that teammate (second look).
    */
   restored?(
     toolCallId: string,
     teammateId: string,
+    senderId: string,
   ): ((signal: AbortSignal) => Promise<PermissionResponse>) | null;
+  /** Second look: a card brought back that the chat's own call did not take goes, granting nothing. */
+  dropRestored?(toolCallId: string): void;
   /** An MCP server's request for input during a run's call, labelled with it. Absent: nobody. */
   elicit?(
     request: ElicitationRequest,
@@ -302,7 +309,10 @@ export class DawgHandoffs {
     this.#next += 1;
     const ready = this.#before.then(() => this.#prepare(input, ctx));
     this.#before = ready.catch(() => {});
-    const prepared = await ready;
+    const prepared = await ready.finally(() => {
+      // Second look: a card brought back for this call that it did not take goes, granting nothing.
+      if (host.link === null) host.target.dropRestored?.(ctx.toolCallId);
+    });
     if ("refused" in prepared) return text(prepared.refused, true);
     const { chain, sender, teammate, message, notes } = prepared;
     return this.#handOff(number, chain, sender, teammate, message, ctx, notes);
@@ -426,8 +436,9 @@ export class DawgHandoffs {
     const host = this.#host;
     const { target } = chain;
     if (!target.canAsk()) return HANDOFFS.noOneToAsk(teammate.name);
-    // Review: a mode that asks nobody raises no card, which would hold its turn with no limit.
-    if (ctx.session.getMode() === "dontAsk") return HANDOFFS.dontAsk(teammate.name);
+    // Review: a mode that asks nobody raises no card, which would hold its turn with no limit. The
+    // chat that started the chain is where it would be raised, a run's card too (second look).
+    if (target.mode() === "dontAsk") return HANDOFFS.dontAsk(teammate.name, host.link !== null);
     const request: PermissionRequest = {
       requestId: host.newId("request"),
       toolCallId: ctx.toolCallId,
@@ -441,11 +452,30 @@ export class DawgHandoffs {
       ...(host.link === null ? {} : { dawg: host.link.label }),
     };
     let answer: PermissionResponse;
+    const link = host.link;
     try {
-      // The card raised before a restart is this one: its answer counts, and no second is raised.
-      const restored = target.restored?.(ctx.toolCallId, teammate.id) ?? null;
-      answer =
-        restored === null ? await target.ask(request, ctx.signal) : await restored(ctx.signal);
+      // The chat's card raised before a restart is this one: its answer counts, and no second is
+      // raised. A run never takes one (second look): its calls' ids are the model's to repeat.
+      const restored =
+        link === null ? (target.restored?.(ctx.toolCallId, teammate.id, sender.id) ?? null) : null;
+      if (restored !== null) answer = await restored(ctx.signal);
+      else if (link === null) answer = await target.ask(request, ctx.signal);
+      else {
+        // Second look: a run's card waits no longer than its other asks.
+        const late = new AbortController();
+        const timer = setTimeout(() => late.abort(), link.waitMs);
+        timer.unref?.();
+        try {
+          answer = await target.ask(request, AbortSignal.any([ctx.signal, late.signal]));
+        } catch (error) {
+          if (late.signal.aborted && !ctx.signal.aborted) {
+            return HANDOFFS.cardUnanswered(teammate.name, Math.round(link.waitMs / 60_000));
+          }
+          throw error;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
     } catch {
       return HANDOFFS.stopped(teammate.name);
     }
