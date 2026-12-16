@@ -67,11 +67,47 @@ const CODE = /(^|\n)[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:\n[ \t]*\2[^\n]*(?=\n|$)|$
  * name that goes on as a domain does (`@rex.dev`); a full stop after it ends a sentence.
  */
 const MENTION =
-  /(^|[^A-Za-z0-9._%+\-/\\@])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?)(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/g;
+  /(^|[^A-Za-z0-9._%+\-/\\@])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?)(?![A-Za-z0-9_-]|\.[A-Za-z0-9]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0])/g;
 
-/** The names a message gives, outside code. */
+/** Review: what a rendered message does not show: an HTML comment, and a tag itself. */
+const COMMENT = /<!--[\s\S]*?(?:-->|$)/g;
+const TAG = /<\/?[A-Za-z][^<>]*>/g;
+
+/**
+ * Review: an indented code block, as Markdown reads one: lines that start with four spaces or a tab,
+ * after a blank line or at the start, and the blank lines between them. One that goes on a line of
+ * prose is that prose's, and shows.
+ */
+function blankIndentedCode(text: string): string {
+  let inCode = false;
+  let afterBlank = true;
+  return text
+    .split("\n")
+    .map((line) => {
+      const blank = line.trim() === "";
+      if (!blank && /^( {4}|\t)/.test(line) && (inCode || afterBlank)) {
+        inCode = true;
+        afterBlank = false;
+        return " ".repeat(line.length);
+      }
+      if (!blank) inCode = false;
+      afterBlank = blank;
+      return line;
+    })
+    .join("\n");
+}
+
+const blanked = (whole: string) => whole.replace(/[^\n]/g, " ");
+
+/**
+ * The names a message gives, in what it shows outside code: not in a fenced or indented code block,
+ * a span between backticks, an HTML comment or a tag, nor one a character that does not show cuts
+ * short (`@sc` and a zero-width space before `out`).
+ */
 export function namedIn(text: string): Named {
-  const prose = text.replace(CODE, (whole) => whole.replace(/[^\n]/g, " "));
+  const prose = blankIndentedCode(text.replace(CODE, blanked))
+    .replace(COMMENT, blanked)
+    .replace(TAG, blanked);
   const named: Named = { handles: new Set(), all: false, you: false };
   for (const match of prose.matchAll(MENTION)) {
     const handle = (match[2] ?? "").toLowerCase();

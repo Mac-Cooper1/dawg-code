@@ -224,6 +224,24 @@ describe("names", () => {
     expect(namedIn("(@all)").all).toBe(true);
   });
 
+  it("count only in what a message shows (review)", () => {
+    const none = (text: string) => {
+      const named = namedIn(text);
+      return [...named.handles].length === 0 && !named.all && !named.you;
+    };
+    expect(none("Here is the log:\n\n    ERROR @scout failed\n\nThanks.")).toBe(true);
+    expect(none("Log:\n\n\tat @scout\n\n    @you\n")).toBe(true);
+    expect(none("All good. <!-- @scout @you -->")).toBe(true);
+    expect(none("All good. <!-- @all, never closed")).toBe(true);
+    expect(none('<span title="@scout">hi</span>')).toBe(true);
+    expect(none("@sc\u200bout")).toBe(true);
+    // What shows still counts: a line of prose indented, a link's text, a quote, a tag's text.
+    expect([...namedIn("Ask:\n    @scout, please.").handles]).toEqual(["scout"]);
+    expect([...namedIn("[@scout](https://example.com)").handles]).toEqual(["scout"]);
+    expect(namedIn("> @you decide").you).toBe(true);
+    expect([...namedIn("<b>@scout</b>").handles]).toEqual(["scout"]);
+  });
+
   it("tell a pass from a message", () => {
     for (const text of ["pass", " Pass. ", "*pass*", "PASS", "`pass`"])
       expect(isPass(text)).toBe(true);
