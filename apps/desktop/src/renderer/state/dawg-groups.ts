@@ -137,9 +137,18 @@ export function withoutGroup(state: GroupsState, groupId: string): GroupsState {
   return forget(state, groupId);
 }
 
-/** Group chats that wait for the person: a member asks, or handed the decision to them. */
-export function groupsNeedingPerson(state: Pick<GroupsState, "groups">): number {
-  return Object.values(state.groups).filter((group) => group.state === "needs-you").length;
+/**
+ * Group chats that wait for the person: a member asks, or handed the decision to them. One whose
+ * ask is a dawg's that is counted already (`counted`) is that one need, not a second.
+ */
+export function groupsNeedingPerson(
+  state: Pick<GroupsState, "groups">,
+  counted: ReadonlySet<string> = new Set(),
+): number {
+  return Object.values(state.groups).filter(
+    (group) =>
+      group.state === "needs-you" && (group.asking == null || !counted.has(group.asking.id)),
+  ).length;
 }
 
 /**

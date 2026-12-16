@@ -4,8 +4,9 @@
  * its name, its turns as lines, the rounds' end, Continue); the window remembering its page; and a
  * message while the rounds run, which stops them first and then goes, with nothing lost.
  */
-import type { DawgGroup, SubagentInfo } from "@dawg/protocol";
+import type { Dawg, DawgGroup, SubagentInfo } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mockTeam } from "../../mock-engine/dawg-team.ts";
 import { createFakeBridge, type FakeBridge } from "./__fixtures__/fake-bridge.ts";
 import { FakeEngine } from "./__fixtures__/fake-engine.ts";
 import {
@@ -41,6 +42,9 @@ import { applyWindowState, windowStateOf } from "./window-state.ts";
 const REX = "d-rex00000";
 const SCOUT = "d-scout000";
 const BISCUIT = "d-biscuit0";
+
+/** Scout as the mock engine's team has it. */
+const scout = mockTeam("five", T0).dawgs.find(({ dawg }) => dawg.id === SCOUT)?.dawg as Dawg;
 
 const release = (fields: Partial<DawgGroup> = {}): DawgGroup => ({
   id: "g-00000001",
@@ -113,6 +117,18 @@ describe("the roster's group chats", () => {
       groupLastSeqs: {},
     });
     expect(countNeedingPerson(state)).toBe(1);
+    // A dawg's ask in a group chat is one need, not two.
+    const asking = applyList(NO_DAWGS, {
+      dawgs: [{ ...scout, state: "needs-you", stateDetail: "run a command" }],
+      unreadable: [],
+      lastSeqs: {},
+      groups: {
+        groups: [release({ state: "needs-you", asking: { id: SCOUT, name: "Scout" } })],
+        unreadable: [],
+      },
+      groupLastSeqs: {},
+    });
+    expect(countNeedingPerson(asking)).toBe(1);
   });
 });
 

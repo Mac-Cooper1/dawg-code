@@ -529,10 +529,13 @@ export function movedTo(order: readonly string[], id: string, place: number): st
   return [...others.slice(0, at), id, ...others.slice(at)];
 }
 
-/** Dawgs and group chats that wait for the person: what the switch counts. */
+/**
+ * Dawgs and group chats that wait for the person: what the switch counts. A dawg's ask in a group
+ * chat is one need, counted once (milestone 8).
+ */
 export function countNeedingPerson(state: Pick<DawgsState, "dawgs" | "groups">): number {
-  const dawgs = Object.values(state.dawgs).filter((dawg) => dawg.state === "needs-you").length;
-  return dawgs + groupsNeedingPerson(state.groups);
+  const needing = Object.values(state.dawgs).filter((dawg) => dawg.state === "needs-you");
+  return needing.length + groupsNeedingPerson(state.groups, new Set(needing.map(({ id }) => id)));
 }
 
 export function nameOf(state: Pick<DawgsState, "dawgs" | "unreadable">, id: string): string | null {
