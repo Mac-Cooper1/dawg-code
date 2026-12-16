@@ -582,6 +582,14 @@ export class DawgStore {
   }
 
   /**
+   * Milestone 7: runs `work` under the one lock every write of the dawgs takes, so a group chat is
+   * made or changed only with members that are there (./group-store.ts).
+   */
+  locked<T>(work: () => Promise<T>): Promise<T> {
+    return this.#write(work);
+  }
+
+  /**
    * Milestone 3: changes what confines a dawg (its grants, its MCP servers, its rules) as `change`
    * makes it from the record under the lock. Only the person's acts call it (./grants.ts, "always
    * allow"). Null from `change` writes nothing. What a newer version keeps in them stays.

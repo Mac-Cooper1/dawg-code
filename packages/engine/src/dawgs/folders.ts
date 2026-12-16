@@ -68,10 +68,14 @@ const CHAT_FILE = /^([A-Za-z0-9][A-Za-z0-9_-]{0,127})\.jsonl$/;
 
 /**
  * Takes the lock of every chat in a dawg's folder, so none can be opened while it is deleted.
- * Null, with none taken, when one is open somewhere.
+ * Null, with none taken, when one is open somewhere. Milestone 7: a group chat's conversation is
+ * locked the same way, in its own folder (`sessions`).
  */
-export async function lockChats(folder: string): Promise<{ release(): Promise<void> } | null> {
-  const chats = path.join(folder, CHATS_DIR);
+export async function lockChats(
+  folder: string,
+  sessions: string = CHATS_DIR,
+): Promise<{ release(): Promise<void> } | null> {
+  const chats = path.join(folder, sessions);
   const taken: LockHandle[] = [];
   const release = async () => {
     for (const lock of taken) await lock.release().catch(() => {});
