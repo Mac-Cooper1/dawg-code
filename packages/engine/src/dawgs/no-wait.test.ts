@@ -21,6 +21,7 @@ import {
   laneFor,
   makeTeam,
   resultIn,
+  setRecord,
 } from "./__fixtures__/handoffs.ts";
 import { activityOf, reportOf, startRuns } from "./__fixtures__/runs.ts";
 import { NO_WAIT } from "./words.ts";
@@ -215,7 +216,8 @@ describe("a chain with more than one hop", () => {
     await grantHandoffs(h, rex, scout, biscuit);
     await grantHandoffs(h, scout, moose);
     // Two hops, two handoffs in a chain.
-    await h.engine.dawgs.store.update(rex, { budgets: { hopsPerChain: 2, handoffsPerChain: 2 } });
+    await h.engine.dawgs.store.setSettings({ hopsPerChain: 2 });
+    await setRecord(h, rex, { budgets: { handoffsPerChain: 2 } });
     laneFor(
       h,
       "rex",
