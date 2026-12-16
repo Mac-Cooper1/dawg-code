@@ -1466,10 +1466,7 @@ export class SessionRuntime {
           const entry = this.#pending.get(restored.requestId);
           if (this.#closed || entry === undefined) return;
           // Review: paused meanwhile, it does no more: its turn ends there, as an interrupt ends it.
-          if (this.#unattended?.stopWhenPaused?.() === true) {
-            this.interrupt();
-            return;
-          }
+          if (this.stopIfPaused()) return;
           this.#cancel(entry);
           restored.settle(NOBODY_ANSWERED);
           this.#carryOn();
@@ -5295,7 +5292,7 @@ export class SessionRuntime {
     } catch (error) {
       if (timeUp.signal.aborted && !signal.aborted) {
         // Milestone 12 (review): paused meanwhile, a run nobody watches does no more.
-        if (this.#unattended?.stopWhenPaused?.() === true) this.interrupt();
+        this.stopIfPaused();
         throw late();
       }
       throw error;
@@ -5335,6 +5332,16 @@ export class SessionRuntime {
     const yes = await allowed;
     if (!yes && this.#heldBack.size < 100) this.#heldBack.add(source.path);
     return yes;
+  }
+
+  /**
+   * Phase 6, milestone 12 (review): one of its waits on the person ran out. A run nobody watches
+   * whose dawg is paused does no more: its turn is interrupted there, and true is answered.
+   */
+  stopIfPaused(): boolean {
+    if (this.#unattended?.stopWhenPaused?.() !== true) return false;
+    this.interrupt();
+    return true;
   }
 
   /** Phase 6, milestone 12 (review): whether an ask of this run waits on the person now. */

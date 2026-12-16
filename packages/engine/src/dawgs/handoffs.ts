@@ -498,6 +498,8 @@ export class DawgHandoffs {
           );
         } catch (error) {
           if (late.signal.aborted && !ctx.signal.aborted) {
+            // Milestone 12 (second look): a run nobody watches, paused meanwhile, does no more.
+            host.session.stopIfPaused();
             return HANDOFFS.cardUnanswered(teammate.name, Math.round(link.waitMs / 60_000));
           }
           throw error;

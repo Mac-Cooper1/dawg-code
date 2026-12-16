@@ -12,7 +12,7 @@ import type { PermissionRequest } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../runtime/engine.ts";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
-import { laneFor } from "./__fixtures__/handoffs.ts";
+import { laneFor, makeTeam } from "./__fixtures__/handoffs.ts";
 import {
   activityOf,
   askIn,
@@ -119,6 +119,29 @@ describe("a paused dawg's run (review)", () => {
     const line = await reportOf(h, rex, sent.runId);
     expect(line.report).toMatchObject({ outcome: "stopped", why: RUNS.stoppedPaused });
     expect(h.mock.chatRequests.filter((r) => r.lane === "main")).toHaveLength(before);
+  });
+
+  it("paused while its first-handoff card waits, ends at the end of its wait (second look)", async () => {
+    h = await startRuns({ waitMs: 4000 });
+    const { rex } = await makeTeam(h);
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      {
+        toolCalls: [
+          { id: "send", name: "DawgSend", arguments: { to: "scout", message: "Find it." } },
+        ],
+      },
+      text("Worked on while paused."),
+    );
+    const sent = await h.engine.runner.send(rex, "Ask Scout.");
+    await runBecomes(h.engine, rex, sent.runId, (run) => run.status === "waiting");
+    const before = h.mock.chatRequests.filter((r) => r.lane === "rex").length;
+    await h.engine.dawgs.store.update(rex, { paused: true });
+    const line = await reportOf(h, rex, sent.runId);
+    expect(line.report).toMatchObject({ outcome: "stopped", why: RUNS.stoppedPaused });
+    expect(h.mock.chatRequests.filter((r) => r.lane === "rex")).toHaveLength(before);
   });
 
   it("paused while it waits, goes on when the person answers: the answer is theirs", async () => {
