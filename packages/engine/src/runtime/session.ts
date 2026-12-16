@@ -4591,8 +4591,14 @@ export class SessionRuntime {
       ...(this.#dawg === null || this.#role !== null
         ? {}
         : {
-            askThePerson: (prepare, admit) =>
-              askThePerson(
+            askThePerson: (prepare, admit) => {
+              // Phase 6, milestone 6: a run's suggestion goes where its other asks go, the chat
+              // that started its chain, judged by that chat's mode and waiting no longer than them.
+              const run = this.#run;
+              if (run !== null && run.chain.target.mode() === "dontAsk") {
+                return Promise.resolve({ refused: HANDOFFS.dontSuggest });
+              }
+              return askThePerson(
                 {
                   toolCallId,
                   newRequestId: () => this.#ctx.newId("request"),
@@ -4605,14 +4611,17 @@ export class SessionRuntime {
                     );
                   },
                   raise: (request) =>
-                    this.#raise<PermissionResponse>(
-                      { kind: "permission", turnId, request },
-                      signal,
-                    ),
+                    run === null
+                      ? this.#raise<PermissionResponse>(
+                          { kind: "permission", turnId, request },
+                          signal,
+                        )
+                      : this.#ask(request, turnId, signal),
                 },
                 prepare,
                 admit,
-              ),
+              );
+            },
           }),
     };
   }

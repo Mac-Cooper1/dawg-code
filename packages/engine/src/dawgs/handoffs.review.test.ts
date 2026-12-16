@@ -759,3 +759,49 @@ describe("a card of the chain (second look)", () => {
     expect(resolved?.payload.outcome).toBe("cancelled");
   }, 20_000);
 });
+
+describe("a teammate's suggestion (with making a dawg by asking)", () => {
+  const PEPPER = {
+    name: "Pepper",
+    role: "Tester",
+    description: "Uses each build the way a new person would.",
+    instructions: "You try things out as someone who has never seen them.",
+  };
+
+  it("is raised in the chat that started the chain, as its proposal and under its name", async () => {
+    h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
+    const { rex, scout } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout);
+    laneFor(h, "scout", "scout", toolCall("DawgCreate", PEPPER), text("Scout done."));
+    h.mock.addReplies(toolCall("DawgSend", { to: "scout", message: "Who tests it?" }), text("Ok."));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.prompt(say("Go."));
+    const card = await askedIn(h, chat.id);
+    // Both side by side: the dawg proposed, and the teammate whose run asks.
+    expect(card.toolName).toBe("DawgCreate");
+    expect(card.dawg).toMatchObject({ name: "Pepper", by: { dawgId: scout, name: "Scout" } });
+    expect(card.askedBy).toEqual({ id: scout, name: "Scout", handle: "scout" });
+    chat.respondPermission(card.requestId, { behavior: "deny", message: "Not now." });
+    expect((await chat.waitForIdle())?.finalText).toBe("Ok.");
+    const run = handoffsIn(h, chat.id)[0]?.sessionId as string;
+    expect(h.ofType(run, "permission.requested")).toEqual([]);
+    expect((await h.engine.dawgs.store.list()).dawgs.map((d) => d.record.name)).not.toContain(
+      "Pepper",
+    );
+  });
+
+  it("is not raised when the chat that started the chain asks nobody", async () => {
+    h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });
+    const { rex, scout } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout);
+    await h.engine.dawgs.store.update(rex, { mode: "dontAsk" });
+    laneFor(h, "scout", "scout", toolCall("DawgCreate", PEPPER), text("Scout done."));
+    h.mock.addReplies(toolCall("DawgSend", { to: "scout", message: "Who tests it?" }), text("Ok."));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    expect((await chat.run(say("Go."))).finalText).toBe("Ok.");
+    const run = handoffsIn(h, chat.id)[0]?.sessionId as string;
+    expect(resultIn(h, run)).toContain("The chat this work came from asks the person nothing");
+    expect(h.ofType(chat.id, "permission.requested")).toEqual([]);
+    expect(h.ofType(run, "permission.requested")).toEqual([]);
+  });
+});
