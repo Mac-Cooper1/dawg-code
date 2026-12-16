@@ -438,8 +438,12 @@ test("the Dawgs side: the switch, a new dawg from a role, and the roster", async
   await press("Enter");
   await expect(name).toBeFocused();
   await pressUntilFocused(page.getByRole("radio", { name: "Lead" }), "Shift+Tab");
-  await press("ArrowRight", "Space");
-  await expect(page.getByRole("radio", { name: "Researcher" })).toBeChecked();
+  // Each key once the one before has moved focus: on a busy machine the next can come first.
+  const researcher = page.getByRole("radio", { name: "Researcher" });
+  await press("ArrowRight");
+  await expect(researcher).toBeFocused();
+  await press("Space");
+  await expect(researcher).toBeChecked();
   await expect(name).toHaveValue("Scout");
   await pressUntilFocused(name);
   await press("Enter");
@@ -469,7 +473,9 @@ test("the Dawgs side: the switch, a new dawg from a role, and the roster", async
   await expect(roster.getByRole("status")).toHaveText("Moose is now 2 of 2");
 
   // The page's views are tabs; the mode and the pause are buttons in its head.
-  await press("Shift+Tab", "Enter");
+  await press("Shift+Tab");
+  await expect(dawg("Moose")).toBeFocused();
+  await press("Enter");
   await expect(page.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
   // Moose's chat is new and empty, so its message field takes focus, as a new session's does.
   // There Shift+Tab changes the mode, as in a coding session; Tab from the roster reaches the head.
