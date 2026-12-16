@@ -83,6 +83,12 @@
   white-space: nowrap;
 }
 
+/* On a picked dawg's fill the tag lies on the panel, to stay readable with more contrast. */
+.pick[data-on="true"] .tag {
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
 /* Who answers when nobody is named: two choices, one marked. */
 .options {
   display: flex;

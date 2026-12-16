@@ -6,6 +6,7 @@
  */
 import { act, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { GROUP_WORDS } from "./group-words.ts";
 import { HANDOFF_WORDS } from "./handoff-words.ts";
 import { dawgsWindow } from "./testing.tsx";
 import {
@@ -56,6 +57,8 @@ describe("the words of the Dawgs tab", () => {
       ...allWords(COLOR_NAMES),
       // Milestone 6: the words of handoffs.
       ...allWords(HANDOFF_WORDS),
+      // Milestone 8: the words of group chats.
+      ...allWords(GROUP_WORDS),
     ];
     expect(words.length).toBeGreaterThan(100);
     expect(words.filter((text) => FORBIDDEN.test(text))).toEqual([]);
@@ -87,6 +90,41 @@ describe("the words of the Dawgs tab", () => {
     await user.click(await screen.findByRole("button", { name: "More options" }, SLOW));
     seen.push(pageWords());
     await act(async () => actions.showAllDawgs());
+    seen.push(pageWords());
+    for (const text of seen) expect(text.match(FORBIDDEN)?.[0] ?? null).toBeNull();
+  });
+
+  // Milestone 8: New's menu, "New group chat", a group chat talking, its menu and `@`.
+  it("say neither in a group chat", { timeout: 30_000 }, async () => {
+    const { store, user } = await dawgsWindow("light", "five");
+    const { actions } = store.getState();
+    const seen: string[] = [];
+    await user.click(screen.getByRole("button", { name: "New" }));
+    seen.push(pageWords());
+    await user.keyboard("{Escape}");
+    act(() => actions.newGroup());
+    act(() => actions.changeNewGroup({ name: "Release 0.9" }));
+    for (const id of ["d-rex00000", "d-scout000", "d-biscuit0"]) {
+      act(() => actions.pickGroupMember(id));
+    }
+    seen.push(pageWords());
+    await act(async () => actions.makeGroup());
+    await screen.findByRole("heading", { name: "Release 0.9 is ready" }, SLOW);
+    seen.push(pageWords());
+    const field = screen.getByRole("textbox", { name: "Message to Release 0.9" });
+    await user.type(field, "What could trip people up?{Enter}");
+    await screen.findByText("Bringing it together: we looked at it, and it is ready.", {}, SLOW);
+    seen.push(pageWords());
+    await user.type(field, "@");
+    seen.push(pageWords());
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: /^Release 0\.9: 3 dawgs/ }));
+    seen.push(pageWords());
+    await user.keyboard("{Escape}");
+    await user.click(
+      screen.getAllByRole("button", { name: "Show Scout’s work" })[0] as HTMLElement,
+    );
+    await screen.findByRole("heading", { name: "Scout’s work in Release 0.9" }, SLOW);
     seen.push(pageWords());
     for (const text of seen) expect(text.match(FORBIDDEN)?.[0] ?? null).toBeNull();
   });

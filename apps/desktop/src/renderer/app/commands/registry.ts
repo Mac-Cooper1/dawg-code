@@ -12,6 +12,7 @@ import {
   PROJECT_URL,
   type ToolCallDisplay,
 } from "../../../shared/bridge.ts";
+import { GROUP_WORDS } from "../../dawgs/group-words.ts";
 import { ROSTER_SEARCH_ID } from "../../dawgs/ids.ts";
 import { WORDS as DAWG_WORDS } from "../../dawgs/words.ts";
 import { openExportDiagnostics } from "../../diagnostics/open.ts";
@@ -448,6 +449,17 @@ const DAWGS: Command[] = [
     when: afterFirstRun,
     run: ({ actions }) => run(actions.importDawg()),
   },
+  // Phase 6, milestone 8: a new group chat, once there are two dawgs to put in it.
+  {
+    id: "dawgs.newGroup",
+    title: GROUP_WORDS.commandNew,
+    group: "Dawgs",
+    keywords: ["group chat", "team", "together", "conversation"],
+    when: (state) =>
+      afterFirstRun(state) === true &&
+      (Object.keys(state.dawgs.dawgs).length >= 2 || GROUP_WORDS.newGroupNeedsTwo),
+    run: ({ actions }) => actions.newGroup(),
+  },
   {
     id: "dawgs.search",
     title: DAWG_WORDS.search,
@@ -474,9 +486,27 @@ const DAWGS: Command[] = [
   },
 ];
 
-/** Phase 6: "Open Rex" for each dawg, in the roster's order. */
+/** Phase 6: "Open Rex" for each dawg, in the roster's order; milestone 8: each group chat first. */
 function dawgCommands(state: AppStore): Command[] {
   if (isFirstRun(state)) return [];
+  const { groups } = state.dawgs.groups;
+  const chats = state.dawgs.groups.made.flatMap((id): Command[] => {
+    const group = groups[id];
+    if (group === undefined) return [];
+    return [
+      {
+        id: `group.open:${id}`,
+        title: GROUP_WORDS.commandOpen(group.name),
+        group: "Dawgs",
+        keywords: ["group chat", "conversation"],
+        run: ({ actions }) => actions.openGroup(id),
+      },
+    ];
+  });
+  return [...chats, ...dawgOpenCommands(state)];
+}
+
+function dawgOpenCommands(state: AppStore): Command[] {
   return rosterOrder(state.dawgs).flatMap((id): Command[] => {
     const dawg = state.dawgs.dawgs[id];
     if (dawg === undefined) return [];

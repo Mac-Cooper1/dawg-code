@@ -7,10 +7,11 @@
  * models the window renders (sidebar, title bar, transcript, composer, panes, model footer) are
  * built once with the event and once without it, and the view the entry names must differ. The
  * reducer must not ignore the event either; an event it may ignore would need its reason in
- * `IGNORED`, which holds only the group chats' roster events, shown from milestone 8.
+ * `IGNORED`, which holds none since milestone 8 shows the group chats' roster events.
  */
 import {
   type Dawg,
+  type DawgGroup,
   type DawgMemoryChange,
   EVENT_NAMES,
   type EventName,
@@ -24,7 +25,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { MOCK_MODELS } from "../../shared/mock-models.ts";
 import { headline } from "../dawgs/headline.ts";
-import { selectRoster } from "../dawgs/select.ts";
+import { selectGroupEntries, selectRoster } from "../dawgs/select.ts";
 import {
   createStream,
   HOME,
@@ -86,14 +87,8 @@ interface Scenario {
   replay?: boolean;
 }
 
-/**
- * Events the reducer may ignore, with the reason. Phase 6, milestone 7: the group chats' roster
- * events, which the tab's group chats show from milestone 8.
- */
-const IGNORED: Partial<Record<EventName, string>> = {
-  "dawg.group.updated": "The roster's group chats are milestone 8's.",
-  "dawg.group.removed": "The roster's group chats are milestone 8's.",
-};
+/** Events the reducer may ignore, with the reason. None since milestone 8. */
+const IGNORED: Partial<Record<EventName, string>> = {};
 
 // --- Building blocks ---------------------------------------------------------------------------
 
@@ -197,6 +192,23 @@ const rex = (state: Dawg["state"], stateDetail: string | null = null): Dawg => (
   updatedAt: AT,
 });
 
+/** Milestone 8: a group chat of Rex and Scout on the roster. */
+const RELEASE: DawgGroup = {
+  id: "g-00000001",
+  name: "Release 0.9",
+  members: ["d-rex00000", "d-scout000"],
+  lead: "d-rex00000",
+  answers: "lead",
+  limits: { rounds: 3, turns: 8 },
+  sessionId: "group-1",
+  state: "resting",
+  stateDetail: null,
+  pause: null,
+  readOnly: false,
+  createdAt: T0,
+  updatedAt: T0,
+};
+
 const ROSTER: Record<RosterEventName, RosterScenario[]> = {
   "dawg.updated": [
     {
@@ -245,9 +257,46 @@ const ROSTER: Record<RosterEventName, RosterScenario[]> = {
       memory: true,
     },
   ],
-  // Milestone 7: shown from milestone 8 (IGNORED says so).
-  "dawg.group.updated": [],
-  "dawg.group.removed": [],
+  // Milestone 8: the roster's group chats.
+  "dawg.group.updated": [
+    {
+      shows: "the group chat's row says it paused",
+      event: {
+        event: "dawg.group.updated",
+        payload: {
+          groupId: RELEASE.id,
+          seq: 2,
+          time: AT,
+          group: {
+            ...RELEASE,
+            state: "paused",
+            stateDetail: "Paused after 3 rounds",
+            pause: { limit: "rounds", count: 3 },
+          },
+          unreadable: null,
+        },
+      },
+    },
+    {
+      shows: "a new group chat's row",
+      event: {
+        event: "dawg.group.updated",
+        payload: {
+          groupId: "g-00000002",
+          seq: 1,
+          time: AT,
+          group: { ...RELEASE, id: "g-00000002", name: "Help pages", sessionId: "group-2" },
+          unreadable: null,
+        },
+      },
+    },
+  ],
+  "dawg.group.removed": [
+    {
+      shows: "the group chat's row goes",
+      event: { event: "dawg.group.removed", payload: { groupId: RELEASE.id, seq: 2, time: AT } },
+    },
+  ],
 };
 
 /** Milestone 5: a change to Rex's memory, made in a chat, as the engine tells it. */
@@ -975,7 +1024,7 @@ function rendered(slice: EngineSlice, view: View): string {
 describe("every protocol event has a visible representation", () => {
   it("covers exactly the protocol's events", () => {
     expect(Object.keys(COVERAGE).sort()).toEqual([...EVENT_NAMES].sort());
-    expect(Object.keys(IGNORED)).toEqual(["dawg.group.updated", "dawg.group.removed"]);
+    expect(Object.keys(IGNORED)).toEqual([]);
   });
 
   const roster = ROSTER_EVENT_NAMES.flatMap((name) =>
@@ -987,12 +1036,16 @@ describe("every protocol event has a visible representation", () => {
       dawgs: [rex("resting")],
       unreadable: [],
       lastSeqs: { "d-rex00000": 1 },
+      // Milestone 8: and a group chat.
+      groups: { groups: [RELEASE], unreadable: [] },
+      groupLastSeqs: { [RELEASE.id]: 1 },
     });
     const after = applyRosterEvent(before, scenario.event);
     expect(after).not.toEqual(before);
     const shown = (dawgs: DawgsState) =>
       JSON.stringify({
         roster: selectRoster({ dawgs }),
+        groups: selectGroupEntries({ dawgs }),
         headline: headline(Object.values(dawgs.dawgs)),
       });
     expect(shown(after)).not.toBe(shown(before));
