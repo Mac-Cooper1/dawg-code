@@ -700,21 +700,25 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   or deletes it; `replay` reads it while it works and from its folder after. Its first turn's note
   says whose words follow, and `turn.started.dawgRun` marks it; that turn begins as holding text
   from outside, and auto mode's check reads the person's messages of the chat that started the
-  chain, never the run's prompt.
+  chain, never the run's prompt. Nothing the prompt names is read into it (review: an `@server:`
+  mention), and UserPromptSubmit hooks get `dawg_run`.
 - **Asks.** Nothing is raised in a run itself. Its permission requests (and its subagents') go to
   the chat that started the chain, labelled `request.dawg`; one unanswered after the wait limit
   (`limits.handoffWaitMs`, 60 minutes) is refused and the run goes on. An MCP server's request for
   input goes there too; questions and plans are not raised.
 - **The grant and the card.** A teammate the sender's record does not name in `grants.dawgs` raises
   `request.dawgGrant` in the chat that started the chain, from the tool itself: no rule, hook, mode or
-  check sees it. "Always" writes the grant to the sender's record. Nobody to ask: refused.
+  check sees it. "Always" writes the grant to the sender's record. Nobody to ask, or `dontAsk`:
+  refused. One brought back after a restart is answered as itself (`AskTarget.restored`); a
+  teammate's ask is never brought back.
 - **Limits.** A chain is one turn of a chat and everything it sets off. A run at the chain's hops
   (the Dawgs settings' `hopsPerChain`, or the origin dawg's `budgets.hopsPerChain`, at most 4)
   cannot hand on; no dawg is in a chain twice; at most `budgets.handoffsPerChain` (8) handoffs. A
   paused teammate refuses. Each call's checks and card come one at a time, in the order of the
   calls; the runs then go side by side where the model has seats (`../agents/seats.ts`), the sender
   lending its own. Handoffs to one teammate run one at a time; one still in line at the wait limit
-  returns to its sender.
+  returns to its sender, and one whose wait would close a circle of lines (chains that cross) is
+  refused at once. Every wait is kept within a week (`waitLimit`).
 - **Shown.** Each handoff is a `subagent.updated` in the sender's session with `agent.dawg`; the
   subagent manager leaves those to the handoffs. The roster says "Working for Rex" for the teammate
   and "Waiting for Scout" for the sender. When a run ends, the teammate's work log gets an entry
