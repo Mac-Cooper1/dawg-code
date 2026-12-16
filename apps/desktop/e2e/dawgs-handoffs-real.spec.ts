@@ -281,7 +281,8 @@ test("a teammate with no grant needs the person's yes, on the card", async () =>
   await field.fill(BUILD);
   await field.press("Enter");
   const card = main().getByRole("region", {
-    name: "Permission needed: Let Rex hand work to Moose?",
+    // Names need not be unique, so the card names each dawg by its handle too (review).
+    name: "Permission needed: Let Rex (@rex) hand work to Moose (@moose)?",
   });
   await expect(card).toBeVisible({ timeout: 30_000 });
   await expect(card.getByText(MOOSE_ASKED)).toBeVisible();
