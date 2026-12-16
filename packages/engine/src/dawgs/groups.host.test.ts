@@ -159,6 +159,13 @@ describe("a group chat over the protocol", () => {
     expect(await one.client.request("schedules.hold", { sessionId, held: true })).toEqual({
       held: false,
     });
+    const noTurn = await refusal(
+      one.client.request("subagent.stop", { sessionId, agentId: "member-9" }),
+    );
+    expect(noTurn).toEqual({
+      code: ErrorCodes.InvalidParams,
+      message: "There is no member's turn member-9 in this group chat.",
+    });
     const nothing = await refusal(one.client.request("dawg.group.continue", { groupId: group.id }));
     expect(nothing).toMatchObject({ code: ErrorCodes.InvalidState });
     expect(nothing.message).toContain("not paused at a limit");

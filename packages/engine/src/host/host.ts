@@ -594,10 +594,7 @@ export function createEngineHost(
       const group = groupOpen(params.sessionId);
       if (group !== null) {
         if (!group.hasMember(params.agentId)) {
-          throw new RuntimeError(
-            "InvalidParams",
-            `There is no agent ${params.agentId} in this session.`,
-          );
+          throw new RuntimeError("InvalidParams", GROUPS.noMemberTurn(params.agentId));
         }
         return { stopped: group.stopMember(params.agentId) };
       }

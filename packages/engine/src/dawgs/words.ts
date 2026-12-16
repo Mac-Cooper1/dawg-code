@@ -1176,6 +1176,8 @@ export const GROUPS = {
   notOpen: (name: string) => `${name} is not open here. Open it first.`,
   notHere: "A group chat does not do that. Its members do their work in their own chats.",
   textOnly: "A group chat takes words. Write what you want to say.",
+  noMemberTurn: (id: string) =>
+    `There is no member's turn ${visibleLine(id, 40)} in this group chat.`,
   deletedInPart: (name: string, folder: string) =>
     `${name} is deleted, but some of its files could not be removed. They are in ${folder} in dawg-code's data folder.`,
 
