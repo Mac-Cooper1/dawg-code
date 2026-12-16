@@ -29,6 +29,7 @@ import {
 import * as dawgGrants from "./dawg-grants.ts";
 import * as dawgMemory from "./dawg-memory.ts";
 import * as dawgTab from "./dawg-tab.ts";
+import * as dawgTransfer from "./dawg-transfer.ts";
 import * as dawgs from "./dawgs.ts";
 import * as elicitation from "./elicitation.ts";
 import { PendingRequestSchema, ReplayedEventsSchema } from "./events.ts";
@@ -654,6 +655,9 @@ export const methods = {
   // Phase 6, milestone 3: what a dawg may touch beside its own folder (dawg-grants.ts).
   "dawg.grant": dawgGrants.DawgGrantMethod,
   "dawg.revoke": dawgGrants.DawgRevokeMethod,
+  // Phase 6, milestone 9: a dawg as files, and back through the card (dawg-transfer.ts).
+  "dawg.export": dawgTransfer.DawgExportMethod,
+  "dawg.importPreview": dawgTransfer.DawgImportPreviewMethod,
 } as const satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 export type MethodName = keyof typeof methods;

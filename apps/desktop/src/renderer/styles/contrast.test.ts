@@ -235,6 +235,10 @@ const PAIRS: Pair[] = [
   ),
   { fg: "ink-3", bg: "panel", min: UI, where: "the first-handoff card's arrow" },
   { fg: "ink", bg: "code", min: TEXT, where: "what the sender asked, on the first-handoff card" },
+  // Milestone 9: a proposal's note that characters were written out, and its ticked boxes.
+  { fg: "ink", bg: "amber-bg over panel", min: TEXT, where: "a proposal's written-out note" },
+  { fg: "amber", bg: "amber-bg over panel", min: UI, where: "the written-out note's mark" },
+  { fg: "panel", bg: "acc-text", min: UI, where: "a ticked grant's check" },
   // Phase 6, milestone 5: the "Remembered" line in a chat, struck through once undone; in the
   // Memory view, its pages hovered and chosen, "New today", code in a note, and a note that
   // changed since it was opened.

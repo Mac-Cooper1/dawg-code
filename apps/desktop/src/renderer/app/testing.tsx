@@ -282,6 +282,12 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     setHandoffGrant: vi.fn(async (_dawgId: string, to: string, on: boolean) => ({
       dawgs: on ? [to] : [],
     })),
+    // Phase 6, milestone 9.
+    importDawg: vi.fn(done),
+    makeImportedDawg: vi.fn(done),
+    cancelImport: vi.fn(),
+    exportDawg: vi.fn(async () => null),
+    answerDawgProposal: vi.fn(async () => null),
     // Phase 6, milestone 5: the Memory view.
     openMemoryPage: vi.fn(),
     editMemory: vi.fn(),

@@ -15,6 +15,7 @@ import type {
   Usage,
 } from "../common.ts";
 import { PROTOCOL_VERSION } from "../common.ts";
+import type { DawgEditProposal, DawgProposal } from "../dawg-proposals.ts";
 import type { DawgMemoryChange } from "../dawg-memory.ts";
 import type { Dawg, DawgStartingRole, UnreadableDawg } from "../dawgs.ts";
 import type { EventName, EventPayloadInput } from "../events.ts";
@@ -796,6 +797,52 @@ const startingRole: DawgStartingRole = {
   names: ["Scout", "Finn"],
 };
 const dawgList = { dawgs: [dawg], unreadable: [unreadableDawg] };
+/** Phase 6, milestone 9: Rex suggests a new dawg, and a change to itself (dawg-proposals.ts). */
+export const dawgProposal: DawgProposal = {
+  by: { dawgId: dawg.id, name: "Rex" },
+  name: "Pepper",
+  handle: "pepper",
+  role: "Tester",
+  description: "Uses each build the way a new person would.",
+  instructions: "You try things out as someone who has never seen them.\\u{200b}",
+  tools: ["Read", "Bash"],
+  skills: "all",
+  picture: { kind: "drawing", drawing: "terrier", color: "green" },
+  grants: [
+    { kind: "folder", path: "/Users/me/code/tally", write: false, why: "To read the app" },
+    { kind: "host", host: "tally.example", why: "Where the download page is" },
+  ],
+  writtenOut: ["instructions"],
+  problems: {},
+};
+export const dawgEditProposal: DawgEditProposal = {
+  by: { dawgId: dawg.id, name: "Rex" },
+  changes: { role: { now: "Researcher", suggested: "Lead" } },
+  writtenOut: [],
+  problems: {},
+};
+const proposalRequest: PermissionRequest = {
+  requestId: "p3",
+  toolCallId: "c3",
+  toolName: "DawgCreate",
+  input: { name: "Pepper", role: "Tester", description: "Uses each build." },
+  title: "Rex suggests a new dawg",
+  reason: "Only you can make a dawg.",
+  suggestions: [],
+  onceOnly: true,
+  dawg: dawgProposal,
+};
+const editRequest: PermissionRequest = {
+  requestId: "p4",
+  toolCallId: "c4",
+  toolName: "DawgEdit",
+  input: { role: "Lead" },
+  title: "Rex suggests a change to itself",
+  reason: "Only you can change a dawg.",
+  suggestions: [],
+  onceOnly: true,
+  dawgEdit: dawgEditProposal,
+};
 // Milestone 3: what a dawg may touch beside its own folder.
 const dawgGrants = {
   folders: [
@@ -924,9 +971,39 @@ const dawgSamples = {
   },
   "dawg.openChat": {
     params: { dawgId: dawg.id, chat: { kind: "saved" as const, sessionId: chat.id } },
-    result: { ...snapshot, session: chat },
+    // Milestone 9: a chat waiting on the person's answer to two of Rex's proposals.
+    result: {
+      ...snapshot,
+      session: chat,
+      pending: [
+        { kind: "permission" as const, turnId: "t1", request: proposalRequest },
+        { kind: "permission" as const, turnId: "t1", request: editRequest },
+      ],
+    },
     badParams: { dawgId: dawg.id, chat: { kind: "saved" } },
-    badResult: { session: chat },
+    badResult: {
+      ...snapshot,
+      session: chat,
+      pending: [
+        {
+          kind: "permission",
+          turnId: "t1",
+          request: { ...proposalRequest, dawg: { ...dawgProposal, grants: [{ kind: "disk" }] } },
+        },
+      ],
+    },
+  },
+  "dawg.export": {
+    params: { dawgId: dawg.id, folder: "/Users/me/Desktop/rex" },
+    result: { folder: "/Users/me/Desktop/rex" },
+    badParams: { dawgId: dawg.id, folder: "" },
+    badResult: {},
+  },
+  "dawg.importPreview": {
+    params: { folder: "/Users/me/Desktop/rex" },
+    result: { proposal: { ...dawgProposal, by: null, grants: [] } },
+    badParams: { folder: 7 },
+    badResult: { proposal: { ...dawgProposal, picture: { kind: "image" } } },
   },
   // Milestone 5 (dawg-memory.ts).
   "dawg.memory": {

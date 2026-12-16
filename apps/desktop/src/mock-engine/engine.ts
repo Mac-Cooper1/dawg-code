@@ -9,6 +9,7 @@
  */
 import {
   createServer,
+  DawgPictureInputSchema,
   type ElicitationContent,
   type ElicitationResponse,
   type EngineEvent,
@@ -20,6 +21,7 @@ import {
   METHOD_NAMES,
   type ParsedParams,
   type PendingRequest,
+  type PermissionResponse,
   type Prompt,
   type RosterEvent,
   RpcError,
@@ -45,6 +47,7 @@ import { mockSetupItems, sortReportItems } from "./compat.ts";
 import { MockDawgChats } from "./dawg-chats.ts";
 import { MockDawgGrants } from "./dawg-grants.ts";
 import { rememberTurn, toRemember } from "./dawg-memory.ts";
+import { asksForProposal, checkedMockAnswer, proposalTurn } from "./dawg-proposals.ts";
 import { mockTeamGrants } from "./dawg-team.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "./dawgs.ts";
 import { asksForElicitation, elicitationTurn } from "./elicitation.ts";
@@ -685,6 +688,9 @@ class Engine implements MockEngine {
       "dawg.picture": (params) => this.#dawgs.picture(params.dawgId),
       "dawg.chats": (params) => ({ chats: this.#dawgChats.list(params) }),
       "dawg.openChat": (params) => this.#open(connection, this.#dawgChats.open(params)).snapshot(),
+      // Milestone 9: a dawg as files; the yes to an import is `dawg.create`.
+      "dawg.export": (params) => this.#dawgs.export(params),
+      "dawg.importPreview": (params) => this.#dawgs.importPreview(params),
       // Phase 6, milestone 5: a dawg's memory, and About you (dawg-memory.ts).
       "dawg.memory": (params) => this.#dawgs.memory.view(params.dawgId),
       "dawg.memory.read": (params) => this.#dawgs.memory.read(params),
@@ -724,8 +730,11 @@ class Engine implements MockEngine {
       // Auto mode's rules for Settings → Permissions (auto-mode-rules.ts), round 8.
       "autoMode.inspect": (params) => this.#autoModeRules.inspect(params.projectDir),
       "autoMode.critique": (_params, rpc) => this.#autoModeRules.critique(rpc.signal),
-      "permission.respond": (params) =>
-        this.#respond(connection, params, { kind: "permission", response: params.response }),
+      "permission.respond": (params) => {
+        // Phase 6, milestone 9: a yes to a dawg's proposal is checked first, and makes it.
+        this.#answerProposal(this.#openHere(connection, params.sessionId), params);
+        return this.#respond(connection, params, { kind: "permission", response: params.response });
+      },
       "question.respond": (params) =>
         this.#respond(connection, params, { kind: "question", response: params.response }),
       "plan.respond": (params) =>
@@ -897,6 +906,14 @@ class Engine implements MockEngine {
     const ran = this.#trust.promptHookRan(session.settings.projectDir, 24);
     if (ran !== null) session.emit("hook.ran", ran);
     const text = promptText(prompt);
+    const proposing = asksForProposal(session, text);
+    if (proposing !== null) {
+      // Phase 6, milestone 9: a dawg suggests a dawg, or a change to itself (dawg-proposals.ts).
+      const dawgs = { ...this.#dawgs.proposals(), homeDir: this.#homeDir };
+      const { turnId, steps } = proposalTurn(session, this.#pace.speed, text, proposing, dawgs);
+      this.#play(session, steps);
+      return { turnId };
+    }
     if (session.settings.dawg !== undefined && toRemember(text) !== null) {
       // Phase 6, milestone 5: a dawg told to remember something writes it down (dawg-memory.ts).
       const { turnId, steps } = rememberTurn(session, this.#pace.speed, text, this.#dawgs.memory);
@@ -1214,6 +1231,43 @@ class Engine implements MockEngine {
       kind: "elicitation",
       response: { action: params.action, content: form ? (params.content ?? {}) : null },
     });
+  }
+
+  /** Milestone 9: what a yes to a proposal makes, once it is checked (dawg-proposals.ts). */
+  #answerProposal(
+    session: MockSession,
+    params: { requestId: string; response: PermissionResponse },
+  ): void {
+    const pending = session.state.pending.get(params.requestId);
+    if (pending?.kind !== "permission") return;
+    const checked = checkedMockAnswer(pending.request, params.response, this.#dawgs.proposals());
+    if (checked?.kind === "create") {
+      const { grants, picture, ...fields } = checked.fields;
+      const drawing = DawgPictureInputSchema.safeParse(picture);
+      const { dawg } = this.#dawgs.create({
+        ...fields,
+        ...(drawing.success ? { picture: drawing.data } : {}),
+      });
+      // Only the boxes ticked, as `dawg.grant` gives each; one it refuses is not given.
+      for (const asked of grants) {
+        const grant =
+          asked.kind === "folder"
+            ? { kind: "folder" as const, path: asked.path, write: asked.write }
+            : asked.kind === "host"
+              ? { kind: "host" as const, host: asked.host }
+              : { kind: "mcp" as const, server: asked.server };
+        try {
+          this.#dawgGrants.grant({ dawgId: dawg.id, grant });
+        } catch {
+          // As the engine says in its result: not given.
+        }
+      }
+    } else if (checked?.kind === "edit") {
+      const dawgId = session.settings.dawg?.id ?? "";
+      const { instructions, ...lines } = checked.fields;
+      if (Object.keys(lines).length > 0) this.#dawgs.update({ dawgId, ...lines });
+      if (instructions !== undefined) this.#dawgs.setInstructions(dawgId, instructions);
+    }
   }
 
   #respond(

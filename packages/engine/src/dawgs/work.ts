@@ -37,10 +37,13 @@ function needs(ask: PendingRequest | undefined): string {
       return CHAT.form;
     case "permission": {
       const { request } = ask;
+      // Milestone 9: what a dawg suggests, whatever the tool that raised it is called.
+      if (request.dawg !== undefined) return CHAT.newDawg;
+      if (request.dawgEdit !== undefined) return CHAT.dawgChange;
       // Milestone 6: the first handoff to a teammate, and a teammate's own ask, by name.
       if (request.dawgGrant !== undefined) return HANDOFFS.handTo(request.dawgGrant.to.name);
       const asking = CHAT.asking(toolFor(request.toolName), request.input);
-      return request.dawg === undefined ? asking : HANDOFFS.asks(request.dawg.name, asking);
+      return request.askedBy === undefined ? asking : HANDOFFS.asks(request.askedBy.name, asking);
     }
     default:
       return CHAT.permission;

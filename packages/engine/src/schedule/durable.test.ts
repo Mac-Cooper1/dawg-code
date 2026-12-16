@@ -118,7 +118,12 @@ async function storeFiles(harness: Harness): Promise<string[]> {
 async function storedTasks(harness: Harness): Promise<Record<string, unknown>[]> {
   const [file] = (await storeFiles(harness)).filter((f) => !f.endsWith(".broken.json"));
   if (file === undefined) return [];
-  return JSON.parse(await readFile(file, "utf8")).tasks;
+  // Removed between the listing and the read, as the last task's cancel removes it: none left.
+  const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  return text === null ? [] : JSON.parse(text).tasks;
 }
 
 describe("a durable task", () => {

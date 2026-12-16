@@ -1,0 +1,234 @@
+/* What a dawg suggests, on a card (milestone 9; mockup .dq .who, .bxs, .cb). The frame, the
+   buttons and the boxes' marks are the decision cards' own (DecisionCard.module.css). */
+
+/* The picture beside the name and the role. */
+.who {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+/* The name, the role and the handle, beside the picture. */
+.trio {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: 12px;
+}
+
+/* The tools and the skills: what it can use. */
+.uses {
+  display: grid;
+  gap: 8px;
+}
+
+.named {
+  margin: -2px 0 0;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+/* Characters written out: said once, above the fields. */
+.written {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--amber-bg);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+.written > svg {
+  margin-top: 1px;
+  color: var(--amber);
+}
+
+/* What it asks for: one box a line, each starting unticked. */
+.boxes {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.box {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+/* What the grant opens, then why it is asked for, on one line where there is room. */
+.boxLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.box + .box {
+  border-top: 1px solid var(--line);
+}
+
+.box:hover {
+  background: var(--panel-2);
+}
+
+.box:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: -2px;
+}
+
+.box[data-on="true"] > span:first-of-type,
+.box:has(input:checked) > span:first-of-type {
+  background: var(--acc-text);
+  border-color: var(--acc-text);
+  color: var(--panel);
+}
+
+.boxText {
+  overflow-wrap: anywhere;
+}
+
+.why {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+/* A change: the text now beside the text suggested. */
+.change {
+  display: grid;
+  gap: 6px;
+}
+
+.changeTitle {
+  margin: 0;
+  font-size: var(--text-chat);
+  font-weight: 600;
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.lineNow,
+.textNow {
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.lineNow {
+  min-height: 32px;
+}
+
+.textNow {
+  white-space: pre-wrap;
+  line-height: 1.5;
+  max-height: 180px;
+  overflow: auto;
+}
+
+/* Shown again, read-only. */
+.shown {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.shown dt {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.shown dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.text {
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  font-family: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.open {
+  align-self: flex-start;
+  font-size: 12.5px;
+}
+
+@media (max-width: 720px) {
+  .sides,
+  .trio {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A dawg from a folder: the card in a page of its own. */
+.importCard {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.importProblem {
+  margin-top: 18px;
+}
+
+.importProblem > p {
+  margin: 0;
+}
+
+/* New dawg's title, with the way to import one beside it. */
+.titleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* A grant that cannot be given as the card shows it, and why. */
+.box[data-refused="true"] {
+  cursor: default;
+}
+
+.box[data-refused="true"] .boxText {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.refused {
+  flex-basis: 100%;
+  font-size: var(--text-sm);
+  color: var(--red);
+  overflow-wrap: anywhere;
+}

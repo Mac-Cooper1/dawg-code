@@ -2,6 +2,7 @@ import { useAppStore } from "../state/store.ts";
 import { AllDawgs } from "./AllDawgs.tsx";
 import { DawgPage } from "./DawgPage.tsx";
 import { DeleteForGood } from "./DeleteForGood.tsx";
+import { ImportDawg } from "./ImportDawg.tsx";
 import { NewDawg } from "./NewDawg.tsx";
 
 /** The main column on the Dawgs side: everybody, the form for a new one, or one dawg's page. */
@@ -20,6 +21,8 @@ function Shown() {
     place.kind === "dawg" ? state.dawgs.dawgs[place.dawgId] : undefined,
   );
   if (place.kind === "new") return <NewDawg />;
+  // Milestone 9: a dawg read from a folder, on its card.
+  if (place.kind === "import") return <ImportDawg />;
   if (place.kind === "dawg" && dawg !== undefined) {
     return <DawgPage key={dawg.id} dawg={dawg} page={place.page} chatId={place.chatId} />;
   }

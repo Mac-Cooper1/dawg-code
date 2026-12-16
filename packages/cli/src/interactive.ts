@@ -32,6 +32,14 @@ import {
   type WorkflowRun,
 } from "@dawg/protocol";
 import type { CliOptions } from "./args.ts";
+import {
+  isProposal,
+  proposalAfter,
+  proposalAnswer,
+  proposalLines,
+  proposalQuestion,
+  respondToCard,
+} from "./dawg-proposals.ts";
 import { answerElicitation } from "./elicitation.ts";
 import { cliVersion, resolvePaths } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
@@ -1115,12 +1123,19 @@ async function answer(
   try {
     switch (request.event) {
       case "permission.requested": {
-        const response = await answerPermission(request.payload, lines, view, signal);
-        await client.request("permission.respond", {
-          sessionId,
-          requestId: request.payload.request.requestId,
-          response,
-        });
+        // Milestone 9: a yes to a dawg's proposal the engine refuses at something the person can
+        // mend leaves the card open: say why, show it as it is now, and ask again.
+        await respondToCard(
+          request.payload.request,
+          (shown) => answerPermission({ ...request.payload, request: shown }, lines, view, signal),
+          (response) =>
+            client.request("permission.respond", {
+              sessionId,
+              requestId: request.payload.request.requestId,
+              response,
+            }),
+          (line) => view.line(line),
+        );
         return;
       }
       case "question.asked": {
@@ -1176,10 +1191,22 @@ async function answerPermission(
   signal: AbortSignal,
 ): Promise<PermissionResponse> {
   view.endLine();
-  for (const l of permissionLines(payload.request, view.cwd())) view.line(l);
+  // Phase 6, milestone 9: a dawg's proposal, shown whole (dawg-proposals.ts).
+  const proposal = isProposal(payload.request);
+  const shown = proposalLines(payload.request) ?? permissionLines(payload.request, view.cwd());
+  for (const l of shown) view.line(l);
   for (;;) {
-    const line = await ask(lines, view, permissionQuestion(payload.request), signal);
+    const question = proposal
+      ? proposalQuestion(payload.request)
+      : permissionQuestion(payload.request);
+    const line = await ask(lines, view, question, signal);
     if (line === null) return { behavior: "deny", message: "No answer: the input ended." };
+    if (proposal) {
+      const response = proposalAnswer(line, payload.request);
+      if (response === null) continue;
+      for (const l of proposalAfter(payload.request, response)) view.line(l);
+      return response;
+    }
     const response = permissionAnswer(line, payload.request);
     if (response !== null) return response;
     showsScript(payload.request, line, view);

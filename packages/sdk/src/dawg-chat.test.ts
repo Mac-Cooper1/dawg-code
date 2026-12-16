@@ -1,12 +1,13 @@
 /**
  * Phase 6, milestone 2: a program that opens a chat with a dawg by its session id has the dawg,
- * never a plain session: not with a systemPrompt of its own, and not with `continue`.
+ * never a plain session: not with a systemPrompt of its own, and not with `continue`. Milestone 9:
+ * nor can it answer what the dawg suggests, which is the person's alone.
  */
 import path from "node:path";
 import { createEngine, DAWG_CORE } from "@dawg/engine";
-import { text } from "@dawg/mock-model";
+import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, expect, it } from "vitest";
-import { collect, type Harness, startHarness } from "./__fixtures__/harness.ts";
+import { collect, eventually, type Harness, startHarness } from "./__fixtures__/harness.ts";
 import { query } from "./index.ts";
 
 let h: Harness | null = null;
@@ -48,6 +49,63 @@ it("a resumed chat is its dawg's, whatever the program asks for", async () => {
   );
   expect(next.result?.session_id).not.toBe(id);
   expect(system(1)).not.toContain("You are Rex");
+}, 60_000);
+
+/** A dawg and its main chat, made in the harness's data root; the chat's id and folder. */
+async function rexChat(harness: Harness): Promise<{ id: string; cwd: string; dawgId: string }> {
+  const engine = createEngine({
+    storeRoot: harness.dawgHome,
+    homeDir: path.dirname(harness.dawgHome),
+    // Only the chat is made here: no request is sent.
+    models: { connect: async () => ({ client: modelless }) },
+  });
+  const { record } = await engine.dawgs.store.create({
+    name: "Rex",
+    role: "Researcher",
+    description: "Finds and reads sources.",
+  });
+  const chat = await engine.chats.open(record.id, { kind: "main" });
+  const { id, cwd } = chat;
+  await engine.close();
+  return { id, cwd, dawgId: record.id };
+}
+
+it("never answers a dawg's proposal, by canUseTool or by itself: it waits", async () => {
+  const pepper = {
+    name: "Pepper",
+    role: "Tester",
+    description: "Tries.",
+    instructions: "You try.",
+  };
+  h = await startHarness({ script: [toolCall("DawgCreate", pepper), text("Made?")] });
+  const { id } = await rexChat(h);
+  const asked: string[] = [];
+  const q = query({
+    prompt: "Make a tester",
+    options: h.options({
+      resume: id,
+      canUseTool: async (tool) => {
+        asked.push(tool);
+        return { behavior: "allow" };
+      },
+    }),
+  });
+  const done = collect(q);
+  const harness = h;
+  await eventually(() => harness.stderr().includes("only the person can answer"));
+  expect(asked).toEqual([]);
+  const engine = createEngine({
+    storeRoot: harness.dawgHome,
+    homeDir: path.dirname(harness.dawgHome),
+    models: { connect: async () => ({ client: modelless }) },
+  });
+  const names = (await engine.dawgs.store.list()).dawgs.map(({ record }) => record.name);
+  await engine.close();
+  expect(names).toEqual(["Rex"]);
+  await q.interrupt();
+  const { result } = await done;
+  expect(result?.subtype).toBe("error_during_execution");
+  expect(asked).toEqual([]);
 }, 60_000);
 
 const modelless = {

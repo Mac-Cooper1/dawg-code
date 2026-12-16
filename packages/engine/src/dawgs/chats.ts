@@ -52,12 +52,13 @@ import type { SessionSkills } from "../skills/session-skills.ts";
 import { readChatState, writeChatState } from "./chat-state.ts";
 import { Confinement } from "./confinement.ts";
 import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder, RUNS_DIR } from "./folders.ts";
-import { giveGrant, takeGrant } from "./grants.ts";
+import { checkedGrant, type GrantOptions, giveGrant, takeGrant } from "./grants.ts";
 import type { DawgRunLink, HandoffTeam, RanEntry } from "./handoffs.ts";
 import { TeammateLines } from "./line.ts";
 import { logSummary } from "./memory.ts";
 import { DawgMemoryBook } from "./memory-book.ts";
 import { chatInstructions, chatSkills } from "./parts.ts";
+import { proposalsWaiting } from "./proposals.ts";
 import type { DawgRecord } from "./record.ts";
 import { DawgRole } from "./role.ts";
 import type { DawgRoster } from "./roster.ts";
@@ -496,6 +497,17 @@ export class DawgChats implements HandoffTeam {
         ...(input.run === undefined
           ? { ran: (since: number) => this.#ranSince(place.dawgId, since), now: ctx.clock }
           : {}),
+        // Milestone 9: the dawg's proposals, counted across this engine's open chats.
+        proposals: {
+          store: this.#roster.store,
+          waiting: (dawgId, except) => proposalsWaiting(this.#host.openSessions(), dawgId, except),
+          changed: () => this.#roster.changed(),
+          // A ticked box is given as `dawg.grant` gives one, and taken back as `dawg.revoke` does.
+          dataRoot: ctx.storeRoot,
+          checkGrant: (grant) => this.checkGrant(grant),
+          grant: (dawgId, grant, leadsTo) => this.grant(dawgId, grant, { leadsTo }),
+          revoke: (dawgId, grant) => this.revoke(dawgId, grant),
+        },
         book: this.memory,
       });
       let { connection } = input;
@@ -833,9 +845,26 @@ export class DawgChats implements HandoffTeam {
    * Milestone 3: `dawg.grant`. Checked, written to the record, and in force at once in the chats
    * open here; one open elsewhere takes it at its next turn.
    */
-  async grant(dawgId: string, grant: DawgGrant): Promise<DawgGrants> {
-    const { dawg, changed } = await giveGrant(this.#roster.store, dawgId, grant, this.#places());
+  async grant(dawgId: string, grant: DawgGrant, options: GrantOptions = {}): Promise<DawgGrants> {
+    const { dawg, changed } = await giveGrant(
+      this.#roster.store,
+      dawgId,
+      grant,
+      this.#places(),
+      undefined,
+      options,
+    );
     return this.#confined(dawgId, dawg.record, changed);
+  }
+
+  /** Milestone 9: the data root, which no dawg is granted. */
+  get dataRoot(): string {
+    return this.#host.ctx.storeRoot;
+  }
+
+  /** Milestone 9: confinement's checks of a grant, as `dawg.grant` makes them, giving nothing. */
+  async checkGrant(grant: DawgGrant): Promise<void> {
+    await checkedGrant(grant, this.#places());
   }
 
   /** Milestone 3: `dawg.revoke`. It stops working in the chats open here from their next call. */

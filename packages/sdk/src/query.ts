@@ -1589,6 +1589,14 @@ class DawgQuery implements Query {
 
   async #askPermission(ask: EventPayload<"permission.requested">): Promise<void> {
     const { request, sessionId } = ask;
+    // Phase 6, milestone 9: a dawg's proposal is the person's alone. No callback answers it, and
+    // nothing here does: it waits for a client that can show it, as where nobody can answer.
+    if (request.dawg !== undefined || request.dawgEdit !== undefined) {
+      this.#log(
+        "A dawg suggests something only the person can answer, in dawg-code. It waits for them.",
+      );
+      return;
+    }
     const controller = this.#track(request.requestId, ask.turnId);
     const suggestions = suggestionsFrom(request.suggestions);
     const result = await this.#callback(

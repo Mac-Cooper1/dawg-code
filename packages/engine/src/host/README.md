@@ -63,7 +63,10 @@ list is taken in the same step as the connection joins, and events wait until th
 only a project has (`/init`, `/output-style`, `/statusline`), and `/resume` and `/memory` are the
 dawg's (`../dawgs/chat-commands.ts`). `session.setMode` on a chat changes the dawg's mode, so every
 connection with one of its chats open gets `session.updated`. `dawg.delete` closes the dawg's chats
-first: their connections get `session.deleted`.
+first: their connections get `session.deleted`. Milestone 9: `permission.respond` checks a yes to a dawg's
+proposal (`PermissionRequest.dawg`, `.dawgEdit`) before the chat gets it, as `dawg.create` checks
+its own: a refused field is `InvalidParams` with `data.field` and the card stays open
+(`../dawgs/proposals.ts`). `dawg.export` and `dawg.importPreview` are `../dawgs/transfer.ts`.
 
 Milestone 6: a handoff is listed among the session's subagents (`subagent.updated` with
 `agent.dawg`); `subagent.stop` with its `agentId` (`handoff-N`) stops its run, and `session.replay`

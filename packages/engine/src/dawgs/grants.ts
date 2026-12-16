@@ -130,17 +130,31 @@ export type CheckedGrant =
 
 const refused = (message: string) => new DawgError("InvalidParams", message);
 
+/** How a grant is given. */
+export interface GrantOptions {
+  /**
+   * Milestone 9 (review): the folder a card showed, by its real path. The look that decides where
+   * a folder grant goes must find it there, or nothing is given: a link swapped in after the card
+   * was looked at again cannot send the grant elsewhere.
+   */
+  leadsTo?: string;
+}
+
 /** Checks a grant the person asked for. Throws a `DawgError` that says why when it may not be. */
 export async function checkedGrant(
   grant: DawgGrant,
   places: ConfinementPlaces,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  options: GrantOptions = {},
 ): Promise<CheckedGrant> {
   switch (grant.kind) {
     case "folder": {
       if (!path.isAbsolute(grant.path)) throw refused(GRANTS.notAbsolute);
       const real = await realpath(grant.path).catch(() => null);
       if (real === null) throw refused(GRANTS.noSuchFolder(grant.path));
+      if (options.leadsTo !== undefined && real !== options.leadsTo) {
+        throw refused(GRANTS.notWhereShown(options.leadsTo));
+      }
       if (!(await lstat(real)).isDirectory()) throw refused(GRANTS.notFolder);
       const problem = folderGrantProblem(real, places);
       if (problem !== null) throw refused(problem);
@@ -274,8 +288,9 @@ export async function giveGrant(
   grant: DawgGrant,
   places: ConfinementPlaces,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  options: GrantOptions = {},
 ): Promise<{ dawg: StoredDawg; changed: boolean }> {
-  const checked = await checkedGrant(grant, places, env);
+  const checked = await checkedGrant(grant, places, env, options);
   // Milestone 6: a handoff is to a dawg there is, and not to itself.
   if (checked.kind === "dawg" && checked.dawgId !== "all") {
     if (checked.dawgId === dawgId) throw refused(GRANTS.notItself);

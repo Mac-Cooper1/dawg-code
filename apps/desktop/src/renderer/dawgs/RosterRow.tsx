@@ -85,6 +85,13 @@ export function RosterRow(props: RosterRowProps) {
             icon: "copy",
             run: () => run(actions.newDawg({ kind: "dawg", dawgId: id })),
           },
+          // Milestone 9: its record and instructions, as a folder.
+          {
+            id: "export",
+            label: WORDS.export,
+            icon: "download",
+            run: () => run(actions.exportDawg(id)),
+          },
           {
             id: "pause",
             label: dawg.paused ? WORDS.resume : WORDS.pause,

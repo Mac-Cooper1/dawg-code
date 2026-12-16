@@ -554,6 +554,7 @@ export function Transcript(props: TranscriptProps) {
   const hasUndoMemory = props.onUndoMemory !== undefined;
   const env = useMemo<TranscriptEnv>(
     () => ({
+      sessionId,
       cwd: view.cwd,
       homeDir,
       setItemOpen: (itemId, open) => latest.current.onSetItemOpen(itemId, open),
@@ -578,7 +579,7 @@ export function Transcript(props: TranscriptProps) {
             latest.current.onUndoMemory?.(dawgId, changeId, undone) ?? Promise.resolve(null)
         : null,
     }),
-    [view.cwd, homeDir, hasOpenInChanges, hasReview, hasSubagents, hasUndoMemory],
+    [sessionId, view.cwd, homeDir, hasOpenInChanges, hasReview, hasSubagents, hasUndoMemory],
   );
 
   const permissions = usePermissions(view.items);

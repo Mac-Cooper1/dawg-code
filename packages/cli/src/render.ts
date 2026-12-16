@@ -79,6 +79,13 @@ export function describeInput(
       // Review (round 8): written out as the plan is, since the person approves what this names.
       return `${shown(which, 60)}${title === null ? "" : `: ${shown(title, 60)}`}${resume === null ? "" : `, relaunching ${shown(resume, 40)}`}`;
     }
+    // Phase 6, milestone 9: what a dawg suggests, written out as its card shows it.
+    case "DawgCreate":
+      return `${shown(str("name") ?? "", 60)}, ${shown(str("role") ?? "", 40)}`;
+    case "DawgEdit":
+      return ["name", "role", "description", "instructions"]
+        .filter((field) => str(field) !== null)
+        .join(", ");
     default: {
       const json = JSON.stringify(input);
       return json === "{}" ? "" : oneLine(json);

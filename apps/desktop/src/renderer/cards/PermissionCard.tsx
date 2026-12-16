@@ -9,6 +9,7 @@ import { useSpeaker } from "../app/speaker.tsx";
 import { DawgPicture } from "../dawgs/DawgPicture.tsx";
 import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
 import { useRosterDawg } from "../dawgs/roster-dawg.ts";
+import { ProposalCard } from "../dawgs/Proposal.tsx";
 import { agentTitle } from "../lib/agents.ts";
 import { displayPath } from "../lib/format.ts";
 import { visiblePromptText } from "../lib/schedules.ts";
@@ -484,6 +485,10 @@ export const PermissionCard = memo(function PermissionCard({
   autoFocus,
   env,
 }: PermissionCardProps) {
+  // Phase 6, milestone 9: what a dawg suggests has a card of its own, whatever tool raised it.
+  if (item.request.dawg !== undefined || item.request.dawgEdit !== undefined) {
+    return <ProposalCard item={item} shownAgain={shownAgain} autoFocus={autoFocus} env={env} />;
+  }
   // Phase 6, milestone 6: the first handoff to a teammate has a card of its own.
   const ask = item.request.dawgGrant;
   if (item.state === "pending" && ask !== undefined) {

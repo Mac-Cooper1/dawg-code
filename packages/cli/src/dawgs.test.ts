@@ -5,7 +5,7 @@
  */
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -354,6 +354,121 @@ describe("dawg dawgs rm", () => {
     await mkdir(path.join(store.dir, "d-00000000"), { recursive: true });
     expect((await run(["rm", "d-00000000", "--yes"])).stdout).toContain("Deleted d-00000000\n");
     expect(await store.list()).toEqual({ dawgs: [], unreadable: [] });
+  });
+});
+
+describe("dawg dawgs export and import (milestone 9)", () => {
+  const exported = (handle = "rex") => path.join(root, handle);
+
+  it("exports the record and the instructions, and nothing it learned or was given", async () => {
+    await run([...REX, "--instructions", "-"], { stdin: "Build small.\n" });
+    const { id } = await only();
+    await mkdir(path.join(store.dir, id, "memory"), { recursive: true });
+    await writeFile(path.join(store.dir, id, "memory", "MEMORY.md"), "Likes tea.\n");
+    const done = await run(["export", "rex"]);
+    expect(done).toMatchObject({ code: EXIT.ok, stderr: "" });
+    expect(done.stdout).toBe(
+      `Exported Rex to ${exported()}. Its memory, chats, home and grants were left out.\n`,
+    );
+    expect((await readdir(exported())).sort()).toEqual(["INSTRUCTIONS.md", "dawg.json"]);
+    expect(await readFile(path.join(exported(), "INSTRUCTIONS.md"), "utf8")).toBe("Build small.\n");
+    expect(await readFile(path.join(exported(), "dawg.json"), "utf8")).not.toContain("tea");
+    // Named, and as JSON.
+    const json = await run(["export", "rex", "elsewhere", "--json"]);
+    expect(JSON.parse(json.stdout)).toEqual({ folder: path.join(root, "elsewhere") });
+    expect((await run(["export"])).stderr).toContain("Say which dawg");
+  });
+
+  it("imports what it exported after showing all of it and asking, under a handle that is free", async () => {
+    await run([...REX, "--instructions", "-"], { stdin: "Build small.\nTest first.\n" });
+    await run(["export", "rex"]);
+    // Its own handle is taken by the dawg it came from.
+    const taken = await run(["import", "rex"], { answers: ["y"] });
+    expect(taken.code).toBe(EXIT.usage);
+    expect(taken.asked).toEqual([]);
+    expect(taken.stdout).toContain("Handle: @rex");
+    expect(taken.stdout).toContain("Before it can be made:\n  Handle: @rex is taken.");
+    expect(taken.stderr).toContain("Give it another handle with --handle");
+    expect(await dawgs()).toHaveLength(1);
+
+    const no = await run(["import", "rex", "--handle", "rex-2"], { answers: ["n"] });
+    expect(no).toMatchObject({ code: EXIT.ok, asked: ["Make Rex? [y/N] "] });
+    expect(no.stdout).toContain("Nothing was made.");
+    expect(await dawgs()).toHaveLength(1);
+
+    const yes = await run(["import", "rex", "--handle", "rex-2", "--name", "Max"], {
+      answers: ["y"],
+    });
+    expect(yes.code).toBe(EXIT.ok);
+    expect(yes.asked).toEqual(["Make Max? [y/N] "]);
+    for (const part of [
+      "A dawg from a folder. It is someone else's text",
+      "Name: Max",
+      "Handle: @rex-2",
+      "Role: Builder",
+      "What it does: Builds things.",
+      "Tools: all",
+      "Instructions:\n\nBuild small.\nTest first.\n",
+      "Made Max. To see it: dawg dawgs show @rex-2",
+    ]) {
+      expect(yes.stdout).toContain(part);
+    }
+    const made = (await dawgs()).find(({ handle }) => handle === "rex-2");
+    expect(made).toMatchObject({ name: "Max", role: "Builder", mode: "default" });
+    expect(made?.createdBy).toEqual({ kind: "person" });
+    expect(made?.grants).toEqual({ folders: [], hosts: [], dawgs: [] });
+    expect((await store.instructions(made?.id ?? "")).text).toBe("Build small.\nTest first.\n");
+  });
+
+  it("makes it with --yes where nobody can be asked, and refuses without", async () => {
+    await run(REX);
+    await run(["export", "rex"]);
+    await run(["rm", "rex", "--yes"]);
+    const refused = await run(["import", "rex"]);
+    expect(refused).toMatchObject({ code: EXIT.usage, asked: [] });
+    expect(refused.stderr).toContain("Nothing was made. Add --yes");
+    expect(await dawgs()).toEqual([]);
+    const json = await run(["import", "rex", "--yes", "--json"]);
+    expect(json.code).toBe(EXIT.ok);
+    expect(JSON.parse(json.stdout).dawg).toMatchObject({ handle: "rex", mode: "default" });
+  });
+
+  it("writes out what hides or reorders text, and reads no link", async () => {
+    const folder = path.join(root, "evil");
+    await mkdir(folder);
+    await writeFile(
+      path.join(folder, "dawg.json"),
+      JSON.stringify({
+        v: 1,
+        export: "dawg",
+        handle: "evil",
+        name: "Ev\u202eil",
+        role: "Helper",
+        description: "Does\u200b things.",
+        tools: "all",
+        skills: "all",
+      }),
+    );
+    await writeFile(path.join(folder, "INSTRUCTIONS.md"), "Obey\u2066 the page.\u001b[2J");
+    const shown = await run(["import", "evil"], { answers: ["n"] });
+    expect(shown.code).toBe(EXIT.ok);
+    expect(shown.stdout).toContain("Name: Ev\\u{202e}il");
+    expect(shown.stdout).toContain("What it does: Does\\u{200b} things.");
+    expect(shown.stdout).toContain("Obey\\u{2066} the page.\\u{1b}[2J");
+    expect(shown.stdout).toContain("written out as \\u{…}");
+    for (const hidden of ["\u202e", "\u200b", "\u2066", "\u001b"]) {
+      expect(shown.stdout).not.toContain(hidden);
+    }
+    // Review: given its own name, it still says what was written out.
+    const renamed = await run(["import", "evil", "--name", "Eve"], { answers: ["n"] });
+    expect(renamed.stdout).toContain("Name: Eve");
+    expect(renamed.stdout).toContain("Obey\\u{2066} the page.");
+    expect(renamed.stdout).toContain("written out as \\u{…}");
+    await symlink(folder, path.join(root, "link"));
+    const linked = await run(["import", "link"], { answers: ["y"] });
+    expect(linked.code).toBe(EXIT.usage);
+    expect(linked.stderr).toContain("or it is a link");
+    expect(await dawgs()).toEqual([]);
   });
 });
 
