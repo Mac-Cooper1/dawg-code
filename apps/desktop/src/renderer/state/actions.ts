@@ -213,6 +213,11 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
   const nextId = (prefix: string) => `${prefix}-${deps.now().toString(36)}-${++counter}`;
   /** Queued messages being sent, so a burst of events cannot send one twice. */
   const sending = new Set<string>();
+  /**
+   * Phase 6, milestone 8: group chats whose rounds the person's message stopped: when the turn
+   * ends, however it ends, the message waiting in line goes.
+   */
+  const stopThenSend = new Set<SessionId>();
   const unsubscribe: (() => void)[] = [];
   let started: Promise<void> | null = null;
   let stopped = false;
@@ -315,7 +320,9 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       show(neighbourOf(groups, selected), false);
     }
     for (const turn of ended) {
-      if (turn.stopReason === "completed") void sendNextQueued(turn.sessionId);
+      // Phase 6, milestone 8: a group chat's rounds stopped for the person's message, which goes now.
+      const stoppedToSend = stopThenSend.delete(turn.sessionId);
+      if (turn.stopReason === "completed" || stoppedToSend) void sendNextQueued(turn.sessionId);
       else
         setUi((current) => ({ ...current, queues: queue.holdAll(current.queues, turn.sessionId) }));
     }
@@ -1880,6 +1887,9 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         };
         if (message.text === "" && images.length === 0 && logs.length === 0) return;
         const sentLogs = logs.map((log) => log.id);
+        // Phase 6, milestone 8: a group chat takes no message while its rounds run (the engine
+        // refuses it). The message waits in line, the rounds stop, and then it goes.
+        const stopFirst = isRunning(sessionId) && session.summary.group !== undefined;
         if (isRunning(sessionId)) {
           setUi((ui) => ({
             ...ui,
@@ -1892,6 +1902,12 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
           clearDraftIf(sessionId, text);
           detachSent(sessionId, images);
           setUi((ui) => detachCheckLogs(ui, sessionId, sentLogs));
+          if (stopFirst) {
+            stopThenSend.add(sessionId);
+            await request("Could not stop the group chat", () =>
+              connection.request("session.interrupt", { sessionId }),
+            );
+          }
           return;
         }
         await send(sessionId, message);

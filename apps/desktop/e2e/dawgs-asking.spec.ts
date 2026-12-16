@@ -339,7 +339,9 @@ test("a dawg exported from its menu comes back through the same card", async () 
   await expect(page.getByText(`Exported Juniper to ${out}`)).toBeVisible();
   expect((await readdir(out)).sort()).toEqual(["INSTRUCTIONS.md", "dawg.json"]);
 
-  await sidebar().getByRole("button", { name: "New dawg" }).click();
+  // Milestone 8: the sidebar's New is a menu: a new dawg, or a new group chat.
+  await sidebar().getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^New dawg/ }).click();
   await main().getByRole("button", { name: "Import a dawg…" }).click();
   const card = page.getByRole("region", { name: "A dawg from a folder" });
   await expect(card).toBeVisible();

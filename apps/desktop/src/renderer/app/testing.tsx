@@ -296,6 +296,17 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     saveMemory: vi.fn(done),
     readDawgMemory: vi.fn(done),
     undoDawgMemory: vi.fn(async () => null),
+    // Phase 6, milestone 8: group chats.
+    openGroup: vi.fn(),
+    newGroup: vi.fn(),
+    changeNewGroup: vi.fn(),
+    pickGroupMember: vi.fn(),
+    leadNewGroup: vi.fn(),
+    cancelNewGroup: vi.fn(),
+    makeGroup: vi.fn(done),
+    changeGroup: vi.fn(done),
+    deleteGroup: vi.fn(async () => true),
+    continueGroup: vi.fn(done),
   };
 
   const base = initialAppState(HOME);

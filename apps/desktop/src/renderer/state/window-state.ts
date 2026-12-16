@@ -61,11 +61,18 @@ function savedDawgsOf({ layout, ui, dawgs = NO_DAWGS }: Remembered): SavedDawgs 
     page: open?.page ?? "chat",
     chatId: open === null || dawgs.mainChats[open.dawgId] === open.chatId ? null : open.chatId,
     chatOwners: Object.fromEntries(unsent),
+    // Milestone 8: a group chat's page.
+    groupId: place.kind === "group" ? place.groupId : null,
   };
 }
 
 function restoreDawgs(saved: SavedDawgs | undefined): Pick<Layout, "view" | "back" | "dawgs"> {
   const side = saved?.shown === true ? "dawgs" : "sessions";
+  // Milestone 8: a group chat's page, its conversation opened again when it shows.
+  if (saved?.groupId != null) {
+    const place = { kind: "group", groupId: saved.groupId, sessionId: null } as const;
+    return { view: side, back: side, dawgs: { ...ALL_DAWGS, place } };
+  }
   if (saved === undefined || saved.dawgId === null) {
     return { view: side, back: side, dawgs: ALL_DAWGS };
   }

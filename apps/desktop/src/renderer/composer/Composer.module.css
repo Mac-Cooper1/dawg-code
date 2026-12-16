@@ -399,6 +399,34 @@
   font-weight: 600;
 }
 
+/* Phase 6, milestone 8: `@` in a group chat: its members by name, each with a note at the end. */
+.commandMenu.peopleMenu {
+  width: 260px;
+}
+
+.personIcon {
+  display: inline-flex;
+  justify-content: center;
+  width: 24px;
+  flex: none;
+  color: var(--ink-2);
+}
+
+.personName {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.personNote {
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
 .mentionStatus {
   margin: 0;
   padding: 7px 9px;

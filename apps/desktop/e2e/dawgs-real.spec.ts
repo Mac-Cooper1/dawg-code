@@ -304,7 +304,9 @@ test("after a quit and a start, the dawg is there with its role and the whole co
 });
 
 test("deleting waits for another process to close the dawg's chat, then goes to the Trash", async () => {
-  await sidebar().getByRole("button", { name: "New dawg" }).click();
+  // Milestone 8: the sidebar's New is a menu: a new dawg, or a new group chat.
+  await sidebar().getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^New dawg/ }).click();
   await page.getByRole("radio", { name: "Researcher" }).click();
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Scout");
   await page.getByRole("button", { name: "Make Scout" }).click();
