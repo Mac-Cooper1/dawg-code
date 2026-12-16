@@ -58,6 +58,7 @@ import { watchProjectSetup } from "./project-setup.ts";
 import { checkLogPart, detachCheckLogs, pullRequestActions } from "./pull-requests.ts";
 import * as queue from "./queue.ts";
 import { emptyEngineSlice, reduceAll } from "./reducer.ts";
+import { sendToDawgActions } from "./send-to-dawg.ts";
 import { neighbourOf, sidebarOrder } from "./sidebar-order.ts";
 import {
   closeSide,
@@ -1452,6 +1453,15 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     ...dawgSettingsActions((method, params) => connection.request(method, params), sentence),
     // Phase 6, milestone 6: About's "May hand work to"; each answers `{ error }`.
     ...handoffGrantActions((method, params) => connection.request(method, params), sentence),
+    // Phase 6, milestone 14: "Send to a dawg…" in a coding session.
+    ...sendToDawgActions({
+      request: (method, params) => connection.request(method, params),
+      sentence,
+      setUi,
+      items: (sessionId) => get().transcripts[sessionId] ?? [],
+      nameOf: (dawgId) => get().dawgs.dawgs[dawgId]?.name ?? dawgId,
+      nextId: () => nextId("sent"),
+    }),
     // Round 8: auto mode's rules on Settings → Permissions; each answers `{ error }`.
     ...autoModeRuleActions(
       (method, params, options) => connection.request(method, params, options),

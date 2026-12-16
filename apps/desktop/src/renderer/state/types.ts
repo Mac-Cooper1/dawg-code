@@ -25,6 +25,7 @@ import type {
   CompatSource,
   ContentPart,
   ContextBreakdown,
+  DawgLabel,
   DawgMemoryChange,
   DawgRun,
   ElicitationContent,
@@ -97,6 +98,7 @@ import type { SessionInternals } from "./internals.ts";
 import type { OutputStyleActions } from "./output-styles.ts";
 import type { PluginActions } from "./plugins.ts";
 import type { CheckLogAttachment, PullRequestActions } from "./pull-requests.ts";
+import type { SendToDawgActions } from "./send-to-dawg.ts";
 import type { SplitLayout, SplitSide } from "./split.ts";
 
 export type {
@@ -155,6 +157,13 @@ export interface UserMessageItem extends ItemBase {
    * words the prompt is. Drawn as "Rex asked", never as the person's message.
    */
   fromDawg?: NonNullable<DawgRun["from"]>;
+  /**
+   * Phase 6, milestone 14: set on a turn the report of a handoff that did not wait woke: the
+   * teammate whose report it is. Drawn as a quiet line, never as the person's message.
+   */
+  dawgWake?: DawgLabel;
+  /** Phase 6, milestone 14: when the turn started, for the line a report woke. */
+  time?: number;
   /**
    * Round 6: failing checks' logs the person sent with it (state/pull-requests.ts), shown as
    * chips; their text is left out of `text`.
@@ -392,7 +401,30 @@ export interface RememberedItem extends ItemBase {
   change: DawgMemoryChange;
 }
 
+/**
+ * Phase 6, milestone 14: what the person sent to a dawg from a coding session ("Send to a dawg…").
+ * The window keeps it, not the engine: it shows until the transcript is read again.
+ */
+export interface SentItem extends ItemBase {
+  kind: "sent";
+  dawgId: string;
+  name: string;
+  text: string;
+}
+
+/** Phase 6, milestone 14: a `SentItem` as the window keeps it, after the item it came after. */
+export interface SentLine {
+  id: string;
+  /** The transcript's last item when it was sent; null when it had none. */
+  afterItemId: string | null;
+  seq: number;
+  dawgId: string;
+  name: string;
+  text: string;
+}
+
 export type TranscriptItem =
+  | SentItem
   | UserMessageItem
   | AssistantTextItem
   | ReasoningItem
@@ -797,6 +829,12 @@ export interface UiState {
    * opens, since `/memory import` asked for it. Cleared once the page has shown it.
    */
   memoryImport: string | null;
+  /** Phase 6, milestone 14: the coding session whose "Send to a dawg…" is open; none when absent. */
+  sendToDawg?: SessionId | null;
+  /** Phase 6, milestone 14: the dawg chosen there last, chosen first next time. */
+  sentToLast?: string | null;
+  /** Phase 6, milestone 14: what each coding session sent to a dawg, shown in its transcript. */
+  sentToDawgs?: Record<SessionId, readonly SentLine[]>;
 }
 
 /**
@@ -1136,7 +1174,8 @@ export interface AppActions
     AutoModeRuleActions,
     DawgActions,
     DawgSettingsActions,
-    HandoffGrantActions {
+    HandoffGrantActions,
+    SendToDawgActions {
   // --- Lifecycle -----------------------------------------------------------------------------
   /**
    * Loads settings, window state and models through the bridge, connects to the engine

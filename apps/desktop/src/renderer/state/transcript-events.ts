@@ -169,6 +169,11 @@ export function turnStarted(
   if (p.origin !== undefined) item.origin = p.origin;
   // Phase 6, milestone 6: a teammate's run: the words are the dawg's that handed it the work.
   if (p.dawgRun?.from != null) item.fromDawg = p.dawgRun.from;
+  // Phase 6, milestone 14: a teammate's report woke the turn: the words are dawg-code's.
+  if (p.wake === true && p.dawgWake !== undefined) {
+    item.dawgWake = p.dawgWake;
+    item.time = p.time;
+  }
   items.push(item);
 }
 

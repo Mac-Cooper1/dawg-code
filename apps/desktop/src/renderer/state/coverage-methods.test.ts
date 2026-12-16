@@ -1165,11 +1165,16 @@ const REACH: Record<MethodName, Reach> = {
     notByTheWindow:
       "The window watches the roster instead (dawg.watch answers as dawg.list does); the command line lists it.",
   },
-  // Milestone 12: runs with nobody there. The window sends and shows them from milestones 13
-  // (Activity) and 14 ("Send to a dawg…"); the command line and the library use them now.
+  // Milestone 12: runs with nobody there. Milestone 14: "Send to a dawg…" in a coding session.
   "dawg.send": {
-    notByTheWindow:
-      "dawg dawgs send leaves messages from a terminal; the window's “Send to a dawg…” is milestone 14's.",
+    wire: [
+      {
+        action: "sendToDawg",
+        setup: team,
+        call: (a) => a.sendToDawg(ID, REX, "Find out how other apps read 03/04."),
+      },
+    ],
+    components: [{ file: "composer/SendToDawg.tsx", action: "sendToDawg" }],
   },
   "dawg.runs": {
     notByTheWindow: "The Activity view that lists a dawg's runs is milestone 13's.",
@@ -1540,14 +1545,9 @@ describe("every request is reachable from the UI", () => {
     expect(later).toHaveLength(6);
   });
 
-  it("leaves out only the roster's list, which the window watches instead, and runs (milestone 12)", async () => {
+  it("leaves out only the roster's list, which the window watches instead, and runs (milestone 13)", async () => {
     const unused = Object.entries(REACH).filter(([, reach]) => "notByTheWindow" in reach);
-    expect(unused.map(([method]) => method)).toEqual([
-      "dawg.list",
-      "dawg.send",
-      "dawg.runs",
-      "dawg.stop",
-    ]);
+    expect(unused.map(([method]) => method)).toEqual(["dawg.list", "dawg.runs", "dawg.stop"]);
     const { engine } = await started(team);
     expect(engine.callsOf("dawg.list")).toEqual([]);
     expect(engine.callsOf("dawg.watch")).toHaveLength(1);

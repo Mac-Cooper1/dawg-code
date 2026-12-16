@@ -8,6 +8,7 @@ import type { TranscriptEnv } from "./env.ts";
 import { OriginMessage } from "./OriginMessage.tsx";
 import { TeammateMessage } from "./TeammateMessage.tsx";
 import styles from "./UserMessage.module.css";
+import { WakeLine } from "./WakeLine.tsx";
 
 /** The first line of a turn the engine started for a background agent, short enough for a divider. */
 function noticeLine(text: string): string {
@@ -34,6 +35,8 @@ export const UserMessage = memo(function UserMessage({
   if (item.origin !== undefined) return <OriginMessage item={item} origin={item.origin} />;
   // Phase 6, milestone 6: a teammate's run begins with the words of the dawg that handed it over.
   if (item.fromDawg !== undefined) return <TeammateMessage item={item} from={item.fromDawg} />;
+  // Phase 6, milestone 14: a teammate's report woke the turn: dawg-code's words, a quiet line.
+  if (item.dawgWake !== undefined) return <WakeLine item={item} />;
   const images = item.images.filter((image) => image.mediaType.startsWith("image/"));
   return (
     <article className={styles.message} aria-label="Your message">

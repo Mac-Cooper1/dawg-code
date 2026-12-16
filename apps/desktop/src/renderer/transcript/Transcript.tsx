@@ -65,6 +65,7 @@ import {
 import { NoteView } from "./NoteView.tsx";
 import { PromptProgress } from "./PromptProgress.tsx";
 import { Reasoning } from "./Reasoning.tsx";
+import { SentLine } from "./SentLine.tsx";
 import { TasksCard } from "./TasksCard.tsx";
 import { ToolCard } from "./ToolCard.tsx";
 import styles from "./Transcript.module.css";
@@ -279,6 +280,9 @@ function renderItem(item: TranscriptItem, context: RowContext, env: TranscriptEn
       const open = call === null ? false : (context.openItems[call.id] ?? false);
       return <RememberedLine item={item} env={env} call={call} open={open} />;
     }
+    // Phase 6, milestone 14: what the person sent to a dawg from this coding session.
+    case "sent":
+      return <SentLine item={item} env={env} />;
   }
 }
 
@@ -298,6 +302,7 @@ const ESTIMATED_HEIGHT: Partial<Record<TranscriptItem["kind"], number>> = {
   hook: 24,
   "hook-skipped": 28,
   remembered: 30,
+  sent: 24,
 };
 const DEFAULT_HEIGHT = 120;
 /** The column's gap between items, as in Transcript.module.css. */
@@ -552,6 +557,7 @@ export function Transcript(props: TranscriptProps) {
   const hasReview = props.onReviewProjectCode !== undefined;
   const hasSubagents = props.onOpenSubagent !== undefined;
   const hasUndoMemory = props.onUndoMemory !== undefined;
+  const hasOpenDawg = props.onOpenDawg !== undefined;
   const env = useMemo<TranscriptEnv>(
     () => ({
       sessionId,
@@ -578,8 +584,18 @@ export function Transcript(props: TranscriptProps) {
         ? (dawgId, changeId, undone) =>
             latest.current.onUndoMemory?.(dawgId, changeId, undone) ?? Promise.resolve(null)
         : null,
+      openDawg: hasOpenDawg ? (dawgId) => latest.current.onOpenDawg?.(dawgId) : null,
     }),
-    [sessionId, view.cwd, homeDir, hasOpenInChanges, hasReview, hasSubagents, hasUndoMemory],
+    [
+      sessionId,
+      view.cwd,
+      homeDir,
+      hasOpenInChanges,
+      hasReview,
+      hasSubagents,
+      hasUndoMemory,
+      hasOpenDawg,
+    ],
   );
 
   const permissions = usePermissions(view.items);

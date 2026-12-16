@@ -104,6 +104,11 @@ export interface ComposerProps {
   label?: string;
   /** Phase 6: a dawg's mode is its own, and set in its header. ⇧Tab still cycles it. */
   modeElsewhere?: boolean;
+  /**
+   * Phase 6, milestone 14: other ways to send the words, drawn just before Send while nothing
+   * runs: "Send to a dawg…" in a coding session.
+   */
+  sendElsewhere?: ReactNode;
 }
 
 /** A value that belongs to one session: it reads as `initial` in any other. */
@@ -585,20 +590,27 @@ export function Composer(props: ComposerProps) {
                 <Icon name="stop" size={14} />
               </button>
             ) : (
-              // Always drawn in the accent, as approved; only a failed connection disables it.
-              // A click with nothing to send puts the person in the message box instead.
-              <button
-                type="button"
-                className={styles.send}
-                aria-label="Send"
-                aria-keyshortcuts="Enter"
-                disabled={props.disabled}
-                onClick={() => {
-                  if (!send()) textarea.current?.focus();
-                }}
-              >
-                <Icon name="send" />
-              </button>
+              <>
+                {props.sendElsewhere}
+                {/* Always drawn in the accent, as approved; only a failed connection disables it.
+                  A click with nothing to send puts the person in the message box instead. */}
+                <button
+                  type="button"
+                  className={
+                    props.sendElsewhere === undefined
+                      ? styles.send
+                      : `${styles.send} ${styles.sendAfter}`
+                  }
+                  aria-label="Send"
+                  aria-keyshortcuts="Enter"
+                  disabled={props.disabled}
+                  onClick={() => {
+                    if (!send()) textarea.current?.focus();
+                  }}
+                >
+                  <Icon name="send" />
+                </button>
+              </>
             )}
           </div>
         </div>

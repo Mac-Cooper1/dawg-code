@@ -6,12 +6,14 @@ import { usePlatformOs } from "../app/platform.tsx";
 import { run } from "../app/run.ts";
 import { getBridge } from "../bridge/index.ts";
 import { CheckLogAttachments } from "../pull-request/CheckLogAttachments.tsx";
+import { isCoding } from "../state/dawgs.ts";
 import type { CheckLogAttachment } from "../state/pull-requests.ts";
 import { selectComposer } from "../state/selectors.ts";
 import { useActions, useAppStore } from "../state/store.ts";
 import type { ImageAttachment, McpOffer, PendingRef } from "../state/types.ts";
 import { Composer } from "./Composer.tsx";
 import { resourceMatches } from "./mcpResources.ts";
+import { SendToDawg } from "./SendToDawg.tsx";
 
 const NO_IMAGES: readonly ImageAttachment[] = Object.freeze([]);
 const NO_PATHS: readonly string[] = Object.freeze([]);
@@ -50,6 +52,11 @@ export function ComposerContainer(props: {
       state.sessions[sessionId]?.schedules?.tasks.find((task) => task.loop === "self-paced")?.id ??
       null,
   );
+  // Phase 6, milestone 14: a coding session's words can go to a dawg instead.
+  const coding = useAppStore((state) => {
+    const summary = state.sessions[sessionId]?.summary;
+    return summary !== undefined && isCoding(summary);
+  });
   const actions = useActions();
   // What the session's MCP servers offer: resources for `@`, prompts for `/` (servers connect
   // after the session opened, so this is asked again now and then rather than kept).
@@ -147,6 +154,18 @@ export function ComposerContainer(props: {
       onRewind={() => run(actions.openRewind(sessionId))}
       pendingWakeup={pendingWakeup}
       onCancelWakeup={(id) => actions.cancelSchedule(sessionId, id)}
+      {...(coding && words === undefined
+        ? {
+            sendElsewhere: (
+              <SendToDawg
+                sessionId={sessionId}
+                draft={shown.draft}
+                disabled={phase !== "ready"}
+                onSent={() => actions.setDraft(sessionId, "")}
+              />
+            ),
+          }
+        : {})}
       logs={
         logs.length === 0 ? undefined : (
           <CheckLogAttachments sessionId={sessionId} logs={logs} disabled={phase === "failed"} />

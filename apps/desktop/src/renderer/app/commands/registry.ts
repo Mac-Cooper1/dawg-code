@@ -12,6 +12,7 @@ import {
   PROJECT_URL,
   type ToolCallDisplay,
 } from "../../../shared/bridge.ts";
+import { NO_WAIT_WORDS } from "../../dawgs/handoff-words.ts";
 import { ROSTER_SEARCH_ID } from "../../dawgs/ids.ts";
 import { WORDS as DAWG_WORDS } from "../../dawgs/words.ts";
 import { openExportDiagnostics } from "../../diagnostics/open.ts";
@@ -561,6 +562,21 @@ const COMPOSER: Command[] = [
     title: "Paste an image",
     group: "Composer",
     shortcut: handledIn("composer", key("v", { mod: true })),
+  },
+  // Phase 6, milestone 14: the composer's words to a dawg, as a message that does not wait.
+  {
+    id: "composer.send-to-dawg",
+    title: NO_WAIT_WORDS.command,
+    group: "Composer",
+    keywords: ["dawg", "send", "hand over", "inbox", "without waiting"],
+    when: (state) =>
+      forCodingSession(state, () =>
+        Object.keys(state.dawgs.dawgs).length === 0 ? NO_WAIT_WORDS.noDawgs : true,
+      ),
+    run: (context) => {
+      const id = currentCodingId(context.state);
+      if (id !== null) context.palette.whenClosed(() => context.actions.openSendToDawg(id));
+    },
   },
   {
     id: "composer-menu.move",

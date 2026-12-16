@@ -28,6 +28,7 @@ import {
 } from "@dawg/protocol";
 import { type MockTeamName, mockTeamGrants } from "../../../mock-engine/dawg-team.ts";
 import { MockDawgGrants } from "../../../mock-engine/dawg-grants.ts";
+import { MockDawgRuns } from "../../../mock-engine/dawg-runs.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "../../../mock-engine/dawgs.ts";
 import { HOME, makeEvent, makeSnapshot, makeSummary, T0 } from "./streams.ts";
 
@@ -148,6 +149,8 @@ export class FakeEngine {
   dawgs = new MockDawgs(() => this.time);
   /** Phase 6: what each dawg may touch beside its own folder, as the mock engine keeps it. */
   dawgGrants = new MockDawgGrants();
+  /** Phase 6, milestone 14: the messages left in the dawgs' inboxes, as the mock engine keeps them. */
+  dawgRuns = this.#runsOf();
   /** Round 8: the files `workflow.save` wrote, by path. */
   readonly savedWorkflows = new Set<string>();
 
@@ -175,8 +178,19 @@ export class FakeEngine {
   /** Phase 6: starts over with one of the mock engine's teams of dawgs. */
   startWithTeam(team: MockTeamName): void {
     this.dawgs = new MockDawgs(() => this.time, team);
+    this.dawgRuns = this.#runsOf();
     this.dawgGrants = new MockDawgGrants();
     this.dawgGrants.seed(mockTeamGrants(HOME));
+  }
+
+  #runsOf(): MockDawgRuns {
+    return new MockDawgRuns({
+      now: () => this.time,
+      check: (dawgId) => {
+        this.dawgs.get(dawgId);
+      },
+      tell: (dawgId, run) => this.dawgs.tellRun(dawgId, run),
+    });
   }
 
   session(id: string): EngineSession {
@@ -1050,6 +1064,8 @@ export class FakeEngine {
       "dawg.memory.undo": (params) => this.dawgs.memory.undo(params),
       "dawg.about": () => this.dawgs.memory.about(),
       "dawg.setAbout": (params) => this.dawgs.memory.setAbout(params),
+      // Phase 6, milestone 14: "Send to a dawg…" leaves a message, as the mock engine does.
+      "dawg.send": (params) => this.dawgRuns.send(params),
       // Round 5: no WorktreeCreate or WorktreeRemove hooks: git makes and removes worktrees.
       "worktreeHooks.create": () => ({ path: null, waitingForApproval: false }),
       "worktreeHooks.remove": () => ({ handled: false, removed: false, reason: null }),
