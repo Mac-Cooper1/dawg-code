@@ -305,9 +305,9 @@ describe("a durable task", () => {
     const one = latestTasks(h, other.id)[0]?.id as string;
     expect(other.cancelSchedule(one)).toBe(true);
     expect(latestTasks(h, other.id).map((t) => t.prompt)).toEqual(["two"]);
-    await sleep(100);
-    expect((await storedTasks(h)).map((t) => t.prompt)).toEqual(["two"]);
-    expect(latestTasks(h, maker.id).map((t) => t.prompt)).toEqual(["two"]);
+    // The store and the session that made them follow, each once its write or event lands.
+    await expect.poll(async () => (await storedTasks(h)).map((t) => t.prompt)).toEqual(["two"]);
+    await expect.poll(() => latestTasks(h, maker.id).map((t) => t.prompt)).toEqual(["two"]);
 
     // A session elsewhere does not list them.
     const elsewhere = path.join(h.root, "elsewhere");
@@ -319,8 +319,7 @@ describe("a durable task", () => {
     // Deleting the session that made it removes it.
     await h.engine.deleteSession(maker.id);
     expect(await storedTasks(h)).toEqual([]);
-    await sleep(100);
-    expect(other.snapshot().schedules?.tasks).toEqual([]);
+    await expect.poll(() => other.snapshot().schedules?.tasks).toEqual([]);
   });
 
   it("runs once when two engines share the store, in the session that made it", async () => {
