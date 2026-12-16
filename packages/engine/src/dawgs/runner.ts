@@ -78,6 +78,9 @@ export interface RunnerOptions {
   tickMs?: number;
 }
 
+/** How a run ended, for its line in the activity. */
+type Ended = Pick<ActivityLine, "sessionId" | "startedAt" | "endedAt" | "report">;
+
 /** A dawg's inbox this runner holds, and the run it is at. */
 interface Held {
   dawgId: string;
@@ -364,6 +367,11 @@ export class DawgRunner {
     const today = await this.#activity.since(dawgId, startOfDay(now()));
     const home = `${store.folder(dawgId)}/${HOME_DIR}`;
     let before: HomeMeasure | null = null;
+    // From the moment its report is being written, the run is over: nothing stops it again.
+    const end = (ended: Ended) => {
+      held.info = { ...held.info, status: "ended" };
+      return this.#report(dawgId, message, ended);
+    };
 
     if (started === null) {
       // The day's budgets and the home's size, before anything starts.
@@ -371,7 +379,7 @@ export class DawgRunner {
       before = await measureHome(home);
       const limit = refused ?? (before.bytes > budgets.homeBytes ? "homeBytes" : null);
       if (limit !== null) {
-        await this.#report(dawgId, message, {
+        await end({
           sessionId: null,
           startedAt: null,
           endedAt: now(),
@@ -380,7 +388,6 @@ export class DawgRunner {
             homeBytes: before.bytes,
           },
         });
-        held.info = { ...held.info, status: "ended" };
         return;
       }
     }
@@ -405,7 +412,7 @@ export class DawgRunner {
           ? await chats.openUnattended(dawgId, unattended, RUNS.runTitle(unattended.asked))
           : await chats.reopenUnattended(dawgId, started.sessionId, unattended);
     } catch (error) {
-      await this.#report(dawgId, message, {
+      await end({
         sessionId: started?.sessionId ?? null,
         startedAt,
         endedAt: now(),
@@ -476,7 +483,7 @@ export class DawgRunner {
       .slice(0, DAWG_RUN_LIMITS.lines)
       .map(({ change }) => change.line.slice(0, 4000));
     await session.close().catch(() => {});
-    await this.#report(dawgId, message, {
+    await end({
       sessionId: session.id,
       startedAt,
       endedAt: now(),
@@ -619,7 +626,7 @@ export class DawgRunner {
   async #report(
     dawgId: string,
     message: InboxMessage,
-    ended: Pick<ActivityLine, "sessionId" | "startedAt" | "endedAt" | "report">,
+    ended: Ended,
   ): Promise<void> {
     const line = {
       runId: message.id,
