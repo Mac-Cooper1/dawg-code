@@ -1698,6 +1698,11 @@ export class SessionRuntime {
        * and dawg-code's note on whose words the prompt is, written just before it.
        */
       dawgRun?: { run: DawgRun; note: string };
+      /**
+       * Phase 6, milestone 6 (last check): whether the prompt is the person's own words, as they
+       * gave it. A scheduled turn is only when this says so; false for a bare /loop's file.
+       */
+      persons?: boolean;
     } = {},
   ): Promise<{ turnId: string }> {
     this.#assertOpen();
@@ -5428,12 +5433,12 @@ export class SessionRuntime {
       host: {
         now: () => this.#ctx.clock(),
         idle: () => this.#busy === null && !this.#closed && this.#closing === null && !this.#frozen,
-        start: async ({ text, origin, note }) => {
+        start: async ({ text, origin, note, persons }) => {
           if (this.#busy !== null) throw new RuntimeError("SessionBusy", "A turn is running.");
           // The note goes just before the prompt, written with it (never if it never starts).
           await this.prompt(
             { content: [{ type: "text", text }] },
-            { origin, ...(note === null ? {} : { originNote: note }) },
+            { origin, persons: persons === true, ...(note === null ? {} : { originNote: note }) },
           );
         },
         queueNote: (text) => this.#queuedNotes.push({ type: "text", text }),
@@ -5628,19 +5633,23 @@ export class SessionRuntime {
 }
 
 /**
- * Phase 6, milestone 6 (review, second look): whether a turn's prompt is words the person wrote,
- * and so may read what it mentions: one a client sent, or a scheduled prompt they made with
- * `/loop` (its task has a loop kind). Never a task the model made with CronCreate (durable ones
- * too), a wake, a monitor's lines or a dawg's run.
+ * Phase 6, milestone 6 (review, second look, last check): whether a turn's prompt is words the
+ * person wrote, and so may read what it mentions: one a client sent, or a `/loop` run whose prompt
+ * is exactly the one the person gave. Never a task the model made with CronCreate (durable ones
+ * too), a prompt ScheduleWakeup wrote, a bare /loop's file (loop.md), a wake, a monitor's lines
+ * or a dawg's run.
  */
 function personsWords(options: {
   origin?: TurnOrigin;
   wake?: boolean;
   dawgRun?: unknown;
+  persons?: boolean;
 }): boolean {
-  if (options.dawgRun !== undefined || options.wake === true) return false;
+  if (options.dawgRun !== undefined || options.wake === true || options.persons === false) {
+    return false;
+  }
   const { origin } = options;
-  return origin === undefined || (origin.kind === "schedule" && origin.loop !== null);
+  return origin === undefined || (origin.kind === "schedule" && options.persons === true);
 }
 
 /** A call's arguments as an object, for hooks; `{}` when they are not one. */

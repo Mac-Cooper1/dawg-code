@@ -658,6 +658,88 @@ describe("a scheduled prompt", () => {
   });
 });
 
+describe("a loop's prompt (last check)", () => {
+  const MINUTE = 60_000;
+  const MENTION = "Summarise @test:docs://readme";
+  const read = (body: unknown) => JSON.stringify(body).includes("Contents of the MCP resource");
+  /** The last message of the latest request to the model. */
+  const lastAsked = () =>
+    (h.mock.chatRequests.at(-1)?.body as { messages?: unknown[] } | undefined)?.messages?.at(-1);
+
+  async function coding() {
+    h = await startChats([], {
+      engine: { mcp: FAST_MCP, limits: { scheduleTickMs: 10, scheduleIdleGraceMs: 0 } },
+    });
+    await mkdir(path.join(h.home, ".dawg"), { recursive: true });
+    await writeFile(
+      path.join(h.home, ".dawg", "mcp.json"),
+      JSON.stringify({ mcpServers: { test: { command: process.execPath, args: [TEST_SERVER] } } }),
+    );
+    const session = await h.engine.createSession({ cwd: h.project });
+    const turns = () => h.ofType(session.id, "turn.finished").length;
+    /** `/loop` as the person types it, the way the engine host runs it. */
+    const loop = async (args: string) => {
+      const result = await createCommandRegistry().run("loop", {
+        args,
+        session,
+        engine: h.engine,
+        homeDir: h.home,
+        settingsFlags: undefined,
+        capabilities: {},
+        describeEndpoint: () => null,
+      });
+      if (result.kind !== "prompt") throw new Error("/loop gave no prompt");
+      await session.prompt(result.prompt, result.options ?? { command: { name: "loop", args } });
+    };
+    return { session, turns, loop };
+  }
+
+  it("is the model's once ScheduleWakeup wrote it: nothing it names is read", async () => {
+    const { turns, loop } = await coding();
+    h.mock.addReplies(
+      toolCall("ScheduleWakeup", { delaySeconds: 60, reason: "next", prompt: MENTION }),
+      text("First iteration done."),
+      text("Second iteration done."),
+    );
+    await loop("check the build");
+    await h.waitFor(() => turns() === 1);
+    h.advanceClock(2 * MINUTE);
+    await h.waitFor(() => turns() === 2);
+    expect(JSON.stringify(lastAsked())).toContain(MENTION);
+    expect(read(lastAsked())).toBe(false);
+  });
+
+  it("is the person's while it is the one they gave: what it names is read", async () => {
+    const { turns, loop } = await coding();
+    h.mock.addReplies(
+      toolCall("ScheduleWakeup", { delaySeconds: 60, reason: "next" }),
+      text("First iteration done."),
+      text("Second iteration done."),
+    );
+    await loop(MENTION);
+    await h.waitFor(() => turns() === 1);
+    expect(read(h.mock.chatRequests[0]?.body)).toBe(true);
+    h.advanceClock(2 * MINUTE);
+    await h.waitFor(() => turns() === 2);
+    expect(read(lastAsked())).toBe(true);
+  });
+
+  it("read from loop.md is the project's: nothing it names is read, now or at its runs", async () => {
+    const { turns, loop } = await coding();
+    await mkdir(path.join(h.project, ".dawg"), { recursive: true });
+    await writeFile(path.join(h.project, ".dawg", "loop.md"), `${MENTION}\n`);
+    h.mock.addReplies(text("First run done."), text("Second run done."));
+    await loop("5m");
+    await h.waitFor(() => turns() === 1);
+    expect(JSON.stringify(lastAsked())).toContain(MENTION);
+    expect(read(lastAsked())).toBe(false);
+    h.advanceClock(5 * MINUTE);
+    await h.waitFor(() => turns() === 2);
+    expect(JSON.stringify(lastAsked())).toContain(MENTION);
+    expect(read(lastAsked())).toBe(false);
+  });
+});
+
 describe("a card of the chain (second look)", () => {
   it("brought back after a restart is the chat's own call's, never a run's of the same id", async () => {
     h = await startChats([], { engine: { capabilities: { permissionPrompts: true } } });

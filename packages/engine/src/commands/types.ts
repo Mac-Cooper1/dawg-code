@@ -46,7 +46,11 @@ export type CommandResult =
       prompt: PromptInput;
       text: string | null;
       /** For a skill or custom command: the command as typed, and the skill that ran. */
-      options?: SkillPromptOptions & { workflowCall?: WorkflowCommandCall };
+      options?: SkillPromptOptions & {
+        workflowCall?: WorkflowCommandCall;
+        /** Phase 6, milestone 6 (last check): false when the prompt is not the person's words. */
+        persons?: boolean;
+      };
     }
   | {
       kind: "session";
