@@ -170,6 +170,9 @@ describe("what holds runs back (review)", () => {
     let rexHome = "";
     h = await startRuns({
       slots: 1,
+      // A walk serves its run however slow the machine is: the one walk counted is the one before
+      // the run, never a second for a result gone stale on the way.
+      walkFreshMs: 60_000,
       measure: (home, limits) => {
         if (home === rexHome) walks += 1;
         return measureHome(home, limits);
@@ -188,8 +191,10 @@ describe("what holds runs back (review)", () => {
     for (let i = 0; i < 5; i += 1) await looks();
     expect(walks).toBe(0);
     await h.engine.runner.stop(scout, long.runId);
-    expect((await reportOf(h, rex, forRex.runId)).report.answer).toBe("Rex's answer.");
+    // Once there is room: one walk, and the run it let start.
+    await runBecomes(h.engine, rex, forRex.runId, (run) => run.status !== "queued");
     expect(walks).toBe(1);
+    expect((await reportOf(h, rex, forRex.runId)).report.answer).toBe("Rex's answer.");
   });
 
   it("keeps a walk of a home until a run starts, and walks again only once it is stale (last check)", async () => {
