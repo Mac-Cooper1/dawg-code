@@ -594,6 +594,9 @@ export const RUNS = {
   // A teammate's run, under its budgets. -----------------------------------------------------------
   teammateAtLimit: (name: string, why: string) =>
     `${name} cannot take work now, so it was not handed over. ${why} Do it yourself, or tell the person.`,
+  /** Last check: a member's turn whose limits cannot be read does not start. */
+  limitsUnread: (why: string) =>
+    `its limits on a turn could not be read (${why}), so it did not start.`,
   teammateStopped: (name: string, why: string) =>
     `${name} was stopped before it finished. ${why} Do the rest yourself, or tell the person.`,
 

@@ -64,7 +64,7 @@ import type { SessionRuntime } from "../runtime/session.ts";
 import { turnIdFor } from "../runtime/transcript.ts";
 import type { SessionRecord, SessionStore, SessionWriter } from "../session/index.ts";
 import { SessionStoreError } from "../session/index.ts";
-import type { DawgChats } from "./chats.ts";
+import type { DawgChats, TurnMeter } from "./chats.ts";
 import { MEMORY_DIR } from "./folders.ts";
 import { type DawgMemberLink, type GroupLine, linesMessage, memberNote } from "./group-member.ts";
 import { type GroupState, newGroupState, readGroupState, writeGroupState } from "./group-state.ts";
@@ -72,7 +72,7 @@ import type { GroupRecord, GroupStore } from "./group-store.ts";
 import { logSummary } from "./memory.ts";
 import type { StoredDawg } from "./record.ts";
 import { DawgError, type DawgStore } from "./store.ts";
-import { GROUPS, type GroupMemberWords } from "./words.ts";
+import { GROUPS, type GroupMemberWords, RUNS } from "./words.ts";
 import { doingOf } from "./work.ts";
 
 const EVENTS_FILE = "events.jsonl";
@@ -719,11 +719,21 @@ export class GroupChat {
     else busy.controller.signal.addEventListener("abort", stop, { once: true });
     const onAbort = () => member.interrupt();
     controller.signal.addEventListener("abort", onAbort, { once: true });
-    // Milestone 12: its turn is under its dawg's limits of minutes and tokens, as a handoff's run.
-    const meter = await this.#host.chats
-      .meterTurn(step.id, member, () => member.interrupt())
-      .catch(() => ({ passed: null, stop: () => {} }));
+    let meter: TurnMeter | null = null;
     try {
+      // Milestone 12: its turn is under its dawg's limits of minutes and tokens, as a handoff's
+      // run. Last check: where they cannot be read, its turn does not start.
+      try {
+        meter = await this.#host.chats.meterTurn(step.id, member, () => member.interrupt());
+      } catch (error) {
+        const why = RUNS.limitsUnread(error instanceof Error ? error.message : String(error));
+        update({
+          status: "failed",
+          endedAt: ctx.clock(),
+          error: errorInfo("other", GROUPS.couldNotSpeak(label.name, why), null, false),
+        });
+        return { kind: "failed" };
+      }
       const members = await this.#membersInWords(group, step.id);
       const message = linesMessage({
         group: this.#record.name,
@@ -823,7 +833,7 @@ export class GroupChat {
       await this.#logged(step.id, group);
       return { kind: "spoke", text };
     } finally {
-      meter.stop();
+      meter?.stop();
       busy.controller.signal.removeEventListener("abort", stop);
       controller.signal.removeEventListener("abort", onAbort);
       stopListening();

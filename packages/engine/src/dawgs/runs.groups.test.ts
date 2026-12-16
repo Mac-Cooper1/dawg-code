@@ -32,6 +32,20 @@ describe("a member's turn in a group chat", () => {
     expect(await activityOf(h, rex)).toEqual([]);
   });
 
+  it("does not start while its dawg's limits cannot be read, and says why (last check)", async () => {
+    h = await startRuns();
+    const { chat } = await makeGroup(h);
+    h.engine.chats.meterTurn = async () => {
+      throw new Error("the record could not be read");
+    };
+    lane(h, "rex", text("Never said."));
+    await talk(h, chat, "How is the release?");
+    const [turn] = turns(h, chat);
+    expect(turn?.status).toBe("failed");
+    expect(turn?.error?.message).toContain("its limits on a turn could not be read");
+    expect(h.mock.chatRequests).toHaveLength(0);
+  });
+
   it("is not measured against anything else of a run's", async () => {
     h = await startRuns();
     const { chat, rex } = await makeGroup(h);
