@@ -24,6 +24,7 @@ import {
   TimestampSchema,
 } from "./common.ts";
 import { DawgRunBudgetsChangeSchema, DawgRunBudgetsSchema } from "./dawg-budgets.ts";
+import { DawgGroupListResultSchema } from "./dawg-groups.ts";
 import { DawgHandoffGrantSchema } from "./dawg-handoffs.ts";
 import { SubagentColorSchema } from "./subagents.ts";
 import { hiddenCharacter } from "./visible-text.ts";
@@ -240,6 +241,12 @@ export const DawgWatchMethod = {
      * higher is older than the list.
      */
     lastSeqs: z.record(DawgIdSchema, z.number().int().positive()),
+    /**
+     * Added (milestone 7): the group chats, as `dawg.group.list` gives them, and the `seq` of the
+     * last event of each that the list already holds. Absent from an older engine.
+     */
+    groups: DawgGroupListResultSchema.optional(),
+    groupLastSeqs: z.record(z.string(), z.number().int().positive()).optional(),
   }),
 };
 

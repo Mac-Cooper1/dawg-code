@@ -169,6 +169,11 @@ export const AssistantRecordSchema = z.object({
   ...envelope,
   message: AssistantMessageSchema,
   info: ReplyInfoSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 7): in a group chat's conversation, the member whose message it is.
+   * No model wrote it there: it is that member's last message, from its own session.
+   */
+  dawg: z.object({ id: z.string(), name: z.string(), handle: z.string() }).optional(),
 });
 
 export const ToolResultRecordSchema = z.object({

@@ -29,7 +29,14 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 afterAll(async () => {
-  expect(await processesMatching(`sleep ${MARK}`)).toEqual([]);
+  // None is left, once the kills sent at the end of each test have landed: a process killed a
+  // moment ago can still be listed on a busy machine.
+  let left = await processesMatching(`sleep ${MARK}`);
+  for (let waited = 0; left.length > 0 && waited < 5_000; waited += 100) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    left = await processesMatching(`sleep ${MARK}`);
+  }
+  expect(left).toEqual([]);
 });
 
 /** A test context in the root, removed again after the test. */

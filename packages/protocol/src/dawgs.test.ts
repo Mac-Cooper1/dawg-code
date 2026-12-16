@@ -243,10 +243,19 @@ describe("roster events", () => {
       "dawg.updated",
       "dawg.removed",
       "dawg.memoryChanged",
+      // Milestone 7: the group chats'.
+      "dawg.group.updated",
+      "dawg.group.removed",
+      // Milestone 12: a dawg's runs.
       "dawg.run.updated",
     ]);
     expectTypeOf<RosterEventName>().toEqualTypeOf<
-      "dawg.updated" | "dawg.removed" | "dawg.memoryChanged" | "dawg.run.updated"
+      | "dawg.updated"
+      | "dawg.removed"
+      | "dawg.memoryChanged"
+      | "dawg.group.updated"
+      | "dawg.group.removed"
+      | "dawg.run.updated"
     >();
   });
 

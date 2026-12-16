@@ -7,7 +7,7 @@
  * models the window renders (sidebar, title bar, transcript, composer, panes, model footer) are
  * built once with the event and once without it, and the view the entry names must differ. The
  * reducer must not ignore the event either; an event it may ignore would need its reason in
- * `IGNORED`, which is empty.
+ * `IGNORED`, which holds only the group chats' roster events, shown from milestone 8.
  */
 import {
   type Dawg,
@@ -86,8 +86,14 @@ interface Scenario {
   replay?: boolean;
 }
 
-/** Events the reducer may ignore, with the reason. Nothing is ignored today. */
-const IGNORED: Partial<Record<EventName, string>> = {};
+/**
+ * Events the reducer may ignore, with the reason. Phase 6, milestone 7: the group chats' roster
+ * events, which the tab's group chats show from milestone 8.
+ */
+const IGNORED: Partial<Record<EventName, string>> = {
+  "dawg.group.updated": "The roster's group chats are milestone 8's.",
+  "dawg.group.removed": "The roster's group chats are milestone 8's.",
+};
 
 // --- Building blocks ---------------------------------------------------------------------------
 
@@ -244,6 +250,9 @@ const ROSTER: Record<RosterEventName, RosterScenario[]> = {
       memory: true,
     },
   ],
+  // Milestone 7: shown from milestone 8 (IGNORED says so).
+  "dawg.group.updated": [],
+  "dawg.group.removed": [],
   "dawg.run.updated": [
     {
       shows: "the dawg's run kept as it is now, for its Activity view",
@@ -997,7 +1006,7 @@ function rendered(slice: EngineSlice, view: View): string {
 describe("every protocol event has a visible representation", () => {
   it("covers exactly the protocol's events", () => {
     expect(Object.keys(COVERAGE).sort()).toEqual([...EVENT_NAMES].sort());
-    expect(Object.keys(IGNORED)).toEqual([]);
+    expect(Object.keys(IGNORED)).toEqual(["dawg.group.updated", "dawg.group.removed"]);
   });
 
   const roster = ROSTER_EVENT_NAMES.flatMap((name) =>

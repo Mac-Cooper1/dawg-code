@@ -74,6 +74,11 @@ type Reach =
   | { internal: string }
   /** Phase 6: a method the window has no use for, and why. Others use it. */
   | { notByTheWindow: string }
+  /**
+   * Phase 6, milestone 7: a group chat's method, which the engine and the mock engine answer and
+   * the tab reaches from milestone 8, when the group chat's page is built.
+   */
+  | { groupChatPage: string }
   | { wire: WirePath[]; registry?: RegistryPath[]; components?: ComponentPath[] };
 
 // --- Engine states the actions need --------------------------------------------------------------
@@ -1374,6 +1379,13 @@ const REACH: Record<MethodName, Reach> = {
       { file: "dawgs/ImportDawg.tsx", action: "importDawg" },
     ],
   },
+  // Phase 6, milestone 7: group chats, in the engine; the tab's page is milestone 8's.
+  "dawg.group.list": { groupChatPage: "The roster's group chats come with dawg.watch." },
+  "dawg.group.create": { groupChatPage: "New group chat." },
+  "dawg.group.update": { groupChatPage: "The header's menu: members, lead, limits." },
+  "dawg.group.delete": { groupChatPage: "The header's menu: delete." },
+  "dawg.group.open": { groupChatPage: "A click on a group chat's row." },
+  "dawg.group.continue": { groupChatPage: "The pause line's Continue." },
 };
 
 // --- Runtime harness -----------------------------------------------------------------------------
@@ -1518,6 +1530,14 @@ describe("every request is reachable from the UI", () => {
       const ways = (reach.registry?.length ?? 0) + (reach.components?.length ?? 0);
       expect(ways, method).toBeGreaterThan(0);
     }
+  });
+
+  it("leaves only the group chats' methods to their page (milestone 8)", () => {
+    const later = Object.entries(REACH).filter(([, reach]) => "groupChatPage" in reach);
+    expect(
+      later.map(([method]) => method).every((method) => method.startsWith("dawg.group.")),
+    ).toBe(true);
+    expect(later).toHaveLength(6);
   });
 
   it("leaves out only the roster's list, which the window watches instead, and runs (milestone 12)", async () => {

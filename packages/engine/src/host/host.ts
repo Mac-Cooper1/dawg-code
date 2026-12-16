@@ -30,9 +30,12 @@ import { type CommandRegistry, createCommandRegistry } from "../commands/index.t
 import { parseSlashCommand } from "../commands/registry.ts";
 import type { EndpointDescription } from "../commands/types.ts";
 import { assertInChat, chatCommands } from "../dawgs/chat-commands.ts";
+import type { GroupChat } from "../dawgs/group-chat.ts";
+import { groupHandlers } from "../dawgs/group-host.ts";
 import { dawgHandlers, RosterChannel } from "../dawgs/host-handlers.ts";
 import { checkProposalAnswer } from "../dawgs/proposals.ts";
 import { runHandlers } from "../dawgs/run-handlers.ts";
+import { GROUPS } from "../dawgs/words.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
 import { lspHandlers } from "../lsp/host-handlers.ts";
 import { withLanguageServers } from "../lsp/report.ts";
@@ -217,8 +220,18 @@ export function createEngineHost(
     return snapshotOf(runtime);
   }
 
+  /**
+   * Phase 6, milestone 7: a group chat open on this connection, or null. Its session methods go to
+   * it; the others are refused (`requireOpen`).
+   */
+  function groupOpen(sessionId: string): GroupChat | null {
+    return open.has(sessionId) ? (engine.groups.chat(sessionId) ?? null) : null;
+  }
+
   /** The runtime of a session open on this connection, or the protocol's error for it. */
   async function requireOpen(sessionId: string): Promise<SessionRuntime> {
+    // Phase 6, milestone 7: a group chat has none of a session's other methods.
+    if (groupOpen(sessionId) !== null) throw new RuntimeError("InvalidState", GROUPS.notHere);
     const runtime = engine.get(sessionId);
     if (open.has(sessionId)) {
       if (runtime !== undefined && !runtime.closed) return runtime;
@@ -459,6 +472,9 @@ export function createEngineHost(
     },
 
     "session.prompt": async (params) => {
+      // Phase 6, milestone 7: the person's message in a group chat.
+      const group = groupOpen(params.sessionId);
+      if (group !== null) return group.prompt(params.prompt);
       const runtime = await requireOpen(params.sessionId);
       if (runtime.initialPromptPending) {
         const first = await firstTurn(runtime, params.prompt);
@@ -469,6 +485,8 @@ export function createEngineHost(
     },
 
     "session.interrupt": async (params) => {
+      const group = groupOpen(params.sessionId);
+      if (group !== null) return { interrupted: group.interrupt() };
       const runtime = await requireOpen(params.sessionId);
       return { interrupted: runtime.interrupt() };
     },
@@ -547,6 +565,8 @@ export function createEngineHost(
 
     // Added in review (round 8): the composer's draft holds the turns the session starts itself.
     "schedules.hold": async (params) => {
+      // Phase 6, milestone 7: a group chat schedules nothing, so a draft holds nothing.
+      if (groupOpen(params.sessionId) !== null) return { held: false };
       const runtime = await requireOpen(params.sessionId);
       return { held: setScheduleHold(runtime, holder, params.held) };
     },
@@ -579,6 +599,14 @@ export function createEngineHost(
       }),
 
     "subagent.stop": async (params) => {
+      // Phase 6, milestone 7: a member's turn in a group chat stops, and the rounds go on.
+      const group = groupOpen(params.sessionId);
+      if (group !== null) {
+        if (!group.hasMember(params.agentId)) {
+          throw new RuntimeError("InvalidParams", GROUPS.noMemberTurn(params.agentId));
+        }
+        return { stopped: group.stopMember(params.agentId) };
+      }
       const runtime = await requireOpen(params.sessionId);
       // Phase 6, milestone 6: a handoff to a teammate is stopped as an agent is.
       const handoffs = runtime.handoffs;
@@ -750,7 +778,7 @@ export function createEngineHost(
     ...previewChannel.handlers(requireOpen),
 
     // Phase 6: dawgs, for the Dawgs tab (../dawgs/host-handlers.ts).
-    ...dawgHandlers(engine.dawgs, rosterChannel, engine.chats),
+    ...dawgHandlers(engine.dawgs, rosterChannel, engine.chats, engine.groups),
     // Phase 6, milestone 12: runs with nobody there (../dawgs/run-handlers.ts).
     ...runHandlers(engine.runner),
     "dawg.chats": async ({ dawgId, includeArchived }) => ({
@@ -758,8 +786,32 @@ export function createEngineHost(
     }),
     "dawg.openChat": async ({ dawgId, chat }) =>
       attach(await engine.chats.open(dawgId, chat ?? { kind: "main" }, { capabilities })),
+    // Phase 6, milestone 7: group chats (../dawgs/group-host.ts).
+    ...groupHandlers(engine.groups, {
+      holder,
+      capabilities: () => capabilities,
+      attach: (chat) => {
+        open.add(chat.id);
+        return chat.snapshot();
+      },
+    }),
 
     "permission.respond": async (params) => {
+      // Phase 6, milestone 7: a member's ask in a group chat goes back to the member's session,
+      // a yes to its proposal checked as in its own chat.
+      const group = groupOpen(params.sessionId);
+      const member = group?.memberFor(params.requestId) ?? null;
+      if (group !== null && member !== null) {
+        await checkProposalAnswer(member, params.requestId, params.response, {
+          store: engine.dawgs.store,
+          dataRoot: engine.chats.dataRoot,
+          checkGrant: (grant) => engine.chats.checkGrant(grant),
+        });
+      }
+      if (group !== null) {
+        group.respondPermission(params.requestId, params.response);
+        return {};
+      }
       const runtime = await requireAnswerable(params.sessionId);
       // Phase 6, milestone 9: a yes to a dawg's proposal is checked first, and one refused at a
       // field leaves the card open.
@@ -773,18 +825,36 @@ export function createEngineHost(
     },
 
     "question.respond": async (params) => {
+      const group = groupOpen(params.sessionId);
+      if (group !== null) {
+        group.respondQuestion(params.requestId, params.response);
+        return {};
+      }
       const runtime = await requireOpen(params.sessionId);
       runtime.respondQuestion(params.requestId, params.response);
       return {};
     },
 
     "plan.respond": async (params) => {
+      const group = groupOpen(params.sessionId);
+      if (group !== null) {
+        group.respondPlan(params.requestId, params.response);
+        return {};
+      }
       const runtime = await requireOpen(params.sessionId);
       runtime.respondPlan(params.requestId, params.response);
       return {};
     },
 
     "elicitation.respond": async (params) => {
+      const group = groupOpen(params.sessionId);
+      if (group !== null) {
+        group.respondElicitation(params.requestId, {
+          action: params.action,
+          ...(params.content === undefined ? {} : { content: params.content }),
+        });
+        return {};
+      }
       const runtime = await requireAnswerable(params.sessionId);
       runtime.respondElicitation(params.requestId, {
         action: params.action,
@@ -860,6 +930,11 @@ export function createEngineHost(
   // -------------------------------------------------------------------------------------------
 
   async function release(sessionId: string): Promise<void> {
+    // Phase 6, milestone 7: a group chat is let go of by its own book of holders.
+    if (engine.groups.chat(sessionId) !== undefined) {
+      await engine.groups.release(sessionId, holder, graceMs);
+      return;
+    }
     const remaining = attachments.detach(sessionId, holder);
     // Round 9: its preview requests no longer come here; any waiting fail now.
     previewChannel.detach(sessionId);

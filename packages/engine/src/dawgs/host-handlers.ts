@@ -98,6 +98,8 @@ export function dawgHandlers(
   channel: RosterChannel,
   /** Milestone 2: the dawgs' chats, which a changed mode reaches and a deletion closes. */
   chats: DawgChats,
+  /** Milestone 7: the group chats, which a deleted dawg leaves. */
+  groups?: { forget(dawgId: string): Promise<void> },
 ): DawgHandlers {
   const { store } = roster;
   return {
@@ -132,6 +134,8 @@ export function dawgHandlers(
     "dawg.delete": async ({ dawgId, forGood }) => {
       try {
         await chats.delete(dawgId, { forGood: forGood === true });
+        // Milestone 7: its messages stay in its group chats, under its name; it is no member.
+        await groups?.forget(dawgId).catch(() => {});
       } finally {
         // Some of its files may be left, and it is off the list all the same.
         await roster.changed();

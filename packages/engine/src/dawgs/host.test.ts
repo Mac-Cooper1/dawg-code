@@ -15,6 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Connection, type Setup, setup } from "../host/__fixtures__/setup.ts";
 import { STARTING_ROLES } from "./words.ts";
 
+/** Milestone 7: the roster's events about group chats carry a `groupId` in its place. */
+const dawgIdOf = (payload: object): string => (payload as { dawgId?: string }).dawgId ?? "";
+
 const CHURN = fileURLToPath(new URL("./__fixtures__/churn.ts", import.meta.url));
 /** Waits for what is checked, long enough for a slow machine. */
 const soon = (check: () => void) => vi.waitFor(check, { timeout: 20_000 });
@@ -129,7 +132,14 @@ describe("dawg.watch", () => {
     const { dawg: rex } = await listed.client.request("dawg.create", REX);
     await listed.client.request("dawg.list", {});
     const answer = await watcher.client.request("dawg.watch", {});
-    expect(answer).toEqual({ dawgs: [rex], unreadable: [], lastSeqs: {} });
+    expect(answer).toEqual({
+      dawgs: [rex],
+      unreadable: [],
+      lastSeqs: {},
+      // Milestone 7: and the group chats.
+      groups: { groups: [], unreadable: [] },
+      groupLastSeqs: {},
+    });
 
     const { dawg } = await listed.client.request("dawg.update", { dawgId: rex.id, name: "Max" });
     await listed.client.request("dawg.delete", { dawgId: rex.id });
@@ -174,7 +184,7 @@ describe("dawg.watch", () => {
     }
     await work;
     const { dawgs } = await client.request("dawg.list", {});
-    const lastOf = (id: string) => roster.filter((e) => e.payload.dawgId === id).at(-1);
+    const lastOf = (id: string) => roster.filter((e) => dawgIdOf(e.payload) === id).at(-1);
     await soon(() =>
       expect(dawgs.map((dawg) => lastOf(dawg.id)?.payload)).toMatchObject(
         dawgs.map((dawg) => ({ dawg })),
@@ -184,11 +194,12 @@ describe("dawg.watch", () => {
     const last = new Map<string, number>();
     for (const [index, { payload }] of roster.entries()) {
       // Numbered one after another, so none came twice and none was left out.
-      const before = last.get(payload.dawgId);
+      const before = last.get(dawgIdOf(payload));
       if (before !== undefined) expect(payload.seq).toBe(before + 1);
-      last.set(payload.dawgId, payload.seq);
+      last.set(dawgIdOf(payload), payload.seq);
       for (const { at, answer } of answers) {
-        if (index >= at) expect(payload.seq).toBeGreaterThan(answer.lastSeqs[payload.dawgId] ?? 0);
+        if (index >= at)
+          expect(payload.seq).toBeGreaterThan(answer.lastSeqs[dawgIdOf(payload)] ?? 0);
       }
     }
   });

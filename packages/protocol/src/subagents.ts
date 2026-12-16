@@ -19,6 +19,7 @@ import {
   SubagentLabelSchema,
   TimestampSchema,
 } from "./common.ts";
+import { SubagentMemberSchema } from "./dawg-group-fields.ts";
 import { SubagentDawgSchema } from "./dawg-handoffs.ts";
 
 /**
@@ -110,6 +111,11 @@ export const SubagentInfoSchema = SubagentLabelSchema.extend({
    * `sessionId` is the teammate's run, which `session.replay` reads; `result` is its answer.
    */
   dawg: SubagentDawgSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 7): a member's turn in a group chat (dawg-group-fields.ts). Its
+   * `sessionId` is the member session; `result` is its message.
+   */
+  member: SubagentMemberSchema.optional(),
 });
 export type SubagentInfo = z.infer<typeof SubagentInfoSchema>;
 

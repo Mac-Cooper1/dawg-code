@@ -54,6 +54,7 @@ import { readChatState, writeChatState } from "./chat-state.ts";
 import { Confinement } from "./confinement.ts";
 import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder, RUNS_DIR } from "./folders.ts";
 import { checkedGrant, type GrantOptions, giveGrant, takeGrant } from "./grants.ts";
+import type { DawgMemberLink, SpokeEntry } from "./group-member.ts";
 import type { DawgRunLink, HandoffTeam, RanEntry, RunAccount } from "./handoffs.ts";
 import { TeammateLines } from "./line.ts";
 import { logSummary } from "./memory.ts";
@@ -66,12 +67,14 @@ import type { DawgRoster } from "./roster.ts";
 import { loadDawgSettings } from "./settings.ts";
 import { DawgError, type DawgStore } from "./store.ts";
 import type { UnattendedRun } from "./unattended.ts";
-import { CHAT, HANDOFFS, RUNS } from "./words.ts";
+import { CHAT, GROUPS, HANDOFFS, RUNS } from "./words.ts";
 import { DawgWork, type StoredChat } from "./work.ts";
 
 /** What a session is to its dawg, in the meta record: a chat, or (milestone 6) a run. */
 const CHAT_KIND = "chat";
 const RUN_KIND = "run";
+/** Milestone 7: a member session, the dawg's own session for one group chat, in its `chats/`. */
+const MEMBER_KIND = "member";
 /**
  * Milestone 12: what a run nobody watches can raise for the person: permission requests and MCP
  * servers' requests for input. Nobody is there to answer a question or a plan as it is put.
@@ -132,6 +135,8 @@ export interface ChatStart {
   team: HandoffTeam;
   /** Milestone 6: for a run, where it was handed from; it is then held by that handoff alone. */
   run?: DawgRunLink;
+  /** Milestone 7: for a member session, its group chat; it is then held by the group chat alone. */
+  member?: DawgMemberLink;
   /** Milestone 12: for a run nobody watches, which the runner holds (./runner.ts). */
   unattended?: UnattendedRun;
   priority?: RequestPriority;
@@ -188,6 +193,8 @@ export class DawgChats implements HandoffTeam {
   #runner: RunKeeper | null = null;
   /** Milestone 6: by dawg, the runs that ended here lately, for its chats' next turn. */
   readonly #ran = new Map<string, RanEntry[]>();
+  /** Milestone 7: by dawg, the group chats it spoke in lately, for its chats' next turn. */
+  readonly #spoke = new Map<string, SpokeEntry[]>();
 
   constructor(roster: DawgRoster, host: ChatHost) {
     this.#roster = roster;
@@ -508,6 +515,8 @@ export class DawgChats implements HandoffTeam {
       lastTurnFailed: boolean;
       /** Milestone 6: a run, handed to it from this link. */
       run?: DawgRunLink;
+      /** Milestone 7: a member session, held by its group chat. */
+      member?: DawgMemberLink;
       /** Milestone 12: a run nobody watches. */
       unattended?: UnattendedRun;
       priority?: RequestPriority;
@@ -528,9 +537,17 @@ export class DawgChats implements HandoffTeam {
         used: writer.snapshot.messageCount > 0,
         chooseMode: (mode) => this.#chooseMode(place.dawgId, mode),
         // Milestone 6: a chat hears of the runs its dawg did since its last turn; a run does not.
-        ...(input.run === undefined && input.unattended === undefined
-          ? { ran: (since: number) => this.#ranSince(place.dawgId, since), now: ctx.clock }
+        // Milestone 7: nor does a member session, which hears its group chat's lines; and a chat
+        // hears of the group chats its dawg spoke in. Milestone 12: nor does a run nobody watches.
+        ...(input.run === undefined && input.member === undefined && input.unattended === undefined
+          ? {
+              ran: (since: number) => this.#ranSince(place.dawgId, since),
+              spoke: (since: number) => this.#spokeSince(place.dawgId, since),
+              now: ctx.clock,
+            }
           : {}),
+        // Milestone 7: where a member session's changes to memory were made.
+        ...(input.member === undefined ? {} : { group: input.member.group }),
         // Milestone 9: the dawg's proposals, counted across this engine's open chats.
         proposals: {
           store: this.#roster.store,
@@ -598,6 +615,7 @@ export class DawgChats implements HandoffTeam {
         dawg,
         team: this,
         ...(input.run === undefined ? {} : { run: input.run }),
+        ...(input.member === undefined ? {} : { member: input.member }),
         ...(input.unattended === undefined ? {} : { unattended: input.unattended }),
         ...(input.priority === undefined ? {} : { priority: input.priority }),
       });
@@ -766,6 +784,141 @@ export class DawgChats implements HandoffTeam {
       this.#runs.add(run);
       return run;
     });
+  }
+
+  /**
+   * Milestone 7: opens a dawg's member session for a group chat: the one named, or a new one in its
+   * `chats/` (meta `dawg: {id, kind: "member"}`). It is an ordinary session of the dawg, as it is
+   * now: its prompt, tools, mode, rules, confinement and memory. It is held by the group chat, never
+   * by a connection; what it asks is raised in it, and the group chat raises it again for the person.
+   */
+  async openMember(
+    dawgId: string,
+    input: {
+      sessionId: string | null;
+      link: DawgMemberLink;
+      capabilities: Partial<ClientCapabilities>;
+    },
+  ): Promise<SessionRuntime> {
+    return this.#inTurn(dawgId, async () => {
+      const { record } = await this.#ready(dawgId);
+      const place = this.#place(dawgId);
+      const notices: string[] = [];
+      const { settings, stamp } = await this.#settings(place.cwd, record, notices);
+      const known =
+        input.sessionId !== null &&
+        (await isSessionOf(
+          path.join(this.#roster.store.folder(dawgId), CHATS_DIR, `${input.sessionId}.jsonl`),
+          dawgId,
+          input.sessionId,
+          MEMBER_KIND,
+        ));
+      let writer: SessionWriter;
+      let lastSeq = 0;
+      let lastTurnFailed = false;
+      let connection: ModelConnection;
+      if (known && input.sessionId !== null) {
+        const sessionId = input.sessionId;
+        writer = await place.store.open(place.cwd, sessionId).catch((error: unknown) => {
+          if (error instanceof SessionStoreError && error.code === "locked") {
+            throw refused(CHAT.openElsewhere(record.name));
+          }
+          throw error;
+        });
+        try {
+          const { dir } = await place.store.paths(place.cwd, sessionId);
+          const sidecar = await readSidecar(dir);
+          lastSeq = sidecar?.lastSeq ?? 0;
+          lastTurnFailed = sidecar?.lastTurnFailed ?? false;
+          ({ connection } = await this.#connect(record, writer.snapshot.state.model, notices));
+        } catch (error) {
+          await writer.close().catch(() => {});
+          throw error;
+        }
+      } else {
+        const found = await this.#connect(record, record.model, notices);
+        connection = found.connection;
+        const levels = connection.client.endpoint.template?.reasoningEffortLevels ?? [];
+        const effort = record.effort === null ? null : mapEffort(record.effort, levels);
+        const mode = this.#modeNow(record.mode, settings, []);
+        const environment = await chatContext(this.#host.ctx, place.store).environment({
+          cwd: place.cwd,
+          additionalDirectories: [],
+          now: this.#host.ctx.clock(),
+        });
+        const context = this.#host.ctx.assembler.sessionContext(environment);
+        writer = await this.#roster.store.hold(dawgId, () =>
+          place.store.create({
+            cwd: place.cwd,
+            title: GROUPS.memberTitle(input.link.group.name),
+            dawg: { id: dawgId, kind: MEMBER_KIND },
+            initialState: { mode, model: found.model, effort, additionalDirectories: [] },
+            initialMessages: [{ ...context, kind: "note" }],
+          }),
+        );
+      }
+      const member = await this.#start(writer, place, {
+        record,
+        main: false,
+        connection,
+        settings,
+        stamp,
+        notices,
+        capabilities: input.capabilities,
+        startSource: known ? "resume" : "startup",
+        lastSeq,
+        forkPoint: null,
+        lastTurnFailed,
+        member: input.link,
+      });
+      this.#runs.add(member);
+      return member;
+    });
+  }
+
+  /**
+   * Milestone 7 (review): deletes a dawg's member session when its group chat is deleted or the dawg
+   * leaves it. Only a member session of that dawg, in its own folder, not at work here; one another
+   * process holds stays.
+   */
+  async deleteMember(dawgId: string, sessionId: string): Promise<void> {
+    await this.#inTurn(dawgId, async () => {
+      if (this.runOf(sessionId) !== undefined) return;
+      const file = path.join(this.#roster.store.folder(dawgId), CHATS_DIR, `${sessionId}.jsonl`);
+      if (!(await isSessionOf(file, dawgId, sessionId, MEMBER_KIND)) || !this.#sound(dawgId))
+        return;
+      const { store, cwd } = this.#place(dawgId);
+      await store.delete(cwd, sessionId);
+    });
+  }
+
+  /** Milestone 7: a member session's live session, for replaying it while it works. */
+  memberOf(sessionId: string): SessionRuntime | undefined {
+    return this.runOf(sessionId);
+  }
+
+  /** Milestone 7: a stored member session, by its id: its dawg's chats and its session there. */
+  async findMember(sessionId: string): Promise<ChatPlace | null> {
+    const { store } = this.#roster;
+    for (const id of await store.ids().catch(() => [])) {
+      const file = path.join(store.folder(id), CHATS_DIR, `${sessionId}.jsonl`);
+      if ((await isSessionOf(file, id, sessionId, MEMBER_KIND)) && this.#sound(id)) {
+        return this.#place(id);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Milestone 7: a member spoke in a group chat. Its chats hear of it at their next turn, once.
+   */
+  spoke(entry: SpokeEntry): void {
+    const kept = [...(this.#spoke.get(entry.dawgId) ?? []), entry].slice(-RAN_KEPT);
+    this.#spoke.set(entry.dawgId, kept);
+  }
+
+  #spokeSince(dawgId: string, since: number): SpokeEntry[] {
+    return (this.#spoke.get(dawgId) ?? []).filter((entry) => entry.time > since);
   }
 
   /**

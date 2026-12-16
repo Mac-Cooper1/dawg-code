@@ -31,6 +31,7 @@ import { Confinement, type SessionConfinement } from "./confinement.ts";
 import { DAWG_CORE, memoryChangedNote, memoryText, movedNote, ownText, tidyNote } from "./core.ts";
 import { readStart } from "./files.ts";
 import { HOME_DIR, isItself, LOG_DIR, MEMORY_DIR } from "./folders.ts";
+import { type SpokeEntry, spokeLine } from "./group-member.ts";
 import { DawgHandoffs, type RanEntry } from "./handoffs.ts";
 import { type DawgIndex, digestOf, logSummary, readIndex } from "./memory.ts";
 import type { ChatLink, ChatPlace, DawgMemoryBook } from "./memory-book.ts";
@@ -39,7 +40,7 @@ import type { DawgRecord } from "./record.ts";
 import { loadDawgSettings } from "./settings.ts";
 import type { DawgStore } from "./store.ts";
 import { teamText } from "./team.ts";
-import { CHAT, HANDOFFS, RUNS } from "./words.ts";
+import { CHAT, GROUPS, HANDOFFS, RUNS } from "./words.ts";
 
 /** About the person, for every dawg. Only the person writes it. */
 export const ABOUT_FILE = "ABOUT.md";
@@ -118,6 +119,13 @@ export interface DawgRoleInput {
    * a run, which is not told of others.
    */
   ran?: (since: number) => readonly RanEntry[];
+  /**
+   * Milestone 7: the group chats the dawg spoke in after a time, for a chat's next turn. Absent for
+   * a run and a member session.
+   */
+  spoke?: (since: number) => readonly SpokeEntry[];
+  /** Milestone 7: a member session's group chat, where its changes to memory were made. */
+  group?: { id: string; name: string };
   now?: () => number;
   /** Milestone 9: what its proposals need (./proposals.ts). Absent: it can suggest nothing. */
   proposals?: ProposalHost;
@@ -163,6 +171,9 @@ export class DawgRole {
   /** This opening offers fewer tools than the dawg has (a program's choice): not kept. */
   #narrowed = false;
   readonly #ran: ((since: number) => readonly RanEntry[]) | null;
+  readonly #spoke: ((since: number) => readonly SpokeEntry[]) | null;
+  /** Milestone 7: a member session's group chat. */
+  readonly group: { id: string; name: string } | null;
   /** When this chat was opened: runs before it are no news to a chat that has no record of any. */
   readonly #opened: number;
   /** Milestone 5: the book, the session this is the chat of, and how the book knows it. */
@@ -214,6 +225,8 @@ export class DawgRole {
     this.#used = input.used;
     this.#state = state;
     this.#ran = input.ran ?? null;
+    this.#spoke = input.spoke ?? null;
+    this.group = input.group ?? null;
     this.#opened = (input.now ?? Date.now)();
     this.#book = input.book ?? null;
   }
@@ -413,16 +426,25 @@ export class DawgRole {
    * turn, one line each, or null for none. Told once.
    */
   async ranNote(): Promise<string | null> {
-    const ran = this.#ran?.(this.#state.ranSeen ?? this.#opened) ?? [];
-    const last = ran.at(-1);
-    if (last === undefined) return null;
-    const log = path.join(this.#memoryDir, LOG_DIR, `${localDate(last.time)}.md`);
-    this.#state.ranSeen = last.time;
+    const since = this.#state.ranSeen ?? this.#opened;
+    const ran = this.#ran?.(since) ?? [];
+    // Milestone 7: and the group chats it spoke in, told with them, from the same time on.
+    const spoke = this.#spoke?.(since) ?? [];
+    const last = Math.max(ran.at(-1)?.time ?? 0, spoke.at(-1)?.time ?? 0);
+    if (last === 0) return null;
+    const log = path.join(this.#memoryDir, LOG_DIR, `${localDate(last)}.md`);
+    this.#state.ranSeen = last;
     await this.keep();
     const lines = ran.map(DawgHandoffs.ranLine);
     // Milestone 12: runs that were no teammate's work are said as runs of its own.
-    if (ran.some((entry) => entry.from === null)) return RUNS.ranNote(lines, log);
-    return HANDOFFS.ranNote(lines, log);
+    const ranNote = ran.some((entry) => entry.from === null)
+      ? RUNS.ranNote(lines, log)
+      : HANDOFFS.ranNote(lines, log);
+    const notes = [
+      ...(ran.length === 0 ? [] : [ranNote]),
+      ...(spoke.length === 0 ? [] : [GROUPS.spokeNote(spoke.map(spokeLine), log)]),
+    ];
+    return notes.join("\n\n");
   }
 
   /**
@@ -542,6 +564,8 @@ export class DawgRole {
       tell: (change, at) => this.#tell(change, at),
       working: () => chat.working(),
       backgroundSince: (time) => chat.backgroundSince(time),
+      // Milestone 7: a member session's changes were made in its group chat.
+      ...(this.group === null ? {} : { group: this.group }),
     };
     this.#link = link;
     this.#detach = this.#book?.attach(link) ?? null;

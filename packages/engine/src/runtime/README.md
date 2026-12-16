@@ -751,6 +751,51 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   and "Waiting for Scout" for the sender. When a run ends, the teammate's work log gets an entry
   (`DawgChats.ran`), and its chats a note at their next turn, from what this engine ran.
 
+## Group chats
+
+Phase 6, milestone 7 (docs/specs/phase-6-dawgs.md, "Group chats"); the code is `../dawgs/groups.ts`
+(`engine.groups`), `group-chat.ts` (the loop), `group-member.ts` (what a member is told),
+`group-store.ts` and `group-state.ts` (on disk), and the protocol's `dawg-group-rounds.ts` (who
+speaks).
+
+- **On disk.** `<storeRoot>/dawgs/groups/<id>/group.json` (v: 1: name, members, lead, who answers,
+  limits, the session's id) and `chat/`, a session store of one folder holding the conversation:
+  its transcript (the person's messages as prompts, each member's as an assistant record with
+  `dawg`), its event log, its lock, and `rounds.json` beside them (each member's session and the
+  lines it has seen, where the rounds paused, whether a member handed the decision to the person).
+  Every write takes the dawgs' one lock; the record is a protected path, and the data root is closed
+  to every dawg.
+- **A session to clients, not a `SessionRuntime`.** `GroupChat` keeps the transcript, the log and
+  `seq`, the status and the asks itself, and calls no model. The host sends it `session.prompt`,
+  `session.interrupt`, the answers to its asks, `subagent.stop` and `session.replay`; every other
+  session method is refused in words. Several connections may hold one; their capabilities together
+  say whether members' asks are raised; with none left it closes, after the host's grace time while
+  its rounds run.
+- **A turn** is the rounds after the person's message (or Continue): at each step the protocol's
+  rules say who speaks next, or that the rounds are done, paused at a limit, or handed to the person
+  (`@you`); `@` names count only in what a message shows, outside code, and the lead's closing is
+  owed once. Members, lead and limits are read at each step; a change of members or lead while the
+  rounds run is refused. Only `continue` goes on after a pause: no member's text, tool, hook or rule
+  reaches it.
+- **A member's turn** runs in its member session, in its own `chats/` (meta `dawg: {id, kind:
+  "member"}`), opened by `DawgChats.openMember` as the dawg is now and closed after each turn, held by
+  the group chat and never by a connection (`RuntimeInit.member`). Its prompt is `linesMessage`: the
+  lines said since it last spoke, each labelled, a teammate's quoted line by line and written out,
+  after dawg-code's note (`prompt`'s `dawgGroup`): the group's note on its first turn, then whose
+  turn it is. The turn is `turn.started.group`: never read for what it mentions, no person's words
+  to auto mode's check (which reads the group chat's person messages through the link), told to
+  UserPromptSubmit hooks as `dawg_group`, and holding text from outside when a teammate's lines are
+  in it. Its whole message `pass` adds nothing; a paused member is passed over. The note counts as
+  given once a turn has started with it. A member's session goes when the group chat is deleted, or
+  when the member is taken out of it.
+- **What the group chat shows.** Each member's turn is a `subagent.updated` with `agent.member`
+  (`member-N`, its session, what it is doing); its message joins with `message.started.dawg`. Its
+  permission requests, questions, plans and MCP requests for input are raised in its own session,
+  which asks as any chat does, and raised again here with `askedBy` (an elicitation with `agent`);
+  the answer goes back to the member's session, and a yes to its proposal is checked as in a chat.
+- **Remembered.** A member writes its memory as in a chat; the change's record names the group chat
+  (`DawgMemoryChange.group`). Its work log gets one line a day for each group chat it spoke in, and
+  its chats a note at their next turn (`DawgChats.spoke`, with the runs' note).
 ## Runs with nobody there
 
 Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); the code is
@@ -790,17 +835,18 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
   or in the chat that started its chain), and always while work it started goes on beside its turn
   (`session.workingBeside`: a background command or monitor, a subagent, a workflow), which also
   keeps its room. Tokens are prompt plus written, cached free; at a limit the turn is interrupted.
-  Its minutes are kept as it goes (`keepMs`).
+  Its minutes are kept as it goes (`keepMs`). They cover a handoff's run too
+  (`HandoffTeam.account`): refused while the teammate's day or home is over, stopped at its minutes
+  or tokens, reported.
 - **Paused.** While its dawg is paused or "Pause all" is on, a run that waits keeps only its ask
-  open: an answer carries it on; a wait that runs out ends its turn (`UnattendedRun.stopWhenPaused`). They cover a handoff's run too (`HandoffTeam.account`):
-  refused while the teammate's day or home is over, stopped at its minutes or tokens, reported.
+  open: an answer carries it on; a wait that runs out ends its turn (`UnattendedRun.stopWhenPaused`).
 - **Closing.** A run waiting on the person when the engine closes is let go as it is (its work so far
   kept in `inbox/<run>.started.json`); the next runner to hold the inbox brings its turn back, and an
   ask whose wait ran out meanwhile is refused at once (`#timeRestored`). A run at work ends stopped.
 - **The report** is one line of `<id>/activity.jsonl` (`DawgActivity`, at most 64 KB, appended,
   never rewritten): the cause, the times, the outcome, the answer, minutes and tokens, files changed in
-  the home, what was remembered, what went unanswered, hooks and other project code (`session.heldBack()`) not run for want of approval. Its texts
-  are written out. The work log gets an entry, and the dawg's chats a note at their next turn. Run
+  the home, what was remembered, what went unanswered, hooks and other project code
+  (`session.heldBack()`) not run for want of approval. Its texts are written out. The work log gets an entry, and the dawg's chats a note at their next turn. Run
   transcripts are kept for the last 200 runs or 90 days, whichever keeps more (`pruneRuns`).
 - **Protected:** `inbox/` and `activity.jsonl` join the dawgs' protected paths in every session, and
   are closed to sandboxed commands.

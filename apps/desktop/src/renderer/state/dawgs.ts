@@ -456,6 +456,8 @@ export function applyDawg(state: DawgsState, dawg: Dawg): DawgsState {
 
 /** One of the roster's events; the same state when it is older than what is known. */
 export function applyRosterEvent(state: DawgsState, event: RosterEvent): DawgsState {
+  // Phase 6, milestone 7: the group chats' events are for the tab's group chats (milestone 8).
+  if (event.event === "dawg.group.updated" || event.event === "dawg.group.removed") return state;
   const { dawgId, seq } = event.payload;
   if (seq <= (state.seqs[dawgId] ?? 0)) return state;
   if (event.event === "dawg.removed") return forget(state, dawgId);

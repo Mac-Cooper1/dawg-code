@@ -27,6 +27,7 @@ import {
   UsageSchema,
 } from "./common.ts";
 import * as dawgGrants from "./dawg-grants.ts";
+import * as dawgGroups from "./dawg-groups.ts";
 import * as dawgMemory from "./dawg-memory.ts";
 import * as dawgRuns from "./dawg-runs.ts";
 import * as dawgTab from "./dawg-tab.ts";
@@ -659,6 +660,16 @@ export const methods = {
   // Phase 6, milestone 9: a dawg as files, and back through the card (dawg-transfer.ts).
   "dawg.export": dawgTransfer.DawgExportMethod,
   "dawg.importPreview": dawgTransfer.DawgImportPreviewMethod,
+  // Phase 6, milestone 7: group chats (dawg-groups.ts). Opening one answers as opening a session.
+  "dawg.group.list": dawgGroups.DawgGroupListMethod,
+  "dawg.group.create": dawgGroups.DawgGroupCreateMethod,
+  "dawg.group.update": dawgGroups.DawgGroupUpdateMethod,
+  "dawg.group.delete": dawgGroups.DawgGroupDeleteMethod,
+  "dawg.group.open": {
+    params: dawgGroups.DawgGroupOpenParamsSchema,
+    result: SessionSnapshotSchema,
+  },
+  "dawg.group.continue": dawgGroups.DawgGroupContinueMethod,
   // Phase 6, milestone 12: runs with nobody there (dawg-runs.ts).
   "dawg.send": dawgRuns.DawgSendMethod,
   "dawg.runs": dawgRuns.DawgRunsMethod,

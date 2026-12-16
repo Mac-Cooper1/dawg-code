@@ -10,6 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DawgRoster, listResult } from "./roster.ts";
 import { DawgStore } from "./store.ts";
 
+/** Milestone 7: the roster's events about group chats carry a `groupId` in its place. */
+const dawgIdOf = (payload: object): string => (payload as { dawgId?: string }).dawgId ?? "";
+
 /** Waits for what is checked, long enough for a slow machine. */
 const soon = (check: () => void) => vi.waitFor(check, { timeout: 20_000 });
 
@@ -115,7 +118,7 @@ describe("watching", () => {
     await roster.store.update(rex.id, { name: "Max" });
     await roster.changed();
     const seqs = (id: string) =>
-      first.events.filter((e) => e.payload.dawgId === id).map((e) => e.payload.seq);
+      first.events.filter((e) => dawgIdOf(e.payload) === id).map((e) => e.payload.seq);
     expect(seqs(rex.id)).toEqual([1, 2]);
     expect(seqs(scout.id)).toEqual([1]);
     const second = await watch();
@@ -152,9 +155,9 @@ describe("watching", () => {
       // What each event says is later than the list: numbered from where it stands.
       const last = new Map(Object.entries(answer.lastSeqs));
       for (const { payload } of events) {
-        const before = last.get(payload.dawgId);
+        const before = last.get(dawgIdOf(payload));
         if (before !== undefined) expect(payload.seq).toBe(before + 1);
-        last.set(payload.dawgId, payload.seq);
+        last.set(dawgIdOf(payload), payload.seq);
       }
     }
   });

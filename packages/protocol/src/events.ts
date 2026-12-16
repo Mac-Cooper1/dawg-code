@@ -32,6 +32,8 @@ import {
   ToolProgressSchema,
   UsageSchema,
 } from "./common.ts";
+import * as groupFields from "./dawg-group-fields.ts";
+import * as groups from "./dawg-groups.ts";
 import * as handoffs from "./dawg-handoffs.ts";
 import * as dawgMemory from "./dawg-memory.ts";
 import * as dawgRuns from "./dawg-runs.ts";
@@ -73,6 +75,11 @@ export const QuestionAskSchema = z.object({
   requestId: IdSchema,
   toolCallId: IdSchema,
   questions: z.array(QuestionSchema).min(1),
+  /**
+   * Added (Phase 6, milestone 7): a group chat's member asks, in the group chat, under its name
+   * (dawg-group-fields.ts). Only the person answers.
+   */
+  askedBy: handoffs.DawgLabelSchema.optional(),
 });
 
 export const PlanAskSchema = z.object({
@@ -89,6 +96,8 @@ export const PlanAskSchema = z.object({
    * mode an approval without `mode` leads to). Null in plans stored before engines reported it.
    */
   modeBeforePlan: PermissionModeSchema.nullable().default(null),
+  /** Added (Phase 6, milestone 7): a group chat's member proposes it, in the group chat. */
+  askedBy: handoffs.DawgLabelSchema.optional(),
 });
 
 /** A permission, question, plan or MCP elicitation request that has not been answered yet. */
@@ -161,6 +170,12 @@ export const TurnStartedEventSchema = EventBaseSchema.extend({
    * sent it (dawg-handoffs.ts). Its prompt is another dawg's words, never the person's.
    */
   dawgRun: handoffs.DawgRunSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 7): in a member session, its turn in a group chat, whose prompt is
+   * dawg-code's labelled lines; in the group chat, a turn the person started with Continue
+   * (dawg-group-fields.ts). Never read as the person's words but for the person's own lines.
+   */
+  group: groupFields.TurnGroupSchema.optional(),
 });
 
 /** Added: a turn ended. The last event of the turn. */
@@ -177,11 +192,18 @@ export const TurnFinishedEventSchema = EventBaseSchema.extend({
    * structured answer, or why there is none (structured-output.ts). Absent in other sessions.
    */
   structuredOutput: structured.TurnStructuredOutputSchema.optional(),
+  /** Added (Phase 6, milestone 7): in a group chat, how the rounds ended (dawg-group-fields.ts). */
+  group: groupFields.DawgGroupEndSchema.optional(),
 });
 
 export const MessageStartedEventSchema = EventBaseSchema.extend({
   turnId: IdSchema,
   messageId: IdSchema,
+  /**
+   * Added (Phase 6, milestone 7): in a group chat, the member whose message it is, and its member
+   * session (dawg-group-fields.ts). Absent for the model's own messages.
+   */
+  dawg: groupFields.MessageDawgSchema.optional(),
 });
 
 export const MessageDeltaEventSchema = EventBaseSchema.extend({
@@ -449,6 +471,9 @@ export const events = {
   // watchers, that a dawg's memory changed (dawg-memory.ts).
   "memory.changed": dawgMemory.MemoryChangedEventSchema,
   "dawg.memoryChanged": dawgMemory.DawgMemoryChangedEventSchema,
+  // Phase 6, milestone 7: the group chats on the roster, after `dawg.watch` (dawg-groups.ts).
+  "dawg.group.updated": groups.DawgGroupUpdatedEventSchema,
+  "dawg.group.removed": groups.DawgGroupRemovedEventSchema,
   // Phase 6, milestone 12: a run of a dawg's, to its watchers (dawg-runs.ts).
   "dawg.run.updated": dawgRuns.DawgRunUpdatedEventSchema,
   error: ErrorEventSchema,
@@ -493,6 +518,8 @@ const ROSTER_EVENTS: Readonly<Record<RosterEventName, true>> = {
   "dawg.updated": true,
   "dawg.removed": true,
   "dawg.memoryChanged": true,
+  "dawg.group.updated": true,
+  "dawg.group.removed": true,
   "dawg.run.updated": true,
 };
 export const ROSTER_EVENT_NAMES = Object.keys(ROSTER_EVENTS) as RosterEventName[];
