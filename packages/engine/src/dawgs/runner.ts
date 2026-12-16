@@ -1,0 +1,724 @@
+/**
+ * The runner (Phase 6, milestone 12; the spec's "Runs, jobs and reports"): the one place that
+ * starts a dawg's runs with nobody there. One per engine; it works only once started (`start`),
+ * which the app's engine host does, so a terminal's `dawg` never runs a dawg's inbox by itself.
+ *
+ * - **What starts a run.** A message in a dawg's inbox (./inbox.ts), left by `dawg.send` in any
+ *   process. The runner looks at the inboxes once a second while it works, and at once when a
+ *   message is sent through this engine.
+ * - **Admission.** One run per dawg at a time, whichever process runs it: the inbox's lock says
+ *   which. Across dawgs, at most `slots` runs at work, and at least one: the model's background
+ *   room. A run that waits on the person holds none of it. A paused dawg, or "Pause all", starts
+ *   nothing; its messages stay where they are. The oldest message, of any dawg, goes first.
+ * - **Before it starts,** the day's budgets and the home's size are measured. Over one, the run
+ *   ends at once as stopped at that limit, with a report naming it, and its message leaves the
+ *   inbox: the person reads why, and nothing piles up meanwhile.
+ * - **The run** is a session of the dawg in its `runs/`, as it is now (./chats.ts,
+ *   `openUnattended`), held here, never by a connection, on the model as background work
+ *   (milestone 10). Its prompt is the sender's words after dawg-code's note, never the person's
+ *   (./unattended.ts). Its asks are raised in it and wait (`askWaitMs`), then are refused and it
+ *   goes on. At a limit of minutes or tokens its turn is interrupted (./budgets.ts).
+ * - **The report** is one line of the dawg's activity (./activity.ts), and an entry in its work
+ *   log, which its chats are told of at their next turn.
+ * - **Closing.** A run that waits on the person when the engine closes is let go as it is: the next
+ *   runner to hold the inbox, here after a restart or in another process, brings its turn back and
+ *   waits on with what is left of its limit. A run at work then ends as stopped.
+ */
+import {
+  askedText,
+  DAWG_CHAIN_LIMITS,
+  DAWG_RUN_LIMITS,
+  type DawgRunInfo,
+  type DawgRunLimit,
+  type DawgRunOutcome,
+  type DawgRunReport,
+  type PendingRequest,
+} from "@dawg/protocol";
+import type { SessionRuntime } from "../runtime/session.ts";
+import type { TurnOutcome } from "../runtime/types.ts";
+import { type ActivityLine, DawgActivity, runOfLine, startOfDay } from "./activity.ts";
+import {
+  budgetsOf,
+  changedFiles,
+  type HomeMeasure,
+  measureHome,
+  RunMeter,
+  type RunBudgets,
+} from "./budgets.ts";
+import type { DawgChats } from "./chats.ts";
+import { HOME_DIR } from "./folders.ts";
+import { waitLimit } from "./handoffs.ts";
+import { DawgInbox, type InboxHold, type InboxMessage } from "./inbox.ts";
+
+import type { DawgRoster } from "./roster.ts";
+import type { DawgStore } from "./store.ts";
+import type { UnattendedRun } from "./unattended.ts";
+import { CHAT, RUNS } from "./words.ts";
+
+/** How often the inboxes are looked at while the runner works. */
+export const RUNNER_LOOK_MS = 1000;
+/** Run transcripts are kept for at least this many runs of a dawg, and this long. */
+export const KEPT_RUNS = { runs: 200, days: 90 } as const;
+
+export interface RunnerHost {
+  store: DawgStore;
+  roster: DawgRoster;
+  chats: DawgChats;
+  dataRoot: string;
+  now(): number;
+  /** The engine's wait for an answer, for a dawg and settings that set none. */
+  askWaitMs: number;
+}
+
+export interface RunnerOptions {
+  /** Runs at work at once across dawgs: the model's background room. At least one. */
+  slots?: number;
+  lookMs?: number;
+  /** How often a run at work is measured between its events. */
+  tickMs?: number;
+}
+
+/** A dawg's inbox this runner holds, and the run it is at. */
+interface Held {
+  dawgId: string;
+  hold: InboxHold;
+  message: InboxMessage;
+  info: DawgRunInfo;
+  session: SessionRuntime | null;
+  meter: RunMeter | null;
+  /** Why the runner ends it: the person stopped it, or the engine closes. */
+  stopping: "person" | "closing" | null;
+  limit: DawgRunLimit | null;
+  /** Let go waiting, to be brought back by the next runner. */
+  parked: boolean;
+  unanswered: string[];
+  notRun: string[];
+  done: Promise<void>;
+}
+
+export class DawgRunner {
+  readonly #host: RunnerHost;
+  readonly #inbox: DawgInbox;
+  readonly #activity: DawgActivity;
+  readonly #slots: number;
+  readonly #lookMs: number;
+  readonly #tickMs: number | undefined;
+  readonly #held = new Map<string, Held>();
+  /** Dawgs whose inbox a stop is looking at here, which a look leaves alone meanwhile. */
+  readonly #stopping = new Set<string>();
+  #timer: ReturnType<typeof setTimeout> | null = null;
+  #started = false;
+  #closed = false;
+  #looking: Promise<void> | null = null;
+  #again = false;
+
+  constructor(host: RunnerHost, options: RunnerOptions = {}) {
+    this.#host = host;
+    this.#inbox = new DawgInbox({ store: host.store, dataRoot: host.dataRoot, now: host.now });
+    this.#activity = new DawgActivity((dawgId) => host.store.folder(dawgId));
+    this.#slots = Math.max(1, Math.floor(options.slots ?? 1));
+    this.#lookMs = options.lookMs ?? RUNNER_LOOK_MS;
+    this.#tickMs = options.tickMs;
+  }
+
+  /** The inboxes, for whatever leaves a message without an engine (`dawg dawgs send`). */
+  get inbox(): DawgInbox {
+    return this.#inbox;
+  }
+
+  get activity(): DawgActivity {
+    return this.#activity;
+  }
+
+  /** Starts running the dawgs' inboxes in this process, until `close`. */
+  start(): void {
+    if (this.#started || this.#closed) return;
+    this.#started = true;
+    void this.look();
+  }
+
+  get started(): boolean {
+    return this.#started && !this.#closed;
+  }
+
+  /** `dawg.send`: leaves a message, and looks at once when this runner works. */
+  async send(dawgId: string, message: string): Promise<DawgRunInfo> {
+    const left = await this.#inbox.leave(dawgId, message, { cause: "send", from: null });
+    const info = queuedInfo(dawgId, left);
+    this.#tell(dawgId, info);
+    void this.look();
+    return info;
+  }
+
+  /** `dawg.runs`: in the inbox, at work, then ended, newest first in each. */
+  async runs(dawgId: string, limit: number = DAWG_RUN_LIMITS.listed): Promise<DawgRunInfo[]> {
+    await this.#host.store.get(dawgId);
+    const held = this.#held.get(dawgId);
+    const waiting = await this.#inbox.waiting(dawgId);
+    const queued: DawgRunInfo[] = [];
+    const working: DawgRunInfo[] = [];
+    for (const message of waiting) {
+      if (held?.message.id === message.id) continue;
+      const started = await this.#inbox.started(dawgId, message.id);
+      if (started === null) queued.push(queuedInfo(dawgId, message));
+      else {
+        // Another process at work on it, or one that stopped with it: its session says more.
+        working.push({
+          ...queuedInfo(dawgId, message),
+          sessionId: started.sessionId,
+          status: "working",
+          startedAt: started.startedAt,
+        });
+      }
+    }
+    if (held !== undefined) working.unshift({ ...held.info });
+    const ended = (await this.#activity.back(dawgId, { limit })).map((line) =>
+      runOfLine(dawgId, line),
+    );
+    return [...queued.reverse(), ...working, ...ended].slice(0, limit);
+  }
+
+  /** `dawg.stop`. False when it ended already, or another process holds it. */
+  async stop(dawgId: string, runId: string): Promise<boolean> {
+    const held = this.#held.get(dawgId);
+    if (held?.message.id === runId) {
+      if (held.stopping !== null || held.info.status === "ended") return false;
+      held.stopping = "person";
+      held.session?.interrupt();
+      await held.done;
+      return true;
+    }
+    if (this.#stopping.has(dawgId)) return false;
+    this.#stopping.add(dawgId);
+    try {
+      // Another run of this dawg's is at work here: its inbox is this process's already.
+      const own = held === undefined ? await this.#inbox.hold(dawgId) : null;
+      if (held === undefined && own === null) return false;
+      try {
+        const message = (await this.#inbox.waiting(dawgId)).find(({ id }) => id === runId);
+        if (message === undefined) return false;
+        if ((await this.#inbox.started(dawgId, runId)) !== null) return false;
+        const now = this.#host.now();
+        await this.#report(dawgId, message, {
+          sessionId: null,
+          startedAt: null,
+          endedAt: now,
+          report: emptyReport("stopped", null, RUNS.stoppedBeforeStart),
+        });
+        return true;
+      } finally {
+        await own?.release();
+      }
+    } finally {
+      this.#stopping.delete(dawgId);
+    }
+  }
+
+  /** A run's session held here, by its id: its asks are answered through it. */
+  session(sessionId: string): SessionRuntime | undefined {
+    for (const held of this.#held.values()) {
+      if (held.session?.id === sessionId && !held.session.closed) return held.session;
+    }
+    return undefined;
+  }
+
+  /** Stops looking. A run waiting on the person is let go as it is; one at work ends, stopped. */
+  async close(): Promise<void> {
+    this.#closed = true;
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    await this.#looking?.catch(() => {});
+    const held = [...this.#held.values()];
+    for (const run of held) {
+      if (run.session !== null && run.info.status === "waiting") run.parked = true;
+      else run.stopping ??= "closing";
+      if (run.parked) void run.session?.close().catch(() => {});
+      else run.session?.interrupt();
+    }
+    await Promise.all(held.map((run) => run.done.catch(() => {})));
+  }
+
+  // Looking ---------------------------------------------------------------------------------------
+
+  /** One look at every inbox: starts what may start. Looks never overlap. */
+  look(): Promise<void> {
+    if (!this.#started || this.#closed) return Promise.resolve();
+    if (this.#looking !== null) {
+      this.#again = true;
+      return this.#looking;
+    }
+    this.#looking = this.#look()
+      .catch(() => {})
+      .finally(() => {
+        this.#looking = null;
+        if (this.#again) {
+          this.#again = false;
+          void this.look();
+        } else this.#later();
+      });
+    return this.#looking;
+  }
+
+  #later(): void {
+    if (this.#closed || this.#timer !== null) return;
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      void this.look();
+    }, this.#lookMs);
+    this.#timer.unref?.();
+  }
+
+  async #look(): Promise<void> {
+    const { store } = this.#host;
+    const { settings } = await store.settings();
+    const candidates: { dawgId: string; first: InboxMessage }[] = [];
+    for (const dawgId of await store.ids().catch(() => [] as string[])) {
+      if (this.#held.has(dawgId) || this.#stopping.has(dawgId)) continue;
+      if (!(await this.#inbox.any(dawgId))) {
+        this.#host.chats.queued(dawgId, null);
+        continue;
+      }
+      const [first] = await this.#inbox.waiting(dawgId);
+      if (first !== undefined) candidates.push({ dawgId, first });
+    }
+    candidates.sort((a, b) => a.first.sentAt - b.first.sentAt);
+    for (const { dawgId, first } of candidates) {
+      if (this.#closed) return;
+      // One that started already, here before a restart or in a process that died, carries on
+      // whatever holds new work back: it holds no room while it waits on the person.
+      const carried = (await this.#inbox.started(dawgId, first.id)) !== null;
+      if (!carried) {
+        const record = await store.get(dawgId).then(
+          ({ record: r }) => r,
+          () => null,
+        );
+        if (record === null || record.paused) {
+          this.#host.chats.queued(dawgId, null);
+          continue;
+        }
+        if (settings.pauseAll === true) {
+          this.#host.chats.queued(dawgId, { state: "paused", stateDetail: RUNS.allPaused });
+          continue;
+        }
+        if (this.#busy() >= this.#slots) {
+          this.#host.chats.queued(dawgId, { state: "waiting-for-model", stateDetail: CHAT.inLine });
+          continue;
+        }
+      }
+      const hold = await this.#inbox.hold(dawgId).catch(() => null);
+      if (hold === null) continue;
+      // Under the hold: the first message as it is now. Another process may have run it.
+      const [message] = await this.#inbox.waiting(dawgId);
+      if (message === undefined || this.#held.has(dawgId) || this.#closed) {
+        await hold.release();
+        continue;
+      }
+      this.#host.chats.queued(dawgId, null);
+      this.#begin(dawgId, hold, message);
+    }
+  }
+
+  /** Runs at work here: started, and not waiting on the person. */
+  #busy(): number {
+    let busy = 0;
+    for (const held of this.#held.values()) if (held.info.status !== "waiting") busy += 1;
+    return busy;
+  }
+
+  #begin(dawgId: string, hold: InboxHold, message: InboxMessage): void {
+    const held: Held = {
+      dawgId,
+      hold,
+      message,
+      info: queuedInfo(dawgId, message),
+      session: null,
+      meter: null,
+      stopping: null,
+      limit: null,
+      parked: false,
+      unanswered: [],
+      notRun: [],
+      done: Promise.resolve(),
+    };
+    this.#held.set(dawgId, held);
+    held.done = this.#run(held)
+      .catch(() => {})
+      .finally(async () => {
+        held.meter?.stop();
+        if (this.#held.get(dawgId) === held) this.#held.delete(dawgId);
+        await hold.release().catch(() => {});
+        void this.look();
+      });
+  }
+
+  // A run ------------------------------------------------------------------------------------------
+
+  async #run(held: Held): Promise<void> {
+    const { dawgId, message } = held;
+    const { store, chats } = this.#host;
+    const now = () => this.#host.now();
+    const started = await this.#inbox.started(dawgId, message.id);
+    const { record } = await store.get(dawgId);
+    const { settings } = await store.settings();
+    const budgets = budgetsOf(record, settings, this.#host.askWaitMs);
+    const today = await this.#activity.since(dawgId, startOfDay(now()));
+    const home = `${store.folder(dawgId)}/${HOME_DIR}`;
+    let before: HomeMeasure | null = null;
+
+    if (started === null) {
+      // The day's budgets and the home's size, before anything starts.
+      const refused = this.#refused(budgets, today);
+      before = await measureHome(home);
+      const limit = refused ?? (before.bytes > budgets.homeBytes ? "homeBytes" : null);
+      if (limit !== null) {
+        await this.#report(dawgId, message, {
+          sessionId: null,
+          startedAt: null,
+          endedAt: now(),
+          report: {
+            ...emptyReport("limit", limit, RUNS.limitWhy(limit, budgets, before.bytes)),
+            homeBytes: before.bytes,
+          },
+        });
+        held.info = { ...held.info, status: "ended" };
+        return;
+      }
+    }
+
+    const unattended: UnattendedRun = {
+      run: message.run,
+      note: RUNS.fromElsewhere,
+      label: { id: record.id, name: record.name, handle: record.handle },
+      asked: askedText(message.message),
+      waitMs: waitLimit(budgets.askWaitMs),
+      hops: Math.min(
+        record.budgets.hopsPerChain ?? settings.hopsPerChain ?? DAWG_CHAIN_LIMITS.hops,
+        DAWG_CHAIN_LIMITS.maxHops,
+      ),
+      most: record.budgets.handoffsPerChain ?? DAWG_CHAIN_LIMITS.handoffs,
+    };
+    let session: SessionRuntime;
+    const startedAt = started?.startedAt ?? now();
+    try {
+      session =
+        started === null
+          ? await chats.openUnattended(dawgId, unattended, RUNS.runTitle(unattended.asked))
+          : await chats.reopenUnattended(dawgId, started.sessionId, unattended);
+    } catch (error) {
+      await this.#report(dawgId, message, {
+        sessionId: started?.sessionId ?? null,
+        startedAt,
+        endedAt: now(),
+        report: emptyReport("failed", null, RUNS.couldNotStart(errorText(error))),
+      });
+      return;
+    }
+    held.session = session;
+    if (started === null) {
+      await this.#inbox.markStarted(dawgId, message.id, {
+        sessionId: session.id,
+        startedAt,
+        workMs: 0,
+      });
+    }
+    held.meter = new RunMeter(session, {
+      now,
+      limits: {
+        workMs: budgets.minutesPerRun * 60_000,
+        tokens: budgets.tokensPerRun,
+        dayLeftMs: budgets.minutesPerDay * 60_000 - today.workMs,
+      },
+      workMs: started?.workMs ?? 0,
+      onLimit: (limit) => {
+        held.limit ??= limit;
+        session.interrupt();
+      },
+      ...(this.#tickMs === undefined ? {} : { tickMs: this.#tickMs }),
+    });
+    const stopFollowing = this.#follow(held, session, startedAt);
+    let outcome: TurnOutcome | null = null;
+    let failed: string | null = null;
+    try {
+      if (started === null) {
+        const { turnId } = await session.prompt(
+          { content: [{ type: "text", text: message.message }] },
+          { dawgRun: { run: message.run, note: unattended.note } },
+        );
+        outcome = await this.#idle(held, session);
+        if (outcome?.turnId !== turnId) outcome = null;
+      } else {
+        // Brought back: a turn that waited carries on when it is answered or its wait is over.
+        outcome = await this.#idle(held, session);
+      }
+    } catch (error) {
+      failed = errorText(error);
+    } finally {
+      stopFollowing();
+      held.meter.stop();
+    }
+    if (held.parked) {
+      // Let go waiting: what it worked so far is kept for whoever brings it back.
+      await this.#inbox
+        .markStarted(dawgId, message.id, {
+          sessionId: session.id,
+          startedAt,
+          workMs: Math.round(held.meter.workMs),
+        })
+        .catch(() => {});
+      await session.close().catch(() => {});
+      return;
+    }
+    const after = await measureHome(home);
+    const remembered = await chats.memory.madeIn(dawgId, session.id).catch(() => []);
+    const report = this.#reportOf(held, outcome, failed, budgets, after);
+    report.files = changedFiles(before, after);
+    report.remembered = remembered
+      .slice(0, DAWG_RUN_LIMITS.lines)
+      .map(({ change }) => change.line.slice(0, 4000));
+    await session.close().catch(() => {});
+    await this.#report(dawgId, message, {
+      sessionId: session.id,
+      startedAt,
+      endedAt: now(),
+      report,
+    });
+    await this.#prune(dawgId);
+  }
+
+  /** The day's limit a new run would pass, or null. */
+  #refused(budgets: RunBudgets, today: { runs: number; workMs: number }): DawgRunLimit | null {
+    if (today.runs >= budgets.runsPerDay) return "runsPerDay";
+    if (today.workMs >= budgets.minutesPerDay * 60_000) return "minutesPerDay";
+    return null;
+  }
+
+  /** Waits for the run's turn to end, or for it to be let go waiting. */
+  #idle(held: Held, session: SessionRuntime): Promise<TurnOutcome | null> {
+    return new Promise((resolve, reject) => {
+      const parked = setInterval(() => {
+        if (held.parked && session.closed) {
+          clearInterval(parked);
+          resolve(null);
+        }
+      }, 50);
+      parked.unref?.();
+      session.waitForIdle().then(
+        (outcome) => {
+          clearInterval(parked);
+          resolve(outcome);
+        },
+        (error: unknown) => {
+          clearInterval(parked);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  /** Follows the run's session: its status for the person, and what it asked that went unanswered. */
+  #follow(held: Held, session: SessionRuntime, startedAt: number): () => void {
+    const asks = new Map<string, string>();
+    const update = (status: DawgRunInfo["status"]) => {
+      if (held.info.status === status && held.info.sessionId === session.id) return;
+      held.info = { ...held.info, status, sessionId: session.id, startedAt };
+      this.#tell(held.dawgId, held.info);
+      // A run that waits on the person holds no room: another may start.
+      void this.look();
+    };
+    update(session.status === "waiting" ? "waiting" : "working");
+    for (const pending of session.pending()) asks.set(requestIdOf(pending), unansweredLine(pending));
+    return session.subscribe((event) => {
+      switch (event.event) {
+        case "session.status":
+          if (session.status === "waiting") update("waiting");
+          else if (session.status === "working") update("working");
+          break;
+        case "permission.requested":
+        case "elicitation.requested": {
+          const pending = session.pending().at(-1);
+          if (pending !== undefined) asks.set(requestIdOf(pending), unansweredLine(pending));
+          break;
+        }
+        case "request.resolved": {
+          const { requestId, outcome } = event.payload as unknown as {
+            requestId: string;
+            outcome: string;
+          };
+          const asked = asks.get(requestId);
+          asks.delete(requestId);
+          // Refused at the end of its wait: nobody answered it. One cut short by a stop is not.
+          if (
+            asked !== undefined &&
+            outcome === "cancelled" &&
+            held.stopping === null &&
+            held.limit === null &&
+            !held.parked &&
+            held.unanswered.length < DAWG_RUN_LIMITS.lines
+          ) {
+            held.unanswered.push(asked);
+          }
+          break;
+        }
+        case "hook.skipped": {
+          const { sources } = event.payload as unknown as { sources: { path: string }[] };
+          const files = sources.map((source) => source.path).join(", ");
+          if (held.notRun.length < DAWG_RUN_LIMITS.lines) held.notRun.push(RUNS.hooksNotRun(files));
+          break;
+        }
+      }
+    });
+  }
+
+  #reportOf(
+    held: Held,
+    outcome: TurnOutcome | null,
+    failed: string | null,
+    budgets: RunBudgets,
+    after: HomeMeasure,
+  ): DawgRunReport {
+    const answer = outcome?.finalText?.trim() ?? "";
+    const base = {
+      ...emptyReport("finished", null, null),
+      answer: answer === "" ? null : cut(answer, DAWG_RUN_LIMITS.answerCharacters),
+      workMs: Math.round(held.meter?.workMs ?? 0),
+      tokens: held.meter?.tokens ?? 0,
+      homeBytes: after.bytes,
+      unanswered: held.unanswered,
+      notRun: held.notRun,
+    };
+    const ended = (o: DawgRunOutcome, limit: DawgRunLimit | null, why: string | null) => ({
+      ...base,
+      outcome: o,
+      limit,
+      why,
+    });
+    if (held.limit !== null) {
+      return ended("limit", held.limit, RUNS.limitWhy(held.limit, budgets, after.bytes));
+    }
+    if (held.stopping === "person") return ended("stopped", null, RUNS.stoppedByPerson);
+    if (held.stopping === "closing") return ended("stopped", null, RUNS.stoppedByClosing);
+    if (failed !== null) return ended("failed", null, RUNS.couldNotStart(failed));
+    if (outcome === null || outcome.stopReason === "interrupted") {
+      return ended("stopped", null, RUNS.stoppedByClosing);
+    }
+    if (outcome.stopReason === "error") {
+      return ended("failed", null, outcome.error?.message ?? RUNS.noAnswer);
+    }
+    if (outcome.stopReason === "turn_limit") {
+      return ended("limit", "requestsPerRun", RUNS.limitWhy("requestsPerRun", budgets, after.bytes));
+    }
+    // It finished; what waits on the person says it needs them.
+    if (after.bytes > budgets.homeBytes) {
+      return ended("needs-you", null, RUNS.limitWhy("homeBytes", budgets, after.bytes));
+    }
+    if (held.unanswered.length > 0 || held.notRun.length > 0) return ended("needs-you", null, null);
+    return base;
+  }
+
+  /** The run's line in its dawg's activity, its work log, and its message gone from the inbox. */
+  async #report(
+    dawgId: string,
+    message: InboxMessage,
+    ended: Pick<ActivityLine, "sessionId" | "startedAt" | "endedAt" | "report">,
+  ): Promise<void> {
+    const line = {
+      runId: message.id,
+      sessionId: ended.sessionId,
+      run: message.run,
+      asked: askedText(message.message),
+      sentAt: message.sentAt,
+      startedAt: ended.startedAt,
+      endedAt: ended.endedAt,
+      report: ended.report,
+    };
+    // Written once: a line already there (a process that died after writing it) is not written
+    // again, nor is the work log's entry before it.
+    const there = await this.#activity.back(dawgId, {
+      more: (kept) => kept.endedAt >= message.sentAt,
+    });
+    if (!there.some((kept) => kept.runId === message.id)) {
+      await this.#host.chats.ran({
+        dawgId,
+        from: null,
+        asked: message.message,
+        outcome: ended.report.outcome,
+        why: ended.report.why,
+        time: ended.endedAt,
+      });
+      await this.#activity.append(dawgId, line).catch(() => {});
+    }
+    await this.#inbox.done(dawgId, message);
+    this.#tell(dawgId, runOfLine(dawgId, { v: 1, ...line }));
+  }
+
+  /** Run transcripts beyond the last 200, and older than 90 days, go. Never throws. */
+  async #prune(dawgId: string): Promise<void> {
+    const cutoff = this.#host.now() - KEPT_RUNS.days * 24 * 60 * 60_000;
+    await this.#host.chats
+      .pruneRuns(dawgId, KEPT_RUNS.runs, cutoff, (sessionId) => this.session(sessionId) !== undefined)
+      .catch(() => {});
+  }
+
+  #tell(dawgId: string, info: DawgRunInfo): void {
+    this.#host.roster.runUpdated(dawgId, info);
+  }
+}
+
+function queuedInfo(dawgId: string, message: InboxMessage): DawgRunInfo {
+  return {
+    runId: message.id,
+    dawgId,
+    sessionId: null,
+    run: message.run,
+    asked: askedText(message.message),
+    status: "queued",
+    sentAt: message.sentAt,
+    startedAt: null,
+    endedAt: null,
+    report: null,
+  };
+}
+
+function emptyReport(
+  outcome: DawgRunOutcome,
+  limit: DawgRunLimit | null,
+  why: string | null,
+): DawgRunReport {
+  return {
+    outcome,
+    limit,
+    why,
+    answer: null,
+    workMs: 0,
+    tokens: 0,
+    files: null,
+    homeBytes: null,
+    remembered: [],
+    unanswered: [],
+    notRun: [],
+  };
+}
+
+function requestIdOf(pending: PendingRequest): string {
+  return pending.kind === "permission" ? pending.request.requestId : pending.requestId;
+}
+
+/** What was asked, as the report says it went unanswered. */
+function unansweredLine(pending: PendingRequest): string {
+  if (pending.kind !== "permission") return RUNS.formUnanswered;
+  const { request } = pending;
+  const asking = CHAT.asking(request.toolName, request.input);
+  return request.askedBy === undefined ? asking : `${request.askedBy.name}: ${asking}`;
+}
+
+function cut(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const end = /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max;
+  return `${text.slice(0, end)}…`;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+

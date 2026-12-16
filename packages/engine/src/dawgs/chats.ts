@@ -57,6 +57,7 @@ import type { DawgRunLink, HandoffTeam, RanEntry } from "./handoffs.ts";
 import { TeammateLines } from "./line.ts";
 import { logSummary } from "./memory.ts";
 import { DawgMemoryBook } from "./memory-book.ts";
+import type { UnattendedRun } from "./unattended.ts";
 import { chatInstructions, chatSkills } from "./parts.ts";
 import { proposalsWaiting } from "./proposals.ts";
 import type { DawgRecord } from "./record.ts";
@@ -64,12 +65,22 @@ import { DawgRole } from "./role.ts";
 import type { DawgRoster } from "./roster.ts";
 import { loadDawgSettings } from "./settings.ts";
 import { DawgError, type DawgStore } from "./store.ts";
-import { CHAT, HANDOFFS } from "./words.ts";
+import { CHAT, HANDOFFS, RUNS } from "./words.ts";
 import { DawgWork, type StoredChat } from "./work.ts";
 
 /** What a session is to its dawg, in the meta record: a chat, or (milestone 6) a run. */
 const CHAT_KIND = "chat";
 const RUN_KIND = "run";
+/**
+ * Milestone 12: what a run nobody watches can raise for the person: permission requests and MCP
+ * servers' requests for input. Nobody is there to answer a question or a plan as it is put.
+ */
+const UNATTENDED_CAPABILITIES = {
+  permissionPrompts: true,
+  questions: false,
+  planApproval: false,
+  elicitation: true,
+} as const;
 /** Milestone 6: the runs each dawg's chats are told of, the latest of them. */
 const RAN_KEPT = 20;
 const MAX_META_BYTES = 64 * 1024;
@@ -104,6 +115,8 @@ export interface ChatStart {
   team: HandoffTeam;
   /** Milestone 6: for a run, where it was handed from; it is then held by that handoff alone. */
   run?: DawgRunLink;
+  /** Milestone 12: for a run nobody watches, which the runner holds (./runner.ts). */
+  unattended?: UnattendedRun;
   priority?: RequestPriority;
 }
 
@@ -476,6 +489,8 @@ export class DawgChats implements HandoffTeam {
       lastTurnFailed: boolean;
       /** Milestone 6: a run, handed to it from this link. */
       run?: DawgRunLink;
+      /** Milestone 12: a run nobody watches. */
+      unattended?: UnattendedRun;
       priority?: RequestPriority;
     },
   ): Promise<SessionRuntime> {
@@ -494,7 +509,7 @@ export class DawgChats implements HandoffTeam {
         used: writer.snapshot.messageCount > 0,
         chooseMode: (mode) => this.#chooseMode(place.dawgId, mode),
         // Milestone 6: a chat hears of the runs its dawg did since its last turn; a run does not.
-        ...(input.run === undefined
+        ...(input.run === undefined && input.unattended === undefined
           ? { ran: (since: number) => this.#ranSince(place.dawgId, since), now: ctx.clock }
           : {}),
         // Milestone 9: the dawg's proposals, counted across this engine's open chats.
@@ -564,6 +579,7 @@ export class DawgChats implements HandoffTeam {
         dawg,
         team: this,
         ...(input.run === undefined ? {} : { run: input.run }),
+        ...(input.unattended === undefined ? {} : { unattended: input.unattended }),
         ...(input.priority === undefined ? {} : { priority: input.priority }),
       });
       this.#work.follow(chat, place.dawgId);
@@ -733,6 +749,114 @@ export class DawgChats implements HandoffTeam {
     });
   }
 
+  /**
+   * Milestone 12: opens a run nobody watches (./runner.ts): a session of the dawg in its `runs/`, as
+   * it is now, held by the runner. It raises its asks itself, so it has a client's capabilities for
+   * them: permission requests and MCP servers' requests for input wait for the person. Questions
+   * and plans are not raised: nobody is there to talk it through.
+   */
+  async openUnattended(
+    dawgId: string,
+    unattended: UnattendedRun,
+    title: string,
+  ): Promise<SessionRuntime> {
+    return this.#inTurn(dawgId, async () => {
+      const { ctx } = this.#host;
+      const { record } = await this.#ready(dawgId, RUNS_DIR);
+      const place = this.#runPlace(dawgId);
+      const notices: string[] = [];
+      const { connection, model } = await this.#connect(record, record.model, notices);
+      const { settings, stamp } = await this.#settings(place.cwd, record, notices);
+      const mode = this.#modeNow(record.mode, settings, notices);
+      const levels = connection.client.endpoint.template?.reasoningEffortLevels ?? [];
+      const effort = record.effort === null ? null : mapEffort(record.effort, levels);
+      const environment = await chatContext(ctx, place.store).environment({
+        cwd: place.cwd,
+        additionalDirectories: [],
+        now: ctx.clock(),
+      });
+      const context = ctx.assembler.sessionContext(environment);
+      const writer = await this.#roster.store.hold(dawgId, () =>
+        place.store.create({
+          cwd: place.cwd,
+          title,
+          dawg: { id: dawgId, kind: RUN_KIND },
+          initialState: { mode, model, effort, additionalDirectories: [] },
+          initialMessages: [{ ...context, kind: "note" }],
+        }),
+      );
+      const run = await this.#start(writer, place, {
+        record,
+        main: false,
+        connection,
+        settings,
+        stamp,
+        notices,
+        capabilities: UNATTENDED_CAPABILITIES,
+        startSource: "startup",
+        lastSeq: 0,
+        forkPoint: null,
+        lastTurnFailed: false,
+        unattended,
+        priority: "background",
+      });
+      this.#runs.add(run);
+      return run;
+    });
+  }
+
+  /**
+   * Milestone 12: opens again a run nobody watches that the runner held when its process stopped:
+   * a turn that waited on the person waits again, with what is left of its limit.
+   */
+  async reopenUnattended(
+    dawgId: string,
+    sessionId: string,
+    unattended: UnattendedRun,
+  ): Promise<SessionRuntime> {
+    return this.#inTurn(dawgId, async () => {
+      const { record } = await this.#ready(dawgId, RUNS_DIR);
+      const place = this.#runPlace(dawgId);
+      const file = path.join(this.#roster.store.folder(dawgId), RUNS_DIR, `${sessionId}.jsonl`);
+      if (!(await isSessionOf(file, dawgId, sessionId, RUN_KIND)) || !this.#soundRuns(dawgId)) {
+        throw new DawgError("SessionNotFound", CHAT.noSuchChat(record.name, sessionId));
+      }
+      const writer = await place.store.open(place.cwd, sessionId);
+      try {
+        const notices: string[] = [];
+        const { dir } = await place.store.paths(place.cwd, sessionId);
+        const sidecar = await readSidecar(dir);
+        const { settings, stamp } = await this.#settings(place.cwd, record, notices);
+        const { connection } = await this.#connect(record, writer.snapshot.state.model, notices);
+        const run = await this.#start(writer, place, {
+          record,
+          main: false,
+          connection,
+          settings,
+          stamp,
+          notices,
+          capabilities: UNATTENDED_CAPABILITIES,
+          startSource: "resume",
+          lastSeq: sidecar?.lastSeq ?? 0,
+          forkPoint: null,
+          lastTurnFailed: sidecar?.lastTurnFailed ?? false,
+          unattended,
+          priority: "background",
+        });
+        this.#runs.add(run);
+        return run;
+      } catch (error) {
+        if (!writer.closed) await writer.close().catch(() => {});
+        throw error;
+      }
+    });
+  }
+
+  /** Milestone 12: the dawg's open runs nobody watches, by their sessions. */
+  get unattended(): SessionRuntime[] {
+    return [...this.#runs].filter((run) => !run.closed && run.isUnattended);
+  }
+
   /** A run's live session, for replaying it while it works. */
   runOf(sessionId: string): SessionRuntime | undefined {
     for (const run of this.#runs) if (run.id === sessionId && !run.closed) return run;
@@ -771,7 +895,9 @@ export class DawgChats implements HandoffTeam {
     const ended =
       entry.outcome === "failed"
         ? HANDOFFS.ended.failed(entry.why ?? "")
-        : HANDOFFS.ended[entry.outcome];
+        : entry.outcome === "needs-you"
+          ? RUNS.ended.needsYou
+          : HANDOFFS.ended[entry.outcome];
     // Quoted line by line, so what was asked cannot pass for an entry of the log's own, with what
     // hides or reorders text written out (review).
     const asked = visibleText(entry.asked)
@@ -779,11 +905,47 @@ export class DawgChats implements HandoffTeam {
       .map((line) => `> ${line}`)
       .join("\n");
     const memoryDir = path.join(this.#roster.store.folder(entry.dawgId), MEMORY_DIR);
+    // Milestone 12: a message sent from elsewhere is said as that, with no teammate to name.
+    const { from } = entry;
     await logSummary(this.#host.ctx.storeRoot, memoryDir, {
-      title: HANDOFFS.logTitle(entry.from.name),
-      summary: HANDOFFS.logEntry(entry.from.name, asked, ended),
+      title: from === null ? RUNS.logTitle : HANDOFFS.logTitle(from.name),
+      summary:
+        from === null
+          ? RUNS.logEntry(asked, ended)
+          : HANDOFFS.logEntry(from.name, asked, ended),
       time: entry.time,
     }).catch(() => {});
+  }
+
+  /**
+   * Milestone 12: what the roster shows for a dawg whose messages wait in its inbox (for room on
+   * the model, or "Pause all"), until its run starts; null when none waits.
+   */
+  queued(dawgId: string, shown: { state: Dawg["state"]; stateDetail: string } | null): void {
+    this.#work.queued(dawgId, shown);
+  }
+
+  /**
+   * Milestone 12: a dawg's run transcripts are kept for its last `runs` runs, or since `since`,
+   * whichever keeps more; older ones go. One still open (`open`) stays. Never throws.
+   */
+  async pruneRuns(
+    dawgId: string,
+    runs: number,
+    since: number,
+    open: (sessionId: string) => boolean,
+  ): Promise<void> {
+    if (!this.#soundRuns(dawgId)) return;
+    const { store, cwd } = this.#runPlace(dawgId);
+    const stored = (await store.list(cwd, { includeArchived: true }).catch(() => []))
+      .filter(({ dawg }) => dawg?.id === dawgId && dawg.kind === RUN_KIND)
+      .sort((a, b) => Date.parse(b.lastActivity) - Date.parse(a.lastActivity));
+    for (const run of stored.slice(runs)) {
+      const at = Date.parse(run.lastActivity);
+      if (Number.isFinite(at) && at >= since) continue;
+      if (open(run.id) || this.runOf(run.id) !== undefined) continue;
+      await store.delete(cwd, run.id).catch(() => {});
+    }
   }
 
   #ranSince(dawgId: string, since: number): RanEntry[] {

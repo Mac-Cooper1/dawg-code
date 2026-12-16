@@ -29,7 +29,8 @@ import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/in
 import type { RequestPriority } from "../contracts/model.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
 import { DawgChats } from "../dawgs/chats.ts";
-import type { DawgRunLink, HandoffTeam } from "../dawgs/handoffs.ts";
+import { type DawgRunLink, HANDOFF_WAIT_MS, type HandoffTeam } from "../dawgs/handoffs.ts";
+import { DawgRunner } from "../dawgs/runner.ts";
 import type { DawgRole } from "../dawgs/role.ts";
 import { DawgRoster } from "../dawgs/roster.ts";
 import { DawgStore } from "../dawgs/store.ts";
@@ -98,6 +99,8 @@ export class Engine {
   readonly dawgs: DawgRoster;
   /** Added (Phase 6, milestone 2): their chats (../dawgs/chats.ts). */
   readonly chats: DawgChats;
+  /** Added (Phase 6, milestone 12): their runs with nobody there (../dawgs/runner.ts). */
+  readonly runner: DawgRunner;
   readonly #ctx: EngineContext;
   readonly #open = new Map<string, SessionRuntime>();
   readonly #listeners = new Set<(event: LoggedEvent) => void>();
@@ -261,6 +264,17 @@ export class Engine {
       start: ({ writer, ...init }) => this.#start(writer, init.dawg.home, init),
       summary: (place, stored) => this.#summaryOf(place, stored),
     });
+    this.runner = new DawgRunner(
+      {
+        store: this.dawgs.store,
+        roster: this.dawgs,
+        chats: this.chats,
+        dataRoot: options.storeRoot,
+        now: clock,
+        askWaitMs: this.#ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS,
+      },
+      options.dawgRuns,
+    );
   }
 
   /** Events of every session open in this engine. Returns a function that stops them. */
@@ -870,6 +884,8 @@ export class Engine {
 
   /** Closes every open session. */
   async close(): Promise<void> {
+    // Phase 6, milestone 12: the runs nobody watches first: one that waits is let go as it is.
+    await this.runner.close();
     await Promise.all([...this.#open.values()].map((s) => s.close()));
     // Runs claimed for the sessions just closed go back to their files first (review, round 8).
     await this.#ctx.durable?.close();
@@ -1018,7 +1034,7 @@ export class Engine {
       team?: HandoffTeam;
       /** Added (Phase 6, milestone 6): a run, held by the handoff that started it, not here. */
       run?: DawgRunLink;
-    } & Pick<RuntimeInit, "memory" | "skills" | "pluginParts" | "outputStyle">,
+    } & Pick<RuntimeInit, "memory" | "skills" | "pluginParts" | "outputStyle" | "unattended">,
   ): Promise<SessionRuntime> {
     const ctx = init.ctx ?? this.#ctx;
     const sessionId = writer.sessionId;
@@ -1067,13 +1083,17 @@ export class Engine {
         ...(init.dawg === undefined ? {} : { dawg: init.dawg }),
         ...(init.team === undefined ? {} : { team: init.team }),
         ...(init.run === undefined ? {} : { run: init.run }),
+        ...(init.unattended === undefined ? {} : { unattended: init.unattended }),
         ...(init.memory === undefined ? {} : { memory: init.memory }),
         ...(init.skills === undefined ? {} : { skills: init.skills }),
         ...(init.pluginParts === undefined ? {} : { pluginParts: init.pluginParts }),
         ...(init.outputStyle === undefined ? {} : { outputStyle: init.outputStyle }),
       });
-      // Phase 6, milestone 6: a run is no connection's to open: its handoff holds it.
-      if (init.run === undefined) this.#open.set(sessionId, runtime);
+      // Phase 6, milestone 6: a run is no connection's to open: its handoff holds it. Milestone
+      // 12: nor is one nobody watches, which the runner holds.
+      if (init.run === undefined && init.unattended === undefined) {
+        this.#open.set(sessionId, runtime);
+      }
       return runtime;
     } catch (error) {
       log?.close();

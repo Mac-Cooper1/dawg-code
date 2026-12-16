@@ -485,6 +485,16 @@ export class DawgStore {
     {
       const { dawgs, unreadable } = await this.list();
       const stored = await this.get(id);
+      // Milestone 12: limits of its own on its runs, written over what the record keeps; null puts
+      // one back to the default. A limit a newer version knows stays.
+      if (edit.budgets !== undefined) {
+        const kept = isPlain(stored.raw.budgets) ? { ...stored.raw.budgets } : {};
+        for (const [name, value] of Object.entries(edit.budgets)) {
+          if (value === null) delete kept[name];
+          else if (value !== undefined) kept[name] = value;
+        }
+        change.budgets = kept as DawgRecord["budgets"];
+      }
       const { handle } = change;
       if (handle !== undefined && handle !== stored.record.handle) {
         if (handlesOf(dawgs, unreadable).has(handle)) {

@@ -52,7 +52,7 @@ import type { TeammateLines } from "./line.ts";
 import type { DawgRecord } from "./record.ts";
 import type { DawgStore } from "./store.ts";
 import { DAWG_LIST, DAWG_SEND, mayHandTo, teamList } from "./team.ts";
-import { HANDOFFS } from "./words.ts";
+import { HANDOFFS, RUNS } from "./words.ts";
 
 /** Where a dawg session's handoffs are found by its tools (`ToolContext.state`). */
 export const HANDOFFS_STATE_KEY = "dawgs.handoffs";
@@ -161,9 +161,11 @@ export interface HandoffTeam {
 
 export interface RanEntry {
   dawgId: string;
-  from: DawgLabel;
+  /** The teammate that handed it the work; milestone 12: null for a message sent from elsewhere. */
+  from: DawgLabel | null;
   asked: string;
-  outcome: "finished" | "limit" | "failed" | "stopped";
+  /** Milestone 12: `needs-you` for a run nobody watched that left something for the person. */
+  outcome: "finished" | "limit" | "failed" | "stopped" | "needs-you";
   /** Why it failed. */
   why: string | null;
   time: number;
@@ -797,7 +799,10 @@ export class DawgHandoffs {
 
   /** For the teammate's chats: when a run of it ended, in its words. */
   static ranLine(entry: RanEntry): string {
-    return HANDOFFS.ranLine(clock(entry.time), entry.from.name, HANDOFFS.outcome[entry.outcome]);
+    const outcome = entry.outcome === "needs-you" ? RUNS.outcome.needsYou : HANDOFFS.outcome[entry.outcome];
+    // Milestone 12: a message sent from elsewhere has no teammate to name.
+    if (entry.from === null) return RUNS.ranLine(clock(entry.time), outcome);
+    return HANDOFFS.ranLine(clock(entry.time), entry.from.name, outcome);
   }
 }
 

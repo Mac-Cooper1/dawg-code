@@ -158,6 +158,11 @@ export class DawgRoster {
     return this.changed();
   }
 
+  /** Milestone 12: a run of a dawg's was sent, started, waits, went on or ended. */
+  runUpdated(dawgId: string, run: EventPayload<"dawg.run.updated">["run"]): void {
+    if (this.watching) this.#tell("dawg.run.updated", dawgId, { run });
+  }
+
   /** After a change made here: whoever watches is told before this resolves. Never throws. */
   async changed(): Promise<void> {
     if (!this.watching) return;

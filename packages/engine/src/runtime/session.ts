@@ -5187,6 +5187,11 @@ export class SessionRuntime {
     return this.#handoffs;
   }
 
+  /** Phase 6, milestone 12: whether this is a run the runner holds, with nobody there. */
+  get isUnattended(): boolean {
+    return isUnattended(this.#run);
+  }
+
   /** Whether anyone can answer this session's permission requests: for a run, its chain's chat. */
   #canAsk(): boolean {
     const run = this.#run;

@@ -31,6 +31,7 @@ import { parseSlashCommand } from "../commands/registry.ts";
 import type { EndpointDescription } from "../commands/types.ts";
 import { assertInChat, chatCommands } from "../dawgs/chat-commands.ts";
 import { dawgHandlers, RosterChannel } from "../dawgs/host-handlers.ts";
+import { runHandlers } from "../dawgs/run-handlers.ts";
 import { checkProposalAnswer } from "../dawgs/proposals.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
 import { lspHandlers } from "../lsp/host-handlers.ts";
@@ -237,6 +238,14 @@ export function createEngineHost(
       "InvalidState",
       `Session ${sessionId} is not open on this connection; resume it first.`,
     );
+  }
+
+  /**
+   * Phase 6, milestone 12: a run the runner holds is open in no window, and its asks are answered
+   * by its session's id from any connection: nobody else is there to answer them.
+   */
+  async function requireAnswerable(sessionId: string): Promise<SessionRuntime> {
+    return engine.runner.session(sessionId) ?? requireOpen(sessionId);
   }
 
   function absolute(value: string, field: string): void {
@@ -742,6 +751,8 @@ export function createEngineHost(
 
     // Phase 6: dawgs, for the Dawgs tab (../dawgs/host-handlers.ts).
     ...dawgHandlers(engine.dawgs, rosterChannel, engine.chats),
+    // Phase 6, milestone 12: runs with nobody there (../dawgs/run-handlers.ts).
+    ...runHandlers(engine.runner),
     "dawg.chats": async ({ dawgId, includeArchived }) => ({
       chats: await engine.chats.list(dawgId, includeArchived === true),
     }),
@@ -749,7 +760,7 @@ export function createEngineHost(
       attach(await engine.chats.open(dawgId, chat ?? { kind: "main" }, { capabilities })),
 
     "permission.respond": async (params) => {
-      const runtime = await requireOpen(params.sessionId);
+      const runtime = await requireAnswerable(params.sessionId);
       // Phase 6, milestone 9: a yes to a dawg's proposal is checked first, and one refused at a
       // field leaves the card open.
       await checkProposalAnswer(runtime, params.requestId, params.response, {
@@ -774,7 +785,7 @@ export function createEngineHost(
     },
 
     "elicitation.respond": async (params) => {
-      const runtime = await requireOpen(params.sessionId);
+      const runtime = await requireAnswerable(params.sessionId);
       runtime.respondElicitation(params.requestId, {
         action: params.action,
         ...(params.content === undefined ? {} : { content: params.content }),
