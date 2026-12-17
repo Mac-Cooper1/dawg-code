@@ -17,6 +17,13 @@ import path from "node:path";
 /** Said where the app will not run a program in a dawg's folder. */
 export const IN_A_DAWG_FOLDER = "dawg-code runs no programs in a dawg's folder.";
 
+/**
+ * Milestone 17 (review): said when a dawg's folder is chosen for a coding session, which would run
+ * git there as the person, and so what the dawg wrote in its copy's settings.
+ */
+export const NO_PROJECT_IN_A_DAWG_FOLDER =
+  "That folder is a dawg's, so it does not open as a project: a coding session there would run its git settings as you. Look at its work in its Workspace, and bring a branch into your own repository.";
+
 /** Whether a folder (best given through links) is in a dawg's, or is one. */
 export type IsDawgFolder = (folder: string) => boolean;
 

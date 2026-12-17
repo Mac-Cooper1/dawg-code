@@ -217,6 +217,8 @@ export const WORDS = {
   dismiss: "Dismiss",
   copyMadeFrom: (name: string, folder: string, when: string) =>
     `${name}’s own copy of ${folder}, made ${when}. Your repository is not touched until you bring a branch in.`,
+  notYourFolder: (name: string) =>
+    `Do not run git in its folder yourself, or open it in a terminal, an editor or a coding session: git there would run what ${name} wrote in its settings, as you. dawg-code opens no session there.`,
   leftOutTitle: "Code in this copy does not run",
   leftOutText: (name: string) =>
     `What would run code is left out of ${name}’s copy: it stays in the repository, on every branch, and none of it runs in its chats or runs.`,

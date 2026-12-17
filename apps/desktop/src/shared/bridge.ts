@@ -1109,6 +1109,11 @@ export const ChooseFolderOptionsSchema = z
   .strictObject({
     title: z.string().max(200).optional(),
     defaultPath: z.string().max(4096).optional(),
+    /**
+     * Phase 6, milestone 17 (review): a folder for a coding session. Main refuses one in a dawg's
+     * folder, saying why: a session there would run git as the person (main/dawg-folders.ts).
+     */
+    project: z.boolean().optional(),
   })
   .optional();
 export type ChooseFolderOptions = z.infer<typeof ChooseFolderOptionsSchema>;

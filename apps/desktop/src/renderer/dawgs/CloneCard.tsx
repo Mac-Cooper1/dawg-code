@@ -49,6 +49,7 @@ export function CloneCard(props: { dawg: Dawg; clone: DawgClone }) {
           <p className={styles.hint}>
             {WORDS.copyMadeFrom(dawg.name, source, DAY.format(clone.madeAt))}
           </p>
+          <p className={styles.hint}>{WORDS.notYourFolder(dawg.name)}</p>
         </div>
       </div>
 

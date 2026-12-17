@@ -375,3 +375,34 @@ test("the person brings the branch in, and nothing else in Tally changes", async
   expect(await readdir(marks)).toEqual([]);
   expect(problems).toEqual([]);
 });
+
+test("the person cannot open Moose's copy as a project: git there would run its settings", async () => {
+  // Moose's copy, its config set as its own commands could set it.
+  const dawgs = path.join(dataRoot, "dawgs");
+  const [id] = (await readdir(dawgs)).filter((name) => name.startsWith("d-"));
+  const copy = path.join(dawgs, id as string, "home", "tally");
+  execFileSync("git", [
+    "config",
+    "--file",
+    path.join(copy, ".git", "config"),
+    "core.fsmonitor",
+    `touch '${path.join(marks, "fsmonitor")}'; true`,
+  ]);
+  await expect(tally().getByText(/Do not run git in its folder yourself/)).toBeVisible();
+  await app?.evaluate(({ dialog }, folder) => {
+    dialog.showOpenDialog = (() =>
+      Promise.resolve({ canceled: false, filePaths: [folder] })) as typeof dialog.showOpenDialog;
+  }, copy);
+  await page.getByRole("button", { name: "Code", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^New session/ })
+    .first()
+    .click();
+  await expect(
+    page.getByText(/That folder is a dawg's, so it does not open as a project/),
+  ).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message to dawg" })).toHaveCount(0);
+  expect(await readdir(marks)).toEqual([]);
+  // Back to the Dawgs side for whatever runs after.
+  await page.getByRole("button", { name: /^Dawgs/ }).click();
+});
