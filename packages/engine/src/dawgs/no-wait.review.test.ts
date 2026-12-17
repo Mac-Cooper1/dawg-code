@@ -24,7 +24,7 @@ import {
   makeTeam,
   setRecord,
 } from "./__fixtures__/handoffs.ts";
-import { activityOf, reportOf, startRuns } from "./__fixtures__/runs.ts";
+import { activityOf, reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
 import { plainWhy } from "./handoffs.ts";
 import { wakeNote } from "./wakes.ts";
 
@@ -631,6 +631,8 @@ describe("a crash between making a left handoff's session and marking it started
     const lines = await activityOf(h, scout);
     expect(lines).toHaveLength(2);
     expect(lines.map((kept) => kept.sessionId)).not.toContain(chosen);
+    // Once its message has left the inbox too.
+    await runBecomes(h.engine, scout, line.runId, (run) => run.status === "ended");
     const runs = await h.engine.runner.runs(scout);
     expect(runs.map((run) => run.sessionId)).not.toContain(chosen);
     expect(runs).toHaveLength(2);
