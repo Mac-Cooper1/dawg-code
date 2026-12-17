@@ -29,6 +29,7 @@ import {
 } from "@dawg/protocol";
 import { WORDS } from "../dawgs/words.ts";
 import { createMemoryRuntime, type MemoryActions } from "./dawg-memory.ts";
+import { createWorkspaceRuntime, type WorkspaceActions } from "./dawg-workspace.ts";
 import {
   applyDawg,
   applyList,
@@ -63,7 +64,7 @@ import type { AppStore, Layout, Notice } from "./types.ts";
 /** What the person changes in the form for a new dawg. */
 export type NewDawgChange = Partial<DawgFields & Pick<NewDawgForm, "handle" | "more">>;
 
-export interface DawgActions extends MemoryActions {
+export interface DawgActions extends MemoryActions, WorkspaceActions {
   /** Shows a dawg's page (the Dawgs side comes forward). Its chat is opened with the Chat view. */
   openDawg(dawgId: string, page?: DawgPage): void;
   showAllDawgs(): void;
@@ -149,6 +150,8 @@ export interface DawgRuntimeDeps {
   sentence(error: unknown): string;
   /** The system's folder picker; null when the person cancelled. */
   chooseFolder(title: string): Promise<string | null>;
+  /** Milestone 17: main opens a dawg's home in Finder, by its id. */
+  revealHome(dawgId: string): Promise<void>;
 }
 
 export interface DawgRuntime {
@@ -210,6 +213,17 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       return showing ? place.dawgId : null;
     },
   });
+  // Milestone 17: the Workspace view (dawg-workspace.ts).
+  const workspace = createWorkspaceRuntime({
+    get: () => get().dawgs.workspace,
+    set: (next) => change((state) => ({ ...state, workspace: next })),
+    request,
+    sentence,
+    chooseFolder: deps.chooseFolder,
+    reveal: deps.revealHome,
+    notice: (text) => deps.notice(text, "error"),
+    chooseTitle: (dawgId) => WORDS.chooseRepository(nameOf(get().dawgs, dawgId) ?? WORDS.unnamed),
+  });
   const changeForm = (next: (form: NewDawgForm) => NewDawgForm) =>
     change((state) => (state.form === null ? state : { ...state, form: next(state.form) }));
   const refusalOf = (error: unknown): Refusal => {
@@ -230,6 +244,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   async function read(): Promise<void> {
     early = [];
     memory.reconnected();
+    workspace.reconnected();
     // The engine is back: a picture it could not give, or had none of, is asked for again.
     unread.clear();
     change((state) => {
@@ -407,6 +422,16 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   function follow(): void {
     const { layout, dawgs, sessions, onboarding } = get();
     if (dawgs.phase !== "ready" || !deps.connected() || onboarding !== null) return;
+    // Milestone 17: the Workspace view is read each time it comes to show.
+    const at = layout.dawgs.place;
+    workspace.follow(
+      layout.view === "dawgs" &&
+        at.kind === "dawg" &&
+        at.page === "workspace" &&
+        at.dawgId in dawgs.dawgs
+        ? at.dawgId
+        : null,
+    );
     if (layout.view !== "dawgs") return;
     for (const { id, picture } of Object.values(dawgs.dawgs)) {
       if (picture.kind !== "image") continue;
@@ -422,6 +447,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       memory.follow(dawgId);
       return;
     }
+    if (page === "workspace") return;
     if (page === "about") {
       if (!(dawgId in dawgs.details)) void readDetails(dawgId);
       if (dawgs.servers === null && !readingServers) void readServers();
@@ -470,6 +496,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
 
   const actions: DawgActions = {
     ...memory.actions,
+    ...workspace.actions,
     openDawg(dawgId, page = "chat") {
       const { layout, dawgs } = get();
       if (!(dawgId in dawgs.dawgs)) return;

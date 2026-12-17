@@ -34,13 +34,14 @@ import {
 import { HEAD_NAMES, headName } from "../dawgs/heads.ts";
 import { TOOL_GROUPS, withGroup } from "../dawgs/tools.ts";
 import { type MemoryState, NO_MEMORY, withoutDawg } from "./dawg-memory.ts";
+import { NO_WORKSPACES, type WorkspaceState, withoutWorkspace } from "./dawg-workspace.ts";
 import type { Layout } from "./types.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Where the tab is
 // ---------------------------------------------------------------------------------------------
 
-export const DAWG_PAGES = ["chat", "memory", "about"] as const;
+export const DAWG_PAGES = ["chat", "workspace", "memory", "about"] as const;
 /** The views of a dawg's page. Activity and the others come with their milestones. */
 export type DawgPage = (typeof DAWG_PAGES)[number];
 
@@ -343,6 +344,8 @@ export interface DawgsState {
    * each by its id, for the Activity view (milestone 13) to begin from.
    */
   runs: Readonly<Record<string, Readonly<Record<string, DawgRunInfo>>>>;
+  /** Milestone 17: what each dawg's Workspace view has read, and the person's acts there. */
+  workspace: WorkspaceState;
 }
 
 export const NO_DAWGS: DawgsState = {
@@ -367,6 +370,7 @@ export const NO_DAWGS: DawgsState = {
   memory: NO_MEMORY,
   servers: null,
   runs: {},
+  workspace: NO_WORKSPACES,
 };
 
 function byRunId(list: readonly DawgRunInfo[]): Record<string, DawgRunInfo> {
@@ -421,6 +425,7 @@ function forget(state: DawgsState, id: string): DawgsState {
     forGood: state.forGood === id ? null : state.forGood,
     memory: withoutDawg(state.memory, id),
     runs: without(state.runs, id),
+    workspace: withoutWorkspace(state.workspace, id),
   };
 }
 

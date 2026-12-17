@@ -12,3 +12,11 @@ export function useChatDawgName(sessionId: string): string | null {
     return state.dawgs.dawgs[owner]?.name ?? state.dawgs.unreadable[owner]?.name ?? WORDS.unnamed;
   });
 }
+
+/** Milestone 17: the dawg whose chat a session is, by id, for the panes to open its views. */
+export function useChatDawgId(sessionId: string): string | null {
+  return useAppStore(
+    (state) =>
+      state.sessions[sessionId]?.summary.dawg?.id ?? state.dawgs.chatOwners[sessionId] ?? null,
+  );
+}

@@ -1136,6 +1136,12 @@ export const ConfigFilePathSchema = AbsolutePathSchema.refine(
   "Only Markdown files can be opened",
 );
 
+/**
+ * Phase 6, milestone 17: a dawg, by its id, for main to open its home in Finder. Main works the
+ * folder out from its own data root: the window never names a path there.
+ */
+export const DawgIdInputSchema = z.string().regex(/^d-[0-9a-z]{8}$/);
+
 // ---------------------------------------------------------------------------------------------
 // The API
 // ---------------------------------------------------------------------------------------------
@@ -1436,6 +1442,8 @@ export interface DawgBridge {
      * `.claude` or `.dawg` folder) in the app macOS opens Markdown with. Anything else rejects.
      */
     openConfigFile(path: string): Promise<void>;
+    /** Phase 6, milestone 17: opens a dawg's home in Finder, by the dawg's id. */
+    revealDawgHome(dawgId: string): Promise<void>;
   };
 
   /** The menu bar and the Dock menu, built in the window from the action registry. */
@@ -1559,6 +1567,7 @@ export const IPC = {
   chooseFolder: "dawg:dialogs:choose-folder",
   openExternal: "dawg:shell:open-external",
   openConfigFile: "dawg:shell:open-config-file",
+  revealDawgHome: "dawg:shell:reveal-dawg-home",
   menuUpdate: "dawg:menu:update",
   menuAction: "dawg:menu:action",
   platform: "dawg:platform",

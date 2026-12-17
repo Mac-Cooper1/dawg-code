@@ -534,6 +534,7 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
         openedExternal.push(url);
       },
       openConfigFile: async () => {},
+      revealDawgHome: async () => {},
     },
     menu: {
       update: (model) => {

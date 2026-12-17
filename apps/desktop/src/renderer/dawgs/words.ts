@@ -5,6 +5,22 @@
  */
 import type { DawgDrawing, DawgMode, DawgState, SubagentColor } from "@dawg/protocol";
 
+/**
+ * Milestone 17: a size on disk as the engine says it, in the units a run's limit is set in:
+ * "2.4 GB", "512 KB".
+ */
+export function sizeInWords(bytes: number): string {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let value = Math.max(0, bytes);
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const shown = unit === 0 || value >= 10 ? Math.round(value).toString() : value.toFixed(1);
+  return `${shown} ${units[unit]}`;
+}
+
 /** "Scout", "Scout and Olive", "Scout, Olive and Rex". */
 export function listed(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? "";
@@ -165,6 +181,88 @@ export const WORDS = {
   pages: (name: string) => `${name}’s pages`,
   chat: "Chat",
   about: "About",
+  workspace: "Workspace",
+
+  // Milestone 17: the Workspace view. -------------------------------------------------------------
+  itsHome: "Its home",
+  homeHint: (name: string) =>
+    `The folder ${name} works in. Its commands can change nothing outside it.`,
+  reveal: "Reveal in Finder",
+  measureAgain: "Measure again",
+  measuring: "Measuring…",
+  roomUsed: "Room used in its home",
+  ofItsLimit: (limit: string) => `of its ${limit}`,
+  measuredAt: (time: string) => `Measured at ${time}, and before and after each run`,
+  overLimit: (name: string) =>
+    `More than its limit: no run of ${name}’s starts until there is room, or you raise the limit.`,
+  notWhole:
+    "More files than dawg-code counts in one look, so it counts as over its limit until there are fewer.",
+  workspaceFailed: (name: string) => `${name}’s workspace could not be read`,
+  files: "Files",
+  filesNone: "Nothing in it yet.",
+  filesMore: (count: number) => `and ${count} more`,
+  aLink: "link",
+  foldersGiven: "You give folders in",
+  copyCard: "A copy of one of your repositories",
+  copyHint: (name: string) =>
+    `${name} works on its own copy, on branches, with git in its sandbox. Your repository is not touched until you bring a branch in.`,
+  makeCopy: "Make a copy of a repository…",
+  chooseRepository: (name: string) => `Choose a repository to copy for ${name}`,
+  copyTitle: (folder: string) => `Make a copy of ${folder}?`,
+  copyText: (name: string, folder: string) =>
+    `${name} gets its own copy in its folder, and may read ${folder} from now on, to fetch newer work. It cannot change it, and nothing in it is written.`,
+  copyConfirm: "Make the copy",
+  copying: (folder: string) => `Making a copy of ${folder}…`,
+  noCopy: "No copy was made",
+  dismiss: "Dismiss",
+  copyMadeFrom: (name: string, folder: string, when: string) =>
+    `${name}’s own copy of ${folder}, made ${when}. Your repository is not touched until you bring a branch in.`,
+  leftOutTitle: "Code in this copy does not run",
+  leftOutText: (name: string) =>
+    `What would run code is left out of ${name}’s copy: it stays in the repository, on every branch, and none of it runs in its chats or runs.`,
+  leftOutMcp: "MCP servers from a repository do not run in a dawg’s sandbox yet.",
+  showWhich: "Show which",
+  hideWhich: "Hide",
+  leftOutMore: (count: number) => `and ${count} more`,
+  codeKinds: {
+    settings: "Settings",
+    mcp: "MCP servers",
+    skills: "Skills",
+    commands: "Commands",
+    agents: "Subagents",
+    hooks: "Hooks",
+    editor: "Editor",
+    shell: "Shell",
+    submodules: "Submodules",
+  },
+  branches: "Branches",
+  asCopied: "As copied",
+  commits: (count: number) => `${count} commit${count === 1 ? "" : "s"}`,
+  checkedOut: "checked out",
+  readingBranch: "Reading the branch…",
+  changesOn: "Changes on this branch",
+  nothingNew: "Nothing on this branch that your repository does not have.",
+  changesMore: (count: number) => `and ${count} more files`,
+  newFile: "New",
+  goneFile: "Removed",
+  notText: "not text",
+  readingChanges: "Reading its changes…",
+  diffCut: "The rest is not shown.",
+  uncommitted: (name: string, count: number) =>
+    `${count} file${count === 1 ? "" : "s"} changed in ${name}’s copy and not committed: ${count === 1 ? "it stays" : "they stay"} there.`,
+  bring: "Bring the branch into my repository",
+  bringHint: (as: string) =>
+    `It arrives as ${as}, beside your branches. Nothing switches, your files stay as they are, and nothing from the copy runs.`,
+  bringTitle: (branch: string, folder: string) => `Bring ${branch} into ${folder}?`,
+  bringText: (name: string, as: string) =>
+    `dawg-code fetches it from ${name}’s copy into your repository, as ${as}. Your current branch, your files and your hooks are not touched, and nothing from the copy runs.`,
+  bringConfirm: "Bring the branch",
+  bringing: "Bringing it in…",
+  notBrought: "Not brought in",
+  broughtAs: "In your repository as",
+  broughtRest: "Your branch and your files are as they were.",
+  broughtBefore: (as: string) => `Brought in before as ${as}. It has more since.`,
+  lookAtIt: "To look at it:",
   pausedLine: "Paused. Takes no work from the others",
   modeHead: (name: string) => `What ${name} may do alone`,
   mode: (label: string) => `Mode: ${label}`,
@@ -215,8 +313,11 @@ export const WORDS = {
   notDeleted: (name: string) => `${name} was not deleted`,
   // The panes beside a chat (confinement review): nothing of the app's runs in a dawg's folder.
   changesLater: "Not for dawgs yet",
-  changesLaterText: (name: string) =>
-    `What ${name} changes in its folder will show here in a later version of dawg-code.`,
+  // Milestone 17: its changes are in its copies of repositories, shown in its Workspace.
+  changesInWorkspace: "In its Workspace",
+  changesInWorkspaceText: (name: string) =>
+    `${name} works on its own copies of your repositories. Their branches and changes show in its Workspace, where you bring a branch into your repository.`,
+  openWorkspace: "Open its Workspace",
   // About's grants (milestone 3's): what a dawg may touch beside its own folder.
   mcpServers: "MCP servers",
   mcpNone: "None set up. Add one in Settings → MCP servers.",

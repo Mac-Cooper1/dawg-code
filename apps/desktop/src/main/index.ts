@@ -41,6 +41,7 @@ import type { MainToHost } from "../shared/engine-host-messages.ts";
 import { appLocation, appUrl, describeRefusedSender, isTrustedSender } from "./app-url.ts";
 import { checkConfigFile } from "./config-files.ts";
 import { dawgFolderTest } from "./dawg-folders.ts";
+import { createRevealDawgHome } from "./dawg-home.ts";
 import { createDawgTrash } from "./dawg-trash.ts";
 import { compatReportSource } from "./diagnostics/compat-report.ts";
 import { startLocalCrashReports } from "./diagnostics/crash.ts";
@@ -733,6 +734,13 @@ function registerIpc(): void {
       const failure = await shell.openPath(await checkConfigFile(file));
       if (failure !== "") throw new Error(failure);
     },
+    // Phase 6, milestone 17: a dawg's home, by its id (dawg-home.ts).
+    revealDawgHome: createRevealDawgHome({
+      dataRoot,
+      env: process.env,
+      openPath: (folder) => shell.openPath(folder),
+      log,
+    }),
   });
 
   for (const [channel, handler] of Object.entries({

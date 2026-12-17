@@ -14,6 +14,7 @@ import {
   ConfigFilePathSchema,
   ConnectServerInputSchema,
   CreateWorktreeInputSchema,
+  DawgIdInputSchema,
   type DesktopSettings,
   type DirEntry,
   ExternalUrlSchema,
@@ -101,6 +102,8 @@ export interface MainServices<Sender> {
   openExternal(url: string): Promise<void>;
   /** Opens an agent, skill or command file in the person's editor (main/config-files.ts checks it). */
   openConfigFile(path: string): Promise<void>;
+  /** Phase 6, milestone 17: opens a dawg's home in Finder, by its id (main/dawg-home.ts). */
+  revealDawgHome(dawgId: string): Promise<void>;
 }
 
 export type InvokeHandler<Sender> = (sender: Sender, args: readonly unknown[]) => Promise<unknown>;
@@ -208,6 +211,8 @@ export function createInvokeHandlers<Sender>(
       services.openExternal(validateInput(ExternalUrlSchema, url, "link")),
     [IPC.openConfigFile]: async (_sender, [file]): Promise<void> =>
       services.openConfigFile(validateInput(ConfigFilePathSchema, file, "file")),
+    [IPC.revealDawgHome]: async (_sender, [dawgId]): Promise<void> =>
+      services.revealDawgHome(validateInput(DawgIdInputSchema, dawgId, "dawg")),
   };
 }
 

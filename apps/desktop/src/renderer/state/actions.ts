@@ -285,6 +285,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     notice,
     sentence,
     chooseFolder: (title) => bridge.dialogs.chooseFolder({ title }),
+    revealHome: (dawgId) => bridge.shell.revealDawgHome(dawgId),
   });
 
   function applyInputs(inputs: ReducerInput[]): void {
