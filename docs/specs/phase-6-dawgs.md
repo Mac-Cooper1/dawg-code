@@ -1110,6 +1110,12 @@ What it settled:
 - **The person's client:** `dawg.job.update` (pause, resume, a new cron), `dawg.job.remove` and `dawg.job.run` ("Run now", paused job or not; a run of it still waiting is given again). Pausing or deleting takes its run out of the inbox, stopped before it started. The schedule editor offers a day and a time, or five cron fields for a schedule that is neither.
 - **Told:** the roster looks at each dawg's `jobs.json` stamp with its other files, so `dawg.jobsChanged` comes whichever process changed it, and `Dawg.nextJobAt` gives a resting dawg's row "Next: 07:30".
 - **In a terminal chat** the card is shown whole and answered yes or no, under the name shown.
+- **Review (2026-12-16).** Each finding is kept as a test that fails without its fix:
+  - An SDK program answered the card through `canUseTool`. `onlyThePersonCard` (protocol, beside `PermissionRequestSchema`) is true for `dawg`, `dawgEdit`, `dawgGrant` and `dawgJob`; the SDK and `dawg acp` leave every such card waiting for the person. `-p` answers no request, hooks are never asked about the card, and there is no permission-prompt tool.
+  - A waiting turn brought back after a restart counted as typed: it keeps its `turn.started` origin, wake and command, and replays them, so a scheduled prompt's turn still cannot ask for a job (or a durable task) once carried on.
+  - The card shows the mode its runs work in (`DawgJobAsk.mode`, in the app and the terminal); a change keeps the stricter of the job's mode and the chat's, and says so when it tightens it.
+  - A run is left before its claim, under an id made from the dawg, the job and its time, all under the file's lock: a crash between the two loses no run and leaves none twice. Run now's look for a waiting run is under the same lock. A time a waiting run stands for counts no firing.
+  - A jobs file dawg-code cannot read is never set aside for a new job (the dawg is told why), and the store never writes over a file it set aside before. `update`, `remove` and `runNow` check the folder is the dawg's own; a catch-up counts the whole 7 days.
 
 Left:
 
@@ -1118,6 +1124,7 @@ Left:
 - A run that could not be left in the inbox (full, the folder gone) is a failed line in Activity; the time is not tried again.
 - A job's run that a downgraded dawg-code picks up from the inbox works in the dawg's mode, not the job's.
 - The approved-in chat's title is read from the chats' listing each time `dawg.jobs` answers.
+- A program that speaks the protocol itself (not through `@dawg/sdk`) can still answer a card only the person answers: the host cannot tell it from the app. Piped lines answer a card in `dawg dawgs chat`, as milestone 9 has it; that command asks the person every time it is run from a session's command.
 
 ## Testing
 
