@@ -419,11 +419,15 @@ export class DawgRunner {
           report,
         };
         await this.#activity.append(dawgId, line).catch(() => {});
-        // Milestone 13: its answer is in the sender's chat, so its report is read from the start.
-        const read = await this.#reads.mark(dawgId, [runId]).then(
-          () => true,
-          () => false,
-        );
+        // Milestone 13: its answer is in the sender's chat, so a report of one that finished is
+        // read from the start. Review: one that failed, stopped at a limit or needs the person
+        // waits to be read, as any run's.
+        const read =
+          report.outcome === "finished" &&
+          (await this.#reads.mark(dawgId, [runId]).then(
+            () => true,
+            () => false,
+          ));
         this.#tell(dawgId, { ...runOfLine(dawgId, { v: 1, ...line }), read });
         this.#host.roster.workChanged();
         await this.#prune(dawgId);
@@ -535,9 +539,11 @@ export class DawgRunner {
       held.paused = paused(record);
       // Milestone 13 (the approved design): turning "Pause all" on stops a run at work where it
       // is. One that waits on the person keeps its ask open; an answer carries it on, as theirs.
+      // Review: it counts as seen only once the run stopped or was left waiting, so a run whose
+      // session is still opening is looked at again (and `#run` checks once more before its turn).
       const all = settings.pauseAll === true;
-      if (all && !held.pausedAll) this.#stopForPauseAll(held);
-      held.pausedAll = all;
+      if (!all) held.pausedAll = false;
+      else if (!held.pausedAll && this.#stopForPauseAll(held)) held.pausedAll = true;
     }
     const candidates: { dawgId: string; first: InboxMessage }[] = [];
     for (const dawgId of await store.ids().catch(() => [] as string[])) {
@@ -686,11 +692,28 @@ export class DawgRunner {
     return measured;
   }
 
-  /** Milestone 13: "Pause all" was turned on while the run worked: it stops where it is. */
-  #stopForPauseAll(held: Held): void {
-    if (held.stopping !== null || held.session === null || held.info.status !== "working") return;
+  /**
+   * Milestone 13: "Pause all" was turned on while the run worked: it stops where it is. Whether
+   * that is settled for this run: stopped, stopping already, or left waiting on the person. False
+   * for one whose session is not at work yet, to be looked at again.
+   */
+  #stopForPauseAll(held: Held): boolean {
+    if (held.stopping !== null || held.info.status === "waiting") return true;
+    if (held.session === null || held.info.status !== "working") return false;
     held.stopping = "pausedAll";
     held.session.interrupt();
+    return true;
+  }
+
+  /** Review: whether its dawg is paused, or "Pause all" on, now; settings unread count as paused. */
+  async #pausedNow(dawgId: string): Promise<boolean> {
+    const { store } = this.#host;
+    const record = await store.get(dawgId).then(
+      ({ record: r }) => r,
+      () => null,
+    );
+    const { settings, problem } = await store.settings();
+    return record === null || record.paused || settings.pauseAll === true || problem !== null;
   }
 
   /** A dawg's messages wait at a limit until `ms` from now, and the roster says why meanwhile. */
@@ -808,6 +831,14 @@ export class DawgRunner {
       return;
     }
     held.session = session;
+    // Milestone 13 (review): paused while its session opened, before its turn: nothing starts.
+    // The session goes, and its message stays in the inbox for when the person resumes.
+    if (started === null && held.stopping === null && (await this.#pausedNow(dawgId))) {
+      held.session = null;
+      await session.close().catch(() => {});
+      await chats.dropRun(dawgId, session.id).catch(() => {});
+      return;
+    }
     if (started === null) {
       await this.#inbox.markStarted(dawgId, message.id, {
         sessionId: session.id,

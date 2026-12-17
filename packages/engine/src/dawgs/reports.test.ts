@@ -174,3 +174,76 @@ describe("reports to read", () => {
     expect(kept.runs.sort()).toEqual([one.runId, two.runId].sort());
   });
 });
+
+describe("Pause all while a run's session opens (review)", () => {
+  it("starts nothing: the session goes, and the message waits until Pause all is off", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    h.mock.addReplies(text("Ran once the person resumed."));
+    const chats = h.engine.chats;
+    const real = chats.openUnattended.bind(chats);
+    let opened!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    let opening = false;
+    chats.openUnattended = async (...args: Parameters<typeof real>) => {
+      const session = await real(...args);
+      opening = true;
+      await gate;
+      return session;
+    };
+    const sent = await h.engine.runner.send(rex, "Do the thing.");
+    await vi.waitFor(() => expect(opening).toBe(true));
+    await h.engine.dawgs.store.setSettings({ pauseAll: true });
+    // The runner's looks while it opens find nothing at work to stop.
+    await h.engine.runner.look();
+    await h.engine.runner.look();
+    opened();
+    // Let go, it waits in the inbox under Pause all, as the roster says.
+    await vi.waitFor(
+      async () =>
+        expect(await stateOf(h, rex)).toMatchObject({
+          state: "paused",
+          stateDetail: RUNS.allPaused,
+        }),
+      { timeout: 10_000 },
+    );
+    expect((await h.engine.runner.runs(rex)).find((r) => r.runId === sent.runId)?.status).toBe(
+      "queued",
+    );
+    await h.engine.runner.look();
+    expect(h.mock.chatRequests).toHaveLength(0);
+    // No run's session is left behind for it.
+    chats.openUnattended = real;
+    await h.engine.dawgs.store.setSettings({ pauseAll: false });
+    const line = await reportOf(h, rex, sent.runId);
+    expect(line.report.answer).toBe("Ran once the person resumed.");
+  });
+});
+
+describe("a handoff's run (review)", () => {
+  it("is read from the start only when it finished", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const account = await h.engine.runner.account(rex, { cause: "handoff", from: null }, "Help.");
+    if ("refused" in account) throw new Error(account.refused);
+    const runs = await told();
+    await account.end({
+      sessionId: "s-1",
+      outcome: "needs-you",
+      why: null,
+      answer: "Half of it.",
+    });
+    await vi.waitFor(() => expect(runs.at(-1)).toMatchObject({ status: "ended", read: false }));
+    const done = await h.engine.runner.account(rex, { cause: "handoff", from: null }, "Again.");
+    if ("refused" in done) throw new Error(done.refused);
+    await done.end({
+      sessionId: "s-2",
+      outcome: "finished",
+      why: null,
+      answer: "All of it.",
+    });
+    await vi.waitFor(() => expect(runs.at(-1)).toMatchObject({ status: "ended", read: true }));
+  });
+});
