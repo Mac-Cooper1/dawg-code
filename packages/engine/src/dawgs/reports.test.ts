@@ -223,7 +223,7 @@ describe("Pause all while a run's session opens (review)", () => {
 });
 
 describe("a handoff's run (review)", () => {
-  it("is read from the start only when it finished", async () => {
+  it("is read from the start only when it finished, or was stopped", async () => {
     h = await startRuns();
     const rex = await h.make();
     const account = await h.engine.runner.account(rex, { cause: "handoff", from: null }, "Help.");

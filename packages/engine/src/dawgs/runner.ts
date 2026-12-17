@@ -419,11 +419,11 @@ export class DawgRunner {
           report,
         };
         await this.#activity.append(dawgId, line).catch(() => {});
-        // Milestone 13: its answer is in the sender's chat, so a report of one that finished is
-        // read from the start. Review: one that failed, stopped at a limit or needs the person
-        // waits to be read, as any run's.
+        // Milestone 13: its answer is in the sender's chat, so a report of one that finished, or
+        // that was stopped, is read from the start. Review: one that failed, stopped at a limit
+        // or needs the person waits to be read, as any run's.
         const read =
-          report.outcome === "finished" &&
+          (report.outcome === "finished" || report.outcome === "stopped") &&
           (await this.#reads.mark(dawgId, [runId]).then(
             () => true,
             () => false,
