@@ -265,6 +265,18 @@ const PAIRS: Pair[] = [
   { fg: "bg", bg: "blue", min: TEXT, where: "the count of reports to read" },
   { fg: "amber", bg: "amber-bg over bg", min: TEXT, where: "a run that waits, above a chat" },
   { fg: "ink-2", bg: "hover over side", min: TEXT, where: "All dawgs are paused" },
+  // Phase 6, milestone 15: a job's card on the panel: its icon and Paused tag, its cron, the mark
+  // of its last run, the caught-up line, "Open the report"; its schedule editor on panel-2, the
+  // days on their fill and the one picked; why its jobs file is not used.
+  ...onEach("ink-2", ["hover over panel"], UI, "a job's clock icon"),
+  ...["green", "ink-2", "ink-3", "acc-text", "amber", "red"].flatMap((mark) =>
+    onEach(mark, ["panel"], UI, `a job's last run, its ${mark} mark`),
+  ),
+  ...onEach("ink-3", ["hover over panel"], UI, "the caught-up line's clock"),
+  ...onEach("ink-2", ["hover over panel-2"], TEXT, "a day not picked, in the schedule editor"),
+  { fg: "ink", bg: "panel", min: TEXT, where: "the day picked, in the schedule editor" },
+  { fg: "red", bg: "panel-2", min: TEXT, where: "a schedule the engine refused" },
+  { fg: "amber", bg: "amber-bg over bg", min: TEXT, where: "why a dawg's jobs file is not used" },
 ];
 
 /** Under Increase contrast, lines and borders are strong enough to find a control by its edge. */

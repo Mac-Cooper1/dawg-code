@@ -8,6 +8,7 @@ import { act, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DAWG_NOTICE_WORDS } from "../../shared/dawg-notices.ts";
 import { HANDOFF_WORDS } from "./handoff-words.ts";
+import { JOB_WORDS } from "./job-words.ts";
 import { LIMIT_WORDS, OUTCOME_WORDS, REPORT_WORDS, STATUS_WORDS } from "./report-words.ts";
 import { dawgsWindow } from "./testing.tsx";
 import {
@@ -64,6 +65,8 @@ describe("the words of the Dawgs tab", () => {
       ...allWords(STATUS_WORDS),
       ...allWords(LIMIT_WORDS),
       ...allWords(DAWG_NOTICE_WORDS),
+      // Milestone 15: jobs, and the card that makes one.
+      ...allWords(JOB_WORDS),
     ];
     expect(words.length).toBeGreaterThan(100);
     expect(words.filter((text) => FORBIDDEN.test(text))).toEqual([]);
@@ -122,6 +125,39 @@ describe("the words of the Dawgs tab", () => {
     seen.push(pageWords());
     await act(async () => actions.setPauseAll(true));
     await screen.findByRole("heading", { name: "All dawgs are paused" }, SLOW);
+    seen.push(pageWords());
+    for (const [index, text] of seen.entries()) {
+      const at = text.search(FORBIDDEN);
+      expect(
+        at === -1 ? null : `${index}: ${text.slice(Math.max(0, at - 80), at + 40)}`,
+      ).toBeNull();
+    }
+  });
+
+  // Milestone 15: a dawg's jobs, changing one's schedule, deleting one, and the card in a chat.
+  it("say neither about jobs", { timeout: 30_000 }, async () => {
+    const { store, user } = await dawgsWindow("light", "alone");
+    const { actions } = store.getState();
+    const seen: string[] = [];
+    await act(async () => actions.openDawg("d-rex00000", "jobs"));
+    await screen.findByRole("article", { name: "Morning summary" }, SLOW);
+    seen.push(pageWords());
+    await user.click(
+      screen.getAllByRole("button", { name: "Change the schedule" })[0] as HTMLElement,
+    );
+    seen.push(pageWords());
+    await user.click(screen.getAllByRole("button", { name: "Delete…" })[0] as HTMLElement);
+    seen.push(pageWords());
+    await user.keyboard("{Escape}");
+    await act(async () => actions.openDawg("d-scout000", "jobs"));
+    await screen.findByText(/^No jobs yet/, undefined, SLOW);
+    seen.push(pageWords());
+    await act(async () => actions.openDawg("d-moose000"));
+    const field = await screen.findByRole("textbox", { name: "Message to Moose" }, SLOW);
+    await user.type(field, "Every Monday morning, check the dependencies.{Enter}");
+    await screen.findByRole("button", { name: /^Make the job/ }, SLOW);
+    seen.push(pageWords());
+    await user.click(screen.getByRole("button", { name: /^No…/ }));
     seen.push(pageWords());
     for (const [index, text] of seen.entries()) {
       const at = text.search(FORBIDDEN);
