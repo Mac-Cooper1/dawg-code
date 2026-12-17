@@ -306,8 +306,11 @@ describe("a durable task", () => {
     expect(other.cancelSchedule(one)).toBe(true);
     expect(latestTasks(h, other.id).map((t) => t.prompt)).toEqual(["two"]);
     // The store and the session that made them follow, each once its write or event lands.
-    await expect.poll(async () => (await storedTasks(h)).map((t) => t.prompt)).toEqual(["two"]);
-    await expect.poll(() => latestTasks(h, maker.id).map((t) => t.prompt)).toEqual(["two"]);
+    const harness = h;
+    await expect
+      .poll(async () => (await storedTasks(harness)).map((t) => t.prompt))
+      .toEqual(["two"]);
+    await expect.poll(() => latestTasks(harness, maker.id).map((t) => t.prompt)).toEqual(["two"]);
 
     // A session elsewhere does not list them.
     const elsewhere = path.join(h.root, "elsewhere");
