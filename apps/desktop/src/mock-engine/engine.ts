@@ -47,6 +47,7 @@ import { mockSetupItems, sortReportItems } from "./compat.ts";
 import { MockDawgChats } from "./dawg-chats.ts";
 import { MockDawgGrants } from "./dawg-grants.ts";
 import { MockGroups } from "./dawg-groups.ts";
+import { MockDawgJobs } from "./dawg-jobs.ts";
 import { rememberTurn, toRemember } from "./dawg-memory.ts";
 import { asksForProposal, checkedMockAnswer, proposalTurn } from "./dawg-proposals.ts";
 import { MockDawgRuns } from "./dawg-runs.ts";
@@ -155,6 +156,8 @@ class Engine implements MockEngine {
   readonly #dawgGrants = new MockDawgGrants();
   /** Phase 6, milestone 12: messages sent to dawgs (dawg-runs.ts). */
   readonly #dawgRuns: MockDawgRuns;
+  /** Phase 6, milestone 15: dawgs' jobs (dawg-jobs.ts). */
+  readonly #dawgJobs: MockDawgJobs;
   readonly #plugins: MockPlugins;
   readonly #outputStyles: MockOutputStyles;
   readonly #autoModeRules: MockAutoModeRules;
@@ -195,6 +198,26 @@ class Engine implements MockEngine {
       play: (session, steps) => this.#play(session, steps),
     });
     if (options.dawgs === "alone") this.#dawgRuns.seed(ALONE_IDS);
+    // Milestone 15: jobs, whose "Run now" goes through the runner (dawg-jobs.ts).
+    this.#dawgJobs = new MockDawgJobs({
+      now: () => this.#clock.now(),
+      check: (dawgId) => {
+        this.#dawgs.get(dawgId);
+      },
+      name: (dawgId) => this.#dawgs.get(dawgId).dawg.name,
+      told: (dawgId) => this.#dawgs.tellJobs(dawgId),
+      nextAt: (dawgId, at) => this.#dawgs.setNextJobAt(dawgId, at),
+      queue: (dawgId, prompt, job) => this.#dawgRuns.queueJob(dawgId, prompt, job),
+      run: (dawgId, runId) => this.#dawgRuns.info(dawgId, runId),
+      stop: (dawgId, runId) => {
+        this.#dawgRuns.stop({ dawgId, runId });
+      },
+      play: (session, steps) => this.#play(session, steps),
+      speed: () => this.#speed,
+    });
+    if (options.dawgs === "alone") {
+      this.#dawgJobs.seed(ALONE_IDS, (...args) => this.#dawgRuns.endedJob(...args));
+    }
     // Phase 6, milestone 5: an undo is told in the chat where the change was made.
     this.#dawgs.tellChat = (sessionId, dawgId, change) =>
       this.#sessions
@@ -726,7 +749,12 @@ class Engine implements MockEngine {
       },
       "dawg.setInstructions": (params) =>
         this.#dawgs.setInstructions(params.dawgId, params.instructions),
-      "dawg.delete": (params) => this.#dawgChats.delete(params.dawgId),
+      "dawg.delete": (params) => {
+        const answer = this.#dawgChats.delete(params.dawgId);
+        // Milestone 15: its jobs go with it.
+        this.#dawgJobs.forget(params.dawgId);
+        return answer;
+      },
       "dawg.startingRoles": () => ({ roles: [...MOCK_STARTING_ROLES] }),
       "dawg.settings": () => this.#dawgs.settings(),
       "dawg.setSettings": (params) => {
@@ -773,6 +801,11 @@ class Engine implements MockEngine {
       "dawg.stop": (params) => this.#dawgRuns.stop(params),
       // Milestone 13: reports the person has read.
       "dawg.markRead": (params) => this.#dawgRuns.markRead(params),
+      // Milestone 15: a dawg's jobs, from the person's own client (dawg-jobs.ts).
+      "dawg.jobs": (params) => this.#dawgJobs.list(params),
+      "dawg.job.update": (params) => this.#dawgJobs.update(params),
+      "dawg.job.remove": (params) => this.#dawgJobs.remove(params),
+      "dawg.job.run": (params) => this.#dawgJobs.run(params),
       "memory.importPreview": (params) => this.#memory.preview(params.projectDir),
       "memory.import": (params) => this.#memory.import(params.projectDir, params.hash),
       // Plugins and marketplaces (plugins.ts), round 5.
@@ -799,6 +832,8 @@ class Engine implements MockEngine {
       "permission.respond": (params) => {
         // Phase 6, milestone 13: a run's ask is answered by its id, from any connection.
         if (this.#dawgRuns.respond(params.sessionId, params.requestId, params.response)) return {};
+        // Phase 6, milestone 15: a job's card: a yes makes it once its name is checked.
+        if (this.#dawgJobs.answer(this.#openHere(connection, params.sessionId), params)) return {};
         // Phase 6, milestone 9: a yes to a dawg's proposal is checked first, and makes it.
         this.#answerProposal(this.#openHere(connection, params.sessionId), params);
         return this.#respond(connection, params, { kind: "permission", response: params.response });
@@ -981,6 +1016,12 @@ class Engine implements MockEngine {
       // Phase 6, milestone 9: a dawg suggests a dawg, or a change to itself (dawg-proposals.ts).
       const dawgs = { ...this.#dawgs.proposals(), homeDir: this.#homeDir };
       const { turnId, steps } = proposalTurn(session, this.#pace.speed, text, proposing, dawgs);
+      this.#play(session, steps);
+      return { turnId };
+    }
+    if (this.#dawgJobs.asks(session, text)) {
+      // Phase 6, milestone 15: a dawg asked for something on a schedule asks to make a job.
+      const { turnId, steps } = this.#dawgJobs.turn(session, text);
       this.#play(session, steps);
       return { turnId };
     }
