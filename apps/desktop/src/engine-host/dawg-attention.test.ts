@@ -121,6 +121,33 @@ describe("what a run's end says", () => {
     }
   });
 
+  it("names a job's run by the job's name, never its prompt (milestone 15)", () => {
+    const job = {
+      id: "0a1b2c3d",
+      name: "Weekly dependency check",
+      schedule: "every Monday at 09:00",
+    };
+    const run = { cause: "job" as const, from: null, job };
+    expect(noticeOfEnd("Rex", ended({ report: report("finished"), run }))).toMatchObject({
+      reason: "finished",
+      title: "Rex finished: Weekly dependency check",
+      body: "Its report is in Activity.",
+    });
+    // A name that could pass for dawg-code's words is written out on one line, and cut short.
+    const odd = { ...job, name: `Check\u202e\nnow${"x".repeat(80)}` };
+    const title = noticeOfEnd(
+      "Rex",
+      ended({ report: report("finished"), run: { ...run, job: odd } }),
+    )?.title;
+    expect(title).toMatch(/^Rex finished: Check\\u\{202e\} nowx+…$/);
+    expect(title?.length).toBeLessThanOrEqual("Rex finished: ".length + 64);
+    // A job's run from an engine that names no job.
+    expect(
+      noticeOfEnd("Rex", ended({ report: report("finished"), run: { cause: "job", from: null } }))
+        ?.title,
+    ).toBe("Rex finished: a job");
+  });
+
   it("says nothing of a run the person ended, or read already", () => {
     expect(noticeOfEnd("Rex", ended({ report: report("stopped") }))).toBeNull();
     expect(noticeOfEnd("Rex", ended({ report: report("finished"), read: true }))).toBeNull();
