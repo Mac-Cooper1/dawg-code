@@ -113,6 +113,7 @@ describe.each([
         schedule: "every day at 10:00",
         recurring: true,
         prompt: PROMPT,
+        mode: "default",
         writtenOut: [],
         replaces: null,
         problems: {},
@@ -186,6 +187,42 @@ describe.each([
       const logs = await readdir(h.of(rex, "memory", "log"));
       const log = await readFile(h.of(rex, "memory", "log", logs[0] as string), "utf8");
       expect(log).toContain("Job: Morning check");
+    });
+
+    it("is changed on the same card, which never loosens its mode (review)", async () => {
+      h = await startRuns({ sandbox });
+      const rex = await h.make();
+      const made = await h.engine.runner.jobs.make(rex, job());
+      // The person has since made Rex freer; the job was approved asking first.
+      await h.engine.dawgs.store.update(rex, { mode: "acceptEdits" });
+      h.mock.addReplies(
+        toolCall("CronCreate", {
+          cron: "30 7 * * *",
+          prompt: "Check them, and the lock file too.",
+          durable: true,
+          name: "Dependency check",
+          job: made.id,
+        }),
+        text("Changed."),
+      );
+      const chat = await h.engine.chats.open(rex, MAIN);
+      expect(chat.mode).toBe("acceptEdits");
+      const turn = chat.run(say("Check the lock file too, and earlier."));
+      const request = await requestOf(chat);
+      expect(request.title).toBe("Rex wants to change the job Dependency check");
+      expect(request.dawgJob).toMatchObject({
+        mode: "default",
+        replaces: { jobId: made.id, prompt: PROMPT, mode: "default" },
+      });
+      chat.respondPermission(request.requestId, { behavior: "allow", scope: "once" });
+      await turn;
+      const [changed] = (await h.engine.runner.jobs.read(rex)).jobs;
+      expect(changed).toMatchObject({
+        id: made.id,
+        cron: "30 7 * * *",
+        prompt: "Check them, and the lock file too.",
+        mode: "default",
+      });
     });
 
     it("is never made when the person says no, and the dawg hears what they said", async () => {

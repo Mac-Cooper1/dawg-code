@@ -36,12 +36,27 @@ export const DAWG_JOB_LIMITS = {
 /** A job's id, as the durable store makes one: 8 hexadecimal digits. */
 export const DAWG_JOB_ID_PATTERN = /^[0-9a-f]{8}$/;
 
+/**
+ * A permission mode, as common.ts's `PermissionModeSchema` has them (this file cannot import it;
+ * a test holds the two the same).
+ */
+export const DawgJobModeSchema = z.enum([
+  "default",
+  "acceptEdits",
+  "plan",
+  "auto",
+  "dontAsk",
+  "bypassPermissions",
+]);
+
 /** The job a request would change: what it is now. */
 const ReplacedJobSchema = z.object({
   jobId: z.string().regex(DAWG_JOB_ID_PATTERN),
   name: z.string(),
   schedule: z.string(),
   prompt: z.string(),
+  /** Review: the mode its runs work in now. */
+  mode: DawgJobModeSchema,
 });
 
 /** `PermissionRequest.dawgJob`: a job a dawg asks to make, whole, as the card shows it. */
@@ -60,6 +75,12 @@ export const DawgJobAskSchema = z.object({
   firstAt: z.number().int().nonnegative(),
   /** The whole prompt each run is given, written out. */
   prompt: z.string(),
+  /**
+   * Review: the mode its runs work in at most: the chat's for a new job; for a change, the stricter
+   * of the job's mode now and the chat's, so a change never loosens it. Its runs use the dawg's mode
+   * when that is stricter still.
+   */
+  mode: DawgJobModeSchema,
   /** The fields in which something that hides or reorders text was written out. */
   writtenOut: z.array(z.enum(["name", "prompt"])),
   /** The job it would change, as it is now; null for a new one. */

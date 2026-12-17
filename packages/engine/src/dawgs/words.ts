@@ -1253,6 +1253,10 @@ export const TERMINAL = {
   jobCard: (job: DawgJobAsk): string[] => [
     `Name: ${visibleLine(job.name)}`,
     `Schedule: ${job.schedule} (${visibleLine(job.cron)})`,
+    // Review: the mode its runs work in, and what it was when a change makes it stricter.
+    job.replaces !== null && job.replaces.mode !== job.mode
+      ? `Mode: ${job.mode} (now ${job.replaces.mode}: this makes it stricter)`
+      : `Mode: ${job.mode}`,
     "Prompt:",
     "",
     ...visibleText(job.prompt.trimEnd()).split("\n"),

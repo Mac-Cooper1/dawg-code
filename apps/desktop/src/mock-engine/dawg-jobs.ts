@@ -335,6 +335,11 @@ export class MockDawgJobs {
       recurring: true,
       firstAt: this.#nextAt(given.cron) ?? this.#host.now(),
       prompt: visibleText(prompt),
+      // As the engine: the chat's mode, or for a change the stricter of the job's and the chat's.
+      mode:
+        replaced === null
+          ? session.settings.mode
+          : stricterMode(replaced.mode, session.settings.mode),
       writtenOut: shownName === name ? [] : ["name"],
       replaces:
         replaced === null
@@ -344,6 +349,7 @@ export class MockDawgJobs {
               name: replaced.name,
               schedule: replaced.schedule,
               prompt: replaced.prompt,
+              mode: replaced.mode,
             },
       problems: {},
     };
@@ -614,7 +620,7 @@ export class MockDawgJobs {
         cron: ask.cron,
         schedule: ask.schedule,
         prompt: ask.prompt,
-        mode: session.settings.mode,
+        mode: stricterMode(ask.mode, session.settings.mode),
         nextAt: this.#nextAt(ask.cron) ?? replaced.nextAt,
       });
       kept = replaced;
@@ -625,7 +631,8 @@ export class MockDawgJobs {
           `${this.#host.name(dawgId)} has ${DAWG_JOB_LIMITS.jobs} jobs, the most a dawg has. Delete one first.`,
         );
       }
-      kept = this.#kept(dawgId, name, ask.cron, ask.prompt, session.settings.mode, madeIn);
+      const mode = stricterMode(ask.mode, session.settings.mode);
+      kept = this.#kept(dawgId, name, ask.cron, ask.prompt, mode, madeIn);
     }
     this.#changed(dawgId);
     return kept;
@@ -727,4 +734,19 @@ export class MockDawgJobs {
     this.#host.nextAt(dawgId, this.#firstDue(dawgId));
     this.#host.told(dawgId);
   }
+}
+
+/** The stricter of two modes, as the engine's `stricterMode`: the one the other allows. */
+const RUNS_IN: Readonly<Record<PermissionMode, readonly PermissionMode[]>> = {
+  plan: ["plan"],
+  dontAsk: ["plan", "dontAsk"],
+  default: ["plan", "dontAsk", "default"],
+  acceptEdits: ["plan", "dontAsk", "default", "acceptEdits"],
+  auto: ["plan", "dontAsk", "default", "auto"],
+  bypassPermissions: ["plan", "dontAsk", "default", "acceptEdits", "auto", "bypassPermissions"],
+};
+function stricterMode(a: PermissionMode, b: PermissionMode): PermissionMode {
+  if (RUNS_IN[a].includes(b)) return b;
+  if (RUNS_IN[b].includes(a)) return a;
+  return "default";
 }

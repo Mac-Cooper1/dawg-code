@@ -20,6 +20,7 @@ import { memo, useEffect, useId, useRef, useState } from "react";
 import card from "../cards/DecisionCard.module.css";
 import { DecisionFrame, DecisionRecord, useFocusOnAppear } from "../cards/DecisionFrame.tsx";
 import { CANCELLED_RECORD } from "../cards/records.ts";
+import { MODE_INFO } from "../lib/modes.ts";
 import { TextWithCode } from "../markdown/index.ts";
 import type { Refusal } from "../state/dawgs.ts";
 import { useActions, useAppStore } from "../state/store.ts";
@@ -239,6 +240,11 @@ function PendingJobAsk(props: JobAskCardProps & { ask: DawgJobAsk }) {
         label={JOB_WORDS.prompt}
       />
       {ask.writtenOut.includes("prompt") && <p className={card.hint}>{WORDS.writtenOutHere}</p>}
+      <p className={card.hint}>
+        {ask.replaces !== null && ask.replaces.mode !== ask.mode
+          ? JOB_WORDS.stricterNow(MODE_INFO[ask.mode].label, MODE_INFO[ask.replaces.mode].label)
+          : JOB_WORDS.runsIn(MODE_INFO[ask.mode].label)}
+      </p>
       {request.reason && (
         <p className={card.why}>
           <TextWithCode text={request.reason} />

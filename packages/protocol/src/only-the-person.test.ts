@@ -3,7 +3,8 @@
  * hook, editor or piped line answers in their place.
  */
 import { describe, expect, it } from "vitest";
-import { onlyThePersonCard, type PermissionRequest } from "./common.ts";
+import { onlyThePersonCard, PermissionModeSchema, type PermissionRequest } from "./common.ts";
+import { DawgJobModeSchema } from "./dawg-job-ask.ts";
 
 const plain: PermissionRequest = {
   requestId: "p1",
@@ -32,6 +33,7 @@ describe("onlyThePersonCard", () => {
           recurring: true,
           firstAt: 0,
           prompt: "Check it.",
+          mode: "default",
           writtenOut: [],
           replaces: null,
           problems: {},
@@ -44,5 +46,11 @@ describe("onlyThePersonCard", () => {
   it("is false for any other ask, a teammate's own included", () => {
     expect(onlyThePersonCard(plain)).toBe(false);
     expect(onlyThePersonCard({ ...plain, askedBy: label, onceOnly: true })).toBe(false);
+  });
+});
+
+describe("a job card's mode", () => {
+  it("is one of the permission modes, the same list", () => {
+    expect(DawgJobModeSchema.options).toEqual(PermissionModeSchema.options);
   });
 });

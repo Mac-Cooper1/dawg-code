@@ -89,6 +89,10 @@ export const JOB_WORDS = {
   prompt: "The prompt each run is given",
   now: "Now",
   nowJob: (name: string, schedule: string) => `Now: ${name}, ${schedule}`,
+  /** Review: the mode its runs work in, on the card; a change that makes it stricter says so. */
+  runsIn: (mode: string) => `It runs in ${mode} mode, or in its dawg’s mode when that is stricter.`,
+  stricterNow: (mode: string, was: string) =>
+    `It runs in ${mode} mode from now on, not ${was}: a change never makes it freer.`,
   make: "Make the job",
   change: "Change the job",
   no: "No…",

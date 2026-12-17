@@ -26,6 +26,7 @@ import {
   DAWG_PROPOSAL_LIMITS,
   DawgJobAnswerSchema,
   type DawgJobAsk,
+  type PermissionMode,
   type PermissionResponse,
   visibleDawgText,
   visibleLine,
@@ -39,6 +40,7 @@ import type {
 } from "../contracts/tools.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { CronError, dateTimeText, parseCron } from "../schedule/cron.ts";
+import { stricterMode } from "../schedule/durable.ts";
 import { scheduleRunnerOf } from "../schedule/runner.ts";
 import { type PlannedRun, planFirstRun } from "../schedule/scheduler.ts";
 import {
@@ -153,7 +155,7 @@ export const jobCreateTool: ToolDefinition<JobCreateInput> = {
     const except = { sessionId: ctx.sessionId, toolCallId: ctx.toolCallId };
     const asked = await ask(
       async () => {
-        const prepared = await jobAsk(place, input);
+        const prepared = await jobAsk(place, input, ctx.session.getMode());
         if ("refused" in prepared) return prepared;
         const { by, replaces, schedule } = prepared;
         return {
@@ -183,8 +185,9 @@ export const jobCreateTool: ToolDefinition<JobCreateInput> = {
         cron: shown.cron,
         prompt: shown.prompt,
         recurring: shown.recurring,
-        // The mode it was approved in: its runs never work in a looser one.
-        mode: ctx.session.getMode(),
+        // Review: the mode the card showed, or the chat's now when that is stricter: what the
+        // person approved is never loosened, by a change of the job or of the chat meanwhile.
+        mode: stricterMode(shown.mode, ctx.session.getMode()),
         sessionId: ctx.sessionId,
         replaces: shown.replaces?.jobId ?? null,
       });
@@ -207,6 +210,7 @@ function madeText(made: JobRecord, shown: DawgJobAsk, place: JobPlace): string {
 async function jobAsk(
   place: JobPlace,
   input: JobCreateInput,
+  chatMode: PermissionMode,
 ): Promise<DawgJobAsk | { refused: string }> {
   let cron: ReturnType<typeof parseCron>;
   try {
@@ -240,6 +244,7 @@ async function jobAsk(
       name: found.job.name,
       schedule: found.humanSchedule,
       prompt: found.prompt,
+      mode: found.mode ?? "default",
     };
   } else if (problem === null && kept.length >= DAWG_JOB_LIMITS.jobs) {
     return { refused: JOBS.full(dawgName, DAWG_JOB_LIMITS.jobs) };
@@ -269,6 +274,8 @@ async function jobAsk(
     recurring,
     firstAt: plan.nextFireAt,
     prompt,
+    // Review: a change keeps the stricter of the job's mode and the chat's; it never loosens it.
+    mode: replaces === null ? chatMode : stricterMode(replaces.mode, chatMode),
     writtenOut,
     replaces,
     problems: checked.ok ? {} : { name: JOBS.nameProblem(checked.problem) },

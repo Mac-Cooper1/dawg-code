@@ -314,6 +314,10 @@ describe.each(THEMES)("the card on which a job is made (%s)", (theme) => {
     expect(asked).toHaveTextContent(
       "Every job is asked for like this, once. No rule, mode or setting makes one.",
     );
+    // Review: the mode its runs work in is on the card.
+    expect(asked).toHaveTextContent(
+      "It runs in Ask first mode, or in its dawg’s mode when that is stricter.",
+    );
     // Nothing is made before the yes.
     await act(async () => store.getState().actions.readDawgJobs(MOOSE));
     expect(store.getState().dawgs.jobs.dawgs[MOOSE]?.jobs.map((one) => one.name)).toEqual([

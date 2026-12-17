@@ -856,6 +856,7 @@ const jobAsk: DawgJobAsk = {
   recurring: true,
   firstAt: 1_700_600_000_000,
   prompt: "Check the dependencies for new versions, and say which ones matter before the release.",
+  mode: "default",
   writtenOut: [],
   replaces: null,
   problems: {},
