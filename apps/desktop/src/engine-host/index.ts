@@ -113,6 +113,12 @@ const attention =
         log,
       });
 
+// Phase 6, milestone 16: the App Nap measurement (e2e/app-nap.spec.ts) reads a tick a second from
+// this process's own clock in main's log. The mock engine only, which a packaged app never runs.
+if (env.DAWG_ENGINE === "mock" && env.DAWG_MOCK_TICKS === "1") {
+  setInterval(() => log(`[ticks] ${Date.now()}`), 1000);
+}
+
 let stopping = false;
 async function stop(signal: string): Promise<void> {
   if (stopping) return;
