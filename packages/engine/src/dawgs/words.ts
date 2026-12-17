@@ -731,7 +731,9 @@ export const HOSTING = {
   handedOver: (from: string) => `work from ${from}`,
   job: "a job",
   trigger: "a trigger",
-  unknownOption: (shown: string) => `There is no option ${shown}. Run dawg dawgs host --help.`,
+  notHere: (given: readonly string[]) =>
+    `dawg dawgs host takes the model's options only, not ${given.join(", ")}. Run dawg dawgs host --help.`,
+  takenFirst: "another process took it first",
 } as const;
 
 /** Milestone 16: `dawg dawgs host --help`. */

@@ -90,6 +90,8 @@ export function buildEngine(input: {
   skillNames?: readonly string[];
   /** Added (round 8): skills' `!` commands do not run (`@dawg/sdk`'s `tools` without Bash). */
   noSkillShell?: boolean;
+  /** Added (Phase 6, milestone 16): the runner's options, for `dawg dawgs host`. */
+  dawgRuns?: Parameters<typeof createEngine>[0]["dawgRuns"];
 }): Engine {
   const { options, paths, models } = input;
   const search = input.search ?? null;
@@ -121,6 +123,7 @@ export function buildEngine(input: {
     ...(input.callbackHooks === undefined ? {} : { callbackHooks: input.callbackHooks }),
     ...(input.skillNames === undefined ? {} : { skillNames: input.skillNames }),
     ...(input.noSkillShell === true ? { noSkillShell: true } : {}),
+    ...(input.dawgRuns === undefined ? {} : { dawgRuns: input.dawgRuns }),
   });
 }
 

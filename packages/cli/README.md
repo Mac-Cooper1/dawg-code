@@ -15,6 +15,7 @@ dawg dawgs <command>             make, list, change and delete dawgs
 dawg dawgs chat <handle>         talk with a dawg
 dawg dawgs grant <handle> ...    let a dawg read a folder, reach a host or use an MCP server
 dawg dawgs send <handle> <text>  leave a message a dawg works on with nobody watching
+dawg dawgs host                  run the dawgs' work with nobody there, for a Mac with no app open
 dawg auto-mode <command>         show, review and reset auto mode's rules
 ```
 
@@ -403,6 +404,30 @@ standard input (at most 20,000 characters). `--json` prints the run (`DawgRunInf
 not the person's word to the dawg: it approves nothing, and nothing it mentions is read. A paused
 dawg, or "Pause all", keeps it waiting, and the command says so. `--wait`, which waits for the
 report, is milestone 19's. Exit codes as `dawg dawgs`.
+
+## `dawg dawgs host`
+
+`dawg dawgs host [model options]` runs the dawgs' work with nobody there from this terminal, for a
+Mac with no dawg-code open (Phase 6, milestone 16). It is the app's runner in this process: each
+message left in a dawg's inbox becomes a run, and a line is printed as each run starts and ends
+(the time, the dawg, what started it, how it ended), never what it was asked nor its report.
+
+Only one process runs this work: the one holding `$DAWG_HOME/dawgs/host.lock` (the process id, the
+Mac's name, when, and whether it is the app or a terminal). It refuses, with exit code 1 and a
+sentence naming the holder, while dawg-code or another terminal holds it; the app, opened while it
+runs, takes the lock over as soon as it stops. Ctrl-C stops it as quitting dawg-code completely
+does: the engine closes, a run at work ends stopped, one waiting on you is left waiting for the
+next host, and messages stay in their inboxes. It exits 130 (143 for SIGTERM).
+
+"Pause all" holds here as in the app. So does the app's "Pause on battery" (`desktop.pauseOnBattery`
+in `$DAWG_HOME/settings.json`, on unless it says false, read again each time): with no Electron to
+ask, the power is read from `/usr/bin/pmset -g ps` every 30 seconds, and while the Mac runs on
+battery no run starts by itself. A run at work goes on.
+
+The model options are `dawg`'s; anything else is refused. `--model-file` is refused while another
+process holds the host lock, and so is `dawg dawgs chat --model-file`: a second copy of the model
+would not fit in memory beside the one the app runs. A server named with `--endpoint` (or
+`DAWG_ENDPOINT`) is fine.
 
 ## `dawg dawgs chat`
 
