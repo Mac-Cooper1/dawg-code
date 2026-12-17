@@ -1019,6 +1019,12 @@ const dawgSamples = {
         budgets: { minutesPerRun: 20, runsPerDay: 12 },
       },
       problem: null,
+      // Milestone 16: a terminal's `dawg dawgs host` runs the dawgs' work, not this engine.
+      host: {
+        here: false,
+        holder: { pid: 4242, host: "studio.local", since: "2026-12-16T09:00:00.000Z", by: "terminal" },
+        onBattery: false,
+      },
     },
     badParams: [],
     badResult: { settings: { order: ["rex"] }, problem: null },

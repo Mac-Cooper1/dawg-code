@@ -7,6 +7,7 @@ export {
 } from "./confinement.ts";
 export { DAWG_CORE } from "./core.ts";
 export { CREDENTIAL_FOLDERS, giveGrant, takeGrant } from "./grants.ts";
+export { DAWG_HOST_LOCK, DawgHostLock, type HostTake } from "./host-lock.ts";
 export { DawgInbox, queuedRun } from "./inbox.ts";
 export {
   type CheckedNewDawg,
@@ -46,6 +47,8 @@ export {
   GRANT_HELP,
   GRANTS,
   HANDOFFS,
+  HOST_HELP,
+  HOSTING,
   PROPOSALS,
   RUNS,
   SEND_HELP,

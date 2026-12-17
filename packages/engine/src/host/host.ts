@@ -33,6 +33,7 @@ import { assertInChat, chatCommands } from "../dawgs/chat-commands.ts";
 import type { GroupChat } from "../dawgs/group-chat.ts";
 import { groupHandlers } from "../dawgs/group-host.ts";
 import { dawgHandlers, RosterChannel } from "../dawgs/host-handlers.ts";
+import { hostSettingsHandlers } from "../dawgs/host-settings.ts";
 import { checkProposalAnswer } from "../dawgs/proposals.ts";
 import { runHandlers } from "../dawgs/run-handlers.ts";
 import { GROUPS } from "../dawgs/words.ts";
@@ -781,6 +782,8 @@ export function createEngineHost(
     ...dawgHandlers(engine.dawgs, rosterChannel, engine.chats, engine.groups),
     // Phase 6, milestone 12: runs with nobody there (../dawgs/run-handlers.ts).
     ...runHandlers(engine.runner),
+    // Phase 6, milestone 16: and which process runs them (../dawgs/host-settings.ts).
+    ...hostSettingsHandlers(engine.dawgs.store, engine.runner),
     "dawg.chats": async ({ dawgId, includeArchived }) => ({
       chats: await engine.chats.list(dawgId, includeArchived === true),
     }),

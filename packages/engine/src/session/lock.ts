@@ -26,6 +26,12 @@ import { createExclusive, isErrno } from "./paths.ts";
 
 interface LockFileContents extends LockHolder {
   token: string;
+  /**
+   * Phase 6, milestone 16: what kind of process holds it, when the taker said (`acquireLock`'s
+   * `by`): the dawgs' host lock tells the app from a terminal's `dawg dawgs host`. At most 32
+   * characters of letters and hyphens; anything else is left out.
+   */
+  by?: string;
 }
 
 const TAKEOVER_STALE_MS = 5000;
@@ -91,6 +97,9 @@ export async function readLockFile(file: string): Promise<LockRead> {
           hostname: parsed.hostname,
           since: parsed.since,
           token: parsed.token,
+          ...(typeof parsed.by === "string" && /^[a-z-]{1,32}$/.test(parsed.by)
+            ? { by: parsed.by }
+            : {}),
         },
       };
     }
@@ -121,12 +130,18 @@ export async function isLocked(file: string): Promise<boolean> {
   return current.kind === "held" && isHolderLive(current.info);
 }
 
-export async function acquireLock(file: string, what: string): Promise<LockHandle> {
+export async function acquireLock(
+  file: string,
+  what: string,
+  /** Phase 6, milestone 16: what kind of process takes it, kept in the lock (`by`). */
+  by?: string,
+): Promise<LockHandle> {
   const mine: LockFileContents = {
     pid: process.pid,
     hostname: hostname(),
     since: new Date().toISOString(),
     token: randomBytes(12).toString("hex"),
+    ...(by === undefined ? {} : { by }),
   };
   const body = `${JSON.stringify(mine)}\n`;
 
@@ -145,7 +160,7 @@ export async function acquireLock(file: string, what: string): Promise<LockHandl
       );
     }
     if (current.kind === "held" && isHolderLive(current.info)) {
-      const { token: _token, ...holder } = current.info;
+      const { token: _token, by: _by, ...holder } = current.info;
       throw new SessionStoreError(
         "locked",
         `${what} is already open in another process (pid ${holder.pid} on ${holder.hostname}, since ${holder.since}). ` +

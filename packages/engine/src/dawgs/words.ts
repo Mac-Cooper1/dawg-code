@@ -683,6 +683,77 @@ export const RUNS = {
 } as const;
 
 /**
+ * Milestone 16: one process runs the dawgs' work with nobody there (./host-lock.ts), and the hold
+ * the Mac's battery puts on it. Every line of `dawg dawgs host` is here too.
+ */
+export const HOSTING = {
+  what: "The dawgs' host",
+  folderNotOwn: (dir: string) =>
+    `${dir} is a link, or not a folder of its own, so no process runs the dawgs' work with nobody there. Put a folder there.`,
+  notAFile: (file: string) =>
+    `${file} is not a regular file, so no process runs the dawgs' work with nobody there. If no dawg-code made it, delete it.`,
+  cannotTake: (file: string, reason: string) =>
+    `${file} could not be taken (${reason}), so no run starts here with nobody watching.`,
+  /** On the roster, for a dawg whose messages wait. */
+  onBattery: "On battery: its messages wait until the Mac is plugged in",
+
+  // `dawg dawgs host`. ------------------------------------------------------------------------------
+  /** Who holds the lock, as the refusal names it. */
+  who: (by: "app" | "terminal" | "other") =>
+    by === "app"
+      ? "dawg-code"
+      : by === "terminal"
+        ? "dawg dawgs host in another terminal"
+        : "Another process",
+  heldBy: (who: string, pid: number, host: string, since: string, file: string) =>
+    `${who} runs the dawgs' work already (process ${pid} on ${host}, since ${since}). Only one process does. If none is running, delete ${file}.`,
+  /** `chat` and `host` with a model file of their own while another process hosts. */
+  noSecondModel: (who: string, pid: number, host: string) =>
+    `${who} is running (process ${pid} on ${host}), and a second copy of the model would not fit in memory beside it. Give a server with --endpoint, or quit it first.`,
+  started:
+    "Running the dawgs' work with nobody there, from this terminal, until Ctrl-C. A line is printed as each run starts and ends.",
+  allPaused: "All dawgs are paused: nothing starts until you resume them.",
+  onBatteryNow: "On battery: nothing starts by itself until the Mac is plugged in.",
+  pluggedIn: "Plugged in: runs start again.",
+  stopping: "Stopping. A run at work stops where it is; messages waiting stay in their inboxes.",
+  runStarted: (time: string, name: string, what: string) => `${time}  ${name}: started, ${what}`,
+  runEnded: (time: string, name: string, outcome: string, what: string) =>
+    `${time}  ${name}: ${outcome}, ${what}`,
+  outcomes: {
+    finished: "finished",
+    "needs-you": "finished, and needs you",
+    failed: "could not finish",
+    limit: "stopped at a limit",
+    stopped: "stopped",
+  },
+  /** What started a run, by where it came from: never what it was asked. */
+  sent: "a message sent from elsewhere",
+  handedOver: (from: string) => `work from ${from}`,
+  job: "a job",
+  trigger: "a trigger",
+  unknownOption: (shown: string) => `There is no option ${shown}. Run dawg dawgs host --help.`,
+} as const;
+
+/** Milestone 16: `dawg dawgs host --help`. */
+export const HOST_HELP = `Usage: dawg dawgs host [model options]
+
+Runs the dawgs' work with nobody there from this terminal, for a Mac with no dawg-code open:
+each message left in a dawg's inbox becomes a run, in the dawg's own folder, under its own
+limits. A line is printed as each run starts and ends: the dawg, what started it, and how it
+ended. Never what it was asked, nor its report, which are in the dawg's activity.
+
+Only one process does this work: it refuses while dawg-code or another terminal does. Ctrl-C
+stops it as quitting dawg-code completely does: a run at work stops where it is, and messages
+waiting stay in their inboxes for next time.
+
+"Pause all" and "Pause on battery" in dawg-code's Settings → Dawgs hold here too.
+
+The model is chosen as dawg chooses it: --endpoint <url>, --model-file <path.gguf>, or the
+endpoint in DAWG_ENDPOINT. A model file is refused while dawg-code is open: a second copy of
+the model would not fit in memory.
+`;
+
+/**
  * Milestone 13: a resting dawg's line on the roster while a report of its waits to be read. Never
  * the report's own words, which are a model's.
  */
@@ -1083,6 +1154,8 @@ Commands:
   chat <handle>             Talk with a dawg in this terminal. dawg dawgs chat --help says more
   send <handle> <message>   Leave a message for a dawg. It works on it while dawg-code is open,
                             with nobody watching. dawg dawgs send --help says more
+  host                      Run the dawgs' work with nobody there from this terminal, for a
+                            Mac with no dawg-code open. dawg dawgs host --help says more
 
 Any command takes --json: the result is printed as JSON, and nothing is asked.
 

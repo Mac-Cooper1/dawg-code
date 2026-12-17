@@ -94,7 +94,9 @@ test("timers in main and the engine host with no window and no Dock icon", async
       dockVisible: await app.evaluate(({ app: electronApp }) => electronApp.dock?.isVisible()),
       main: drift(mainTicks.filter((tick) => tick <= started + minutes * 60_000)),
       engineHost: drift((await hostTicks()).filter((tick) => tick <= started + minutes * 60_000)),
-      control: drift(testTicks.filter((tick) => tick >= started && tick <= started + minutes * 60_000)),
+      control: drift(
+        testTicks.filter((tick) => tick >= started && tick <= started + minutes * 60_000),
+      ),
     };
     await mkdir(path.dirname(out), { recursive: true });
     await writeFile(out, `${JSON.stringify(result, null, 2)}\n`);

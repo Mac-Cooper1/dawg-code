@@ -215,12 +215,12 @@ describe("a run at work when the engine closes", () => {
 });
 
 describe("two processes", () => {
-  it("never both run one message", async () => {
-    h = await startRuns();
+  it("never both run one message: only the host does, and the other takes over when it goes", async () => {
+    // Milestone 16: the other process takes the dawgs' host lock first, as `dawg dawgs host` does.
+    h = await startRuns({ start: false, hostCheckMs: 60_000 });
     const rex = await h.make();
     const scout = await h.make({ name: "Scout", role: "Scout", description: "Finds things." });
-    const replies = Array.from({ length: 12 }, () => text("Done."));
-    h.mock.addReplies(...replies);
+    h.mock.addReplies(...Array.from({ length: 13 }, () => text("Done.")));
     // Messages wait before either process looks.
     const inbox = new DawgInbox({ store: h.engine.dawgs.store, dataRoot: h.storeRoot });
     const sent: string[] = [];
@@ -231,7 +231,7 @@ describe("two processes", () => {
     }
     const child = spawn(
       process.execPath,
-      [PROCESS, h.storeRoot, h.home, JSON.stringify(h.mock.endpoint), "400"],
+      [PROCESS, h.storeRoot, h.home, JSON.stringify(h.mock.endpoint), "1500"],
       { stdio: ["ignore", "pipe", "inherit"] },
     );
     let said = "";
@@ -239,16 +239,19 @@ describe("two processes", () => {
       said += String(chunk);
     });
     const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
-    // This process runs them too, meanwhile.
+    await vi.waitFor(() => expect(said).toContain("hosting"), { timeout: 15_000 });
+    // This process starts its runner meanwhile, and is not the host.
+    h.engine.runner.start();
+    await vi.waitFor(async () =>
+      expect(await h.engine.runner.hostInfo()).toMatchObject({
+        here: false,
+        holder: { pid: child.pid, by: "terminal" },
+      }),
+    );
+    // Looks here start nothing while the other process hosts.
     await h.engine.runner.look();
     expect(await exited).toBe(0);
     expect(said).toContain("done");
-    for (const id of [rex, scout]) {
-      const until = Date.now() + 15_000;
-      while ((await activityOf(h, id)).length < 6 && Date.now() < until) {
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-    }
     const lines = [...(await activityOf(h, rex)), ...(await activityOf(h, scout))];
     expect(lines.map((line) => line.runId).sort()).toEqual([...sent].sort());
     expect(lines.every((line) => line.report.outcome === "finished")).toBe(true);
@@ -259,6 +262,15 @@ describe("two processes", () => {
     ].filter((name) => name.endsWith(".jsonl"));
     expect(runs).toHaveLength(12);
     expect(h.mock.chatRequests.filter((r) => r.lane === "main")).toHaveLength(12);
+
+    // The other process let go as it closed: this one hosts now, though it looks only once a
+    // minute, and runs what is sent next.
+    await vi.waitFor(async () => expect((await h.engine.runner.hostInfo()).here).toBe(true), {
+      timeout: 10_000,
+    });
+    const next = await h.engine.runner.send(rex, "One more.");
+    const line = await reportOf(h, rex, next.runId);
+    expect(line.report.outcome).toBe("finished");
   });
 
   it("hold one dawg's inbox one at a time", async () => {
