@@ -1,3 +1,4 @@
+import type { SessionSummary } from "@dawg/protocol";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,7 @@ import {
   sampleComposer,
 } from "../app/testing.tsx";
 import { setBridgeForTests } from "../bridge/index.ts";
+import { makeSummary } from "../state/__fixtures__/streams.ts";
 import type { ComposerView, ConnectionState } from "../state/types.ts";
 import { THEMES } from "../test/render.tsx";
 import { ComposerContainer } from "./ComposerContainer.tsx";
@@ -77,6 +79,24 @@ describe.each(THEMES)("ComposerContainer (%s)", (theme) => {
       store,
     });
     expect(container).toBeEmptyDOMElement();
+  });
+
+  // Phase 6, milestone 14: "Send to a dawg…" beside Send, in a coding session alone.
+  it("offers Send to a dawg in a coding session, and never in a group chat", () => {
+    resetTestViews({ composer: { fix: sampleComposer() } });
+    const shown = (summary: Partial<SessionSummary>) => {
+      const { store } = createTestStore((base) => ({
+        connection: READY,
+        sessions: { fix: { ...base.sessions.fix, summary: makeSummary("fix", summary) } as never },
+      }));
+      const rendered = renderWithStore(<ComposerContainer sessionId="fix" />, { theme, store });
+      const found = screen.queryByRole("button", { name: "More ways to send" }) !== null;
+      rendered.unmount();
+      return found;
+    };
+    expect(shown({})).toBe(true);
+    expect(shown({ group: { id: "g-release1", pause: null } })).toBe(false);
+    expect(shown({ dawg: { id: "d-rex00001", main: true } })).toBe(false);
   });
 
   it("keeps the draft in the store and submits it for the session", async () => {

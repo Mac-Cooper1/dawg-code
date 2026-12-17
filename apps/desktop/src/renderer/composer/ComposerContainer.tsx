@@ -54,10 +54,11 @@ export function ComposerContainer(props: {
       state.sessions[sessionId]?.schedules?.tasks.find((task) => task.loop === "self-paced")?.id ??
       null,
   );
-  // Phase 6, milestone 14: a coding session's words can go to a dawg instead.
+  // Phase 6, milestone 14: a coding session's words can go to a dawg instead; a group chat's
+  // never (it has no dawg of its own either).
   const coding = useAppStore((state) => {
     const summary = state.sessions[sessionId]?.summary;
-    return summary !== undefined && isCoding(summary);
+    return summary !== undefined && isCoding(summary) && summary.group === undefined;
   });
   const actions = useActions();
   // What the session's MCP servers offer: resources for `@`, prompts for `/` (servers connect
