@@ -5084,12 +5084,8 @@ export class SessionRuntime {
           : this.#ask(request, turnId, signal);
       },
       restoredPermission: (toolCallId) => {
-        // Phase 6, milestone 6 (review): a first-handoff card is the tool's own, raised in it,
-        // not a permission for the call: DawgSend takes its answer itself.
-        const kept = this.#restoredAsks.get(toolCallId)?.ask;
-        if (kept?.kind === "permission" && kept.request.dawgGrant !== undefined) return null;
-        // Phase 6, milestone 9: a dawg's proposal is its own tool's to bring back (askThePerson).
-        if (isProposal(this.#restoredAsks.get(toolCallId)?.ask)) return null;
+        // Phase 6: a card a tool raises itself is no permission for a call of that id.
+        if (raisedByItsTool(this.#restoredAsks.get(toolCallId)?.ask)) return null;
         const restored = this.#takeRestored("permission", toolCallId);
         if (restored === null || restored.ask.kind !== "permission") return null;
         return {
@@ -6029,6 +6025,18 @@ export class SessionRuntime {
   static readSidecar(sessionDir: string): Promise<Sidecar | null> {
     return readSidecar(sessionDir);
   }
+}
+
+/**
+ * Phase 6: whether a request brought back after a restart is a card its tool raised itself, which
+ * no call takes as the answer to a permission by its id: a first-handoff card (milestone 6:
+ * DawgSend takes its answer itself), a dawg's proposal (milestone 9), and (milestone 14, review) a
+ * coding session's card for a Workflow's step to a dawg, whose id a model's own call may give.
+ */
+export function raisedByItsTool(ask: PendingRequest | undefined): boolean {
+  if (ask?.kind === "permission" && ask.request.dawgGrant !== undefined) return true;
+  if (ask?.kind === "permission" && ask.request.dawgStep !== undefined) return true;
+  return isProposal(ask);
 }
 
 /**
