@@ -328,7 +328,10 @@ session in the teammate's folder that no connection opens.
   the run ends, the sender's idle chat is woken: `turn.started` with `wake` and `dawgWake`, the
   teammate, whose report is the note before that turn's prompt.
 - *Added*, milestone 14: a Workflow's step handed to a dawg (`agent()`'s `dawg`) is a run of the
-  dawg's, shown with its run as `WorkflowAgent.dawg`, `agentId` null and `sessionId` the run's.
+  dawg's, shown with its run as `WorkflowAgent.dawg`, `agentId` null and `sessionId` the run's. In
+  a coding session the first step to each dawg raises `request.dawgStep` (`{to, message}`), which
+  only the person answers, for the rest of the session; that run's `dawgRun` is
+  `{cause: "send", from: null, workflow: {sessionId}}`, told apart from "Send to a dawg…".
 
 ### Group chats
 

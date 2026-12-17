@@ -373,6 +373,11 @@ export class DawgHandoffs {
   readonly #chains = new Map<string | null, Promise<Chain>>();
   #next = 1;
   #closing = false;
+  /**
+   * Milestone 14 (review): in a coding session, the dawgs the person let its workflows hand steps
+   * to, for the rest of the session.
+   */
+  readonly #stepsAllowed = new Set<string>();
   /** Milestone 14: the rows of handoffs that did not wait whose runs are followed, by row. */
   readonly #following = new Map<string, () => void>();
   /**
@@ -602,7 +607,14 @@ export class DawgHandoffs {
     if (teammate.paused) return text(HANDOFFS.paused(teammate.name));
     const notes: string[] = [];
     let consent: Consent = "grant";
-    // Milestone 14: a coding session's Workflow is the person's own, and needs no grant.
+    // Milestone 14: a coding session's Workflow is the person's own, and needs no grant. Review:
+    // the model writes it, so its first step to each dawg asks the person, on a card of its own.
+    if (sender === null && call.step !== null && !this.#stepsAllowed.has(teammate.id)) {
+      const allowed = await this.#askStep(chain, teammate, message, call);
+      if (allowed !== null) return text(allowed);
+      if (chain.dawgs.has(teammate.id)) return text(HANDOFFS.twice(teammate.name));
+      if (chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most));
+    }
     if (sender !== null && !mayHandTo(sender, teammate.id)) {
       const allowed = await this.#askGrant(chain, sender, teammate, message, call, notes);
       if (allowed !== null) return text(allowed);
@@ -768,6 +780,46 @@ export class DawgHandoffs {
         notes.push(HANDOFFS.grantNotSaved(teammate.name));
       }
     }
+    return null;
+  }
+
+  /**
+   * Milestone 14 (review): a coding session's Workflow hands a step to a dawg for the first time in
+   * the session. Its card is raised here, outside the permission check, as the first-handoff card
+   * is: no rule, hook, mode or auto mode's check sees it. Null when the person let it go ahead.
+   */
+  async #askStep(
+    chain: Chain,
+    teammate: DawgRecord,
+    message: string,
+    call: Call,
+  ): Promise<string | null> {
+    const host = this.#host;
+    const { target } = chain;
+    if (!target.canAsk()) return NO_WAIT.stepNoOneToAsk(teammate.name);
+    // A mode that asks nobody raises no card, which would hold the workflow with no limit.
+    if (target.mode() === "dontAsk") return NO_WAIT.stepDontAsk(teammate.name);
+    const request: PermissionRequest = {
+      requestId: host.newId("request"),
+      toolCallId: call.toolCallId,
+      toolName: "Workflow",
+      input: { dawg: teammate.handle, message },
+      title: NO_WAIT.stepCardTitle(labelOf(teammate)),
+      reason: NO_WAIT.stepCardWhy(teammate.name),
+      suggestions: [],
+      dawgStep: { to: labelOf(teammate), message: askedText(message) },
+    };
+    let answer: PermissionResponse;
+    try {
+      answer = await target.ask(request, call.signal, chain.turnId);
+    } catch {
+      return HANDOFFS.stopped(teammate.name);
+    }
+    if (answer.behavior === "deny") {
+      return NO_WAIT.stepRefused(teammate.name, visibleLine(answer.message ?? "", 2000));
+    }
+    // Rules and a changed input are no part of this answer: it lets this dawg take steps.
+    this.#stepsAllowed.add(teammate.id);
     return null;
   }
 
@@ -973,9 +1025,10 @@ export class DawgHandoffs {
     const step = ctx.step;
     // Milestone 14: a coding session's Workflow is no dawg's: its step is sent, by nobody named.
     const from = sender === null ? null : labelOf(sender);
+    // Review: a coding session's workflow is told apart from the person's own "Send to a dawg…".
     const sent: DawgRun =
       from === null
-        ? { cause: "send", from: null }
+        ? { cause: "send", from: null, workflow: { sessionId: host.sessionId } }
         : { cause: "handoff", from: { ...from, sessionId: host.sessionId } };
     const asked = askedText(message);
     // Milestone 12: its run is a run, under the teammate's budgets: its day and its home first.

@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { AutoModeCheckSchema } from "./auto-mode.ts";
 import { SessionGroupSchema } from "./dawg-group-fields.ts";
-import { DawgHandoffAskSchema, DawgLabelSchema } from "./dawg-handoffs.ts";
+import { DawgHandoffAskSchema, DawgLabelSchema, DawgStepAskSchema } from "./dawg-handoffs.ts";
 import { DawgEditProposalSchema, DawgProposalSchema } from "./dawg-proposals.ts";
 import {
   EditDiagnosticsSchema,
@@ -333,6 +333,11 @@ export const PermissionRequestSchema = z.object({
    * Only the person answers it; "always" keeps the grant in the sender's record.
    */
   dawgGrant: DawgHandoffAskSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 14, review): a Workflow of a coding session hands a step to a dawg
+   * for the first time in the session (dawg-handoffs.ts).
+   */
+  dawgStep: DawgStepAskSchema.optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 

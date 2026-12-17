@@ -79,6 +79,11 @@ export const DawgRunSchema = z.object({
   cause: DawgRunCauseSchema,
   /** The dawg whose handoff it is, and the session that waits for the answer. Null for no dawg. */
   from: DawgLabelSchema.extend({ sessionId: z.string().min(1) }).nullable(),
+  /**
+   * Added (milestone 14, review): sent by a step of a Workflow in a coding session, that session:
+   * with `cause` "send", told apart from the person's own "Send to a dawg…".
+   */
+  workflow: z.object({ sessionId: z.string().min(1) }).optional(),
 });
 export type DawgRun = z.infer<typeof DawgRunSchema>;
 
@@ -117,6 +122,18 @@ export const DawgHandoffAskSchema = z.object({
   message: z.string().max(DAWG_CHAIN_LIMITS.askedCharacters + 1),
 });
 export type DawgHandoffAsk = z.infer<typeof DawgHandoffAskSchema>;
+
+/**
+ * Added (milestone 14, review): `PermissionRequest.dawgStep`: a Workflow of a coding session hands
+ * a step to this dawg for the first time in the session. Answered allow (for that dawg, for the
+ * rest of the session) or deny; no rule, hook, mode or check answers it.
+ */
+export const DawgStepAskSchema = z.object({
+  to: DawgLabelSchema,
+  /** The step's words, cut at `askedCharacters`. */
+  message: z.string().max(DAWG_CHAIN_LIMITS.askedCharacters + 1),
+});
+export type DawgStepAsk = z.infer<typeof DawgStepAskSchema>;
 
 /** The teammates a dawg may hand work to: every other dawg, or these, by id. */
 export const DawgHandoffGrantSchema = z.union([z.literal("all"), z.array(DawgIdField)]);

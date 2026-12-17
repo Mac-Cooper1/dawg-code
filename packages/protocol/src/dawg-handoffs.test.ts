@@ -212,3 +212,24 @@ describe("handoffs that do not wait (milestone 14)", () => {
     expect(WorkflowAgentSchema.parse(plain).dawg).toBeUndefined();
   });
 });
+
+describe("a coding session's Workflow step to a dawg (milestone 14, review)", () => {
+  it("asks on a card of its own, and its run says it was a workflow's", () => {
+    const request = {
+      requestId: "q1",
+      toolCallId: "wf-1-dawg-0",
+      toolName: "Workflow",
+      input: { dawg: "scout", message: "Find the date." },
+      title: "Let this session's workflow hand work to Scout (@scout)?",
+      reason: "A workflow the model wrote here hands a step to Scout.",
+      suggestions: [],
+      dawgStep: { to: { ...scout, handle: "scout" }, message: "Find the date." },
+    };
+    expect(PermissionRequestSchema.parse(request).dawgStep?.to.name).toBe("Scout");
+    const run = { cause: "send", from: null, workflow: { sessionId: "s-coding" } };
+    expect(DawgRunSchema.parse(run).workflow?.sessionId).toBe("s-coding");
+    // The person's own "Send to a dawg…" is as it was: no new cause.
+    expect(DawgRunSchema.parse({ cause: "send", from: null }).workflow).toBeUndefined();
+    expect(DawgRunSchema.safeParse({ ...run, workflow: { sessionId: "" } }).success).toBe(false);
+  });
+});
