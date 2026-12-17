@@ -374,7 +374,14 @@ export const NO_DAWGS: DawgsState = {
   servers: null,
   runs: {},
   // As dawg-activity.ts's `NO_ACTIVITY`, which this module cannot import: it reads the reducer.
-  activity: { listed: {}, open: {}, transcripts: {}, pauseAll: null, pauseProblem: null },
+  activity: {
+    listed: {},
+    open: {},
+    transcripts: {},
+    pauseAll: null,
+    settingsProblem: null,
+    defaults: null,
+  },
 };
 
 function byRunId(list: readonly DawgRunInfo[]): Record<string, DawgRunInfo> {

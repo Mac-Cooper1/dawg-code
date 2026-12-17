@@ -111,3 +111,23 @@ describe.each(THEMES)("the Activity view (%s)", (theme) => {
     expect(runs("Rex")).toBeInTheDocument();
   });
 });
+
+describe("a run's title (review)", () => {
+  it("is cut whole characters at a time", async () => {
+    const { titleOf } = await import("./run-format.ts");
+    const run = (asked: string) => ({ asked }) as Parameters<typeof titleOf>[0];
+    const title = titleOf(run("👨‍👩‍👧‍👦".repeat(250)));
+    expect([...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(title)]).toHaveLength(
+      200,
+    );
+    expect(title.endsWith("👨‍👩‍👧‍👦…")).toBe(true);
+    expect(titleOf(run("\n  Short.\nMore."))).toBe("Short.");
+  });
+
+  it("says what started a message that nobody typed in a chat", async () => {
+    const { REPORT_WORDS } = await import("./report-words.ts");
+    expect(REPORT_WORDS.sentBy("send")).toBe("Sent from elsewhere");
+    expect(REPORT_WORDS.sentBy("job")).toBe("From a job");
+    expect(REPORT_WORDS.sentBy("trigger")).toBe("From a trigger");
+  });
+});

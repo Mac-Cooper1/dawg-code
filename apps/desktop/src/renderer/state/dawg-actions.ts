@@ -28,6 +28,7 @@ import {
   type SessionId,
   type SessionSnapshot,
 } from "@dawg/protocol";
+import { REPORT_WORDS } from "../dawgs/report-words.ts";
 import { WORDS } from "../dawgs/words.ts";
 import { type ActivityActions, createActivityRuntime } from "./dawg-activity.ts";
 import { createMemoryRuntime, type MemoryActions } from "./dawg-memory.ts";
@@ -156,6 +157,10 @@ export interface DawgRuntimeDeps {
   sentence(error: unknown): string;
   /** The system's folder picker; null when the person cancelled. */
   chooseFolder(title: string): Promise<string | null>;
+  /** Milestone 13 (review): whether the person can see the window now. Default: they can. */
+  looking?(): boolean;
+  /** Milestone 13 (review): a dawg is gone, from any window or process. */
+  forgotten?(dawgId: string): void;
 }
 
 export interface DawgRuntime {
@@ -169,6 +174,9 @@ export interface DawgRuntime {
   showChat(dawgId: string, chatId: SessionId): void;
   /** Sessions that are gone: a chat that shows says so rather than opening another. */
   chatsGone(ids: readonly SessionId[]): void;
+  /** Milestone 13 (review): the window came forward: what shows is looked at, the settings read. */
+  cameForward(): void;
+  dispose(): void;
 }
 
 export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
@@ -242,6 +250,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       return place.dawgId in dawgs.dawgs ? { dawgId: place.dawgId, page: place.page } : null;
     },
     notice: (text) => deps.notice(text, "error"),
+    looking: () => deps.looking?.() ?? true,
+    pauseFailed: (why) => REPORT_WORDS.pauseFailed(why),
   });
   const changeForm = (next: (form: NewDawgForm) => NewDawgForm) =>
     change((state) => (state.form === null ? state : { ...state, form: next(state.form) }));
@@ -280,10 +290,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       change((state) => ({ ...state, phase: "failed", problem: sentence(list.reason) }));
       return;
     }
-    // Milestone 13: "Pause all", and the runs listed again where they show.
-    activity.reconnected(
-      settings.status === "fulfilled" ? settings.value.settings.pauseAll === true : null,
-    );
+    // Milestone 13: "Pause all", the defaults, and the runs listed again where they show.
+    activity.reconnected(settings.status === "fulfilled" ? settings.value : null);
     const events = early;
     early = null;
     change((state) =>
@@ -927,6 +935,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       }
       // Milestone 13: a run moved on, or its dawg did.
       activity.heard(event);
+      // Review: a dawg gone is muted no longer.
+      if (event.event === "dawg.removed") deps.forgotten?.(event.payload.dawgId);
       leaveGone(before);
       if (!("dawgId" in event.payload)) return;
       const { dawgId } = event.payload;
@@ -934,6 +944,11 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     },
     follow,
     showChat,
+    cameForward() {
+      follow();
+      void activity.readSettings();
+    },
+    dispose: () => activity.dispose(),
     chatsGone(ids) {
       const { layout, dawgs } = get();
       const { place } = layout.dawgs;

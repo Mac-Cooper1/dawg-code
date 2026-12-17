@@ -13,10 +13,13 @@ import styles from "./SentMessage.module.css";
 
 export const SentMessage = memo(function SentMessage({ item }: { item: UserMessageItem }) {
   return (
-    <article className={styles.message} aria-label={REPORT_WORDS.sentFirst}>
+    <article
+      className={styles.message}
+      aria-label={REPORT_WORDS.sentFirstBy(item.sentFrom ?? "send")}
+    >
       <p className={styles.header}>
-        <Icon name="send" size={12} />
-        <span>{REPORT_WORDS.sent}</span>
+        <Icon name={item.sentFrom === "send" ? "send" : "clock"} size={12} />
+        <span>{REPORT_WORDS.sentBy(item.sentFrom ?? "send")}</span>
       </p>
       {item.text !== "" && <p className={styles.text}>{withInlineCode(visibleText(item.text))}</p>}
     </article>

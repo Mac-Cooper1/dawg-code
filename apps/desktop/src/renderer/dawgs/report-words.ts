@@ -55,6 +55,23 @@ export const REPORT_WORDS = {
   sent: "Sent from elsewhere",
   sentLong: "Sent from elsewhere: the command line, a program, or a coding session",
   sentFirst: "This was sent from elsewhere, not typed in a chat",
+  /** Review: a run's first message by what started it, never as typed in a chat. */
+  sentBy: (cause: DawgRunInfo["run"]["cause"]) =>
+    cause === "job"
+      ? "From a job"
+      : cause === "trigger"
+        ? "From a trigger"
+        : cause === "handoff"
+          ? "Handed over by a teammate"
+          : "Sent from elsewhere",
+  sentFirstBy: (cause: DawgRunInfo["run"]["cause"]) =>
+    cause === "job"
+      ? "This came from a job, not typed in a chat"
+      : cause === "trigger"
+        ? "This came from a trigger, not typed in a chat"
+        : cause === "handoff"
+          ? "This was handed over by a teammate, not typed in a chat"
+          : "This was sent from elsewhere, not typed in a chat",
   fromDawg: (name: string) => `From ${name}`,
   handedOver: (name: string) => `Handed over by ${name}`,
   job: "Job",
@@ -101,6 +118,11 @@ export const REPORT_WORDS = {
   muted: "Notifications muted",
 
   // Pause all. ------------------------------------------------------------------------------------
+  /** Review: said in a notice, wherever it was asked from. */
+  pauseFailed: (why: string) => `“Pause all” could not be changed. ${why}`,
+  /** Review: the Dawgs settings cannot be read, so the engine runs nothing alone. */
+  settingsProblem: "Nothing runs with nobody watching",
+  settingsProblemShort: "The Dawgs settings cannot be read",
   pauseAll: "Pause all",
   resumeAll: "Resume all",
   pauseAllDawgs: "Pause all dawgs",

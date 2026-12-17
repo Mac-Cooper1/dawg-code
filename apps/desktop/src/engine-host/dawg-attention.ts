@@ -19,7 +19,7 @@ import {
   type RosterEvent,
   type Transport,
 } from "@dawg/protocol";
-import { DAWG_NOTICE_WORDS, type DawgNotice } from "../shared/dawg-notices.ts";
+import { DAWG_NOTICE_WORDS, type DawgNotice, DawgNoticeSchema } from "../shared/dawg-notices.ts";
 import type { HostToMain } from "../shared/engine-host-messages.ts";
 
 export interface DawgAttentionOptions {
@@ -100,14 +100,28 @@ export function noticeOfNeed(dawg: Pick<Dawg, "id" | "name">, waiting: string | 
   };
 }
 
+/** Review: runs whose status is kept, at most; more than any dawg-code has at work or in reports. */
+export const KEPT_STATUSES = 2000;
+
 export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
   const [clientEnd, engineEnd] = createMemoryTransportPair();
   options.connect(engineEnd);
   const client = createClient(clientEnd, { timeoutMs: 0 });
   /** Each dawg as last told: its name and whether it needs the person. */
   const dawgs = new Map<string, { name: string; needs: boolean }>();
-  /** Each run's status as last told, and the run of each dawg that waits on the person. */
+  /**
+   * Each run's status as last told, the latest `KEPT_STATUSES` of them (review: not for ever), and
+   * the run of each dawg that waits on the person.
+   */
   const statuses = new Map<string, DawgRunInfo["status"]>();
+  const keep = (runId: string, status: DawgRunInfo["status"]) => {
+    statuses.delete(runId);
+    statuses.set(runId, status);
+    for (const oldest of statuses.keys()) {
+      if (statuses.size <= KEPT_STATUSES) break;
+      statuses.delete(oldest);
+    }
+  };
   const waiting = new Map<string, string>();
   let started = false;
   let closed = false;
@@ -122,7 +136,13 @@ export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
     options.send({ type: "dawg-attention", count });
   };
   const notify = (notice: DawgNotice | null) => {
-    if (notice !== null && !closed) options.send({ type: "dawg-notice", ...notice });
+    if (notice === null || closed) return;
+    // Review: checked as main will check it, so none is dropped there without a word.
+    if (!DawgNoticeSchema.safeParse(notice).success) {
+      options.log(`A notification for ${notice.dawgId} was not sent: it is not one main takes.`);
+      return;
+    }
+    options.send({ type: "dawg-notice", ...notice });
   };
 
   const heard = (event: RosterEvent) => {
@@ -139,7 +159,7 @@ export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
     if (event.event === "dawg.run.updated") {
       const { run } = event.payload;
       const before = statuses.get(run.runId);
-      statuses.set(run.runId, run.status);
+      keep(run.runId, run.status);
       if (run.status === "waiting") waiting.set(run.dawgId, run.runId);
       else if (waiting.get(run.dawgId) === run.runId) waiting.delete(run.dawgId);
       // Told once, as it ends: a mark of it read later says nothing.

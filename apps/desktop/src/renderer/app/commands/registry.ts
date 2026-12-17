@@ -455,7 +455,11 @@ const DAWGS: Command[] = [
     title: REPORT_WORDS.pauseAllDawgs,
     group: "Dawgs",
     keywords: ["stop", "runs", "hold", "helpers"],
-    when: (state) => !isFirstRun(state) && state.dawgs.activity.pauseAll === false,
+    // Review: with Dawgs settings that cannot be read, why it cannot be changed.
+    when: (state) =>
+      isFirstRun(state) || state.dawgs.activity.pauseAll !== false
+        ? false
+        : (state.dawgs.activity.settingsProblem ?? true),
     run: ({ actions }) => run(actions.setPauseAll(true)),
   },
   {
@@ -463,7 +467,10 @@ const DAWGS: Command[] = [
     title: REPORT_WORDS.resumeAllDawgs,
     group: "Dawgs",
     keywords: ["start", "runs", "unpause", "helpers"],
-    when: (state) => !isFirstRun(state) && state.dawgs.activity.pauseAll === true,
+    when: (state) =>
+      isFirstRun(state) || state.dawgs.activity.pauseAll !== true
+        ? false
+        : (state.dawgs.activity.settingsProblem ?? true),
     run: ({ actions }) => run(actions.setPauseAll(false)),
   },
   {

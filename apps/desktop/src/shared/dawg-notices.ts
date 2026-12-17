@@ -12,22 +12,43 @@
  *
  * Shared by the engine host, which decides, and main, which shows; it imports nothing from Node.
  */
+import { visibleLine } from "@dawg/protocol";
 import { z } from "zod";
 
+/** Review: a name says at most this many characters as a person counts them, and code units. */
+const NAME_GRAPHEMES = 64;
+const NAME_UNITS = 160;
+
+/**
+ * Review: a dawg's name as a notification says it: written out, on one line, and cut whole
+ * characters at a time, so the longest name a dawg may have still fits the notice.
+ */
+export function noticeName(name: string): string {
+  const line = visibleLine(name);
+  const segments = [...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(line)];
+  let kept = "";
+  for (const [index, { segment }] of segments.entries()) {
+    if (index >= NAME_GRAPHEMES || kept.length + segment.length > NAME_UNITS) return `${kept}…`;
+    kept += segment;
+  }
+  return kept;
+}
+
 export const DAWG_NOTICE_WORDS = {
-  finished: (name: string, what: string) => `${name} finished: ${what}`,
-  needsYou: (name: string) => `${name} needs you`,
-  failed: (name: string) => `${name} failed`,
+  finished: (name: string, what: string) => `${noticeName(name)} finished: ${what}`,
+  needsYou: (name: string) => `${noticeName(name)} needs you`,
+  failed: (name: string) => `${noticeName(name)} failed`,
   report: "Its report is in Activity.",
   leftSomething: (name: string) =>
-    `A run of ${name}’s left something for you. Its report is in Activity.`,
-  atLimit: (name: string) => `A run of ${name}’s stopped at a limit. Its report is in Activity.`,
-  waits: (name: string) => `A run of ${name}’s waits for you. Answer it in Activity.`,
-  chatWaits: (name: string) => `${name} waits for you.`,
+    `A run of ${noticeName(name)}’s left something for you. Its report is in Activity.`,
+  atLimit: (name: string) =>
+    `A run of ${noticeName(name)}’s stopped at a limit. Its report is in Activity.`,
+  waits: (name: string) => `A run of ${noticeName(name)}’s waits for you. Answer it in Activity.`,
+  chatWaits: (name: string) => `${noticeName(name)} waits for you.`,
   why: "Its report says why, in Activity.",
   /** What a run was, by where it came from. */
   sent: "a message sent from elsewhere",
-  handedOver: (from: string) => `work from ${from}`,
+  handedOver: (from: string) => `work from ${noticeName(from)}`,
   job: "a job",
   trigger: "a trigger",
 } as const;

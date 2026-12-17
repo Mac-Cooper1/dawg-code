@@ -1263,14 +1263,21 @@ const REACH: Record<MethodName, Reach> = {
   "dawg.setSettings": {
     wire: [
       { action: "moveDawg", setup: team, call: (a) => a.moveDawg(REX, 2) },
-      // Milestone 13: "Pause all", from the roster, All dawgs, Settings and the palette.
+      // Milestone 13: "Pause all", from the roster, All dawgs, Settings and the palette; the
+      // default limits from Settings → Dawgs.
       { action: "setPauseAll", setup: team, call: (a) => a.setPauseAll(true) },
+      {
+        action: "setDawgDefaults",
+        setup: team,
+        call: (a) => a.setDawgDefaults({ runsPerDay: 20 }),
+      },
     ],
     components: [
       { file: "dawgs/Roster.tsx", action: "moveDawg" },
       { file: "dawgs/Roster.tsx", action: "setPauseAll" },
       { file: "dawgs/AllDawgs.tsx", action: "setPauseAll" },
       { file: "settings/DawgsPage.tsx", action: "setPauseAll" },
+      { file: "settings/DawgsPage.tsx", action: "setDawgDefaults" },
     ],
   },
   "dawg.setPicture": {

@@ -260,3 +260,33 @@ describe("with no window, on the mock engine's team alone", () => {
     });
   });
 });
+
+describe("a long name (review)", () => {
+  it("is cut whole characters at a time, so main takes every notification", async () => {
+    const { checkDawgLine } = await import("@dawg/protocol");
+    const { HostToMainSchema } = await import("../shared/engine-host-messages.ts");
+    const { noticeOfNeed } = await import("./dawg-attention.ts");
+    const kiss = "🧑🏻‍❤️‍💋‍🧑🏼";
+    for (const name of [kiss.repeat(40), "👨‍👩‍👧‍👦".repeat(30), "🇺🇸".repeat(40), "R".repeat(64)]) {
+      expect(checkDawgLine(name, 64).ok).toBe(true);
+      const notices = [
+        noticeOfNeed({ id: "d-0123abcd", name }, "r-0123456789ab"),
+        noticeOfEnd(name, ended({ report: report("finished") })),
+      ];
+      for (const notice of notices) {
+        expect(HostToMainSchema.safeParse({ type: "dawg-notice", ...notice }).success).toBe(true);
+        // Never half a character: the title holds only whole ones of the name.
+        expect(notice?.title.includes("�")).toBe(false);
+      }
+    }
+    // A short name is said whole.
+    expect(noticeOfEnd("Rex", ended({ report: report("failed") }))?.title).toBe("Rex failed");
+  });
+});
+
+describe("what the engine host keeps of runs (review)", () => {
+  it("is the latest runs' statuses only, and still tells each end once", async () => {
+    const { KEPT_STATUSES } = await import("./dawg-attention.ts");
+    expect(KEPT_STATUSES).toBeGreaterThanOrEqual(200);
+  });
+});

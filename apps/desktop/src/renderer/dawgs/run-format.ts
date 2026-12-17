@@ -52,9 +52,17 @@ export function whenOf(run: DawgRunInfo): number {
   return run.startedAt ?? run.sentAt;
 }
 
-/** The first line of what it was asked, for its title. */
+/** The longest title, in characters as a person counts them. */
+const TITLE_GRAPHEMES = 200;
+
+/** The first line of what it was asked, for its title; review: cut whole characters at a time. */
 export function titleOf(run: DawgRunInfo): string {
   const first = run.asked.split("\n").find((line) => line.trim() !== "") ?? run.asked;
   const line = first.trim();
-  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
+  const segments = [...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(line)];
+  if (segments.length <= TITLE_GRAPHEMES) return line;
+  return `${segments
+    .slice(0, TITLE_GRAPHEMES - 1)
+    .map(({ segment }) => segment)
+    .join("")}…`;
 }

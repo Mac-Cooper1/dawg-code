@@ -285,6 +285,17 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     notice,
     sentence,
     chooseFolder: (title) => bridge.dialogs.chooseFolder({ title }),
+    // Milestone 13 (review): a report shows as read only while the person can see it.
+    looking: () =>
+      typeof document === "undefined" ||
+      (document.visibilityState === "visible" && document.hasFocus()),
+    // Milestone 13 (review): a dawg gone is muted no longer.
+    forgotten: (dawgId) => {
+      const muted = get().settings.mutedDawgs;
+      if (muted.includes(dawgId)) {
+        void updateSettings({ mutedDawgs: muted.filter((id) => id !== dawgId) });
+      }
+    },
   });
 
   function applyInputs(inputs: ReducerInput[]): void {
@@ -1352,6 +1363,14 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         remember: (projectSetupNoticed) => updateSettings({ projectSetupNoticed }),
       }),
     );
+    // Milestone 13 (review): the window came forward: a run that shows is read now, and the Dawgs
+    // settings again, which another process may have changed.
+    const cameForward = () => dawgs.cameForward();
+    globalThis.addEventListener?.("focus", cameForward);
+    unsubscribe.push(() => {
+      globalThis.removeEventListener?.("focus", cameForward);
+      dawgs.dispose();
+    });
     // The window is going (quit, or closed): the last keystrokes are saved now, not after the delay.
     const flushOnHide = () => saver.flush();
     globalThis.addEventListener?.("pagehide", flushOnHide);
