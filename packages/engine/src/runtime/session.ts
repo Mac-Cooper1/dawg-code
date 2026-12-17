@@ -682,6 +682,13 @@ export class SessionRuntime {
   #planApprovedInto: PermissionMode | null = null;
   /** Notes waiting for a safe point. */
   #queuedNotes: SystemNote[] = [];
+  /**
+   * Phase 6, milestone 14 (review): a queued note holds text from outside (a teammate's report, a
+   * background subagent's or a workflow's result), which marks the turn it enters.
+   */
+  #outsideQueued = false;
+  /** Phase 6, milestone 14 (review): the next turn starts holding text from outside. */
+  #outsideAtStart = false;
 
   #usage: UsageTracker;
   /** Where the last request's reported size applies: later messages are estimated. */
@@ -1928,6 +1935,8 @@ export class SessionRuntime {
             input: { name: call.name, ...(call.args === undefined ? {} : { args: call.args }) },
           };
     this.#groupLinesFromTeammates = options.dawgGroup?.teammates === true;
+    // Phase 6, milestone 14 (review): a wake starts holding what woke it, text from outside.
+    if (options.wake === true) this.#outsideAtStart = true;
     void this.#runTurn(turnId, controller, startedAt, undefined, seed).finally(release);
     return { turnId };
   }
@@ -1968,7 +1977,10 @@ export class SessionRuntime {
     // Milestone 7: so has a member's whose lines hold a teammate's.
     const teammates = this.#groupLinesFromTeammates;
     this.#groupLinesFromTeammates = false;
-    this.#confined?.turnStarts(resume !== undefined || this.#run !== null || teammates);
+    // Milestone 14 (review): and a turn a note from outside came with, or a wake, has.
+    const heard = this.#outsideAtStart;
+    this.#outsideAtStart = false;
+    this.#confined?.turnStarts(resume !== undefined || this.#run !== null || teammates || heard);
     // Round 7 follow-up: the answer this turn owes, if the session has an output schema.
     if (this.#output !== null) {
       const started = this.#output.startTurn({ ...process.env, ...this.#settings.env });
@@ -3987,6 +3999,13 @@ export class SessionRuntime {
     while (this.#queuedNotes.length > 0) {
       await this.#appendNote(this.#queuedNotes.shift() as SystemNote);
     }
+    // Phase 6, milestone 14 (review): what came from outside in them marks the turn they enter: the
+    // one at work past its start, else the next.
+    if (this.#outsideQueued) {
+      this.#outsideQueued = false;
+      if (this.#busy?.kind === "turn" && this.#busy.turnId !== null) this.#confined?.heard();
+      else this.#outsideAtStart = true;
+    }
     // Round 6: a monitor's lines and its end, as they arrived (../tools/monitor): dawg's note
     // first, then the lines quoted in a message of their own, never as a note's body (review).
     for (const delivery of getMonitorHub(this.#bag).takeAll()) {
@@ -5264,7 +5283,7 @@ export class SessionRuntime {
    */
   hearReport(note: string, wake: string | null, from: DawgLabel): boolean {
     if (this.#closed || this.#closing !== null || this.#dawg === null) return false;
-    this.#queuedNotes.push({ type: "text", text: note });
+    this.#queueOutside(note);
     if (wake === null || this.#busy !== null) return true;
     if (this.#run !== null || this.#member !== null || this.#role !== null) return true;
     void this.prompt(
@@ -5334,6 +5353,12 @@ export class SessionRuntime {
     });
     this.#handoffs = handoffs;
     return handoffs;
+  }
+
+  /** Phase 6, milestone 14 (review): a note of text from outside, for the next safe point. */
+  #queueOutside(text: string): void {
+    this.#queuedNotes.push({ type: "text", text });
+    this.#outsideQueued = true;
   }
 
   /** Phase 6, milestone 12: whether this is a run the runner holds, with nobody there. */
@@ -5610,9 +5635,7 @@ export class SessionRuntime {
     if (ran !== null) this.#queuedNotes.push({ type: "text", text: ran });
     // Phase 6, milestone 14: the reports of work it handed over without waiting that ended while
     // this session was closed here (../dawgs/wakes.ts).
-    for (const text of this.#team?.woken?.(this.id) ?? []) {
-      this.#queuedNotes.push({ type: "text", text });
-    }
+    for (const text of this.#team?.woken?.(this.id) ?? []) this.#queueOutside(text);
     if (dawg.newMode !== null) this.takeMode(dawg.newMode, "elsewhere");
   }
 
@@ -5835,9 +5858,9 @@ export class SessionRuntime {
       activeTurnId: () => this.activeTurnId,
       busy: () => this.#busy !== null,
       closed: () => this.#closed || this.#closing !== null,
-      queueNote: (text) => {
-        this.#queuedNotes.push({ type: "text", text });
-      },
+      // Phase 6, milestone 14 (review): a background subagent's or a workflow's result is text
+      // from outside, which marks the turn it enters.
+      queueNote: (text) => this.#queueOutside(text),
       wake: async (text) => {
         // Marked, so auto mode's check never reads dawg's words as the person's.
         await this.prompt({ content: [{ type: "text", text }] }, { wake: true });
