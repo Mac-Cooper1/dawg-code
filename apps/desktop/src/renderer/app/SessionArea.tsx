@@ -130,6 +130,9 @@ export function SessionArea(props: {
             onOpenLink={openExternal}
             onReviewProjectCode={(projectDir) => actions.reviewProjectCode(projectDir)}
             onOpenSubagent={(agentId) => actions.openSubagent(sessionId, agentId)}
+            onUndoMemory={(dawgId, changeId, undone) =>
+              actions.undoDawgMemory(dawgId, changeId, undone)
+            }
             fork={fork}
             empty={props.empty}
             onOpenOriginal={() => {

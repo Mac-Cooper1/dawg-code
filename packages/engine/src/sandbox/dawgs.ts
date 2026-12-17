@@ -13,6 +13,8 @@ import { readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 const IN_A_DAWG = ["dawg.json", "INSTRUCTIONS.md", "jobs.json", "picture.png"];
+/** Milestone 5: what changed in its memory, kept so the dawg cannot forge, hide or undo it. */
+const CHANGES = "memory-changes";
 const BESIDE_THEM = ["ABOUT.md", "host.lock", "settings.json"];
 /** Far more dawgs and group chats than there can be. */
 const MAX_FOLDERS = 200;
@@ -40,7 +42,7 @@ function folders(dir: string): string[] {
 export function dawgWriteEntries(
   dataRoot: string,
   workingDirectories: readonly string[],
-): { path: string; literal: true }[] {
+): (string | { path: string; literal: true })[] {
   const dir = path.join(realOr(dataRoot), "dawgs");
   const literal = (p: string) => ({ path: p, literal: true }) as const;
   const inside = workingDirectories.some((working) => realOr(working).startsWith(`${dir}/`));
@@ -51,6 +53,12 @@ export function dawgWriteEntries(
     ...folders(dir)
       .filter((id) => id !== "groups")
       .flatMap((id) => IN_A_DAWG.map((name) => literal(path.join(dir, id, name)))),
+    ...folders(dir)
+      .filter((id) => id !== "groups")
+      .flatMap((id) => {
+        const changes = path.join(dir, id, CHANGES);
+        return [literal(changes), path.join(changes, "**")];
+      }),
     ...folders(groups).map((id) => literal(path.join(groups, id, "group.json"))),
   ];
 }

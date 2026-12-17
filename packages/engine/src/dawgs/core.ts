@@ -132,6 +132,21 @@ export function memoryChangedNote(indexPath: string): string {
   return `Your memory changed outside this conversation. Read ${indexPath} again before you rely on the copy you were shown.`;
 }
 
+/**
+ * Milestone 5: told at a turn's start when the index nears what a prompt shows of it, and again
+ * only once it has grown since.
+ */
+export function tidyNote(index: {
+  indexPath: string;
+  lines: number;
+  bytes: number;
+  maxLines: number;
+  maxBytes: number;
+}): string {
+  const kb = (bytes: number) => Math.ceil(bytes / 1024);
+  return `${index.indexPath} is near the most of it your prompt can show: ${index.lines} of ${index.maxLines} lines, ${kb(index.bytes)} of ${kb(index.maxBytes)} KB. Lines past that are left out. Tidy it now: move detail into topic files in the same folder, keep one short line in MEMORY.md for each thing, naming its file, and take out what no longer holds.`;
+}
+
 /** Told once, when the person moved dawg-code's data folder. */
 export function movedNote(from: string, to: string): string {
   return `Your folder was moved from ${from} to ${to}, with your home and your memory in it. Use the new place: the old paths earlier in this conversation lead nowhere now.`;

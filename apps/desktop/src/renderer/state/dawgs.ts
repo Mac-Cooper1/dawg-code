@@ -30,14 +30,15 @@ import {
 } from "@dawg/protocol";
 import { HEAD_NAMES, headName } from "../dawgs/heads.ts";
 import { TOOL_GROUPS, withGroup } from "../dawgs/tools.ts";
+import { type MemoryState, NO_MEMORY, withoutDawg } from "./dawg-memory.ts";
 import type { Layout } from "./types.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Where the tab is
 // ---------------------------------------------------------------------------------------------
 
-export const DAWG_PAGES = ["chat", "about"] as const;
-/** The views of a dawg's page. Memory, Activity and the others come with their milestones. */
+export const DAWG_PAGES = ["chat", "memory", "about"] as const;
+/** The views of a dawg's page. Activity and the others come with their milestones. */
 export type DawgPage = (typeof DAWG_PAGES)[number];
 
 export type DawgPlace =
@@ -307,6 +308,8 @@ export interface DawgsState {
   edits: Readonly<Record<string, DawgEdits>>;
   /** A dawg the Trash could not take: the person is asked whether to delete it for good. */
   forGood: string | null;
+  /** Milestone 5: what the Memory view has read of each dawg's notes, and About you. */
+  memory: MemoryState;
   /** The person's own MCP servers, which a dawg may be granted. Null until read for About. */
   servers: readonly string[] | null;
 }
@@ -329,6 +332,7 @@ export const NO_DAWGS: DawgsState = {
   form: null,
   edits: {},
   forGood: null,
+  memory: NO_MEMORY,
   servers: null,
 };
 
@@ -378,6 +382,7 @@ function forget(state: DawgsState, id: string): DawgsState {
     chatOwners: Object.fromEntries(owners),
     edits: without(state.edits, id),
     forGood: state.forGood === id ? null : state.forGood,
+    memory: withoutDawg(state.memory, id),
   };
 }
 
@@ -417,6 +422,8 @@ export function applyRosterEvent(state: DawgsState, event: RosterEvent): DawgsSt
   if (seq <= (state.seqs[dawgId] ?? 0)) return state;
   if (event.event === "dawg.removed") return forget(state, dawgId);
   const seen = { ...state, seqs: { ...state.seqs, [dawgId]: seq } };
+  // Milestone 5: what a dawg's notes say is read again where it shows (dawg-memory.ts).
+  if (event.event === "dawg.memoryChanged") return seen;
   const { dawg, unreadable } = event.payload;
   if (dawg !== null) return applyDawg(seen, dawg);
   if (unreadable === null) return state;

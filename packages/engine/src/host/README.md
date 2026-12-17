@@ -65,6 +65,11 @@ dawg's (`../dawgs/chat-commands.ts`). `session.setMode` on a chat changes the da
 connection with one of its chats open gets `session.updated`. `dawg.delete` closes the dawg's chats
 first: their connections get `session.deleted`.
 
+Milestone 5: `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memory.undo`,
+`dawg.about` and `dawg.setAbout` are the engine's memory book (`../dawgs/memory-book.ts`), one per
+engine. An undo reaches the chat the change was made in when it is open in this engine, on every
+connection holding it (`memory.changed`); the roster's watchers hear `dawg.memoryChanged`.
+
 `dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
 (`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their
 next call. `dawg.get` answers with the grants, a folder that is gone or became a link marked

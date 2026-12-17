@@ -25,6 +25,7 @@ import {
   type SessionSnapshot,
 } from "@dawg/protocol";
 import { WORDS } from "../dawgs/words.ts";
+import { createMemoryRuntime, type MemoryActions } from "./dawg-memory.ts";
 import {
   applyDawg,
   applyList,
@@ -58,7 +59,7 @@ import type { AppStore, Layout, Notice } from "./types.ts";
 /** What the person changes in the form for a new dawg. */
 export type NewDawgChange = Partial<DawgFields & Pick<NewDawgForm, "handle" | "more">>;
 
-export interface DawgActions {
+export interface DawgActions extends MemoryActions {
   /** Shows a dawg's page (the Dawgs side comes forward). Its chat is opened with the Chat view. */
   openDawg(dawgId: string, page?: DawgPage): void;
   showAllDawgs(): void;
@@ -173,6 +174,19 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     }
     go(place, { view: "dawgs", back: "dawgs" });
   };
+  // Milestone 5: the Memory view (dawg-memory.ts).
+  const memory = createMemoryRuntime({
+    get: () => get().dawgs.memory,
+    set: (next) => change((state) => ({ ...state, memory: next })),
+    request,
+    sentence,
+    shown: () => {
+      const { layout } = get();
+      const { place } = layout.dawgs;
+      const showing = layout.view === "dawgs" && place.kind === "dawg" && place.page === "memory";
+      return showing ? place.dawgId : null;
+    },
+  });
   const changeForm = (next: (form: NewDawgForm) => NewDawgForm) =>
     change((state) => (state.form === null ? state : { ...state, form: next(state.form) }));
   const refusalOf = (error: unknown): Refusal => ({
@@ -184,6 +198,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
 
   async function read(): Promise<void> {
     early = [];
+    memory.reconnected();
     // The engine is back: a picture it could not give, or had none of, is asked for again.
     unread.clear();
     change((state) => {
@@ -372,6 +387,10 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     const { place } = layout.dawgs;
     if (place.kind !== "dawg" || !(place.dawgId in dawgs.dawgs)) return;
     const { dawgId, page, chatId } = place;
+    if (page === "memory") {
+      memory.follow(dawgId);
+      return;
+    }
     if (page === "about") {
       if (!(dawgId in dawgs.details)) void readDetails(dawgId);
       if (dawgs.servers === null && !readingServers) void readServers();
@@ -419,6 +438,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   }
 
   const actions: DawgActions = {
+    ...memory.actions,
     openDawg(dawgId, page = "chat") {
       const { layout, dawgs } = get();
       if (!(dawgId in dawgs.dawgs)) return;
@@ -720,6 +740,10 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       const before = get().dawgs;
       change((state) => applyRosterEvent(state, event));
       if (get().dawgs === before) return;
+      if (event.event === "dawg.memoryChanged") {
+        memory.heard(event);
+        return;
+      }
       leaveGone(before);
       const { dawgId } = event.payload;
       if (dawgId in get().dawgs.details) void readDetails(dawgId);

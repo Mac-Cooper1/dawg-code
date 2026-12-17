@@ -36,6 +36,8 @@ export interface DawgIndex {
   unreadable: boolean;
   /** Tells one state of the file from another; the same for a missing file and an empty one. */
   digest: string;
+  /** Milestone 5: the length of the text read, in bytes of UTF-8, for the note to tidy. */
+  bytes: number;
 }
 
 /** The index of a memory folder, read as a coding session's would be where that is safe. */
@@ -47,6 +49,7 @@ export async function readIndex(directory: string): Promise<DawgIndex> {
     unreadable: read.kind === "unreadable",
     // No text has a NUL (./files.ts), so one that can no longer be read, or can again, is news.
     digest: digestOf(read.kind === "unreadable" ? "\0" : (text ?? "")),
+    bytes: Buffer.byteLength(text ?? "", "utf8"),
   };
 }
 

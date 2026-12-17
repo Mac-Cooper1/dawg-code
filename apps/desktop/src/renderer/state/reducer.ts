@@ -463,6 +463,10 @@ function applyEvent(draft: Draft, event: EngineEvent, live: boolean): void {
     case "hook.skipped":
       items.hookSkipped(draft, session, event.payload);
       return;
+    // Phase 6, milestone 5: a dawg's chat remembered something, or a change was undone.
+    case "memory.changed":
+      items.memoryChanged(draft, session, event.payload);
+      return;
   }
 }
 
