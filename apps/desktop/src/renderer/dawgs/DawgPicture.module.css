@@ -66,6 +66,13 @@
   --stroke: 3.9;
 }
 
+/* Milestone 8: a member's message in a group chat (mockup .p36). */
+.s36 {
+  --size: 36px;
+  --corner: 9px;
+  --stroke: 3.4;
+}
+
 .s40 {
   --size: 40px;
   --corner: 10px;

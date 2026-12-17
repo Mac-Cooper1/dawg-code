@@ -87,6 +87,12 @@ export const DawgGroupSchema = z.object({
   stateDetail: z.string().nullable(),
   /** Where the rounds paused, while they wait for Continue; null otherwise. */
   pause: DawgGroupPauseSchema.nullable(),
+  /**
+   * Added (milestone 8): while it waits on the person's answer to an ask, the dawg whose ask it
+   * is (a member, or a teammate a member handed work to), so that dawg's own row on the roster
+   * can open the group chat. Null otherwise; absent from an older engine.
+   */
+  asking: z.object({ id: DawgIdField, name: z.string() }).nullable().optional(),
   /** Fewer than two members are left: it can be read, not written to. */
   readOnly: z.boolean(),
   createdAt: TimestampSchema,
