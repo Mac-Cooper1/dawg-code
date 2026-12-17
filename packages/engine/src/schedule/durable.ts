@@ -95,6 +95,65 @@ export function durableRunNote(task: ScheduledTask): string | null {
   return modeRule(task.madeInMode);
 }
 
+/**
+ * Why a stored task should go or move on without running; null when it may run. Phase 6,
+ * milestone 15: shared with a dawg's jobs (../dawgs/jobs.ts), which have no 30-day limit.
+ */
+export function staleness(
+  record: DurableRecord,
+  now: number,
+  zone: Zone,
+): "expired" | "missed" | "replan" | null {
+  if (record.recurring && record.expiresAt !== null && now > record.expiresAt) return "expired";
+  if (record.nextFireAt > now) return null;
+  if (!record.recurring) {
+    return record.nextFireAt < now - MISSED_RUN_WINDOW_MS ? "missed" : null;
+  }
+  // A recurring task runs once for its latest missed time, if that was within the window.
+  const cron = parseCron(record.cron);
+  const recent = nextFire(cron, now - MISSED_RUN_WINDOW_MS, zone);
+  return recent === null || recent > now ? "replan" : null;
+}
+
+/**
+ * A recurring task moved on to its next time after `now`, without a run; null when it has none
+ * left (no next time, or past its 30-day limit). Phase 6, milestone 15: shared with jobs.
+ */
+export function replanned(record: DurableRecord, now: number, zone: Zone): DurableRecord | null {
+  const plan = planOf(record, parseCron(record.cron));
+  if (!planNextRun(plan, now, zone)) return null;
+  const moved = { ...record, slot: plan.slot, nextFireAt: plan.nextFireAt };
+  return pastExpiry(moved) ? null : moved;
+}
+
+/**
+ * A due task as it is kept once a run of it is claimed at `now`: counted, and moved on to its next
+ * time, or `last` when this run is its last (one-shot, or none after its 30-day limit). Phase 6,
+ * milestone 15: shared with jobs.
+ */
+export function claimedRun(
+  stored: DurableRecord,
+  now: number,
+  zone: Zone,
+): { next: DurableRecord; last: boolean } {
+  const next: DurableRecord = { ...stored, fireCount: stored.fireCount + 1, lastFiredAt: now };
+  let last = !stored.recurring;
+  if (stored.recurring) {
+    if (stored.expiresAt !== null && now >= stored.expiresAt) last = true;
+    else {
+      const plan = planOf(next, parseCron(next.cron));
+      if (!planNextRun(plan, now, zone)) last = true;
+      else {
+        next.slot = plan.slot;
+        next.nextFireAt = plan.nextFireAt;
+        // No run after the 30-day limit: when the next would be, this one is the last.
+        if (pastExpiry(next)) last = true;
+      }
+    }
+  }
+  return { next, last };
+}
+
 /** A durable task that fired: what the turn it starts needs. */
 export interface DurableFiring {
   id: string;
@@ -574,15 +633,7 @@ export class DurableSchedules {
 
   /** Why a stored task should go or move on without running; null when it may run. */
   #stale(record: DurableRecord, now: number): "expired" | "missed" | "replan" | null {
-    if (record.recurring && record.expiresAt !== null && now > record.expiresAt) return "expired";
-    if (record.nextFireAt > now) return null;
-    if (!record.recurring) {
-      return record.nextFireAt < now - MISSED_RUN_WINDOW_MS ? "missed" : null;
-    }
-    // A recurring task runs once for its latest missed time, if that was within the window.
-    const cron = parseCron(record.cron);
-    const recent = nextFire(cron, now - MISSED_RUN_WINDOW_MS, this.#zone);
-    return recent === null || recent > now ? "replan" : null;
+    return staleness(record, now, this.#zone);
   }
 
   /** Ends or moves on what is stale, under the lock, telling one session of each. */
@@ -718,21 +769,7 @@ export class DurableSchedules {
       }
       // Checked again under the lock: the file may say so where this engine's copy did not.
       if (madeElsewhere(stored, state.identity)) return { tasks: null, result: null };
-      const next: DurableRecord = { ...stored, fireCount: stored.fireCount + 1, lastFiredAt: now };
-      let last = !stored.recurring;
-      if (stored.recurring) {
-        if (stored.expiresAt !== null && now >= stored.expiresAt) last = true;
-        else {
-          const plan = planOf(next, parseCron(next.cron));
-          if (!planNextRun(plan, now, this.#zone)) last = true;
-          else {
-            next.slot = plan.slot;
-            next.nextFireAt = plan.nextFireAt;
-            // No run after the 30-day limit: when the next would be, this one is the last.
-            if (pastExpiry(next)) last = true;
-          }
-        }
-      }
+      const { next, last } = claimedRun(stored, now, this.#zone);
       const kept = last
         ? tasks.filter((t) => t.id !== stored.id)
         : tasks.map((t) => (t.id === stored.id ? next : t));

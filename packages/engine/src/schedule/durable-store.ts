@@ -20,6 +20,12 @@
  * could otherwise plant a prompt that runs by itself. Its tasks are keyed by the folder a session
  * works in, as the docs key Claude Code's ("create it again in that folder").
  *
+ * Phase 6, milestone 15: the same code keeps a dawg's jobs, in `<data root>/dawgs/<id>/jobs.json`
+ * (`DurablePlace`, ../dawgs/jobs.ts): the file is keyed by the dawg's id, never a path, so moving
+ * the data root moves them too; every task in it has its `job` (a name, and whether it is paused),
+ * and a recurring one has no 30-day limit (`expiresAt` null). A folder's file holding a job, or a
+ * dawg's holding a task with none, is broken.
+ *
  * Read defensively: a file that is not a regular file (a link included), is larger than
  * `MAX_STORE_FILE_BYTES`, is not JSON, has a field it should not have or lacks one, names another
  * folder, holds more than `MAX_DURABLE_PER_FOLDER` tasks, or holds a task whose cron does not
@@ -76,6 +82,31 @@ export interface DurableRecord {
   mode?: PermissionMode;
   /** Review (round 8): the folder's device and inode when it was made ("dev:ino"). */
   folderId?: string;
+  /** Phase 6, milestone 15: set for a dawg's job, and only there (../dawgs/jobs.ts). */
+  job?: JobFields;
+}
+
+/** Phase 6, milestone 15: what a dawg's job keeps beside a durable task's fields. */
+export interface JobFields {
+  /** Its name, as the person approved it: notifications and the Jobs view use it. */
+  name: string;
+  /** Paused by the person: it does not fire. */
+  paused: boolean;
+  /** Its last run (from its schedule or "Run now"), by the id it has in the inbox and activity. */
+  lastRunId: string | null;
+  /** Its last run stood for this many times it was due and missed, when two or more. */
+  caughtUp: { missed: number; at: number } | null;
+}
+
+/**
+ * Phase 6, milestone 15: where a store keeps its files, when not in `scheduled-tasks/` by folder:
+ * a dawg's jobs, in its own folder, keyed by its id.
+ */
+export interface DurablePlace {
+  /** The file a key's tasks are kept in. Its folder must be there already: none is made. */
+  file(key: string): string;
+  /** What the file names as its own (`folder`): never a path that moves with the data root. */
+  owner(key: string): string;
 }
 
 const time = z.number().int().nonnegative().max(8.64e15);
@@ -100,6 +131,18 @@ const RecordSchema = z.strictObject({
   folderId: z
     .string()
     .regex(/^\d{1,40}:\d{1,40}$/)
+    .optional(),
+  // Phase 6, milestone 15: a dawg's job.
+  job: z
+    .strictObject({
+      name: z.string().min(1).max(1024),
+      paused: z.boolean(),
+      lastRunId: z
+        .string()
+        .regex(/^r-[0-9a-z]{12}$/)
+        .nullable(),
+      caughtUp: z.strictObject({ missed: z.number().int().min(2).max(1e6), at: time }).nullable(),
+    })
     .optional(),
 });
 
@@ -146,15 +189,24 @@ export async function folderIdentity(folder: string): Promise<string | null> {
 export class DurableTaskStore {
   /** `<storeRoot>/scheduled-tasks`. */
   readonly dir: string;
+  /** Phase 6, milestone 15: a dawg's jobs, kept elsewhere; null for folders' durable tasks. */
+  readonly #place: DurablePlace | null;
 
-  constructor(storeRoot: string) {
+  constructor(storeRoot: string, place?: DurablePlace) {
     this.dir = path.join(storeRoot, DURABLE_DIR);
+    this.#place = place ?? null;
   }
 
-  /** The file a folder's tasks are kept in. */
+  /** The file a folder's tasks are kept in (milestone 15: or a dawg's jobs, by its id). */
   fileFor(folder: string): string {
+    if (this.#place !== null) return this.#place.file(folder);
     const key = createHash("sha256").update(durableFolder(folder), "utf8").digest("hex");
     return path.join(this.dir, `${key.slice(0, 32)}.json`);
+  }
+
+  /** What the file of a folder (or a dawg) names as its own. */
+  #owner(folder: string): string {
+    return this.#place?.owner(folder) ?? durableFolder(folder);
   }
 
   /** What changes when the file does, without reading it: null when there is none. */
@@ -169,7 +221,7 @@ export class DurableTaskStore {
 
   /** Reads a folder's tasks. Never throws. */
   async read(folder: string): Promise<DurableRead> {
-    return readFile(this.fileFor(folder), durableFolder(folder));
+    return readFile(this.fileFor(folder), this.#owner(folder), this.#place !== null);
   }
 
   /**
@@ -185,10 +237,12 @@ export class DurableTaskStore {
     ) => { tasks: DurableRecord[] | null; result: T },
   ): Promise<T> {
     const file = this.fileFor(folder);
-    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    const jobs = this.#place !== null;
+    // Milestone 15: a dawg's folder is never made here: one deleted stays deleted.
+    if (!jobs) await mkdir(this.dir, { recursive: true, mode: 0o700 });
     const lock = await lockWithin(`${file}.lock`);
     try {
-      const read = await readFile(file, durableFolder(folder));
+      const read = await readFile(file, this.#owner(folder), jobs);
       const current = read.kind === "ok" ? read.tasks : read.kind === "missing" ? [] : null;
       const { tasks, result } = change(current, read.kind === "broken" ? read.reason : null);
       if (tasks !== null) {
@@ -197,7 +251,7 @@ export class DurableTaskStore {
             await rm(file, { force: true, recursive: false }).catch(() => {});
           });
         }
-        await writeTasks(file, durableFolder(folder), tasks);
+        await writeTasks(file, this.#owner(folder), tasks);
       }
       return result;
     } finally {
@@ -221,7 +275,7 @@ export class DurableTaskStore {
     if (files.length > MAX_STORE_FILES) return Number.POSITIVE_INFINITY;
     let count = 0;
     for (const name of files) {
-      const read = await readFile(path.join(this.dir, name), null);
+      const read = await readFile(path.join(this.dir, name), null, false);
       if (read.kind === "ok") count += read.tasks.length;
     }
     return count;
@@ -247,65 +301,75 @@ async function lockWithin(file: string): Promise<LockHandle> {
 
 /**
  * Reads one store file defensively (see the file's comment). `folder` is the folder it must
- * belong to; null accepts any (counting across folders).
+ * belong to; null accepts any (counting across folders). `jobs`: a dawg's jobs (milestone 15).
  */
-async function readFile(file: string, folder: string | null): Promise<DurableRead> {
+async function readFile(file: string, folder: string | null, jobs: boolean): Promise<DurableRead> {
   let handle: Awaited<ReturnType<typeof open>> | undefined;
+  // Milestone 15: in the Dawgs tab the app is "dawg-code", so "dawg" is never unclear.
+  const app = jobs ? "dawg-code" : "dawg";
   try {
     const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
       throw error;
     });
     if (info === null) return { kind: "missing" };
-    if (!info.isFile()) return broken(file, "it is not a regular file");
-    if (info.size > MAX_STORE_FILE_BYTES) return broken(file, "it is larger than dawg ever writes");
+    if (!info.isFile()) return broken(file, jobs, "it is not a regular file");
+    if (info.size > MAX_STORE_FILE_BYTES)
+      return broken(file, jobs, `it is larger than ${app} ever writes`);
     // No links followed, and a file that would block (a FIFO swapped in) is not waited on.
     handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const opened = await handle.stat();
     if (!opened.isFile() || opened.size > MAX_STORE_FILE_BYTES) {
-      return broken(file, "it is not a regular file of the size dawg writes");
+      return broken(file, jobs, `it is not a regular file of the size ${app} writes`);
     }
     const buffer = Buffer.alloc(Math.min(opened.size, MAX_STORE_FILE_BYTES) + 1);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    if (bytesRead > MAX_STORE_FILE_BYTES) return broken(file, "it is larger than dawg ever writes");
+    if (bytesRead > MAX_STORE_FILE_BYTES)
+      return broken(file, jobs, `it is larger than ${app} ever writes`);
     let data: unknown;
     try {
       data = JSON.parse(buffer.subarray(0, bytesRead).toString("utf8"));
     } catch {
-      return broken(file, "it is not valid JSON");
+      return broken(file, jobs, "it is not valid JSON");
     }
     const parsed = FileSchema.safeParse(data);
-    if (!parsed.success) return broken(file, "it does not hold what dawg writes there");
+    if (!parsed.success) return broken(file, jobs, `it does not hold what ${app} writes there`);
     if (folder !== null && parsed.data.folder !== folder) {
-      return broken(file, "it names another folder");
+      return broken(file, jobs, jobs ? "it names another dawg" : "it names another folder");
     }
     const ids = new Set<string>();
     for (const task of parsed.data.tasks) {
-      if (ids.has(task.id)) return broken(file, "two of its tasks share an id");
+      if (ids.has(task.id)) return broken(file, jobs, "two of its tasks share an id");
       ids.add(task.id);
       try {
         parseCron(task.cron);
       } catch {
-        return broken(file, `the task ${task.id} has a schedule dawg cannot read`);
+        return broken(file, jobs, `the task ${task.id} has a schedule ${app} cannot read`);
       }
-      if (task.recurring !== (task.expiresAt !== null)) {
-        return broken(file, `the task ${task.id} has a limit that does not match its kind`);
+      // Milestone 15: a dawg's jobs have no 30-day limit, and each is a job.
+      if (jobs ? task.expiresAt !== null : task.recurring !== (task.expiresAt !== null)) {
+        return broken(file, jobs, `the task ${task.id} has a limit that does not match its kind`);
+      }
+      if ((task.job !== undefined) !== jobs) {
+        return broken(file, jobs, `the task ${task.id} is not of the kind this file keeps`);
       }
     }
     return { kind: "ok", tasks: parsed.data.tasks.map((t) => ({ ...t })) };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ELOOP") return broken(file, "it is a link");
-    return broken(file, `it could not be read (${code ?? "unknown error"})`);
+    if (code === "ELOOP") return broken(file, jobs, "it is a link");
+    return broken(file, jobs, `it could not be read (${code ?? "unknown error"})`);
   } finally {
     await handle?.close().catch(() => {});
   }
 }
 
-function broken(file: string, why: string): DurableRead {
+function broken(file: string, jobs: boolean, why: string): DurableRead {
   return {
     kind: "broken",
-    reason: `dawg's store of durable tasks for this folder (${file}) is not used: ${why}.`,
+    reason: jobs
+      ? `dawg-code's file of this dawg's jobs (${file}) is not used: ${why}.`
+      : `dawg's store of durable tasks for this folder (${file}) is not used: ${why}.`,
   };
 }
 
