@@ -83,10 +83,12 @@ describe("events", () => {
     expect(schema.safeParse(sample.bad).success).toBe(false);
   });
 
-  // Phase 6: a session's id, or the dawg's for the roster's events, which have no session.
+  // Phase 6: a session's id, or the dawg's for the roster's events, which have no session; the
+  // group chat's for the roster's events about one (milestone 7).
   test.each(EVENT_NAMES)("%s requires whose it is and a positive seq", (name) => {
     const payload = eventSamples[name].payload as Record<string, unknown>;
-    const owner = (ROSTER_EVENT_NAMES as string[]).includes(name) ? "dawgId" : "sessionId";
+    const roster = (ROSTER_EVENT_NAMES as string[]).includes(name);
+    const owner = roster ? (name.startsWith("dawg.group.") ? "groupId" : "dawgId") : "sessionId";
     const { [owner]: _owner, ...withoutOwner } = payload;
     expect(_owner).toBeTypeOf("string");
     expect(events[name].safeParse(withoutOwner).success).toBe(false);

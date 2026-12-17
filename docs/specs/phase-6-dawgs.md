@@ -381,7 +381,7 @@ A group chat is one conversation between the person and two to six dawgs. The pe
 3. A member's message may name teammates with `@`. Each one named speaks in the next round. After the first round, a member nobody named stays silent.
 4. **The lead closes.** If the lead spoke in these rounds and teammates spoke after it, the lead gets one more turn at the end, to bring their answers together.
 5. A member with nothing to add **passes**: its whole message is the word `pass`. The group chat shows a small line ("Scout passed"), not a message. A paused member is passed over the same way.
-6. The rounds end when nobody is left to speak, when a member hands the decision to the person, at a limit, or when the person presses Stop or sends a message.
+6. The rounds end when nobody is left to speak, when a member hands the decision to the person, at a limit, or when the person presses Stop. A message sent while they run is refused, as in any session: the app stops them first, then sends it.
 
 `@` names are matched against the members' handles, outside code. Any other name is plain text. Being a member is the leave to speak there: no handoff grant is needed, because the person chose the members.
 
@@ -604,7 +604,7 @@ The pane dock works on a chat, a group chat or an open run as it does on a sessi
 | Methods | `dawg.watch`, `dawg.list`, `dawg.get`, `dawg.create`, `dawg.update`, `dawg.setInstructions`, `dawg.setPicture`, `dawg.delete`, `dawg.startingRoles`, `dawg.chats`, `dawg.openChat`, `dawg.runs`, `dawg.send`, `dawg.stop`, `dawg.jobs`, `dawg.job.update`, `dawg.job.remove`, `dawg.job.run`, `dawg.export`, `dawg.importPreview`, `dawg.settings`, `dawg.setSettings` (the defaults, the roster's order and "Pause all"), `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memory.undo`, `dawg.about`, `dawg.setAbout` |
 | Methods | For group chats: `dawg.group.list`, `dawg.group.create`, `dawg.group.update`, `dawg.group.delete`, `dawg.group.open`, `dawg.group.continue`                                                                                                                                                                                                                                                                                              |
 | Events  | `dawg.updated`, `dawg.removed`, `dawg.memoryChanged`, `dawg.run.updated`, `dawg.group.updated`, `dawg.group.removed`; the session event `memory.changed`                                                                                                                                                                                                                                                                                                                                           |
-| Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?`, `PermissionRequest.dawg?`, `.dawgEdit?`, `.askedBy?` and `.dawgGrant?`                                                                                                                                                                                                                              |
+| Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `turn.finished.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?` and `.member?`, `PermissionRequest.dawg?`, `.dawgEdit?`, `.askedBy?` and `.dawgGrant?`, `askedBy?` on a question and a plan, `DawgMemoryChange.group?`, the group chats in `dawg.watch`'s answer |
 
 - The roster's events are the protocol's first that belong to no session. They carry the dawg's or the group chat's id and its own `seq`, and go only to a connection that called `dawg.watch`. The tests' rule that every event has a `sessionId` is narrowed to session events. An older client never asks, so it never gets one.
 - A chat, a run or a group chat is watched by opening it, like any session. Its events are the existing ones. `dawg.group.open` returns a session snapshot, as `dawg.openChat` does, and `session.prompt` sends the person's message.
@@ -642,7 +642,7 @@ Commands with no engine use the store from the engine package directly, as `plug
   ABOUT.md              about the person; every dawg reads it
   groups/<id>/
     group.json          a group chat's record, v: 1: name, members, lead, limits
-    chat/               its transcript: a session's files
+    chat/               its transcript: a session's files, with rounds.json in its side folder
   <id>/
     dawg.json           the record, v: 1
     INSTRUCTIONS.md
@@ -934,7 +934,33 @@ Left:
 
 #### Milestone 7: group chats
 
-Not built yet.
+Built 2026-12-15, in the engine, the protocol and the mock engine. Engine `dawgs/` (`groups.ts`, `group-chat.ts`, `group-member.ts`, `group-store.ts`, `group-state.ts`, `group-host.ts`) and `DawgChats.openMember`; protocol `dawg-groups.ts`, `dawg-group-fields.ts` and `dawg-group-rounds.ts`; the mock engine's `dawg-groups.ts`. `dawg dawgs` gains nothing: its group chats are milestone 19's.
+
+What it settled:
+
+- **A session to clients, a loop of its own inside.** `GroupChat` is no `SessionRuntime`: it keeps the conversation's transcript (the person's messages as prompts, each member's as an assistant record with `dawg`), its log, `seq`, status and asks, and the host sends it a group chat's session methods; the others are refused in words. A message while the rounds run is `SessionBusy`, as in any session. Continue is a turn of its own (`turn.started.group.continued`, its prompt dawg-code's word).
+- **Who speaks** is the protocol's (`dawg-group-rounds.ts`), so the mock engine plays by it. Where the spec is silent: the lead's closing turn is a round and a turn of the limits, and names in it bring teammates in as any member's do; a pass, or an empty answer, is a turn that names nobody; a paused member, or one whose record cannot be read, is passed over and is no turn; a member's `@all` brings in every other member; Continue applies the same limits again from where they stopped, a round cut short at the turns limit counting as the first.
+- **Member sessions** are in the member's `chats/` (meta `dawg: {id, kind: "member"}`), opened for each turn and closed after it, never by a connection and never listed. `rounds.json` keeps each member's session and the lines it has seen. A member added later starts from the group's note and the last 12 lines. A teammate's line reaches a member quoted line by line, written out and labelled as its words, not the person's; one line gives at most 16,000 characters, a turn's message 64,000, the oldest lines left out first. A member's turn holds text from outside when a teammate's line is in it.
+- **Asks** are raised in the member's own session, which asks as a chat does, and raised again in the group chat under its name: permission requests and cards with `askedBy`, questions and plans with the new `askedBy`, an MCP server's request for input with `agent`. A member is offered `DawgCreate` and `DawgEdit` as a chat is; its suggestion is the group chat's card. Its handoffs are a chat's: one hop, a chain per turn, the grant card in the group chat.
+- **Fields beyond the spec's table**: `SubagentInfo.member` (each member's turn: the working line, "Show work", stopping one member with `subagent.stop`), `turn.finished.group` (how the rounds ended and where they paused), `DawgMemoryChange.group`, and the group chats in `dawg.watch`'s answer. `message.started.dawg` names the member session and the turn's `agentId`.
+- **Changes by the person.** Members, lead and limits are read at each step; a change of members or of the lead while the rounds run is refused. A dawg deleted is no longer a member; its messages stay under its name. A group chat with fewer than two members refuses a message. Deleting a group chat deletes its transcript and its members' sessions in it.
+- **The app** ignores the group chats' roster events until milestone 8, and the coverage tests leave the six methods to the group chat's page.
+- **Review (2026-12-15).** None of the four attacks worked. What it found is fixed, each with a test that fails without it (`groups.test.ts`, `groups.security.test.ts`, the protocol's `dawg-group-rounds.test.ts`):
+  - The lead's closing turn is owed once: a pass, a stop, a failure or a pause at it no longer brings it back every round until a limit.
+  - A member's group's note counts as given only once a turn has started with it: a first turn that never starts (Stop, a hook's refusal) no longer leaves it without the members and the rules.
+  - Deleting a group chat deletes its members' sessions, and a member taken out of one loses its session there at once; one another process holds stays.
+  - `@` names count in what a message shows only: not in an indented code block, an HTML comment or a tag, nor one a character that does not show cuts short. Second look: nor in a link's or an image's destination or title, an image's text or a reference definition, which the app's Markdown does not show; and a name ends where its handle does, so a letter or a mark of any script after it makes another word.
+  - The group chat's status and roster lines say what a member does in the roster's words, never its command or path; an MCP server's request for input raised by a member's subagent names the member, and one raised by a teammate's run the member handed work to keeps the teammate's name (second look).
+  - Read-only counts the members whose dawgs are there, whoever deleted the others.
+  - A dawg's subagents are judged by auto mode's check against the person's words where they are: the group chat's for a member session, the chain's chat for a teammate's run (milestone 6's gap too).
+
+Left:
+
+- A dawg's roster row says "Needs you" for its ask in a group chat, and a click opens its main chat, not the group chat (milestone 8).
+- A group chat is open in one process at a time; what another process's rounds are doing is not shown here.
+- After a restart a member's turn that was at work shows stopped, and its asks are not brought back.
+- What the person's message mentions (`@file`) is not read: members get its words, and read files themselves.
+- The eval set's check that the catalog's models pass with one word and name teammates with `@` waits for milestone 20.
 
 #### Milestone 8: group chats in the tab
 

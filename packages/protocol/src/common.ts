@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import { AutoModeCheckSchema } from "./auto-mode.ts";
+import { SessionGroupSchema } from "./dawg-group-fields.ts";
 import { DawgHandoffAskSchema, DawgLabelSchema } from "./dawg-handoffs.ts";
 import { DawgEditProposalSchema, DawgProposalSchema } from "./dawg-proposals.ts";
 import {
@@ -677,6 +678,11 @@ export const SessionSummarySchema = z.object({
    * dawg's main chat. Absent for a coding session. `session.list` gives no chat; `dawg.chats` does.
    */
   dawg: z.object({ id: z.string().min(1), main: z.boolean() }).optional(),
+  /**
+   * Added (Phase 6, milestone 7): the group chat this session is (dawg-group-fields.ts), and where
+   * its rounds paused. Absent for every other session; `session.list` gives no group chat.
+   */
+  group: SessionGroupSchema.optional(),
 });
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 

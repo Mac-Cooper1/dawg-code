@@ -89,6 +89,9 @@ describe("dawgs in the mock engine", () => {
       dawgs: [],
       unreadable: [],
       lastSeqs: {},
+      // Milestone 7: and the group chats.
+      groups: { groups: [], unreadable: [] },
+      groupLastSeqs: {},
     });
     const { dawg } = await other.request("dawg.create", REX);
     await other.request("dawg.delete", { dawgId: dawg.id });

@@ -148,6 +148,12 @@ or forked on this connection; a connection receives events for the sessions it h
 | `dawg.revoke` *added* | Takes one back; the dawg's chats stop using it from their next call | as `dawg.grant`; a folder with `write` keeps reading; one teammate cannot be taken from `"all"`, which goes whole | `grants` |
 | `dawg.export` *added* | Writes a dawg's record and instructions as a folder (milestone 9: `dawg-transfer.ts`): never its memory, chats, home, grants, rules, budgets or mode. Into `folder` when it is missing or empty, else into a new folder of the dawg's handle inside it | `dawgId`, `folder` (absolute) | `folder`, the one written. `InvalidParams` in words for a link, a path that is not whole, or a full folder that has the handle's folder already |
 | `dawg.importPreview` *added* | Reads a folder `dawg.export` wrote (bounded, no link followed, checked) and gives back the dawg it holds as the card shows it. Nothing is made: the person's yes is `dawg.create` with the fields as they left them | `folder` | `proposal: DawgProposal` with `by` null and no `grants`. `InvalidParams` in words for anything that is not an export, or one of a newer dawg-code |
+| `dawg.group.list` *added* | Every group chat (Phase 6, milestone 7: `dawg-groups.ts`), in the order made | none | `groups: DawgGroup[]` (`id`, `name`, `members` in speaking order, `lead`, `answers` lead/everyone, `limits {rounds, turns}`, `sessionId`, `state` resting/working/needs-you/paused, `stateDetail`, `pause`, `readOnly`, times), `unreadable` |
+| `dawg.group.create` *added* | Makes a group chat: two to six dawgs, a lead (the first member unless named) | `name`, `members`, `lead?`, `answers?`, `limits?` (each part optional) | `group`. `InvalidParams` in words, with `data.field`, for a bad name, too few or too many members, one twice, a dawg that is not there, or a lead who is no member |
+| `dawg.group.update` *added* | Changes a group chat: name, members (the whole list), lead, who answers, limits. A member added starts from the group's note and the last lines; one removed keeps its messages | `groupId` and what changes | `group`. Refused while the rounds run, for members and the lead |
+| `dawg.group.delete` *added* | Deletes a group chat and its transcript; the members' own sessions stay theirs | `groupId` | `{}`. Closes it on every connection first (`session.deleted`) |
+| `dawg.group.open` *added* | Opens a group chat on this connection, as `session.resume` opens a session | `groupId` | `SessionSnapshot` with `session.group {id, pause}`. `InvalidState` when another process has it open |
+| `dawg.group.continue` *added* | Goes on from where the rounds paused at a limit, under the same limits. Only the person can | `groupId` (open on this connection) | `turnId` of the turn it starts, whose `turn.started.group.continued` is true. `InvalidState` when nothing paused |
 
 `SessionSnapshot` is `session: SessionSummary`, `modelInfo`, `additionalDirectories`, `tasks`,
 `usage` (null before the first request), `pending` (unanswered permission/question/plan/elicitation requests,
@@ -280,9 +286,13 @@ that called `dawg.watch`, whoever made the change: another connection, or anothe
 | `dawg.updated` | A dawg was made, or anything about it changed, its instructions included (`dawg.get` has them) | `dawgId`, `dawg` or null, `unreadable` or null: exactly one is set, what the dawg is now |
 | `dawg.removed` | A dawg's folder is gone | `dawgId` |
 | `dawg.memoryChanged` | A dawg's notes or its changes changed (milestone 5), here or in another process; `dawg.memory` has them | `dawgId` |
+| `dawg.group.updated` | A group chat was made, or it changed: its record, or what it is doing (milestone 7) | `groupId`, `group` or null, `unreadable` or null |
+| `dawg.group.removed` | A group chat is gone | `groupId` |
 
-- `seq` grows by one per event of that dawg while the engine runs. It is not kept across restarts,
-  and these events are never stored or replayed.
+- `seq` grows by one per event of that dawg (or group chat) while the engine runs. It is not kept
+  across restarts, and these events are never stored or replayed.
+- Milestone 7: `dawg.watch`'s answer also lists the group chats (`groups`, as `dawg.group.list`),
+  with `groupLastSeqs`, read in the same step as the dawgs.
 - Nothing that changes after the list in `dawg.watch`'s answer is missed, and the engine sends the
   answer first. A client whose transport may hand it both at once compares an event's `seq` with the
   answer's `lastSeqs[dawgId]`: one no higher is older than the list.
@@ -306,6 +316,32 @@ session in the teammate's folder that no connection opens.
 - The first handoff from one dawg to another without a grant raises `request.dawgGrant`. It is
   answered allow once, allow always (the grant is kept in the sender's record; `rules` are
   ignored) or deny; no rule, hook, mode or check answers it.
+
+### Group chats
+
+*Added*, Phase 6, milestone 7 (`dawg-groups.ts`, `dawg-group-fields.ts`): one conversation between
+the person and two to six dawgs. Only the person makes, changes, continues or deletes one, with
+`dawg.group.*`; no dawg can, and its record is a protected path.
+
+- A group chat is a session. `dawg.group.open` opens it on the connection; `session.prompt` sends
+  the person's message, `session.interrupt` is Stop, `session.replay` reads it, `schedules.hold`
+  answers `held: false` (it schedules nothing), and a member's asks are answered with
+  `permission.respond`, `question.respond`, `plan.respond` or `elicitation.respond` there. Every
+  other session method answers `InvalidState`. `session.prompt` while the rounds run is `SessionBusy`, as in any session: a
+  client stops them first.
+- A message's rounds are one turn of the group chat. Each member's turn is a `subagent.updated`
+  with `agent.member` (`round`, `closing`, `passed`), whose `sessionId` is the member's own session
+  in its folder; `subagent.stop` stops it. A member that spoke adds a message: `message.started`
+  with `dawg` naming it, then `message.finished` with its text. A pass, or a paused member passed
+  over, adds none.
+- A member's permission requests, questions, plans and MCP servers' requests for input are raised
+  in the group chat with `askedBy` (an elicitation with `agent`), and only the person answers.
+- `turn.finished.group` says how the rounds ended (`done`, `you`, `limit`, `stopped`, `failed`) and
+  where they paused. `dawg.group.continue` starts a turn whose `turn.started.group.continued` is
+  true; its prompt is dawg-code's word, never the person's.
+- In a member session, a turn with `turn.started.group` holds the lines said since it last spoke,
+  each labelled with who said it: the person's lines are the person's word, a teammate's are not,
+  and auto mode's check reads only the person's, from the group chat.
 
 ## Ordering guarantees
 
@@ -409,3 +445,7 @@ received before the first listener is added are held for it.
   milestone 4 also `freeDawgColor` (the colour a new dawg gets), `dawgNotTrashed` (a delete the
   Trash could not take) and `refusedDawgField`: a refused `dawg.*` request carries the field it is
   about in its error's `data` (`{ field: "handle" }`).
+- For group chats (milestone 7): `DAWG_GROUP_LIMITS`, and who speaks, as data, which the engine and
+  the mock engine both follow (`dawg-group-rounds.ts`): `namedIn` (the `@` names of a message,
+  outside code), `isPass`, `inOrder`, `startRounds`, `nextStep`, `afterTurn` and `continued`. A
+  refused `dawg.group.*` request carries its field in `data.field`: `name`, `members`, `lead`.

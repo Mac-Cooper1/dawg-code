@@ -64,7 +64,12 @@ export async function startChats(
       const names = await readdir(h.storeRoot, { recursive: true });
       const found = names.filter((name) => name.includes(text));
       const files = await Promise.all(
-        found.map(async (name) => ((await stat(path.join(h.storeRoot, name))).isFile() ? [name] : [])),
+        found.map(async (name) => {
+          // A temporary file can go between the listing and the look (`runtime.json` while it is
+          // written): it names nothing that stays.
+          const info = await stat(path.join(h.storeRoot, name)).catch(() => null);
+          return info?.isFile() ? [name] : [];
+        }),
       );
       return files.flat();
     },

@@ -3,9 +3,9 @@
  * - the person's messages: the prompts of turns the person started (not scheduled prompts,
  *   loops or monitors, which carry an `origin`, nor the turns the engine starts when background
  *   work ends, marked `wake`, nor a run's, marked `dawgRun`, whose prompt is another dawg's
- *   words), their typed text only. Files they mentioned, MCP resources,
- *   attached check logs and content an editor attached (`attachedParts`) are content, not
- *   words, and stay out;
+ *   words, nor a group chat's member turn or Continue, marked `group`), their typed text only.
+ *   Files they mentioned, MCP resources, attached check logs and content an editor attached
+ *   (`attachedParts`) are content, not words, and stay out;
  * - the agent's latest calls: each `tool.started`, by tool name and input. Never a result.
  * A subagent's own first prompt is its task, written by the agent that started it, so a subagent
  * is judged against the person's messages in the session at the top of its tree.
@@ -50,6 +50,8 @@ export function personMessages(events: readonly EventView[]): string[] {
     if (payload.wake === true) continue;
     // Phase 6, milestone 6: a run's prompt is the teammate that handed it the work.
     if (payload.dawgRun !== undefined) continue;
+    // Phase 6, milestone 7: a member's turn holds teammates' lines; a Continue is dawg-code's.
+    if (payload.group !== undefined) continue;
     const text = typedText(payload.prompt);
     if (text !== null) out.push(text);
   }

@@ -72,6 +72,14 @@ Milestone 6: a handoff is listed among the session's subagents (`subagent.update
 `agent.dawg`); `subagent.stop` with its `agentId` (`handoff-N`) stops its run, and `session.replay`
 with the run's id reads it. A run is never open on a connection.
 
+Milestone 7: `dawg.group.*` are `../dawgs/group-host.ts` and `../dawgs/groups.ts`. `dawg.group.open`
+opens a group chat on the connection as `session.resume` does, and from then on `session.prompt`,
+`session.interrupt`, `permission.respond` (a yes to a member's proposal checked first, as in its
+chat), `question.respond`, `plan.respond`, `elicitation.respond`, `subagent.stop` (one member's
+turn) and `schedules.hold` (`held: false`: it schedules nothing) go to it; any other session method
+is `InvalidState` in words. Its events reach the connection as a session's; when the connection
+closes it is let go of as a session is.
+
 Milestone 5: `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memory.undo`,
 `dawg.about` and `dawg.setAbout` are the engine's memory book (`../dawgs/memory-book.ts`), one per
 engine. An undo reaches the chat the change was made in when it is open in this engine, on every
