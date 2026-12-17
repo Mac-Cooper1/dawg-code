@@ -17,6 +17,7 @@ import { DeleteDawg } from "./DeleteDawg.tsx";
 import { PictureChoice, problemOf, SkillChips, TextField, ToolChips } from "./Fields.tsx";
 import styles from "./Form.module.css";
 import { FolderGrants, McpGrants, SiteGrants } from "./Grants.tsx";
+import { HandoffGrants } from "./HandoffGrants.tsx";
 import { ModeMenu } from "./ModeMenu.tsx";
 import { MODE_WORDS, WORDS } from "./words.ts";
 
@@ -136,6 +137,10 @@ export function About(props: { dawg: Dawg }) {
                   {WORDS.change}
                 </Button>
               </ModeMenu>
+            </div>
+            {/* Milestone 6: whom it may hand work to, given at once, as the mode is. */}
+            <div className={`${styles.field} ${styles.next}`}>
+              <HandoffGrants dawg={dawg} />
             </div>
             {grantProps !== null && (
               <>

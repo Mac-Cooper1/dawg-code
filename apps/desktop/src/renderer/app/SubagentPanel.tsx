@@ -14,12 +14,14 @@
 import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
 import { agentPlacement, agentStatusText } from "../lib/agents.ts";
 import type { SubagentPanelView } from "../state/types.ts";
 import { Transcript } from "../transcript/Transcript.tsx";
@@ -29,6 +31,7 @@ import styles from "./App.module.css";
 import { isInOverlay } from "./commands/dispatch.ts";
 import { isTypingTarget } from "./commands/keys.ts";
 import panel from "./SubagentPanel.module.css";
+import { SpeakerContext } from "./speaker.tsx";
 
 export interface SubagentPanelProps {
   view: SubagentPanelView;
@@ -103,6 +106,14 @@ function AgentReply(props: {
 
 const ignore = () => {};
 
+/** Phase 6, milestone 6: in a teammate's run, the teammate speaks, not the chat's own dawg. */
+function TeammateSpeaker({ name, children }: { name: string | null; children: ReactNode }) {
+  if (name === null) return children;
+  return (
+    <SpeakerContext.Provider value={{ name, app: "dawg-code" }}>{children}</SpeakerContext.Provider>
+  );
+}
+
 /** Puts focus back on the card that opened the transcript, or in the message field. */
 export function focusAgentCard(agentId: string): void {
   setTimeout(() => {
@@ -147,7 +158,10 @@ export function SubagentPanel(props: SubagentPanelProps) {
 
   const placement = agentPlacement(view.agent);
   const onSend = props.onSend;
-  const replying = onSend !== undefined && TAKES_MESSAGES.has(view.agent.status);
+  // Phase 6, milestone 6: a handoff's run is its teammate's, who takes no message from here.
+  const teammate = view.agent.dawg ?? null;
+  const replying =
+    onSend !== undefined && teammate === null && TAKES_MESSAGES.has(view.agent.status);
   return (
     <>
       <section className={panel.bar} aria-labelledby="subagent-title">
@@ -160,7 +174,7 @@ export function SubagentPanel(props: SubagentPanelProps) {
           aria-keyshortcuts="Escape"
           onClick={props.onClose}
         >
-          Back to the session
+          {teammate === null ? "Back to the session" : HANDOFF_WORDS.back}
         </Button>
         <div className={panel.heading}>
           <h2 id="subagent-title" className={panel.title} title={view.title}>
@@ -182,21 +196,27 @@ export function SubagentPanel(props: SubagentPanelProps) {
             </Button>
           </div>
         ) : view.transcript ? (
-          <Transcript
-            sessionId={view.agent.sessionId}
-            view={view.transcript}
-            homeDir={props.homeDir}
-            autoFocusPendingCard={false}
-            onSetItemOpen={props.onSetItemOpen}
-            onShowCardAgain={ignore}
-            onRespondPermission={ignore}
-            onRespondQuestion={ignore}
-            onRespondPlan={ignore}
-            onRespondElicitation={ignore}
-            onOpenLink={props.onOpenLink}
-          />
+          <TeammateSpeaker name={teammate?.name ?? null}>
+            <Transcript
+              sessionId={view.agent.sessionId}
+              view={view.transcript}
+              homeDir={props.homeDir}
+              autoFocusPendingCard={false}
+              onSetItemOpen={props.onSetItemOpen}
+              onShowCardAgain={ignore}
+              onRespondPermission={ignore}
+              onRespondQuestion={ignore}
+              onRespondPlan={ignore}
+              onRespondElicitation={ignore}
+              onOpenLink={props.onOpenLink}
+            />
+          </TeammateSpeaker>
         ) : (
-          <p className={styles.loading}>Loading the agent's transcript…</p>
+          <p className={styles.loading}>
+            {teammate === null
+              ? "Loading the agent's transcript…"
+              : HANDOFF_WORDS.loadingWork(teammate.name)}
+          </p>
         )}
       </div>
       {replying && (

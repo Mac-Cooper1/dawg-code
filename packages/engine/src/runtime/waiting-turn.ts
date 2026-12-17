@@ -128,6 +128,9 @@ export function findWaitingTurn(
     }
   }
   if (requests.length !== openIds.size) return null;
+  // Phase 6, milestone 6 (review): a teammate's ask, or a run's card, was its run's, which is gone:
+  // an answer to it would reach nothing. The turn ends instead, and the card goes with it.
+  if (requests.some((r) => r.kind === "permission" && r.request.askedBy !== undefined)) return null;
   // Someone must be there to answer each request, or the turn would wait for nobody.
   if (!requests.every((r) => allowed(r.kind, capabilities))) return null;
 

@@ -242,7 +242,8 @@ describe.each(THEMES)("the Dawgs tab (%s)", (theme) => {
     await user.click(within(bar).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Save changes" })).toBeNull());
     const saved = store.getState().dawgs.details[REX]?.grants;
-    expect(saved).toEqual({ folders: [], hosts: ["docs.example.com"], mcp: [] });
+    // Milestone 6: with whom it may hand work to, which no Save changes touches.
+    expect(saved).toEqual({ folders: [], hosts: ["docs.example.com"], mcp: [], dawgs: [] });
   });
 
   it("says a grant the engine refused at its section, with the rest as it was", async () => {

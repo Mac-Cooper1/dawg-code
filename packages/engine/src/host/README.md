@@ -68,6 +68,10 @@ proposal (`PermissionRequest.dawg`, `.dawgEdit`) before the chat gets it, as `da
 its own: a refused field is `InvalidParams` with `data.field` and the card stays open
 (`../dawgs/proposals.ts`). `dawg.export` and `dawg.importPreview` are `../dawgs/transfer.ts`.
 
+Milestone 6: a handoff is listed among the session's subagents (`subagent.updated` with
+`agent.dawg`); `subagent.stop` with its `agentId` (`handoff-N`) stops its run, and `session.replay`
+with the run's id reads it. A run is never open on a connection.
+
 Milestone 5: `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memory.undo`,
 `dawg.about` and `dawg.setAbout` are the engine's memory book (`../dawgs/memory-book.ts`), one per
 engine. An undo reaches the chat the change was made in when it is open in this engine, on every

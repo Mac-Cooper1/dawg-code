@@ -1,0 +1,41 @@
+/* Phase 6, milestone 6: the first-handoff card's own parts (mockup .duo, .arr, .task). */
+
+.duo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.arrow {
+  width: 34px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.question {
+  margin: 0;
+}
+
+.task {
+  margin: 0;
+  background: var(--code);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 9px 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* A teammate's own ask, in the chat that started its work: its picture beside its name. */
+.teammate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

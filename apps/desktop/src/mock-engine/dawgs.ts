@@ -134,6 +134,8 @@ export class MockDawgs {
   readonly #unreadable = new Map<string, UnreadableDawg>();
   readonly #images = new Map<string, string>();
   #order: string[] = [];
+  /** Milestone 6: how far a chain of handoffs reaches. */
+  #hops = 1;
   #made = 0;
   /** Milestone 9: dawgs exported, by the folder they were written to. */
   readonly #exports = new Map<string, MockDawg>();
@@ -173,11 +175,15 @@ export class MockDawgs {
   }
 
   settings(): MethodResult<"dawg.settings"> {
-    return { settings: { order: [...this.#order] }, problem: null };
+    return { settings: { order: [...this.#order], hopsPerChain: this.#hops }, problem: null };
   }
 
-  setSettings({ order }: ParsedParams<"dawg.setSettings">): MethodResult<"dawg.settings"> {
+  setSettings({
+    order,
+    hopsPerChain,
+  }: ParsedParams<"dawg.setSettings">): MethodResult<"dawg.settings"> {
     if (order !== undefined) this.#order = [...new Set(order)];
+    if (hopsPerChain !== undefined) this.#hops = hopsPerChain;
     return this.settings();
   }
 

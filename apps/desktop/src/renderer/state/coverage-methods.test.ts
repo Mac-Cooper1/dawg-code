@@ -1319,8 +1319,17 @@ const REACH: Record<MethodName, Reach> = {
         setup: team,
         call: (a) => saveGrant(a, { section: "hosts", host: "docs.example.com", on: true }),
       },
+      // Milestone 6: About's "May hand work to", given at once.
+      {
+        action: "setHandoffGrant",
+        setup: team,
+        call: (a) => a.setHandoffGrant(REX, "d-moose000", true),
+      },
     ],
-    components: [{ file: "dawgs/About.tsx", action: "saveDawg" }],
+    components: [
+      { file: "dawgs/About.tsx", action: "saveDawg" },
+      { file: "dawgs/HandoffGrants.tsx", action: "setHandoffGrant" },
+    ],
   },
   "dawg.revoke": {
     wire: [
@@ -1329,8 +1338,16 @@ const REACH: Record<MethodName, Reach> = {
         setup: team,
         call: (a) => saveGrant(a, { section: "mcp", server: "github", on: false }),
       },
+      {
+        action: "setHandoffGrant",
+        setup: team,
+        call: (a) => a.setHandoffGrant(REX, "d-moose000", false),
+      },
     ],
-    components: [{ file: "dawgs/About.tsx", action: "saveDawg" }],
+    components: [
+      { file: "dawgs/About.tsx", action: "saveDawg" },
+      { file: "dawgs/HandoffGrants.tsx", action: "setHandoffGrant" },
+    ],
   },
   // Phase 6, milestone 9: a dawg as files, and back through the card.
   "dawg.export": {

@@ -4,6 +4,7 @@
  * on its own.
  */
 import type { PermissionResponse, QuestionAnswer } from "@dawg/protocol";
+import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
 import { MODE_INFO } from "../lib/modes.ts";
 import type { ElicitationItem, PermissionItem, PlanItem, QuestionItem } from "../state/types.ts";
 
@@ -20,6 +21,14 @@ export function permissionRecord(item: PermissionItem): string {
   if (item.state === "cancelled") return CANCELLED_RECORD;
   const response: PermissionResponse | null = item.response;
   if (response === null) return "Answered";
+  // Phase 6, milestone 6: the first handoff to a teammate, in the mockup's words.
+  const ask = item.request.dawgGrant;
+  if (ask !== undefined) {
+    if (response.behavior === "deny") return HANDOFF_WORDS.saidNo(response.message?.trim() ?? "");
+    return response.scope === "always"
+      ? HANDOFF_WORDS.fromNow(ask.from.name, ask.to.name)
+      : HANDOFF_WORDS.once(ask.from.name, ask.to.name);
+  }
   if (response.behavior === "deny") {
     return response.message ? `You denied it · note sent: “${response.message}”` : "You denied it";
   }

@@ -571,6 +571,9 @@ export function createEngineHost(
 
     "subagent.stop": async (params) => {
       const runtime = await requireOpen(params.sessionId);
+      // Phase 6, milestone 6: a handoff to a teammate is stopped as an agent is.
+      const handoffs = runtime.handoffs;
+      if (handoffs?.has(params.agentId) === true) return { stopped: handoffs.stop(params.agentId) };
       const agents = runtime.agents;
       if (agents === null || !agents.list().some((a) => a.agentId === params.agentId)) {
         throw new RuntimeError(

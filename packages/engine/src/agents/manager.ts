@@ -433,6 +433,8 @@ export class SubagentManager {
     for (const event of host.storedEvents()) {
       if (event.event !== "subagent.updated") continue;
       const info = (event.payload as unknown as { agent: SubagentInfo }).agent;
+      // Phase 6, milestone 6: a handoff to a teammate is no subagent (../dawgs/handoffs.ts).
+      if (info.dawg !== undefined) continue;
       latest.set(info.agentId, info);
     }
     for (const info of latest.values()) {

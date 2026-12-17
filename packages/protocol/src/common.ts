@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import { AutoModeCheckSchema } from "./auto-mode.ts";
+import { DawgHandoffAskSchema, DawgLabelSchema } from "./dawg-handoffs.ts";
 import { DawgEditProposalSchema, DawgProposalSchema } from "./dawg-proposals.ts";
 import {
   EditDiagnosticsSchema,
@@ -320,6 +321,17 @@ export const PermissionRequestSchema = z.object({
   dawg: DawgProposalSchema.optional(),
   /** Added (Phase 6, milestone 9): a dawg suggests a change to itself, old and new side by side. */
   dawgEdit: DawgEditProposalSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 6): set when a teammate's run asks (dawg-handoffs.ts): the dawg
+   * whose call it is, never a dawg proposed (that is `dawg`). It is raised in the chat that
+   * started the chain, and only the person answers.
+   */
+  askedBy: DawgLabelSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 6): the first handoff from one dawg to another (dawg-handoffs.ts).
+   * Only the person answers it; "always" keeps the grant in the sender's record.
+   */
+  dawgGrant: DawgHandoffAskSchema.optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 

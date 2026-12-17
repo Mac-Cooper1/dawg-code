@@ -58,6 +58,11 @@ interface Entry {
   id: string;
   cron: Cron | null;
   prompt: string;
+  /**
+   * Phase 6, milestone 6 (last check): the prompt is the person's own words, as they gave them to
+   * `/loop`. Never a task the model made, a bare `/loop`'s file, or a prompt ScheduleWakeup wrote.
+   */
+  persons: boolean;
   /** A bare `/loop`: the prompt is the default loop prompt, read at each run. */
   defaultPrompt: boolean;
   recurring: boolean;
@@ -77,6 +82,8 @@ interface Entry {
 interface SelfPacedLoop {
   id: string;
   prompt: string;
+  /** The prompt the person gave `/loop`; null for a bare one. */
+  given: string | null;
   defaultPrompt: boolean;
   startedAt: number;
   expiresAt: number;
@@ -94,6 +101,8 @@ export interface NewTask {
   recurring: boolean;
   loop?: LoopKind | null;
   defaultPrompt?: boolean;
+  /** The person's own words (`/loop` with a prompt); absent or false for the model's. */
+  persons?: boolean;
 }
 
 export interface WakeupRequest {
@@ -119,6 +128,8 @@ export interface Firing {
   recurring: boolean;
   /** Set when this was the task's last run: it expired, or was one-shot. */
   last: boolean;
+  /** The prompt is the person's own words, as they gave them (`Entry.persons`). */
+  persons: boolean;
   /** For a recurring task that goes on: when it runs next. */
   nextFireAt: number | null;
   expiresAt: number | null;
@@ -201,6 +212,7 @@ export class SessionSchedules {
       id,
       cron,
       prompt: task.defaultPrompt === true ? DEFAULT_LOOP_PROMPT_LABEL : prompt,
+      persons: task.persons === true && task.defaultPrompt !== true,
       defaultPrompt: task.defaultPrompt === true,
       recurring: task.recurring,
       loop: task.loop ?? null,
@@ -331,6 +343,7 @@ export class SessionSchedules {
       loop: entry.loop,
       recurring: entry.recurring,
       last,
+      persons: entry.persons && !entry.defaultPrompt,
       nextFireAt: last ? null : entry.nextFireAt,
       expiresAt: entry.expiresAt,
     };
@@ -356,6 +369,7 @@ export class SessionSchedules {
     this.#loop = {
       id,
       prompt: prompt === "" ? DEFAULT_LOOP_PROMPT_LABEL : prompt,
+      given: prompt === "" ? null : prompt,
       defaultPrompt: prompt === "",
       startedAt: now,
       expiresAt: now + TASK_MAX_AGE_MS,
@@ -429,6 +443,8 @@ export class SessionSchedules {
       id: loop.id,
       cron: null,
       prompt: loop.prompt,
+      // The person's only while it is exactly what they gave: ScheduleWakeup's prompt is the model's.
+      persons: loop.given !== null && loop.prompt === loop.given && !loop.defaultPrompt,
       defaultPrompt: loop.defaultPrompt,
       recurring: false,
       loop: "self-paced",
@@ -548,6 +564,8 @@ export class SessionSchedules {
         id: task.id,
         cron,
         prompt: task.prompt,
+        // Only `/loop` makes a fixed loop, and nothing changes its prompt after.
+        persons: task.loop === "fixed" && !defaultPrompt,
         defaultPrompt,
         recurring: task.recurring,
         loop: task.loop,

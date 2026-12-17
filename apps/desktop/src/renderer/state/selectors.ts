@@ -5,6 +5,7 @@
  * to the sidebar does not re-render for every streamed token of another session.
  */
 import type { SessionId, SubagentInfo, WorkflowRun } from "@dawg/protocol";
+import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
 import { agentTitle } from "../lib/agents.ts";
 import { basename, formatRelativeTime, shortenPath } from "../lib/format.ts";
 import { createKeyedMemo, shallowEqual, stable } from "./memo.ts";
@@ -296,10 +297,14 @@ export function selectTasksPane(state: AppStore, sessionId: SessionId): TasksPan
         open: session.open,
         tasks: session.tasks,
         background: session.background,
-        // Round 7: a workflow's agents show under its run, not here.
+        // Round 7: a workflow's agents show under its run, not here. Phase 6, milestone 6: a
+        // handoff to a teammate shows here too, while the turn waits on it and after.
         agents: sameElements(
           previous?.agents,
-          subagents.filter((agent) => agent.background && agent.workflowRunId == null),
+          subagents.filter(
+            (agent) =>
+              agent.dawg !== undefined || (agent.background && agent.workflowRunId == null),
+          ),
         ),
         schedules: session.schedules,
         workflows,
@@ -350,7 +355,11 @@ export function selectSubagentPanel(
       return {
         sessionId,
         agent,
-        title: agentTitle(agent),
+        // Phase 6, milestone 6: a handoff's run is its teammate's work for the dawg that sent it.
+        title:
+          agent.dawg === undefined
+            ? agentTitle(agent)
+            : HANDOFF_WORDS.workTitle(agent.dawg.name, agent.dawg.from.name),
         transcript,
         error: child?.error ?? null,
       };

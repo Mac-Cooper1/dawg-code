@@ -58,6 +58,11 @@ const ChatStateSchema = z.object({
   model: z.string().nullable(),
   effort: EffortSchema.nullable(),
   /**
+   * Milestone 6: when the last run of its dawg ended that this chat was told of; a later one is
+   * news at its next turn. Absent: none since the chat was opened.
+   */
+  ranSeen: z.number().nonnegative().optional(),
+  /**
    * Milestone 5: the changes to memory made in this chat, by id, as its transcript last told them
    * (true: undone), so one undone while it was closed is told when it opens.
    */

@@ -22,6 +22,7 @@ import { MEMORY_MAX_BYTES, MEMORY_MAX_LINES, type MemoryIndex } from "../memory/
 import { PREVIEW_TOOLS } from "../preview/tools.ts";
 import { toToolSchema } from "../prompt/assembler.ts";
 import { ALL_GUIDANCE_TEXT } from "../prompt/guidance.ts";
+import { localDate } from "../runtime/known.ts";
 import { skillTool } from "../skills/tool.ts";
 import { CODE_TOOLS, CORE_TOOLS, SCHEDULING_TOOLS, WEB_TOOLS } from "../tools/index.ts";
 import { INTERACTIVE_TOOLS } from "../tools/interactive/index.ts";
@@ -29,14 +30,16 @@ import { type ChatState, prefixOf, readChatState, writeChatState } from "./chat-
 import { Confinement, type SessionConfinement } from "./confinement.ts";
 import { DAWG_CORE, memoryChangedNote, memoryText, movedNote, ownText, tidyNote } from "./core.ts";
 import { readStart } from "./files.ts";
-import { HOME_DIR, isItself, MEMORY_DIR } from "./folders.ts";
+import { HOME_DIR, isItself, LOG_DIR, MEMORY_DIR } from "./folders.ts";
+import { DawgHandoffs, type RanEntry } from "./handoffs.ts";
 import { type DawgIndex, digestOf, logSummary, readIndex } from "./memory.ts";
 import type { ChatLink, ChatPlace, DawgMemoryBook } from "./memory-book.ts";
 import { PROPOSAL_TOOLS, type ProposalHost } from "./proposals.ts";
 import type { DawgRecord } from "./record.ts";
 import { loadDawgSettings } from "./settings.ts";
 import type { DawgStore } from "./store.ts";
-import { CHAT } from "./words.ts";
+import { teamText } from "./team.ts";
+import { CHAT, HANDOFFS } from "./words.ts";
 
 /** About the person, for every dawg. Only the person writes it. */
 export const ABOUT_FILE = "ABOUT.md";
@@ -84,6 +87,8 @@ function ownTexts(): string {
     skillTool,
     ...new SubagentManager(new AgentRegistry([])).tools,
     ...DAWG_MCP_TOOLS,
+    // Milestone 6: the tools a dawg hands work to its teammates with.
+    ...DawgHandoffs.tools,
     // Milestone 9.
     ...PROPOSAL_TOOLS,
   ];
@@ -108,6 +113,12 @@ export interface DawgRoleInput {
   book?: DawgMemoryBook;
   /** Milestone 3: this chat changed the record (an "always allow"): its other chats take it. */
   recordChanged?: (record: DawgRecord) => void;
+  /**
+   * Milestone 6: the runs of the dawg that ended after a time, for a chat's next turn. Absent for
+   * a run, which is not told of others.
+   */
+  ran?: (since: number) => readonly RanEntry[];
+  now?: () => number;
   /** Milestone 9: what its proposals need (./proposals.ts). Absent: it can suggest nothing. */
   proposals?: ProposalHost;
 }
@@ -151,6 +162,9 @@ export class DawgRole {
   #shown = digestOf("");
   /** This opening offers fewer tools than the dawg has (a program's choice): not kept. */
   #narrowed = false;
+  readonly #ran: ((since: number) => readonly RanEntry[]) | null;
+  /** When this chat was opened: runs before it are no news to a chat that has no record of any. */
+  readonly #opened: number;
   /** Milestone 5: the book, the session this is the chat of, and how the book knows it. */
   readonly #book: DawgMemoryBook | null;
   #chat: ChatSession | null = null;
@@ -199,6 +213,8 @@ export class DawgRole {
     this.#mode = input.record.mode;
     this.#used = input.used;
     this.#state = state;
+    this.#ran = input.ran ?? null;
+    this.#opened = (input.now ?? Date.now)();
     this.#book = input.book ?? null;
   }
 
@@ -330,7 +346,7 @@ export class DawgRole {
     this.index = read?.index ?? null;
     this.memory = memoryText(read === null ? null : { ...read.index, unreadable: read.unreadable });
     this.#shown = read?.digest ?? digestOf("");
-    this.own = ownText({
+    const self = ownText({
       name: record.name,
       handle: record.handle,
       role: record.role,
@@ -340,6 +356,13 @@ export class DawgRole {
       instructions,
       about: about?.text ?? "",
     });
+    // Milestone 6: its teammates, after what the person wrote and before its memory.
+    const others = await this.#store.list().then(
+      ({ dawgs }) => dawgs.map(({ record: other }) => other),
+      () => [],
+    );
+    const team = teamText(record, others);
+    this.own = team === "" ? self : `${self}\n\n${team}`;
   }
 
   // While it runs --------------------------------------------------------------------------------
@@ -383,6 +406,20 @@ export class DawgRole {
     // Milestone 5: what changed in memory since the chat last looked, kept as from where it came.
     await this.#look({ turnId: null, toolCallId: null, wrote: new Set(), between: true });
     return notes;
+  }
+
+  /**
+   * Milestone 6: at the start of a turn, the work its dawg did for teammates since this chat's last
+   * turn, one line each, or null for none. Told once.
+   */
+  async ranNote(): Promise<string | null> {
+    const ran = this.#ran?.(this.#state.ranSeen ?? this.#opened) ?? [];
+    const last = ran.at(-1);
+    if (last === undefined) return null;
+    const log = path.join(this.#memoryDir, LOG_DIR, `${localDate(last.time)}.md`);
+    this.#state.ranSeen = last.time;
+    await this.keep();
+    return HANDOFFS.ranNote(ran.map(DawgHandoffs.ranLine), log);
   }
 
   /**

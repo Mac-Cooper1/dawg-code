@@ -2,7 +2,8 @@
  * What auto mode's classifier is told about the session, read from the session's own events:
  * - the person's messages: the prompts of turns the person started (not scheduled prompts,
  *   loops or monitors, which carry an `origin`, nor the turns the engine starts when background
- *   work ends, marked `wake`), their typed text only. Files they mentioned, MCP resources,
+ *   work ends, marked `wake`, nor a run's, marked `dawgRun`, whose prompt is another dawg's
+ *   words), their typed text only. Files they mentioned, MCP resources,
  *   attached check logs and content an editor attached (`attachedParts`) are content, not
  *   words, and stay out;
  * - the agent's latest calls: each `tool.started`, by tool name and input. Never a result.
@@ -47,6 +48,8 @@ export function personMessages(events: readonly EventView[]): string[] {
     if (event !== "turn.started" || payload.origin !== undefined) continue;
     // Review (round 7): a turn the engine started to say background work ended is dawg's words.
     if (payload.wake === true) continue;
+    // Phase 6, milestone 6: a run's prompt is the teammate that handed it the work.
+    if (payload.dawgRun !== undefined) continue;
     const text = typedText(payload.prompt);
     if (text !== null) out.push(text);
   }

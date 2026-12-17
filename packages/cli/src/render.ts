@@ -1,5 +1,6 @@
 /** Plain-text renderings of tool calls, diffs and requests, for the terminal and for logs. */
 import path from "node:path";
+import { HANDOFFS } from "@dawg/engine";
 import {
   type ContentPart,
   type DiffDisplay,
@@ -210,7 +211,19 @@ export function permissionLines(request: PermissionRequest, cwd: string): string
     request.agent === undefined
       ? ""
       : ` (${request.agent.agentId}, ${request.agent.agentType} agent: ${oneLine(request.agent.description, 60)})`;
-  const lines = [`Permission needed${who}: ${request.title}`];
+  // Phase 6, milestone 6 (review): a teammate's ask, raised in the chat that started its chain, is
+  // the teammate's, not the chat's dawg's.
+  // Never `request.dawg`: that is a dawg proposed (milestone 9).
+  const dawg = request.askedBy === undefined ? "" : `, ${HANDOFFS.askedBy(request.askedBy)}`;
+  const lines = [`Permission needed${dawg}${who}: ${request.title}`];
+  // The first handoff to a teammate: what the sender asked, and what "always" keeps.
+  const grant = request.dawgGrant;
+  if (grant !== undefined) {
+    lines.push(`  ${HANDOFFS.cardAsked(grant.from.name, visibleText(grant.message))}`);
+    if (request.reason !== "") lines.push(`  ${request.reason}`);
+    lines.push(`  ${HANDOFFS.cardAlways(grant.from, grant.to)}`);
+    return lines;
+  }
   const scheduled = scheduledPromptLines(request);
   if (scheduled !== null) lines.push(...scheduled);
   else {

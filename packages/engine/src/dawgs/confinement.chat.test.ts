@@ -421,8 +421,16 @@ describe("a dawg's file tools", () => {
       expect(left).toEqual([]);
       // What was written landed in its home.
       // Each write landed in its home or failed; none went through the link.
+      // A write that made the folder afresh mid-swap may name the home by its other spelling
+      // (`/var` for `/private/var` on a Mac): the same folder.
+      const spellings = [home, home.replace(/^\/private\//, "/")];
       for (const r of results(chat).filter((r) => r.tool === "Write")) {
-        if (r.outcome === "success") expect(r.text).toContain(home);
+        if (r.outcome === "success") {
+          expect(
+            spellings.some((spelling) => r.text.includes(spelling)),
+            r.text,
+          ).toBe(true);
+        }
       }
       // And a write beside the folder being swapped lands as ever.
       await turn(chat, toolCall("Write", { file_path: "b/ok.txt", content: "ok\n" }));

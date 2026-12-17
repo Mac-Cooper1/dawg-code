@@ -851,6 +851,8 @@ const dawgGrants = {
   ],
   hosts: ["*.arxiv.org"],
   mcp: ["zotero"],
+  // Milestone 6: the teammates it may hand work to.
+  dawgs: ["d-00000002"],
 };
 const dawgBase = { dawgId: dawg.id, seq: 1, time: 1_700_000_000_000 };
 /** Phase 6, milestone 2: a chat's summary: a session's, with its dawg. */
@@ -936,14 +938,15 @@ const dawgSamples = {
   // Milestone 4 (dawg-tab.ts).
   "dawg.settings": {
     params: {},
-    result: { settings: { order: [dawg.id] }, problem: null },
+    result: { settings: { order: [dawg.id], hopsPerChain: 1 }, problem: null },
     badParams: [],
     badResult: { settings: { order: ["rex"] }, problem: null },
   },
   "dawg.setSettings": {
-    params: { order: [dawg.id] },
+    // Milestone 6: the hop limit too.
+    params: { order: [dawg.id], hopsPerChain: 2 },
     result: { settings: { order: [dawg.id] }, problem: null },
-    badParams: { order: ["../../etc"] },
+    badParams: { order: ["../../etc"], hopsPerChain: 5 },
     badResult: { settings: {} },
   },
   "dawg.setPicture": {

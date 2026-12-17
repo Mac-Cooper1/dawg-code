@@ -268,6 +268,20 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     openDawgChat: vi.fn(),
     listDawgChats: vi.fn(done),
     readDawgs: vi.fn(done),
+    // Phase 6, milestone 6: Settings → Dawgs.
+    readDawgSettings: vi.fn(async () => ({
+      settings: { order: [], hopsPerChain: 1 },
+      problem: null,
+    })),
+    setDawgHops: vi.fn(async (hops: number) => ({
+      settings: { order: [], hopsPerChain: hops },
+      problem: null,
+    })),
+    // Phase 6, milestone 6: About's "May hand work to".
+    readHandoffGrant: vi.fn(async () => ({ dawgs: [] })),
+    setHandoffGrant: vi.fn(async (_dawgId: string, to: string, on: boolean) => ({
+      dawgs: on ? [to] : [],
+    })),
     // Phase 6, milestone 9.
     importDawg: vi.fn(done),
     makeImportedDawg: vi.fn(done),

@@ -251,7 +251,9 @@ export function bringsOutsideText(toolName: string): boolean {
     toolName === "Agent" ||
     toolName === "Task" ||
     toolName === "SendMessage" ||
-    toolName === "Workflow"
+    toolName === "Workflow" ||
+    // Milestone 6: so may a teammate's.
+    toolName === "DawgSend"
   );
 }
 
@@ -364,6 +366,9 @@ export class Confinement {
       folders: this.folders.map((f) => ({ ...f })),
       hosts: [...this.#record.grants.hosts],
       mcp: [...this.mcp],
+      // Milestone 6: whom it may hand work to. It touches nothing more by it: its teammate works
+      // under its own confinement.
+      dawgs: this.#record.grants.dawgs === "all" ? "all" : [...this.#record.grants.dawgs],
     };
   }
 

@@ -79,6 +79,9 @@ describe("the groups of tools", () => {
         .flat()
         .map(({ name }) => name),
       ...MCP_RESOURCE_TOOLS.map(({ name }) => name),
+      // Milestone 6: offered only in a dawg's chats and runs.
+      "DawgList",
+      "DawgSend",
     ];
     expect(offered).toEqual(expect.arrayContaining(["Agent", "Workflow", "Bash"]));
     const known = new Set([...grouped, ...Object.keys(LEFT_OUT)]);
@@ -95,7 +98,9 @@ describe("the groups of tools", () => {
       TOOL_GROUPS.filter((one) =>
         isGroupOn(one, STARTING_ROLES.find((role) => role.id === id)?.tools ?? []),
       ).map(({ name }) => name);
-    expect(on("builder")).toHaveLength(5);
+    // Milestone 6: "all" hands out work too.
+    expect(on("builder")).toHaveLength(6);
+    expect(on("builder")).toContain("Hand out work");
     expect(on("writer")).toEqual(["Read files", "Write files", "Search the web", "Open sites"]);
     expect(on("reviewer")).toContain("Run commands");
   });

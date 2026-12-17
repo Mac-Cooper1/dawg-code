@@ -286,6 +286,8 @@ export function withoutGrantStep(edits: GrantEdits, step: GrantStep): GrantEdits
   };
   if (grant.kind === "folder") return { ...edits, folders: drop(edits.folders, grant.path) };
   if (grant.kind === "host") return { ...edits, hosts: drop(edits.hosts, grant.host) };
+  // Milestone 6: a handoff grant is given at once ("May hand work to"), never with Save changes.
+  if (grant.kind === "dawg") return edits;
   return { ...edits, mcp: drop(edits.mcp, grant.server) };
 }
 

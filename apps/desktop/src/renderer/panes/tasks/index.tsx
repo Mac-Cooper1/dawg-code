@@ -10,10 +10,13 @@
  * Round 7: the session's workflow runs, each with its phases and agents, and Stop.
  *
  * Round 8: a run's Pause and Resume, an agent's Restart, and saving a run's script.
+ *
+ * Phase 6, milestone 6: in a dawg's chat, the work it handed to teammates, each with Open and Stop.
  */
-import type { TaskItem } from "@dawg/protocol";
+import type { SubagentInfo, TaskItem } from "@dawg/protocol";
 import { useCallback, useEffect, useId, useState } from "react";
 import { run } from "../../app/run.ts";
+import { HANDOFF_WORDS } from "../../dawgs/handoff-words.ts";
 import { selectTasksPane } from "../../state/selectors.ts";
 import { useActions, useAppStore } from "../../state/store.ts";
 import { Icon } from "../../ui/index.ts";
@@ -21,10 +24,18 @@ import { PaneEmpty } from "../PaneEmpty.tsx";
 import type { PaneProps } from "../types.ts";
 import { AgentRow } from "./AgentRow.tsx";
 import { BackgroundRow } from "./BackgroundRow.tsx";
+import { HandoffTaskRow } from "./HandoffTaskRow.tsx";
 import type { SaveWorkflowOptions } from "./SaveWorkflowDialog.tsx";
 import { SchedulesSection } from "./ScheduleRow.tsx";
 import styles from "./Tasks.module.css";
 import { WorkflowRow } from "./WorkflowRow.tsx";
+
+/** Phase 6, milestone 6: a handoff to a teammate, which the pane lists apart. */
+function isHandoff(
+  agent: SubagentInfo,
+): agent is SubagentInfo & { dawg: NonNullable<SubagentInfo["dawg"]> } {
+  return agent.dawg !== undefined;
+}
 
 const STATUS_LABEL: Record<TaskItem["status"], string> = {
   completed: "Done: ",
@@ -83,9 +94,12 @@ export function TasksPane({ sessionId }: PaneProps) {
   const actions = useActions();
   const headingId = useId();
   const agentsHeadingId = useId();
+  const handoffsHeadingId = useId();
   const workflowsHeadingId = useId();
   const background = view?.background ?? [];
-  const agents = view?.agents ?? [];
+  const listed = view?.agents ?? [];
+  const agents = listed.filter((agent) => agent.dawg === undefined);
+  const handoffs = listed.filter(isHandoff);
   const schedules = view?.schedules ?? null;
   const scheduled = schedules?.tasks ?? [];
   const workflows = view?.workflows ?? [];
@@ -135,6 +149,7 @@ export function TasksPane({ sessionId }: PaneProps) {
     (view.tasks.length === 0 &&
       background.length === 0 &&
       agents.length === 0 &&
+      handoffs.length === 0 &&
       scheduled.length === 0 &&
       workflows.length === 0)
   ) {
@@ -187,6 +202,23 @@ export function TasksPane({ sessionId }: PaneProps) {
                 onResume={onResumeWorkflow}
                 onRestartAgent={onRestartWorkflowAgent}
                 onSave={onSaveWorkflow}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
+      {handoffs.length > 0 && (
+        <section className={styles.section} aria-labelledby={handoffsHeadingId}>
+          <h3 id={handoffsHeadingId} className={styles.heading}>
+            {HANDOFF_WORDS.tasksHeading}
+          </h3>
+          <ul className={styles.card} aria-labelledby={handoffsHeadingId}>
+            {handoffs.map((agent) => (
+              <HandoffTaskRow
+                key={agent.agentId}
+                agent={agent}
+                onOpen={onOpenAgent}
+                onStop={onStopAgent}
               />
             ))}
           </ul>

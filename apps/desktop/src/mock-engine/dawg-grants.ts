@@ -60,12 +60,21 @@ export class MockDawgGrants {
   readonly #grants = new Map<string, DawgGrants>();
 
   of(dawgId: string): DawgGrants {
-    const grants = this.#grants.get(dawgId) ?? { folders: [], hosts: [], mcp: [] };
+    const grants = this.#grants.get(dawgId) ?? { folders: [], hosts: [], mcp: [], dawgs: [] };
+    const dawgs = grants.dawgs ?? [];
     return {
       folders: grants.folders.map((folder) => ({ ...folder })),
       hosts: [...grants.hosts],
       mcp: [...grants.mcp],
+      // Milestone 6: whom it may hand work to.
+      dawgs: dawgs === "all" ? "all" : [...dawgs],
     };
+  }
+
+  /** Milestone 6: whether a dawg may hand work to another without the person's yes. */
+  mayHandTo(dawgId: string, to: string): boolean {
+    const dawgs = this.of(dawgId).dawgs ?? [];
+    return dawgs === "all" || dawgs.includes(to);
   }
 
   grant({ dawgId, grant }: ParsedParams<"dawg.grant">): { grants: DawgGrants } {
@@ -81,6 +90,14 @@ export class MockDawgGrants {
       }
     } else if (checked.kind === "host") {
       if (!now.hosts.includes(checked.host)) now.hosts.push(checked.host);
+    } else if (checked.kind === "dawg") {
+      if (checked.dawgId === dawgId)
+        refuse("A dawg does not hand work to itself. Name a teammate.");
+      const given = now.dawgs ?? [];
+      if (checked.dawgId === "all") now.dawgs = "all";
+      else if (given !== "all" && !given.includes(checked.dawgId)) {
+        now.dawgs = [...given, checked.dawgId];
+      }
     } else if (!now.mcp.includes(checked.server)) {
       now.mcp.push(checked.server);
     }
@@ -98,6 +115,14 @@ export class MockDawgGrants {
     } else if (grant.kind === "host") {
       const host = grant.host.trim().toLowerCase();
       now.hosts = now.hosts.filter((h) => h !== host);
+    } else if (grant.kind === "dawg") {
+      const given = now.dawgs ?? [];
+      if (grant.dawgId === "all") now.dawgs = [];
+      else if (given === "all") {
+        refuse(
+          "It may hand work to every dawg. Take that back whole (all), then give the ones it may.",
+        );
+      } else now.dawgs = given.filter((id) => id !== grant.dawgId);
     } else {
       now.mcp = now.mcp.filter((server) => server !== grant.server.trim());
     }
@@ -127,6 +152,7 @@ function checkedGrant(grant: DawgGrant): DawgGrant {
     if (problem !== null) refuse(problem);
     return { kind: "host", host };
   }
+  if (grant.kind === "dawg") return grant;
   const server = grant.server.trim();
   if (server === "") refuse("Name one of your MCP servers.");
   return { kind: "mcp", server };

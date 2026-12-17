@@ -85,6 +85,11 @@ export interface RuntimeLimits extends LoopLimits {
    * may start a turn, so a message the person queued goes first.
    */
   scheduleIdleGraceMs: number;
+  /**
+   * Added (Phase 6, milestone 6): how long a handoff waits in line for its teammate, and an ask of
+   * a teammate's run for the person's answer, unless a dawg's record says otherwise (60 minutes).
+   */
+  handoffWaitMs?: number;
 }
 
 export const DEFAULT_RUNTIME_LIMITS: Omit<RuntimeLimits, keyof LoopLimits> = {

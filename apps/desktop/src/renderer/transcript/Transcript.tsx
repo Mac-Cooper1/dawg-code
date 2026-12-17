@@ -53,7 +53,15 @@ import { Divider } from "./Divider.tsx";
 import { ErrorCard } from "./ErrorCard.tsx";
 import type { TranscriptEnv } from "./env.ts";
 import { ForkMarker, type ForkMarkerView, forkBoundary, turnNumber } from "./ForkMarker.tsx";
+import { HandoffRow } from "./HandoffRow.tsx";
 import { HookSkippedView, HookView } from "./HookView.tsx";
+import {
+  type HandoffPlace,
+  type HandoffPlaces,
+  handoffNeverStarted,
+  handoffPlaces,
+  isHandoffCall,
+} from "./handoffInfo.ts";
 import { NoteView } from "./NoteView.tsx";
 import { PromptProgress } from "./PromptProgress.tsx";
 import { Reasoning } from "./Reasoning.tsx";
@@ -160,9 +168,14 @@ interface RowContext {
   autoFocusPendingCard: boolean;
   /** A forked session's marker, and the item it goes before (null: at the end). */
   fork: { view: ForkMarkerView; beforeItemId: string | null; onOpen: (() => void) | null } | null;
+  /** Phase 6, milestone 6: where each handoff's row stands in its block. */
+  handoffs: HandoffPlaces;
   /** Phase 6, milestone 5 (review): a dawg's own writes of a note it remembered, by call. */
   folded: ReadonlyMap<string, ToolCallItem>;
 }
+
+/** A row drawn alone, for a call the places do not hold yet. */
+const ALONE: HandoffPlace = { first: true, last: true, from: null, names: [] };
 
 function renderItem(item: TranscriptItem, context: RowContext, env: TranscriptEnv): ReactNode {
   const opened = context.openItems[item.id];
@@ -174,6 +187,18 @@ function renderItem(item: TranscriptItem, context: RowContext, env: TranscriptEn
     case "reasoning":
       return <Reasoning item={item} open={opened ?? false} env={env} />;
     case "tool":
+      // Phase 6, milestone 6: one dawg handing work to a teammate. One refused before anything was
+      // handed over is the plain call it was, with its refusal.
+      if (isHandoffCall(item) && !handoffNeverStarted(item)) {
+        return (
+          <HandoffRow
+            item={item}
+            place={context.handoffs.get(item.id) ?? ALONE}
+            open={opened ?? false}
+            env={env}
+          />
+        );
+      }
       if (isAgentCall(item)) {
         return (
           <AgentCard
@@ -406,6 +431,24 @@ function useFirstRow(view: TranscriptView, keptItemId: string | null): number {
   return first;
 }
 
+/**
+ * Phase 6, milestone 6: the handoffs' places, the same map while no row moved, joined or was
+ * named anew: a delta in another item draws no row again.
+ */
+function useHandoffPlaces(
+  items: readonly TranscriptItem[],
+  permissions: ReadonlyMap<string, PermissionItem>,
+): HandoffPlaces {
+  const last = useRef<{ key: string; places: HandoffPlaces } | null>(null);
+  return useMemo(() => {
+    const places = handoffPlaces(items, permissions);
+    const key = JSON.stringify([...places]);
+    if (last.current?.key === key) return last.current.places;
+    last.current = { key, places };
+    return places;
+  }, [items, permissions]);
+}
+
 /** Permission items by request id; the same map while they are the same items. */
 function usePermissions(items: readonly TranscriptItem[]): ReadonlyMap<string, PermissionItem> {
   const last = useRef<{ list: PermissionItem[]; map: Map<string, PermissionItem> } | null>(null);
@@ -540,6 +583,7 @@ export function Transcript(props: TranscriptProps) {
   );
 
   const permissions = usePermissions(view.items);
+  const handoffs = useHandoffPlaces(view.items, permissions);
   const folded = useFoldedCalls(view.items, view.cwd);
   const forkView = props.fork ?? null;
   const hasOpenOriginal = props.onOpenOriginal !== undefined;
@@ -565,6 +609,7 @@ export function Transcript(props: TranscriptProps) {
       permissions,
       autoFocusPendingCard,
       fork,
+      handoffs,
       folded,
     }),
     [
@@ -576,6 +621,7 @@ export function Transcript(props: TranscriptProps) {
       permissions,
       autoFocusPendingCard,
       fork,
+      handoffs,
       folded,
     ],
   );

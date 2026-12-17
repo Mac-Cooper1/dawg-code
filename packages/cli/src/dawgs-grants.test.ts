@@ -89,13 +89,46 @@ describe("dawg dawgs grant and revoke", () => {
     expect((await grants()).mcp).toEqual(["zotero"]);
   });
 
+  it("lets a dawg hand work to a teammate, or to every one, and takes it back (milestone 6)", async () => {
+    const { grants } = await start();
+    const store = new DawgStore({ dataRoot: h.dawgHome });
+    const scout = (await store.create({ name: "Scout", role: "Researcher", description: "Finds." }))
+      .record.id;
+    const out = await h.run(["dawgs", "grant", "rex", "--dawg", "@scout"]);
+    expect(out.code, out.stderr).toBe(EXIT.ok);
+    expect(out.stdout).toContain("Rex can now hand work to Scout without asking you.");
+    expect(out.stdout).toContain("dawg    @scout");
+    expect((await grants()).grants.dawgs).toEqual([scout]);
+    // Not to itself, nor to a dawg there is not.
+    const self = await h.run(["dawgs", "grant", "rex", "--dawg", "rex"]);
+    expect(self.code).toBe(EXIT.usage);
+    expect(self.stderr).toContain("does not hand work to itself");
+    expect((await h.run(["dawgs", "grant", "rex", "--dawg", "nobody"])).code).not.toBe(EXIT.ok);
+    const every = await h.run(["dawgs", "grant", "rex", "--dawg", "all"]);
+    expect(every.stdout).toContain("Rex can now hand work to every other dawg without asking you.");
+    expect((await grants()).grants.dawgs).toBe("all");
+    // One cannot be taken back from every one: that goes whole.
+    const one = await h.run(["dawgs", "revoke", "rex", "--dawg", "scout"]);
+    expect(one.code).toBe(EXIT.usage);
+    expect(one.stderr).toContain("Take that back whole");
+    await h.run(["dawgs", "revoke", "rex", "--dawg", "all"]);
+    expect((await grants()).grants.dawgs).toEqual([]);
+    // Only Rex's record changed.
+    expect((await store.get(scout)).record.grants.dawgs).toEqual([]);
+  });
+
   it("lists the grants, as text or JSON, and says what is wrong with how it was asked", async () => {
     await start();
     const none = await h.run(["dawgs", "grant", "rex"]);
     expect(none.stdout).toContain("Rex has no grants: it works in its own folder and asks");
     await h.run(["dawgs", "grant", "rex", "--host", "arxiv.org"]);
     const json = await h.run(["dawgs", "grant", "rex", "--json"]);
-    expect(JSON.parse(json.stdout)).toEqual({ folders: [], hosts: ["arxiv.org"], mcp: [] });
+    expect(JSON.parse(json.stdout)).toEqual({
+      folders: [],
+      hosts: ["arxiv.org"],
+      mcp: [],
+      dawgs: [],
+    });
     const help = await h.run(["dawgs", "grant", "--help"]);
     expect(help.stdout).toBe(GRANT_HELP);
     expect(help.stdout).not.toMatch(/agent|bot(?!h\b|tom|tle|her)/i);

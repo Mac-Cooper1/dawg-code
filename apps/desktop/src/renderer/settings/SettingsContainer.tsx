@@ -8,6 +8,7 @@ import { getBridge } from "../bridge/index.ts";
 import { WORDS as DAWG_WORDS } from "../dawgs/words.ts";
 import { useActions, useAppStore, useAppStoreApi } from "../state/store.ts";
 import { UpdatesSectionContainer } from "../updates/UpdatesSection.tsx";
+import { DawgsPage } from "./DawgsPage.tsx";
 import { HooksPage } from "./HooksPage.tsx";
 import { McpPage } from "./McpPage.tsx";
 import { ModelsPage } from "./ModelsPage.tsx";
@@ -293,6 +294,12 @@ function WebPageContainer() {
   return <WebPage api={getBridge().web} onOpenLink={(url) => run(actions.openExternal(url))} />;
 }
 
+/** Phase 6, milestone 6: Settings → Dawgs, on the engine's `dawg.settings`. */
+function DawgsPageContainer() {
+  const actions = useActions();
+  return <DawgsPage actions={actions} />;
+}
+
 function SettingsNotices() {
   const notices = useAppStore((state) => state.notices);
   const actions = useActions();
@@ -335,6 +342,7 @@ export function SettingsContainer() {
       outputStyle={<OutputStylePickerContainer />}
       updates={<UpdatesSectionContainer />}
       shortcutsPage={<ShortcutsPageContainer />}
+      dawgsPage={<DawgsPageContainer />}
       notices={<SettingsNotices />}
       onSelectPage={(next) => actions.setSettingsPage(next)}
       onSetAppearance={(next) => run(actions.setAppearance(next))}

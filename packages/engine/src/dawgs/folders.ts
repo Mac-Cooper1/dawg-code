@@ -4,6 +4,7 @@
  *   <id>/home/      its working directory: what it makes and fetches
  *   <id>/memory/    its notes, and log/ with what its long chats were about
  *   <id>/chats/     its chats: sessions, in the files of ../session
+ *   <id>/runs/      milestone 6: work it did for a teammate, sessions in the same files
  *   <id>/memory-changes/   what changed in its memory, to show and undo (milestone 5,
  *                   ./memory-changes.ts): beside the memory, where the dawg's tools do not reach
  *
@@ -26,6 +27,7 @@ export const MEMORY_DIR = "memory";
 /** In the memory folder. */
 export const LOG_DIR = "log";
 export const CHATS_DIR = "chats";
+export const RUNS_DIR = "runs";
 /** Milestone 5: the changes to its memory, outside the memory folder. */
 export const CHANGES_DIR = "memory-changes";
 

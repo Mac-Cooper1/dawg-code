@@ -53,6 +53,21 @@ describe("the roster's order", () => {
     expect(await readdir(store.dir)).toEqual(["settings.json"]);
   });
 
+  it("keeps the hop limit beside it, and a bad one is as good as none (milestone 6)", async () => {
+    await store.setSettings({ order: ids, hopsPerChain: 2 });
+    expect(JSON.parse(await readFile(settingsFile(), "utf8"))).toEqual({
+      v: 1,
+      order: ids,
+      hopsPerChain: 2,
+    });
+    expect((await store.settings()).settings).toEqual({ order: ids, hopsPerChain: 2 });
+    // One out of range loses nothing else: the order still counts, and the hops are one.
+    await writeFile(settingsFile(), JSON.stringify({ v: 1, order: ids, hopsPerChain: 9 }));
+    expect(await store.settings()).toEqual(
+      expect.objectContaining({ settings: { order: ids, hopsPerChain: 1 }, problem: null }),
+    );
+  });
+
   it("keeps what a newer dawg-code added beside it", async () => {
     await mkdir(store.dir);
     await writeFile(settingsFile(), JSON.stringify({ v: 1, order: [], pausedAll: true }));
@@ -71,7 +86,8 @@ describe("the roster's order", () => {
     await mkdir(store.dir);
     await writeFile(settingsFile(), text);
     const read = await store.settings();
-    expect(read.settings).toEqual({ order: [] });
+    // Milestone 6: the hop limit's default holds beside it too.
+    expect(read.settings).toEqual({ order: [], hopsPerChain: 1 });
     expect(read.problem).toMatch(/order of your dawgs/);
     await expect(store.setSettings({ order: ids })).rejects.toThrow(read.problem ?? "");
     expect(await readFile(settingsFile(), "utf8")).toBe(text);
@@ -331,12 +347,24 @@ describe("over the protocol", () => {
     const { client } = await s.connect();
     const { dawg } = await client.request("dawg.create", REX);
     expect(await client.request("dawg.settings", {})).toEqual({
-      settings: { order: [] },
+      settings: { order: [], hopsPerChain: 1 },
       problem: null,
     });
     const order = [dawg.id];
-    expect((await client.request("dawg.setSettings", { order })).settings).toEqual({ order });
-    expect((await client.request("dawg.settings", {})).settings).toEqual({ order });
+    expect((await client.request("dawg.setSettings", { order })).settings).toEqual({
+      order,
+      hopsPerChain: 1,
+    });
+    // Milestone 6: the hop limit, kept beside the order, within one to four.
+    expect((await client.request("dawg.setSettings", { hopsPerChain: 3 })).settings).toEqual({
+      order,
+      hopsPerChain: 3,
+    });
+    expect((await client.request("dawg.settings", {})).settings).toEqual({
+      order,
+      hopsPerChain: 3,
+    });
+    await expect(client.request("dawg.setSettings", { hopsPerChain: 5 })).rejects.toThrow();
 
     const dawgId = dawg.id;
     expect(await client.request("dawg.picture", { dawgId })).toEqual({ image: null });

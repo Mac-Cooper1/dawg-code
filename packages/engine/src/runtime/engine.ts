@@ -29,6 +29,7 @@ import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/in
 import type { RequestPriority } from "../contracts/model.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
 import { DawgChats } from "../dawgs/chats.ts";
+import type { DawgRunLink, HandoffTeam } from "../dawgs/handoffs.ts";
 import type { DawgRole } from "../dawgs/role.ts";
 import { DawgRoster } from "../dawgs/roster.ts";
 import { DawgStore } from "../dawgs/store.ts";
@@ -799,6 +800,9 @@ export class Engine {
     if (live !== undefined) return live.eventsAfter(afterSeq, limit);
     const child = await this.#replayChild(sessionId, afterSeq, limit);
     if (child !== null) return child;
+    // Phase 6, milestone 6: a dawg's run for a teammate, while it works or after.
+    const run = await this.#replayRun(sessionId, afterSeq, limit);
+    if (run !== null) return run;
     const { store, cwd } = await this.#locate(sessionId);
     const paths = await store.paths(cwd, sessionId);
     const file = path.join(paths.dir, EVENTS_FILE);
@@ -1010,6 +1014,10 @@ export class Engine {
       /** Added (Phase 6): a dawg's chat: its role, what it replaces, and where it is kept. */
       dawg?: DawgRole;
       ctx?: EngineContext;
+      /** Added (Phase 6, milestone 6): what a dawg's handoffs are given of the engine. */
+      team?: HandoffTeam;
+      /** Added (Phase 6, milestone 6): a run, held by the handoff that started it, not here. */
+      run?: DawgRunLink;
     } & Pick<RuntimeInit, "memory" | "skills" | "pluginParts" | "outputStyle">,
   ): Promise<SessionRuntime> {
     const ctx = init.ctx ?? this.#ctx;
@@ -1057,12 +1065,15 @@ export class Engine {
         ...(init.startNotices === undefined ? {} : { startNotices: init.startNotices }),
         ...(init.output === undefined ? {} : { output: init.output }),
         ...(init.dawg === undefined ? {} : { dawg: init.dawg }),
+        ...(init.team === undefined ? {} : { team: init.team }),
+        ...(init.run === undefined ? {} : { run: init.run }),
         ...(init.memory === undefined ? {} : { memory: init.memory }),
         ...(init.skills === undefined ? {} : { skills: init.skills }),
         ...(init.pluginParts === undefined ? {} : { pluginParts: init.pluginParts }),
         ...(init.outputStyle === undefined ? {} : { outputStyle: init.outputStyle }),
       });
-      this.#open.set(sessionId, runtime);
+      // Phase 6, milestone 6: a run is no connection's to open: its handoff holds it.
+      if (init.run === undefined) this.#open.set(sessionId, runtime);
       return runtime;
     } catch (error) {
       log?.close();
@@ -1101,6 +1112,22 @@ export class Engine {
       () => false,
     );
     if (!exists) return null;
+    return { events: [], lastSeq: 0, hasMore: false };
+  }
+
+  /**
+   * Phase 6, milestone 6: a dawg's run's events, read-only: from its session while it works, else
+   * from its log in its dawg's `runs/`. Null when the id is no run's.
+   */
+  async #replayRun(id: string, afterSeq: number, limit?: number): Promise<ReplayPage | null> {
+    const live = this.chats.runOf(id);
+    if (live !== undefined) return live.eventsAfter(afterSeq, limit);
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(id)) return null;
+    const place = await this.chats.findRun(id).catch(() => null);
+    if (place === null) return null;
+    const { dir } = await place.store.paths(place.cwd, id);
+    const file = path.join(dir, EVENTS_FILE);
+    if (EventLog.hasEvents(file)) return EventLog.read(file, afterSeq, limit);
     return { events: [], lastSeq: 0, hasMore: false };
   }
 
