@@ -26,10 +26,10 @@ import {
   TaskItemSchema,
   UsageSchema,
 } from "./common.ts";
+import * as dawgActivity from "./dawg-activity.ts";
 import * as dawgGrants from "./dawg-grants.ts";
 import * as dawgGroups from "./dawg-groups.ts";
 import * as dawgMemory from "./dawg-memory.ts";
-import * as dawgActivity from "./dawg-activity.ts";
 import * as dawgRuns from "./dawg-runs.ts";
 import * as dawgTab from "./dawg-tab.ts";
 import * as dawgTransfer from "./dawg-transfer.ts";
