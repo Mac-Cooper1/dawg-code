@@ -184,3 +184,40 @@ describe.each([
     heldBack(sandbox, rex, answers.asked);
   });
 });
+
+describe("Stop on the row of a handoff that did not wait", () => {
+  it("stops its run, in the inbox or at work, and the row and the report say so", async () => {
+    h = await startRuns({ share: true });
+    const { rex, scout } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout);
+    await h.engine.dawgs.store.setSettings({ pauseAll: true });
+    laneFor(h, "scout", "scout", text("Did it anyway."));
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      later("scout", "Delete the old branches."),
+      text("Handed."),
+      text("ok"),
+    );
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Go."));
+    const row = handoffsIn(h, chat.id)[0];
+    expect(row?.status).toBe("queued");
+    await expect(Promise.resolve(chat.handoffs?.stop(row?.agentId as string))).resolves.toBe(true);
+    const line = await reportOf(h, scout, row?.dawg?.runId as string);
+    expect(line.report).toMatchObject({ outcome: "stopped", answer: null });
+    expect(line.sessionId).toBeNull();
+    await h.engine.dawgs.store.setSettings({ pauseAll: false });
+    const until = Date.now() + 10_000;
+    while (handoffsIn(h, chat.id)[0]?.status !== "stopped" && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(handoffsIn(h, chat.id)[0]?.status).toBe("stopped");
+    // Nothing of Scout's ran, and a second stop stops nothing.
+    expect(
+      h.mock.chatRequests.filter((r) => /\(@scout\)\. Your role/.test(JSON.stringify(r.body))),
+    ).toEqual([]);
+    await expect(Promise.resolve(chat.handoffs?.stop(row?.agentId as string))).resolves.toBe(false);
+  });
+});

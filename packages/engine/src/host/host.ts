@@ -610,7 +610,10 @@ export function createEngineHost(
       const runtime = await requireOpen(params.sessionId);
       // Phase 6, milestone 6: a handoff to a teammate is stopped as an agent is.
       const handoffs = runtime.handoffs;
-      if (handoffs?.has(params.agentId) === true) return { stopped: handoffs.stop(params.agentId) };
+      // Milestone 14 (review): one that did not wait is stopped by its run, which takes a moment.
+      if (handoffs?.has(params.agentId) === true) {
+        return { stopped: await handoffs.stop(params.agentId) };
+      }
       const agents = runtime.agents;
       if (agents === null || !agents.list().some((a) => a.agentId === params.agentId)) {
         throw new RuntimeError(

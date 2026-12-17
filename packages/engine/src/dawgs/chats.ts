@@ -106,6 +106,8 @@ export interface RunKeeper {
   follow(dawgId: string, listener: () => void): () => void;
   /** Milestone 14: where one run of a dawg is now; null when it is not among its runs. */
   place(dawgId: string, runId: string): Promise<{ run: DawgRunInfo; ahead: number } | null>;
+  /** Milestone 14 (review): `dawg.stop`. */
+  stop(dawgId: string, runId: string): Promise<boolean>;
   /** A member's turn in a group chat, measured against its dawg's limits on a turn. */
   meterTurn(dawgId: string, session: SessionRuntime, onLimit: () => void): Promise<TurnMeter>;
 }
@@ -1116,6 +1118,11 @@ export class DawgChats implements HandoffTeam {
   /** Milestone 14: each change to a dawg's runs here, for a handoff's row that did not wait. */
   followRuns(dawgId: string, listener: () => void): () => void {
     return this.#runner?.follow(dawgId, listener) ?? (() => {});
+  }
+
+  /** Milestone 14 (review): stops a run left in a dawg's inbox, as `dawg.stop` does. */
+  stopRun(dawgId: string, runId: string): Promise<boolean> {
+    return this.#runner?.stop(dawgId, runId) ?? Promise.resolve(false);
   }
 
   /** Milestone 14: where a run left in a dawg's inbox is now, or null. */

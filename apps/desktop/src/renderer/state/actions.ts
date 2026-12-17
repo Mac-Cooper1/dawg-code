@@ -118,6 +118,9 @@ export interface Runtime {
 }
 
 const MAX_NOTICES = 4;
+/** Phase 6, milestone 14 (review): what Stop says when the engine stopped nothing. */
+export const NOTHING_STOPPED =
+  "Nothing was stopped: it had ended already, or another dawg-code is running it.";
 
 /** Replay page size for a subagent's transcript. */
 const CHILD_PAGE = 2000;
@@ -2360,7 +2363,10 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       const result = await request("Could not stop the agent", () =>
         connection.request("subagent.stop", { sessionId, agentId }),
       );
-      return result !== null;
+      // Phase 6, milestone 14 (review): an answer that nothing was stopped is said, not taken as
+      // done (a handoff that did not wait, whose run another dawg-code holds, or had ended).
+      if (result !== null && !result.stopped) notice(NOTHING_STOPPED, "neutral");
+      return result?.stopped === true;
     },
     async sendToSubagent(sessionId, agentId, message) {
       const text = message.trim();

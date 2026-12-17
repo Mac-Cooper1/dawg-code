@@ -223,6 +223,11 @@ export interface HandoffTeam {
   /** A run's live session, while one is open here. */
   runOf?(sessionId: string): SessionRuntime | undefined;
   /**
+   * Milestone 14 (review): stops a run left in a dawg's inbox, or takes it out before it starts,
+   * as `dawg.stop` does. False when it had ended, or another process holds it.
+   */
+  stopRun?(dawgId: string, runId: string): Promise<boolean>;
+  /**
    * Milestone 14: the reports of work a session handed over without waiting that ended while it
    * was closed here, for its next turn; each taken once.
    */
@@ -397,9 +402,20 @@ export class DawgHandoffs {
     return this.#handoffs.has(agentId);
   }
 
-  /** Stops one handoff's run (the Tasks pane). False when it had ended. */
-  stop(agentId: string): boolean {
+  /**
+   * Stops one handoff's run (the Tasks pane). False when it had ended. Milestone 14 (review): one
+   * that did not wait is the runner's, stopped by its run, wherever it is; false when another
+   * process holds it.
+   */
+  stop(agentId: string): boolean | Promise<boolean> {
     const handoff = this.#handoffs.get(agentId);
+    const dawg = handoff?.info.dawg;
+    if (handoff?.info.background === true && dawg?.runId !== undefined) {
+      const { status } = handoff.info;
+      const team = this.#host.team;
+      if ((status !== "queued" && status !== "running") || team.stopRun === undefined) return false;
+      return team.stopRun(dawg.id, dawg.runId).catch(() => false);
+    }
     if (handoff?.controller == null || handoff.controller.signal.aborted) return false;
     handoff.controller.abort();
     return true;
