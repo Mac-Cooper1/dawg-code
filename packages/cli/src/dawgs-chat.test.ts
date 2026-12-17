@@ -130,6 +130,53 @@ describe("dawg dawgs chat", () => {
     expect((await h.run(bypass)).stderr).toContain("never works in bypassPermissions mode");
   });
 
+  it("shows a dawg it suggests, whole, and makes it only on a yes (milestone 9)", async () => {
+    const pepper = {
+      name: "Pep\u200bper",
+      role: "Tester",
+      description: "Uses each build the way a new person would.",
+      instructions: "You try things out.\nSay where you got stuck.",
+      handle: "pepper",
+      grants: [{ kind: "host", host: "tally.example", why: "Where the download page is" }],
+    };
+    const { id, chat } = await start(
+      toolCall("DawgCreate", pepper),
+      text("Pepper is ready."),
+      toolCall("DawgEdit", { role: "Lead" }),
+      text("Then I stay a researcher."),
+    );
+    const made = await chat(["rex"], "Make a tester\ny\nBe the lead\nn Not yet\n");
+    expect(made.code).toBe(EXIT.ok);
+    for (const part of [
+      "Rex suggests a new dawg. Nothing is made unless you say yes.",
+      "Name: Pep\\u{200b}per",
+      "Handle: @pepper",
+      "Open the site tally.example. Where the download page is",
+      "Instructions:\n\nYou try things out.\nSay where you got stuck.",
+      "Make Pep\\u{200b}per? y = yes, n = not now",
+      "Nothing it asked for was given from here.",
+      "Rex suggests a change to itself.",
+      "Role:\n  Now: Researcher\n  Suggested: Lead",
+      "Change Rex? y = yes, n = not now",
+    ]) {
+      expect(made.stdout).toContain(part);
+    }
+    // Nothing hidden reaches the terminal, the line about the call included.
+    expect(made.stdout).not.toContain("\u200b");
+    expect(made.stdout).toContain("DawgCreate Pep\\u{200b}per, Tester");
+    expect(made.stdout).not.toMatch(/a = always/);
+    const store = new DawgStore({ dataRoot: h.dawgHome });
+    const found = await store.find("pepper");
+    if (found.kind !== "ok") throw new Error("Pepper was not made.");
+    expect(found.dawg.record).toMatchObject({
+      name: "Pep\\u{200b}per",
+      mode: "default",
+      createdBy: { kind: "dawg", id, name: "Rex" },
+      grants: { folders: [], hosts: [], dawgs: [] },
+    });
+    expect((await store.get(id)).record.role).toBe("Researcher");
+  });
+
   it("says at once what it cannot do, before any model starts", async () => {
     const { chat } = await start();
     const none = await chat(["scout"]);

@@ -99,6 +99,12 @@ describe("tools", () => {
       "src/tally/money.py",
     );
     expect(toolTarget("Grep", { pattern: "currency" }, cwd, "/Users/me")).toBe("currency");
+    // Phase 6, milestone 9: a suggested dawg's name as its card shows it, hidden marks written out.
+    const pepper = { name: "Pep\u202eper", role: "Tester", instructions: "x" };
+    expect(toolTarget("DawgCreate", pepper, cwd, "/Users/me")).toBe("Pep\\u{202e}per, Tester");
+    expect(toolTarget("DawgEdit", { role: "Lead", instructions: "x" }, cwd, "/Users/me")).toBe(
+      "role, instructions",
+    );
     expect(toolVerb("Bash", "running")).toBe("Running");
     expect(toolVerb("Bash", "error")).toBe("Ran");
     expect(toolVerb("Edit", "success")).toBe("Edited");

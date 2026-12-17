@@ -205,8 +205,8 @@ describe("a chat with a dawg", () => {
     expect(own(one)).toBeGreaterThan(DAWG_CORE.length);
     expect(systemOf(one).slice(0, own(one))).toBe(systemOf(two).slice(0, own(two)));
     expect(systemOf(one).slice(0, own(one))).toContain("greet: Say hello");
-    // A list only takes away, and never what a memory needs.
-    expect(toolsOf(three)).toEqual(["Read", "Write", "Edit", "Grep"]);
+    // A list only takes away, and never what a memory needs. Milestone 9: nor a proposal.
+    expect(toolsOf(three)).toEqual(["Read", "Write", "Edit", "Grep", "DawgCreate", "DawgEdit"]);
     expect(toolsOf(one)).toEqual(expect.arrayContaining(["Bash", "Agent", "Skill"]));
     expect(systemOf(three)).not.toContain("greet: Say hello");
   });
@@ -261,7 +261,7 @@ describe("a chat that is shortened", () => {
     expect(systemOf(after)).toContain("Answer in German.");
     expect(systemOf(after)).toContain("Ada sorts by date");
     expect(systemOf(after)).not.toContain("Sort the notes.");
-    expect(toolsOf(after)).toEqual(["Read", "Write", "Edit", "Grep"]);
+    expect(toolsOf(after)).toEqual(["Read", "Write", "Edit", "Grep", "DawgCreate", "DawgEdit"]);
     expect(JSON.stringify(after?.messages)).not.toContain("changed outside");
 
     // The new start is the one that lasts.

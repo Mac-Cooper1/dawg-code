@@ -247,6 +247,50 @@ export const WORDS = {
   forGoodConfirm: "Delete for good",
   notMoved: "The order was not saved",
 
+  // A dawg suggests a dawg, or a change to itself (milestone 9). ---------------------------------
+  suggests: (name: string) => `${name} suggests a new dawg`,
+  suggestsChange: (name: string) => `${name} suggests a change to itself`,
+  asksFor: "What it asks for",
+  notNow: "Not now",
+  laterHint: "You can change all of this later.",
+  writtenOut:
+    "Some of this held characters that hide or reorder text. Each is written out here, as \\u{…}, and kept that way unless you change it.",
+  writtenOutHere: "Written out: it held characters that hide or reorder text.",
+  namedTools: (names: string) => `Named: ${names}`,
+  grantFolder: (path: string, write: boolean) =>
+    write ? `Read and change the folder ${path}` : `Read the folder ${path}`,
+  grantHost: (host: string) => `Open the site ${host}`,
+  grantMcp: (server: string) => `Use the MCP server ${server}`,
+  made: (name: string) => `You made ${name}`,
+  openTheChat: "Open the chat",
+  saidNotNow: "You said not now",
+  saidNotNowNote: (note: string) => `You said not now · “${note}”`,
+  now: "Now",
+  suggested: "Suggested",
+  changeIt: (name: string) => `Change ${name}`,
+  appliesNext: (name: string) => `It applies from ${name}’s next chat. This one goes on as it is.`,
+  changedFields: (name: string, fields: string) => `You changed ${name}’s ${fields}`,
+  waitingProposal: (name: string) =>
+    `Waiting on you. A message here means not now, and tells ${name} why`,
+
+  // A dawg as files (milestone 9). ----------------------------------------------------------------
+  newMenu: "New",
+  newDawgHint: "One helper, with a name and a role",
+  importDawg: "Import a dawg…",
+  importHint: "From a folder someone exported",
+  importTitle: "Import a dawg",
+  importNoPicker: (why: string) => `The folder picker could not open. ${why}`,
+  fromFolder: "A dawg from a folder",
+  importFrom: (folder: string) => `From ${folder}`,
+  importWarning:
+    "Someone else wrote this. Read every word before you make it: it starts asking before it does anything, with nothing granted.",
+  importReading: "Reading the folder…",
+  importNotRead: "This folder could not be read as a dawg.",
+  chooseAnotherFolder: "Choose another folder",
+  export: "Export…",
+  exportTitle: (name: string) => `Export ${name} to a folder`,
+  exported: (name: string, folder: string) => `Exported ${name} to ${folder}`,
+  exportFailed: (name: string, why: string) => `${name} was not exported. ${why}`,
   // Memory (milestone 5). ------------------------------------------------------------------------
   memory: "Memory",
   notes: "Notes",
@@ -321,6 +365,7 @@ export const WORDS = {
   showCode: "Show Code",
   showDawgs: "Show Dawgs",
   commandNew: "New dawg…",
+  commandImport: "Import a dawg…",
   commandOpen: (name: string) => `Open ${name}`,
   commandAll: "Show all dawgs",
   backToDawgs: "Back to Dawgs",

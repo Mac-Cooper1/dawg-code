@@ -30,6 +30,7 @@ import {
   writtenDawgHandle,
 } from "@dawg/protocol";
 import { MockDawgMemory } from "./dawg-memory.ts";
+import { type GivenMockDawg, mockProposal, PEPPER, type ProposalDawgs } from "./dawg-proposals.ts";
 import { type MockTeamName, mockTeam } from "./dawg-team.ts";
 
 const FILES_AND_WEB = ["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch"];
@@ -134,6 +135,8 @@ export class MockDawgs {
   readonly #images = new Map<string, string>();
   #order: string[] = [];
   #made = 0;
+  /** Milestone 9: dawgs exported, by the folder they were written to. */
+  readonly #exports = new Map<string, MockDawg>();
   /** Milestone 5: their notes, changes and About you (dawg-memory.ts). */
   readonly memory: MockDawgMemory;
   /** Milestone 5: tells a chat open here what became of a change made in it. */
@@ -262,6 +265,58 @@ export class MockDawgs {
     };
     const instructions = params.instructions ?? from?.instructions ?? "";
     return this.#keep(dawg, this.#instructions(instructions));
+  }
+
+  // Milestone 9: what a dawg suggests, and a dawg as files (./dawg-proposals.ts). --------------
+
+  /** What the proposals need to know of the dawgs here. */
+  proposals(): ProposalDawgs {
+    return {
+      handles: () => this.#handles(),
+      names: () => [...this.#dawgs.values()].map(({ dawg }) => dawg.name),
+      colors: () =>
+        [...this.#dawgs.values()].flatMap(({ dawg }) =>
+          dawg.picture.kind === "drawing" ? [dawg.picture.color] : [],
+        ),
+      count: () => this.#dawgs.size + this.#unreadable.size,
+      current: (dawgId) => {
+        const found = this.#dawgs.get(dawgId);
+        if (found === undefined) return null;
+        const { name, role, description } = found.dawg;
+        return { name, role, description, instructions: found.instructions };
+      },
+    };
+  }
+
+  /** No files here: an export is kept by its folder, which must be named whole. */
+  export({ dawgId, folder }: ParsedParams<"dawg.export">): MethodResult<"dawg.export"> {
+    if (!folder.startsWith("/")) return refuse("Choose a folder by its whole path, from /.");
+    const { dawg, instructions } = this.#find(dawgId);
+    const at = this.#exports.has(folder) ? `${folder.replace(/\/+$/, "")}/${dawg.handle}` : folder;
+    this.#exports.set(at, { dawg, instructions });
+    return { folder: at };
+  }
+
+  /** What a folder exported here holds; any other holds the mockup's Pepper. Nothing is made. */
+  importPreview({
+    folder,
+  }: ParsedParams<"dawg.importPreview">): MethodResult<"dawg.importPreview"> {
+    const exported = this.#exports.get(folder);
+    const given: GivenMockDawg =
+      exported === undefined
+        ? { ...PEPPER, grants: [] }
+        : {
+            name: exported.dawg.name,
+            handle: exported.dawg.handle,
+            role: exported.dawg.role,
+            description: exported.dawg.description,
+            instructions: exported.instructions,
+            tools: exported.dawg.tools,
+            skills: exported.dawg.skills,
+            picture: exported.dawg.picture.kind === "drawing" ? exported.dawg.picture : null,
+            grants: [],
+          };
+    return { proposal: mockProposal(given, this.proposals(), null) };
   }
 
   update({ dawgId, ...edit }: ParsedParams<"dawg.update">): { dawg: Dawg } {

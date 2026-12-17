@@ -32,6 +32,7 @@ import { readStart } from "./files.ts";
 import { HOME_DIR, isItself, MEMORY_DIR } from "./folders.ts";
 import { type DawgIndex, digestOf, logSummary, readIndex } from "./memory.ts";
 import type { ChatLink, ChatPlace, DawgMemoryBook } from "./memory-book.ts";
+import { PROPOSAL_TOOLS, type ProposalHost } from "./proposals.ts";
 import type { DawgRecord } from "./record.ts";
 import { loadDawgSettings } from "./settings.ts";
 import type { DawgStore } from "./store.ts";
@@ -83,6 +84,8 @@ function ownTexts(): string {
     skillTool,
     ...new SubagentManager(new AgentRegistry([])).tools,
     ...DAWG_MCP_TOOLS,
+    // Milestone 9.
+    ...PROPOSAL_TOOLS,
   ];
   texts = digestOf(JSON.stringify([DAWG_CORE, ALL_GUIDANCE_TEXT, tools.map(toToolSchema)]));
   return texts;
@@ -105,6 +108,8 @@ export interface DawgRoleInput {
   book?: DawgMemoryBook;
   /** Milestone 3: this chat changed the record (an "always allow"): its other chats take it. */
   recordChanged?: (record: DawgRecord) => void;
+  /** Milestone 9: what its proposals need (./proposals.ts). Absent: it can suggest nothing. */
+  proposals?: ProposalHost;
 }
 
 export class DawgRole {
@@ -113,6 +118,8 @@ export class DawgRole {
   /** In place of the core instructions. */
   readonly systemText = DAWG_CORE;
   readonly chooseMode: (mode: Dawg["mode"]) => Promise<void>;
+  /** Milestone 9: what its proposals need; null where it can suggest nothing. */
+  readonly proposals: ProposalHost | null;
   /** Whether this is its dawg's main chat, for the listing. */
   main: boolean;
   /** Who the dawg is, its instructions and what the person says of themselves. */
@@ -154,6 +161,7 @@ export class DawgRole {
     this.id = input.record.id;
     this.home = path.join(input.store.folder(this.id), HOME_DIR);
     this.chooseMode = input.chooseMode;
+    this.proposals = input.proposals ?? null;
     this.main = input.main;
     this.#store = input.store;
     this.#dataRoot = input.dataRoot;

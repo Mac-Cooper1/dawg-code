@@ -15,6 +15,7 @@ import {
   ToolChips,
 } from "./Fields.tsx";
 import styles from "./Form.module.css";
+import proposal from "./Proposal.module.css";
 import { selectRoster } from "./select.ts";
 import { WORDS } from "./words.ts";
 
@@ -72,9 +73,15 @@ export function NewDawg() {
   return (
     <div className={styles.page}>
       <form className={styles.form} aria-labelledby={titleId} onSubmit={submit}>
-        <h2 id={titleId} className={styles.title}>
-          {copied === null ? WORDS.newDawg : WORDS.copyOf(copied)}
-        </h2>
+        <div className={proposal.titleRow}>
+          <h2 id={titleId} className={styles.title}>
+            {copied === null ? WORDS.newDawg : WORDS.copyOf(copied)}
+          </h2>
+          {/* Milestone 9: or someone else's, from a folder, on its own card. */}
+          <Button size="sm" variant="ghost" onClick={() => run(actions.importDawg())}>
+            {WORDS.importDawg}
+          </Button>
+        </div>
         <div className={styles.section}>
           <span className={styles.label} id={rolesId}>
             {WORDS.startRole}

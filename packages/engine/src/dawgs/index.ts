@@ -8,6 +8,14 @@ export {
 export { DAWG_CORE } from "./core.ts";
 export { CREDENTIAL_FOLDERS, giveGrant, takeGrant } from "./grants.ts";
 export {
+  type CheckedNewDawg,
+  checkedNewDawg,
+  DAWG_CREATE,
+  DAWG_EDIT,
+  PROPOSAL_TOOLS,
+  proposalOf,
+} from "./proposals.ts";
+export {
   type DawgRecord,
   DawgRecordSchema,
   RECORD_VERSION,
@@ -29,12 +37,14 @@ export {
   type NewDawg,
   RECORD_FILE,
 } from "./store.ts";
+export { exportDawg, importPreview } from "./transfer.ts";
 export {
   CHAT,
   CHAT_HELP,
   DAWGS_HELP,
   GRANT_HELP,
   GRANTS,
+  PROPOSALS,
   STARTING_ROLES,
   TERMINAL,
   WORDS,

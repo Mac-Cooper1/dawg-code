@@ -92,6 +92,7 @@ import type { UtilityModel } from "../contracts/web.ts";
 import { ConfinedSession } from "../dawgs/confined-session.ts";
 import type { SessionConfinement } from "../dawgs/confinement.ts";
 import { chatInstructions, chatSkills, readThrough } from "../dawgs/parts.ts";
+import { askThePerson, isProposal, PROPOSAL_TOOLS, setProposalPlace } from "../dawgs/proposals.ts";
 import { DAWG_MCP_TOOLS, type DawgRole } from "../dawgs/role.ts";
 import { CHAT, GRANTS } from "../dawgs/words.ts";
 import type { HookAgents } from "../hooks/agent.ts";
@@ -897,6 +898,10 @@ export class SessionRuntime {
       this.#mcpSettled = true;
       this.#dawgOffer = { base: dawgBase, agents: this.#tools.slice(this.#baseTools.length) };
       this.#takeDawgTools(dawg);
+      // Milestone 9: what its proposals need, for the chat's own tools and nothing it starts.
+      if (role === null && dawg.proposals !== null) {
+        setProposalPlace(this.#bag, { ...dawg.proposals, dawgId: dawg.id });
+      }
     }
     // Round 7 follow-up: the main conversation answers through StructuredOutput; it comes last,
     // so the tools before it keep their order.
@@ -4508,6 +4513,33 @@ export class SessionRuntime {
         if (parent === undefined) return Promise.reject(new NoOneToAskError());
         return parent(request, turnId, waiting);
       },
+      // Phase 6, milestone 9: a dawg's proposal, which only the person answers (../dawgs).
+      ...(this.#dawg === null || this.#role !== null
+        ? {}
+        : {
+            askThePerson: (prepare, admit) =>
+              askThePerson(
+                {
+                  toolCallId,
+                  newRequestId: () => this.#ctx.newId("request"),
+                  restored: () => {
+                    const restored = this.#takeRestored("permission", toolCallId);
+                    if (restored?.ask.kind !== "permission") return null;
+                    const { request } = restored.ask;
+                    return this.#awaitRestored<PermissionResponse>(restored, signal).then(
+                      (response) => ({ response, request }),
+                    );
+                  },
+                  raise: (request) =>
+                    this.#raise<PermissionResponse>(
+                      { kind: "permission", turnId, request },
+                      signal,
+                    ),
+                },
+                prepare,
+                admit,
+              ),
+          }),
     };
   }
 
@@ -4805,6 +4837,8 @@ export class SessionRuntime {
           : this.#raise<PermissionResponse>({ kind: "permission", turnId, request }, signal);
       },
       restoredPermission: (toolCallId) => {
+        // Phase 6, milestone 9: a dawg's proposal is its own tool's to bring back (askThePerson).
+        if (isProposal(this.#restoredAsks.get(toolCallId)?.ask)) return null;
         const restored = this.#takeRestored("permission", toolCallId);
         if (restored === null || restored.ask.kind !== "permission") return null;
         return {
@@ -4931,8 +4965,10 @@ export class SessionRuntime {
     this.#baseTools = dawg.tools(own);
     // Phase 6, milestone 3: with an MCP server granted, the tools that reach one. Their schemas
     // never change, so the start stays the same as the person's servers come and go.
+    // Milestone 9: then the chat's own proposals, whatever its list says. Not among the base
+    // tools, so nothing it starts has them.
     const mcp = (this.#confined?.now.mcp.length ?? 0) > 0 ? DAWG_MCP_TOOLS : [];
-    this.#tools = [...dawg.tools([...own, ...agents]), ...mcp];
+    this.#tools = [...dawg.tools([...own, ...agents]), ...mcp, ...PROPOSAL_TOOLS];
     this.#toolMap = new Map(this.#tools.map((t) => [t.name, t] as const));
   }
 

@@ -7,6 +7,8 @@ import type { PermissionResponse, PlanResponse, QuestionResponse } from "@dawg/p
 import type { ElicitationAnswer } from "../state/types.ts";
 
 export interface TranscriptEnv {
+  /** Phase 6, milestone 9: the session the transcript is of, for a card that answers itself. */
+  sessionId: string;
   /** The session's working directory, to show paths relative to it. */
   cwd: string;
   homeDir: string;

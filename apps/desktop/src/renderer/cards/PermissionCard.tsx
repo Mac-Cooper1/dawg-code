@@ -6,6 +6,7 @@
 import type { PermissionRequest, PermissionResponse } from "@dawg/protocol";
 import { Fragment, memo, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useSpeaker } from "../app/speaker.tsx";
+import { ProposalCard } from "../dawgs/Proposal.tsx";
 import { agentTitle } from "../lib/agents.ts";
 import { displayPath } from "../lib/format.ts";
 import { visiblePromptText } from "../lib/schedules.ts";
@@ -455,6 +456,10 @@ export const PermissionCard = memo(function PermissionCard({
   autoFocus,
   env,
 }: PermissionCardProps) {
+  // Phase 6, milestone 9: what a dawg suggests has a card of its own, whatever tool raised it.
+  if (item.request.dawg !== undefined || item.request.dawgEdit !== undefined) {
+    return <ProposalCard item={item} shownAgain={shownAgain} autoFocus={autoFocus} env={env} />;
+  }
   if (item.state === "pending")
     return <PendingPermission item={item} env={env} autoFocus={autoFocus} />;
   return (

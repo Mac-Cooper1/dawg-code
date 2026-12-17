@@ -7,6 +7,7 @@ import type { Handlers, MethodResult, RosterEvent } from "@dawg/protocol";
 import type { DawgChats } from "./chats.ts";
 import type { DawgRoster } from "./roster.ts";
 import type { StoredSettings } from "./shared-settings.ts";
+import { exportDawg, importPreview } from "./transfer.ts";
 import { STARTING_ROLES } from "./words.ts";
 
 /** One connection's watch. */
@@ -75,6 +76,8 @@ type DawgHandlers = Pick<
   | "dawg.setAbout"
   | "dawg.grant"
   | "dawg.revoke"
+  | "dawg.export"
+  | "dawg.importPreview"
 >;
 
 function settingsResult({ settings, problem }: StoredSettings): MethodResult<"dawg.settings"> {
@@ -147,5 +150,10 @@ export function dawgHandlers(
     // Milestone 3: only the person gives a grant, or takes one back (./grants.ts).
     "dawg.grant": async ({ dawgId, grant }) => ({ grants: await chats.grant(dawgId, grant) }),
     "dawg.revoke": async ({ dawgId, grant }) => ({ grants: await chats.revoke(dawgId, grant) }),
+    // Milestone 9: a dawg as files, and back through the card; the yes is `dawg.create`.
+    "dawg.export": async ({ dawgId, folder }) => ({
+      folder: await exportDawg(store, dawgId, folder),
+    }),
+    "dawg.importPreview": async ({ folder }) => ({ proposal: await importPreview(store, folder) }),
   };
 }

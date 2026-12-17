@@ -7,6 +7,8 @@ import type {
   ElicitationField,
   ElicitationResponse,
   PermissionMode,
+  PermissionRequest,
+  PermissionResponse,
   Question,
   QuestionAnswer,
   TaskItem,
@@ -102,7 +104,25 @@ export interface SessionServices {
    * answer, and when the turn is interrupted or `signal` aborts. Absent where nobody ever can.
    */
   elicit?(request: ElicitationRequest, signal: AbortSignal): Promise<ElicitationResponse>;
+  /**
+   * Added (Phase 6, milestone 9): raises a permission request the calling tool builds itself (a
+   * dawg's proposal, ../dawgs/proposals.ts), which only the person answers. No rule, hook, mode or
+   * check is asked, nothing answers it where nobody can (it waits), and no rule is saved.
+   * `prepare` builds it or refuses in words; `admit`, called just before it is raised, may still
+   * refuse. The request this call raised before a restart is brought back instead, unprepared.
+   * Absent where nobody may be asked so: in a subagent, and in any session but a dawg's chat.
+   */
+  askThePerson?(
+    prepare: () => Promise<RequestOfTheTool | { refused: string }>,
+    admit: () => string | null,
+  ): Promise<{ response: PermissionResponse; request: PermissionRequest } | { refused: string }>;
 }
+
+/** Added (Phase 6, milestone 9): a request a tool raises itself, which the session numbers. */
+export type RequestOfTheTool = Omit<
+  PermissionRequest,
+  "requestId" | "toolCallId" | "suggestions" | "onceOnly"
+>;
 
 /** An MCP server's request for input, as a session shows it. */
 export interface ElicitationRequest {
