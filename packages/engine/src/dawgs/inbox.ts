@@ -76,9 +76,9 @@ const HandoffSchema = z.object({
     .max(DAWG_CHAIN_LIMITS.maxHops + 1),
   /** How far the chain may reach, and how many handoffs it may make, as when it began. */
   hops: z.number().int().min(1).max(DAWG_CHAIN_LIMITS.maxHops),
-  most: z.number().int().nonnegative().max(1000),
+  most: z.number().int().nonnegative().max(DAWG_CHAIN_LIMITS.maxHandoffs),
   /** Handoffs made in the chain so far, this one included. */
-  handoffs: z.number().int().min(1).max(1000),
+  handoffs: z.number().int().min(1).max(DAWG_CHAIN_LIMITS.maxHandoffs),
   /** The dawgs in the chain so far, this run's own included. */
   dawgs: z.array(z.string().regex(DAWG_ID_PATTERN)).min(1).max(1001),
   /**

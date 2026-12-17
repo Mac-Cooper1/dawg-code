@@ -336,6 +336,11 @@ interface Call {
   turnId: string | null;
   /** A Workflow's step: it holds its run itself, and its sender's turn is not waiting. */
   step: WorkflowAgentRequest | null;
+  /**
+   * Milestone 14 (review): the dawg this step was handed to before, when the workflow restarts it:
+   * it is in the chain and counted already, so it is not refused as handed work twice.
+   */
+  again?: string;
 }
 
 /** How the person let a handoff go ahead: the sender's grant, or a yes on its card. */
@@ -379,6 +384,8 @@ export class DawgHandoffs {
    * to, for the rest of the session.
    */
   readonly #stepsAllowed = new Set<string>();
+  /** Milestone 14 (review): each workflow step handed over, by run and place, and to whom. */
+  readonly #stepsHanded = new Map<string, string>();
   /** Milestone 14: the rows of handoffs that did not wait whose runs are followed, by row. */
   readonly #following = new Map<string, () => void>();
   /**
@@ -546,12 +553,15 @@ export class DawgHandoffs {
     const host = this.#host;
     if (this.#closing || host.closed()) return { kind: "refused", message: HANDOFFS.closing };
     if (request.signal.aborted) return { kind: "stopped" };
+    const key = `${request.runId}:${request.index}`;
+    const before = this.#stepsHanded.get(key);
     const call: Call = {
       signal: request.signal,
       toolCallId: `${request.runId}-dawg-${request.index}`,
       mode: () => host.session.mode,
       turnId: request.turnId,
       step: request,
+      ...(before === undefined ? {} : { again: before }),
     };
     const input = { to: request.dawg ?? "", message: request.prompt };
     const ready = this.#before.then(() => this.#prepare(input, call));
@@ -562,6 +572,7 @@ export class DawgHandoffs {
         ? { kind: "stopped" }
         : { kind: "refused", message: prepared.refused };
     }
+    this.#stepsHanded.set(key, prepared.teammate.id);
     const { chain, sender, teammate, message } = prepared;
     const box: { handoff: Handoff | null } = { handoff: null };
     const output = await this.#handOff(0, chain, sender, teammate, message, call, [], box);
@@ -603,8 +614,10 @@ export class DawgHandoffs {
     // Checked before the person is asked anything: what is refused anyway is never asked about.
     const depth = host.link?.depth ?? 0;
     if (depth >= chain.hops) return text(HANDOFFS.hops(teammate.name, chain.hops));
-    if (chain.dawgs.has(teammate.id)) return text(HANDOFFS.twice(teammate.name));
-    if (chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most));
+    // Review: a step started over goes to the dawg it went to, counted in the chain once.
+    const again = call.again === teammate.id && chain.dawgs.has(teammate.id);
+    if (!again && chain.dawgs.has(teammate.id)) return text(HANDOFFS.twice(teammate.name));
+    if (!again && chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most));
     if (teammate.paused) return text(HANDOFFS.paused(teammate.name));
     const notes: string[] = [];
     let consent: Consent = "grant";
@@ -621,11 +634,13 @@ export class DawgHandoffs {
       if (allowed !== null) return text(allowed);
       consent = "card";
       // The person may have paused it, or a call of another chat taken its place, meanwhile.
-      if (chain.dawgs.has(teammate.id)) return text(HANDOFFS.twice(teammate.name));
-      if (chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most));
+      if (!again && chain.dawgs.has(teammate.id)) return text(HANDOFFS.twice(teammate.name));
+      if (!again && chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most));
     }
-    chain.dawgs.add(teammate.id);
-    chain.handoffs += 1;
+    if (!again) {
+      chain.dawgs.add(teammate.id);
+      chain.handoffs += 1;
+    }
     return { chain, sender, teammate, message, notes, consent };
   }
 

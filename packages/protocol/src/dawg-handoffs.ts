@@ -39,6 +39,8 @@ export const DAWG_CHAIN_LIMITS = {
   maxHops: 4,
   /** Handoffs in one chain, wherever in it they are made. */
   handoffs: 8,
+  /** Milestone 14 (review): the most a dawg's own limit of handoffs in a chain may be. */
+  maxHandoffs: 1000,
   /** A handoff still in line after this long returns to its sender, saying so. */
   waitMinutes: 60,
   /** What was asked, as a field carries it. The run's transcript has all of it. */

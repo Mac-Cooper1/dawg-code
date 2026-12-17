@@ -16,7 +16,7 @@
  *   at a turn's start). Kept in memory, at most `KEPT_SESSIONS` sessions and `KEPT_NOTES` notes
  *   each: after a restart only the teammate's activity and its work log have the report.
  */
-import { type DawgLabel, type DawgRunReport, visibleText } from "@dawg/protocol";
+import { type DawgLabel, type DawgRunReport, visibleLine, visibleText } from "@dawg/protocol";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { CarriedChain } from "./handoffs.ts";
 import { NO_WAIT } from "./words.ts";
@@ -61,10 +61,11 @@ export function wakeNote(wake: DawgWake): string {
           : report.outcome === "limit"
             ? NO_WAIT.ended.limit(why)
             : NO_WAIT.ended.stopped(why);
-  // What the run leaves is written out already; written out again, in case it was not.
+  // What the run leaves is written out already; written out again, in case it was not, and on
+  // one line each (review): a line break in one could pass for a line of dawg-code's own.
   const lines = [
-    ...report.unanswered.map((line) => NO_WAIT.unanswered(visibleText(line))),
-    ...report.notRun.map((line) => NO_WAIT.notRun(visibleText(line))),
+    ...report.unanswered.map((line) => NO_WAIT.unanswered(visibleLine(line, 4000))),
+    ...report.notRun.map((line) => NO_WAIT.notRun(visibleLine(line, 4000))),
   ];
   return NO_WAIT.report({
     name: wake.teammate.name,
