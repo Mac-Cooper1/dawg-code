@@ -8,6 +8,8 @@
  * host granted, a command that does more than read asks.
  */
 import { existsSync } from "node:fs";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
@@ -21,7 +23,7 @@ import {
   makeTeam,
   setRecord,
 } from "./__fixtures__/handoffs.ts";
-import { reportOf, startRuns } from "./__fixtures__/runs.ts";
+import { activityOf, reportOf, startRuns } from "./__fixtures__/runs.ts";
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -311,5 +313,40 @@ describe("the turn a report wakes", () => {
         .find((e) => e.payload.toolCallId === callId);
       return JSON.stringify(finished?.payload ?? null);
     }
+  });
+});
+
+describe("a handoff's message in the inbox", () => {
+  it("is of its own version, which an older dawg-code leaves alone; no other shape runs", async () => {
+    h = await startRuns({ share: true });
+    const { rex, scout } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout);
+    await h.engine.dawgs.store.setSettings({ pauseAll: true });
+    laneFor(h, "scout", "scout", text("Done once."));
+    laneFor(h, "rex", "rex", later("scout", "Check it."), text("Handed."), text("ok"));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Go."));
+    const inbox = h.of(scout, "inbox");
+    const name = (await readdir(inbox)).find((n) => /^\d{15}-r-[0-9a-z]{12}\.json$/.test(n));
+    const left = JSON.parse(await readFile(path.join(inbox, name as string), "utf8"));
+    // Milestone 12's dawg-code reads version 1 alone: it skips this one and leaves it.
+    expect(left.v).toBe(2);
+    expect(left.handoff).toMatchObject({ depth: 1, hops: 1, consent: "grant" });
+    // A handoff at version 1 (as an older one would read it), and a version 2 with no chain, are
+    // no messages: never run, and left where they are.
+    const forged = [
+      { ...left, v: 1, id: "r-forgedone001" },
+      { ...left, id: "r-forgedtwo002", handoff: undefined },
+    ];
+    for (const message of forged) {
+      const file = `${String(message.sentAt).padStart(15, "0")}-${message.id}.json`;
+      await writeFile(path.join(inbox, file), JSON.stringify(message));
+    }
+    expect((await h.engine.runner.runs(scout)).map((run) => run.runId)).toEqual([left.id]);
+    await h.engine.dawgs.store.setSettings({ pauseAll: false });
+    await reportOf(h, scout, left.id);
+    const lines = (await activityOf(h, scout)).map((line) => line.runId);
+    expect(lines).toEqual([left.id]);
+    expect((await readdir(inbox)).filter((n) => n.includes("forged"))).toHaveLength(2);
   });
 });

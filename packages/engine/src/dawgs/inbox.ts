@@ -45,6 +45,12 @@ import { RUNS } from "./words.ts";
 export const INBOX_DIR = "inbox";
 const RUN_LOCK = "run.lock";
 const VERSION = 1;
+/**
+ * Milestone 14 (review): a teammate's handoff that did not wait is a message of this version, so a
+ * dawg-code from before it, which reads version 1 alone, leaves it where it is: it would run it
+ * as the first of a chain of its own, without the chain's limits or a look at the grant.
+ */
+const HANDOFF_VERSION = 2;
 /** A message: its text at four bytes a character at most, escaped, and the rest. */
 const MAX_MESSAGE_BYTES = DAWG_RUN_LIMITS.messageCharacters * 12 + 16 * 1024;
 const MAX_STARTED_BYTES = 16 * 1024;
@@ -85,19 +91,21 @@ export type InboxHandoff = z.infer<typeof HandoffSchema>;
 
 const MessageSchema = z
   .object({
-    v: z.literal(VERSION),
+    v: z.union([z.literal(VERSION), z.literal(HANDOFF_VERSION)]),
     id: z.string().regex(DAWG_RUN_ID_PATTERN),
     run: DawgRunSchema,
     message: z.string().min(1).max(DAWG_RUN_LIMITS.messageCharacters),
     sentAt: time,
     handoff: HandoffSchema.optional(),
   })
-  // Milestone 14: a teammate's handoff carries its chain, and nothing else does. One without it
-  // is no message, and never runs: it would have no limits of a chain.
+  // Milestone 14: a teammate's handoff carries its chain, at its own version, and nothing else
+  // does. One without it is no message, and never runs: it would have no limits of a chain.
   .refine((message) =>
     message.handoff === undefined
-      ? message.run.cause !== "handoff"
-      : message.run.cause === "handoff" && message.run.from !== null,
+      ? message.run.cause !== "handoff" && message.v === VERSION
+      : message.run.cause === "handoff" &&
+        message.run.from !== null &&
+        message.v === HANDOFF_VERSION,
   );
 
 const StartedSchema = z.object({
@@ -165,7 +173,7 @@ export class DawgInbox {
       throw new DawgError("InvalidState", RUNS.inboxFull(record.name));
     }
     const left: InboxMessage = {
-      v: VERSION,
+      v: handoff === undefined ? VERSION : HANDOFF_VERSION,
       id: newRunId(),
       run: DawgRunSchema.parse(run),
       message: text,
