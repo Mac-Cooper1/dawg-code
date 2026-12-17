@@ -399,7 +399,8 @@ test("nothing runs in a dawg's folder: its chat, its files, its changes, no term
   await expect(dock.getByText("notes.md")).toBeVisible();
   await panes.getByRole("button", { name: /^Changes/ }).click();
   // Milestone 17: a dawg's changes are on branches of its copies, in its Workspace.
-  await expect(dock.getByText("In its Workspace")).toBeVisible();
+  await expect(dock.getByRole("heading", { name: "In its Workspace" })).toBeVisible();
+  await expect(dock.getByRole("button", { name: "Open its Workspace" })).toBeVisible();
   // No shell starts there: a prompt that runs git would run the dawg's command as the person.
   await panes.getByRole("button", { name: "Terminal" }).click();
   await expect(
