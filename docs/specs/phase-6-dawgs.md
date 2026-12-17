@@ -435,7 +435,7 @@ A waiting handoff needs no runner: the sender's session holds the run, as a pare
 
 - It holds each run's session itself, with a client's capabilities, so the run is not an orphan and an ask is raised, not refused.
 - One run per dawg at a time; the rest wait in the inbox. Across dawgs, as many runs as there are background slots, and at least one. The others are queued and show the queued mark.
-- A paused dawg, or "Pause all", starts nothing. Messages stay in the inbox.
+- A paused dawg, or "Pause all", starts nothing. Messages stay in the inbox. Turning "Pause all" on also stops a run at work (milestone 13).
 - A run that asks waits. The dawg is marked "Needs you", and the card is in the run's transcript. It waits `askWaitMinutes` (60), then the ask is refused with dawg-code's note that nobody answered, and the run goes on without it. A waiting run holds no slot. A waiting run survives a restart, as a waiting turn does today (`waiting-turn.ts`).
 - At a budget's limit the turn is interrupted and the run ends as "stopped at a limit", naming it.
 - Project code in the home that is not approved does not run, and the report says so, as under `-p`.
@@ -1039,7 +1039,7 @@ Spec lines this changed: milestone 6's left line on run transcripts kept for goo
 
 Left:
 
-- The Activity view, notifications and the report's card (milestone 13): the window keeps `dawg.run.updated` in its state for them, and sends none of the three methods yet. About's place for budgets and Settings → Dawgs's defaults and "Pause all" wait for the app; the protocol has them.
+- The Activity view, notifications and the report's card, About's budgets and Settings → Dawgs's defaults and "Pause all": built in milestone 13.
 - `dawg dawgs send --wait`, `runs` and `log` (milestone 19). `dawg dawgs edit` takes no budgets.
 - A run's subagents' tokens are not in its budget; their time is, as the run's.
 - A handoff's run and the same dawg's run from its inbox may both measure against the day's minutes at once, and a run at work in another process is not in this process's day.
@@ -1047,6 +1047,27 @@ Left:
 - A run in plan mode cannot have its plan approved; a first-handoff card brought back after a restart in a run is raised again when its call runs again.
 - The home's walk reads names and sizes in the engine, outside the sandbox (never a file's content). A folder swapped for a link between its two looks is left out; a narrower swap is not.
 - A record's `requestsPerRun` is not read: a run's turn has the engine's 200 requests.
+
+#### Milestone 13: reports in the app
+
+Built 2026-12-16, from the design approved that day. Engine `dawgs/reads.ts` and the runner's Pause all; protocol `dawg-activity.ts` (`dawg.markRead`, `DawgRunInfo.read`); desktop `renderer/dawgs/ActivityView.tsx`, `Limits.tsx`, `report-words.ts`, `state/dawg-activity.ts`, `engine-host/dawg-attention.ts`, `shared/dawg-notices.ts`, `main/dawg-notices.ts`; the mock engine's runner and team "alone"; `e2e/dawgs-alone.spec.ts`.
+
+What it settled:
+
+- **Pause all stops a run at work** (the approved design's change to milestone 12), at the runner's next look, within a second: it ends `stopped`, "You paused all dawgs, so it stopped where it was." A run that waits on the person keeps its ask open, and an answer carries it on; one being let start does not start, and its message stays in the inbox.
+- **Unread is the engine's**, so every window and process agrees: `<id>/activity-read.json` keeps the runs whose report the person opened, pruned to the newest 200 (`dawg.markRead`). A report is unread from the end of its run until it shows in Activity. A run the person ended (Stop, Pause all) and a handoff that waited (its answer is in the sender's chat) are read from the start. A resting, unpaused dawg with one to read shows `finished` ("A report to read", "Stopped at a limit") or `failed` ("A run could not finish") on the roster, in dawg-code's words; All dawgs says it under the headline ("Moose has a report to read."), no longer "is done".
+- **Notifications** are main's, window or none: the engine host watches the roster on a connection of its own and posts `dawg-notice` and `dawg-attention`. Texts: "Rex finished: <what>", "Rex needs you" (a run or chat that comes to wait; a report that needs the person; a run stopped at a limit), "Rex failed"; a run the person ended says nothing. Until jobs (milestone 15) "<what>" is where the run came from ("a message sent from elsewhere", "work from Scout"): its title would be its prompt. Bodies are fixed sentences, never a roster line, which may name a tool call. Mute is the desktop setting `mutedDawgs`; a muted dawg still counts on the badge. One notification per dawg, a newer one replacing it; a click opens the dawg at the run, in the main window.
+- **The badge** adds the engine host's count of dawgs that need the person to the sessions the windows count, so it shows with no window.
+- **Activity**: runs by day, the inbox first; a waiting run is shown first, else the newest that started. The header and report card sit above the run's transcript, which scrolls on its own; the transcript is read with `session.replay` on each change of the run or its dawg's line, and every 1.5 s while it works. A run's message sent from elsewhere is drawn as such, never as the person's. The card always has its four sections, "Nothing" where one is empty, and "Not measured" for files when the home was not walked. Limits save one at a time, as the mode does.
+- **Pause all** under it, the roster shows every dawg paused but those that need the person or have a chat at work.
+- Report lines held back for approval say "in a chat with this dawg", not "the dawg".
+
+Left:
+
+- "Continue in chat", "Undo" on a remembered line in the card, the card's "Let Rex hand work to Moose from now on", and the limit beside each figure ("of its 30") are not built.
+- A group chat that needs the person (milestone 8) is not notified.
+- Two processes marking reports read at once may lose a mark; the report then shows unread again.
+- The background-work settings (milestone 16) are not on Settings → Dawgs yet.
 
 
 ## Testing

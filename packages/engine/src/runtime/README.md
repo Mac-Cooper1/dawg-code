@@ -844,6 +844,17 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
   tokens in a turn too (`DawgChats.meterTurn`), and is no run: no day's count, no report.
 - **Paused.** While its dawg is paused or "Pause all" is on, a run that waits keeps only its ask
   open: an answer carries it on; a wait that runs out ends its turn (`UnattendedRun.stopWhenPaused`).
+  Milestone 13 (the approved design): turning "Pause all" on stops a run at work where it is, at
+  the runner's next look; it ends `stopped`, its `why` saying so (`RUNS.stoppedPausedAll`). A run
+  being let start when it comes on does not start, and its message stays in the inbox.
+- **Reports to read** (milestone 13, `../dawgs/reads.ts`): `<id>/activity-read.json` keeps the ids
+  of the runs whose report the person opened (`dawg.markRead`), pruned to the newest 200 the
+  activity holds; read bounded and checked, written whole, a protected path closed to sandboxed
+  commands. `dawg.runs` and `dawg.run.updated` carry `read`. A run the person ended (`dawg.stop`,
+  "Pause all") and a handoff's run, whose answer is in the sender's chat, are read from the start.
+  The roster (`DawgRoster.followReports`) shows a resting, unpaused dawg with a report to read as
+  `finished` ("A report to read", "Stopped at a limit") or `failed`, looking again only when the
+  activity's or the marks' stamp changed.
 - **Closing.** A run waiting on the person when the engine closes is let go as it is (its work so far
   kept in `inbox/<run>.started.json`); the next runner to hold the inbox brings its turn back, and an
   ask whose wait ran out meanwhile is refused at once (`#timeRestored`). A run at work ends stopped.
