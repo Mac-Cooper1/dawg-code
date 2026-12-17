@@ -15,6 +15,7 @@ import {
   createClient,
   createMemoryTransportPair,
   type Dawg,
+  type DawgGroup,
   type DawgRunInfo,
   type RosterEvent,
   type Transport,
@@ -123,6 +124,15 @@ export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
     }
   };
   const waiting = new Map<string, string>();
+  /**
+   * Merge with group chats: each group chat that waits on the person, with the dawg whose ask it
+   * is when one is, so the badge counts as the Dawgs switch does (renderer/state/dawgs.ts).
+   */
+  const groups = new Map<string, { asking: string | null }>();
+  const keepGroup = (group: DawgGroup) => {
+    if (group.state === "needs-you") groups.set(group.id, { asking: group.asking?.id ?? null });
+    else groups.delete(group.id);
+  };
   let started = false;
   let closed = false;
   let told = -1;
@@ -130,7 +140,12 @@ export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
   const early: RosterEvent[] = [];
 
   const tellCount = () => {
-    const count = Math.min([...dawgs.values()].filter(({ needs }) => needs).length, 9999);
+    const needing = new Set([...dawgs].flatMap(([id, { needs }]) => (needs ? [id] : [])));
+    // A dawg's ask in a group chat is one need, counted once.
+    const asked = [...groups.values()].filter(
+      ({ asking }) => asking === null || !needing.has(asking),
+    );
+    const count = Math.min(needing.size + asked.length, 9999);
     if (count === told || closed) return;
     told = count;
     options.send({ type: "dawg-attention", count });
@@ -153,6 +168,18 @@ export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
     if (event.event === "dawg.removed") {
       dawgs.delete(event.payload.dawgId);
       waiting.delete(event.payload.dawgId);
+      tellCount();
+      return;
+    }
+    if (event.event === "dawg.group.removed") {
+      groups.delete(event.payload.groupId);
+      tellCount();
+      return;
+    }
+    if (event.event === "dawg.group.updated") {
+      const { group } = event.payload;
+      if (group === null) groups.delete(event.payload.groupId);
+      else keepGroup(group);
       tellCount();
       return;
     }
@@ -196,6 +223,7 @@ export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
     for (const dawg of list.dawgs) {
       dawgs.set(dawg.id, { name: dawg.name, needs: dawg.state === "needs-you" });
     }
+    for (const group of list.groups?.groups ?? []) keepGroup(group);
     started = true;
     tellCount();
     // What came after the list: what is older than it was in it already.
@@ -203,6 +231,8 @@ export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
       const seq = event.payload.seq;
       const dawgId = "dawgId" in event.payload ? event.payload.dawgId : null;
       if (dawgId !== null && seq <= (list.lastSeqs[dawgId] ?? 0)) continue;
+      const groupId = "groupId" in event.payload ? event.payload.groupId : null;
+      if (groupId !== null && seq <= (list.groupLastSeqs?.[groupId] ?? 0)) continue;
       heard(event);
     }
   })().catch((error: unknown) => {

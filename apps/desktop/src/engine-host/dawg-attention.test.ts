@@ -11,11 +11,18 @@ import type { ModelClient, ModelReply } from "@dawg/engine";
 import {
   createClient,
   createMemoryTransportPair,
+  createServer,
+  type DawgGroup,
   type DawgRunInfo,
+  EVENT_NAMES,
+  METHOD_NAMES,
   type PermissionRequest,
+  PROTOCOL_VERSION,
+  type Server,
 } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ALONE_IDS } from "../mock-engine/dawg-team.ts";
+import { MockDawgs } from "../mock-engine/dawgs.ts";
 import { createMockEngine, type MockEngine } from "../mock-engine/index.ts";
 import { DAWG_NOTICE_WORDS } from "../shared/dawg-notices.ts";
 import type { HostToMain } from "../shared/engine-host-messages.ts";
@@ -288,5 +295,96 @@ describe("what the engine host keeps of runs (review)", () => {
   it("is the latest runs' statuses only, and still tells each end once", async () => {
     const { KEPT_STATUSES } = await import("./dawg-attention.ts");
     expect(KEPT_STATUSES).toBeGreaterThanOrEqual(200);
+  });
+});
+
+describe("the badge with group chats (merge with group chats in the tab)", () => {
+  const AT = 1_700_000_000_000;
+  const group = (id: string, fields: Partial<DawgGroup>): DawgGroup => ({
+    id,
+    name: "Release 0.9",
+    members: ["d-rex00000", "d-scout000", "d-biscuit0"],
+    lead: "d-rex00000",
+    answers: "lead",
+    limits: { rounds: 3, turns: 8 },
+    sessionId: `s-${id}`,
+    state: "resting",
+    stateDetail: null,
+    pause: null,
+    asking: null,
+    readOnly: false,
+    createdAt: AT,
+    updatedAt: AT,
+    ...fields,
+  });
+
+  it("counts a group chat that waits on the person as the Dawgs switch does", async () => {
+    const team = new MockDawgs(() => AT, "five");
+    const needing = team.list().dawgs.filter((dawg) => dawg.state === "needs-you");
+    const asker = needing[0];
+    if (asker === undefined) throw new Error("no dawg of the team needs the person");
+    const calm = team.list().dawgs.find((dawg) => dawg.state !== "needs-you");
+    if (calm === undefined) throw new Error("every dawg of the team needs the person");
+    let server: Server | null = null;
+    const sent: HostToMain[] = [];
+    attention = watchDawgs({
+      connect: (transport) => {
+        server = createServer(transport, {
+          initialize: () => ({
+            protocolVersion: PROTOCOL_VERSION,
+            engine: { name: "fake engine", version: "1.0.0" },
+            capabilities: { methods: METHOD_NAMES, events: EVENT_NAMES, maxMessageLength: null },
+          }),
+          "dawg.watch": () => ({
+            ...team.watch({}, () => {}),
+            groups: {
+              groups: [
+                // The ask of a dawg the roster counts already: one need, not two.
+                group("g-00000001", {
+                  state: "needs-you",
+                  asking: { id: asker.id, name: asker.name },
+                }),
+                // Handed to the person, no ask of a dawg's.
+                group("g-00000002", { state: "needs-you" }),
+                group("g-00000003", { state: "paused", pause: { limit: "rounds", count: 3 } }),
+              ],
+              unreadable: [],
+            },
+            groupLastSeqs: { "g-00000002": 4 },
+          }),
+        });
+      },
+      send: (message) => sent.push(message),
+      log: () => {},
+    });
+    await attention.ready;
+    const count = () => sent.filter((m) => m.type === "dawg-attention").at(-1);
+    await vi.waitFor(() =>
+      expect(count()).toEqual({ type: "dawg-attention", count: needing.length + 1 }),
+    );
+
+    const told = (groupId: string, seq: number, fields: Partial<DawgGroup> | null) =>
+      (server as Server | null)?.notify("dawg.group.updated", {
+        groupId,
+        seq,
+        time: AT,
+        group: fields === null ? null : group(groupId, fields),
+        unreadable: null,
+      });
+    // A member asks in another: the ask of a dawg the roster does not count, so one more.
+    told("g-00000003", 2, { state: "needs-you", asking: { id: calm.id, name: calm.name } });
+    await vi.waitFor(() =>
+      expect(count()).toEqual({ type: "dawg-attention", count: needing.length + 2 }),
+    );
+    // Answered; and the one handed to the person is deleted.
+    told("g-00000003", 3, { state: "working" });
+    (server as Server | null)?.notify("dawg.group.removed", {
+      groupId: "g-00000002",
+      seq: 5,
+      time: AT,
+    });
+    await vi.waitFor(() =>
+      expect(count()).toEqual({ type: "dawg-attention", count: needing.length }),
+    );
   });
 });
