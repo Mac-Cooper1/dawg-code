@@ -642,8 +642,8 @@ describe("a chain whose work waits in an inbox (second look)", () => {
    * engine (as after a restart, or with the runs in another process). Scout's report wakes Rex,
    * who hands Biscuit work again: the chain's record says Biscuit has it already.
    */
-  async function handTwice(dropLive: boolean) {
-    h = await startRuns({ share: true });
+  async function handTwice(dropLive: boolean, sandbox: boolean) {
+    h = await startRuns({ share: true, sandbox });
     const { rex, scout, biscuit } = await makeTeam(h);
     await grantHandoffs(h, rex, scout, biscuit);
     await h.engine.dawgs.store.setSettings({ pauseAll: true });
@@ -698,12 +698,13 @@ describe("a chain whose work waits in an inbox (second look)", () => {
   }
 
   it.each([
-    { dropLive: true, where: "gone from this engine" },
-    { dropLive: false, where: "still here" },
+    { dropLive: true, sandbox: true, where: "gone from this engine" },
+    { dropLive: true, sandbox: false, where: "gone, where the sandbox cannot run" },
+    { dropLive: false, sandbox: true, where: "still here" },
   ])(
     "hands no dawg work twice from one message of the person's, the chain $where",
-    async ({ dropLive }) => {
-      const { chat, biscuit, chains } = await handTwice(dropLive);
+    async ({ dropLive, sandbox }) => {
+      const { chat, biscuit, chains } = await handTwice(dropLive, sandbox);
       const finished = h.ofType(chat.id, "tool.finished").find((e) => e.payload.toolCallId === "c");
       expect(JSON.stringify(finished?.payload)).toContain(
         "Biscuit is already working on this request",
