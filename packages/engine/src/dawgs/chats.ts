@@ -1031,6 +1031,11 @@ export class DawgChats implements HandoffTeam {
     dawgId: string,
     sessionId: string,
     unattended: UnattendedRun,
+    /**
+     * Milestone 14 (second look): a run's session that a crash left before its message was marked
+     * started, which has no turn in it; any other is no such session.
+     */
+    options: { unstarted?: boolean } = {},
   ): Promise<SessionRuntime> {
     return this.#inTurn(dawgId, async () => {
       const { record } = await this.#ready(dawgId, RUNS_DIR);
@@ -1041,6 +1046,9 @@ export class DawgChats implements HandoffTeam {
       }
       const writer = await place.store.open(place.cwd, sessionId);
       try {
+        if (options.unstarted === true && writer.snapshot.messageCount > 0) {
+          throw new DawgError("SessionNotFound", CHAT.noSuchChat(record.name, sessionId));
+        }
         const notices: string[] = [];
         const { dir } = await place.store.paths(place.cwd, sessionId);
         const sidecar = await readSidecar(dir);

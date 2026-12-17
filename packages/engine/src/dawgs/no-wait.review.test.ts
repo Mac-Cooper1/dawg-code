@@ -25,6 +25,7 @@ import {
   setRecord,
 } from "./__fixtures__/handoffs.ts";
 import { activityOf, reportOf, startRuns } from "./__fixtures__/runs.ts";
+import { plainWhy } from "./handoffs.ts";
 import { wakeNote } from "./wakes.ts";
 
 let h: ChatHarness;
@@ -544,3 +545,93 @@ function resultIn(sessionId: string, callId: string): string {
     .find((e) => e.payload.toolCallId === callId);
   return JSON.stringify(finished?.payload ?? null);
 }
+
+describe("a crash between making a left handoff's session and marking it started (second look)", () => {
+  /**
+   * Scout's first run ends; the second handoff waits in the inbox while all are paused, and what a
+   * crash leaves at its chosen id is put there: `leftover` makes it from the first run's file.
+   */
+  async function crashed(leftover: (first: string, chosen: string) => string) {
+    h = await startRuns({ share: true });
+    const { rex, scout } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout);
+    laneFor(h, "scout", "scout", text("First done."), text("Second done."));
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      later("scout", "Check a."),
+      text("Handed."),
+      text("Noted."),
+      {
+        toolCalls: [
+          {
+            id: "b",
+            name: "DawgSend",
+            arguments: { to: "scout", message: "Check b.", wait: false },
+          },
+        ],
+      },
+      text("Handed again."),
+      text("Noted again."),
+    );
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("First."));
+    const first = await reportOf(h, scout, handoffsIn(h, chat.id)[0]?.dawg?.runId as string);
+    const wake = await h.waitFor(
+      (e) =>
+        e.event === "turn.started" && e.payload.sessionId === chat.id && e.payload.wake === true,
+      20_000,
+    );
+    await turnEnds(chat.id, String(wake.payload.turnId));
+    await h.engine.dawgs.store.setSettings({ pauseAll: true });
+    await chat.run(say("Second."));
+    const inbox = h.of(scout, "inbox");
+    const name = (await readdir(inbox)).find((n) => n.endsWith(".json")) as string;
+    const message = JSON.parse(await readFile(path.join(inbox, name), "utf8")) as {
+      id: string;
+      handoff: { sessionId: string };
+    };
+    const chosen = message.handoff.sessionId;
+    const runs = h.of(scout, "runs");
+    const files = (await readdir(runs, { recursive: true })) as string[];
+    const firstFile = files.find((f) => f.endsWith(`${first.sessionId}.jsonl`)) as string;
+    const content = await readFile(path.join(runs, firstFile), "utf8");
+    await writeFile(
+      path.join(runs, path.dirname(firstFile), `${chosen}.jsonl`),
+      leftover(content, chosen),
+      { mode: 0o600 },
+    );
+    await h.engine.dawgs.store.setSettings({ pauseAll: false });
+    return { line: await reportOf(h, scout, message.id), chosen };
+  }
+
+  it("opens the session it left, which had no turn, and the handoff runs there", async () => {
+    const { line, chosen } = await crashed((first, id) => {
+      // What a crash leaves: the session made, with no prompt in it yet.
+      const records = first.split("\n").filter((record) => record !== "");
+      const made = records.slice(
+        0,
+        records.findIndex((record) => record.includes('"type":"user"')),
+      );
+      const meta = { ...JSON.parse(made[0] as string), sessionId: id };
+      return `${[JSON.stringify(meta), ...made.slice(1)].join("\n")}\n`;
+    });
+    expect(line.report.outcome).toBe("finished");
+    expect(line.report.answer).toBe("Second done.");
+    expect(line.sessionId).toBe(chosen);
+  });
+
+  it("runs under an id of its own where the chosen one holds anything else", async () => {
+    const { line, chosen } = await crashed((first) => first);
+    expect(line.report.outcome).toBe("finished");
+    expect(line.report.answer).toBe("Second done.");
+    expect(line.sessionId).not.toBe(chosen);
+  });
+
+  it("never puts a path in why a run could not start", () => {
+    expect(
+      plainWhy(new Error("A session file already exists at /Users/x/.dawg/s/1.jsonl.\nStack")),
+    ).toBe("A session file already exists at [path].");
+  });
+});

@@ -46,6 +46,7 @@ import {
 } from "@dawg/protocol";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { TurnOutcome } from "../runtime/types.ts";
+import { SessionStoreError } from "../session/errors.ts";
 import { type ActivityLine, DawgActivity, runOfLine, startOfDay } from "./activity.ts";
 import {
   budgetsOf,
@@ -62,6 +63,7 @@ import {
   type CarriedChain,
   type Chain,
   carriedOf,
+  plainWhy,
   type RunAccount,
   waitLimit,
 } from "./handoffs.ts";
@@ -77,7 +79,7 @@ import {
 import type { DawgRecord } from "./record.ts";
 import type { DawgRoster } from "./roster.ts";
 import { SETTINGS_FILE } from "./shared-settings.ts";
-import type { DawgStore } from "./store.ts";
+import { DawgError, type DawgStore } from "./store.ts";
 import { mayHandTo } from "./team.ts";
 import type { UnattendedRun } from "./unattended.ts";
 import { CHAT, HANDOFFS, NO_WAIT, RUNS } from "./words.ts";
@@ -845,14 +847,14 @@ export class DawgRunner {
     try {
       session =
         started === null
-          ? await chats.openUnattended(dawgId, unattended, title, handoff?.sessionId)
+          ? await this.#openNew(dawgId, unattended, title, handoff?.sessionId)
           : await chats.reopenUnattended(dawgId, started.sessionId, unattended);
     } catch (error) {
       await end({
         sessionId: started?.sessionId ?? null,
         startedAt,
         endedAt: now(),
-        report: emptyReport("failed", null, RUNS.couldNotStart(errorText(error))),
+        report: emptyReport("failed", null, RUNS.couldNotStart(plainWhy(error))),
       });
       return;
     }
@@ -918,7 +920,7 @@ export class DawgRunner {
         outcome = await this.#idle(held, session);
       }
     } catch (error) {
-      failed = errorText(error);
+      failed = plainWhy(error);
     } finally {
       clearInterval(keeper);
       stopFollowing();
@@ -1179,6 +1181,37 @@ export class DawgRunner {
       .catch(() => {});
   }
 
+  /**
+   * The session of a run that has not started. Milestone 14 (second look): a handoff that did not
+   * wait chose its id when it was left; a crash between making that session and marking the
+   * message started leaves it behind, with no turn in it, so it is opened again and goes on. Where
+   * the id is taken by anything else, the run takes an id of its own: its row follows the run.
+   */
+  async #openNew(
+    dawgId: string,
+    unattended: UnattendedRun,
+    title: string,
+    chosen: string | undefined,
+  ): Promise<SessionRuntime> {
+    const chats = this.#host.chats;
+    if (chosen === undefined) return chats.openUnattended(dawgId, unattended, title);
+    try {
+      return await chats.openUnattended(dawgId, unattended, title, chosen);
+    } catch (error) {
+      // A file there. A lock another process holds is never taken over, nor run around.
+      if (!(error instanceof SessionStoreError) || error.file === null) throw error;
+    }
+    try {
+      return await chats.reopenUnattended(dawgId, chosen, unattended, { unstarted: true });
+    } catch (error) {
+      const notOurs =
+        (error instanceof DawgError && error.code === "SessionNotFound") ||
+        (error instanceof SessionStoreError && error.code !== "locked");
+      if (!notOurs) throw error;
+    }
+    return chats.openUnattended(dawgId, unattended, title);
+  }
+
   #tell(dawgId: string, info: DawgRunInfo): void {
     this.#host.roster.runUpdated(dawgId, info);
     for (const listener of [...(this.#followers.get(dawgId) ?? [])]) {
@@ -1265,8 +1298,4 @@ function cut(text: string, max: number): string {
   if (text.length <= max) return text;
   const end = /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max;
   return `${text.slice(0, end)}…`;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

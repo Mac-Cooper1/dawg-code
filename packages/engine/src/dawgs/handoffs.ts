@@ -54,6 +54,7 @@ import { activityOf } from "../agents/manager.ts";
 import { type Seat, seatsFor } from "../agents/seats.ts";
 import type { RequestPriority } from "../contracts/model.ts";
 import type { AnyTool, ElicitationRequest, ToolContext, ToolOutput } from "../contracts/tools.ts";
+import { redactPaths } from "../host/errors.ts";
 import type { Emit } from "../loop/types.ts";
 import type { SlotScheduler } from "../model/slots.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
@@ -1100,13 +1101,7 @@ export class DawgHandoffs {
         // Its transcript exists from now on, so it can be opened while it waits.
         run = await team.openRun(teammate.id, link, priority);
       } catch (error) {
-        return text(
-          HANDOFFS.couldNotStart(
-            teammate.name,
-            error instanceof Error ? error.message : String(error),
-          ),
-          true,
-        );
+        return text(HANDOFFS.couldNotStart(teammate.name, plainWhy(error)), true);
       }
       handoff = {
         controller,
@@ -1208,7 +1203,7 @@ export class DawgHandoffs {
       } catch (error) {
         // Review: its first turn did not start (a UserPromptSubmit hook refused the message, the
         // teammate was deleted meanwhile): it ends here, in words, never left at work.
-        const why = error instanceof Error ? error.message : String(error);
+        const why = plainWhy(error);
         if (signal.aborted) {
           this.#end(handoff, { status: "stopped" });
           return text(HANDOFFS.stopped(teammate.name), true);
@@ -1467,4 +1462,14 @@ function makeDawgSendTool(): AnyTool {
 function withoutAhead(dawg: NonNullable<SubagentInfo["dawg"]>): NonNullable<SubagentInfo["dawg"]> {
   const { ahead: _ahead, ...rest } = dawg;
   return rest;
+}
+
+/**
+ * Milestone 14 (second look): why a run could not start or failed, in words the sender's model
+ * gets (a tool's result, a wake) and the person reads: the first line, and never a path.
+ */
+export function plainWhy(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const line = text.split("\n", 1)[0]?.trim() ?? "";
+  return redactPaths(line === "" ? RUNS.noAnswer : line, []);
 }
