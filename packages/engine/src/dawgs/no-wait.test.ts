@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { personMessages } from "../permissions/auto/input.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import { type ChatHarness, MAIN, say, startChats, systemOf } from "./__fixtures__/chats.ts";
+import { lane as groupLane, makeGroup, talk } from "./__fixtures__/groups.ts";
 import {
   bodiesOf,
   grantHandoffs,
@@ -327,6 +328,42 @@ describe("the wake", () => {
     const told = userTexts(bodiesOf(h, "rex").at(-1));
     expect(told).toContain("> Found the date.");
     expect(told.indexOf("> Found the date.")).toBeLessThan(told.indexOf("Anything back?"));
+  });
+
+  it("waits for a group chat member's next turn there, and starts no rounds by itself", async () => {
+    h = await startRuns({ share: true });
+    const { chat, rex, scout } = await makeGroup(h);
+    await grantHandoffs(h, rex, scout);
+    groupLane(
+      h,
+      "rex",
+      later("scout", "Find two help pages about splitting a bill."),
+      text("Scout will look."),
+      text("Scout found them."),
+    );
+    groupLane(h, "scout", text("Two good pages: Splitwise and Tricount."));
+    await talk(h, chat, "Rex, have Scout find examples, no rush.");
+    // The handoff was the member's, in its own session there; its run is Scout's.
+    const member = h.events.find(
+      (e) =>
+        e.event === "tool.finished" &&
+        e.payload.toolName === "DawgSend" &&
+        e.payload.sessionId !== chat.id,
+    );
+    const memberId = String(member?.payload.sessionId);
+    expect(resultIn(h, memberId, "later-scout")).toContain("Handed to Scout (@scout)");
+    const runId = handoffsIn(h, memberId)[0]?.dawg?.runId as string;
+    const line = await reportOf(h, scout, runId);
+    expect(line.run.from).toMatchObject({ id: rex, sessionId: memberId });
+    expect(line.report.answer).toBe("Two good pages: Splitwise and Tricount.");
+    // Nothing woke: no member's turn, and no rounds, start by themselves.
+    expect(h.ofType(memberId, "turn.started").filter((e) => e.payload.wake === true)).toEqual([]);
+    expect(h.ofType(chat.id, "turn.started")).toHaveLength(1);
+    // Rex's next turn in the group chat has the report, before what was said since.
+    await talk(h, chat, "Anything from Scout?");
+    const told = userTexts(bodiesOf(h, "rex").at(-1));
+    expect(told).toContain("> Two good pages: Splitwise and Tricount.");
+    expect(told.indexOf("> Two good pages")).toBeLessThan(told.indexOf("Anything from Scout?"));
   });
 
   it("does not wake a chat whose dawg is paused: the note waits for the person", async () => {
