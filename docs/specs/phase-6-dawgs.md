@@ -1069,6 +1069,7 @@ What it settled:
   - A coding session opened in a dawg's folder ran git there as the person, and so what the dawg wrote in its copy's config (`core.fsmonitor`, filters). The engine now starts, resumes, forks or widens (`--add-dir`, `/add-dir`) no coding session inside `<data root>/dawgs`, through links, and asks git nothing about such a folder; the app's folder picker refuses one for a project, saying why; a copy's card says not to run git in its folder. **This changes coding sessions** for those folders only.
   - "Runs code" also flags `.githooks/`, `.husky/`, the person's own `core.hooksPath` inside their repository, `.gitattributes`, `.envrc`, CI workflows and `package.json`, and the warning says other files can run code too.
   - What git says as the person is written out; copies are read side by side, the count of what is not committed (which runs a copy's clean filters) with a limit of its own.
+  - Second look: a dawg's folder is known by identity, not spelling. Its real path is walked up to `/`, each level compared by device and inode with `<data root>/dawgs`, so `/System/Volumes/Data/…`, another case, another normalization and a link all count; a folder not made yet is judged by the nearest one that is. The engine and main share the one test (`isDawgFolder`).
 
 Left:
 

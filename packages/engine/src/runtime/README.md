@@ -892,7 +892,8 @@ Phase 6, milestone 17 (docs/specs/phase-6-dawgs.md, "The workspace"); the code i
   once it was brought before.
 - **No coding session in a dawg's folder** (`../dawgs/coding-refused.ts`, second review):
   `createSession`, `resumeSession`, `forkSession` and `addDirectory` refuse a folder inside
-  `<data root>/dawgs`, through links, and `--add-dir`; a project's settings naming one are left out;
+  `<data root>/dawgs`, known by identity (device and inode at each level of its real path, so any
+  name the Mac gives it counts), and `--add-dir`; a project's settings naming one are left out;
   and `ctx.environment` asks git nothing about one. Git there would run as the person what the
   dawg wrote in its copy's config.
 - **A branch's name beside the person's**: bringing in refuses any branch of theirs, packed or

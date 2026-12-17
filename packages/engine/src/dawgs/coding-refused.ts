@@ -9,8 +9,9 @@
  * Decided by the path, as main decides: a folder is a dawg's when it is inside
  * `<data root>/dawgs`, through links.
  */
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import type { EnvironmentInput } from "../runtime/environment.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import { DAWGS_DIR } from "./store.ts";
 import { WORKSPACE } from "./words.ts";
@@ -20,22 +21,52 @@ function isInside(child: string, parent: string): boolean {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-/** The folder as it is, or as written when it is not there yet. */
-function realOrResolved(folder: string): string {
+/** A folder by what it is on its disk, not how it is spelled; null when it is not there. */
+function identity(folder: string): string | null {
   try {
-    return realpathSync.native(folder);
+    const info = statSync(folder);
+    return info.isDirectory() ? `${info.dev}:${info.ino}` : null;
   } catch {
-    return path.resolve(folder);
+    return null;
   }
 }
 
-/** Whether a folder is in a dawg's, or is one: inside `<dataRoot>/dawgs`, through links. */
+/** The nearest folder on the way to `folder` that is there, `folder` itself included. */
+function nearestThere(folder: string): string {
+  let at = path.resolve(folder);
+  for (;;) {
+    if (lstatSync(at, { throwIfNoEntry: false }) !== undefined) return at;
+    const up = path.dirname(at);
+    if (up === at) return at;
+    at = up;
+  }
+}
+
+/**
+ * Whether a folder is in a dawg's, or is one: inside `<dataRoot>/dawgs`. Decided by identity, not
+ * spelling (second look): a Mac reaches one folder by many names (another case, another
+ * normalization, a link, `/System/Volumes/Data/…`), so the folder's real path is walked up to `/`
+ * and each level compared, by device and inode, with the dawgs' folder. A folder not there yet is
+ * judged by the nearest one that is. Read each time: the dawgs' folder may be made, or moved, after
+ * the process starts.
+ */
 export function isDawgFolder(dataRoot: string, folder: string): boolean {
   const dawgs = path.resolve(dataRoot, DAWGS_DIR);
-  const resolved = path.resolve(folder);
-  if (isInside(resolved, dawgs)) return true;
-  // Read each time: the folder may be made, or linked, after the engine starts.
-  return isInside(realOrResolved(resolved).toLowerCase(), realOrResolved(dawgs).toLowerCase());
+  if (isInside(path.resolve(folder), dawgs)) return true;
+  const target = identity(dawgs);
+  if (target === null) return false;
+  let at: string;
+  try {
+    at = realpathSync.native(nearestThere(folder));
+  } catch {
+    return false;
+  }
+  for (;;) {
+    if (identity(at) === target) return true;
+    const up = path.dirname(at);
+    if (up === at) return false;
+    at = up;
+  }
 }
 
 /** Refuses a coding session's folder, or a folder added to one, that is a dawg's. */
@@ -45,4 +76,15 @@ export function refuseDawgFolders(dataRoot: string, folders: readonly string[]):
       throw new RuntimeError("InvalidParams", WORKSPACE.noCodingSession(folder));
     }
   }
+}
+
+/**
+ * The engine's way of gathering a session's facts, asking git nothing about a dawg's folder,
+ * whoever asks: a session's start, a subagent's, a folder a command moved into.
+ */
+export function withoutGitIn<T>(
+  dataRoot: string,
+  gather: (input: EnvironmentInput) => T,
+): (input: EnvironmentInput) => T {
+  return (input) => gather(isDawgFolder(dataRoot, input.cwd) ? { ...input, git: false } : input);
 }

@@ -29,7 +29,7 @@ import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/in
 import type { RequestPriority } from "../contracts/model.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
 import { DawgChats } from "../dawgs/chats.ts";
-import { isDawgFolder, refuseDawgFolders } from "../dawgs/coding-refused.ts";
+import { isDawgFolder, refuseDawgFolders, withoutGitIn } from "../dawgs/coding-refused.ts";
 import type { DawgMemberLink } from "../dawgs/group-member.ts";
 import { DawgGroups } from "../dawgs/groups.ts";
 import { type DawgRunLink, HANDOFF_WAIT_MS, type HandoffTeam } from "../dawgs/handoffs.ts";
@@ -240,10 +240,7 @@ export class Engine {
       clock,
       newId: options.newId ?? defaultNewId,
       // Phase 6, milestone 17 (review): git is never asked about a dawg's folder, whoever asks.
-      environment: (input) =>
-        (options.environment ?? gatherEnvironment)(
-          isDawgFolder(options.storeRoot, input.cwd) ? { ...input, git: false } : input,
-        ),
+      environment: withoutGitIn(options.storeRoot, options.environment ?? gatherEnvironment),
       slots: (pool) => {
         let scheduler = this.#schedulers.get(pool);
         if (scheduler === undefined) {
