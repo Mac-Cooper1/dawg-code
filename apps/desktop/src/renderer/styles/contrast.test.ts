@@ -251,6 +251,20 @@ const PAIRS: Pair[] = [
   { fg: "amber", bg: "amber-bg over bg", min: TEXT, where: "a note changed since it was opened" },
   { fg: "ink-2", bg: "amber-bg over bg", min: TEXT, where: "what the person wrote, folded" },
   { fg: "ink", bg: "amber-bg over bg", min: TEXT, where: "what the person wrote, open" },
+  // Phase 6, milestone 13: the Activity view's runs, plain, hovered and open, with what each is
+  // and whether its report waits; the count of reports on the tab; a run that waits, above a
+  // chat; the roster's "All dawgs are paused".
+  ...onEach("ink-3", ["bg", "hover over bg", "active over bg"], TEXT, "where a run came from"),
+  // On a hovered or open run, amber and red take some ink (see the mixes below).
+  ...["amber", "red"].flatMap((word) => onEach(word, ["bg"], TEXT, `a run's word in ${word}`)),
+  ...onEach("ink-2", ["bg", "hover over bg", "active over bg"], TEXT, "a run's word"),
+  ...onEach("blue", ["bg", "hover over bg", "active over bg"], UI, "a report's unread dot"),
+  ...["green", "ink-2", "ink-3", "acc-text"].flatMap((mark) =>
+    onEach(mark, ["bg", "active over bg", "panel-2"], UI, `a run's ${mark} mark`),
+  ),
+  { fg: "bg", bg: "blue", min: TEXT, where: "the count of reports to read" },
+  { fg: "amber", bg: "amber-bg over bg", min: TEXT, where: "a run that waits, above a chat" },
+  { fg: "ink-2", bg: "hover over side", min: TEXT, where: "All dawgs are paused" },
 ];
 
 /** Under Increase contrast, lines and borders are strong enough to find a control by its edge. */
@@ -329,7 +343,13 @@ describe("contrast of the design tokens", () => {
           .concat(1) as unknown as Rgba;
       };
       for (const colour of ["amber", "red"]) {
-        for (const fill of ["hover over side", "active over side"]) {
+        // Milestone 13: and a run's word on its hovered or open row in Activity.
+        for (const fill of [
+          "hover over side",
+          "active over side",
+          "hover over bg",
+          "active over bg",
+        ]) {
           const ratio = contrastRatio(mix(colour, 0.75), resolve(tokens, fill));
           expect(ratio, `${colour} on ${fill}`).toBeGreaterThanOrEqual(TEXT);
         }

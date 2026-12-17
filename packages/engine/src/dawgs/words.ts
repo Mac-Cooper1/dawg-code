@@ -625,10 +625,10 @@ export const RUNS = {
   noAnswer: "It ended with an error and no answer.",
   formUnanswered: "fill in a form",
   hooksNotRun: (files: string) =>
-    `Hooks in ${files} were not run: they wait for your approval. Open a chat with the dawg to review them.`,
+    `Hooks in ${files} were not run: they wait for your approval, in a chat with this dawg.`,
   /** Review: a skill's commands, a helper or a workflow its home defines, held for approval. */
   codeNotRun: (file: string) =>
-    `Code in ${file} was not run: it waits for your approval. Open a chat with the dawg to review it.`,
+    `Code in ${file} was not run: it waits for your approval, in a chat with this dawg.`,
   /** Review: a home with more in it than a walk measures counts as over its limit. */
   unmeasured: (entries: number) =>
     `Its home holds more than ${entries.toLocaleString("en-US")} files and folders, more than dawg-code measures, so it counts as over its limit. No run starts until it holds fewer.`,

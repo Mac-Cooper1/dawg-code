@@ -111,14 +111,16 @@ function LimitRow(props: LimitRowsProps & { name: DawgRunBudget }) {
         : REPORT_WORDS.theDefault;
   return (
     <div className={styles.row} data-own={isOwn ? "true" : undefined}>
-      <label className={styles.label} htmlFor={id}>
-        <span className={styles.name}>{label}</span>
+      <span className={styles.label}>
+        <label className={styles.name} htmlFor={id}>
+          {label}
+        </label>
         {note !== null && (
           <span id={noteId} className={styles.note}>
             {note}
           </span>
         )}
-      </label>
+      </span>
       <span className={styles.value}>
         <input
           id={id}

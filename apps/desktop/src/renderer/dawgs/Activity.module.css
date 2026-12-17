@@ -131,6 +131,18 @@
   font-weight: 500;
 }
 
+/* On the fill of a hovered or open run, amber and red take some ink to stay readable
+   (styles/contrast.test.ts checks the mix). */
+.row:hover .word[data-tone="need"],
+.row[data-on="true"] .word[data-tone="need"] {
+  color: color-mix(in srgb, var(--amber) 75%, var(--ink));
+}
+
+.row:hover .word[data-tone="failed"],
+.row[data-on="true"] .word[data-tone="failed"] {
+  color: color-mix(in srgb, var(--red) 75%, var(--ink));
+}
+
 .dot {
   position: absolute;
   top: 14px;

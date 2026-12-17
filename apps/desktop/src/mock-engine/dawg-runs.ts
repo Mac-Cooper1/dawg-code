@@ -350,7 +350,7 @@ export class MockDawgRuns {
           more: 6,
         },
         notRun: [
-          "Hooks in tally/.dawg/settings.json were not run: they wait for your approval. Open a chat with the dawg to review them.",
+          "Hooks in tally/.dawg/settings.json were not run: they wait for your approval, in a chat with this dawg.",
         ],
       },
       false,
