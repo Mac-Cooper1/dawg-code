@@ -329,8 +329,9 @@ session in the teammate's folder that no connection opens.
   teammate, whose report is the note before that turn's prompt.
 - *Added*, milestone 14: a Workflow's step handed to a dawg (`agent()`'s `dawg`) is a run of the
   dawg's, shown with its run as `WorkflowAgent.dawg`, `agentId` null and `sessionId` the run's. In
-  a coding session the first step to each dawg raises `request.dawgStep` (`{to, message}`), which
-  only the person answers, for the rest of the session; that run's `dawgRun` is
+  a coding session a step to a dawg with no yes for it yet raises `request.dawgStep`
+  (`{to, message}`), which only the person answers: `allow` with `scope: "once"` for that step,
+  `"always"` for that dawg's steps until the session closes (no rule is saved); that run's `dawgRun` is
   `{cause: "send", from: null, workflow: {sessionId}}`, told apart from "Send to a dawg…".
 
 ### Group chats
