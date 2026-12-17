@@ -1064,12 +1064,16 @@ What it settled:
 - **`clones.json`** beside the record names each copy's repository, so it is a protected path in every session and closed to sandboxed commands, like `activity.jsonl`.
 - **The Changes pane** beside a dawg's chat points to its Workspace, where the copies' branches and changes are.
 - **"Reveal in Finder"** selects the home in its folder and never opens it (review): a folder the dawg writes could be dressed as an app.
+- **Second review (2026-12-16).** Each finding is kept as a test (`dawgs/workspace.git.test.ts`, `coding-refused.test.ts`, `bring.test.ts`, `cli/dawg-folder.test.ts`, the app's store test and the e2e spec):
+  - A branch brought in could shadow one of the person's on a Mac's case-insensitive disk once git had packed theirs (`FIX` served as their checked-out `fix`). Bringing in now refuses any of their branches, packed or loose, checked out here or in a worktree, with the new name in another case or as a folder or file on its way, and the name it arrives as is chosen comparing names as the disk does.
+  - A coding session opened in a dawg's folder ran git there as the person, and so what the dawg wrote in its copy's config (`core.fsmonitor`, filters). The engine now starts, resumes, forks or widens (`--add-dir`, `/add-dir`) no coding session inside `<data root>/dawgs`, through links, and asks git nothing about such a folder; the app's folder picker refuses one for a project, saying why; a copy's card says not to run git in its folder. **This changes coding sessions** for those folders only.
+  - "Runs code" also flags `.githooks/`, `.husky/`, the person's own `core.hooksPath` inside their repository, `.gitattributes`, `.envrc`, CI workflows and `package.json`, and the warning says other files can run code too.
+  - What git says as the person is written out; copies are read side by side, the count of what is not committed (which runs a copy's clean filters) with a limit of its own.
 
 Left:
 
 - A copy's hooks never run, so "Approve" for them is not offered: running a repository's hooks (and its MCP servers) in a dawg's sandbox waits for a decision.
 - The home's own waiting code (milestone 3's consent) has no place in the app yet; `project.inspect` and `project.trust` on the home work.
-- A coding session opened by hand in a dawg's folder would run git there as the person (`gatherEnvironment`); nothing in the app opens one, and the engine does not refuse it.
 - Git older than 2.46 does not check a bundle's objects as it fetches them (`fetch.fsckObjects`); the person's git is whichever their PATH finds.
 - Uncommitted work in a copy is counted, not shown. A copy is not deleted from the app (Reveal in Finder does it), and one gone from the home is said, not forgotten.
 

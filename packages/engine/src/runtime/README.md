@@ -890,6 +890,14 @@ Phase 6, milestone 17 (docs/specs/phase-6-dawgs.md, "The workspace"); the code i
   maintenance and no hooks (`core.hooksPath=/dev/null`), and creates `refs/heads/dawg/<handle>/
   <branch>` only if it is absent (`update-ref` with an empty old value). The name gets `-2`, `-3`…
   once it was brought before.
+- **No coding session in a dawg's folder** (`../dawgs/coding-refused.ts`, second review):
+  `createSession`, `resumeSession`, `forkSession` and `addDirectory` refuse a folder inside
+  `<data root>/dawgs`, through links, and `--add-dir`; a project's settings naming one are left out;
+  and `ctx.environment` asks git nothing about one. Git there would run as the person what the
+  dawg wrote in its copy's config.
+- **A branch's name beside the person's**: bringing in refuses any branch of theirs, packed or
+  loose, checked out or in a worktree, that a Mac's disk would take for the new one or for a folder
+  on its way (`clashes`), and `bringName` compares as the disk does.
 - **`clones.json`** (`<id>/clones.json`, v: 1) names each copy's folder, its repository, the branch
   and commit it started from and what was brought in. It is dawg-code's: a protected path to every
   session, closed to sandboxed commands, read bounded without following a link; one that cannot be
