@@ -421,6 +421,11 @@ out, and answered `y` or `n` (`n <reason>` says why). A yes takes it as shown, w
 nothing on the card can be changed here, and one dawg-code would refuse as it stands can only be
 answered not now. The app's card can change it.
 
+Milestone 15: so is a job a dawg asks for (`CronCreate` with `durable: true`): its name, its
+schedule in words and in cron, and its whole prompt. `y` makes it under the name shown; its name is
+changed in the app. Jobs are listed and managed in the app's Jobs view (`dawg dawgs jobs` comes
+later).
+
 ## `dawg dawgs grant` and `revoke`
 
 A dawg works in its own folder and asks before anything else (Phase 6, milestone 3). `dawg dawgs

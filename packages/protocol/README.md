@@ -150,6 +150,10 @@ or forked on this connection; a connection receives events for the sessions it h
 | `dawg.send` *added* | Leaves a message in a dawg's inbox (Phase 6, milestone 12: `dawg-runs.ts`). It becomes a run when a dawg-code that runs the dawgs' work has room: a session of the dawg's own, with nobody watching. Its words are not the person's: they approve nothing, and nothing they mention is read | `dawgId`, `message` (1 to 20,000 characters) | `run: DawgRunInfo` (`runId` `r-…`, `dawgId`, `sessionId` null until it starts, `run` `{cause: "send", from: null}`, `asked`, `status` queued/working/waiting/ended, `sentAt`, `startedAt`, `endedAt`, `report`). `InvalidState` in words when its inbox holds 100 |
 | `dawg.runs` *added* | A dawg's runs, newest first: in its inbox, at work, then ended, each with its report once it has one | `dawgId`, `limit?` (1 to 200) | `runs: DawgRunInfo[]`. A report (`DawgRunReport`) is `outcome` (finished, needs-you, failed, limit, stopped), `limit` (the budget it stopped at), `why` (dawg-code's words), `answer` (its last message, written out, cut at 8,000 characters), `workMs`, `tokens`, `files` (`{changed, more}` in its home, or null), `homeBytes`, `remembered`, `unanswered`, `notRun`. Every text in it is data |
 | `dawg.stop` *added* | Stops a run at work, or takes one out of the inbox before it starts; either ends `stopped`, with a report | `dawgId`, `runId` | `stopped`: false when it had ended, or another process holds it |
+| `dawg.jobs` *added* | A dawg's jobs, oldest first (Phase 6, milestone 15: `dawg-jobs.ts`). Only the person's yes on a card in a chat makes one (`PermissionRequest.dawgJob`); no method does | `dawgId` | `jobs: DawgJob[]` (`id`, 8 hex digits; `name`, `cron`, `schedule`, `recurring`, the whole `prompt`, `paused`, `nextAt`, `mode` it was approved in, `createdAt`, `madeIn` `{sessionId, title}`, `lastRun` as `dawg.runs` gives it or null, `caughtUp` `{missed, at}` when its last run stood for several missed times), `problem`: why its `jobs.json` is not used, or null |
+| `dawg.job.update` *added* | The person pauses or resumes a job, or gives it a new schedule; what it does never changes here. Pausing takes its run out of the inbox when it has not started; resuming plans a recurring job's next time from now | `dawgId`, `jobId`, `paused?`, `cron?` (five fields, local time) | `job`. `InvalidParams` with `data.field` "cron" for a schedule that cannot be read or never comes round |
+| `dawg.job.remove` *added* | Deletes a job; a run of it still in the inbox ends stopped before it starts, one at work goes on | `dawgId`, `jobId` | `removed`: false when there was none |
+| `dawg.job.run` *added* | "Run now": a run of the job in the inbox, paused job or not; its schedule stays. When a run of it still waits there, that one | `dawgId`, `jobId` | `run: DawgRunInfo`, `run.run` `{cause: "job", from: null, job: {id, name, schedule}}` |
 | `dawg.markRead` *added* | The person opened these runs' reports (Phase 6, milestone 13: `dawg-activity.ts`). Only runs that ended, among those `dawg.runs` lists, are marked; each is told again with `dawg.run.updated`, `read` true. `DawgRunInfo.read` (added) is false until then, and for a run not ended; a run the person ended (`dawg.stop`, "Pause all") and a handoff that waited are read from the start. While a resting dawg has a report to read, the roster's `state` is `finished`, or `failed` when the newest unread one failed, with a line in dawg-code's words | `dawgId`, `runIds` (1 to 200) | `{}` |
 | `dawg.importPreview` *added* | Reads a folder `dawg.export` wrote (bounded, no link followed, checked) and gives back the dawg it holds as the card shows it. Nothing is made: the person's yes is `dawg.create` with the fields as they left them | `folder` | `proposal: DawgProposal` with `by` null and no `grants`. `InvalidParams` in words for anything that is not an export, or one of a newer dawg-code |
 | `dawg.group.list` *added* | Every group chat (Phase 6, milestone 7: `dawg-groups.ts`), in the order made | none | `groups: DawgGroup[]` (`id`, `name`, `members` in speaking order, `lead`, `answers` lead/everyone, `limits {rounds, turns}`, `sessionId`, `state` resting/working/needs-you/paused, `stateDetail`, `pause`, `readOnly`, times), `unreadable` |
@@ -200,6 +204,15 @@ it waits. A client shows the card by these fields, never by the tool's name. "al
 and for a new dawg the grants they ticked; without it, the card as shown, with no grant. The
 engine checks a yes before it takes it: one it refuses is `InvalidParams` with `data.field`
 (`refusedDawgField`) or `data.grant`, and the request stays open.
+
+Phase 6, milestone 15: *added* `PermissionRequest.dawgJob?` (`dawg-job-ask.ts`): a job a dawg asks
+for in a chat (`CronCreate` with `durable: true`), or a change to what one of its jobs does
+(`replaces`). `DawgJobAsk`: `by`, the suggested `name`, `cron`, `schedule` in words, `recurring`,
+`firstAt`, the whole `prompt` written out (what each run is given), `writtenOut`, `replaces` (the job
+as it is now, or null) and `problems` (`name`). Only the person answers it, once (`onceOnly`): no
+rule, hook, mode or check does, and where nobody can answer it waits. "allow" with `updatedInput`
+`{name}` (`DawgJobAnswer`) gives the name as the person left it; one refused is `InvalidParams` with
+`data.field` "name", and the request stays open.
 
 `SessionSummary` is `id`, `title` (null until generated), `cwd`, `projectDir`, `createdAt`,
 `lastActivityAt`, `status`, `queuePosition` (see `session.status`), `mode`, `model`, `effort`,
@@ -292,7 +305,8 @@ that called `dawg.watch`, whoever made the change: another connection, or anothe
 | `dawg.memoryChanged` | A dawg's notes or its changes changed (milestone 5), here or in another process; `dawg.memory` has them | `dawgId` |
 | `dawg.group.updated` | A group chat was made, or it changed: its record, or what it is doing (milestone 7) | `groupId`, `group` or null, `unreadable` or null |
 | `dawg.group.removed` | A group chat is gone | `groupId` |
-| `dawg.run.updated` | A run of a dawg's was sent, started, waits on the person, went on, or ended (milestone 12), as `dawg.runs` gives it | `dawgId`, `run` |
+| `dawg.run.updated` | A run of a dawg's was sent, started, waits on the person, went on, or ended (milestone 12), as `dawg.runs` gives it. Milestone 15: a job's run has `run.run.cause` `job` and `run.run.job` `{id, name, schedule}` | `dawgId`, `run` |
+| `dawg.jobsChanged` | A dawg's jobs changed (milestone 15), here or in another process; `dawg.jobs` has them. `Dawg.nextJobAt?` (added) is when its first job that is not paused is due | `dawgId` |
 
 - `seq` grows by one per event of that dawg (or group chat) while the engine runs. It is not kept
   across restarts, and these events are never stored or replayed.
