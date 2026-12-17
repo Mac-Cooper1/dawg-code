@@ -58,8 +58,13 @@ import {
 } from "./budgets.ts";
 import type { DawgChats } from "./chats.ts";
 import { HOME_DIR } from "./folders.ts";
-import type { RunAccount } from "./handoffs.ts";
-import { waitLimit } from "./handoffs.ts";
+import {
+  type CarriedChain,
+  type Chain,
+  carriedOf,
+  type RunAccount,
+  waitLimit,
+} from "./handoffs.ts";
 import {
   DawgInbox,
   type InboxHandoff,
@@ -154,6 +159,12 @@ interface Held {
   limit: DawgRunLimit | null;
   /** Let go waiting, to be brought back by the next runner. */
   parked: boolean;
+  /**
+   * Milestone 14 (review): a handoff that did not wait: the chain itself when this engine made it,
+   * and the run's own, for the turn its report wakes to go on in.
+   */
+  live: Chain | null;
+  chain: Chain | null;
   notRun: string[];
   done: Promise<void>;
 }
@@ -736,6 +747,8 @@ export class DawgRunner {
       paused: false,
       limit: null,
       parked: false,
+      live: null,
+      chain: null,
       notRun: [],
       measured,
       done: Promise.resolve(),
@@ -778,6 +791,7 @@ export class DawgRunner {
     // Milestone 14: a teammate's handoff that did not wait runs in the chain it was handed over in.
     const handoff = message.handoff ?? null;
     const liveChain = handoff === null ? null : chats.takeChain(message.id);
+    held.live = liveChain;
     const from = message.run.from;
     const unattended: UnattendedRun = {
       run: message.run,
@@ -843,6 +857,7 @@ export class DawgRunner {
       return;
     }
     held.session = session;
+    held.chain = session.runChain;
     if (started === null) {
       await this.#inbox.markStarted(dawgId, message.id, {
         sessionId: session.id,
@@ -1125,14 +1140,29 @@ export class DawgRunner {
     report: DawgRunReport,
   ): Promise<void> {
     const from = message.run.from;
-    if (message.handoff === undefined || from === null) return;
+    const handoff = message.handoff;
+    if (handoff === undefined || from === null) return;
+    // Review: the turn it wakes goes on in the chain the work was handed over in.
+    const held = [...this.#held.values()].find((h) => h.message.id === message.id);
+    const live = held?.live ?? this.#host.chats.takeChain(message.id);
+    const ran = held?.chain ?? live;
+    const chain: CarriedChain =
+      ran === null
+        ? {
+            live: null,
+            hops: handoff.hops,
+            most: handoff.most,
+            handoffs: handoff.handoffs,
+            dawgs: handoff.dawgs,
+          }
+        : carriedOf(ran, live);
     const teammate = await this.#host.store.get(dawgId).then(
       ({ record }) => ({ id: record.id, name: record.name, handle: record.handle }),
       () => null,
     );
     if (teammate === null) return;
     await this.#host.chats.wakes
-      .deliver({ sessionId: from.sessionId, senderId: from.id, teammate, asked, report })
+      .deliver({ sessionId: from.sessionId, senderId: from.id, teammate, asked, report, chain })
       .catch(() => {});
   }
 

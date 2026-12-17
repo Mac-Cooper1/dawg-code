@@ -99,6 +99,8 @@ import type { SessionConfinement } from "../dawgs/confinement.ts";
 import type { DawgMemberLink } from "../dawgs/group-member.ts";
 import {
   type AskTarget,
+  type CarriedChain,
+  type Chain,
   DawgHandoffs,
   type DawgRunLink,
   HANDOFF_WAIT_MS,
@@ -154,7 +156,12 @@ import {
   memoryDirectory,
   renderMemoryPrompt,
 } from "../memory/index.ts";
-import { gatedClient, wholeReplyClient, withPriority } from "../model/background.ts";
+import {
+  gatedClient,
+  wholeReplyClient,
+  withPriority,
+  withTurnPriority,
+} from "../model/background.ts";
 import { limitWithoutWaits, type TimeLimit } from "../model/deadline.ts";
 import { scheduledClient } from "../model/slots.ts";
 import {
@@ -689,6 +696,8 @@ export class SessionRuntime {
   #outsideQueued = false;
   /** Phase 6, milestone 14 (review): the next turn starts holding text from outside. */
   #outsideAtStart = false;
+  /** Phase 6, milestone 14 (review): the turn at work's own priority, where it is not the session's. */
+  #turnPriority: RequestPriority | null = null;
 
   #usage: UsageTracker;
   /** Where the last request's reported size applies: later messages are estimated. */
@@ -1799,6 +1808,11 @@ export class SessionRuntime {
        * (`dawg_wake`): the prompt is dawg-code's words, never the person's.
        */
       dawgWake?: DawgLabel;
+      /**
+       * Phase 6, milestone 14 (review): with `dawgWake`, the chain the work was handed over in, which
+       * the turn goes on in.
+       */
+      dawgChain?: CarriedChain;
     } = {},
   ): Promise<{ turnId: string }> {
     this.#assertOpen();
@@ -1889,6 +1903,14 @@ export class SessionRuntime {
       throw error;
     }
     busy.turnId = turnId;
+    // Phase 6, milestone 14 (review): a dawg's turn that a report woke is its own work, not the
+    // person's: background work on the model, in the chain its work was handed over in.
+    if (options.wake === true && this.#dawg !== null && this.priority === "foreground") {
+      this.#turnPriority = "background";
+    }
+    if (options.wake === true && options.dawgChain !== undefined) {
+      this.#handoffs?.continueChain(turnId, options.dawgChain);
+    }
     this.#firstPrompt ??= promptText(prompt.content);
     this.#lastTurnFailed = false;
     this.#refreshStatus();
@@ -1995,6 +2017,8 @@ export class SessionRuntime {
         signal: controller.signal,
         ...(resume === undefined ? {} : { resume }),
         ...(seed === undefined ? {} : { seed }),
+      }).finally(() => {
+        this.#turnPriority = null;
       });
     } catch (error) {
       result = { stopReason: "error", finalText: null, error: errorInfoFrom(error) };
@@ -2805,7 +2829,8 @@ export class SessionRuntime {
         history: this.#writer.snapshot.view,
         // Phase 6, milestone 10: a summary that gave way to a foreground request is asked for
         // again, as often as it happens, and the compaction is the same one throughout.
-        client: this.priority === "foreground" ? client : wholeReplyClient(client),
+        // Phase 6, milestone 14 (review): a wake's compaction may give way too.
+        client: this.turnPriority === "foreground" ? client : wholeReplyClient(client),
         focus,
         tasks: this.tasks,
         recentFiles: await this.#recentFiles(),
@@ -3607,7 +3632,11 @@ export class SessionRuntime {
             ...(this.#role?.preferSlotOf ? { prefer: this.#role.preferSlotOf } : {}),
             gate: gates.of(connection),
           });
-    this.#client = withPriority(client, this.priority, waits);
+    // Phase 6, milestone 14 (review): a turn may be background work in a foreground session.
+    this.#client = withTurnPriority(
+      withPriority(client, this.priority, waits),
+      () => this.#turnPriority,
+    );
     const utility = connection.utility ?? { client: connection.client };
     const onSlot = (to: ModelClient) =>
       utility.pool === undefined
@@ -5281,14 +5310,14 @@ export class SessionRuntime {
    * member session or a subagent is not woken: nobody started it to be. False when the session
    * is closing, and the note is not taken.
    */
-  hearReport(note: string, wake: string | null, from: DawgLabel): boolean {
+  hearReport(note: string, wake: string | null, from: DawgLabel, chain?: CarriedChain): boolean {
     if (this.#closed || this.#closing !== null || this.#dawg === null) return false;
     this.#queueOutside(note);
     if (wake === null || this.#busy !== null) return true;
     if (this.#run !== null || this.#member !== null || this.#role !== null) return true;
     void this.prompt(
       { content: [{ type: "text", text: wake }] },
-      { wake: true, dawgWake: from },
+      { wake: true, dawgWake: from, ...(chain === undefined ? {} : { dawgChain: chain }) },
     ).catch(() => {
       // Busy after all: the note waits for the turn's next safe point.
     });
@@ -5359,6 +5388,16 @@ export class SessionRuntime {
   #queueOutside(text: string): void {
     this.#queuedNotes.push({ type: "text", text });
     this.#outsideQueued = true;
+  }
+
+  /** Phase 6, milestone 14 (review): a run's chain, for the turn its report wakes. */
+  get runChain(): Chain | null {
+    return this.#run?.chain ?? null;
+  }
+
+  /** Phase 6, milestone 14 (review): the priority of the turn at work, or the session's. */
+  get turnPriority(): RequestPriority {
+    return this.#turnPriority ?? this.priority;
   }
 
   /** Phase 6, milestone 12: whether this is a run the runner holds, with nobody there. */

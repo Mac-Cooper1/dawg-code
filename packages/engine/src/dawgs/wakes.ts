@@ -18,6 +18,7 @@
  */
 import { type DawgLabel, type DawgRunReport, visibleText } from "@dawg/protocol";
 import type { SessionRuntime } from "../runtime/session.ts";
+import type { CarriedChain } from "./handoffs.ts";
 import { NO_WAIT } from "./words.ts";
 
 /** Sessions with reports waiting for their next turn, and reports each, at most. */
@@ -35,6 +36,8 @@ export interface DawgWake {
   /** What it was asked, as the run keeps it (written out and cut). */
   asked: string;
   report: DawgRunReport;
+  /** Milestone 14 (review): the chain the work was handed over in, for the turn it wakes. */
+  chain?: CarriedChain;
 }
 
 export interface WakeHost {
@@ -88,7 +91,7 @@ export class DawgWakes {
     const paused = await this.#host.paused(wake.senderId).catch(() => true);
     const prompt = paused ? null : NO_WAIT.wake(wake.teammate.name, wake.teammate.handle);
     const session = this.#host.find(wake.sessionId);
-    if (session?.hearReport(note, prompt, wake.teammate) === true) return;
+    if (session?.hearReport(note, prompt, wake.teammate, wake.chain) === true) return;
     this.#keep(wake.sessionId, note);
   }
 

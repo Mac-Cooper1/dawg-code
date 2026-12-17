@@ -13,6 +13,27 @@ import {
 } from "../contracts/model.ts";
 import type { BackgroundGate } from "./gate.ts";
 
+/**
+ * Phase 6, milestone 14 (review): `client` with the priority of the turn at work, where it may be
+ * other than the session's: a foreground session's turn that is its dawg's own work (a wake) is
+ * background work on the model. `current` is read at each request.
+ */
+export function withTurnPriority(
+  client: ModelClient,
+  current: () => RequestPriority | null,
+): ModelClient {
+  return {
+    get endpoint() {
+      return client.endpoint;
+    },
+    stream: (request) => {
+      const priority = current();
+      return client.stream(priority === null ? request : { ...request, priority });
+    },
+    countTokens: (request) => client.countTokens(request),
+  };
+}
+
 /** Whether a request failed only because it gave way to a foreground one. */
 export function isPreempted(error: unknown): boolean {
   return error instanceof ModelError && error.kind === "preempted";

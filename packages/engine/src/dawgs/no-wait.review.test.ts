@@ -14,7 +14,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { type ChatHarness, MAIN, say } from "./__fixtures__/chats.ts";
-import { grantHandoffs, handoffsIn, laneFor, makeTeam } from "./__fixtures__/handoffs.ts";
+import {
+  grantHandoffs,
+  handoffsIn,
+  laneFor,
+  makeTeam,
+  setRecord,
+} from "./__fixtures__/handoffs.ts";
 import { reportOf, startRuns } from "./__fixtures__/runs.ts";
 
 let h: ChatHarness;
@@ -219,5 +225,91 @@ describe("Stop on the row of a handoff that did not wait", () => {
       h.mock.chatRequests.filter((r) => /\(@scout\)\. Your role/.test(JSON.stringify(r.body))),
     ).toEqual([]);
     await expect(Promise.resolve(chat.handoffs?.stop(row?.agentId as string))).resolves.toBe(false);
+  });
+});
+
+describe("the turn a report wakes", () => {
+  it("goes on in the chain the work was handed over in: no loop of handoffs", async () => {
+    h = await startRuns({ share: true });
+    const { rex, scout, biscuit } = await makeTeam(h);
+    const moose = await h.make({ name: "Moose", role: "Builder", description: "Builds things." });
+    await grantHandoffs(h, rex, scout, biscuit, moose);
+    // Two handoffs in a chain: one is Scout's, so Biscuit is the last there may be.
+    await setRecord(h, rex, { budgets: { handoffsPerChain: 2 } });
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      later("scout", "Check it."),
+      text("Handed."),
+      // Woken: Scout again, then Biscuit, then Biscuit once more.
+      {
+        toolCalls: [
+          {
+            id: "again",
+            name: "DawgSend",
+            arguments: { to: "scout", message: "Check again.", wait: false },
+          },
+          {
+            id: "next",
+            name: "DawgSend",
+            arguments: { to: "biscuit", message: "Write.", wait: false },
+          },
+        ],
+      },
+      text("Handed Biscuit."),
+      {
+        toolCalls: [
+          {
+            id: "third",
+            name: "DawgSend",
+            arguments: { to: "moose", message: "Build.", wait: false },
+          },
+        ],
+      },
+      text("Done."),
+    );
+    laneFor(h, "scout", "scout", text("Not yet, hand it to me again."));
+    laneFor(h, "biscuit", "biscuit", text("Written."));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    let turnPriority: string | null = null;
+    const watch = chat.subscribe((event: LoggedEvent) => {
+      if (event.event === "turn.started" && event.payload.wake === true) {
+        turnPriority ??= chat.turnPriority;
+      }
+    });
+    await chat.run(say("Keep Scout on it."));
+    expect(chat.turnPriority).toBe("foreground");
+    await reportOf(h, scout, handoffsIn(h, chat.id)[0]?.dawg?.runId as string);
+    const wake = await h.waitFor(
+      (e) =>
+        e.event === "turn.started" && e.payload.sessionId === chat.id && e.payload.wake === true,
+      20_000,
+    );
+    await turnEnds(chat.id, String(wake.payload.turnId));
+    // The wake is the dawg's own work: background on the model, foreground again after.
+    expect(turnPriority).toBe("background");
+    // Scout is in the chain already, and Biscuit's is its last handoff.
+    expect(resultOf("again")).toContain("Scout is already working on this request");
+    expect(resultOf("next")).toContain("Handed to Biscuit");
+    const second = await h.waitFor(
+      (e) =>
+        e.event === "turn.started" &&
+        e.payload.sessionId === chat.id &&
+        e.payload.wake === true &&
+        e.payload.turnId !== wake.payload.turnId,
+      20_000,
+    );
+    await turnEnds(chat.id, String(second.payload.turnId));
+    watch();
+    expect(resultOf("third")).toContain("2 handoffs have been made for this request");
+    expect(chat.turnPriority).toBe("foreground");
+
+    function resultOf(callId: string): string {
+      const finished = h
+        .ofType(chat.id, "tool.finished")
+        .find((e) => e.payload.toolCallId === callId);
+      return JSON.stringify(finished?.payload ?? null);
+    }
   });
 });

@@ -151,6 +151,29 @@ export interface Chain {
   readonly turnId?: string | null;
 }
 
+/**
+ * Milestone 14 (review): a chain carried to the turn a report wakes, which goes on in it: the
+ * chain itself when this engine has it, else what it held when the run ended.
+ */
+export interface CarriedChain {
+  readonly live: Chain | null;
+  readonly hops: number;
+  readonly most: number;
+  readonly handoffs: number;
+  readonly dawgs: readonly string[];
+}
+
+/** A chain as it is carried on: itself, and what it holds now. */
+export function carriedOf(chain: Chain, live: Chain | null = null): CarriedChain {
+  return {
+    live,
+    hops: chain.hops,
+    most: chain.most,
+    handoffs: chain.handoffs,
+    dawgs: [...chain.dawgs],
+  };
+}
+
 /** What a run's session is given: where its asks go, and the chain it is part of. */
 export interface DawgRunLink {
   readonly chain: Chain;
@@ -392,6 +415,43 @@ export class DawgHandoffs {
 
   /** The session's `DawgList` and `DawgSend`. */
   static readonly tools: readonly AnyTool[] = [makeDawgListTool(), makeDawgSendTool()];
+
+  /**
+   * Milestone 14 (review): the turn a teammate's report woke goes on in the chain the work was
+   * handed over in: its handoffs count there, and no dawg already in it is handed work again. So
+   * one message of the person's cannot set off handoffs without end, report after report.
+   */
+  continueChain(turnId: string, carried: CarriedChain): void {
+    const host = this.#host;
+    const { live } = carried;
+    const chain: Chain =
+      live === null
+        ? {
+            target: host.target,
+            turnId,
+            dawgs: new Set(carried.dawgs),
+            handoffs: carried.handoffs,
+            hops: carried.hops,
+            most: carried.most,
+          }
+        : {
+            // This turn's place to ask; the chain's dawgs and count are its own.
+            target: host.target,
+            turnId,
+            get dawgs() {
+              return live.dawgs;
+            },
+            get handoffs() {
+              return live.handoffs;
+            },
+            set handoffs(count: number) {
+              live.handoffs = count;
+            },
+            hops: live.hops,
+            most: live.most,
+          };
+    this.#chains.set(turnId, Promise.resolve(chain));
+  }
 
   /** Every handoff of the session, oldest first. */
   list(): SubagentInfo[] {
