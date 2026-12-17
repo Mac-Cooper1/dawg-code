@@ -123,3 +123,52 @@ describe("a dawg deleted (review)", () => {
     await vi.waitFor(() => expect(store.getState().settings.mutedDawgs).toEqual([]));
   });
 });
+
+describe("a handoff that did not wait, in Activity (milestones 13 and 14)", () => {
+  it("goes on in a chat of the teammate's from its report, attached, never typed", async () => {
+    const engine = new FakeEngine();
+    engine.startWithTeam("five");
+    const { store } = await connectedStore(engine);
+    const SCOUT = "d-scout000";
+    // Rex handed Scout work without waiting; its run ended with a report.
+    engine.dawgs.tellRun(SCOUT, {
+      runId: "r-00000000000h",
+      dawgId: SCOUT,
+      sessionId: "run-handed",
+      run: {
+        cause: "handoff",
+        from: { id: REX, name: "Rex", handle: "rex", sessionId: "chat-rex" },
+      },
+      asked: "Find out how other apps read 03/04.",
+      status: "ended",
+      sentAt: 1_000,
+      startedAt: 2_000,
+      endedAt: 3_000,
+      report: {
+        outcome: "finished",
+        limit: null,
+        why: null,
+        answer: "Two of three ask the person.",
+        workMs: 1_000,
+        tokens: 100,
+        files: null,
+        homeBytes: null,
+        remembered: [],
+        unanswered: [],
+        notRun: [],
+      },
+      read: false,
+    });
+    await vi.waitFor(() =>
+      expect(store.getState().dawgs.runs[SCOUT]?.["r-00000000000h"]?.run.cause).toBe("handoff"),
+    );
+    store.getState().actions.continueRunInChat(SCOUT, "r-00000000000h");
+    await vi.waitFor(() => {
+      const { place } = store.getState().layout.dawgs;
+      const chatId = place.kind === "dawg" ? (place.chatId ?? "") : "";
+      expect(chatId).not.toBe("");
+      expect(store.getState().ui.quotes[chatId]?.text).toContain("> Two of three ask the person.");
+      expect(store.getState().ui.drafts[chatId] ?? "").toBe("");
+    });
+  });
+});
