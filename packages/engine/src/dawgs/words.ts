@@ -685,6 +685,9 @@ export const NO_WAIT = {
   // The sender's call. -----------------------------------------------------------------------------
   left: (name: string, handle: string) =>
     `Handed to ${name} (@${handle}) without waiting: the work is in ${name}'s inbox, and runs when ${name} is free, in a run of its own. Go on with your own work. When the run ends you are told, with ${name}'s report.`,
+  /** Second look: a chain's record could not be read or changed just now. */
+  chainUnread:
+    "This request's chain of handoffs could not be checked just now, so nothing was handed over. Try again in a moment.",
   notLeft: (name: string, why: string) =>
     `${name} could not be handed the work, so nothing was handed over: ${why}`,
   noInbox:

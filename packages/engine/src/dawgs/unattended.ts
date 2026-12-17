@@ -50,7 +50,7 @@ export interface UnattendedRun {
    * Milestone 14: a teammate's handoff that did not wait is in that chain, not the first of its
    * own: how deep, the dawgs in it so far (its own included), and the handoffs made in it.
    */
-  readonly chain?: { depth: number; dawgs: readonly string[]; handoffs: number };
+  readonly chain?: { depth: number; dawgs: readonly string[]; handoffs: number; id?: string };
   /**
    * Milestone 14: that chain itself, when this engine made it: its dawgs and its count are shared,
    * so the sender's handoffs and the run's never make more than the chain may together.
@@ -102,6 +102,7 @@ export function ownRunLink(run: UnattendedRun, own: OwnAsks): DawgRunLink {
           handoffs: handed?.handoffs ?? 0,
           hops: run.hops,
           most: run.most,
+          ...(handed?.id === undefined ? {} : { id: handed.id }),
         }
       : {
           // Its own place to ask; the chain's dawgs and count are the sender's own.
@@ -114,6 +115,12 @@ export function ownRunLink(run: UnattendedRun, own: OwnAsks): DawgRunLink {
           },
           set handoffs(count: number) {
             live.handoffs = count;
+          },
+          get id() {
+            return live.id;
+          },
+          set id(id: string | undefined) {
+            live.id = id;
           },
           hops: run.hops,
           most: run.most,

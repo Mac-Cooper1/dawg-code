@@ -62,6 +62,7 @@ import type { SessionRuntime } from "../runtime/session.ts";
 import type { TurnOutcome } from "../runtime/types.ts";
 import { newSessionId } from "../session/index.ts";
 import type { AgentOutcome, AgentProgress, WorkflowAgentRequest } from "../workflows/run.ts";
+import { type ChainState, type DawgChainRecords, newChainId } from "./chain-record.ts";
 import type { InboxHandoff } from "./inbox.ts";
 import type { TeammateLines } from "./line.ts";
 import type { DawgRecord } from "./record.ts";
@@ -151,6 +152,11 @@ export interface Chain {
    * turn has ended (a Workflow's steps go on after it). Absent for a run nobody watches.
    */
   readonly turnId?: string | null;
+  /**
+   * Milestone 14 (second look): its id, from its first handoff that did not wait on: its record on
+   * disk (./chain-record.ts) is then read and changed with each handoff in it, wherever made.
+   */
+  id?: string;
 }
 
 /**
@@ -163,12 +169,31 @@ export interface CarriedChain {
   readonly most: number;
   readonly handoffs: number;
   readonly dawgs: readonly string[];
+  /** Second look: its id, where it has a record. */
+  readonly id?: string;
 }
 
 /** A chain as it is carried on: itself, and what it holds now. */
 export function carriedOf(chain: Chain, live: Chain | null = null): CarriedChain {
   return {
     live,
+    hops: chain.hops,
+    most: chain.most,
+    handoffs: chain.handoffs,
+    dawgs: [...chain.dawgs],
+    ...(chain.id === undefined ? {} : { id: chain.id }),
+  };
+}
+
+/** Second look: what a chain's record holds, taken into the chain here. */
+export function absorb(chain: Chain, kept: ChainState | null): void {
+  if (kept === null) return;
+  for (const dawg of kept.dawgs) chain.dawgs.add(dawg);
+  if (kept.handoffs > chain.handoffs) chain.handoffs = kept.handoffs;
+}
+
+function stateOf(chain: Chain): ChainState {
+  return {
     hops: chain.hops,
     most: chain.most,
     handoffs: chain.handoffs,
@@ -243,6 +268,8 @@ export interface HandoffTeam {
   ): Promise<DawgRunInfo>;
   /** Milestone 14: hears of each change to a dawg's runs, until the function returned is called. */
   followRuns?(dawgId: string, listener: () => void): () => void;
+  /** Milestone 14 (second look): the chains' records, for a chain with work in an inbox. */
+  readonly chains?: DawgChainRecords;
   /** Milestone 14: where a run left in a dawg's inbox is now, and the runs ahead of it; or null. */
   runPlace?(dawgId: string, runId: string): Promise<{ run: DawgRunInfo; ahead: number } | null>;
   /** A run's live session, while one is open here. */
@@ -452,6 +479,7 @@ export class DawgHandoffs {
             handoffs: carried.handoffs,
             hops: carried.hops,
             most: carried.most,
+            ...(carried.id === undefined ? {} : { id: carried.id }),
           }
         : {
             // This turn's place to ask; the chain's dawgs and count are its own.
@@ -465,6 +493,12 @@ export class DawgHandoffs {
             },
             set handoffs(count: number) {
               live.handoffs = count;
+            },
+            get id() {
+              return live.id;
+            },
+            set id(id: string | undefined) {
+              live.id = id;
             },
             hops: live.hops,
             most: live.most,
@@ -644,10 +678,47 @@ export class DawgHandoffs {
       if (!again && chain.handoffs >= chain.most) return text(HANDOFFS.tooMany(chain.most));
     }
     if (!again) {
-      chain.dawgs.add(teammate.id);
-      chain.handoffs += 1;
+      const refused = await this.#count(chain, teammate);
+      if (refused !== null) return text(refused);
     }
     return { chain, sender, teammate, message, notes, consent };
+  }
+
+  /**
+   * A handoff counted in its chain. Second look: a chain with work in an inbox is counted in its
+   * record too, under its lock, with what its other runs and processes added to it meanwhile.
+   */
+  async #count(chain: Chain, teammate: DawgRecord): Promise<string | null> {
+    const records = this.#host.team.chains;
+    const id = chain.id;
+    const add = () => {
+      chain.dawgs.add(teammate.id);
+      chain.handoffs += 1;
+    };
+    if (id === undefined || records === undefined) {
+      add();
+      return null;
+    }
+    try {
+      return await records.change(id, (kept) => {
+        // None: nothing of it waits in an inbox now, so the chain here is all of it.
+        if (kept === null) {
+          add();
+          return { next: null, result: null };
+        }
+        absorb(chain, kept);
+        if (chain.dawgs.has(teammate.id)) {
+          return { next: kept, result: HANDOFFS.twice(teammate.name) };
+        }
+        if (chain.handoffs >= chain.most) {
+          return { next: kept, result: HANDOFFS.tooMany(chain.most) };
+        }
+        add();
+        return { next: { ...stateOf(chain), runs: kept.runs }, result: null };
+      });
+    } catch {
+      return NO_WAIT.chainUnread;
+    }
   }
 
   // Before -------------------------------------------------------------------------------------
@@ -871,6 +942,22 @@ export class DawgHandoffs {
     const run: DawgRun = { cause: "handoff", from: { ...from, sessionId: host.sessionId } };
     // Review: its run's session is chosen now, so its row names it from the start, as a row does.
     const sessionId = newSessionId();
+    // Second look: from now on the chain has work in an inbox, so it is kept on disk, with this run.
+    const records = team.chains;
+    if (records !== undefined) {
+      chain.id ??= newChainId();
+      try {
+        await records.change(chain.id, (kept) => {
+          absorb(chain, kept);
+          return {
+            next: { ...stateOf(chain), runs: [...(kept?.runs ?? []), sessionId] },
+            result: null,
+          };
+        });
+      } catch {
+        return text(NO_WAIT.notLeft(teammate.name, NO_WAIT.chainUnread), true);
+      }
+    }
     let left: DawgRunInfo;
     try {
       left = await team.leave(
@@ -885,12 +972,15 @@ export class DawgHandoffs {
           dawgs: [...chain.dawgs],
           consent,
           sessionId,
+          ...(chain.id === undefined ? {} : { chain: chain.id }),
         },
         chain,
       );
     } catch (error) {
-      const why = error instanceof Error ? error.message : String(error);
-      return text(NO_WAIT.notLeft(teammate.name, why), true);
+      if (records !== undefined && chain.id !== undefined) {
+        await releaseRun(records, chain.id, sessionId).catch(() => {});
+      }
+      return text(NO_WAIT.notLeft(teammate.name, plainWhy(error)), true);
     }
     // Its row, as a background subagent's: in the inbox, at work, then its report. Its `sessionId`
     // is its run's session, which is made when the run starts.
@@ -1472,4 +1562,20 @@ export function plainWhy(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   const line = text.split("\n", 1)[0]?.trim() ?? "";
   return redactPaths(line === "" ? RUNS.noAnswer : line, []);
+}
+
+/**
+ * Milestone 14 (second look): a run of a chain's ended, or was never left: it goes from the chain's
+ * record, and the record with its last run. What the record held before, or null.
+ */
+export function releaseRun(
+  records: DawgChainRecords,
+  chainId: string,
+  sessionId: string,
+): Promise<ChainState | null> {
+  return records.change(chainId, (kept) => {
+    if (kept === null) return { next: null, result: null };
+    const runs = kept.runs.filter((run) => run !== sessionId);
+    return { next: runs.length === 0 ? null : { ...kept, runs }, result: kept };
+  });
 }

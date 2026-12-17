@@ -37,6 +37,7 @@ import {
 import { z } from "zod";
 import { SessionStoreError } from "../session/errors.ts";
 import { acquireLock, isHolderLive, type LockHandle, readLockFile } from "../session/lock.ts";
+import { CHAIN_ID_PATTERN } from "./chain-record.ts";
 import { readSmallFile, replaceFile, utf8 } from "./files.ts";
 import { isItself, madeFolder } from "./folders.ts";
 import { DawgError, type DawgStore } from "./store.ts";
@@ -94,6 +95,11 @@ const HandoffSchema = z.object({
     .string()
     .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
     .optional(),
+  /**
+   * Second look: the chain's id, whose record on disk (./chain-record.ts) holds what the chain did
+   * after this message was left. Absent: the chain is what the message carries.
+   */
+  chain: z.string().regex(CHAIN_ID_PATTERN).optional(),
 });
 export type InboxHandoff = z.infer<typeof HandoffSchema>;
 

@@ -643,6 +643,7 @@ Commands with no engine use the store from the engine package directly, as `plug
   groups/<id>/
     group.json          a group chat's record, v: 1: name, members, lead, limits
     chat/               its transcript: a session's files, with rounds.json in its side folder
+  chains/               a record for each chain of handoffs with work in an inbox (milestone 14)
   <id>/
     dawg.json           the record, v: 1
     INSTRUCTIONS.md
@@ -1086,18 +1087,21 @@ What it settled:
   - A wake goes on in the chain its work was handed over in (each dawg once, the chain's count), carried from the run, the chain itself in this engine: one message of the person's cannot set off handoffs without end. Its requests go to the model as background work.
   - Stop on a not-waiting row stops the run through the runner; when nothing was stopped, `subagent.stop` answers false and the window says so.
   - A handoff's message is `v: 2`, which an older dawg-code skips and leaves in place; a version 1 message holding a chain is no message.
-  - A coding session's Workflow asks the person before its first step to each dawg (`PermissionRequest.dawgStep`, outside the permission check; a yes holds for that dawg until the session closes), and those runs carry `DawgRun.workflow`.
+  - A coding session's Workflow asks the person before its first step to each dawg (`PermissionRequest.dawgStep`, outside the permission check), and those runs carry `DawgRun.workflow`. Second look: the card is the app's own, "Allow this step" (that step alone) or "Allow for this session" (that dawg's steps until the session closes, no rule saved) or "Say no"; brought back after a restart, no call of the model's takes it.
   - The run's session id is chosen when the handoff is left (the session store takes one chosen beforehand), so the row's `sessionId` means what it always has.
   - A restarted workflow step is no second handoff; `budgets.handoffsPerChain` is at most 1000; the note writes each line a report left on one line.
+- **Second look (2026-12-16),** kept in the same tests and `dawgs/chain-record.ts`'s, `runtime/raised-by-tool.test.ts`, `permissions/dawgs.test.ts`, `dawgs/protected.test.ts` and the app's `workflowStep.test.tsx`:
+  - **A chain's record.** From a chain's first handoff that does not wait, it has an id, carried by each message (`handoff.chain`) and wake, and a record, `dawgs/chains/<id>.json`: its dawgs, its count, and the runs of its messages that have not ended. Every handoff in the chain, here or in another process, before or after a restart, is checked and counted in it under its lock, so no dawg is handed work twice from one message of the person's. A run takes the chain as the record has it; a wake carries what it held when the run ended. The record goes when its last run ends, and the woken turn makes it again with its next handoff that does not wait. Bounded (a chain's own limits; 500 records, the oldest first; 30 days), read as the records are, a protected path, closed to sandboxed commands.
+  - A run's session left by a crash before its message was marked started is opened again when it is that dawg's run with no turn in it; where the id holds anything else, the run takes an id of its own, which its row follows. Why a run could not start or failed is its first line, never a path.
+  - What a woken turn starts is background work too: its subagents, its handoffs that wait, and its workflows' steps, after the turn ends.
 - **"Send to a dawg…"** is milestone 12's `dawg.send`: the person's message, `{cause: "send", from: null}`. Its report does not wake the coding session, which keeps the line that it was sent (the window's own: a transcript read again does not show it). The button beside Send and the palette open it; the list is the roster's, in its order, the dawg chosen last chosen first.
 
 Left:
 
-- A report waits for a closed sender in this engine's memory: after a restart, or for a chat open in another process (`dawg dawgs chat`), only the teammate's activity and work log have it. A run carried to another process counts its chain from the count it was left with.
+- A report waits for a closed sender in this engine's memory: after a restart, or for a chat open in another process (`dawg dawgs chat`), only the teammate's activity and work log have it.
 - The approved words say the report comes to the dawg's Activity (milestone 13); until then "Open Scout" opens the dawg's chat.
 - A not-waiting row reads "Working" while its run waits for the model's background room.
-- A coding session's step card is drawn as the app's plain permission card; its "Always allow" means this dawg for the rest of the session, as "Allow once" does.
-- A wake turn holds a foreground seat for subagents while it works, though its requests are background.
+- A chain's record left by a crash is not dropped until its 30 days pass or 500 newer ones come; a message removed from an inbox without a report (its dawg deleted) leaves its run in the record the same way.
 
 
 ## Testing

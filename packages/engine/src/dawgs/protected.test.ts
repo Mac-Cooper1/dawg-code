@@ -255,6 +255,29 @@ describe.skipIf(!onMac)("a sandboxed command", () => {
     expect(await readFile(path.join(folder, "activity.jsonl"), "utf8")).toBe("kept\n");
   });
 
+  it("cannot give a chain of handoffs more from a dawg's folder (milestone 14, second look)", async () => {
+    await start({ script: RUN }, {});
+    const folder = path.join(store.dir, ID);
+    const chains = path.join(store.dir, "chains");
+    const kept = path.join(chains, "c-0a1b2c3d4e5f0a1b2c3d4e5f.json");
+    await mkdir(path.join(folder, ".dawg"), { recursive: true });
+    await mkdir(chains, { recursive: true });
+    await writeFile(kept, "{}\n");
+    // Even where the settings open the whole dawgs folder to its commands.
+    const opened = { sandbox: { ...SANDBOX.sandbox, filesystem: { allowWrite: [store.dir] } } };
+    await writeFile(path.join(folder, ".dawg", "settings.local.json"), JSON.stringify(opened));
+    await opaque(folder, [
+      "echo x > ../chains/c-0a1b2c3d4e5f0a1b2c3d4e5f.json",
+      "echo x > ../chains/c-ffffffffffffffffffffffff.json",
+      "rm -rf ../chains",
+      "echo mine > notes.md",
+    ]);
+    expect(await turn(folder)).toEqual([]);
+    expect(await readFile(path.join(folder, "notes.md"), "utf8")).toBe("mine\n");
+    expect(await readdir(chains)).toEqual(["c-0a1b2c3d4e5f0a1b2c3d4e5f.json"]);
+    expect(await readFile(kept, "utf8")).toBe("{}\n");
+  });
+
   it("cannot write the record of the dawg whose folder it works in", async () => {
     await start({ script: RUN }, {});
     const folder = path.join(store.dir, ID);

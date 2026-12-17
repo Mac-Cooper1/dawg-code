@@ -766,6 +766,13 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   as holding text from outside; a wake goes on in the chain the work was handed over in
   (`DawgHandoffs.continueChain`) as background work (`withTurnPriority`); Stop on the row stops
   the run (`HandoffTeam.stopRun`); the message is `v: 2`, and names the run's session beforehand.
+  Second look: from its first handoff that does not wait, a chain has an id (`Chain.id`,
+  `handoff.chain`) and a record, `<storeRoot>/dawgs/chains/<id>.json` (`../dawgs/chain-record.ts`):
+  its dawgs, its count and its runs not yet ended, which every handoff in it reads and changes under
+  the record's lock, in any process, before or after a restart (`DawgHandoffs`'s `#count`); a run
+  starts from it, a wake carries what it held at the run's end, and it goes with its last run. A
+  run whose session a crash left before it was marked started opens that session again; what a
+  woken turn starts is background work (`SessionRuntime.priorityOf`).
 - **A Workflow's step** (milestone 14, `agent()`'s `dawg`, `DawgHandoffs.step`): a handoff that
   waits, held by the workflow, not the sender's turn (it lends no seat), shown with the workflow
   (`WorkflowAgent.dawg`). In a dawg's session it is under that dawg's grants and card and the chain

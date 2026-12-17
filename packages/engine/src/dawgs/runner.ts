@@ -57,14 +57,17 @@ import {
   type RunBudgets,
   RunMeter,
 } from "./budgets.ts";
+import { type ChainState, merged } from "./chain-record.ts";
 import type { DawgChats } from "./chats.ts";
 import { HOME_DIR } from "./folders.ts";
 import {
+  absorb,
   type CarriedChain,
   type Chain,
   carriedOf,
   plainWhy,
   type RunAccount,
+  releaseRun,
   waitLimit,
 } from "./handoffs.ts";
 import {
@@ -794,6 +797,8 @@ export class DawgRunner {
     const handoff = message.handoff ?? null;
     const liveChain = handoff === null ? null : chats.takeChain(message.id);
     held.live = liveChain;
+    // Second look: as its record has it now, where the chain has one; else as the message carried.
+    const keptChain = handoff?.chain === undefined ? null : await chats.chains.read(handoff.chain);
     const from = message.run.from;
     const unattended: UnattendedRun = {
       run: message.run,
@@ -814,7 +819,12 @@ export class DawgRunner {
       ...(handoff === null
         ? {}
         : {
-            chain: { depth: handoff.depth, dawgs: handoff.dawgs, handoffs: handoff.handoffs },
+            chain: {
+              depth: handoff.depth,
+              dawgs: [...new Set([...handoff.dawgs, ...(keptChain?.dawgs ?? [])])],
+              handoffs: Math.max(handoff.handoffs, keptChain?.handoffs ?? 0),
+              ...(handoff.chain === undefined ? {} : { id: handoff.chain }),
+            },
           }),
       // Milestone 14: made in this engine, the chain itself is shared with the sender.
       ...(liveChain === null ? {} : { live: liveChain }),
@@ -1113,6 +1123,8 @@ export class DawgRunner {
     const there = await this.#activity.back(dawgId, {
       more: (kept) => kept.endedAt >= message.sentAt,
     });
+    // Second look: the run goes from its chain's record, which goes with its last run.
+    const chain = await this.#release(message);
     if (!there.some((kept) => kept.runId === message.id)) {
       // Milestone 14: a teammate's handoff that did not wait is work for that teammate.
       const from = message.run.from;
@@ -1125,7 +1137,7 @@ export class DawgRunner {
         time: ended.endedAt,
       });
       await this.#activity.append(dawgId, line).catch(() => {});
-      await this.#wake(dawgId, message, line.asked, ended.report);
+      await this.#wake(dawgId, message, line.asked, ended.report, chain);
     }
     await this.#inbox.done(dawgId, message);
     this.#tell(dawgId, runOfLine(dawgId, { v: 1, ...line }));
@@ -1140,6 +1152,8 @@ export class DawgRunner {
     message: InboxMessage,
     asked: string,
     report: DawgRunReport,
+    /** Second look: what its chain's record held when the run ended. */
+    kept: ChainState | null,
   ): Promise<void> {
     const from = message.run.from;
     const handoff = message.handoff;
@@ -1148,7 +1162,9 @@ export class DawgRunner {
     const held = [...this.#held.values()].find((h) => h.message.id === message.id);
     const live = held?.live ?? this.#host.chats.takeChain(message.id);
     const ran = held?.chain ?? live;
-    const chain: CarriedChain =
+    // Second look: with all the chain did, here or elsewhere, while the run worked.
+    if (live !== null) absorb(live, kept);
+    const chain: CarriedChain = merged(
       ran === null
         ? {
             live: null,
@@ -1156,8 +1172,11 @@ export class DawgRunner {
             most: handoff.most,
             handoffs: handoff.handoffs,
             dawgs: handoff.dawgs,
+            ...(handoff.chain === undefined ? {} : { id: handoff.chain }),
           }
-        : carriedOf(ran, live);
+        : carriedOf(ran, live),
+      kept,
+    );
     const teammate = await this.#host.store.get(dawgId).then(
       ({ record }) => ({ id: record.id, name: record.name, handle: record.handle }),
       () => null,
@@ -1166,6 +1185,17 @@ export class DawgRunner {
     await this.#host.chats.wakes
       .deliver({ sessionId: from.sessionId, senderId: from.id, teammate, asked, report, chain })
       .catch(() => {});
+  }
+
+  /**
+   * Milestone 14 (second look): a message of a chain with a record has ended, run or not: its run
+   * goes from the record. What the record held, or null. Never throws.
+   */
+  async #release(message: InboxMessage): Promise<ChainState | null> {
+    const chainId = message.handoff?.chain;
+    const sessionId = message.handoff?.sessionId;
+    if (chainId === undefined || sessionId === undefined) return null;
+    return releaseRun(this.#host.chats.chains, chainId, sessionId).catch(() => null);
   }
 
   /** Run transcripts beyond the last 200, and older than 90 days, go. Never throws. */

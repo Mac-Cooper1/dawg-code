@@ -51,6 +51,7 @@ import {
 } from "../session/index.ts";
 import { isLocked } from "../session/lock.ts";
 import type { SessionSkills } from "../skills/session-skills.ts";
+import { DawgChainRecords } from "./chain-record.ts";
 import { readChatState, writeChatState } from "./chat-state.ts";
 import { Confinement } from "./confinement.ts";
 import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder, RUNS_DIR } from "./folders.ts";
@@ -228,6 +229,8 @@ export class DawgChats implements HandoffTeam {
    */
   /** Milestone 14: the chains of handoffs this engine left without waiting, by run, until it runs. */
   readonly #liveChains = new Map<string, Chain>();
+  /** Milestone 14 (second look): the records of chains with work in an inbox (./chain-record.ts). */
+  readonly chains: DawgChainRecords;
   readonly wakes = new DawgWakes({
     find: (sessionId) =>
       this.#host.get(sessionId) ?? this.runOf(sessionId) ?? this.memberOf(sessionId),
@@ -242,6 +245,11 @@ export class DawgChats implements HandoffTeam {
   constructor(roster: DawgRoster, host: ChatHost) {
     this.#roster = roster;
     this.#host = host;
+    this.chains = new DawgChainRecords({
+      dataRoot: host.ctx.storeRoot,
+      dawgsDir: roster.store.dir,
+      now: () => host.ctx.clock(),
+    });
     this.memory = new DawgMemoryBook({
       roster,
       dataRoot: host.ctx.storeRoot,

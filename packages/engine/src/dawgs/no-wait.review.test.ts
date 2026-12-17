@@ -8,7 +8,7 @@
  * host granted, a command that does more than read asks.
  */
 import { existsSync } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest, WorkflowRun } from "@dawg/protocol";
@@ -634,4 +634,83 @@ describe("a crash between making a left handoff's session and marking it started
       plainWhy(new Error("A session file already exists at /Users/x/.dawg/s/1.jsonl.\nStack")),
     ).toBe("A session file already exists at [path].");
   });
+});
+
+describe("a chain whose work waits in an inbox (second look)", () => {
+  /**
+   * Rex hands Scout, then Biscuit, work without waiting; then the chains themselves go from this
+   * engine (as after a restart, or with the runs in another process). Scout's report wakes Rex,
+   * who hands Biscuit work again: the chain's record says Biscuit has it already.
+   */
+  async function handTwice(dropLive: boolean) {
+    h = await startRuns({ share: true });
+    const { rex, scout, biscuit } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout, biscuit);
+    await h.engine.dawgs.store.setSettings({ pauseAll: true });
+    laneFor(h, "scout", "scout", text("Scout: hand Biscuit the rest."));
+    laneFor(h, "biscuit", "biscuit", text("Biscuit one."), text("Biscuit two."));
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      later("scout", "Do a."),
+      later("biscuit", "Do b."),
+      text("Handed both."),
+      {
+        toolCalls: [
+          {
+            id: "c",
+            name: "DawgSend",
+            arguments: { to: "biscuit", message: "Do c.", wait: false },
+          },
+        ],
+      },
+      text("Handed Biscuit again."),
+      text("Noted."),
+      text("Noted."),
+    );
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Go."));
+    const chains = path.join(h.storeRoot, "dawgs", "chains");
+    const [kept] = (await readdir(chains)).filter((name) => name.endsWith(".json"));
+    const record = JSON.parse(await readFile(path.join(chains, kept as string), "utf8"));
+    // One record of the chain, private to the person, with both runs and every dawg in it.
+    expect(record).toMatchObject({ handoffs: 2, dawgs: [rex, scout, biscuit] });
+    expect(record.runs).toHaveLength(2);
+    expect((await stat(path.join(chains, kept as string))).mode & 0o777).toBe(0o600);
+    expect((await stat(chains)).mode & 0o777).toBe(0o700);
+    if (dropLive) {
+      for (const row of handoffsIn(h, chat.id)) h.engine.chats.takeChain(row.dawg?.runId as string);
+    }
+    await h.engine.dawgs.store.setSettings({ pauseAll: false });
+    const wake = await h.waitFor(
+      (e) =>
+        e.event === "turn.started" &&
+        e.payload.sessionId === chat.id &&
+        e.payload.wake === true &&
+        JSON.stringify(e.payload).includes("Scout"),
+      30_000,
+    );
+    await turnEnds(chat.id, String(wake.payload.turnId));
+    await reportOf(h, biscuit, handoffsIn(h, chat.id)[1]?.dawg?.runId as string);
+    await chat.waitForIdle();
+    return { chat, biscuit, chains };
+  }
+
+  it.each([
+    { dropLive: true, where: "gone from this engine" },
+    { dropLive: false, where: "still here" },
+  ])(
+    "hands no dawg work twice from one message of the person's, the chain $where",
+    async ({ dropLive }) => {
+      const { chat, biscuit, chains } = await handTwice(dropLive);
+      const finished = h.ofType(chat.id, "tool.finished").find((e) => e.payload.toolCallId === "c");
+      expect(JSON.stringify(finished?.payload)).toContain(
+        "Biscuit is already working on this request",
+      );
+      expect(await activityOf(h, biscuit)).toHaveLength(1);
+      // Its last run ended: the record went with it.
+      expect((await readdir(chains)).filter((name) => name.endsWith(".json"))).toEqual([]);
+    },
+  );
 });
