@@ -278,6 +278,7 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
         badgeCounts.push(validate(BadgeCountSchema, count, "badge count"));
       },
       onOpenSession: (listener) => subscribe(openSessionListeners, listener),
+      onOpenDawg: () => () => {},
     },
     permissions: fakePermissions.api,
     web: fakeWeb.api,

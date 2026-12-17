@@ -1,7 +1,7 @@
 /** Phase 6, milestone 4: the sentence at the top of All dawgs, every case of it. */
 import type { DawgState } from "@dawg/protocol";
 import { describe, expect, it } from "vitest";
-import { headline } from "./headline.ts";
+import { headline, subline } from "./headline.ts";
 
 const NAMES = [
   ...["Rex", "Scout", "Biscuit", "Moose", "Juniper", "Pepper", "Hazel", "Tank", "Olive", "Banjo"],
@@ -23,7 +23,8 @@ const CASES: readonly [what: string, states: DawgState[], text: string][] = [
   ["one working", ["working"], "Rex is working."],
   ["one that needs the person", ["needs-you"], "Rex needs you."],
   ["one that failed", ["failed"], "Rex could not finish."],
-  ["one that is done", ["finished"], "Rex is done."],
+  // Milestone 13: one with a report to read rests; the line under the headline says it has one.
+  ["one with a report to read", ["finished"], "Rex is resting."],
   ["one that waits", ["waiting-for-model"], "Rex is waiting for the model."],
   ["everybody resting", many(5, "resting"), "Everyone is resting."],
   ["everybody paused", many(5, "paused"), "Everyone is paused."],
@@ -75,7 +76,7 @@ const CASES: readonly [what: string, states: DawgState[], text: string][] = [
   [
     "everything at once",
     ["working", "needs-you", "failed", "finished", "waiting-for-model", "resting"],
-    "Scout needs you. Biscuit could not finish. Moose is done. Rex is working. Juniper is waiting for the model.",
+    "Scout needs you. Biscuit could not finish. Rex is working. Juniper is waiting for the model.",
   ],
   [
     "three that need the person",
@@ -135,5 +136,22 @@ describe("the headline", () => {
       expect(text).toMatch(/^[A-Z0-9][^.]*\.( [A-Z0-9][^.]*\.)*$/);
       expect(text).not.toMatch(/ {2}|undefined|\bno\b|one are/);
     }
+  });
+});
+
+describe("the line under it (milestone 13)", () => {
+  const under = (states: readonly DawgState[]) =>
+    subline(team(states))
+      .map(({ text }) => text)
+      .join("");
+
+  it("says who has a report to read, and nothing else", () => {
+    expect(under(["working", "needs-you"])).toBe("");
+    expect(under(["working", "finished"])).toBe("Scout has a report to read.");
+    expect(under(["finished", "resting", "finished"])).toBe(
+      "Rex and Biscuit have reports to read.",
+    );
+    // Each name opens its dawg.
+    expect(subline(team(["finished"]))[0]).toEqual({ text: "Rex", dawgId: "d-0" });
   });
 });

@@ -2,6 +2,8 @@ import type { ElicitationField } from "@dawg/protocol";
 import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { createTestStore, renderWithStore } from "../app/testing.tsx";
+import { AppStoreProvider } from "../state/store.ts";
 import type { ElicitationItem } from "../state/types.ts";
 import { renderInTheme, THEMES } from "../test/render.tsx";
 import { makeEnv } from "../transcript/testing.ts";
@@ -400,6 +402,52 @@ describe.each(THEMES)("ElicitationCard (%s)", (theme) => {
     expect(
       screen.getByText("You declined forms’s request · booker agent: Book a table"),
     ).toBeInTheDocument();
+  });
+
+  // Phase 6, milestone 8 (review): a group chat's member, by its name; never "agent".
+  it("names a dawg whose call asks by its name, with what its subagent did written out", () => {
+    const env = makeEnv();
+    const agent = {
+      agentId: "Rex",
+      sessionId: "s-rex",
+      agentType: "dawg",
+      description: "Rex in Release 0.9: general-purpose, Open the page\u202Eevil",
+    };
+    const { store } = createTestStore();
+    const { rerender } = renderWithStore(
+      <ElicitationCard item={pageItem({ agent })} shownAgain={false} autoFocus={false} env={env} />,
+      { theme, store },
+    );
+    const card = screen.getByRole("region", {
+      name: "forms asks you to open a page, asked by Rex",
+    });
+    expect(within(card).getByText("Asked by Rex")).toBeInTheDocument();
+    // What a direction mark would reorder is written out.
+    expect(
+      within(card).getByText("· Rex in Release 0.9: general-purpose, Open the page\\u{202e}evil"),
+    ).toBeInTheDocument();
+    rerender(
+      <AppStoreProvider store={store}>
+        <ElicitationCard
+          item={pageItem({
+            agent,
+            state: "answered",
+            response: { action: "decline", content: null },
+          })}
+          shownAgain={false}
+          autoFocus={false}
+          env={env}
+        />
+      </AppStoreProvider>,
+    );
+    expect(screen.getByText("You declined forms’s request · Rex")).toBeInTheDocument();
+    const said = [
+      document.body.textContent ?? "",
+      ...[...document.querySelectorAll("[aria-label]")].map((one) =>
+        one.getAttribute("aria-label"),
+      ),
+    ].join("\n");
+    expect(said).not.toMatch(/\bagents?\b/i);
   });
 
   it("leaves a one-line record once answered, and shows the answer again on request", async () => {

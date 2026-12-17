@@ -293,6 +293,8 @@ export class Engine {
       options.dawgRuns,
     );
     this.chats.useRunner(this.runner);
+    // Phase 6, milestone 13: a resting dawg with a report to read says so on the roster.
+    this.dawgs.followReports(this.runner.reads);
     this.workspace = new DawgWorkspace({
       ctx: this.#ctx,
       store: this.dawgs.store,

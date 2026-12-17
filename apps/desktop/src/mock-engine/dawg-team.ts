@@ -1,7 +1,8 @@
 /**
  * Teams the mock engine can start with (Phase 6, milestone 4), so every screen of the Dawgs tab can
  * be seen and tested: the approved mockup's five, a full house of twenty, and one with a dawg
- * that cannot be read. It starts with none otherwise.
+ * that cannot be read; milestone 13: the five while they work alone, their states from runs
+ * (dawg-runs.ts `seed`). It starts with none otherwise.
  *
  * No Node APIs (the mock runs in a browser tab too).
  */
@@ -14,7 +15,7 @@ import type {
   UnreadableDawg,
 } from "@dawg/protocol";
 
-export const MOCK_TEAMS = ["five", "twenty", "unreadable"] as const;
+export const MOCK_TEAMS = ["five", "twenty", "unreadable", "alone"] as const;
 export type MockTeamName = (typeof MOCK_TEAMS)[number];
 
 export interface MockTeam {
@@ -210,9 +211,32 @@ function member([name, role, drawing, color, description, doing]: Member, at: nu
   return { dawg, instructions: `${description}\n`, shown };
 }
 
+/** Milestone 13: the ids of the team "alone", whose runs `MockDawgRuns.seed` makes. */
+export const ALONE_IDS = {
+  rex: "d-rex00000",
+  scout: "d-scout000",
+  biscuit: "d-biscuit0",
+  moose: "d-moose000",
+} as const;
+
 /** The team by its name, made one after another up to `now`. */
 export function mockTeam(name: MockTeamName, now: number): MockTeam {
-  const members = name === "twenty" ? [...FIVE, ...FIFTEEN_MORE] : FIVE;
+  const members =
+    name === "twenty"
+      ? [...FIVE, ...FIFTEEN_MORE]
+      : // Milestone 13: alone, what each does comes from its runs; Juniper stays paused.
+        name === "alone"
+        ? FIVE.map(
+            ([n, r, d, c, text, doing]): Member => [
+              n,
+              r,
+              d,
+              c,
+              text,
+              doing === "paused" ? doing : undefined,
+            ],
+          )
+        : FIVE;
   return {
     dawgs: members.map((one, index) => member(one, now - (members.length - index) * 60_000)),
     unreadable:

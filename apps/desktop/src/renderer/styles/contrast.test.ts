@@ -251,6 +251,34 @@ const PAIRS: Pair[] = [
   { fg: "amber", bg: "amber-bg over bg", min: TEXT, where: "a note changed since it was opened" },
   { fg: "ink-2", bg: "amber-bg over bg", min: TEXT, where: "what the person wrote, folded" },
   { fg: "ink", bg: "amber-bg over bg", min: TEXT, where: "what the person wrote, open" },
+  // Phase 6, milestone 13: the Activity view's runs, plain, hovered and open, with what each is
+  // and whether its report waits; the count of reports on the tab; a run that waits, above a
+  // chat; the roster's "All dawgs are paused".
+  ...onEach("ink-3", ["bg", "hover over bg", "active over bg"], TEXT, "where a run came from"),
+  // On a hovered or open run, amber and red take some ink (see the mixes below).
+  ...["amber", "red"].flatMap((word) => onEach(word, ["bg"], TEXT, `a run's word in ${word}`)),
+  ...onEach("ink-2", ["bg", "hover over bg", "active over bg"], TEXT, "a run's word"),
+  ...onEach("blue", ["bg", "hover over bg", "active over bg"], UI, "a report's unread dot"),
+  ...["green", "ink-2", "ink-3", "acc-text"].flatMap((mark) =>
+    onEach(mark, ["bg", "active over bg", "panel-2"], UI, `a run's ${mark} mark`),
+  ),
+  { fg: "bg", bg: "blue", min: TEXT, where: "the count of reports to read" },
+  { fg: "amber", bg: "amber-bg over bg", min: TEXT, where: "a run that waits, above a chat" },
+  { fg: "ink-2", bg: "hover over side", min: TEXT, where: "All dawgs are paused" },
+  // Phase 6, milestone 8: group chats. The Lead tag (on a picked dawg it lies on the panel); the
+  // member turns' lines and the pause line on the window; the pressed half of the menu's choice
+  // and the rounds' count on the panel; a picked dawg's role; the people `@` offers.
+  { fg: "ink-2", bg: "panel", min: TEXT, where: "the Lead tag on a picked dawg" },
+  ...onEach("ink-2", ["hover over bg"], TEXT, "the Lead tag on a member's message"),
+  ...onEach("ink-3", ["bg"], TEXT, "a pass, or a member passed over"),
+  ...onEach("ink-2", ["bg"], TEXT, "a member at work, and the pause line"),
+  { fg: "red", bg: "bg", min: TEXT, where: "a member that could not answer" },
+  { fg: "amber", bg: "bg", min: TEXT, where: "a member handed it to the person" },
+  { fg: "ink", bg: "panel", min: TEXT, where: "the chosen half of a choice, the rounds' count" },
+  { fg: "ink-2", bg: "hover over panel", min: TEXT, where: "the other half, and − and +" },
+  { fg: "ink-2", bg: "hover over bg", min: TEXT, where: "− and + on the form" },
+  { fg: "ink-3", bg: "sel over panel", min: TEXT, where: "a picked dawg's role" },
+  ...onEach("ink-3", ["panel", "active over panel"], TEXT, "a member's role in the @ menu"),
   // Phase 6, milestone 17: the Workspace view. The meter's fill on its track, full or over; a
   // copy's changed files hovered or open, with their counts; a diff's hunk lines; the line that
   // says a branch was brought in.
@@ -341,7 +369,13 @@ describe("contrast of the design tokens", () => {
           .concat(1) as unknown as Rgba;
       };
       for (const colour of ["amber", "red"]) {
-        for (const fill of ["hover over side", "active over side"]) {
+        // Milestone 13: and a run's word on its hovered or open row in Activity.
+        for (const fill of [
+          "hover over side",
+          "active over side",
+          "hover over bg",
+          "active over bg",
+        ]) {
           const ratio = contrastRatio(mix(colour, 0.75), resolve(tokens, fill));
           expect(ratio, `${colour} on ${fill}`).toBeGreaterThanOrEqual(TEXT);
         }

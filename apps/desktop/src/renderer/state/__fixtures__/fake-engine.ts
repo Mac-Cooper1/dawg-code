@@ -6,8 +6,10 @@
  * A background command's output is what the test gives `backgroundOutput`.
  */
 import {
+  type DawgGroup,
   createMessagePortTransport,
   createServer,
+  type DawgRunInfo,
   type EngineEvent,
   ErrorCodes,
   type EventName,
@@ -149,6 +151,8 @@ export class FakeEngine {
   dawgs = new MockDawgs(() => this.time);
   /** Phase 6: what each dawg may touch beside its own folder, as the mock engine keeps it. */
   dawgGrants = new MockDawgGrants();
+  /** Phase 6, milestone 8: group chats, each a fake session of its own (`addGroup`). */
+  readonly groups = new Map<string, DawgGroup>();
   /** Phase 6, milestone 17: their homes and copies, as the mock engine keeps them. */
   dawgWorkspace = this.#workspace();
   /** Round 8: the files `workflow.save` wrote, by path. */
@@ -173,6 +177,35 @@ export class FakeEngine {
     };
     this.sessions.set(id, session);
     return session;
+  }
+
+  /** Phase 6, milestone 8: a group chat of these dawgs, its conversation a fake session. */
+  addGroup(fields: Partial<DawgGroup> & { members: string[] }): DawgGroup {
+    const id = fields.id ?? `g-${String(this.groups.size + 1).padStart(8, "0")}`;
+    const sessionId = fields.sessionId ?? `group-${id}`;
+    const group: DawgGroup = {
+      id,
+      name: "Release 0.9",
+      lead: fields.members[0] ?? null,
+      answers: "lead",
+      limits: { rounds: 3, turns: 8 },
+      sessionId,
+      state: "resting",
+      stateDetail: null,
+      pause: null,
+      readOnly: fields.members.length < 2,
+      createdAt: this.time,
+      updatedAt: this.time,
+      ...fields,
+    };
+    this.groups.set(id, group);
+    if (!this.sessions.has(sessionId)) {
+      this.addSession(sessionId, {
+        title: group.name,
+        group: { id, pause: group.pause },
+      });
+    }
+    return group;
   }
 
   /** Phase 6: starts over with one of the mock engine's teams of dawgs. */
@@ -1013,7 +1046,12 @@ export class FakeEngine {
       },
       // Phase 6: dawgs, as the mock engine has them; a chat is a fake session of its dawg.
       "dawg.list": () => this.dawgs.list(),
-      "dawg.watch": () => this.dawgs.watch(roster, (event) => roster.send(event)),
+      "dawg.watch": () => ({
+        ...this.dawgs.watch(roster, (event) => roster.send(event)),
+        // Milestone 8: and the group chats.
+        groups: { groups: [...this.groups.values()], unreadable: [] },
+        groupLastSeqs: {},
+      }),
       "dawg.get": (params) => ({
         ...this.dawgs.get(params.dawgId),
         grants: this.dawgGrants.of(params.dawgId),
@@ -1059,6 +1097,54 @@ export class FakeEngine {
         open.add(id);
         return this.snapshotOf(id);
       },
+      // Phase 6, milestone 8: group chats, kept as plain records; no rounds are played.
+      "dawg.group.list": () => ({ groups: [...this.groups.values()], unreadable: [] }),
+      "dawg.group.create": (params) => {
+        for (const id of params.members) this.dawgs.get(id);
+        const group = this.addGroup({
+          name: params.name,
+          members: [...params.members],
+          lead: params.lead ?? params.members[0] ?? null,
+          answers: params.answers ?? "lead",
+          limits: { rounds: params.limits?.rounds ?? 3, turns: params.limits?.turns ?? 8 },
+        });
+        return { group };
+      },
+      "dawg.group.update": (params) => {
+        const group = this.groups.get(params.groupId);
+        if (!group) throw new RpcError(ErrorCodes.InvalidParams, `No group chat ${params.groupId}`);
+        const members = params.members ?? group.members;
+        const changed: DawgGroup = {
+          ...group,
+          ...(params.name === undefined ? {} : { name: params.name }),
+          ...(params.answers === undefined ? {} : { answers: params.answers }),
+          members,
+          lead: params.lead ?? (members.includes(group.lead ?? "") ? group.lead : members[0]) ?? null,
+          limits: { ...group.limits, ...params.limits },
+          readOnly: members.length < 2,
+        };
+        this.groups.set(group.id, changed);
+        return { group: changed };
+      },
+      "dawg.group.delete": (params) => {
+        if (!this.groups.delete(params.groupId)) {
+          throw new RpcError(ErrorCodes.InvalidParams, `No group chat ${params.groupId}`);
+        }
+        return {};
+      },
+      "dawg.group.open": (params) => {
+        const group = this.groups.get(params.groupId);
+        if (!group) throw new RpcError(ErrorCodes.InvalidParams, `No group chat ${params.groupId}`);
+        open.add(group.sessionId);
+        return this.snapshotOf(group.sessionId);
+      },
+      "dawg.group.continue": (params) => {
+        const group = this.groups.get(params.groupId);
+        if (group?.pause == null) {
+          throw new RpcError(ErrorCodes.InvalidState, "It is not paused at a limit.");
+        }
+        return { turnId: "t-continued" };
+      },
       // Phase 6, milestone 5: a dawg's memory, as the mock engine has it.
       "dawg.memory": (params) => this.dawgs.memory.view(params.dawgId),
       "dawg.memory.read": (params) => this.dawgs.memory.read(params),
@@ -1066,6 +1152,10 @@ export class FakeEngine {
       "dawg.memory.undo": (params) => this.dawgs.memory.undo(params),
       "dawg.about": () => this.dawgs.memory.about(),
       "dawg.setAbout": (params) => this.dawgs.memory.setAbout(params),
+      // Phase 6, milestone 13: a dawg's runs: a report to read, and a message in its inbox.
+      "dawg.runs": (params) => ({ runs: fakeRuns(params.dawgId, this.time) }),
+      "dawg.stop": () => ({ stopped: true }),
+      "dawg.markRead": () => ({}),
       // Phase 6, milestone 17: a dawg's workspace and copies, as the mock engine has them.
       "dawg.workspace": (params) => this.dawgWorkspace.view(params),
       "dawg.clone.make": (params) => this.dawgWorkspace.make(params),
@@ -1142,4 +1232,48 @@ export class FakeEngine {
     if (!pending) throw new RpcError(ErrorCodes.RequestNotFound, "No such request");
     return {};
   }
+}
+
+/** Phase 6, milestone 13: a dawg's runs: a message in its inbox, then a report not read yet. */
+export function fakeRuns(dawgId: string, now: number): DawgRunInfo[] {
+  const base = {
+    dawgId,
+    run: { cause: "send" as const, from: null },
+    asked: "Check the dependencies.",
+    sentAt: now - 60_000,
+  };
+  return [
+    {
+      ...base,
+      runId: "r-000000000002",
+      sessionId: null,
+      status: "queued",
+      startedAt: null,
+      endedAt: null,
+      report: null,
+      read: false,
+    },
+    {
+      ...base,
+      runId: "r-000000000001",
+      sessionId: "run-000000000001",
+      status: "ended",
+      startedAt: now - 50_000,
+      endedAt: now - 40_000,
+      report: {
+        outcome: "finished",
+        limit: null,
+        why: null,
+        answer: "Nothing to change.",
+        workMs: 10_000,
+        tokens: 900,
+        files: null,
+        homeBytes: null,
+        remembered: [],
+        unanswered: [],
+        notRun: [],
+      },
+      read: false,
+    },
+  ];
 }

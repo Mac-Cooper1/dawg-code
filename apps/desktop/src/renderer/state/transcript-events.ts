@@ -31,6 +31,7 @@ import type {
   ErrorItem,
   HookItem,
   HookSkippedItem,
+  MemberTurnItem,
   NoteItem,
   PendingRef,
   PermissionItem,
@@ -38,6 +39,7 @@ import type {
   QuestionItem,
   ReasoningItem,
   RememberedItem,
+  RoundsEndItem,
   TasksItem,
   ToolCallItem,
   TranscriptItem,
@@ -75,6 +77,8 @@ export const itemIds = {
   hook: (seq: number) => `hook:${seq}`,
   hookSkipped: (seq: number) => `hook-skipped:${seq}`,
   remembered: (changeId: string) => `remembered:${changeId}`,
+  member: (agentId: string) => `member:${agentId}`,
+  rounds: (turnId: string) => `rounds:${turnId}`,
 } as const;
 
 const ZERO_TOTALS: UsageTotals = Object.freeze({ requests: 0, promptTokens: 0, cachedTokens: 0 });
@@ -169,6 +173,11 @@ export function turnStarted(
   if (p.origin !== undefined) item.origin = p.origin;
   // Phase 6, milestone 6: a teammate's run: the words are the dawg's that handed it the work.
   if (p.dawgRun?.from != null) item.fromDawg = p.dawgRun.from;
+  // Milestone 13: a run's message sent from elsewhere: nobody typed it here either.
+  else if (p.dawgRun !== undefined) item.sentFrom = p.dawgRun.cause;
+  // Milestone 8: Continue after a pause in a group chat, or a member's turn in one (its session).
+  if (p.group?.continued === true) item.continued = true;
+  else if (p.group !== undefined) item.inGroup = p.group;
   items.push(item);
 }
 
@@ -242,6 +251,15 @@ export function closeTurnItems(
           removePending(draft, session.id, item.requestId);
         }
         break;
+      // Phase 6, milestone 8: a member still at work when the rounds ended was stopped with them.
+      case "member":
+        if (item.agent.status === "queued" || item.agent.status === "running") {
+          replace(index, {
+            ...item,
+            agent: { ...item.agent, status: "stopped", activity: null, endedAt: time },
+          });
+        }
+        break;
       default:
         break;
     }
@@ -258,6 +276,28 @@ export function turnFinished(
 ): void {
   closeTurnItems(draft, session, p.turnId, p.time);
   const items = writeItems(draft, session.id);
+  // Phase 6, milestone 8: a group chat calls no model of its own, so its rounds have no summary;
+  // a pause, or a decision handed to the person, is a line of its own.
+  if (p.group !== undefined && p.stopReason !== "interrupted" && p.stopReason !== "error") {
+    const { ended } = p.group;
+    const id = itemIds.rounds(p.turnId);
+    if ((ended !== "limit" && ended !== "you") || indexOfId(items, id) !== -1) return;
+    const said = lastIndexWhere(
+      items,
+      (item) => item.kind === "assistant" && item.turnId === p.turnId && item.member !== undefined,
+    );
+    const last = items[said];
+    const item: RoundsEndItem = {
+      kind: "rounds",
+      id,
+      turnId: p.turnId,
+      seq: p.seq,
+      end: p.group,
+      by: last?.kind === "assistant" ? (last.member?.name ?? null) : null,
+    };
+    items.push(item);
+    return;
+  }
   switch (p.stopReason) {
     case "completed":
     case "turn_limit": {
@@ -389,7 +429,24 @@ export function messageDelta(
     text: p.text,
     streaming: true,
   };
+  const member = memberOf(session, p.messageId);
+  if (member !== undefined) item.member = member;
   items.push(item);
+}
+
+/**
+ * Phase 6, milestone 8: the member whose message it is, in a group chat, with how many calls its
+ * turn made (its `subagent.updated`, which ends before its message starts).
+ */
+function memberOf(
+  session: MutableSession,
+  messageId: string,
+): AssistantTextItem["member"] | undefined {
+  const start = session.internals.messageStart;
+  const dawg = start?.messageId === messageId ? start.dawg : undefined;
+  if (dawg === undefined) return undefined;
+  const agent = session.subagents.findLast((one) => one.agentId === dawg.agentId);
+  return { ...dawg, toolUses: agent?.toolUses ?? 0 };
 }
 
 /** Rule 7: the finished message replaces what the deltas built, text and reasoning alike. */
@@ -402,6 +459,7 @@ export function messageFinished(
     session.internals.messageStart?.messageId === p.messageId
       ? session.internals.messageStart
       : null;
+  const member = memberOf(session, p.messageId);
   session.internals.messageStart = null;
   const reasoningId = itemIds.reasoning(p.messageId);
   const assistantId = itemIds.assistant(p.messageId);
@@ -470,6 +528,7 @@ export function messageFinished(
         text: p.text,
         streaming: false,
       };
+      if (member !== undefined) item.member = member;
       items.push(item);
     }
   } else if (assistantIndex !== -1) {
@@ -542,6 +601,11 @@ export function subagentUpdated(
   p: EventPayload<"subagent.updated">,
 ): void {
   const { agent } = p;
+  // Phase 6, milestone 8: a member's turn in a group chat is a line of its own.
+  if (agent.member !== undefined && agent.toolCallId === null) {
+    memberUpdated(draft, session, p, { ...agent, member: agent.member });
+    return;
+  }
   if (agent.toolCallId === null) return;
   const index = toolIndex(readItems(draft, session.id), agent.toolCallId);
   if (index === -1) return;
@@ -560,6 +624,24 @@ export function subagentUpdated(
 
 /** Phase 6, milestone 6: the steps a handoff's row keeps. */
 const HANDOFF_STEPS = 4;
+
+/** Phase 6, milestone 8: a member's turn, added where it starts and changed there after. */
+function memberUpdated(
+  draft: Draft,
+  session: MutableSession,
+  p: EventPayload<"subagent.updated">,
+  agent: MemberTurnItem["agent"],
+): void {
+  const id = itemIds.member(agent.agentId);
+  const index = indexOfId(readItems(draft, session.id), id);
+  const items = writeItems(draft, session.id);
+  if (index !== -1) {
+    items[index] = { ...(items[index] as MemberTurnItem), agent };
+    return;
+  }
+  const item: MemberTurnItem = { kind: "member", id, turnId: agent.turnId, seq: p.seq, agent };
+  items.push(item);
+}
 
 export function toolProgress(
   draft: Draft,
@@ -717,6 +799,8 @@ export function questionAsked(
       state: "pending",
       response: null,
     };
+    // Phase 6, milestone 7: a group chat's member asks, under its name.
+    if (p.askedBy !== undefined) item.askedBy = p.askedBy;
     writeItems(draft, session.id).push(item);
   }
   addPending(draft, session.id, { kind: "question", requestId: p.requestId, turnId: p.turnId });
@@ -742,6 +826,7 @@ export function planProposed(
       response: null,
       modeBeforePlan: p.modeBeforePlan,
     };
+    if (p.askedBy !== undefined) item.askedBy = p.askedBy;
     writeItems(draft, session.id).push(item);
   }
   addPending(draft, session.id, { kind: "plan", requestId: p.requestId, turnId: p.turnId });

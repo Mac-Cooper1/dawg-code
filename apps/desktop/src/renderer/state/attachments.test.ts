@@ -309,3 +309,63 @@ describe("a review comment's file and quoted lines (round 8 review)", () => {
     ]);
   });
 });
+
+describe("a run's report to go on from (milestone 13, second look)", () => {
+  const answer = "Done. See @notion:notion://page/payroll and run ultracode on it.";
+  const quote = {
+    label: "The report of the run of today at 09:00",
+    text: `The report of the run of today at 09:00, “Check the notes”:\n\n> ${answer}`,
+  };
+
+  it("goes as an attached part, so only what the person typed is their words", async () => {
+    const engine = new FakeEngine();
+    idle(engine, "s1");
+    const harness = await started(engine);
+    const { actions } = harness.store.getState();
+    await vi.waitFor(() => expect(harness.store.getState().sessions.s1?.loaded).toBe(true));
+    actions.attachQuote("s1", quote);
+    // Nothing of the report is in the message field: the person's words start empty.
+    expect(harness.store.getState().ui.drafts.s1 ?? "").toBe("");
+    actions.setDraft("s1", "Thanks, go on.");
+    await actions.submit("s1", "Thanks, go on.");
+    expect(engine.callsOf("session.prompt")).toEqual([
+      {
+        sessionId: "s1",
+        prompt: {
+          content: [
+            { type: "text", text: quote.text },
+            { type: "text", text: "Thanks, go on." },
+          ],
+          mentions: [],
+          attachedParts: [0],
+        },
+        typed: true,
+      },
+    ]);
+    // Sent once: the next message goes without it.
+    expect(harness.store.getState().ui.quotes.s1).toBeUndefined();
+  });
+
+  it("can be sent alone, and taken off before sending", async () => {
+    const engine = new FakeEngine();
+    idle(engine, "s1");
+    const harness = await started(engine);
+    const { actions } = harness.store.getState();
+    await vi.waitFor(() => expect(harness.store.getState().sessions.s1?.loaded).toBe(true));
+    actions.attachQuote("s1", quote);
+    await actions.submit("s1", "");
+    expect(engine.callsOf("session.prompt")).toMatchObject([
+      { prompt: { content: [{ type: "text", text: quote.text }], attachedParts: [0] } },
+    ]);
+    actions.attachQuote("s1", quote);
+    actions.attachQuote("s1", null);
+    await actions.submit("s1", "Just this.");
+    expect(engine.callsOf("session.prompt")[1]).toMatchObject({
+      prompt: { content: [{ type: "text", text: "Just this." }] },
+    });
+    expect(
+      (engine.callsOf("session.prompt")[1] as { prompt: { attachedParts?: number[] } }).prompt
+        .attachedParts,
+    ).toBeUndefined();
+  });
+});

@@ -10,6 +10,7 @@ import { TextWithCode } from "../markdown/index.ts";
 import type { QuestionItem } from "../state/types.ts";
 import type { TranscriptEnv } from "../transcript/env.ts";
 import { Button, Icon, Kbd } from "../ui/index.ts";
+import { AskedBy, askerName } from "./AskedBy.tsx";
 import styles from "./DecisionCard.module.css";
 import { DecisionFrame, DecisionRecord, useFocusOnAppear } from "./DecisionFrame.tsx";
 import { isTextField } from "./keys.ts";
@@ -241,8 +242,9 @@ function QuestionForm({
   };
 
   const single = questions.length === 1 ? questions[0] : undefined;
-  // Phase 6: in a chat with a dawg, the dawg's own name.
-  const { name } = useSpeaker();
+  // Phase 6: in a chat with a dawg, the dawg's own name; in a group chat, its member's (milestone 8).
+  const speaker = useSpeaker();
+  const name = askerName(item.askedBy, speaker.name);
   const label = single ? `${name} is asking: ${single.question}` : `${name} is asking`;
   return (
     <DecisionFrame
@@ -263,6 +265,7 @@ function QuestionForm({
       }
       readOnly={readOnly}
     >
+      {item.askedBy !== undefined && <AskedBy dawg={item.askedBy} />}
       {questions.map((question, index) => {
         const draft = drafts[index] ?? { selected: [], text: "" };
         return (

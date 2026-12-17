@@ -384,6 +384,17 @@ export class MockDawgs {
     return this.#keep({ ...dawg, updatedAt: this.#now() }, this.#instructions(instructions));
   }
 
+  /** Milestone 13: whether a run of this dawg may start: it is there and unpaused, as are all. */
+  mayRun(dawgId: string): boolean {
+    const found = this.#dawgs.get(dawgId);
+    return found !== undefined && !found.dawg.paused && !this.#pauseAll;
+  }
+
+  /** Milestone 13: whether the dawg itself is paused. */
+  isPaused(dawgId: string): boolean {
+    return this.#dawgs.get(dawgId)?.dawg.paused === true;
+  }
+
   /** A dawg's state from its chats; null when none is at work. Told only when it changes. */
   show(dawgId: string, shown: [Dawg["state"], string] | null): void {
     const found = this.#dawgs.get(dawgId);

@@ -435,7 +435,7 @@ A waiting handoff needs no runner: the sender's session holds the run, as a pare
 
 - It holds each run's session itself, with a client's capabilities, so the run is not an orphan and an ask is raised, not refused.
 - One run per dawg at a time; the rest wait in the inbox. Across dawgs, as many runs as there are background slots, and at least one. The others are queued and show the queued mark.
-- A paused dawg, or "Pause all", starts nothing. Messages stay in the inbox.
+- A paused dawg, or "Pause all", starts nothing. Messages stay in the inbox. Turning "Pause all" on also stops a run at work (milestone 13).
 - A run that asks waits. The dawg is marked "Needs you", and the card is in the run's transcript. It waits `askWaitMinutes` (60), then the ask is refused with dawg-code's note that nobody answered, and the run goes on without it. A waiting run holds no slot. A waiting run survives a restart, as a waiting turn does today (`waiting-turn.ts`).
 - At a budget's limit the turn is interrupted and the run ends as "stopped at a limit", naming it.
 - Project code in the home that is not approved does not run, and the report says so, as under `-p`.
@@ -604,7 +604,7 @@ The pane dock works on a chat, a group chat or an open run as it does on a sessi
 | Methods | `dawg.watch`, `dawg.list`, `dawg.get`, `dawg.create`, `dawg.update`, `dawg.setInstructions`, `dawg.setPicture`, `dawg.delete`, `dawg.startingRoles`, `dawg.chats`, `dawg.openChat`, `dawg.runs`, `dawg.send`, `dawg.stop`, `dawg.jobs`, `dawg.job.update`, `dawg.job.remove`, `dawg.job.run`, `dawg.export`, `dawg.importPreview`, `dawg.settings`, `dawg.setSettings` (the defaults, the roster's order and "Pause all"), `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memory.undo`, `dawg.about`, `dawg.setAbout` |
 | Methods | For group chats: `dawg.group.list`, `dawg.group.create`, `dawg.group.update`, `dawg.group.delete`, `dawg.group.open`, `dawg.group.continue`                                                                                                                                                                                                                                                                                              |
 | Events  | `dawg.updated`, `dawg.removed`, `dawg.memoryChanged`, `dawg.run.updated`, `dawg.group.updated`, `dawg.group.removed`; the session event `memory.changed`                                                                                                                                                                                                                                                                                                                                           |
-| Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `turn.finished.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?` and `.member?`, `PermissionRequest.dawg?`, `.dawgEdit?`, `.askedBy?` and `.dawgGrant?`, `askedBy?` on a question and a plan, `DawgMemoryChange.group?`, the group chats in `dawg.watch`'s answer |
+| Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `turn.finished.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?` and `.member?`, `PermissionRequest.dawg?`, `.dawgEdit?`, `.askedBy?` and `.dawgGrant?`, `askedBy?` on a question and a plan, `DawgMemoryChange.group?`, the group chats in `dawg.watch`'s answer, `DawgGroup.asking?` |
 
 - The roster's events are the protocol's first that belong to no session. They carry the dawg's or the group chat's id and its own `seq`, and go only to a connection that called `dawg.watch`. The tests' rule that every event has a `sessionId` is narrowed to session events. An older client never asks, so it never gets one.
 - A chat, a run or a group chat is watched by opening it, like any session. Its events are the existing ones. `dawg.group.open` returns a session snapshot, as `dawg.openChat` does, and `session.prompt` sends the person's message.
@@ -863,7 +863,7 @@ Spec lines this changed: the note under Open questions that a picture is the app
 
 Left:
 
-- Group chats in the roster (milestone 8), the Memory view and "Remembered" lines (5), handoff lines (6), Activity, Jobs and Workspace (13, 15, 17), the Dawgs settings page, and notifications for a dawg that needs the person (13).
+- The Memory view and "Remembered" lines (5), handoff lines (6), Activity, Jobs and Workspace (13, 15, 17), the Dawgs settings page, and notifications for a dawg that needs the person (13). (Group chats in the roster came with milestone 8.)
 - About's places for rules, "May hand work to" and budgets (milestones 3, 6 and 12) are left out; the page has room for them. A dawg's own rules ("always allow") are kept in its record but not shown yet.
 - An order change in another window is not pushed to the others.
 - A terminal in a dawg's folder waits for a safe way. Its changes are on branches of its copies, which milestone 17's Workspace shows.
@@ -945,7 +945,7 @@ What it settled:
 - **Asks** are raised in the member's own session, which asks as a chat does, and raised again in the group chat under its name: permission requests and cards with `askedBy`, questions and plans with the new `askedBy`, an MCP server's request for input with `agent`. A member is offered `DawgCreate` and `DawgEdit` as a chat is; its suggestion is the group chat's card. Its handoffs are a chat's: one hop, a chain per turn, the grant card in the group chat.
 - **Fields beyond the spec's table**: `SubagentInfo.member` (each member's turn: the working line, "Show work", stopping one member with `subagent.stop`), `turn.finished.group` (how the rounds ended and where they paused), `DawgMemoryChange.group`, and the group chats in `dawg.watch`'s answer. `message.started.dawg` names the member session and the turn's `agentId`.
 - **Changes by the person.** Members, lead and limits are read at each step; a change of members or of the lead while the rounds run is refused. A dawg deleted is no longer a member; its messages stay under its name. A group chat with fewer than two members refuses a message. Deleting a group chat deletes its transcript and its members' sessions in it.
-- **The app** ignores the group chats' roster events until milestone 8, and the coverage tests leave the six methods to the group chat's page.
+- **The app** ignored the group chats' roster events until milestone 8, which draws them and gives the six methods their paths from the window.
 - **Review (2026-12-15).** None of the four attacks worked. What it found is fixed, each with a test that fails without it (`groups.test.ts`, `groups.security.test.ts`, the protocol's `dawg-group-rounds.test.ts`):
   - The lead's closing turn is owed once: a pass, a stop, a failure or a pause at it no longer brings it back every round until a limit.
   - A member's group's note counts as given only once a turn has started with it: a first turn that never starts (Stop, a hook's refusal) no longer leaves it without the members and the rules.
@@ -957,7 +957,6 @@ What it settled:
 
 Left:
 
-- A dawg's roster row says "Needs you" for its ask in a group chat, and a click opens its main chat, not the group chat (milestone 8).
 - A group chat is open in one process at a time; what another process's rounds are doing is not shown here.
 - After a restart a member's turn that was at work shows stopped, and its asks are not brought back.
 - What the person's message mentions (`@file`) is not read: members get its words, and read files themselves.
@@ -965,7 +964,30 @@ Left:
 
 #### Milestone 8: group chats in the tab
 
-Not built yet.
+Built 2026-12-16, from the approved mockup, on the mock engine and then the real one (`e2e/dawgs-groups.spec.ts` dark and light, `e2e/dawgs-groups-real.spec.ts` with the scripted model). Desktop `state/dawg-groups.ts`, `dawgs/` (`GroupRows.tsx`, `NewMenu.tsx`, `NewGroup.tsx`, `GroupPage.tsx`, `GroupPictures.tsx`, `group-words.ts`), `transcript/GroupMessage.tsx`, `composer/PeopleMenu.tsx`, `cards/AskedBy.tsx`; protocol `DawgGroup.asking`.
+
+What it settled:
+
+- **The roster.** Group chats are a section above the dawgs, in the order they were made (no dragging), each with up to three members' pictures, the group chat's mark, its name and one line: the members' names at rest, the engine's line while it works or needs the person, "Paused after 3 rounds", or that one member is left. The switch counts group chats that need the person, a dawg's ask in one once. The sidebar's New is a menu, New dawg or New group chat; the second says so until there are two dawgs. "Import a dawg…" stays on New dawg and in the palette, which also lists each group chat and "New group chat…".
+- **New group chat** takes a name, the dawgs (the first picked leads; "Make lead" on another), who answers when nobody is named, and the rounds before a pause (1 to 12). The member turns' limit is the engine's default; the app neither shows nor sets it.
+- **The page.** Its head has the members' pictures, the lead first (and named to VoiceOver), the name and one line, and a menu with the members (Make lead, Take out), Add, who answers, the rounds and Delete, each change sent at once (`dawg.group.update`). Its conversation is opened when it shows (`dawg.group.open`) and is the session area of a chat: the person's messages as anywhere, each member's message under its picture and name with "Lead" or its role, its turn as one line while it works ("Scout: Reading notes.md") and a small line for a pass, a member passed over, stopped or failed. No turn summary under rounds that called no model. A member's message is a model's words: what hides or reorders text is written out (`visibleDawgText`, emoji whole) and Markdown renders no markup of its own.
+- **Pause and Continue.** Where the rounds paused, a line says which limit; Continue is on it only while that pause is the one the group chat waits at (its last turn, none running, not read-only), and only the person presses it. The turn it starts is drawn as "You chose Continue". A member that named `@you` leaves "Scout handed it to you".
+- **`@` in the composer** offers the members by name and handle, the lead marked "Leads here", and Everyone (`@all`), with a line on what `@you` means; choosing writes the handle. No files are searched. Names count as the engine counts them, and the composer marks nothing. A group chat's composer has no images, model, effort or context meter: a group chat calls no model, and the engine takes words only. (The mockup showed the coding composer's pickers there.)
+- **A message while the rounds run** waits in line where queued messages show, the rounds are stopped (`session.interrupt`), and it goes when the turn ends, however it ends. Stop pressed by the person holds what is in line, as in a session.
+- **"Show work"** is on a member's message only when its turn made calls (`SubagentInfo.toolUses`), and opens its member session in the subagent panel, read-only, with no message field: "Scout's work in Release 0.9", "Back to the group chat". Its turn's prompt is drawn as what was said in the group chat, never as typed.
+- **A member's cards** are the existing ones, with "Asked by Scout (@scout)" and its picture on a question and a plan too (milestone 7's `askedBy`); VoiceOver hears the member's name.
+- **Whose ask it is.** `DawgGroup.asking` (optional, protocol and engine) names the dawg whose ask a group chat waits on, a teammate's run's included; that dawg's row, its card and the palette open the group chat, while a view asked for by name (Edit, a tab) stays the dawg's. A form an MCP server of a teammate's run raised names no id, so there it is null.
+- **Read-only** with fewer than two members: the composer's place says so, and how to talk in it again.
+- **Window state** keeps a group chat's page (`SavedDawgs.groupId`, optional, so an older file reads); its conversation is opened again when it shows. Its unsent words are kept as a chat's. The panes treat its conversation as a dawg's chat: no git and no shell in its folder.
+- `dawg.group.list` is not sent by the window: the group chats come with `dawg.watch`, as the dawgs do.
+- **The mock engine** keeps a member session per group chat (its turn reads a note, then answers) for Show work, leaves its group chat at rest on Stop, and takes a deleted dawg out of its group chats.
+
+Left:
+
+- `@` names in a member's message are not coloured by member, as the mockup does.
+- Group chats cannot be renamed or reordered in the app; the engine can rename one.
+- The panes beside a group chat say what they say for a dawg's chat, naming the group chat.
+- A message typed while a member's card waits answers that card, as in a chat.
 
 #### Milestone 9: making a dawg by asking
 
@@ -983,7 +1005,7 @@ What it settled:
 - **Look-alikes** (review): a card writes out the blank Braille pattern, and in a line every space but the plain one, and warns (`warnings`, no refusal) when a suggested name folds to a dawg's name the person has (scripts that look alike, marks and blanks left out). Which letters look Latin is a hand-kept table (Cyrillic, Greek, Armenian, Cherokee, small capitals, IPA), not Unicode's confusables data, whose licence this project does not take. A folder asked for by a path the disk takes for its own but spells otherwise (letter case) is refused at its box as that, not as a link. At the yes, the folder shown goes down to confinement's own look, and no folder may end with more than was ticked for it (second review).
 - **No `dawg.import`.** The yes to an import is `dawg.create` with the card's fields, as the person's dawg. An export is `dawg.json` (`v: 1`, `export: "dawg"`, with the handle, name, role, description, a drawing, tools and skills) and `INSTRUCTIONS.md`, written new, 0600 in a 0700 folder: into the folder given when it is missing or empty, else into a new one of the dawg's handle inside it. Never memory, chats, home, grants, rules, budgets, mode, model or a picture of the person's own.
 - **Nobody to answer.** The SDK neither passes a proposal to `canUseTool` nor answers it: the card waits. So does a `-p` run, until it is stopped. The terminal chat shows the card whole and takes yes or not now, never "always", with no grant ticked.
-- **In the app** "Import a dawg…" is on New dawg and in the palette (the sidebar's button keeps its one action until group chats give it a menu), and "Export…" in a row's menu. A message typed while a card waits means not now.
+- **In the app** "Import a dawg…" is on New dawg and in the palette (the sidebar's New became a menu with group chats, milestone 8), and "Export…" in a row's menu. A message typed while a card waits means not now.
 - `dawg dawgs --help` has its line for `chat` (milestone 2's left item).
 
 Spec lines this changed: the protocol's methods (no `dawg.import`), "Export and import" (never memory, chats, home or grants), and milestone 19's row (`export` and `import` are built here).
@@ -1040,7 +1062,7 @@ Spec lines this changed: milestone 6's left line on run transcripts kept for goo
 
 Left:
 
-- The Activity view, notifications and the report's card (milestone 13): the window keeps `dawg.run.updated` in its state for them, and sends none of the three methods yet. About's place for budgets and Settings → Dawgs's defaults and "Pause all" wait for the app; the protocol has them.
+- The Activity view, notifications and the report's card, About's budgets and Settings → Dawgs's defaults and "Pause all": built in milestone 13.
 - `dawg dawgs send --wait`, `runs` and `log` (milestone 19). `dawg dawgs edit` takes no budgets.
 - A run's subagents' tokens are not in its budget; their time is, as the run's.
 - A handoff's run and the same dawg's run from its inbox may both measure against the day's minutes at once, and a run at work in another process is not in this process's day.
@@ -1048,6 +1070,31 @@ Left:
 - A run in plan mode cannot have its plan approved; a first-handoff card brought back after a restart in a run is raised again when its call runs again.
 - The home's walk reads names and sizes in the engine, outside the sandbox (never a file's content). A folder swapped for a link between its two looks is left out; a narrower swap is not.
 - A record's `requestsPerRun` is not read: a run's turn has the engine's 200 requests.
+
+#### Milestone 13: reports in the app
+
+Built 2026-12-16, from the design approved that day. Engine `dawgs/reads.ts` and the runner's Pause all; protocol `dawg-activity.ts` (`dawg.markRead`, `DawgRunInfo.read`); desktop `renderer/dawgs/ActivityView.tsx`, `Limits.tsx`, `report-words.ts`, `state/dawg-activity.ts`, `engine-host/dawg-attention.ts`, `shared/dawg-notices.ts`, `main/dawg-notices.ts`; the mock engine's runner and team "alone"; `e2e/dawgs-alone.spec.ts`.
+
+What it settled:
+
+- **Pause all stops a run at work** (the approved design's change to milestone 12), at the runner's next look, within a second: it ends `stopped`, "You paused all dawgs, so it stopped where it was." A run that waits on the person keeps its ask open, and an answer carries it on; one being let start does not start, and its message stays in the inbox. Review: a run whose session is still opening is looked at again at each look, and the settings are read once more after it opens and before its turn: paused, its session goes and its message waits.
+- **Unread is the engine's**, so every window and process agrees: `<id>/activity-read.json` keeps the runs whose report the person opened, pruned to the newest 200 (`dawg.markRead`). A report is unread from the end of its run until it shows in Activity. A run the person ended (Stop, Pause all) is read from the start, and so is a handoff that waited and finished or was stopped (its answer is in the sender's chat); review: one that failed, stopped at a limit or needs the person waits to be read. A report is marked read when the person opens its run, or while it shows in a window they can see. A resting, unpaused dawg with one to read shows `finished` ("A report to read", "Stopped at a limit") or `failed` ("A run could not finish") on the roster, in dawg-code's words; All dawgs says it under the headline ("Moose has a report to read."), no longer "is done".
+- **Notifications** are main's, window or none: the engine host watches the roster on a connection of its own and posts `dawg-notice` and `dawg-attention`. Texts: "Rex finished: <what>", "Rex needs you" (a run or chat that comes to wait; a report that needs the person; a run stopped at a limit), "Rex failed"; a run the person ended says nothing. Until jobs (milestone 15) "<what>" is where the run came from ("a message sent from elsewhere", "work from Scout"): its title would be its prompt. Bodies are fixed sentences, never a roster line, which may name a tool call. Mute is the desktop setting `mutedDawgs`; a muted dawg still counts on the badge. One notification per dawg, a newer one replacing it; a click opens the dawg at the run, in the main window.
+- **The badge** adds the engine host's count of dawgs that need the person to the sessions the windows count, so it shows with no window. With group chats (merge with milestone 8 in the tab): a group chat that waits on the person counts too, as on the Dawgs switch, a dawg's ask in one counted once. A notification clicked with no window opens the dawg it names, never the group chat the window last showed.
+- **The card acts** (review, the approved design): where a report offers it (`DawgRunReport.offers`: an unanswered first handoff, or a site a fetch would open, when `dawg.grant` could give it), a button gives the grant; a remembered line has Undo; "Continue in chat" opens a new chat with the report attached to its next message; the figures stand against the dawg's limits ("of its 30"). Second look: a site offered is only ever the one fetched, never a name with a `*`; and `dawg.grant` refuses a wildcard over a suffix many owners share (`*.co.uk`), from a report or About alike: a wildcard's base needs two labels, three under a well-known second-level suffix in a hand-kept table (`co.uk`, `com.au`, `co.jp`, `com.br` and the like), since the Public Suffix List is MPL-2.0. The report goes as an attached part (`Prompt.attachedParts`), shown in a block above the message field that can be taken off, never in the field: only what the person types there is their words.
+- **An attached part names no MCP resource** (second look): a session reads `@server:scheme://…` only in the person's own words (`personWords`), never in a part they attached. **This changes coding sessions** too: a review comment's quoted lines (round 8) no longer read a resource they name.
+- **Pause all that cannot be changed** is said in a notice, wherever it was asked from. Dawgs settings that cannot be read are said where Pause all is (All dawgs, the roster, Settings, the palette), and the window reads the settings again when it comes forward and every five seconds while it shows, so a change another process made is followed.
+- **Activity**: runs by day, the inbox first; a waiting run is shown first, else the newest that started. The header and report card sit above the run's transcript, which scrolls on its own; the transcript is read with `session.replay` on each change of the run or its dawg's line, and every 1.5 s while it works. A run's message sent from elsewhere is drawn as such, never as the person's. The card always has its four sections, "Nothing" where one is empty, and "Not measured" for files when the home was not walked. Limits save one at a time, as the mode does.
+- **Pause all** under it, the roster shows every dawg paused but those that need the person or have a chat at work.
+- Report lines held back for approval say "in a chat with this dawg", not "the dawg".
+
+Left:
+
+- A group chat that needs the person (milestone 8) is counted on the badge but not notified; a dawg that needs the person for an ask in one is, and a click with a window opens the group chat, with none the dawg's chat.
+- The figures of a run stand against the dawg's limits as they are now, not as they were when it ran; a run at work shows its limit, not its minutes so far.
+- A command or a folder that nobody answered is offered no grant: it is the person's to judge in a chat.
+- Two processes marking reports read at once may lose a mark; the report then shows unread again.
+- The background-work settings (milestone 16) are not on Settings → Dawgs yet.
 
 #### Milestone 17: workspace and repositories
 

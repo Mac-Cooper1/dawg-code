@@ -31,7 +31,8 @@ export const DawgSettingsSchema = z.object({
   hopsPerChain: DawgHopsSchema.optional(),
   /**
    * Added (milestone 12): "Pause all". True: no run starts, for any dawg; messages stay in the
-   * inboxes. Runs at work go on. Absent from an older engine, which runs nothing by itself.
+   * inboxes. Milestone 13: turning it on stops a run at work, which ends `stopped`; one that waits
+   * on the person keeps its ask open. Absent from an older engine, which runs nothing by itself.
    */
   pauseAll: z.boolean().optional(),
   /**

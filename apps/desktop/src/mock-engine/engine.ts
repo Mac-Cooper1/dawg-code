@@ -50,7 +50,7 @@ import { MockGroups } from "./dawg-groups.ts";
 import { rememberTurn, toRemember } from "./dawg-memory.ts";
 import { asksForProposal, checkedMockAnswer, proposalTurn } from "./dawg-proposals.ts";
 import { MockDawgRuns } from "./dawg-runs.ts";
-import { mockTeamGrants } from "./dawg-team.ts";
+import { ALONE_IDS, mockTeamGrants } from "./dawg-team.ts";
 import { MockDawgWorkspace } from "./dawg-workspace.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "./dawgs.ts";
 import { asksForElicitation, elicitationTurn } from "./elicitation.ts";
@@ -188,7 +188,19 @@ class Engine implements MockEngine {
         this.#dawgs.get(dawgId);
       },
       tell: (dawgId, run) => this.#dawgs.tellRun(dawgId, run),
+      // Milestone 13: the runner (dawg-runs.ts).
+      clock: this.#clock,
+      speed: () => this.#speed,
+      homeDir: options.homeDir,
+      mayStart: (dawgId) => this.#dawgs.mayRun(dawgId),
+      paused: (dawgId) => this.#dawgs.isPaused(dawgId),
+      show: (dawgId, shown) => this.#dawgs.show(dawgId, shown),
+      play: (session, steps) => this.#play(session, steps),
+      remember: (dawgId, sessionId, line) => {
+        this.#dawgs.memory.remember(dawgId, { sessionId, title: null }, line);
+      },
     });
+    if (options.dawgs === "alone") this.#dawgRuns.seed(ALONE_IDS);
     // Phase 6, milestone 5: an undo is told in the chat where the change was made.
     this.#dawgs.tellChat = (sessionId, dawgId, change) =>
       this.#sessions
@@ -216,6 +228,7 @@ class Engine implements MockEngine {
     this.#groups = new MockGroups({
       dawgs: this.#dawgs,
       homeDir: options.homeDir,
+      clock: this.#clock,
       now: () => this.#clock.now(),
       speed: () => this.#speed,
       make: (settings) => this.#newSession(settings),
@@ -572,8 +585,14 @@ class Engine implements MockEngine {
         mockCheckpoints(this.#openHere(connection, params.sessionId).log),
       "session.rewind": (params) => this.#rewind(connection, params),
       "session.replay": (params) => {
-        // A subagent's own session is never listed or opened, but it can be read.
-        const session = this.#agents.child(params.sessionId) ?? this.#get(params.sessionId);
+        // A subagent's own session is never listed or opened, but it can be read; so can a group
+        // chat's member session (milestone 8).
+        // Milestone 13: so can a dawg's run, which no connection opens.
+        const session =
+          this.#agents.child(params.sessionId) ??
+          this.#groups.member(params.sessionId) ??
+          this.#dawgRuns.session(params.sessionId) ??
+          this.#get(params.sessionId);
         const after = session.log.filter((event) => event.payload.seq > params.afterSeq);
         const page = params.limit === undefined ? after : after.slice(0, params.limit);
         return { events: page, lastSeq: session.lastSeq, hasMore: page.length < after.length };
@@ -716,14 +735,31 @@ class Engine implements MockEngine {
       "dawg.update": (params) => {
         const answer = this.#dawgs.update(params);
         if (params.mode !== undefined) this.#dawgChats.setMode(params.dawgId, params.mode);
+        // Milestone 13: paused or resumed, its runs' line follows, and its messages may start.
+        if (params.paused !== undefined) {
+          this.#dawgRuns.pausedChanged(params.dawgId);
+          return { dawg: this.#dawgs.get(params.dawgId).dawg };
+        }
         return answer;
       },
       "dawg.setInstructions": (params) =>
         this.#dawgs.setInstructions(params.dawgId, params.instructions),
-      "dawg.delete": (params) => this.#dawgChats.delete(params.dawgId),
+      "dawg.delete": (params) => {
+        const deleted = this.#dawgChats.delete(params.dawgId);
+        // Milestone 8: a dawg deleted is no longer a member of a group chat.
+        this.#groups.dawgGone(params.dawgId);
+        return deleted;
+      },
       "dawg.startingRoles": () => ({ roles: [...MOCK_STARTING_ROLES] }),
       "dawg.settings": () => this.#dawgs.settings(),
-      "dawg.setSettings": (params) => this.#dawgs.setSettings(params),
+      "dawg.setSettings": (params) => {
+        const before = this.#dawgs.settings().settings.pauseAll === true;
+        const answer = this.#dawgs.setSettings(params);
+        // Milestone 13: "Pause all" stops a run at work; turned off, messages may start.
+        const after = answer.settings.pauseAll === true;
+        if (after !== before) this.#dawgRuns.pauseAllChanged(after);
+        return answer;
+      },
       "dawg.setPicture": (params) => this.#dawgs.setPicture(params),
       "dawg.picture": (params) => this.#dawgs.picture(params.dawgId),
       "dawg.chats": (params) => ({ chats: this.#dawgChats.list(params) }),
@@ -758,6 +794,8 @@ class Engine implements MockEngine {
       "dawg.send": (params) => this.#dawgRuns.send(params),
       "dawg.runs": (params) => this.#dawgRuns.runs(params),
       "dawg.stop": (params) => this.#dawgRuns.stop(params),
+      // Milestone 13: reports the person has read.
+      "dawg.markRead": (params) => this.#dawgRuns.markRead(params),
       // Milestone 17: a dawg's workspace and its copies, from memory (dawg-workspace.ts).
       "dawg.workspace": (params) => this.#dawgWorkspace.view(params),
       "dawg.clone.make": (params) => this.#dawgWorkspace.make(params),
@@ -788,6 +826,8 @@ class Engine implements MockEngine {
       "autoMode.inspect": (params) => this.#autoModeRules.inspect(params.projectDir),
       "autoMode.critique": (_params, rpc) => this.#autoModeRules.critique(rpc.signal),
       "permission.respond": (params) => {
+        // Phase 6, milestone 13: a run's ask is answered by its id, from any connection.
+        if (this.#dawgRuns.respond(params.sessionId, params.requestId, params.response)) return {};
         // Phase 6, milestone 9: a yes to a dawg's proposal is checked first, and makes it.
         this.#answerProposal(this.#openHere(connection, params.sessionId), params);
         return this.#respond(connection, params, { kind: "permission", response: params.response });
@@ -1068,6 +1108,8 @@ class Engine implements MockEngine {
     if (session.state.turn === null) return false;
     session.player?.stop();
     session.player = null;
+    // Milestone 8: a group chat's member at work stops with its rounds.
+    if (this.#groups.owns(session)) this.#groups.interrupted(session);
     const wasQueued = session.queue !== null;
     session.queue = null;
     interruptTurn(session, this.#clock.now());

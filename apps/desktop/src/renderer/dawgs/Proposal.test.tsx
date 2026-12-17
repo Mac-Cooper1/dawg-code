@@ -214,7 +214,9 @@ describe.each(THEMES)("importing a dawg (%s)", (theme) => {
     const { user, bridge, store } = await dawgsWindow(theme, "five");
     (bridge.dialogs as { chooseFolder: () => Promise<string | null> }).chooseFolder = async () =>
       "/Users/me/Desktop/pepper";
-    await user.click(within(sidebar()).getByRole("button", { name: "New dawg" }));
+    // Milestone 8: the sidebar's New is a menu: a new dawg, or a new group chat.
+    await user.click(within(sidebar()).getByRole("button", { name: "New" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^New dawg/ }));
     await user.click(await screen.findByRole("button", { name: "Import a dawg…" }));
     expect(
       await within(main()).findByRole("heading", { name: "Import a dawg" }),

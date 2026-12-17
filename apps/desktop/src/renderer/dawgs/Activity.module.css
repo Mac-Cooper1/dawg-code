@@ -1,0 +1,514 @@
+/* A dawg's Activity view (Phase 6, milestone 13; mockup .runs, .rnb, .rmk, .rnt, .rns, .udot, .rvh,
+   .rvk, .rvt, .rvm, .rpt, .rpb, .rpa, .rpd, .rpl, .endn): its runs on the left, the one that shows
+   on the right, its header and report card above its transcript. */
+
+.activity {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 324px minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px;
+  color: var(--ink-3);
+  text-align: center;
+  text-wrap: pretty;
+}
+
+.empty p {
+  max-width: 420px;
+  margin: 0;
+}
+
+/* The runs. */
+
+.runs {
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 8px 18px;
+  border-right: 1px solid var(--line);
+}
+
+.group {
+  margin-top: 10px;
+}
+
+.day {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  margin: 0;
+  padding: 0 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 26px 8px 8px;
+  border-radius: 8px;
+  color: var(--ink);
+  text-align: left;
+  font-size: var(--text);
+}
+
+.row:hover {
+  background: var(--hover);
+}
+
+.row[data-on="true"] {
+  background: var(--active);
+}
+
+.rowMark {
+  width: 16px;
+  height: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.rowText {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rowTitle {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.row[data-unread="true"] .rowTitle {
+  font-weight: 650;
+}
+
+.rowSub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.word {
+  color: var(--ink-2);
+}
+
+.word[data-tone="need"] {
+  color: var(--amber);
+  font-weight: 500;
+}
+
+.word[data-tone="failed"] {
+  color: var(--red);
+  font-weight: 500;
+}
+
+/* On the fill of a hovered or open run, amber and red take some ink to stay readable
+   (styles/contrast.test.ts checks the mix). */
+.row:hover .word[data-tone="need"],
+.row[data-on="true"] .word[data-tone="need"] {
+  color: color-mix(in srgb, var(--amber) 75%, var(--ink));
+}
+
+.row:hover .word[data-tone="failed"],
+.row[data-on="true"] .word[data-tone="failed"] {
+  color: color-mix(in srgb, var(--red) 75%, var(--ink));
+}
+
+.dot {
+  position: absolute;
+  top: 14px;
+  right: 10px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+
+/* A run's mark: a shape for each, so colour is never the only sign. */
+
+.mark {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.mark[data-mark="work"]::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--acc-text);
+  border-right-color: transparent;
+  animation: spin 0.9s linear infinite;
+}
+
+.mark[data-mark="need"] {
+  background: var(--amber);
+  color: var(--on-amber);
+}
+
+.mark[data-mark="need"]::after {
+  content: "!";
+}
+
+.mark[data-mark="queue"]::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1.5px dashed var(--ink-3);
+}
+
+.mark[data-mark="fin"]::after {
+  content: "";
+  width: 8px;
+  height: 4.5px;
+  border: solid var(--green);
+  border-width: 0 0 2px 2px;
+  transform: translateY(-1px) rotate(-45deg);
+}
+
+.mark[data-mark="err"] {
+  background: var(--red);
+  color: var(--on-red);
+  font-size: 11px;
+}
+
+.mark[data-mark="err"]::after {
+  content: "\00D7";
+}
+
+.mark[data-mark="lim"] {
+  box-sizing: border-box;
+  border: 1.5px solid var(--ink-2);
+}
+
+.mark[data-mark="lim"]::after {
+  content: "";
+  width: 7px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--ink-2);
+}
+
+.mark[data-mark="stp"]::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: var(--ink-3);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark[data-mark="work"]::after {
+    animation: none;
+  }
+}
+
+/* The run that shows: its header and report above, its transcript under them. */
+
+.shown {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+}
+
+.pane {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.top {
+  flex: none;
+  max-height: 60%;
+  overflow: auto;
+  padding: 22px 32px 6px;
+}
+
+.topColumn {
+  max-width: var(--transcript-max-width);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cause {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.titleRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta[data-tone="need"] {
+  color: var(--amber);
+  font-weight: 500;
+}
+
+/* The report card. */
+
+.report {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+
+.band {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  margin: 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.band b {
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.band[data-outcome="finished"] b {
+  color: var(--green);
+}
+
+.band[data-outcome="needs-you"] {
+  background: var(--amber-bg);
+  border-bottom-color: transparent;
+  color: var(--amber);
+}
+
+.band[data-outcome="needs-you"] b {
+  color: var(--amber);
+}
+
+.band[data-outcome="failed"] {
+  background: var(--red-bg);
+  border-bottom-color: transparent;
+  color: var(--red);
+}
+
+.band[data-outcome="failed"] b {
+  color: var(--red);
+}
+
+.answer {
+  padding: 14px 18px 2px;
+  font-size: 14px;
+  line-height: 1.62;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.answer p {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+}
+
+.left {
+  display: grid;
+  grid-template-columns: 164px minmax(0, 1fr);
+  margin: 4px 0 0;
+  border-top: 1px solid var(--line);
+}
+
+.left dt {
+  padding: 12px 0 0 18px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+  border-top: 1px solid var(--line);
+}
+
+.left dd {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 40px;
+  margin: 0;
+  padding: 7px 14px 7px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.left dt:first-of-type,
+.left dd:first-of-type {
+  border-top: 0;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.file svg {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.file code {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.line {
+  display: block;
+  min-height: 22px;
+  text-wrap: pretty;
+}
+
+.muted {
+  color: var(--ink-3);
+}
+
+.note {
+  align-self: center;
+  margin: 8px auto;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+.transcript {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Review (the approved design): a remembered line with Undo; an unanswered one with its grant. */
+.lineRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.lineRow .line {
+  flex: 1;
+  min-width: 0;
+}
+
+.line[data-undone="true"] {
+  text-decoration: line-through;
+  color: var(--ink-3);
+}
+
+.lineBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.offer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.given {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.problem {
+  font-size: var(--text-xs);
+  color: var(--red);
+}

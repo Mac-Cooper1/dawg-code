@@ -26,6 +26,7 @@ import {
   TaskItemSchema,
   UsageSchema,
 } from "./common.ts";
+import * as dawgActivity from "./dawg-activity.ts";
 import * as dawgGrants from "./dawg-grants.ts";
 import * as dawgGroups from "./dawg-groups.ts";
 import * as dawgMemory from "./dawg-memory.ts";
@@ -675,6 +676,8 @@ export const methods = {
   "dawg.send": dawgRuns.DawgSendMethod,
   "dawg.runs": dawgRuns.DawgRunsMethod,
   "dawg.stop": dawgRuns.DawgStopMethod,
+  // Phase 6, milestone 13: reports the person has read (dawg-activity.ts).
+  "dawg.markRead": dawgActivity.DawgMarkReadMethod,
   // Phase 6, milestone 17: a dawg's workspace and its copies of repositories (dawg-workspace.ts).
   "dawg.workspace": dawgWorkspace.DawgWorkspaceMethod,
   "dawg.clone.make": dawgWorkspace.DawgCloneMakeMethod,

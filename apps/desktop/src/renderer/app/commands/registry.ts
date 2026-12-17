@@ -12,7 +12,9 @@ import {
   PROJECT_URL,
   type ToolCallDisplay,
 } from "../../../shared/bridge.ts";
+import { GROUP_WORDS } from "../../dawgs/group-words.ts";
 import { ROSTER_SEARCH_ID } from "../../dawgs/ids.ts";
+import { REPORT_WORDS } from "../../dawgs/report-words.ts";
 import { WORDS as DAWG_WORDS } from "../../dawgs/words.ts";
 import { openExportDiagnostics } from "../../diagnostics/open.ts";
 import { shortenPath } from "../../lib/format.ts";
@@ -75,6 +77,20 @@ function forSession(state: AppStore, check?: (id: SessionId) => Availability): A
   // Phase 6: the Dawgs side with no chat on screen has no session to speak of.
   if (id === null) return state.layout.view === "sessions" ? "Select a session first" : false;
   return check ? check(id) : true;
+}
+
+/** Phase 6, milestone 8: a group chat's conversation, which refuses a session's own changes. */
+function isGroupChat(state: AppStore, id: SessionId): boolean {
+  return state.sessions[id]?.summary.group !== undefined;
+}
+
+/**
+ * Milestone 8 (review): for actions on a session's own conversation (its mode, model, title,
+ * checkpoints, compacting, deleting), which the engine refuses on a group chat. Its own menu
+ * deletes it.
+ */
+function forOwnSession(state: AppStore, check?: (id: SessionId) => Availability): Availability {
+  return forSession(state, (id) => (isGroupChat(state, id) ? false : (check?.(id) ?? true)));
 }
 
 /** Phase 6: for actions that make no sense in a chat with a dawg. */
@@ -331,7 +347,7 @@ const THIS_SESSION: Command[] = [
     group: "This session",
     keywords: ["/compact", "context", "summarise", "summarize", "free"],
     when: (state) =>
-      forSession(
+      forOwnSession(
         state,
         (id) => !(selectComposer(state, id)?.context?.compacting ?? false) || "Already compacting",
       ),
@@ -343,7 +359,7 @@ const THIS_SESSION: Command[] = [
     group: "This session",
     keywords: ["/rewind", "undo", "checkpoint", "restore", "go back", "esc twice"],
     when: (state) =>
-      forSession(state, (id) => {
+      forOwnSession(state, (id) => {
         const status = selectComposer(state, id)?.status;
         return status === "idle" || status === "error" || "Wait for the turn to end";
       }),
@@ -364,7 +380,7 @@ const THIS_SESSION: Command[] = [
     title: "Rename the session…",
     group: "This session",
     keywords: ["title"],
-    when: (state) => forSession(state),
+    when: (state) => forOwnSession(state),
     run: onSession((id, { palette }) => palette.rename(id)),
   },
   {
@@ -396,7 +412,7 @@ const THIS_SESSION: Command[] = [
     title: "Delete the session…",
     group: "This session",
     keywords: ["remove", "trash"],
-    when: (state) => forSession(state),
+    when: (state) => forOwnSession(state),
     run: onSession((id, { palette }) => palette.confirmDelete(id)),
   },
 ];
@@ -448,6 +464,41 @@ const DAWGS: Command[] = [
     when: afterFirstRun,
     run: ({ actions }) => run(actions.importDawg()),
   },
+  // Phase 6, milestone 13: "Pause all", and back.
+  {
+    id: "dawgs.pause-all",
+    title: REPORT_WORDS.pauseAllDawgs,
+    group: "Dawgs",
+    keywords: ["stop", "runs", "hold", "helpers"],
+    // Review: with Dawgs settings that cannot be read, why it cannot be changed.
+    when: (state) =>
+      isFirstRun(state) || state.dawgs.activity.pauseAll !== false
+        ? false
+        : (state.dawgs.activity.settingsProblem ?? true),
+    run: ({ actions }) => run(actions.setPauseAll(true)),
+  },
+  {
+    id: "dawgs.resume-all",
+    title: REPORT_WORDS.resumeAllDawgs,
+    group: "Dawgs",
+    keywords: ["start", "runs", "unpause", "helpers"],
+    when: (state) =>
+      isFirstRun(state) || state.dawgs.activity.pauseAll !== true
+        ? false
+        : (state.dawgs.activity.settingsProblem ?? true),
+    run: ({ actions }) => run(actions.setPauseAll(false)),
+  },
+  // Phase 6, milestone 8: a new group chat, once there are two dawgs to put in it.
+  {
+    id: "dawgs.newGroup",
+    title: GROUP_WORDS.commandNew,
+    group: "Dawgs",
+    keywords: ["group chat", "team", "together", "conversation"],
+    when: (state) =>
+      afterFirstRun(state) === true &&
+      (Object.keys(state.dawgs.dawgs).length >= 2 || GROUP_WORDS.newGroupNeedsTwo),
+    run: ({ actions }) => actions.newGroup(),
+  },
   {
     id: "dawgs.search",
     title: DAWG_WORDS.search,
@@ -474,9 +525,27 @@ const DAWGS: Command[] = [
   },
 ];
 
-/** Phase 6: "Open Rex" for each dawg, in the roster's order. */
+/** Phase 6: "Open Rex" for each dawg, in the roster's order; milestone 8: each group chat first. */
 function dawgCommands(state: AppStore): Command[] {
   if (isFirstRun(state)) return [];
+  const { groups } = state.dawgs.groups;
+  const chats = state.dawgs.groups.made.flatMap((id): Command[] => {
+    const group = groups[id];
+    if (group === undefined) return [];
+    return [
+      {
+        id: `group.open:${id}`,
+        title: GROUP_WORDS.commandOpen(group.name),
+        group: "Dawgs",
+        keywords: ["group chat", "conversation"],
+        run: ({ actions }) => actions.openGroup(id),
+      },
+    ];
+  });
+  return [...chats, ...dawgOpenCommands(state)];
+}
+
+function dawgOpenCommands(state: AppStore): Command[] {
   return rosterOrder(state.dawgs).flatMap((id): Command[] => {
     const dawg = state.dawgs.dawgs[id];
     if (dawg === undefined) return [];
@@ -519,7 +588,7 @@ const COMPOSER: Command[] = [
     group: "Composer",
     keywords: ["mode", "permission", "next mode", "shift tab"],
     shortcut: handledIn("composer", key("Tab", { shift: true })),
-    when: (state) => forSession(state),
+    when: (state) => forOwnSession(state),
     run: onSession((id, { actions }) => run(actions.cycleMode(id))),
   },
   ...MODE_ORDER.map(
@@ -532,8 +601,9 @@ const COMPOSER: Command[] = [
         const id = currentSessionId(state);
         return id !== null && selectComposer(state, id)?.mode === mode;
       },
-      // Phase 6: a dawg never works in bypassPermissions mode.
-      when: (state) => (mode === "bypassPermissions" ? forCodingSession(state) : forSession(state)),
+      // Phase 6: a dawg never works in bypassPermissions mode; a group chat has no mode.
+      when: (state) =>
+        mode === "bypassPermissions" ? forCodingSession(state) : forOwnSession(state),
       run: onSession((id, { actions }) => run(actions.setMode(id, mode))),
     }),
   ),
@@ -1166,7 +1236,8 @@ function projectCommands(state: AppStore): Command[] {
 /** "Model: …" for each model that can run, for the session the window shows. */
 function modelCommands(state: AppStore): Command[] {
   const id = currentSessionId(state);
-  if (id === null) return [];
+  // Milestone 8: a group chat calls no model of its own.
+  if (id === null || isGroupChat(state, id)) return [];
   const current = selectComposer(state, id)?.model.id ?? null;
   return state.models.map((model) => ({
     id: `model:${model.id}`,
@@ -1181,7 +1252,8 @@ function modelCommands(state: AppStore): Command[] {
 /** "Effort: high" for each level the session's model reports, and its default. */
 function effortCommands(state: AppStore): Command[] {
   const id = currentSessionId(state);
-  const effort = id === null ? null : (selectComposer(state, id)?.effort ?? null);
+  const effort =
+    id === null || isGroupChat(state, id) ? null : (selectComposer(state, id)?.effort ?? null);
   if (!effort || effort.levels.length === 0) return [];
   const levels: (string | null)[] = [null, ...effort.levels];
   return levels.map((level) => ({

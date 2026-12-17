@@ -7,6 +7,7 @@ import { type DawgsState, rosterOrder, shownChat } from "../state/dawgs.ts";
 import { createKeyedMemo, stable } from "../state/memo.ts";
 import { selectSessionTitleBar } from "../state/selectors.ts";
 import type { AppStore, TitleBarView } from "../state/types.ts";
+import type { GroupEntry } from "./GroupRows.tsx";
 import { STATE_NAMES, WORDS } from "./words.ts";
 
 /** One line of the roster: a dawg, or a folder that cannot be read. */
@@ -16,17 +17,74 @@ export type RosterEntry =
 
 const rosterMemo = createKeyedMemo<readonly RosterEntry[]>(2);
 
-/** Every dawg in the person's order. */
+/**
+ * Milestone 13: a dawg under "Pause all": nothing of it starts by itself, so it shows paused, but
+ * for what waits on the person (an ask stays open) and a chat the person has at work.
+ */
+export function underPauseAll(dawg: Dawg, pauseAll: boolean | null): Dawg {
+  if (pauseAll !== true || dawg.state === "needs-you" || dawg.state === "working") return dawg;
+  return dawg.state === "paused" ? dawg : { ...dawg, state: "paused", stateDetail: null };
+}
+
+const pausedMemo = new WeakMap<Dawg, Dawg>();
+
+/** Every dawg in the person's order; under "Pause all", shown paused (`underPauseAll`). */
 export function selectRoster(state: Pick<AppStore, "dawgs">): readonly RosterEntry[] {
   const { dawgs, unreadable, made, order } = state.dawgs;
-  return rosterMemo.get("roster", [dawgs, unreadable, made, order], () =>
+  const { pauseAll } = state.dawgs.activity;
+  const shown = (dawg: Dawg) => {
+    if (pauseAll !== true) return dawg;
+    let paused = pausedMemo.get(dawg);
+    if (paused === undefined) {
+      paused = underPauseAll(dawg, pauseAll);
+      pausedMemo.set(dawg, paused);
+    }
+    return paused;
+  };
+  return rosterMemo.get("roster", [dawgs, unreadable, made, order, pauseAll], () =>
     rosterOrder({ made, order }).flatMap((id): RosterEntry[] => {
-      const dawg = dawgs[id];
+      const found = dawgs[id];
+      const dawg = found === undefined ? undefined : shown(found);
       if (dawg !== undefined) return [{ kind: "dawg", id, dawg }];
       const broken = unreadable[id];
       return broken === undefined ? [] : [{ kind: "unreadable", id, dawg: broken }];
     }),
   );
+}
+
+const groupsMemo = createKeyedMemo<readonly GroupEntry[]>(2);
+
+/** Milestone 8: every group chat, in the order they were made. */
+export function selectGroupEntries(state: Pick<AppStore, "dawgs">): readonly GroupEntry[] {
+  const { groups, unreadable, made } = state.dawgs.groups;
+  return groupsMemo.get("groups", [groups, unreadable, made], () =>
+    made.flatMap((id): GroupEntry[] => {
+      const group = groups[id];
+      if (group !== undefined) return [{ kind: "group", id, group }];
+      const broken = unreadable[id];
+      return broken === undefined ? [] : [{ kind: "unreadable", id, group: broken }];
+    }),
+  );
+}
+
+const namesMemo = createKeyedMemo<Readonly<Record<string, string>>>(2);
+
+/** Milestone 8: each dawg's name by its id, for what names the members of a group chat. */
+export function selectNames(state: Pick<AppStore, "dawgs">): Readonly<Record<string, string>> {
+  const { dawgs } = state.dawgs;
+  return namesMemo.get("names", [dawgs], () =>
+    Object.fromEntries(Object.values(dawgs).map(({ id, name }) => [id, name])),
+  );
+}
+
+/** Milestone 8: the group chats whose name holds what was typed. */
+export function matchingGroups(
+  entries: readonly GroupEntry[],
+  search: string,
+): readonly GroupEntry[] {
+  const query = search.trim().toLowerCase();
+  if (query === "") return entries;
+  return entries.filter((entry) => (entry.group.name ?? "").toLowerCase().includes(query));
 }
 
 /** Those whose name or role holds what was typed. */

@@ -1,0 +1,121 @@
+/* The limits on runs (Phase 6, milestone 13; mockup .lms, .lmr, .lmn, .lmv, .lmu): in Settings →
+   Dawgs the defaults, and in About a dawg's own. */
+
+.about {
+  margin-top: 24px;
+}
+
+.heading {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.lead {
+  margin: 0 0 10px;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px 6px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.row:first-child {
+  border-top: 0;
+}
+
+.label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.name {
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.row[data-own="true"] .name {
+  font-weight: 600;
+}
+
+.note {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.input {
+  width: 96px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.input:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: 1px;
+}
+
+.unit {
+  width: 44px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.reset {
+  min-width: 0;
+}
+
+.problem {
+  grid-column: 1 / -1;
+  margin: 4px 0 2px;
+  font-size: var(--text-xs);
+  color: var(--red);
+}
+
+.foot {
+  margin: 8px 0 0;
+  font-size: var(--text-xs);
+  color: var(--ink-3);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--acc-text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

@@ -61,11 +61,18 @@ function savedDawgsOf({ layout, ui, dawgs = NO_DAWGS }: Remembered): SavedDawgs 
     page: open?.page ?? "chat",
     chatId: open === null || dawgs.mainChats[open.dawgId] === open.chatId ? null : open.chatId,
     chatOwners: Object.fromEntries(unsent),
+    // Milestone 8: a group chat's page.
+    groupId: place.kind === "group" ? place.groupId : null,
   };
 }
 
 function restoreDawgs(saved: SavedDawgs | undefined): Pick<Layout, "view" | "back" | "dawgs"> {
   const side = saved?.shown === true ? "dawgs" : "sessions";
+  // Milestone 8: a group chat's page, its conversation opened again when it shows.
+  if (saved?.groupId != null) {
+    const place = { kind: "group", groupId: saved.groupId, sessionId: null } as const;
+    return { view: side, back: side, dawgs: { ...ALL_DAWGS, place } };
+  }
   if (saved === undefined || saved.dawgId === null) {
     return { view: side, back: side, dawgs: ALL_DAWGS };
   }
@@ -201,7 +208,19 @@ export function applyWindowState(
       { ...state.ui, seenSeq: { ...saved.seenSeq, ...state.ui.seenSeq } },
       saved.composers,
     ),
-    dawgs: { ...dawgs, chatOwners: { ...saved.dawgs?.chatOwners, ...dawgs.chatOwners } },
+    dawgs: {
+      ...dawgs,
+      chatOwners: { ...saved.dawgs?.chatOwners, ...dawgs.chatOwners },
+      // Milestone 13: main saved a run to show (a notification clicked with no window open).
+      ...(saved.dawgs?.runId !== undefined && saved.dawgs.dawgId !== null
+        ? {
+            activity: {
+              ...dawgs.activity,
+              open: { ...dawgs.activity.open, [saved.dawgs.dawgId]: saved.dawgs.runId },
+            },
+          }
+        : {}),
+    },
   };
 }
 

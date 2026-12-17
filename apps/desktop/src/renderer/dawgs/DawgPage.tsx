@@ -4,22 +4,26 @@ import { run } from "../app/run.ts";
 import pill from "../composer/Composer.module.css";
 import { TONE_CLASS } from "../composer/ModeMenu.tsx";
 import { MODE_INFO } from "../lib/modes.ts";
+import { unreadCount } from "../state/dawg-activity.ts";
 import { DAWG_PAGES, type DawgPage as Page } from "../state/dawgs.ts";
 import { useActions, useAppStore } from "../state/store.ts";
 import { Icon } from "../ui/index.ts";
 import { About } from "./About.tsx";
+import { ActivityView } from "./ActivityView.tsx";
 import { ChatsMenu } from "./ChatsMenu.tsx";
 import { ChatView } from "./ChatView.tsx";
 import styles from "./DawgPage.module.css";
 import { DawgPicture } from "./DawgPicture.tsx";
 import { MemoryView } from "./MemoryView.tsx";
 import { ModeMenu } from "./ModeMenu.tsx";
+import { REPORT_WORDS } from "./report-words.ts";
 import { stateLine, toneOf } from "./select.ts";
 import { WorkspaceView } from "./WorkspaceView.tsx";
 import { STATE_NAMES, WORDS } from "./words.ts";
 
 const PAGE_NAMES: Readonly<Record<Page, string>> = {
   chat: WORDS.chat,
+  activity: REPORT_WORDS.activity,
   workspace: WORDS.workspace,
   memory: WORDS.memory,
   about: WORDS.about,
@@ -36,6 +40,8 @@ export function DawgPage(props: { dawg: Dawg; page: Page; chatId: string | null 
     return store.sessions[chatId]?.summary.title ?? WORDS.untitledChat;
   });
   const line = state === "paused" ? WORDS.pausedLine : (stateLine(dawg) ?? STATE_NAMES.resting);
+  // Milestone 13: reports to read, counted on the Activity tab.
+  const unread = useAppStore((store) => unreadCount(store.dawgs.runs[id]));
   return (
     <Tabs.Root
       className={styles.page}
@@ -70,9 +76,23 @@ export function DawgPage(props: { dawg: Dawg; page: Page; chatId: string | null 
                 data-on={on ? "true" : undefined}
                 role="presentation"
               >
-                <Tabs.Trigger value={one} className={styles.trigger} data-chats={chats}>
+                <Tabs.Trigger
+                  value={one}
+                  className={styles.trigger}
+                  data-chats={chats}
+                  aria-label={
+                    one === "activity" && unread > 0
+                      ? `${PAGE_NAMES[one]}, ${REPORT_WORDS.toRead(unread)}`
+                      : undefined
+                  }
+                >
                   {PAGE_NAMES[one]}
                   {chats && chatTitle !== null && <span className={styles.chat}>{chatTitle}</span>}
+                  {one === "activity" && unread > 0 && (
+                    <span className={styles.count} aria-hidden="true">
+                      {unread}
+                    </span>
+                  )}
                 </Tabs.Trigger>
                 {chats && <ChatsMenu dawg={dawg} chatId={chatId} />}
               </div>
@@ -103,7 +123,11 @@ export function DawgPage(props: { dawg: Dawg; page: Page; chatId: string | null 
         </div>
       </div>
       <Tabs.Content value="chat" className={styles.view} tabIndex={-1}>
+        <WaitingRun dawg={dawg} />
         <ChatView dawg={dawg} chatId={chatId} />
+      </Tabs.Content>
+      <Tabs.Content value="activity" className={styles.view} tabIndex={-1}>
+        <ActivityView key={id} dawg={dawg} />
       </Tabs.Content>
       <Tabs.Content value="workspace" className={styles.view} tabIndex={-1}>
         <WorkspaceView key={id} dawg={dawg} />
@@ -115,5 +139,31 @@ export function DawgPage(props: { dawg: Dawg; page: Page; chatId: string | null 
         <About key={id} dawg={dawg} />
       </Tabs.Content>
     </Tabs.Root>
+  );
+}
+
+/**
+ * Milestone 13: above a chat, a strip to any run of the dawg's that waits on the person, which is
+ * answered in its own transcript.
+ */
+function WaitingRun(props: { dawg: Dawg }) {
+  const { dawg } = props;
+  const actions = useActions();
+  const waiting = useAppStore((store) =>
+    Object.values(store.dawgs.runs[dawg.id] ?? {}).find((run) => run.status === "waiting"),
+  );
+  if (waiting === undefined) return null;
+  const why = dawg.state === "needs-you" ? dawg.stateDetail : null;
+  return (
+    <div className={styles.strip} role="status">
+      <span className={styles.stripText}>{REPORT_WORDS.strip(dawg.name, why)}</span>
+      <button
+        type="button"
+        className={styles.stripButton}
+        onClick={() => actions.openRun(dawg.id, waiting.runId)}
+      >
+        {REPORT_WORDS.openRun}
+      </button>
+    </div>
   );
 }

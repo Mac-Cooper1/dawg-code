@@ -20,6 +20,7 @@ import {
   type DawgList,
   type DawgPicture,
   type DawgProposal,
+  type DawgRunBudgets,
   type DawgRunInfo,
   type DawgStartingRole,
   dawgHandleFromName,
@@ -33,6 +34,15 @@ import {
 } from "@dawg/protocol";
 import { HEAD_NAMES, headName } from "../dawgs/heads.ts";
 import { TOOL_GROUPS, withGroup } from "../dawgs/tools.ts";
+import type { ActivityState } from "./dawg-activity.ts";
+import {
+  applyGroupEvent,
+  applyGroupList,
+  type GroupsState,
+  groupsNeedingPerson,
+  isGroupEvent,
+  NO_GROUPS,
+} from "./dawg-groups.ts";
 import { type MemoryState, NO_MEMORY, withoutDawg } from "./dawg-memory.ts";
 import { NO_WORKSPACES, type WorkspaceState, withoutWorkspace } from "./dawg-workspace.ts";
 import type { Layout } from "./types.ts";
@@ -41,8 +51,8 @@ import type { Layout } from "./types.ts";
 // Where the tab is
 // ---------------------------------------------------------------------------------------------
 
-export const DAWG_PAGES = ["chat", "workspace", "memory", "about"] as const;
-/** The views of a dawg's page. Activity and the others come with their milestones. */
+export const DAWG_PAGES = ["chat", "activity", "workspace", "memory", "about"] as const;
+/** The views of a dawg's page. Milestone 13: Activity; milestone 17: Workspace; Jobs comes with its own. */
 export type DawgPage = (typeof DAWG_PAGES)[number];
 
 export type DawgPlace =
@@ -50,6 +60,13 @@ export type DawgPlace =
   | { kind: "new" }
   /** Milestone 9: a dawg read from a folder, on its card (`DawgsState.importing`). */
   | { kind: "import" }
+  /** Milestone 8: the form for a new group chat (`GroupsState.form`). */
+  | { kind: "newGroup" }
+  /**
+   * Milestone 8: a group chat's page, and its conversation once it is open here. Null while it is
+   * being opened, as a dawg's chat is.
+   */
+  | { kind: "group"; groupId: string; sessionId: SessionId | null }
   | {
       kind: "dawg";
       dawgId: string;
@@ -71,9 +88,13 @@ export function sideShown(layout: Pick<Layout, "view" | "back">): "sessions" | "
   return layout.view === "settings" ? layout.back : layout.view;
 }
 
-/** The chat on screen on the Dawgs side: the open dawg's, while its Chat view shows. */
+/**
+ * The chat on screen on the Dawgs side: the open dawg's, while its Chat view shows, or the group
+ * chat's conversation (milestone 8).
+ */
 export function shownChat(layout: Pick<Layout, "dawgs">): SessionId | null {
   const { place } = layout.dawgs;
+  if (place.kind === "group") return place.sessionId;
   return place.kind === "dawg" && place.page === "chat" ? place.chatId : null;
 }
 
@@ -176,6 +197,8 @@ export interface DawgDetails {
   problem: string | null;
   /** What it may touch beside its own folder. Null from an engine without grants. */
   grants?: DawgGrants | null;
+  /** Milestone 13: its own limits on runs; the others are the Dawgs settings' defaults. */
+  budgets?: DawgRunBudgets;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -339,6 +362,8 @@ export interface DawgsState {
   memory: MemoryState;
   /** The person's own MCP servers, which a dawg may be granted. Null until read for About. */
   servers: readonly string[] | null;
+  /** Milestone 8: the group chats on the roster, and the form for a new one. */
+  groups: GroupsState;
   /**
    * Milestone 12: each dawg's runs the engine told of while the window watched, the latest of
    * each by its id, for the Activity view (milestone 13) to begin from.
@@ -346,6 +371,8 @@ export interface DawgsState {
   runs: Readonly<Record<string, Readonly<Record<string, DawgRunInfo>>>>;
   /** Milestone 17: what each dawg's Workspace view has read, and the person's acts there. */
   workspace: WorkspaceState;
+  /** Milestone 13: the Activity view: which runs were listed, the one shown, transcripts. */
+  activity: ActivityState;
 }
 
 export const NO_DAWGS: DawgsState = {
@@ -369,8 +396,18 @@ export const NO_DAWGS: DawgsState = {
   forGood: null,
   memory: NO_MEMORY,
   servers: null,
+  groups: NO_GROUPS,
   runs: {},
   workspace: NO_WORKSPACES,
+  // As dawg-activity.ts's `NO_ACTIVITY`, which this module cannot import: it reads the reducer.
+  activity: {
+    listed: {},
+    open: {},
+    transcripts: {},
+    pauseAll: null,
+    settingsProblem: null,
+    defaults: null,
+  },
 };
 
 function byRunId(list: readonly DawgRunInfo[]): Record<string, DawgRunInfo> {
@@ -426,6 +463,11 @@ function forget(state: DawgsState, id: string): DawgsState {
     memory: withoutDawg(state.memory, id),
     runs: without(state.runs, id),
     workspace: withoutWorkspace(state.workspace, id),
+    activity: {
+      ...state.activity,
+      listed: without(state.activity.listed, id),
+      open: without(state.activity.open, id),
+    },
   };
 }
 
@@ -442,6 +484,8 @@ export function applyList(state: DawgsState, list: MethodResult<"dawg.watch">): 
     unreadable,
     made: [...list.dawgs, ...list.unreadable].map(({ id }) => id),
     seqs: list.lastSeqs,
+    // Milestone 8: the group chats, from an engine that has them.
+    groups: applyGroupList(state.groups, list.groups, list.groupLastSeqs),
   };
 }
 
@@ -461,8 +505,11 @@ export function applyDawg(state: DawgsState, dawg: Dawg): DawgsState {
 
 /** One of the roster's events; the same state when it is older than what is known. */
 export function applyRosterEvent(state: DawgsState, event: RosterEvent): DawgsState {
-  // Phase 6, milestone 7: the group chats' events are for the tab's group chats (milestone 8).
-  if (event.event === "dawg.group.updated" || event.event === "dawg.group.removed") return state;
+  // Milestone 8: the group chats' own events, with their own `seq`.
+  if (isGroupEvent(event)) {
+    const groups = applyGroupEvent(state.groups, event);
+    return groups === state.groups ? state : { ...state, groups };
+  }
   const { dawgId, seq } = event.payload;
   if (seq <= (state.seqs[dawgId] ?? 0)) return state;
   if (event.event === "dawg.removed") return forget(state, dawgId);
@@ -528,9 +575,13 @@ export function movedTo(order: readonly string[], id: string, place: number): st
   return [...others.slice(0, at), id, ...others.slice(at)];
 }
 
-/** Dawgs that wait for the person: what the switch counts. */
-export function countNeedingPerson(state: Pick<DawgsState, "dawgs">): number {
-  return Object.values(state.dawgs).filter((dawg) => dawg.state === "needs-you").length;
+/**
+ * Dawgs and group chats that wait for the person: what the switch counts. A dawg's ask in a group
+ * chat is one need, counted once (milestone 8).
+ */
+export function countNeedingPerson(state: Pick<DawgsState, "dawgs" | "groups">): number {
+  const needing = Object.values(state.dawgs).filter((dawg) => dawg.state === "needs-you");
+  return needing.length + groupsNeedingPerson(state.groups, new Set(needing.map(({ id }) => id)));
 }
 
 export function nameOf(state: Pick<DawgsState, "dawgs" | "unreadable">, id: string): string | null {

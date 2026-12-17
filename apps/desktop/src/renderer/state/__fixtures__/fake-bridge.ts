@@ -15,6 +15,7 @@ import {
   type DawgBridge,
   DEFAULT_SETTINGS,
   DEFAULT_WINDOW_STATE,
+  type DawgTarget,
   type DesktopSettings,
   type DesktopSettingsPatch,
   type DirEntry,
@@ -165,6 +166,8 @@ export interface FakeBridge extends DawgBridge {
   readonly badgeCounts: number[];
   /** The person clicks a session's notification: `notifications.onOpenSession` hears it. */
   openSessionFromNotification(sessionId: string): void;
+  /** Milestone 13: the person clicks a dawg's notification: `notifications.onOpenDawg` hears it. */
+  openDawgFromNotification(target: DawgTarget): void;
   /** The settings files behind `permissions`, its writes, and a way to make one fail. */
   readonly fakePermissions: FakePermissions;
   /** The search settings behind `web`. */
@@ -320,6 +323,7 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
   const notificationsShown: NotifyInput[] = [];
   const badgeCounts: number[] = [];
   const openSessionListeners = new Set<(sessionId: string) => void>();
+  const openDawgListeners = new Set<(target: DawgTarget) => void>();
 
   // --- Menus -------------------------------------------------------------------------------
 
@@ -519,6 +523,7 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
         badgeCounts.push(count);
       },
       onOpenSession: (listener) => subscribe(openSessionListeners, listener),
+      onOpenDawg: (listener) => subscribe(openDawgListeners, listener),
     },
     permissions: fakePermissions.api,
     web: fakeWeb.api,
@@ -598,6 +603,9 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
     badgeCounts,
     openSessionFromNotification(sessionId) {
       for (const listener of [...openSessionListeners]) listener(sessionId);
+    },
+    openDawgFromNotification(target) {
+      for (const listener of [...openDawgListeners]) listener(target);
     },
     close() {
       modelManager.dispose();

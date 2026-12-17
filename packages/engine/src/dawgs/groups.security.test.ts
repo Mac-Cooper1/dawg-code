@@ -354,6 +354,8 @@ describe("a member's subagent", () => {
       (e) => e.event === "permission.requested" && e.payload.sessionId === chat.id,
     );
     const request = call.payload.request as { requestId: string };
+    // Milestone 8: the roster knows whose ask it is, so Rex's own row opens the group chat.
+    expect((await h.engine.groups.get(chat.groupId)).asking).toEqual({ id: rex, name: "Rex" });
     chat.respondPermission(request.requestId, { behavior: "allow", scope: "once" });
     const form = await h.waitFor(
       (e) => e.event === "elicitation.requested" && e.payload.sessionId === chat.id,
@@ -361,6 +363,7 @@ describe("a member's subagent", () => {
     // Rex's, by name, though its fork's call raised it; and the roster says Rex asks.
     expect(form.payload.agent).toMatchObject({ agentId: "Rex", agentType: "dawg" });
     expect((await h.engine.groups.get(chat.groupId)).stateDetail).toBe("Rex asks you");
+    expect((await h.engine.groups.get(chat.groupId)).asking).toEqual({ id: rex, name: "Rex" });
     chat.respondElicitation(String(form.payload.requestId), { action: "decline" });
     await h.waitFor((e) => e.event === "turn.finished" && e.payload.turnId === turnId, 20_000);
   });
@@ -449,6 +452,8 @@ describe("a teammate's run that a member hands work to", () => {
     );
     const request = call.payload.request as { requestId: string; askedBy?: { name: string } };
     expect(request.askedBy?.name).toBe("Scout");
+    // Milestone 8: the teammate's, not the member's that handed it the work.
+    expect((await h.engine.groups.get(chat.groupId)).asking).toEqual({ id: scout, name: "Scout" });
     chat.respondPermission(request.requestId, { behavior: "allow", scope: "once" });
     const form = await h.waitFor(
       (e) => e.event === "elicitation.requested" && e.payload.sessionId === chat.id,

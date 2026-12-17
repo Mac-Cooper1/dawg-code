@@ -18,6 +18,8 @@ const IN_A_DAWG = [
   "jobs.json",
   "picture.png",
   "activity.jsonl",
+  // Milestone 13: which reports the person has read.
+  "activity-read.json",
   // Milestone 17: where its copies came from, and so where a branch is brought.
   "clones.json",
 ];
