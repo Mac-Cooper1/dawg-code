@@ -1218,7 +1218,8 @@ function offerOf(pending: PendingRequest, dawgId: string): Offered | null {
   } catch {
     return null;
   }
-  if (hostProblem(host) !== null) return null;
+  // Second look: only the one site fetched, never a wildcard a URL may hold ("https://*.co.uk/").
+  if (host.includes("*") || hostProblem(host) !== null) return null;
   return { dawgId: request.askedBy?.id ?? dawgId, grant: { kind: "host", host } };
 }
 

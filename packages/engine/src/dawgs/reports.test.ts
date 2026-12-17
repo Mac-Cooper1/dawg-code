@@ -265,3 +265,27 @@ describe("what nobody answered (review)", () => {
     ]);
   });
 });
+
+describe("what nobody answered, offered (second look)", () => {
+  it("is only ever the one site fetched: no wildcard, nothing a person could not be granted", async () => {
+    h = await startRuns({ waitMs: 300 });
+    const rex = await h.make();
+    h.mock.addReplies(
+      toolCall("WebFetch", { url: "https://*.co.uk/", prompt: "How?" }),
+      toolCall("WebFetch", { url: "https://*.github.com/x", prompt: "How?" }),
+      toolCall("WebFetch", { url: "http://0x7f.1/", prompt: "How?" }),
+      toolCall("WebFetch", { url: "https://good.example@evil.example/", prompt: "How?" }),
+      text("Went on without them."),
+    );
+    const sent = await h.engine.runner.send(rex, "Read the pages.");
+    const line = await reportOf(h, rex, sent.runId);
+    const offered = (line.report.offers ?? []).map((offer) => offer.grant);
+    for (const grant of offered) {
+      expect(grant.kind === "host" && grant.host.includes("*")).toBe(false);
+    }
+    // The one site whose name stands on its own is offered as itself, and nothing else.
+    expect(offered.every((grant) => grant.kind === "host" && grant.host === "evil.example")).toBe(
+      true,
+    );
+  });
+});

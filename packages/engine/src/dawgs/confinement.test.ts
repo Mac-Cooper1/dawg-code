@@ -399,12 +399,18 @@ describe("a folder a dawg may be granted", () => {
 });
 
 describe("a host a dawg may be granted", () => {
-  it.each(["arxiv.org", "*.arxiv.org", "api.github.com", "xn--bcher-kva.example"])(
-    "takes %s",
-    (host) => {
-      expect(hostProblem(host)).toBeNull();
-    },
-  );
+  it.each([
+    "arxiv.org",
+    "*.arxiv.org",
+    "api.github.com",
+    "xn--bcher-kva.example",
+    // Milestone 13 (second look): under a shared suffix, a site's own domain.
+    "*.bbc.co.uk",
+    "*.example.com.au",
+    "co.uk.example.com",
+  ])("takes %s", (host) => {
+    expect(hostProblem(host)).toBeNull();
+  });
 
   it.each([
     ["127.0.0.1", "address"],
@@ -418,6 +424,12 @@ describe("a host a dawg may be granted", () => {
     ["db.internal", "private"],
     ["router", "private"],
     ["*.com", "private"],
+    // Milestone 13 (second look): a wildcard over a suffix many owners share.
+    ["*.co.uk", "many owners share"],
+    ["*.com.au", "many owners share"],
+    ["*.co.jp", "many owners share"],
+    ["*.com.br", "many owners share"],
+    ["*.CO.UK".toLowerCase(), "many owners share"],
     ["exa mple.com", "not a host name"],
     ["*", "not a host name"],
     ["a..b.com", "not a host name"],

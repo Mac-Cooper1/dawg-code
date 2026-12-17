@@ -355,6 +355,9 @@ export const GRANTS = {
     "That is not a host name. Give a name like example.com, or *.example.com for every name under it.",
   hostPrivate:
     "That is this Mac or a name on a private network, which a dawg is never granted. Give a name like example.com.",
+  /** Milestone 13 (second look): a wildcard over a suffix many owners share. */
+  hostShared:
+    "That wildcard covers a suffix many owners share, so it would open every site under it. Give a site's own name, like *.example.co.uk.",
   noSuchServer: (server: string) =>
     `You have no MCP server called ${visibleLine(server, 80)} in ~/.dawg/mcp.json. A dawg can use only a server you set up for yourself there.`,
   // What a grant means, said when it is given.
