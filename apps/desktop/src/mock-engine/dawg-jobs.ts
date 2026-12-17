@@ -125,6 +125,19 @@ export function nextMockFire(cron: MockCron, after: number): number | null {
 
 const two = (value: number) => String(value).padStart(2, "0");
 
+/** The last time before `before` the schedule was due, within a week and a day; null if none. */
+export function previousMockFire(text: string, before: number): number | null {
+  const cron = parseMockCron(text);
+  if (cron === null) return null;
+  let last: number | null = null;
+  let at = nextMockFire(cron, before - 8 * 24 * 60 * 60_000);
+  while (at !== null && at < before) {
+    last = at;
+    at = nextMockFire(cron, at);
+  }
+  return last;
+}
+
 /** The schedule in words, as the engine says the common ones: "every Monday at 09:00". */
 export function mockSchedule(text: string): string {
   const parts = text.trim().split(/\s+/);
@@ -460,7 +473,8 @@ export class MockDawgJobs {
         madeIn?: DawgJob["madeIn"];
       },
       last: {
-        ago: number;
+        /** How long after its time it ran: 0 on time. */
+        late: number;
         report: Partial<DawgRunReport> & Pick<DawgRunReport, "outcome">;
         missed?: number;
       } | null,
@@ -471,9 +485,12 @@ export class MockDawgJobs {
       kept.createdAt = now - fields.madeDaysAgo * day;
       if (last !== null) {
         const job = { id: kept.id, name: kept.name, schedule: kept.schedule };
-        const run = ended(dawgId, fields.prompt, job, now - last.ago, last.report);
+        // When it was last due, and ran.
+        const due = previousMockFire(fields.cron, now) ?? now - day;
+        const at = Math.min(due + last.late, now - 60_000);
+        const run = ended(dawgId, fields.prompt, job, at, last.report);
         kept.lastRunId = run.runId;
-        if (last.missed !== undefined) kept.caughtUp = { missed: last.missed, at: now - last.ago };
+        if (last.missed !== undefined) kept.caughtUp = { missed: last.missed, at };
       }
     };
     add(
@@ -487,7 +504,7 @@ export class MockDawgJobs {
         madeIn: { sessionId: "s-weekly-checks", title: "Weekly checks" },
       },
       {
-        ago: 2 * day,
+        late: 0,
         report: {
           outcome: "finished",
           answer: "Nothing new that Tally uses. Next week again.",
@@ -506,7 +523,7 @@ export class MockDawgJobs {
         madeDaysAgo: 12,
       },
       {
-        ago: 6 * 60 * 60_000,
+        late: 41 * 60_000,
         report: {
           outcome: "finished",
           answer: "Moved: the notes for 0.9 are written. Stuck: nothing. Needs you: nothing today.",
@@ -526,7 +543,7 @@ export class MockDawgJobs {
         madeDaysAgo: 11,
       },
       {
-        ago: 6 * day,
+        late: 0,
         report: { outcome: "finished", answer: "The draft is in notes/.", tokens: 120_000 },
       },
     );
