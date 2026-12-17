@@ -14,11 +14,13 @@
  * and wake of it, and this record, which every handoff in it reads and changes under its lock:
  * no dawg is handed work twice in one chain, and its handoffs count once, wherever they are made.
  *
- * - `runs`: the runs of its messages, by the session each was given, that have not ended. When
- *   its last one ends, the record goes: what is left of the chain is in the turn that a report
- *   woke, which makes it again with its next handoff that does not wait.
- * - Bounded: as many dawgs and handoffs as a chain may have, `MAX_RECORDS` records at most (the
- *   oldest go first), and none kept past `KEPT_DAYS`.
+ * - `runs`: the runs of its messages that have not ended, each by its dawg and the session it was
+ *   given. When its last one ends, the record goes: what is left of the chain is in the turn that a
+ *   report woke, which makes it again with its next handoff that does not wait.
+ * - Bounded: as many dawgs and handoffs as a chain may have. Third look: a record goes before a
+ *   new one is made only when no run it lists still waits in an inbox or works (its message is
+ *   gone), then past `KEPT_DAYS`, or the oldest past `MAX_RECORDS`; and only under its own lock,
+ *   unchanged since it was looked at. A chain with a run still to come is never dropped.
  * - Read as the records are (./files.ts): bounded, no link followed, checked against a schema.
  *   Written whole and renamed into place, private to the person. The folder is a protected path
  *   (../permissions/dawgs.ts), closed to sandboxed commands (../sandbox/dawgs.ts).
@@ -41,9 +43,17 @@ const RECORD_FILE = /^(c-[0-9a-f]{24})\.json$/;
 const MAX_RECORD_BYTES = 256 * 1024;
 const MAX_RECORDS = 500;
 const KEPT_DAYS = 30;
+/** A record changed this lately is never dropped: its newest run's message may not be left yet. */
+const SETTLING_MS = 60_000;
 const LOCK_WAIT_MS = 10_000;
 
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+const RunSchema = z
+  .object({ dawg: z.string().regex(DAWG_ID_PATTERN), session: z.string().regex(SESSION_ID) })
+  .strict();
+/** One run of a chain's: the dawg whose inbox holds its message, and the session it was given. */
+export type ChainRun = z.infer<typeof RunSchema>;
 
 const ChainRecordSchema = z
   .object({
@@ -53,7 +63,7 @@ const ChainRecordSchema = z
     most: z.number().int().nonnegative().max(DAWG_CHAIN_LIMITS.maxHandoffs),
     handoffs: z.number().int().nonnegative().max(DAWG_CHAIN_LIMITS.maxHandoffs),
     dawgs: z.array(z.string().regex(DAWG_ID_PATTERN)).max(DAWG_CHAIN_LIMITS.maxHandoffs + 1),
-    runs: z.array(z.string().regex(SESSION_ID)).max(DAWG_CHAIN_LIMITS.maxHandoffs),
+    runs: z.array(RunSchema).max(DAWG_CHAIN_LIMITS.maxHandoffs),
     updatedAt: z.number().int().nonnegative(),
   })
   .strict();
@@ -87,13 +97,22 @@ export interface ChainRecordsOptions {
   /** `<data root>/dawgs`. */
   dawgsDir: string;
   now(): number;
+  /**
+   * Third look: the sessions of the messages in a dawg's inbox, waiting or at work; null when it
+   * cannot be read just now (its chains are kept then).
+   */
+  waiting(dawgId: string): Promise<ReadonlySet<string> | null>;
   lockWaitMs?: number;
 }
+
+/** What a change leaves: a record, none (null), or the one there as it is. */
+export type ChainNext = (ChainState & { runs: readonly ChainRun[] }) | null | "unchanged";
 
 export class DawgChainRecords {
   readonly dir: string;
   readonly #dataRoot: string;
   readonly #now: () => number;
+  readonly #waiting: (dawgId: string) => Promise<ReadonlySet<string> | null>;
   readonly #lockWaitMs: number;
   /** One change of a chain at a time in this process; the lock keeps other processes out. */
   readonly #changing = new Map<string, Promise<unknown>>();
@@ -102,6 +121,7 @@ export class DawgChainRecords {
     this.dir = path.join(options.dawgsDir, CHAINS_DIR);
     this.#dataRoot = options.dataRoot;
     this.#now = options.now;
+    this.#waiting = options.waiting;
     this.#lockWaitMs = options.lockWaitMs ?? LOCK_WAIT_MS;
   }
 
@@ -124,10 +144,7 @@ export class DawgChainRecords {
    */
   change<T>(
     id: string,
-    change: (kept: ChainRecord | null) => {
-      next: (ChainState & { runs: readonly string[] }) | null;
-      result: T;
-    },
+    change: (kept: ChainRecord | null) => { next: ChainNext; result: T },
   ): Promise<T> {
     const before = this.#changing.get(id) ?? Promise.resolve();
     const now = before.catch(() => {}).then(() => this.#locked(id, change));
@@ -142,10 +159,7 @@ export class DawgChainRecords {
 
   async #locked<T>(
     id: string,
-    change: (kept: ChainRecord | null) => {
-      next: (ChainState & { runs: readonly string[] }) | null;
-      result: T;
-    },
+    change: (kept: ChainRecord | null) => { next: ChainNext; result: T },
   ): Promise<T> {
     if (!CHAIN_ID_PATTERN.test(id)) throw new Error("That is not a chain's id.");
     if (!(await madeFolder(this.#dataRoot, this.dir))) {
@@ -153,10 +167,12 @@ export class DawgChainRecords {
         "The dawgs' chains cannot be kept: something else is in their folder's place.",
       );
     }
+    let made = false;
     const lock = await this.#lock(id);
     try {
       const kept = await this.read(id);
       const { next, result } = change(kept);
+      if (next === "unchanged") return result;
       if (next === null) {
         await rm(this.#file(id), { force: true });
       } else {
@@ -167,15 +183,17 @@ export class DawgChainRecords {
           most: next.most,
           handoffs: Math.min(next.handoffs, DAWG_CHAIN_LIMITS.maxHandoffs),
           dawgs: [...new Set(next.dawgs)].slice(0, DAWG_CHAIN_LIMITS.maxHandoffs + 1),
-          runs: [...new Set(next.runs)].slice(-DAWG_CHAIN_LIMITS.maxHandoffs),
+          runs: uniqueRuns(next.runs).slice(-DAWG_CHAIN_LIMITS.maxHandoffs),
           updatedAt: this.#now(),
         });
-        if (kept === null) await this.#prune();
         await replaceFile(this.#file(id), `${JSON.stringify(written)}\n`);
+        made = kept === null;
       }
       return result;
     } finally {
       await lock.release();
+      // Third look: with its lock given back, so no two records' locks are ever held at once.
+      if (made) await this.#prune(id).catch(() => {});
     }
   }
 
@@ -197,23 +215,81 @@ export class DawgChainRecords {
     }
   }
 
-  /** Before a new record: those past `KEPT_DAYS` go, and the oldest past `MAX_RECORDS`. */
-  async #prune(): Promise<void> {
+  /**
+   * After a new record (`made`): one whose runs are all gone goes, past `KEPT_DAYS`, or the oldest
+   * past `MAX_RECORDS`. Third look: never one with a run still to come, and only under its lock.
+   */
+  async #prune(made: string): Promise<void> {
     const names = await readdir(this.dir).catch(() => [] as string[]);
-    const records: { file: string; time: number }[] = [];
+    const records: { id: string; kept: ChainRecord | null; time: number }[] = [];
     for (const name of names.slice(0, MAX_RECORDS * 4)) {
-      if (!RECORD_FILE.test(name)) continue;
-      const file = path.join(this.dir, name);
-      const info = await lstat(file).catch(() => null);
-      if (info === null || !info.isFile()) continue;
-      records.push({ file, time: info.mtimeMs });
+      const id = RECORD_FILE.exec(name)?.[1];
+      if (id === undefined || id === made) continue;
+      const info = await lstat(path.join(this.dir, name)).catch(() => null);
+      if (info === null) continue;
+      const kept = await this.read(id);
+      records.push({ id, kept, time: kept?.updatedAt ?? info.mtimeMs });
     }
-    const oldest = this.#now() - KEPT_DAYS * 24 * 60 * 60_000;
+    const now = this.#now();
+    const oldest = now - KEPT_DAYS * 24 * 60 * 60_000;
     records.sort((a, b) => a.time - b.time);
     const over = records.length - (MAX_RECORDS - 1);
-    for (const [index, { file, time }] of records.entries()) {
+    const inboxes = new Map<string, Promise<ReadonlySet<string> | null>>();
+    const waiting = (dawgId: string) => {
+      let read = inboxes.get(dawgId);
+      if (read === undefined) {
+        read = this.#waiting(dawgId).catch(() => null);
+        inboxes.set(dawgId, read);
+      }
+      return read;
+    };
+    for (const [index, { id, kept, time }] of records.entries()) {
       if (index >= over && time >= oldest) continue;
-      await rm(file, { force: true }).catch(() => {});
+      if (now - time < SETTLING_MS) continue;
+      if (kept !== null && (await this.#toCome(kept, waiting))) continue;
+      await this.#drop(id, kept);
     }
   }
+
+  /** Whether a run a record lists still waits in its dawg's inbox, or works. */
+  async #toCome(
+    kept: ChainRecord,
+    waiting: (dawgId: string) => Promise<ReadonlySet<string> | null>,
+  ): Promise<boolean> {
+    for (const run of kept.runs) {
+      const sessions = await waiting(run.dawg);
+      if (sessions === null || sessions.has(run.session)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * A record goes, under its lock, when it is as it was looked at. Never waits for the lock: one
+   * that is busy is at work, and stays.
+   */
+  async #drop(id: string, seen: ChainRecord | null): Promise<void> {
+    let lock: LockHandle;
+    try {
+      lock = await acquireLock(path.join(this.dir, `${id}.lock`), "A chain of handoffs");
+    } catch {
+      return;
+    }
+    try {
+      const now = await this.read(id);
+      const same = seen === null ? now === null : now !== null && now.updatedAt === seen.updatedAt;
+      if (same) await rm(this.#file(id), { force: true });
+    } finally {
+      await lock.release();
+    }
+  }
+}
+
+function uniqueRuns(runs: readonly ChainRun[]): ChainRun[] {
+  const seen = new Set<string>();
+  return runs.filter((run) => {
+    const key = `${run.dawg}/${run.session}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }

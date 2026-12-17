@@ -58,7 +58,7 @@ import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder, RUNS_DIR } from 
 import { checkedGrant, type GrantOptions, giveGrant, takeGrant } from "./grants.ts";
 import type { DawgMemberLink, SpokeEntry } from "./group-member.ts";
 import type { Chain, DawgRunLink, HandoffTeam, RanEntry, RunAccount } from "./handoffs.ts";
-import type { InboxHandoff } from "./inbox.ts";
+import { DawgInbox, type InboxHandoff } from "./inbox.ts";
 import { TeammateLines } from "./line.ts";
 import { logSummary } from "./memory.ts";
 import { DawgMemoryBook } from "./memory-book.ts";
@@ -245,10 +245,24 @@ export class DawgChats implements HandoffTeam {
   constructor(roster: DawgRoster, host: ChatHost) {
     this.#roster = roster;
     this.#host = host;
+    const inbox = new DawgInbox({
+      store: roster.store,
+      dataRoot: host.ctx.storeRoot,
+      now: () => host.ctx.clock(),
+    });
     this.chains = new DawgChainRecords({
       dataRoot: host.ctx.storeRoot,
       dawgsDir: roster.store.dir,
       now: () => host.ctx.clock(),
+      // Third look: a chain is kept while a run it lists is still in its dawg's inbox.
+      waiting: async (dawgId) => {
+        const messages = await inbox.waiting(dawgId);
+        return new Set(
+          messages.flatMap((m) =>
+            m.handoff?.sessionId === undefined ? [] : [m.handoff.sessionId],
+          ),
+        );
+      },
     });
     this.memory = new DawgMemoryBook({
       roster,

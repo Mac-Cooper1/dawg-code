@@ -704,14 +704,14 @@ export class DawgHandoffs {
         // None: nothing of it waits in an inbox now, so the chain here is all of it.
         if (kept === null) {
           add();
-          return { next: null, result: null };
+          return { next: "unchanged", result: null };
         }
         absorb(chain, kept);
         if (chain.dawgs.has(teammate.id)) {
-          return { next: kept, result: HANDOFFS.twice(teammate.name) };
+          return { next: "unchanged", result: HANDOFFS.twice(teammate.name) };
         }
         if (chain.handoffs >= chain.most) {
-          return { next: kept, result: HANDOFFS.tooMany(chain.most) };
+          return { next: "unchanged", result: HANDOFFS.tooMany(chain.most) };
         }
         add();
         return { next: { ...stateOf(chain), runs: kept.runs }, result: null };
@@ -950,7 +950,10 @@ export class DawgHandoffs {
         await records.change(chain.id, (kept) => {
           absorb(chain, kept);
           return {
-            next: { ...stateOf(chain), runs: [...(kept?.runs ?? []), sessionId] },
+            next: {
+              ...stateOf(chain),
+              runs: [...(kept?.runs ?? []), { dawg: teammate.id, session: sessionId }],
+            },
             result: null,
           };
         });
@@ -1574,8 +1577,8 @@ export function releaseRun(
   sessionId: string,
 ): Promise<ChainState | null> {
   return records.change(chainId, (kept) => {
-    if (kept === null) return { next: null, result: null };
-    const runs = kept.runs.filter((run) => run !== sessionId);
+    if (kept === null) return { next: "unchanged", result: null };
+    const runs = kept.runs.filter((run) => run.session !== sessionId);
     return { next: runs.length === 0 ? null : { ...kept, runs }, result: kept };
   });
 }
