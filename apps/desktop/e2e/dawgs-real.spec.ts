@@ -398,7 +398,8 @@ test("nothing runs in a dawg's folder: its chat, its files, its changes, no term
   const dock = page.getByRole("complementary", { name: "Side panes" });
   await expect(dock.getByText("notes.md")).toBeVisible();
   await panes.getByRole("button", { name: /^Changes/ }).click();
-  await expect(dock.getByText("Not for dawgs yet")).toBeVisible();
+  // Milestone 17: a dawg's changes are on branches of its copies, in its Workspace.
+  await expect(dock.getByText("In its Workspace")).toBeVisible();
   // No shell starts there: a prompt that runs git would run the dawg's command as the person.
   await panes.getByRole("button", { name: "Terminal" }).click();
   await expect(

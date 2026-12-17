@@ -279,12 +279,9 @@ export function createWorkspaceRuntime(deps: WorkspaceDeps): WorkspaceRuntime {
         copying: { source: copying.source, busy: true, problem: null },
       }));
       try {
-        const { clone } = await request("dawg.clone.make", { dawgId, source: copying.source });
-        changeDawg(dawgId, (state) => ({
-          ...state,
-          copying: null,
-          picked: { ...state.picked, [clone.name]: clone.current ?? clone.branches[0]?.name ?? "" },
-        }));
+        await request("dawg.clone.make", { dawgId, source: copying.source });
+        // No branch is picked for the person: the copy shows the one with work as it comes.
+        changeDawg(dawgId, (state) => ({ ...state, copying: null }));
         await readWorkspace(dawgId);
       } catch (error) {
         changeDawg(dawgId, (state) => ({
