@@ -522,8 +522,9 @@ export class MockDawgRuns {
     const steps: Step[] = [read("notes.md", this.#delay(700))];
     if (run.endless) {
       // At work until something stops it: a file at a time, slowly.
+      // A second at least between reads, however fast the mock plays: it never ends by itself.
       const again = (count: number): Step => ({
-        delay: this.#delay(3000),
+        delay: Math.max(this.#delay(3000), 1000),
         run: () => {
           if (!live()) return;
           read(count % 2 === 0 ? "BUGS.md" : "plan-0.9.md", 0).run();
@@ -599,7 +600,8 @@ export class MockDawgRuns {
     const allowed = response.behavior === "allow";
     return [
       {
-        delay: Math.max(this.#delay(2000), 2000),
+        // Played at a person's pace (not at once), it reads for two seconds at least.
+        delay: Number.isFinite(this.#host.speed()) ? Math.max(this.#delay(2000), 2000) : 0,
         run: () => {
           if (run.info.status !== "working") return;
           session.emit("tool.finished", {

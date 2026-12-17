@@ -16,12 +16,34 @@ export type RosterEntry =
 
 const rosterMemo = createKeyedMemo<readonly RosterEntry[]>(2);
 
-/** Every dawg in the person's order. */
+/**
+ * Milestone 13: a dawg under "Pause all": nothing of it starts by itself, so it shows paused, but
+ * for what waits on the person (an ask stays open) and a chat the person has at work.
+ */
+export function underPauseAll(dawg: Dawg, pauseAll: boolean | null): Dawg {
+  if (pauseAll !== true || dawg.state === "needs-you" || dawg.state === "working") return dawg;
+  return dawg.state === "paused" ? dawg : { ...dawg, state: "paused", stateDetail: null };
+}
+
+const pausedMemo = new WeakMap<Dawg, Dawg>();
+
+/** Every dawg in the person's order; under "Pause all", shown paused (`underPauseAll`). */
 export function selectRoster(state: Pick<AppStore, "dawgs">): readonly RosterEntry[] {
   const { dawgs, unreadable, made, order } = state.dawgs;
-  return rosterMemo.get("roster", [dawgs, unreadable, made, order], () =>
+  const { pauseAll } = state.dawgs.activity;
+  const shown = (dawg: Dawg) => {
+    if (pauseAll !== true) return dawg;
+    let paused = pausedMemo.get(dawg);
+    if (paused === undefined) {
+      paused = underPauseAll(dawg, pauseAll);
+      pausedMemo.set(dawg, paused);
+    }
+    return paused;
+  };
+  return rosterMemo.get("roster", [dawgs, unreadable, made, order, pauseAll], () =>
     rosterOrder({ made, order }).flatMap((id): RosterEntry[] => {
-      const dawg = dawgs[id];
+      const found = dawgs[id];
+      const dawg = found === undefined ? undefined : shown(found);
       if (dawg !== undefined) return [{ kind: "dawg", id, dawg }];
       const broken = unreadable[id];
       return broken === undefined ? [] : [{ kind: "unreadable", id, dawg: broken }];

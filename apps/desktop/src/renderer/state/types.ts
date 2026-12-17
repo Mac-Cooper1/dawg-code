@@ -156,6 +156,11 @@ export interface UserMessageItem extends ItemBase {
    */
   fromDawg?: NonNullable<DawgRun["from"]>;
   /**
+   * Phase 6, milestone 13: a run's first message that no dawg handed over: sent from elsewhere
+   * (`dawg.send`), and never the person's words in a chat.
+   */
+  sentFrom?: DawgRun["cause"];
+  /**
    * Round 6: failing checks' logs the person sent with it (state/pull-requests.ts), shown as
    * chips; their text is left out of `text`.
    */
@@ -1178,6 +1183,8 @@ export interface AppActions
   setNotifications(on: boolean): Promise<void>;
   /** Settings → General → Notifications: the count of sessions that need the person on the Dock. */
   setDockBadge(on: boolean): Promise<void>;
+  /** Phase 6, milestone 13: mutes a dawg's notifications, or turns them back on. */
+  setDawgMuted(dawgId: string, muted: boolean): Promise<void>;
   /** Round 9: the Preview pane's ⋯ menu: keep site data after quitting, and auto-verify. */
   setPreviewSettings(
     patch: Pick<DesktopSettingsPatch, "previewKeepData" | "previewAutoVerify">,

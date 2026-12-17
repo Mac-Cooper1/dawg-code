@@ -13,6 +13,7 @@ import {
   type ToolCallDisplay,
 } from "../../../shared/bridge.ts";
 import { ROSTER_SEARCH_ID } from "../../dawgs/ids.ts";
+import { REPORT_WORDS } from "../../dawgs/report-words.ts";
 import { WORDS as DAWG_WORDS } from "../../dawgs/words.ts";
 import { openExportDiagnostics } from "../../diagnostics/open.ts";
 import { shortenPath } from "../../lib/format.ts";
@@ -447,6 +448,23 @@ const DAWGS: Command[] = [
     keywords: ["folder", "export", "share", "helper"],
     when: afterFirstRun,
     run: ({ actions }) => run(actions.importDawg()),
+  },
+  // Phase 6, milestone 13: "Pause all", and back.
+  {
+    id: "dawgs.pause-all",
+    title: REPORT_WORDS.pauseAllDawgs,
+    group: "Dawgs",
+    keywords: ["stop", "runs", "hold", "helpers"],
+    when: (state) => !isFirstRun(state) && state.dawgs.activity.pauseAll === false,
+    run: ({ actions }) => run(actions.setPauseAll(true)),
+  },
+  {
+    id: "dawgs.resume-all",
+    title: REPORT_WORDS.resumeAllDawgs,
+    group: "Dawgs",
+    keywords: ["start", "runs", "unpause", "helpers"],
+    when: (state) => !isFirstRun(state) && state.dawgs.activity.pauseAll === true,
+    run: ({ actions }) => run(actions.setPauseAll(false)),
   },
   {
     id: "dawgs.search",

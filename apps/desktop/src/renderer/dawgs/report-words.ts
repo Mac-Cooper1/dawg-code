@@ -1,0 +1,143 @@
+/**
+ * The words of reports in the app (Phase 6, milestone 13): the Activity view and its report card,
+ * mute, "Pause all", and the limits in Settings → Dawgs and About. Beside words.ts, under the same
+ * test (words.test.tsx): a dawg is called by its name, never a bot or an agent.
+ *
+ * What a report says is a model's words, shown written out; these are dawg-code's around them.
+ */
+import type { DawgRunBudget, DawgRunInfo, DawgRunOutcome } from "@dawg/protocol";
+
+/** One of the limits on runs, as the person sets it. */
+export interface LimitWords {
+  label: string;
+  unit: string;
+}
+
+export const LIMIT_WORDS: Readonly<Record<DawgRunBudget, LimitWords>> = {
+  minutesPerRun: { label: "Minutes of work in a run", unit: "min" },
+  tokensPerRun: { label: "Tokens in a run", unit: "tokens" },
+  minutesPerDay: { label: "Minutes of work a day", unit: "min" },
+  runsPerDay: { label: "Runs a day", unit: "runs" },
+  homeBytes: { label: "Room in its home", unit: "GB" },
+  askWaitMinutes: { label: "How long a question waits for you", unit: "min" },
+};
+
+export const OUTCOME_WORDS: Readonly<Record<DawgRunOutcome, string>> = {
+  finished: "Finished",
+  "needs-you": "Needs you",
+  failed: "Could not finish",
+  limit: "Stopped at a limit",
+  stopped: "Stopped",
+};
+
+export const STATUS_WORDS: Readonly<Record<Exclude<DawgRunInfo["status"], "ended">, string>> = {
+  queued: "In line",
+  working: "Working",
+  waiting: "Waiting on you",
+};
+
+export const REPORT_WORDS = {
+  // The tab and the list. ------------------------------------------------------------------------
+  activity: "Activity",
+  toRead: (count: number) => (count === 1 ? "1 report to read" : `${count} reports to read`),
+  runsOf: (name: string) => `${name}’s runs`,
+  none: (name: string) =>
+    `Nothing yet. When ${name} works with nobody watching, each run shows here, with what it left you.`,
+  listing: "Reading its runs…",
+  notListed: "Its runs could not be read.",
+  again: "Try again",
+  notRead: "Not read yet",
+  today: "Today",
+  yesterday: "Yesterday",
+  inbox: "In its inbox",
+
+  // Where a run came from. -----------------------------------------------------------------------
+  sent: "Sent from elsewhere",
+  sentLong: "Sent from elsewhere: the command line, a program, or a coding session",
+  sentFirst: "This was sent from elsewhere, not typed in a chat",
+  fromDawg: (name: string) => `From ${name}`,
+  handedOver: (name: string) => `Handed over by ${name}`,
+  job: "Job",
+  trigger: "Trigger",
+
+  // The run that shows. --------------------------------------------------------------------------
+  ran: (day: string, from: string, to: string) => `${day}, ${from} to ${to}`,
+  workDone: (minutes: string) => `${minutes} of work`,
+  tokens: (count: string) => `${count} tokens`,
+  workingSince: (time: string) => `Working since ${time}`,
+  waiting: "Waiting on you. Time waiting does not count.",
+  inLine: (time: string, name: string) =>
+    `In its inbox since ${time}. It starts when ${name} is free and the model has room.`,
+  notStarted: "It has not started.",
+  stop: "Stop",
+  stopRun: (name: string) => `Stop ${name}’s run`,
+  takeOut: "Take it out of the inbox",
+  takeOutRun: "Take the message out of the inbox",
+  report: (word: string) => `Report: ${word}`,
+  needsYouSay: "It finished, and left something for you.",
+  stoppedSay: "It was stopped.",
+  files: "Changed in its home",
+  remembered: "Remembered",
+  unanswered: "Nobody answered",
+  notRun: "Held back for you",
+  nothing: "Nothing",
+  notMeasured: "Not measured",
+  moreFiles: (count: number) => `and ${count} more`,
+  noAnswer: "It left no answer.",
+  itsRun: "Its run",
+  readingRun: "Reading the run…",
+  runNotRead: "The run could not be read.",
+
+  // A run that waits, from its chat. -------------------------------------------------------------
+  strip: (name: string, why: string | null) =>
+    why === null
+      ? `A run of ${name}’s waits for you.`
+      : `A run of ${name}’s waits for you: ${why}.`,
+  openRun: "Open the run",
+
+  // Mute. -----------------------------------------------------------------------------------------
+  mute: "Mute notifications",
+  unmute: "Unmute notifications",
+  muted: "Notifications muted",
+
+  // Pause all. ------------------------------------------------------------------------------------
+  pauseAll: "Pause all",
+  resumeAll: "Resume all",
+  pauseAllDawgs: "Pause all dawgs",
+  resumeAllDawgs: "Resume all dawgs",
+  allPaused: "All dawgs are paused",
+  allPausedText:
+    "Nothing starts by itself until you resume them. Their messages wait, and none is lost.",
+  questionStays: (names: string) => `${names}’s question stays open.`,
+  questionsStay: (names: string) => `${names}’s questions stay open.`,
+  dawgsSettings: "Dawgs settings",
+  readReport: "Read the report",
+  hasReport: "has a report to read",
+  haveReports: "have reports to read",
+
+  // Settings → Dawgs. ----------------------------------------------------------------------------
+  settingsLead:
+    "What every dawg may use when it works with nobody watching, and what dawg-code does while you are away.",
+  pauseHeading: "Pause all",
+  pauseTitle: "Pause all dawgs",
+  pauseText:
+    "Nothing starts by itself until you resume them, and a run at work stops where it is. Their messages wait, and none is lost.",
+  limitsHeading: "Limits for each dawg",
+  limitsText:
+    "A run stops at its limit, and says so in its report. At a day’s limit its messages wait until tomorrow. A dawg’s own limits, in its About, come first.",
+  limitsNote:
+    "Time waiting for the model or for you does not count, and tokens the model already holds are free.",
+  limitProblem: (why: string) => `Not saved: ${why}`,
+  loading: "Reading the settings…",
+
+  // About. ----------------------------------------------------------------------------------------
+  aboutLimits: "Limits",
+  aboutLimitsText:
+    "When it works with nobody watching. Time waiting for the model or for you does not count.",
+  theDefault: "The default",
+  ownLimit: (value: string) => `Its own. The default is ${value}.`,
+  useDefault: "Use the default",
+  defaultFor: (label: string) => `Use the default for ${label.toLowerCase()}`,
+  defaultsIn: "The defaults are in",
+  settingsDawgs: "Settings → Dawgs",
+} as const;

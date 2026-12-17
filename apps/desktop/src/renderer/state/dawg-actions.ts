@@ -15,6 +15,7 @@ import {
   type DawgMode,
   DawgPictureInputSchema,
   type DawgProposalAnswer,
+  type DawgRunBudgetsChange,
   dawgNotTrashed,
   ErrorCodes,
   type MethodName,
@@ -28,6 +29,7 @@ import {
   type SessionSnapshot,
 } from "@dawg/protocol";
 import { WORDS } from "../dawgs/words.ts";
+import { type ActivityActions, createActivityRuntime } from "./dawg-activity.ts";
 import { createMemoryRuntime, type MemoryActions } from "./dawg-memory.ts";
 import {
   applyDawg,
@@ -63,7 +65,12 @@ import type { AppStore, Layout, Notice } from "./types.ts";
 /** What the person changes in the form for a new dawg. */
 export type NewDawgChange = Partial<DawgFields & Pick<NewDawgForm, "handle" | "more">>;
 
-export interface DawgActions extends MemoryActions {
+export interface DawgActions extends MemoryActions, ActivityActions {
+  /**
+   * Milestone 13: a dawg's own limits on its runs (`dawg.update`'s `budgets`): null puts one back
+   * to the default. Resolves with the engine's words when it refused, else null.
+   */
+  setDawgBudgets(dawgId: string, change: DawgRunBudgetsChange): Promise<string | null>;
   /** Shows a dawg's page (the Dawgs side comes forward). Its chat is opened with the Chat view. */
   openDawg(dawgId: string, page?: DawgPage): void;
   showAllDawgs(): void;
@@ -210,6 +217,32 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       return showing ? place.dawgId : null;
     },
   });
+  // Milestone 13: the Activity view (dawg-activity.ts).
+  const activity = createActivityRuntime({
+    get: () => get().dawgs.activity,
+    set: (next) => change((state) => ({ ...state, activity: next })),
+    runs: (dawgId) => get().dawgs.runs[dawgId],
+    setRuns: (dawgId, runs) =>
+      change((state) => ({ ...state, runs: { ...state.runs, [dawgId]: runs } })),
+    request,
+    sentence,
+    homeOf: (dawgId) => {
+      const { dawgs, sessions } = get();
+      const chat = dawgs.mainChats[dawgId] ?? dawgs.chats[dawgId]?.[0]?.id;
+      return (
+        (chat === undefined ? undefined : sessions[chat]?.summary.cwd) ??
+        dawgs.chats[dawgId]?.[0]?.cwd ??
+        "/"
+      );
+    },
+    shown: () => {
+      const { layout, dawgs } = get();
+      const { place } = layout.dawgs;
+      if (layout.view !== "dawgs" || place.kind !== "dawg" || dawgs.phase !== "ready") return null;
+      return place.dawgId in dawgs.dawgs ? { dawgId: place.dawgId, page: place.page } : null;
+    },
+    notice: (text) => deps.notice(text, "error"),
+  });
   const changeForm = (next: (form: NewDawgForm) => NewDawgForm) =>
     change((state) => (state.form === null ? state : { ...state, form: next(state.form) }));
   const refusalOf = (error: unknown): Refusal => {
@@ -247,6 +280,10 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       change((state) => ({ ...state, phase: "failed", problem: sentence(list.reason) }));
       return;
     }
+    // Milestone 13: "Pause all", and the runs listed again where they show.
+    activity.reconnected(
+      settings.status === "fulfilled" ? settings.value.settings.pauseAll === true : null,
+    );
     const events = early;
     early = null;
     change((state) =>
@@ -291,6 +328,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
           instructions,
           problem: instructionsProblem,
           grants: answer.grants ?? null,
+          // Milestone 13: its own limits on runs, for About.
+          ...(answer.budgets === undefined ? {} : { budgets: answer.budgets }),
         };
         return {
           ...applyDawg(state, dawg),
@@ -418,6 +457,9 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     const { place } = layout.dawgs;
     if (place.kind !== "dawg" || !(place.dawgId in dawgs.dawgs)) return;
     const { dawgId, page, chatId } = place;
+    // Milestone 13: its runs, for the count on Activity, and the run that shows there.
+    activity.follow();
+    if (page === "activity") return;
     if (page === "memory") {
       memory.follow(dawgId);
       return;
@@ -470,6 +512,30 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
 
   const actions: DawgActions = {
     ...memory.actions,
+    ...activity.actions,
+    openRun(dawgId, runId) {
+      activity.actions.openRun(dawgId, runId);
+      actions.openDawg(dawgId, "activity");
+    },
+    async setDawgBudgets(dawgId, budgets) {
+      try {
+        await request("dawg.update", { dawgId, budgets });
+      } catch (error) {
+        return sentence(error);
+      }
+      // Its own limits as they are now: what was given, less what went back to the default.
+      change((state) => {
+        const details = state.details[dawgId];
+        if (details === undefined) return state;
+        const own: Record<string, number> = { ...details.budgets };
+        for (const [key, value] of Object.entries(budgets)) {
+          if (value === null) delete own[key];
+          else if (value !== undefined) own[key] = value;
+        }
+        return { ...state, details: { ...state.details, [dawgId]: { ...details, budgets: own } } };
+      });
+      return null;
+    },
     openDawg(dawgId, page = "chat") {
       const { layout, dawgs } = get();
       if (!(dawgId in dawgs.dawgs)) return;
@@ -859,6 +925,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
         memory.heard(event);
         return;
       }
+      // Milestone 13: a run moved on, or its dawg did.
+      activity.heard(event);
       leaveGone(before);
       if (!("dawgId" in event.payload)) return;
       const { dawgId } = event.payload;

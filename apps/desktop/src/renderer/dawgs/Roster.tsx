@@ -10,6 +10,7 @@ import { Icon } from "../ui/index.ts";
 import { ROSTER_SEARCH_ID } from "./ids.ts";
 import styles from "./Roster.module.css";
 import { ROW_ATTRIBUTE, RosterRow } from "./RosterRow.tsx";
+import { REPORT_WORDS } from "./report-words.ts";
 import { SideSwitch } from "./SideSwitch.tsx";
 import { entryName, matching, selectRoster } from "./select.ts";
 import { WORDS } from "./words.ts";
@@ -42,6 +43,8 @@ export function Roster() {
   const ready = useAppStore((state) => state.dawgs.phase === "ready");
   const footer = useAppStore(selectModelFooter);
   const width = useAppStore((state) => state.layout.sidebarWidth);
+  // Milestone 13: "Pause all" is on.
+  const pausedAll = useAppStore((state) => state.dawgs.activity.pauseAll === true);
   const actions = useActions();
   const headingId = useId();
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -110,6 +113,19 @@ export function Roster() {
         </div>
       </div>
       <div className={frame.list}>
+        {pausedAll && (
+          <div className={styles.pausedAll} role="status">
+            <Icon name="pause" size={14} />
+            <span className={styles.pausedAllText}>{REPORT_WORDS.allPaused}</span>
+            <button
+              type="button"
+              className={styles.resumeAll}
+              onClick={() => run(actions.setPauseAll(false))}
+            >
+              {WORDS.resume}
+            </button>
+          </div>
+        )}
         <button
           type="button"
           className={styles.all}

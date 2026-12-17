@@ -204,6 +204,19 @@ const ICONS = {
       <path d="M3 13.6c0-2.8 2.2-4.6 5-4.6s5 1.8 5 4.6" />
     </>
   ),
+  // Phase 6, milestone 13: a dawg's notifications, and a dawg muted.
+  bell: (
+    <>
+      <path d="M4 11V7.5a4 4 0 0 1 8 0V11l1.2 1.5H2.8z" />
+      <path d="M6.6 14a1.5 1.5 0 0 0 2.8 0" />
+    </>
+  ),
+  "bell-off": (
+    <>
+      <path d="M4 11V7.5a4 4 0 0 1 6.6-3M12 7.5V11l1.2 1.5H5.5" />
+      <path d="M6.6 14a1.5 1.5 0 0 0 2.8 0M2.5 2.5l11 11" />
+    </>
+  ),
 } satisfies Record<string, ReactElement>;
 
 export type IconName = keyof typeof ICONS;

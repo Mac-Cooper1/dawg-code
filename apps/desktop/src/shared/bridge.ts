@@ -80,6 +80,11 @@ export type ToolCallDisplay = z.infer<typeof ToolCallDisplaySchema>;
 export const NewSessionWorktreeSchema = z.enum(["ask", "folder", "worktree"]);
 export type NewSessionWorktree = z.infer<typeof NewSessionWorktreeSchema>;
 
+/** Phase 6: a dawg's id, as `DAWG_ID_PATTERN` in @dawg/protocol has it. */
+const DawgIdField = z.string().regex(/^d-[0-9a-z]{8}$/);
+/** More than there can be dawgs. */
+const MUTED_DAWGS_MAX = 100;
+
 export const DesktopSettingsSchema = z.object({
   appearance: AppearanceSchema.default("system"),
   toolCalls: ToolCallDisplaySchema.default("smart"),
@@ -105,6 +110,11 @@ export const DesktopSettingsSchema = z.object({
   previewKeepData: z.boolean().default(true),
   /** Round 9: the Preview pane's "Auto-verify changes" (with the launch file's `autoVerify`). */
   previewAutoVerify: z.boolean().default(true),
+  /**
+   * Phase 6, milestone 13: dawgs muted from their row's menu: main raises no notification for them
+   * (they still count on the Dock badge). By id (`DAWG_ID_PATTERN`).
+   */
+  mutedDawgs: z.array(DawgIdField).max(MUTED_DAWGS_MAX).default([]),
 });
 export type DesktopSettings = z.infer<typeof DesktopSettingsSchema>;
 
@@ -118,6 +128,7 @@ export const DesktopSettingsPatchSchema = z.strictObject({
   updateChannel: UpdateChannelSchema.optional(),
   previewKeepData: z.boolean().optional(),
   previewAutoVerify: z.boolean().optional(),
+  mutedDawgs: z.array(DawgIdField).max(MUTED_DAWGS_MAX).optional(),
 });
 export type DesktopSettingsPatch = z.infer<typeof DesktopSettingsPatchSchema>;
 

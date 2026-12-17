@@ -1,0 +1,98 @@
+/**
+ * Phase 6, milestone 13: a dawg's Activity view, in both themes, on the real store and the mock
+ * engine's team "alone" (the approved design's afternoon): the runs by day with the unread ones
+ * marked and counted on the tab; a report card with its four sections, "Nothing" where one is
+ * empty; a run that waits, answered in its transcript; a run stopped; and its words written out.
+ */
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { THEMES } from "../test/render.tsx";
+import { dawgsWindow } from "./testing.tsx";
+
+const REX = "d-rex00000";
+const SCOUT = "d-scout000";
+const MOOSE = "d-moose000";
+
+const main = () => screen.getByRole("main");
+const runs = (name: string) => screen.getByRole("navigation", { name: `${name}’s runs` });
+const tab = () => within(main()).getByRole("tab", { name: /^Activity/ });
+
+describe.each(THEMES)("the Activity view (%s)", (theme) => {
+  it("lists a dawg's runs by day, newest first, and marks the report to read until it shows", async () => {
+    const { store, user } = await dawgsWindow(theme, "alone");
+    expect(document.documentElement.dataset.theme).toBe(theme);
+    await act(async () => store.getState().actions.openDawg(MOOSE));
+    // The count of reports to read is on the tab before Activity shows.
+    await waitFor(() => expect(tab()).toHaveAccessibleName("Activity, 1 report to read"));
+    expect(
+      within(main())
+        .getAllByRole("tab")
+        .map((one) => one.textContent),
+    ).toEqual(["Chat", "Activity1, 1 report to read", "Memory", "About"]);
+
+    await user.click(tab());
+    const list = await screen.findByRole("navigation", { name: "Moose’s runs" });
+    const rows = within(list).getAllByRole("button");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Update the CSV test files for 0.9's date order."),
+      expect.stringContaining("Make the CSV import read day-first dates"),
+    ]);
+    expect(within(list).getByRole("heading", { name: "Today" })).toBeInTheDocument();
+    // The newest shows, and so is read: no dot on it, and none on the tab.
+    expect(rows[0]).toHaveAttribute("aria-current", "true");
+    await waitFor(() => expect(tab()).toHaveAccessibleName("Activity"));
+    await waitFor(() =>
+      expect(store.getState().dawgs.runs[MOOSE]?.["r-000000000006"]?.read).toBe(true),
+    );
+
+    // Its card: stopped at a limit, neutrally; its answer; and the four things it left.
+    const card = screen.getByRole("region", { name: "Report: Stopped at a limit" });
+    expect(card).toHaveTextContent("It stopped at its limit of 30 minutes of work in a run.");
+    expect(within(card).getByText("tally/tests/data/refunds.csv")).toBeInTheDocument();
+    expect(within(card).getByText("and 6 more")).toBeInTheDocument();
+    const nothing = within(card).getAllByText("Nothing");
+    // Remembered and Nobody answered are empty; Held back says what waits for approval.
+    expect(nothing).toHaveLength(2);
+    expect(card).toHaveTextContent("Hooks in tally/.dawg/settings.json were not run");
+  });
+
+  it("answers a run's ask in its transcript, and shows its report when it ends", async () => {
+    const { store, user } = await dawgsWindow(theme, "alone");
+    await act(async () => store.getState().actions.openDawg(SCOUT, "activity"));
+    const list = await screen.findByRole("navigation", { name: "Scout’s runs" });
+    const waiting = within(list).getAllByRole("button")[0];
+    expect(waiting).toHaveTextContent("Waiting on you");
+    // Its message is not the person's: it says it was sent from elsewhere.
+    const sent = await screen.findByRole("article", {
+      name: "This was sent from elsewhere, not typed in a chat",
+    });
+    expect(sent).toHaveTextContent("Find out how other apps read a date like 03/04");
+    const allow = await screen.findByRole("button", { name: /Allow once/ });
+    await user.click(allow);
+    const card = await screen.findByRole(
+      "region",
+      { name: "Report: Finished" },
+      { timeout: 10_000 },
+    );
+    expect(card).toHaveTextContent("All three apps guess the order");
+    expect(card).toHaveTextContent("sheets-help.example explains how spreadsheets read dates");
+    // Seen as it ended: read at once.
+    await waitFor(() =>
+      expect(
+        Object.values(store.getState().dawgs.runs[SCOUT] ?? {}).every((run) => run.read !== false),
+      ).toBe(true),
+    );
+  });
+
+  it("stops a run at work, and the report says the person stopped it", async () => {
+    const { store, user } = await dawgsWindow(theme, "alone");
+    await act(async () => store.getState().actions.openDawg(REX, "activity"));
+    await within(await screen.findByRole("navigation", { name: "Rex’s runs" })).findByText(
+      "Working",
+    );
+    await user.click(screen.getByRole("button", { name: "Stop Rex’s run" }));
+    const card = await screen.findByRole("region", { name: "Report: Stopped" });
+    expect(card).toHaveTextContent("The person stopped it.");
+    expect(runs("Rex")).toBeInTheDocument();
+  });
+});

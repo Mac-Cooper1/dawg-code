@@ -2,12 +2,13 @@ import { ContextMenu, DropdownMenu } from "radix-ui";
 import { type DragEvent, type KeyboardEvent, useRef, useState } from "react";
 import menu from "../app/menu.module.css";
 import { run } from "../app/run.ts";
-import { useActions } from "../state/store.ts";
+import { useActions, useAppStore } from "../state/store.ts";
 import { useFocusFallback } from "../ui/focus.ts";
 import { Icon, IconButton, type IconName } from "../ui/index.ts";
 import { DawgPicture } from "./DawgPicture.tsx";
 import { DeleteDawg } from "./DeleteDawg.tsx";
 import styles from "./Roster.module.css";
+import { REPORT_WORDS } from "./report-words.ts";
 import { entryName, type RosterEntry, readOut, stateLine, toneOf } from "./select.ts";
 import { WORDS } from "./words.ts";
 
@@ -64,6 +65,8 @@ export function RosterRow(props: RosterRowProps) {
   const askAfterMenu = useRef(false);
 
   const dawg = entry.kind === "dawg" ? entry.dawg : null;
+  // Milestone 13: its notifications are off (Settings' `mutedDawgs`).
+  const muted = useAppStore((state) => state.settings.mutedDawgs.includes(id));
   const remove: RowAction = {
     id: "delete",
     label: WORDS.delete,
@@ -97,6 +100,13 @@ export function RosterRow(props: RosterRowProps) {
             label: dawg.paused ? WORDS.resume : WORDS.pause,
             icon: dawg.paused ? "play" : "pause",
             run: () => run(actions.setDawgPaused(id, !dawg.paused)),
+          },
+          // Milestone 13: its notifications, on or off.
+          {
+            id: "mute",
+            label: muted ? REPORT_WORDS.unmute : REPORT_WORDS.mute,
+            icon: muted ? "bell" : "bell-off",
+            run: () => run(actions.setDawgMuted(id, !muted)),
           },
           {
             id: "up",
@@ -154,7 +164,9 @@ export function RosterRow(props: RosterRowProps) {
             type="button"
             className={styles.button}
             aria-label={
-              entry.kind === "dawg" ? readOut(entry.dawg) : `${name}, ${entry.dawg.message}`
+              entry.kind === "dawg"
+                ? `${readOut(entry.dawg)}${muted ? `, ${REPORT_WORDS.muted}` : ""}`
+                : `${name}, ${entry.dawg.message}`
             }
             aria-current={props.current ? "page" : undefined}
             title={entry.kind === "unreadable" ? entry.dawg.message : undefined}
@@ -179,7 +191,14 @@ export function RosterRow(props: RosterRowProps) {
               <DawgPicture picture={dawg.picture} size={30} state={dawg.state} dawgId={id} />
             )}
             <span className={styles.text}>
-              <span className={styles.name}>{name}</span>
+              <span className={styles.nameRow}>
+                <span className={styles.name}>{name}</span>
+                {muted && (
+                  <span className={styles.muted} title={REPORT_WORDS.muted}>
+                    <Icon name="bell-off" size={12} />
+                  </span>
+                )}
+              </span>
               <span
                 className={styles.line}
                 data-tone={dawg === null ? undefined : toneOf(dawg.state)}

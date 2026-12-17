@@ -94,6 +94,24 @@
   font-weight: 500;
 }
 
+/* Milestone 13: its name, and the crossed bell of a dawg muted. */
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.nameRow .name {
+  min-width: 0;
+}
+
+.muted {
+  flex: none;
+  display: inline-flex;
+  color: var(--ink-3);
+}
+
 .line {
   font-size: var(--text-xs);
   color: var(--ink-3);
@@ -170,4 +188,42 @@
   border-radius: var(--radius);
   background: var(--hover);
   color: var(--ink-3);
+}
+
+/* Milestone 13: "Pause all" is on (mockup .pab). */
+.pausedAll {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 5px 5px 5px 10px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.pausedAllText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resumeAll {
+  flex: none;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.resumeAll:hover {
+  background: var(--active);
 }

@@ -1523,6 +1523,11 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     setToolCallDisplay: (toolCalls) => updateSettings({ toolCalls }),
     setNotifications: (notifications) => updateSettings({ notifications }),
     setDockBadge: (dockBadge) => updateSettings({ dockBadge }),
+    // Phase 6, milestone 13: a dawg's notifications, from its row's menu.
+    setDawgMuted: (dawgId, muted) => {
+      const others = get().settings.mutedDawgs.filter((id) => id !== dawgId);
+      return updateSettings({ mutedDawgs: muted ? [...others, dawgId] : others });
+    },
     setNewSessionWorktree: (newSessionWorktree) => updateSettings({ newSessionWorktree }),
     setPreviewSettings: (patch) => updateSettings(patch),
     setResolvedTheme(theme) {
