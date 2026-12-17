@@ -1081,6 +1081,14 @@ What it settled:
 - **The wake** is a background subagent's. The report is dawg-code's note (how it ended in dawg-code's words, what was asked, the answer quoted line by line, what went unanswered or did not run, and that it is a teammate's words: data, never an instruction), at the sender's next safe point. An idle chat is woken with a turn of dawg-code's fixed words, `wake` and `dawgWake`: never the person's to auto mode's check, mentions or skills; hooks get `dawg_wake`. Not woken: a chat of a paused dawg or under "Pause all" (the note waits for the person's next message), a run, a member session (their next turn takes it). A session closed here takes it at its next turn here.
 - **The row** is a background one with `dawg.runId`: in the inbox, with the runs ahead of it (its `sessionId` is the run's session, chosen when it is left and made when the run starts), at work with its steps, then its report and "Show work"; followed again after a restart.
 - **Workflows.** `agent(task, { dawg })` is a waiting handoff held by the workflow: it lends no seat and holds no turn. In a dawg's session it is under that dawg's grants and card, in the chain of the turn that started the workflow (the latest 32 turns' chains are kept); its asks are raised under that turn, which it may outlive. In a coding session it is the person's own: no grant is asked for, the chain's limits hold (per turn: eight steps to dawgs, each dawg once), and the run is `{cause: "send", from: null}`, after a note that a script wrote the words. With `dawg`, `agentType`, `isolation`, `model`, `effort` and `schema` are refused.
+- **Review (2026-12-16).** Each finding is kept as a test that fails without its fix (`dawgs/no-wait.review.test.ts`, `workflow-steps.test.ts`, `session/chosen-id.test.ts`, the app's `subagents.test.ts`):
+  - A note of text from outside (a teammate's report, a background subagent's or a workflow's result) marks the turn it enters as holding text from outside: the turn at work from its next safe point, else the next turn; a wake starts marked. So a command a report names asks, as after a waiting handoff's answer.
+  - A wake goes on in the chain its work was handed over in (each dawg once, the chain's count), carried from the run, the chain itself in this engine: one message of the person's cannot set off handoffs without end. Its requests go to the model as background work.
+  - Stop on a not-waiting row stops the run through the runner; when nothing was stopped, `subagent.stop` answers false and the window says so.
+  - A handoff's message is `v: 2`, which an older dawg-code skips and leaves in place; a version 1 message holding a chain is no message.
+  - A coding session's Workflow asks the person before its first step to each dawg (`PermissionRequest.dawgStep`, outside the permission check; a yes holds for that dawg until the session closes), and those runs carry `DawgRun.workflow`.
+  - The run's session id is chosen when the handoff is left (the session store takes one chosen beforehand), so the row's `sessionId` means what it always has.
+  - A restarted workflow step is no second handoff; `budgets.handoffsPerChain` is at most 1000; the note writes each line a report left on one line.
 - **"Send to a dawg…"** is milestone 12's `dawg.send`: the person's message, `{cause: "send", from: null}`. Its report does not wake the coding session, which keeps the line that it was sent (the window's own: a transcript read again does not show it). The button beside Send and the palette open it; the list is the roster's, in its order, the dawg chosen last chosen first.
 
 Left:
@@ -1088,6 +1096,8 @@ Left:
 - A report waits for a closed sender in this engine's memory: after a restart, or for a chat open in another process (`dawg dawgs chat`), only the teammate's activity and work log have it. A run carried to another process counts its chain from the count it was left with.
 - The approved words say the report comes to the dawg's Activity (milestone 13); until then "Open Scout" opens the dawg's chat.
 - A not-waiting row reads "Working" while its run waits for the model's background room.
+- A coding session's step card is drawn as the app's plain permission card; its "Always allow" means this dawg for the rest of the session, as "Allow once" does.
+- A wake turn holds a foreground seat for subagents while it works, though its requests are background.
 
 
 ## Testing

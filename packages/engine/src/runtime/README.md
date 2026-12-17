@@ -762,6 +762,10 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   teammate's words quoted line by line, and an idle chat of an unpaused dawg woken with a turn of
   its own (`wake`, `turn.started.dawgWake`; hooks get `dawg_wake`). A run or a member session is
   never woken; a session closed here takes the note at its next turn here (`HandoffTeam.woken`).
+  Review: such a note (and a background subagent's or a workflow's result) marks the turn it enters
+  as holding text from outside; a wake goes on in the chain the work was handed over in
+  (`DawgHandoffs.continueChain`) as background work (`withTurnPriority`); Stop on the row stops
+  the run (`HandoffTeam.stopRun`); the message is `v: 2`, and names the run's session beforehand.
 - **A Workflow's step** (milestone 14, `agent()`'s `dawg`, `DawgHandoffs.step`): a handoff that
   waits, held by the workflow, not the sender's turn (it lends no seat), shown with the workflow
   (`WorkflowAgent.dawg`). In a dawg's session it is under that dawg's grants and card and the chain
