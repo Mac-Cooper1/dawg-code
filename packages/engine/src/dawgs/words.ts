@@ -194,6 +194,9 @@ export const CHAT = {
   /** Milestone 9: what a dawg suggests waits on the person. */
   newDawg: "a new dawg",
   dawgChange: "a change to itself",
+  /** Milestone 15: a job it asks for waits on the person. */
+  newJob: "a new job",
+  jobChange: "a change to a job",
   question: "answer a question",
   plan: "approve a plan",
   form: "fill in a form",

@@ -117,8 +117,10 @@ describe.each([
         replaces: null,
         problems: {},
       });
-      // Nothing is made before the person's yes.
+      // Nothing is made before the person's yes; the roster says what Rex waits on.
       expect((await h.engine.runner.jobs.read(rex)).jobs).toEqual([]);
+      const { dawgs } = await h.engine.dawgs.list();
+      expect(dawgs[0]).toMatchObject({ state: "needs-you", stateDetail: "a new job" });
 
       // The person names it on the card.
       chat.respondPermission(request.requestId, {
