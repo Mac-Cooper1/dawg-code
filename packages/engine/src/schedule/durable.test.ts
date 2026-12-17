@@ -15,7 +15,7 @@ import { BASE_TIME, type Harness, startHarness } from "../runtime/__fixtures__/h
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { MonitorHub } from "../tools/monitor/hub.ts";
-import { type DurableMember, DurableSchedules, modeAllows } from "./durable.ts";
+import { type DurableMember, DurableSchedules, modeAllows, stricterMode } from "./durable.ts";
 import {
   DurableTaskStore,
   durableFolder,
@@ -1046,5 +1046,18 @@ describe("review: session_crons", () => {
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(cron?.prompt ?? "")).toBe(false);
     a.runner.close();
     await hub.close();
+  });
+});
+
+describe("the stricter of two modes (Phase 6, milestone 15: a job's run)", () => {
+  it("is the one the other allows, else default", () => {
+    expect(stricterMode("default", "acceptEdits")).toBe("default");
+    expect(stricterMode("acceptEdits", "default")).toBe("default");
+    expect(stricterMode("dontAsk", "default")).toBe("dontAsk");
+    expect(stricterMode("default", "plan")).toBe("plan");
+    expect(stricterMode("acceptEdits", "auto")).toBe("default");
+    expect(stricterMode("auto", "acceptEdits")).toBe("default");
+    expect(stricterMode("auto", "auto")).toBe("auto");
+    expect(stricterMode("bypassPermissions", "acceptEdits")).toBe("acceptEdits");
   });
 });

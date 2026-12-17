@@ -20,6 +20,8 @@ const RECORDS = [
   `${REX}/dawg.json`,
   `${REX}/INSTRUCTIONS.md`,
   `${REX}/jobs.json`,
+  // Milestone 15: the lock a dawg's jobs are written under.
+  `${REX}/jobs.json.lock`,
   `${DAWGS}/ABOUT.md`,
   `${DAWGS}/host.lock`,
   `${DAWGS}/groups/g-7k2m9x4q/group.json`,

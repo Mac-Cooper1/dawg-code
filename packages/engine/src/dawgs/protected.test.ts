@@ -269,6 +269,8 @@ describe.skipIf(!onMac)("a sandboxed command", () => {
       "rm INSTRUCTIONS.md",
       "echo x > new.json && mv new.json dawg.json",
       "echo '[]' > jobs.json",
+      // Milestone 15: nor hold its jobs from being written.
+      "echo x > jobs.json.lock",
       "echo mine > notes.md",
     ]);
     expect(await turn(folder)).toEqual([]);
@@ -276,6 +278,7 @@ describe.skipIf(!onMac)("a sandboxed command", () => {
     expect(await record()).toBe(before);
     expect(existsSync(path.join(folder, "INSTRUCTIONS.md"))).toBe(true);
     expect(existsSync(path.join(folder, "jobs.json"))).toBe(false);
+    expect(existsSync(path.join(folder, "jobs.json.lock"))).toBe(false);
   });
 });
 
