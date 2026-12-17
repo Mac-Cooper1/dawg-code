@@ -95,6 +95,8 @@ describe.skipIf(!onMac)("protected names on this Mac", () => {
     await writeFile(path.join(project, ".git", "config"), "[core]\n");
     await mkdir(path.join(project, ".dawg"), { recursive: true });
     await mkdir(path.join(project, "sub", ".git"), { recursive: true });
+    // With the real name there, and without it.
+    await writeFile(path.join(project, ".zshenv"), "# mine\n");
     const writes: [string, string][] = [
       [".MCP.json", ".mcp.json"],
       [`.mcp.j${S}on`, ".mcp.json"],
