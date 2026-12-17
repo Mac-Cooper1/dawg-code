@@ -54,7 +54,7 @@ async function offeredToASession(): Promise<string[]> {
   await vi.waitFor(() => expect(sent).toHaveLength(1));
   hosted.receive({
     type: "model-grant",
-    requestId: sent[0]?.requestId ?? "",
+    requestId: sent[0] !== undefined && "requestId" in sent[0] ? sent[0].requestId : "",
     grant: {
       modelId: "local",
       endpoint: {

@@ -13,6 +13,7 @@
  * deliberately.
  */
 import { z } from "zod";
+import { DawgNoticeSchema } from "./dawg-notices.ts";
 
 /** Where a model is served and what it can do: the shape of `Endpoint` in @dawg/models. */
 export const ModelEndpointSchema = z.object({
@@ -125,6 +126,20 @@ export const HostToMainSchema = z.discriminatedUnion("type", [
     requestId: z.string().min(1),
     /** `DAWG_ID_PATTERN` in @dawg/protocol: an id can name nothing but one folder. */
     dawgId: z.string().regex(/^d-[0-9a-z]{8}$/),
+  }),
+  /**
+   * Phase 6, milestone 13: a dawg's run finished, failed or needs the person, window or none.
+   * Main shows it as a notification (shared/dawg-notices.ts), unless notifications are off, the
+   * dawg is muted, or a window has focus. Never a model's words.
+   */
+  DawgNoticeSchema.extend({ type: z.literal("dawg-notice") }),
+  /**
+   * Phase 6, milestone 13: how many dawgs need the person now, for the Dock badge beside the
+   * sessions the windows count. Sent when it changes, and once the engine host watches.
+   */
+  z.object({
+    type: z.literal("dawg-attention"),
+    count: z.number().int().min(0).max(9999),
   }),
 ]);
 export type HostToMain = z.infer<typeof HostToMainSchema>;
