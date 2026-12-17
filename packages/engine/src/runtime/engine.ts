@@ -29,6 +29,7 @@ import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/in
 import type { RequestPriority } from "../contracts/model.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
 import { DawgChats } from "../dawgs/chats.ts";
+import { isDawgFolder, refuseDawgFolders } from "../dawgs/coding-refused.ts";
 import type { DawgMemberLink } from "../dawgs/group-member.ts";
 import { DawgGroups } from "../dawgs/groups.ts";
 import { type DawgRunLink, HANDOFF_WAIT_MS, type HandoffTeam } from "../dawgs/handoffs.ts";
@@ -238,7 +239,11 @@ export class Engine {
       preview: new PreviewRouter(),
       clock,
       newId: options.newId ?? defaultNewId,
-      environment: options.environment ?? gatherEnvironment,
+      // Phase 6, milestone 17 (review): git is never asked about a dawg's folder, whoever asks.
+      environment: (input) =>
+        (options.environment ?? gatherEnvironment)(
+          isDawgFolder(options.storeRoot, input.cwd) ? { ...input, git: false } : input,
+        ),
       slots: (pool) => {
         let scheduler = this.#schedulers.get(pool);
         if (scheduler === undefined) {
@@ -402,6 +407,14 @@ export class Engine {
   ): Promise<SessionRuntime> {
     const ctx = this.#ctx;
     const cwd = path.resolve(options.cwd);
+    // Phase 6, milestone 17 (review): no coding session works in a dawg's folder, or reaches one.
+    refuseDawgFolders(ctx.storeRoot, [
+      cwd,
+      ...(options.projectDir === undefined ? [] : [options.projectDir]),
+      ...(options.additionalDirectories ?? []).map((d) => path.resolve(cwd, d)),
+      // `--add-dir`, the person's flag.
+      ...(ctx.settingsFlags?.addDirs ?? []).map((d) => path.resolve(cwd, d)),
+    ]);
     await assertDirectory(cwd);
     // Added (round 4): `--agents`, read whole before anything is written.
     const sessionAgents = sessionAgentsOf(options.agents);
@@ -469,7 +482,10 @@ export class Engine {
     }
     const asked = (options.additionalDirectories ?? []).map((d) => path.resolve(cwd, d));
     const directories = unique(
-      [...settings.permissions.additionalDirectories, ...asked].filter((d) => d !== cwd),
+      [...settings.permissions.additionalDirectories, ...asked].filter(
+        // Phase 6, milestone 17 (review): one a project's settings name in a dawg's folder too.
+        (d) => d !== cwd && !isDawgFolder(ctx.storeRoot, d),
+      ),
     );
     // Round 9: the folders whoever made the session named (the app, the library) are the
     // person's, even where a project's settings name them too; auto mode trusts them
@@ -685,6 +701,8 @@ export class Engine {
     this.#assertNotDeleting(sessionId);
     const place = await this.#locate(sessionId);
     const { store, cwd } = place;
+    // Phase 6, milestone 17 (review): nor is one forked there.
+    if (place.dawgId === null) refuseDawgFolders(this.#ctx.storeRoot, [cwd]);
     if (options.cwd !== undefined && path.resolve(options.cwd) !== cwd) {
       throw new RuntimeError(
         "InvalidState",
@@ -942,6 +960,8 @@ export class Engine {
       return this.chats.resume(dawgId, sessionId, options, forkPoint);
     }
     const ctx = this.#ctx;
+    // Phase 6, milestone 17 (review): a coding session filed for a dawg's folder stays shut.
+    refuseDawgFolders(ctx.storeRoot, [cwd, projectFallback]);
     // Added (round 4): `--agents` with `--resume`, read whole before the session opens.
     const sessionAgents = sessionAgentsOf(options.agents);
     // Added (round 7 follow-up): the output schema for this opening, likewise.

@@ -730,6 +730,9 @@ export const WORKSPACE = {
     `${reason} A dawg’s copies are made and read only in its sandbox, so nothing was done.`,
   copyFailed: (said: string) => `The copy could not be made${saying(said)}`,
   noName: (name: string) => `There is no free name for a copy of ${name} in its home.`,
+  // A coding session in a dawg's folder (review).
+  noCodingSession: (folder: string) =>
+    `${folder} is a dawg's folder. A coding session there would run its git settings as you, outside its sandbox, so dawg-code opens none there. Look at its work in its Workspace, and bring a branch into your own repository.`,
   noCommit: "the repository has no commit yet",
   // Reading one. -------------------------------------------------------------------------------
   copyGone: "The copy is gone from its home.",

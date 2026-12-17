@@ -93,6 +93,7 @@ import type {
   ToolProbeContext,
 } from "../contracts/tools.ts";
 import type { UtilityModel } from "../contracts/web.ts";
+import { refuseDawgFolders } from "../dawgs/coding-refused.ts";
 import { ConfinedSession } from "../dawgs/confined-session.ts";
 import type { SessionConfinement } from "../dawgs/confinement.ts";
 import type { DawgMemberLink } from "../dawgs/group-member.ts";
@@ -2181,6 +2182,8 @@ export class SessionRuntime {
     if (this.#confined !== null)
       throw new RuntimeError("InvalidState", this.#confined.addDirectory());
     const absolute = path.resolve(this.cwd, directory);
+    // Phase 6, milestone 17 (review): a coding session reaches no dawg's folder.
+    refuseDawgFolders(this.#ctx.storeRoot, [absolute]);
     const info = await stat(absolute).catch(() => null);
     if (info === null || !info.isDirectory()) {
       throw new RuntimeError("InvalidState", `${absolute} is not a directory.`);
