@@ -247,3 +247,21 @@ describe("a handoff's run (review)", () => {
     await vi.waitFor(() => expect(runs.at(-1)).toMatchObject({ status: "ended", read: true }));
   });
 });
+
+describe("what nobody answered (review)", () => {
+  it("offers the grant that would let a site's fetch through from now on", async () => {
+    h = await startRuns({ waitMs: 300 });
+    const rex = await h.make();
+    h.mock.addReplies(
+      toolCall("WebFetch", { url: "https://docs.example.org/dates", prompt: "How?" }),
+      text("Went on without the page."),
+    );
+    const sent = await h.engine.runner.send(rex, "Read the page on dates.");
+    const line = await reportOf(h, rex, sent.runId);
+    expect(line.report.outcome).toBe("needs-you");
+    expect(line.report.unanswered).toHaveLength(1);
+    expect(line.report.offers).toEqual([
+      { line: 0, dawgId: rex, grant: { kind: "host", host: "docs.example.org" } },
+    ]);
+  });
+});

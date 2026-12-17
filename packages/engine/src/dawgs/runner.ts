@@ -33,6 +33,7 @@ import {
   type DawgRun,
   type DawgRunInfo,
   type DawgRunLimit,
+  type DawgRunOffer,
   type DawgRunOutcome,
   type DawgRunReport,
   type DawgSettings,
@@ -54,6 +55,7 @@ import {
 } from "./budgets.ts";
 import type { DawgChats } from "./chats.ts";
 import { HOME_DIR } from "./folders.ts";
+import { hostProblem, writtenHost } from "./grants.ts";
 import type { RunAccount } from "./handoffs.ts";
 import { waitLimit } from "./handoffs.ts";
 import { DawgInbox, type InboxHold, type InboxMessage, newRunId, queuedRun } from "./inbox.ts";
@@ -913,7 +915,11 @@ export class DawgRunner {
       return;
     }
     // Closed at once: nothing it scheduled or started in the background works on unmeasured.
-    const unanswered = unansweredIn(session, waitLimit(budgets.askWaitMs));
+    const { lines: unanswered, offers } = unansweredIn(
+      session,
+      waitLimit(budgets.askWaitMs),
+      dawgId,
+    );
     // Review: project code its home defines that waited for approval, beside its hooks.
     for (const file of session.heldBack()) {
       if (held.notRun.length < DAWG_RUN_LIMITS.lines) held.notRun.push(RUNS.codeNotRun(file));
@@ -924,6 +930,8 @@ export class DawgRunner {
     const report = this.#reportOf(held, outcome, failed, budgets, after, unanswered);
     report.files = changedFiles(before, after);
     report.remembered = rememberedLines(remembered);
+    // Milestone 13 (review): what the person may grant so the same ask goes through next time.
+    if (offers.length > 0) report.offers = offers;
     await end({
       sessionId: session.id,
       startedAt,
@@ -1146,9 +1154,14 @@ function emptyReport(
  * stop cut short by how long it waited. From the run's whole log, so a wait that ran over a
  * restart counts too.
  */
-function unansweredIn(session: SessionRuntime, waitMs: number): string[] {
-  const asked = new Map<string, { time: number; line: string }>();
+function unansweredIn(
+  session: SessionRuntime,
+  waitMs: number,
+  dawgId: string,
+): { lines: string[]; offers: DawgRunOffer[] } {
+  const asked = new Map<string, { time: number; line: string; offer: Offered | null }>();
   const lines: string[] = [];
+  const offers: DawgRunOffer[] = [];
   let after = 0;
   for (;;) {
     const page = session.eventsAfter(after, 500);
@@ -1160,16 +1173,53 @@ function unansweredIn(session: SessionRuntime, waitMs: number): string[] {
           kind: event.event === "permission.requested" ? "permission" : "elicitation",
           ...payload,
         } as unknown as PendingRequest;
-        asked.set(requestIdOf(pending), { time: payload.time, line: unansweredLine(pending) });
+        asked.set(requestIdOf(pending), {
+          time: payload.time,
+          line: unansweredLine(pending),
+          offer: offerOf(pending, dawgId),
+        });
       } else if (event.event === "request.resolved" && payload.outcome === "cancelled") {
         const ask = asked.get(String(payload.requestId));
         // A little early is still its wait: timers are not exact to the millisecond.
-        if (ask !== undefined && payload.time - ask.time >= waitMs * 0.95) lines.push(ask.line);
+        if (ask !== undefined && payload.time - ask.time >= waitMs * 0.95) {
+          if (ask.offer !== null && lines.length < DAWG_RUN_LIMITS.lines) {
+            offers.push({ line: lines.length, ...ask.offer });
+          }
+          lines.push(ask.line);
+        }
       }
     }
     if (!page.hasMore || page.events.length === 0) break;
   }
-  return lines.slice(0, DAWG_RUN_LIMITS.lines);
+  return { lines: lines.slice(0, DAWG_RUN_LIMITS.lines), offers };
+}
+
+type Offered = Omit<DawgRunOffer, "line">;
+
+/**
+ * Milestone 13 (review): the grant that would let an unanswered ask through from now on: the
+ * first handoff to a teammate, or a site a fetch opens. Nothing else is offered: a command or a
+ * folder is the person's to judge in a chat. A site is offered only when `dawg.grant` could give
+ * it; it checks it again when the person does.
+ */
+function offerOf(pending: PendingRequest, dawgId: string): Offered | null {
+  if (pending.kind !== "permission") return null;
+  const { request } = pending;
+  if (request.dawgGrant !== undefined) {
+    const { from, to } = request.dawgGrant;
+    return { dawgId: from.id, grant: { kind: "dawg", dawgId: to.id } };
+  }
+  if (request.toolName !== "WebFetch") return null;
+  const url = (request.input as { url?: unknown }).url;
+  if (typeof url !== "string") return null;
+  let host: string;
+  try {
+    host = writtenHost(new URL(url).hostname);
+  } catch {
+    return null;
+  }
+  if (hostProblem(host) !== null) return null;
+  return { dawgId: request.askedBy?.id ?? dawgId, grant: { kind: "host", host } };
 }
 
 function requestIdOf(pending: PendingRequest): string {
