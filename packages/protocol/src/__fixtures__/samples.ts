@@ -16,6 +16,8 @@ import type {
 } from "../common.ts";
 import { PROTOCOL_VERSION } from "../common.ts";
 import type { DawgGroup } from "../dawg-groups.ts";
+import type { DawgJobAsk } from "../dawg-job-ask.ts";
+import type { DawgJob } from "../dawg-jobs.ts";
 import type { DawgEditProposal, DawgProposal } from "../dawg-proposals.ts";
 import type { DawgMemoryChange } from "../dawg-memory.ts";
 import type { DawgRunInfo } from "../dawg-runs.ts";
@@ -845,6 +847,30 @@ const editRequest: PermissionRequest = {
   onceOnly: true,
   dawgEdit: dawgEditProposal,
 };
+/** Phase 6, milestone 15: a dawg asks to make a job. */
+const jobAsk: DawgJobAsk = {
+  by: { dawgId: "d-7k2m9x4q", name: "Rex" },
+  name: "Weekly dependency check",
+  cron: "0 9 * * 1",
+  schedule: "every Monday at 09:00",
+  recurring: true,
+  firstAt: 1_700_600_000_000,
+  prompt: "Check the dependencies for new versions, and say which ones matter before the release.",
+  writtenOut: [],
+  replaces: null,
+  problems: {},
+};
+const jobRequest: PermissionRequest = {
+  requestId: "p5",
+  toolCallId: "c5",
+  toolName: "CronCreate",
+  input: { cron: "0 9 * * 1", prompt: jobAsk.prompt, durable: true, name: jobAsk.name },
+  title: "Rex wants to run this every Monday at 09:00",
+  reason: "Only you can make a job.",
+  suggestions: [],
+  onceOnly: true,
+  dawgJob: jobAsk,
+};
 // Milestone 3: what a dawg may touch beside its own folder.
 const dawgGrants = {
   folders: [
@@ -893,6 +919,32 @@ const endedRun: DawgRunInfo = {
   },
   // Milestone 13: not opened yet.
   read: false,
+};
+/** Phase 6, milestone 15: a job's run, and the job. */
+const jobRun: DawgRunInfo = {
+  ...endedRun,
+  runId: "r-4k5l6m7n8p9q",
+  run: {
+    cause: "job",
+    from: null,
+    job: { id: "0a1b2c3d", name: "Weekly dependency check", schedule: "every Monday at 09:00" },
+  },
+};
+const job: DawgJob = {
+  id: "0a1b2c3d",
+  dawgId: "d-7k2m9x4q",
+  name: "Weekly dependency check",
+  cron: "0 9 * * 1",
+  schedule: "every Monday at 09:00",
+  recurring: true,
+  prompt: "Check the dependencies for new versions, and say which ones matter before the release.",
+  paused: false,
+  nextAt: 1_700_600_000_000,
+  mode: "default",
+  createdAt: 1_700_000_000_000,
+  madeIn: { sessionId: "s1", title: "Weekly checks" },
+  lastRun: jobRun,
+  caughtUp: { missed: 3, at: 1_700_000_001_000 },
 };
 /** Phase 6, milestone 2: a chat's summary: a session's, with its dawg. */
 const chat: SessionSummary = {
@@ -1059,6 +1111,8 @@ const dawgSamples = {
       pending: [
         { kind: "permission" as const, turnId: "t1", request: proposalRequest },
         { kind: "permission" as const, turnId: "t1", request: editRequest },
+        // Milestone 15: and a job it asks to make.
+        { kind: "permission" as const, turnId: "t1", request: jobRequest },
       ],
     },
     badParams: { dawgId: dawg.id, chat: { kind: "saved" } },
@@ -1111,6 +1165,31 @@ const dawgSamples = {
     result: {},
     badParams: { dawgId: dawg.id, runIds: [] },
     badResult: null,
+  },
+  // Milestone 15: a dawg's jobs (dawg-jobs.ts).
+  "dawg.jobs": {
+    params: { dawgId: dawg.id },
+    result: { jobs: [job, { ...job, id: "4e5f6a7b", paused: true, lastRun: null, caughtUp: null }], problem: null },
+    badParams: { dawgId: "rex" },
+    badResult: { jobs: [{ ...job, id: "job-1" }], problem: null },
+  },
+  "dawg.job.update": {
+    params: { dawgId: dawg.id, jobId: job.id, paused: true, cron: "30 8 * * *" },
+    result: { job: { ...job, paused: true } },
+    badParams: { dawgId: dawg.id, jobId: job.id, cron: "" },
+    badResult: { job: { ...job, mode: "careful" } },
+  },
+  "dawg.job.remove": {
+    params: { dawgId: dawg.id, jobId: job.id },
+    result: { removed: true },
+    badParams: { dawgId: dawg.id, jobId: "x" },
+    badResult: { removed: "yes" },
+  },
+  "dawg.job.run": {
+    params: { dawgId: dawg.id, jobId: job.id },
+    result: { run: { ...queuedRun, run: jobRun.run } },
+    badParams: { dawgId: dawg.id },
+    badResult: { run: { ...queuedRun, run: { ...jobRun.run, job: { id: "x" } } } },
   },
   // Milestone 5 (dawg-memory.ts).
   "dawg.memory": {
@@ -2419,6 +2498,11 @@ export const eventSamples: EventSamples = {
   "dawg.run.updated": {
     payload: { ...dawgBase, seq: 4, run: endedRun },
     bad: { ...dawgBase, seq: 4, run: { ...endedRun, status: "done" } },
+  },
+  // Milestone 15: a dawg's jobs changed (dawg-jobs.ts).
+  "dawg.jobsChanged": {
+    payload: { ...dawgBase, seq: 5 },
+    bad: { ...dawgBase, seq: 0 },
   },
   error: {
     payload: { ...base, turnId: null, error: errorInfo },

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { AutoModeCheckSchema } from "./auto-mode.ts";
 import { SessionGroupSchema } from "./dawg-group-fields.ts";
 import { DawgHandoffAskSchema, DawgLabelSchema } from "./dawg-handoffs.ts";
+import { DawgJobAskSchema } from "./dawg-job-ask.ts";
 import { DawgEditProposalSchema, DawgProposalSchema } from "./dawg-proposals.ts";
 import {
   EditDiagnosticsSchema,
@@ -333,6 +334,11 @@ export const PermissionRequestSchema = z.object({
    * Only the person answers it; "always" keeps the grant in the sender's record.
    */
   dawgGrant: DawgHandoffAskSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 15): a dawg asks to make a job, or to change what one does, shown
+   * whole (dawg-job-ask.ts). Only the person answers it; a yes may carry the name they gave it.
+   */
+  dawgJob: DawgJobAskSchema.optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 

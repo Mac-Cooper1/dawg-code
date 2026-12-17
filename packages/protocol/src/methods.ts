@@ -29,6 +29,7 @@ import {
 import * as dawgActivity from "./dawg-activity.ts";
 import * as dawgGrants from "./dawg-grants.ts";
 import * as dawgGroups from "./dawg-groups.ts";
+import * as dawgJobs from "./dawg-jobs.ts";
 import * as dawgMemory from "./dawg-memory.ts";
 import * as dawgRuns from "./dawg-runs.ts";
 import * as dawgTab from "./dawg-tab.ts";
@@ -677,6 +678,11 @@ export const methods = {
   "dawg.stop": dawgRuns.DawgStopMethod,
   // Phase 6, milestone 13: reports the person has read (dawg-activity.ts).
   "dawg.markRead": dawgActivity.DawgMarkReadMethod,
+  // Phase 6, milestone 15: a dawg's jobs, for the person's own client (dawg-jobs.ts).
+  "dawg.jobs": dawgJobs.DawgJobsMethod,
+  "dawg.job.update": dawgJobs.DawgJobUpdateMethod,
+  "dawg.job.remove": dawgJobs.DawgJobRemoveMethod,
+  "dawg.job.run": dawgJobs.DawgJobRunMethod,
 } as const satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 export type MethodName = keyof typeof methods;

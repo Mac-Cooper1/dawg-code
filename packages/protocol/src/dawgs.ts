@@ -173,6 +173,11 @@ export const DawgSchema = z.object({
   paused: z.boolean(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
+  /**
+   * Added (milestone 15, dawg-jobs.ts): when the first of its jobs that is not paused is due next,
+   * as this engine last read them. Absent when it has none, or from an older engine.
+   */
+  nextJobAt: TimestampSchema.optional(),
 });
 export type Dawg = z.infer<typeof DawgSchema>;
 
