@@ -41,6 +41,7 @@ import type { MainToHost } from "../shared/engine-host-messages.ts";
 import { appLocation, appUrl, describeRefusedSender, isTrustedSender } from "./app-url.ts";
 import { checkConfigFile } from "./config-files.ts";
 import { dawgFolderTest } from "./dawg-folders.ts";
+import { tellOfDawgs } from "./dawg-notices.ts";
 import { createDawgTrash } from "./dawg-trash.ts";
 import { compatReportSource } from "./diagnostics/compat-report.ts";
 import { startLocalCrashReports } from "./diagnostics/crash.ts";
@@ -320,6 +321,8 @@ const notifications = createNotificationService<WebContents>({
     return true;
   },
   openInMainWindow: (sessionId) => void openSessionInMainWindow(sessionId),
+  // Phase 6, milestone 13: a dawg's notification opens it at its run, window or none.
+  openDawg: (dawgId, runId) => void openDawgInMainWindow(dawgId, runId),
   log: (message) => log(`[notifications] ${message}`),
 });
 
@@ -479,6 +482,8 @@ async function start(): Promise<void> {
       void dawgTrash(message).then((answer) => {
         if (answer) reply(answer);
       });
+      // Phase 6, milestone 13: what the person is told of the dawgs, window or none.
+      tellOfDawgs(notifications, message);
     },
   });
   supervisor.start();
@@ -641,6 +646,37 @@ async function openSessionInMainWindow(sessionId: string): Promise<void> {
   } catch (error) {
     log(
       `Could not select the session for the new window: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!mainWindow) createMainWindow();
+}
+
+/**
+ * Phase 6, milestone 13: a dawg's notification was clicked. The main window shows the dawg, at
+ * the run in its Activity; with no window open, the new one starts there, saved as the window's
+ * place before the page loads.
+ */
+async function openDawgInMainWindow(dawgId: string, runId: string | null): Promise<void> {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    bringForward(mainWindow);
+    sendWhenLoaded(mainWindow.webContents, IPC.notificationsOpenDawg, { dawgId, runId });
+    return;
+  }
+  try {
+    const saved = await windowState.load("main");
+    const dawgs = {
+      chatOwners: {},
+      ...saved.dawgs,
+      shown: true,
+      dawgId,
+      page: runId === null ? "chat" : "activity",
+      chatId: null,
+      ...(runId === null ? {} : { runId }),
+    };
+    await windowState.save("main", { ...saved, dawgs });
+  } catch (error) {
+    log(
+      `Could not choose the dawg for the new window: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
   if (!mainWindow) createMainWindow();

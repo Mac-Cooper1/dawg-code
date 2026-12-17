@@ -84,6 +84,21 @@ describe.each(THEMES)("the Activity view (%s)", (theme) => {
     );
   });
 
+  it("opens a dawg at its run from a notification main raised", async () => {
+    const { bridge, store } = await dawgsWindow(theme, "alone");
+    await act(async () => store.getState().actions.showAllDawgs());
+    await act(async () =>
+      bridge.openDawgFromNotification({ dawgId: MOOSE, runId: "r-000000000005" }),
+    );
+    const list = await screen.findByRole("navigation", { name: "Moose’s runs" });
+    await waitFor(() =>
+      expect(within(list).getByRole("button", { current: true })).toHaveTextContent(
+        "Make the CSV import read day-first dates",
+      ),
+    );
+    expect(screen.getByRole("region", { name: "Report: Finished" })).toBeInTheDocument();
+  });
+
   it("stops a run at work, and the report says the person stopped it", async () => {
     const { store, user } = await dawgsWindow(theme, "alone");
     await act(async () => store.getState().actions.openDawg(REX, "activity"));

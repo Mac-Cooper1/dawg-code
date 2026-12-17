@@ -201,7 +201,19 @@ export function applyWindowState(
       { ...state.ui, seenSeq: { ...saved.seenSeq, ...state.ui.seenSeq } },
       saved.composers,
     ),
-    dawgs: { ...dawgs, chatOwners: { ...saved.dawgs?.chatOwners, ...dawgs.chatOwners } },
+    dawgs: {
+      ...dawgs,
+      chatOwners: { ...saved.dawgs?.chatOwners, ...dawgs.chatOwners },
+      // Milestone 13: main saved a run to show (a notification clicked with no window open).
+      ...(saved.dawgs?.runId !== undefined && saved.dawgs.dawgId !== null
+        ? {
+            activity: {
+              ...dawgs.activity,
+              open: { ...dawgs.activity.open, [saved.dawgs.dawgId]: saved.dawgs.runId },
+            },
+          }
+        : {}),
+    },
   };
 }
 

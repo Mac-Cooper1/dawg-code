@@ -419,6 +419,7 @@ function fakeNotifications() {
         open = null;
       };
     },
+    onOpenDawg: () => () => {},
   };
   return { notifications, shown, badges, click: (id: string) => open?.(id) };
 }
