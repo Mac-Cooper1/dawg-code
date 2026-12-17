@@ -49,9 +49,6 @@ import { loadDawgSettings } from "./settings.ts";
 import { DawgError, type DawgStore } from "./store.ts";
 import { WORKSPACE } from "./words.ts";
 
-/** A walk of a home serves the view this long: a view drawn twice walks once. */
-const WALK_FRESH_MS = 2_000;
-
 export interface WorkspaceHost {
   ctx: Pick<EngineContext, "sandbox" | "storeRoot" | "homeDir">;
   store: DawgStore;
@@ -72,7 +69,7 @@ const MAX_NAMES = 1000;
 
 export class DawgWorkspace {
   readonly #host: WorkspaceHost;
-  readonly #walks = new Map<string, { at: number; done: Promise<HomeMeasure> }>();
+  readonly #walks = new Map<string, Promise<HomeMeasure>>();
   /** One change to a dawg's copies at a time. */
   readonly #changing = new Map<string, Promise<unknown>>();
 
@@ -132,22 +129,17 @@ export class DawgWorkspace {
     return { sandbox, problem: null };
   }
 
-  /** The home walked, once at a time per dawg, a walk kept for a moment. */
+  /**
+   * The home walked now. Views asked for while a walk is under way share it: one walk at a time
+   * per dawg, and none kept once it is over, so a copy made a moment ago is measured.
+   */
   #measure(dawgId: string, home: string): Promise<HomeMeasure> {
-    const kept = this.#walks.get(dawgId);
-    if (kept !== undefined && Date.now() - kept.at < WALK_FRESH_MS) return kept.done;
-    const done = (this.#host.measure ?? measureHome)(home);
-    const walk = { at: Date.now(), done };
-    this.#walks.set(dawgId, walk);
-    // A walk that is over serves for a moment from when it ended.
-    void done.then(
-      () => {
-        walk.at = Date.now();
-      },
-      () => {
-        if (this.#walks.get(dawgId) === walk) this.#walks.delete(dawgId);
-      },
-    );
+    const going = this.#walks.get(dawgId);
+    if (going !== undefined) return going;
+    const done = (this.#host.measure ?? measureHome)(home).finally(() => {
+      if (this.#walks.get(dawgId) === done) this.#walks.delete(dawgId);
+    });
+    this.#walks.set(dawgId, done);
     return done;
   }
 

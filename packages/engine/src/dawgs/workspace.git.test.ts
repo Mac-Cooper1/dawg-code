@@ -117,6 +117,9 @@ describe.skipIf(!sandboxRuns)("a copy of the person's repository", () => {
     expect((await h.engine.chats.grants(rex)).folders).toEqual([
       { path: repo, access: "read", broken: null },
     ]);
+    // Measured as it is now: the copy is in the home's files at once.
+    const made = await h.engine.workspace.view(rex);
+    expect(made.files.map((file) => [file.name, file.kind])).toContainEqual(["tally", "folder"]);
     expect(await treeHash(path.join(repo, ".git"))).toBe(gitBefore);
 
     // The dawg works on a branch of its copy, and cannot write the person's repository.

@@ -855,6 +855,43 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
 - **Protected:** `inbox/` and `activity.jsonl` join the dawgs' protected paths in every session, and
   are closed to sandboxed commands.
 
+## A dawg's workspace
+
+Phase 6, milestone 17 (docs/specs/phase-6-dawgs.md, "The workspace"); the code is
+`../dawgs/workspace.ts` (`engine.workspace`), with `clone-git.ts` (git in a dawg's sandbox),
+`bring.ts` (bringing a branch in) and `clones.ts` (where each copy came from).
+
+- **The view** (`view`): the home walked by `measureHome`, the walk a run's disk limit uses, with
+  each entry at its top (`HomeMeasure.tops`), so the meter and the files' sizes are one measure; the
+  limit as `budgetsOf` gives it; the granted folders; and each copy, read by git in the dawg's
+  sandbox. One walk at a time per dawg, shared by the views asked for while it goes, none kept.
+- **Nothing of the app's runs in a dawg's folder** (milestone 4): every git that reads or writes a
+  copy runs inside the dawg's sandbox (`runInside`, a `SessionSandbox` made from its confinement
+  and the person's deny lists), with no global or system config, no replacement objects or grafts,
+  no external diff, text conversion, hooks or fsmonitor, and its output read as data, bounded and
+  written out. Where the sandbox cannot run, no copy is made, read or brought in.
+- **A copy** (`make`) is the person's act: a folder with a `.git` folder, one a dawg may be
+  granted, cloned with git's transport (`--no-local`: objects copied, never linked) in the sandbox,
+  the repository readable for that one run, so nothing in it can be written. It is then granted for
+  reading if it was not; a repository the dawg may change (it, or a folder in it, granted for
+  writing) is refused. A sparse checkout leaves out of the copy's files the names the sandbox keeps
+  from a dawg's commands (`PROTECTED_FILES`, `PROTECTED_DIRS`: settings, MCP servers, skills,
+  editor folders...): they stay in the repository, unchanged on every branch, and `leftOut` names
+  them. So a copy's hooks, skills and MCP servers are not there to load, and no session of the dawg
+  runs them.
+- **Bringing a branch in** (`bring`) is the person's act, with the name and commit they were shown
+  (`as`, `commit`; anything else is refused, nothing changed). Git in the sandbox prints a bundle of
+  the branch (without the commit the copy started from, when the repository still has it) into a
+  folder of the engine's own; git as the person, in their repository, checks it holds exactly that
+  branch at that commit, fetches it with `fsckObjects`, no tags, no submodules, no FETCH_HEAD, no
+  maintenance and no hooks (`core.hooksPath=/dev/null`), and creates `refs/heads/dawg/<handle>/
+  <branch>` only if it is absent (`update-ref` with an empty old value). The name gets `-2`, `-3`…
+  once it was brought before.
+- **`clones.json`** (`<id>/clones.json`, v: 1) names each copy's folder, its repository, the branch
+  and commit it started from and what was brought in. It is dawg-code's: a protected path to every
+  session, closed to sandboxed commands, read bounded without following a link; one that cannot be
+  read or is newer stops copies being made or brought until it reads again.
+
 ## Not here
 
 Slash commands (`session.command`) and their registry; filing worktree sessions under a separate
