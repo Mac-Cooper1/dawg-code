@@ -1404,6 +1404,8 @@ export class SessionRuntime {
     this.#suspendedOn = null;
     void this.#saveSidecar();
     const { waiting } = restored;
+    // Phase 6, milestone 15 (review): a turn dawg started by itself is still one, carried on.
+    this.#schedules?.turnStarted(waiting.origin, waiting.command, waiting.wake);
     void this.#runTurn(waiting.turnId, busy.controller, waiting.startedAt, {
       messageId: waiting.messageId,
       calls: waiting.calls,

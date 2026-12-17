@@ -76,6 +76,9 @@ function noJobCard(): void {
   expect(cards).toEqual([]);
 }
 
+/** Where the sandbox cannot run, as on a Linux CI runner. */
+const NO_SANDBOX = () => ({ available: false, reason: "switched off for this test", warnings: [] });
+
 /** A dawg mode where the sandbox can run, else the mode it falls back to. */
 const MODES = ["default", "acceptEdits", "auto", "dontAsk", "plan"] as const;
 
@@ -247,7 +250,9 @@ describe.each([
 
   describe("no turn nobody typed asks for a job", () => {
     it("a member's turn in a group chat, which the rounds started", async () => {
-      h = await startChats([], { engine: { capabilities: {} } });
+      h = await startChats([], {
+        engine: { capabilities: {}, ...(sandbox ? {} : { sandboxAvailability: NO_SANDBOX }) },
+      });
       await allowEverything("acceptEdits");
       const { chat, rex } = await makeGroup(h);
       lane(h, "rex", plant(), text("I could not."));
@@ -268,7 +273,11 @@ describe.each([
 
     it("a chat's turn that a scheduled prompt started", async () => {
       h = await startChats([], {
-        engine: { capabilities: {}, limits: { scheduleTickMs: 20, scheduleIdleGraceMs: 20 } },
+        engine: {
+          capabilities: {},
+          limits: { scheduleTickMs: 20, scheduleIdleGraceMs: 20 },
+          ...(sandbox ? {} : { sandboxAvailability: NO_SANDBOX }),
+        },
       });
       await allowEverything("acceptEdits");
       const rex = await h.make();
@@ -291,6 +300,55 @@ describe.each([
       expect(content.map((part) => part.text).join("")).toBe(`Error: ${JOBS.selfStarted}`);
       noJobCard();
       expect(await jobsOf(rex)).toEqual([]);
+    });
+
+    it("a scheduled prompt's turn carried on after a restart (review)", async () => {
+      const engine = {
+        capabilities: {},
+        limits: { scheduleTickMs: 20, scheduleIdleGraceMs: 20 },
+        ...(sandbox ? {} : { sandboxAvailability: NO_SANDBOX }),
+      };
+      h = await startChats([], { engine });
+      const rex = await h.make();
+      const chat = await h.engine.chats.open(rex, MAIN);
+      h.mock.addReplies(
+        toolCall("CronCreate", { cron: "*/5 * * * *", prompt: "Look again." }),
+        text("I will look again."),
+        // The scheduled turn asks the person, and waits.
+        {
+          toolCalls: [
+            {
+              id: "write",
+              name: "Write",
+              arguments: { file_path: path.join(h.project, "out.md"), content: "x\n" },
+            },
+          ],
+        },
+      );
+      await chat.run(say("Look again every five minutes."));
+      h.advanceClock(10 * 60_000);
+      await h.waitFor((e) => e.event === "permission.requested" && e.payload.sessionId === chat.id);
+      await h.engine.close();
+
+      // dawg-code opens again: the turn is brought back waiting, answered, and carried on.
+      const again = h.newEngine(engine);
+      h.mock.addReplies(plant(), text("I could not."));
+      const back = await again.chats.open(rex, MAIN);
+      expect(back.id).toBe(chat.id);
+      const pending = back.pending().find((ask) => ask.kind === "permission");
+      if (pending?.kind !== "permission") throw new Error("The turn was not brought back.");
+      back.respondPermission(pending.request.requestId, { behavior: "allow", scope: "once" });
+      const refused = await h.waitFor(
+        (e) =>
+          e.event === "tool.finished" &&
+          e.payload.sessionId === chat.id &&
+          e.payload.toolCallId === "plant",
+      );
+      const content = (refused.payload as { content?: { text?: string }[] }).content ?? [];
+      expect(content.map((part) => part.text).join("")).toBe(`Error: ${JOBS.selfStarted}`);
+      noJobCard();
+      expect(await jobsOf(rex)).toEqual([]);
+      await again.close();
     });
   });
 
