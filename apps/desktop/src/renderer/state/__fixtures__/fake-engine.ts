@@ -19,13 +19,17 @@ import {
   type PendingRequest,
   type PluginInfo,
   type PullRequestStatus,
+  type RosterEvent,
   RpcError,
   type Server,
   type SessionSnapshot,
   type SessionSummary,
   type WorkflowRun,
 } from "@dawg/protocol";
-import { makeEvent, makeSnapshot, makeSummary, T0 } from "./streams.ts";
+import { type MockTeamName, mockTeamGrants } from "../../../mock-engine/dawg-team.ts";
+import { MockDawgGrants } from "../../../mock-engine/dawg-grants.ts";
+import { MOCK_STARTING_ROLES, MockDawgs } from "../../../mock-engine/dawgs.ts";
+import { HOME, makeEvent, makeSnapshot, makeSummary, T0 } from "./streams.ts";
 
 type Fields<E extends EventName> = Omit<EventPayloadInput<E>, "sessionId" | "seq" | "time">;
 
@@ -140,6 +144,10 @@ export class FakeEngine {
   private readonly options: FakeEngineOptions;
   private time = T0;
   private counter = 0;
+  /** Phase 6: the mock engine's dawgs, none until a test asks for a team (`startWithTeam`). */
+  dawgs = new MockDawgs(() => this.time);
+  /** Phase 6: what each dawg may touch beside its own folder, as the mock engine keeps it. */
+  dawgGrants = new MockDawgGrants();
   /** Round 8: the files `workflow.save` wrote, by path. */
   readonly savedWorkflows = new Set<string>();
 
@@ -162,6 +170,13 @@ export class FakeEngine {
     };
     this.sessions.set(id, session);
     return session;
+  }
+
+  /** Phase 6: starts over with one of the mock engine's teams of dawgs. */
+  startWithTeam(team: MockTeamName): void {
+    this.dawgs = new MockDawgs(() => this.time, team);
+    this.dawgGrants = new MockDawgGrants();
+    this.dawgGrants.seed(mockTeamGrants(HOME));
   }
 
   session(id: string): EngineSession {
@@ -343,7 +358,9 @@ export class FakeEngine {
   serve(port: MessagePort): void {
     const transport = createMessagePortTransport(port as unknown as MessagePortLike);
     const open = new Set<string>();
-    const handlers = this.handlers(open);
+    // Phase 6: where this connection's roster events go, once it watches.
+    const roster: { send(event: RosterEvent): void } = { send: () => {} };
+    const handlers = this.handlers(open, roster);
     const server = createServer(
       transport,
       handlers,
@@ -351,7 +368,11 @@ export class FakeEngine {
     );
     const connection: Connection = { server, open };
     this.connections.add(connection);
-    server.onClose(() => this.connections.delete(connection));
+    roster.send = (event) => server.notify(event.event, event.payload);
+    server.onClose(() => {
+      this.connections.delete(connection);
+      this.dawgs.unwatch(roster);
+    });
   }
 
   /** Closes every connection, as a crashed engine host would. */
@@ -384,7 +405,10 @@ export class FakeEngine {
     return `${prefix}-${this.counter}`;
   }
 
-  private handlers(open: Set<string>): Partial<Handlers> {
+  private handlers(
+    open: Set<string>,
+    roster: { send(event: RosterEvent): void },
+  ): Partial<Handlers> {
     const record = (method: string, params: unknown) => {
       this.calls.push({ method, params: params as Record<string, unknown> });
     };
@@ -970,6 +994,51 @@ export class FakeEngine {
       "preview.respond": (params) => {
         known(params.sessionId);
         return {};
+      },
+      // Phase 6: dawgs, as the mock engine has them; a chat is a fake session of its dawg.
+      "dawg.list": () => this.dawgs.list(),
+      "dawg.watch": () => this.dawgs.watch(roster, (event) => roster.send(event)),
+      "dawg.get": (params) => ({
+        ...this.dawgs.get(params.dawgId),
+        grants: this.dawgGrants.of(params.dawgId),
+      }),
+      "dawg.grant": (params) => {
+        this.dawgs.get(params.dawgId);
+        return this.dawgGrants.grant(params);
+      },
+      "dawg.revoke": (params) => {
+        this.dawgs.get(params.dawgId);
+        return this.dawgGrants.revoke(params);
+      },
+      "dawg.create": (params) => this.dawgs.create(params),
+      "dawg.update": (params) => this.dawgs.update(params),
+      "dawg.setInstructions": (params) =>
+        this.dawgs.setInstructions(params.dawgId, params.instructions),
+      "dawg.delete": (params) => this.dawgs.delete(params.dawgId),
+      "dawg.startingRoles": () => ({ roles: [...MOCK_STARTING_ROLES] }),
+      "dawg.settings": () => this.dawgs.settings(),
+      "dawg.setSettings": (params) => this.dawgs.setSettings(params),
+      "dawg.setPicture": (params) => this.dawgs.setPicture(params),
+      "dawg.picture": (params) => this.dawgs.picture(params.dawgId),
+      "dawg.chats": (params) => ({
+        chats: [...this.sessions.values()]
+          .map((session) => session.summary)
+          .filter((summary) => summary.dawg?.id === params.dawgId),
+      }),
+      "dawg.openChat": (params) => {
+        this.dawgs.get(params.dawgId);
+        const chat = params.chat ?? { kind: "main" };
+        const id =
+          chat.kind === "saved"
+            ? known(chat.sessionId).summary.id
+            : chat.kind === "main"
+              ? `chat-${params.dawgId}`
+              : this.newId(`chat-${params.dawgId}`);
+        if (!this.sessions.has(id)) {
+          this.addSession(id, { dawg: { id: params.dawgId, main: chat.kind === "main" } });
+        }
+        open.add(id);
+        return this.snapshotOf(id);
       },
       // Round 5: no WorktreeCreate or WorktreeRemove hooks: git makes and removes worktrees.
       "worktreeHooks.create": () => ({ path: null, waitingForApproval: false }),

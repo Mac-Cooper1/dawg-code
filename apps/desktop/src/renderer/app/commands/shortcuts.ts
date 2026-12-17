@@ -37,6 +37,9 @@ export const SHORTCUTS = {
   splitOpen: { key: "\\", mod: true },
   splitFocusOther: { key: "\\", mod: true, alt: true },
   splitClose: { key: "\\", mod: true, shift: true },
+  /** Phase 6: ⌘1 and ⌘2, the two sides of the window, in the switch's order. */
+  code: { key: "1", mod: true },
+  dawgs: { key: "2", mod: true },
   settings: { key: ",", mod: true },
   keyboardShortcuts: { key: "/", mod: true },
   /** Esc interrupts, as in Claude Code. */

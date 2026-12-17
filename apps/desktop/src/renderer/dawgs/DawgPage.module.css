@@ -1,0 +1,256 @@
+/* A dawg's page: its head, the views, and a chat that is not there yet (mockup .hd, .hid, .hn, .hs,
+   .tabs, .tabw, .tabb, .chv, .hr). */
+
+.page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/*
+ * The head: who it is, the views in the middle, the mode and the pause at the end. The two sides
+ * share what the views leave, so the views stay centred while there is room. The controls never
+ * shrink below what they hold and the name keeps a little room, so when the three do not fit in
+ * one row they wrap to a second rather than lie over each other; in a narrow page the views take
+ * a row of their own. Zoom narrows the page in CSS pixels too, so larger text is the same case.
+ */
+.head {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+  row-gap: 6px;
+  min-height: 64px;
+  padding: 8px 16px 8px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.who {
+  flex: 1 1 0;
+  min-width: 120px;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.whoText {
+  min-width: 0;
+}
+
+.name {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+}
+
+.nameText,
+.role,
+.line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nameText {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.role {
+  flex: 0 2 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+
+.line {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+.line[data-tone="work"] {
+  color: var(--ink-2);
+}
+
+.line[data-tone="need"] {
+  color: var(--amber);
+  font-weight: 500;
+}
+
+.line[data-tone="failed"] {
+  color: var(--red);
+  font-weight: 500;
+}
+
+.tabs {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+
+/* The Chat tab holds the button for the dawg's other chats, which shows only with it. */
+.tab {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+}
+
+.tab[data-on="true"] {
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.trigger {
+  display: inline-flex;
+  align-items: baseline;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 28px;
+}
+
+.trigger:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.trigger[data-state="active"],
+.trigger[data-state="active"]:hover {
+  background: none;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.trigger[data-chats="true"] {
+  padding-right: 6px;
+}
+
+.chat {
+  margin-left: 6px;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.chats {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 22px;
+  margin-right: 3px;
+  border-radius: 5px;
+  color: var(--ink-3);
+}
+
+.chats:hover,
+.chats[data-state="open"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.controls {
+  flex: 1 1 0;
+  min-width: max-content;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The view that does not show: `hidden` alone loses to the display above. */
+.view[hidden] {
+  display: none;
+}
+
+.view:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A chat with nothing said in it yet: who is there, and what to do. */
+.ready {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: 12vh auto 0;
+  text-align: center;
+}
+
+.readyTitle {
+  margin: 6px 0 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.readyText {
+  margin: -6px 0 0;
+  max-width: 400px;
+  font-size: var(--text);
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.away {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 460px;
+  padding: 32px;
+  text-align: center;
+  color: var(--ink-2);
+}
+
+.away p {
+  margin: 0;
+}
+
+.quiet {
+  color: var(--ink-3);
+}
+
+/* Beside the dock, or in a small window, the role goes before the name is cut, and the views take
+   a row of their own under the name and the controls. */
+@container dawg (max-width: 560px) {
+  .role,
+  .pauseText {
+    display: none;
+  }
+
+  .tabs {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+
+.page {
+  container: dawg / inline-size;
+}

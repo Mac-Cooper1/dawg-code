@@ -1,0 +1,95 @@
+/**
+ * Phase 6, milestone 4: the words of the Dawgs tab. A dawg is a dawg, or is called by its name;
+ * never a bot or an agent, and never "the dawg" where the app could be meant. Checked on the words
+ * module and on the text of every screen as it is drawn (Dawgs.test.tsx renders them; this reads
+ * what they hold), labels and placeholders included.
+ */
+import { act, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { dawgsWindow } from "./testing.tsx";
+import {
+  COLOR_NAMES,
+  DRAWING_NAMES,
+  MODE_WORDS,
+  STATE_NAMES,
+  TOOL_GROUP_NAMES,
+  WORDS,
+} from "./words.ts";
+
+// Each test mounts the whole window on the mock engine: more than the default five seconds.
+vi.setConfig({ testTimeout: 30_000 });
+
+/** The screens open on the mock engine, which a busy machine slows: more than the default second. */
+const SLOW = { timeout: 10_000 };
+
+const FORBIDDEN = /\b(bots?|agents?|the dawg)\b/i;
+
+/** Every string the module can give, its functions called with sample arguments. */
+function allWords(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (typeof value === "function") {
+    const sample = (value as (...args: unknown[]) => unknown)("Rex", 2, 5);
+    return allWords(sample);
+  }
+  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(allWords);
+  return [];
+}
+
+/** What a person can read or hear on the page: text, names, descriptions, placeholders. */
+function pageWords(): string {
+  const attributes = ["aria-label", "aria-description", "title", "placeholder", "alt"];
+  const said = [...document.querySelectorAll("*")].flatMap((element) =>
+    attributes.map((name) => element.getAttribute(name) ?? ""),
+  );
+  return [document.body.textContent ?? "", ...said].join("\n");
+}
+
+describe("the words of the Dawgs tab", () => {
+  it("never call a dawg a bot or an agent", () => {
+    const words = [
+      ...allWords(WORDS),
+      ...allWords(STATE_NAMES),
+      ...allWords(MODE_WORDS),
+      ...allWords(TOOL_GROUP_NAMES),
+      ...allWords(DRAWING_NAMES),
+      ...allWords(COLOR_NAMES),
+    ];
+    expect(words.length).toBeGreaterThan(100);
+    expect(words.filter((text) => FORBIDDEN.test(text))).toEqual([]);
+    // Plain sentences: no exclamation marks.
+    expect(words.filter((text) => text.includes("!"))).toEqual([]);
+  });
+
+  // It walks through eight screens: more than the default time on a busy machine.
+  it("say neither on any screen", { timeout: 30_000 }, async () => {
+    const { store, user } = await dawgsWindow("dark", "five");
+    const { actions } = store.getState();
+    const seen: string[] = [pageWords()];
+    await user.click(screen.getByRole("button", { name: "More for Rex" }));
+    seen.push(pageWords());
+    await user.keyboard("{Escape}");
+    await act(async () => actions.openDawg("d-moose000"));
+    await screen.findByRole("heading", { name: "Moose is ready" }, SLOW);
+    seen.push(pageWords());
+    await user.click(screen.getByRole("button", { name: "Mode: Ask first" }));
+    seen.push(pageWords());
+    await user.keyboard("{Escape}");
+    await act(async () => actions.openDawg("d-moose000", "about"));
+    await screen.findByRole("textbox", { name: "Name" }, SLOW);
+    seen.push(pageWords());
+    await user.click(screen.getByRole("button", { name: "Delete Moose…" }));
+    seen.push(pageWords());
+    await user.keyboard("{Escape}");
+    await act(async () => actions.newDawg({ kind: "startingRole", id: "builder" }));
+    await user.click(await screen.findByRole("button", { name: "More options" }, SLOW));
+    seen.push(pageWords());
+    await act(async () => actions.showAllDawgs());
+    seen.push(pageWords());
+    for (const text of seen) expect(text.match(FORBIDDEN)?.[0] ?? null).toBeNull();
+  });
+
+  it("say neither on the first visit", async () => {
+    await dawgsWindow("light", null);
+    expect(pageWords().match(FORBIDDEN)?.[0] ?? null).toBeNull();
+  });
+});

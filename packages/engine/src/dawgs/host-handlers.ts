@@ -6,6 +6,7 @@
 import type { Handlers, MethodResult, RosterEvent } from "@dawg/protocol";
 import type { DawgChats } from "./chats.ts";
 import type { DawgRoster } from "./roster.ts";
+import type { StoredSettings } from "./shared-settings.ts";
 import { STARTING_ROLES } from "./words.ts";
 
 /** One connection's watch. */
@@ -62,9 +63,17 @@ type DawgHandlers = Pick<
   | "dawg.setInstructions"
   | "dawg.delete"
   | "dawg.startingRoles"
+  | "dawg.settings"
+  | "dawg.setSettings"
+  | "dawg.setPicture"
+  | "dawg.picture"
   | "dawg.grant"
   | "dawg.revoke"
 >;
+
+function settingsResult({ settings, problem }: StoredSettings): MethodResult<"dawg.settings"> {
+  return { settings, problem };
+}
 
 export function dawgHandlers(
   roster: DawgRoster,
@@ -99,9 +108,9 @@ export function dawgHandlers(
       await roster.changed();
       return { dawg };
     },
-    "dawg.delete": async ({ dawgId }) => {
+    "dawg.delete": async ({ dawgId, forGood }) => {
       try {
-        await chats.delete(dawgId);
+        await chats.delete(dawgId, { forGood: forGood === true });
       } finally {
         // Some of its files may be left, and it is off the list all the same.
         await roster.changed();
@@ -109,6 +118,17 @@ export function dawgHandlers(
       return {};
     },
     "dawg.startingRoles": () => ({ roles: [...STARTING_ROLES] }),
+    // Milestone 4: the roster's order, and pictures the person chose.
+    "dawg.settings": async () => settingsResult(await store.settings()),
+    "dawg.setSettings": async (change) => settingsResult(await store.setSettings(change)),
+    "dawg.setPicture": async ({ dawgId, image }) => {
+      const dawg = roster.show(await store.setPicture(dawgId, Buffer.from(image, "base64")));
+      await roster.changed();
+      return { dawg };
+    },
+    "dawg.picture": async ({ dawgId }) => ({
+      image: (await store.picture(dawgId))?.toString("base64") ?? null,
+    }),
     // Milestone 3: only the person gives a grant, or takes one back (./grants.ts).
     "dawg.grant": async ({ dawgId, grant }) => ({ grants: await chats.grant(dawgId, grant) }),
     "dawg.revoke": async ({ dawgId, grant }) => ({ grants: await chats.revoke(dawgId, grant) }),

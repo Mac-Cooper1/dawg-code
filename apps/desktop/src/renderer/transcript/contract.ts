@@ -4,6 +4,7 @@
  * callbacks to store actions.
  */
 import type { PermissionResponse, PlanResponse, QuestionResponse, SessionId } from "@dawg/protocol";
+import type { ReactNode } from "react";
 import type { ElicitationAnswer, TranscriptView } from "../state/types.ts";
 import type { ForkMarkerView } from "./ForkMarker.tsx";
 
@@ -37,6 +38,8 @@ export interface TranscriptProps {
    * its own conversation starts. Null or absent for any other session.
    */
   fork?: ForkMarkerView | null;
+  /** Phase 6: shown in place of the usual line while nothing has been said. */
+  empty?: ReactNode;
   /** Opens the session a fork came from, from the marker. Its button is hidden when absent. */
   onOpenOriginal?(): void;
 }

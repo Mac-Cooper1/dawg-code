@@ -4,6 +4,7 @@
  * (`src/mock-engine`) and never asks main for a model.
  */
 import type { Transport } from "@dawg/protocol";
+import type { MockTeamName } from "../mock-engine/dawg-team.ts";
 import { BUILT_IN_SCENARIOS, createMockEngine } from "../mock-engine/index.ts";
 import { longSessionScenario } from "../mock-engine/long-session.ts";
 import type { HostToMain } from "../shared/engine-host-messages.ts";
@@ -30,6 +31,8 @@ export type EngineConfig =
       speed: number;
       /** Items in the synthetic long session (DAWG_MOCK_LONG_SESSION), or null for none. */
       longSession?: number | null;
+      /** Phase 6: the dawgs there are to start with (DAWG_MOCK_DAWGS), or null for none. */
+      dawgs?: MockTeamName | null;
     }
   | {
       kind: "real";
@@ -59,6 +62,7 @@ export function createHostedEngine(
   const engine = createMockEngine({
     homeDir: config.homeDir,
     speed: config.speed,
+    dawgs: config.dawgs ?? null,
     ...(longSession !== null
       ? { scenarios: [...BUILT_IN_SCENARIOS, longSessionScenario(longSession)] }
       : {}),

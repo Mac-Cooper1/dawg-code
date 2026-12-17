@@ -34,6 +34,7 @@ describe("the palette's rows", () => {
     expect(sections.slice(2).map((section) => section.heading)).toEqual([
       "Sessions",
       "This session",
+      "Dawgs",
       "Composer",
       "Panes",
       "View",

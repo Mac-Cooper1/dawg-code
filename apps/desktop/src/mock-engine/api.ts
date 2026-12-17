@@ -9,6 +9,7 @@
  * utility process, in a browser tab and in tests.
  */
 import type { Transport } from "@dawg/protocol";
+import type { MockTeamName } from "./dawg-team.ts";
 import type { LoadedScenario } from "./format.ts";
 
 /** Timers the engine uses, injectable so tests can run a scenario instantly or step by step. */
@@ -28,6 +29,8 @@ export interface MockEngineOptions {
   speed?: number;
   /** Scenarios to serve. Default: the built-in fixtures (`BUILT_IN_SCENARIOS`). */
   scenarios?: readonly LoadedScenario[];
+  /** Phase 6: the dawgs there are to start with (dawg-team.ts). Default: none. */
+  dawgs?: MockTeamName | null;
   /** Default: the real clock. */
   clock?: MockClock;
   /** Reported by `initialize`. Default `{ name: "dawg mock engine", version: "0.0.0" }`. */

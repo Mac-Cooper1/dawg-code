@@ -73,6 +73,8 @@ export async function answerHostMessage(
     log(`Ignoring a message from the engine host that main does not understand.`);
     return null;
   }
+  // Phase 6: not about a model (main/dawg-trash.ts).
+  if (parsed.data.type !== "model-request") return null;
   const { requestId, modelId } = parsed.data;
   let answer: ModelAnswer;
   try {

@@ -15,6 +15,7 @@
  * - Round 9: a session shown again starts where it was left (scroll-memory.ts), drawn from there
  *   down at once.
  */
+
 import {
   Fragment,
   memo,
@@ -26,6 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useSpeaker } from "../app/speaker.tsx";
 import { ElicitationCard } from "../cards/ElicitationCard.tsx";
 import { PermissionCard } from "../cards/PermissionCard.tsx";
 import { PlanCard } from "../cards/PlanCard.tsx";
@@ -77,21 +79,21 @@ export function isToolHidden(
 }
 
 /** A short sentence for VoiceOver when an item appears live, or null to stay quiet. */
-export function announcementFor(item: TranscriptItem): string | null {
+export function announcementFor(item: TranscriptItem, name = "dawg"): string | null {
   switch (item.kind) {
     case "turn-summary":
-      if (item.stopReason === "completed") return `dawg finished. ${turnSummaryText(item)}`;
-      if (item.stopReason === "turn_limit") return "dawg stopped at the turn limit.";
+      if (item.stopReason === "completed") return `${name} finished. ${turnSummaryText(item)}`;
+      if (item.stopReason === "turn_limit") return `${name} stopped at the turn limit.`;
       if (item.stopReason === "interrupted") return "The turn was stopped.";
       return null;
     case "permission":
-      return item.state === "pending" ? `dawg needs permission: ${item.request.title}` : null;
+      return item.state === "pending" ? `${name} needs permission: ${item.request.title}` : null;
     case "question":
       return item.state === "pending"
-        ? `dawg is asking: ${item.questions.map((q) => q.question).join(" ")}`
+        ? `${name} is asking: ${item.questions.map((q) => q.question).join(" ")}`
         : null;
     case "plan":
-      return item.state === "pending" ? "dawg has a plan ready for review." : null;
+      return item.state === "pending" ? `${name} has a plan ready for review.` : null;
     case "elicitation":
       if (item.state !== "pending") return null;
       return item.mode === "url"
@@ -113,6 +115,7 @@ export function announcementFor(item: TranscriptItem): string | null {
 function useAnnouncements(view: TranscriptView): string {
   const [text, setText] = useState("");
   const seen = useRef<Set<string> | null>(null);
+  const { name } = useSpeaker();
   // biome-ignore lint/correctness/useExhaustiveDependencies: starts over for another session
   useLayoutEffect(() => {
     seen.current = null;
@@ -129,11 +132,11 @@ function useAnnouncements(view: TranscriptView): string {
     for (const item of view.items) {
       if (seen.current.has(item.id)) continue;
       seen.current.add(item.id);
-      const sentence = announcementFor(item);
+      const sentence = announcementFor(item, name);
       if (sentence) fresh.push(sentence);
     }
     if (fresh.length > 0) setText(fresh.join(" "));
-  }, [view.items, view.loaded]);
+  }, [view.items, view.loaded, name]);
   return text;
 }
 
@@ -528,7 +531,9 @@ export function Transcript(props: TranscriptProps) {
               Loading the conversation…
             </p>
           ) : empty ? (
-            <p className={styles.quiet}>Nothing here yet. Send a message below to start.</p>
+            (props.empty ?? (
+              <p className={styles.quiet}>Nothing here yet. Send a message below to start.</p>
+            ))
           ) : (
             groups
           )}

@@ -5,6 +5,7 @@ import { Notices } from "../app/Notices.tsx";
 import { run } from "../app/run.ts";
 import { useSystemTheme } from "../app/useTheme.ts";
 import { getBridge } from "../bridge/index.ts";
+import { WORDS as DAWG_WORDS } from "../dawgs/words.ts";
 import { useActions, useAppStore, useAppStoreApi } from "../state/store.ts";
 import { UpdatesSectionContainer } from "../updates/UpdatesSection.tsx";
 import { HooksPage } from "./HooksPage.tsx";
@@ -307,6 +308,8 @@ export function SettingsContainer() {
   const dockBadge = useAppStore((state) => state.settings.dockBadge);
   const newSessionWorktree = useAppStore((state) => state.settings.newSessionWorktree);
   const theme = useAppStore((state) => state.resolvedTheme);
+  // Phase 6: Settings goes back to the side it was opened from.
+  const back = useAppStore((state) => state.layout.back);
   const system = useSystemTheme();
   const actions = useActions();
 
@@ -339,7 +342,8 @@ export function SettingsContainer() {
       onSetNotifications={(on) => run(actions.setNotifications(on))}
       onSetDockBadge={(on) => run(actions.setDockBadge(on))}
       onSetNewSessionWorktree={(next) => run(actions.setNewSessionWorktree(next))}
-      onBack={() => actions.setView("sessions")}
+      {...(back === "dawgs" ? { backLabel: DAWG_WORDS.backToDawgs } : {})}
+      onBack={() => actions.setView(back)}
     />
   );
 }

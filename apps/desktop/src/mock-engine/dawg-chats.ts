@@ -155,7 +155,6 @@ export class MockDawgChats {
   }
 
   delete(dawgId: string): Record<string, never> {
-    this.#host.dawgs.get(dawgId);
     for (const session of this.#of(dawgId)) this.#host.remove(session);
     return this.#host.dawgs.delete(dawgId);
   }

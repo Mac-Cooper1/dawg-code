@@ -158,7 +158,11 @@ export class Engine {
     };
     this.store = new SessionStore(storeOptions);
     this.dawgs = new DawgRoster({
-      store: new DawgStore({ dataRoot: options.storeRoot, now: clock }),
+      store: new DawgStore({
+        dataRoot: options.storeRoot,
+        now: clock,
+        ...(options.takeDawgAway === undefined ? {} : { takeAway: options.takeDawgAway }),
+      }),
       now: clock,
     });
     this.#ctx = {

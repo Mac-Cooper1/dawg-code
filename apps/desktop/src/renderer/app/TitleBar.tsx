@@ -23,6 +23,8 @@ export interface TitleBarProps {
    * chips and status, so the bar leaves them out and keeps the pane buttons (for the focused side).
    */
   split?: boolean;
+  /** Phase 6: the Dawgs side. Its chats have no project, branch or pull request to show. */
+  dawgs?: boolean;
 }
 
 /** The main window's title bar: sidebar toggle, session title and chips, pane buttons, theme. */
@@ -39,7 +41,7 @@ export function TitleBar(props: TitleBarProps) {
       />
       <h1 className={styles.title}>{props.split ? "Split view" : view.title}</h1>
       {/* In a split view each side's header shows the session's chips and status instead. */}
-      <span className={styles.chips} hidden={props.split}>
+      <span className={styles.chips} hidden={props.split || props.dawgs}>
         {view.projectName && (
           <Chip icon="folder" title="Project">
             {view.projectName}
@@ -56,7 +58,7 @@ export function TitleBar(props: TitleBarProps) {
           </Chip>
         )}
         {/* Round 6: the branch's pull request and checks (pull-request/). */}
-        {!props.split && view.sessionId !== null && (
+        {!props.split && !props.dawgs && view.sessionId !== null && (
           <PullRequestStatus sessionId={view.sessionId} />
         )}
       </span>

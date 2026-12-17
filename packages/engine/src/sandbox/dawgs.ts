@@ -12,8 +12,8 @@
 import { readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-const IN_A_DAWG = ["dawg.json", "INSTRUCTIONS.md", "jobs.json"];
-const BESIDE_THEM = ["ABOUT.md", "host.lock"];
+const IN_A_DAWG = ["dawg.json", "INSTRUCTIONS.md", "jobs.json", "picture.png"];
+const BESIDE_THEM = ["ABOUT.md", "host.lock", "settings.json"];
 /** Far more dawgs and group chats than there can be. */
 const MAX_FOLDERS = 200;
 

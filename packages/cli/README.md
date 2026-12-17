@@ -11,8 +11,8 @@ dawg serve [options]             the engine protocol on standard input and outpu
 dawg acp [options]               the Agent Client Protocol on standard input and output, for editors
 dawg compat [path] [--json]      what dawg makes of a Claude Code setup
 dawg plugin <command>            install and manage plugins and marketplaces
-dawg dawgs chat <handle>         talk with a dawg
 dawg dawgs <command>             make, list, change and delete dawgs
+dawg dawgs chat <handle>         talk with a dawg
 dawg dawgs grant <handle> ...    let a dawg read a folder, reach a host or use an MCP server
 dawg auto-mode <command>         show, review and reset auto mode's rules
 ```

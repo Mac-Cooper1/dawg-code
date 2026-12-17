@@ -116,6 +116,16 @@ export const HostToMainSchema = z.discriminatedUnion("type", [
     /** Null asks for the default model. */
     modelId: z.string().min(1).nullable(),
   }),
+  z.object({
+    /**
+     * Phase 6: a dawg was deleted. Main moves its folder, `dawgs/<id>` under the data root, to the
+     * Trash and answers with `dawg-trashed` carrying the same `requestId`.
+     */
+    type: z.literal("dawg-trash"),
+    requestId: z.string().min(1),
+    /** `DAWG_ID_PATTERN` in @dawg/protocol: an id can name nothing but one folder. */
+    dawgId: z.string().regex(/^d-[0-9a-z]{8}$/),
+  }),
 ]);
 export type HostToMain = z.infer<typeof HostToMainSchema>;
 
@@ -154,6 +164,12 @@ export const MainToHostSchema = z.discriminatedUnion("type", [
      */
     type: z.literal("web-config"),
     search: WebSearchConfigSchema.nullable(),
+  }),
+  z.object({
+    /** Phase 6: whether the folder a `dawg-trash` named is in the Trash now. */
+    type: z.literal("dawg-trashed"),
+    requestId: z.string().min(1),
+    ok: z.boolean(),
   }),
 ]);
 export type MainToHost = z.infer<typeof MainToHostSchema>;

@@ -572,6 +572,52 @@ that sets `autoMemoryEnabled` sets it false.
 - `/memory` makes the folder and an empty MEMORY.md when there are none, and lists them with the
   instruction files.
 
+## Dawgs
+
+Phase 6 (docs/specs/phase-6-dawgs.md); the code is in `../dawgs`.
+
+- **`engine.dawgs`** is the roster: `store` (`DawgStore`, which `dawg dawgs` uses without an engine),
+  `watch(listener)` (the list, then every change, whichever process made it) and `changed()`, to call
+  after a write through the store so that watchers hear of it at once. While nobody watches there is
+  no timer and nothing is read.
+- **On disk**: `<storeRoot>/dawgs/<id>/dawg.json` and `INSTRUCTIONS.md`. `store.ts` says how several
+  processes share them, `record.ts` what the record holds and how it may grow: a field a version does
+  not know is kept, so a change is written over `StoredDawg.raw`, never from the parsed record.
+- **The Dawgs tab** (milestone 4): `settings.json` beside the dawgs' folders holds the person's order
+  (`shared-settings.ts`: version 1, read with a size limit and a schema, fields it does not know kept, a
+  newer or broken file left alone and said). A picture of the person's own is `picture.png` in the
+  dawg's folder: `png.ts` takes only what the window's canvas writes (a 256 by 256 PNG, 8-bit RGB or
+  RGBA, no palette or transparency chunk, every row's filter one PNG has), checks every chunk, and
+  writes it again with only the header and the pixels, so nothing else the file held is kept. `dawg.delete` hands the folder to
+  `EngineOptions.takeDawgAway` when the app gives one (the desktop moves it to the Trash). If the
+  folder is still there afterwards, nothing is deleted and the refusal's `data` is
+  `{ notTrashed: true }`; `forGood` then removes it as the command line does. When the app's answer
+  came late, the engine looks for the folder to go for a while before saying either. A refusal of one field says which in its error's
+  `data.field`.
+- **Words**: every text a person can read about dawgs is in `words.ts`, the starting roles and the
+  output of `dawg dawgs` included. A test there refuses the two words a dawg is never called.
+- **Protected paths** in every session, wherever `storeRoot` is: `dawg.json`, `INSTRUCTIONS.md`,
+  `jobs.json`, `group.json`, `ABOUT.md`, `picture.png`, `settings.json` and `host.lock` at their places under `dawgs/`, and the folders
+  that hold them. The permission check asks in every mode, bypassPermissions too
+  (`../permissions/dawgs.ts`). A sandboxed command cannot write them (`../sandbox/dawgs.ts`): `dawgs/` is
+  closed to it or, in a session that works inside a dawg's folder, each record is.
+- **Only the person** changes a dawg (review). These ask every time, in every session and mode, and
+  no rule, PreToolUse or PermissionRequest hook, or auto mode's check answers in the person's place,
+  nor is an "always" offered (`onlyThePerson`):
+  - a file tool's write to a record;
+  - a command that writes one, or names a record or the data root and may change it: a copy, a move
+    or an archive into or onto the data root, `ln`, `sed -i`, `perl -pi`, `patch`, `find -delete`,
+    `git -C`, braces and globs included, or an interpreter or unknown program whose line names one
+    (`python3 -c 'open(".../dawg.json", "w")'`, a path in a variable, a `cd` into a dawg's folder)
+    (`../permissions/shell/dawg-use.ts`);
+  - `dawg dawgs` with anything but `list`, `show` and the help, run by its name or a path, through
+    `npx`, `pnpm` or `npm run`, `env`, `bash -c`, `xargs` or `sudo`, as `node main.ts dawgs rm`,
+    or as text a shell reads from its input or a git alias runs (`printf '…' | sh`).
+  The rule offered for a `dawg` command names a command that only reads (`Bash(dawg dawgs list *)`),
+  never `Bash(dawg *)`. **Not promised:** what a script file, code piped into an interpreter, or a
+  hard link made before does once it runs cannot be read from the command line. The sandbox, where it
+  is on, closes the records to every command whatever it runs.
+
 ## Chats with dawgs
 
 Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../dawgs`.
@@ -600,41 +646,6 @@ Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../
 - **The home** is in the permission state's `ownDirectories` for the chat and its subagents, while
   it is itself: only names below it are protected there. To every other session it is a path in a
   `.dawg` folder.
-
-## Dawgs
-
-Phase 6 (docs/specs/phase-6-dawgs.md); the code is in `../dawgs`.
-
-- **`engine.dawgs`** is the roster: `store` (`DawgStore`, which `dawg dawgs` uses without an engine),
-  `watch(listener)` (the list, then every change, whichever process made it) and `changed()`, to call
-  after a write through the store so that watchers hear of it at once. While nobody watches there is
-  no timer and nothing is read.
-- **On disk**: `<storeRoot>/dawgs/<id>/dawg.json` and `INSTRUCTIONS.md`. `store.ts` says how several
-  processes share them, `record.ts` what the record holds and how it may grow: a field a version does
-  not know is kept, so a change is written over `StoredDawg.raw`, never from the parsed record.
-- **Words**: every text a person can read about dawgs is in `words.ts`, the starting roles and the
-  output of `dawg dawgs` included. A test there refuses the two words a dawg is never called.
-- **Protected paths** in every session, wherever `storeRoot` is: `dawg.json`, `INSTRUCTIONS.md`,
-  `jobs.json`, `group.json`, `ABOUT.md` and `host.lock` at their places under `dawgs/`, and the folders
-  that hold them. The permission check asks in every mode, bypassPermissions too
-  (`../permissions/dawgs.ts`). A sandboxed command cannot write them (`../sandbox/dawgs.ts`): `dawgs/` is
-  closed to it or, in a session that works inside a dawg's folder, each record is.
-- **Only the person** changes a dawg (review). These ask every time, in every session and mode, and
-  no rule, PreToolUse or PermissionRequest hook, or auto mode's check answers in the person's place,
-  nor is an "always" offered (`onlyThePerson`):
-  - a file tool's write to a record;
-  - a command that writes one, or names a record or the data root and may change it: a copy, a move
-    or an archive into or onto the data root, `ln`, `sed -i`, `perl -pi`, `patch`, `find -delete`,
-    `git -C`, braces and globs included, or an interpreter or unknown program whose line names one
-    (`python3 -c 'open(".../dawg.json", "w")'`, a path in a variable, a `cd` into a dawg's folder)
-    (`../permissions/shell/dawg-use.ts`);
-  - `dawg dawgs` with anything but `list`, `show` and the help, run by its name or a path, through
-    `npx`, `pnpm` or `npm run`, `env`, `bash -c`, `xargs` or `sudo`, as `node main.ts dawgs rm`,
-    or as text a shell reads from its input or a git alias runs (`printf '…' | sh`).
-  The rule offered for a `dawg` command names a command that only reads (`Bash(dawg dawgs list *)`),
-  never `Bash(dawg *)`. **Not promised:** what a script file, code piped into an interpreter, or a
-  hard link made before does once it runs cannot be read from the command line. The sandbox, where it
-  is on, closes the records to every command whatever it runs.
 
 ### Confinement
 

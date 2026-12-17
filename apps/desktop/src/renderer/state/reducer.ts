@@ -21,6 +21,7 @@ import {
   type WorkflowRun,
 } from "@dawg/protocol";
 import { basename } from "../lib/format.ts";
+import { isCoding } from "./dawgs.ts";
 import {
   createDraft,
   type Draft,
@@ -152,8 +153,8 @@ function sameSummary(a: SessionSummary, b: SessionSummary): boolean {
 }
 
 function addProject(draft: Draft, summary: SessionSummary): void {
-  // Phase 6: a dawg's home is no project to start a session in.
-  if (summary.dawg !== undefined) return;
+  // Phase 6: a dawg works in its own folder, which is nobody's project.
+  if (!isCoding(summary)) return;
   ensureProject(draft, summary.projectDir, basename(summary.projectDir));
 }
 
@@ -271,7 +272,7 @@ function touch(session: MutableSession, time: number): void {
 }
 
 function applyEvent(draft: Draft, event: EngineEvent, live: boolean): void {
-  // Phase 6: the roster's events belong to no session, and the window shows no dawgs yet.
+  // Phase 6: the roster's events belong to no session (dawg-actions.ts hears them).
   if (!isSessionEvent(event)) return;
   const { sessionId, seq } = event.payload;
   // The session's last event, whether or not it is open here: it is gone.

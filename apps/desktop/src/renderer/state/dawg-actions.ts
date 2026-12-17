@@ -1,0 +1,751 @@
+/**
+ * What the Dawgs tab does (Phase 6, milestone 4): its requests to the engine, its forms, and
+ * keeping the tab in step with the roster. The pure part is dawgs.ts.
+ *
+ * - The window watches the roster from the moment it connects, so the switch can say who needs the
+ *   person from either side. Looking writes nothing and runs nothing.
+ * - A dawg's chat is opened when its Chat view shows, and not before: `follow` looks at where the tab
+ *   is after every change and asks for what that place needs (the chat, the instructions).
+ * - A refusal stays in the form it is about, in the engine's words. Everything else that fails is a
+ *   notice, as it is for sessions.
+ */
+import {
+  type DawgChatChoice,
+  type DawgFrom,
+  type DawgMode,
+  dawgNotTrashed,
+  ErrorCodes,
+  type MethodName,
+  type MethodParams,
+  type MethodResult,
+  type RosterEvent,
+  RpcError,
+  refusedDawgField,
+  type SessionId,
+  type SessionSnapshot,
+} from "@dawg/protocol";
+import { WORDS } from "../dawgs/words.ts";
+import {
+  applyDawg,
+  applyList,
+  applyRosterEvent,
+  changedFields,
+  changedGrants,
+  createFields,
+  type DawgFields,
+  type DawgPage,
+  type DawgPlace,
+  type DawgsState,
+  emptyForm,
+  type GrantChange,
+  type GrantStep,
+  imageKey,
+  isFormTouched,
+  keptOrder,
+  movedTo,
+  type NewDawgForm,
+  nameOf,
+  type Refusal,
+  rosterOrder,
+  withCopy,
+  withEdit,
+  withGrantEdit,
+  withoutGrantStep,
+  withStartingRole,
+} from "./dawgs.ts";
+import type { AppStore, Layout, Notice } from "./types.ts";
+
+/** What the person changes in the form for a new dawg. */
+export type NewDawgChange = Partial<DawgFields & Pick<NewDawgForm, "handle" | "more">>;
+
+export interface DawgActions {
+  /** Shows a dawg's page (the Dawgs side comes forward). Its chat is opened with the Chat view. */
+  openDawg(dawgId: string, page?: DawgPage): void;
+  showAllDawgs(): void;
+  /**
+   * Shows the form for a new dawg, with a starting role or a copy in it when one is given. What the
+   * person typed earlier and left is still there when none is.
+   */
+  newDawg(from?: DawgFrom): Promise<void>;
+  changeNewDawg(change: NewDawgChange): void;
+  /** Picks a starting role or a dawg to copy in the form; null goes back to one's own role. */
+  startNewDawgFrom(from: DawgFrom | null): Promise<void>;
+  cancelNewDawg(): void;
+  /** Makes the dawg (`dawg.create`) and opens its page. A refusal stays in the form. */
+  makeDawg(): Promise<void>;
+  searchDawgs(query: string): void;
+  /** Moves a dawg to a place in the roster, counted without it, and keeps the order. */
+  moveDawg(dawgId: string, place: number): Promise<void>;
+  setDawgMode(dawgId: string, mode: DawgMode): Promise<void>;
+  setDawgPaused(dawgId: string, paused: boolean): Promise<void>;
+  /**
+   * Deletes a dawg and its folder, once the person has confirmed: to the Trash, or for good when
+   * asked. False when it failed. When the Trash could not take it, asks about for good.
+   */
+  deleteDawg(dawgId: string, options?: { forGood?: boolean }): Promise<boolean>;
+  /** Keeps a dawg the Trash could not take, rather than deleting it for good. */
+  keepDawg(): void;
+  /** Changes a field in About. Nothing is sent until `saveDawg`. */
+  editDawg(dawgId: string, change: Partial<DawgFields>): void;
+  /** Gives or takes back a grant in About (a folder, a site, an MCP server), sent with Save. */
+  editDawgGrant(dawgId: string, change: GrantChange): void;
+  /** Asks the person for a folder to grant, read only at first. */
+  chooseDawgFolder(dawgId: string): Promise<void>;
+  putBackDawg(dawgId: string): void;
+  /** Sends the fields changed here, and only those. A refusal stays with the field. */
+  saveDawg(dawgId: string): Promise<void>;
+  openDawgChat(dawgId: string, chat: DawgChatChoice): void;
+  /** Reads the list of a dawg's chats, for the menu that shows them. */
+  listDawgChats(dawgId: string): Promise<void>;
+  /** Reads the roster again after it could not be read. */
+  readDawgs(): Promise<void>;
+}
+
+type Request = <M extends MethodName>(
+  method: M,
+  params: MethodParams<M>,
+  options?: { timeoutMs?: number },
+) => Promise<MethodResult<M>>;
+
+/**
+ * A delete waits for the Trash: main has a minute to answer, then the engine looks for a while.
+ * Past that, the window looks for itself before it says anything.
+ */
+export const DELETE_TIMEOUT_MS = 2 * 60_000;
+
+export interface DawgRuntimeDeps {
+  get(): AppStore;
+  set(partial: Partial<AppStore>): void;
+  request: Request;
+  /** True while requests can be sent. */
+  connected(): boolean;
+  /** Puts an opened chat in the store and replays it, as any session. */
+  adopt(snapshot: SessionSnapshot): Promise<void>;
+  notice(text: string, tone: Notice["tone"]): void;
+  sentence(error: unknown): string;
+  /** The system's folder picker; null when the person cancelled. */
+  chooseFolder(title: string): Promise<string | null>;
+}
+
+export interface DawgRuntime {
+  actions: DawgActions;
+  /** The connection is up: reads the roster and watches it. */
+  synced(): Promise<void>;
+  heard(event: RosterEvent): void;
+  /** Asks for what the place the tab is in needs. Called after every change of it. */
+  follow(): void;
+  /** Shows a chat the engine opened by itself (`/clear`, a rewind, a fork). */
+  showChat(dawgId: string, chatId: SessionId): void;
+  /** Sessions that are gone: a chat that shows says so rather than opening another. */
+  chatsGone(ids: readonly SessionId[]): void;
+}
+
+export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
+  const { get, set, request, sentence } = deps;
+  /** Events that came while the list they follow was on its way. Null once it is in. */
+  let early: RosterEvent[] | null = [];
+  /** Chats being opened, and dawgs being read, so nothing is asked for twice. */
+  const opening = new Set<string>();
+  const reading = new Set<string>();
+  const picturing = new Set<string>();
+  /** Pictures that could not be read since the engine was last reached. */
+  const unread = new Set<string>();
+  /** Dawgs this window is deleting: their going away is no news. */
+  const deleting = new Set<string>();
+
+  const change = (next: (state: DawgsState) => DawgsState) => {
+    const before = get().dawgs;
+    const after = next(before);
+    if (after !== before) set({ dawgs: after });
+  };
+  const go = (place: DawgPlace, layout: Partial<Layout> = {}) => {
+    const { layout: now } = get();
+    set({ layout: { ...now, ...layout, dawgs: { ...now.dawgs, place } } });
+  };
+  /** Goes there on the Dawgs side, bringing it forward. */
+  const show = (place: DawgPlace) => {
+    const { ui, dawgs } = get();
+    const open = ui.openSubagent;
+    // A subagent's transcript closes with the chat it belongs to, as it does with a session.
+    if (open !== null && open.sessionId in dawgs.chatOwners) {
+      const stays = place.kind === "dawg" && place.chatId === open.sessionId;
+      if (!stays) set({ ui: { ...ui, openSubagent: null } });
+    }
+    go(place, { view: "dawgs", back: "dawgs" });
+  };
+  const changeForm = (next: (form: NewDawgForm) => NewDawgForm) =>
+    change((state) => (state.form === null ? state : { ...state, form: next(state.form) }));
+  const refusalOf = (error: unknown): Refusal => ({
+    field: error instanceof RpcError ? refusedDawgField(error.data) : null,
+    message: sentence(error),
+  });
+
+  // Reading ---------------------------------------------------------------------------------------
+
+  async function read(): Promise<void> {
+    early = [];
+    // The engine is back: a picture it could not give, or had none of, is asked for again.
+    unread.clear();
+    change((state) => {
+      const asked = Object.entries(state.images);
+      const kept = asked.filter(([, image]) => image !== "");
+      return kept.length === asked.length ? state : { ...state, images: Object.fromEntries(kept) };
+    });
+    const before = get().dawgs;
+    const [list, settings, roles] = await Promise.allSettled([
+      request("dawg.watch", {}),
+      request("dawg.settings", {}),
+      request("dawg.startingRoles", {}),
+    ]);
+    if (list.status === "rejected") {
+      change((state) => ({ ...state, phase: "failed", problem: sentence(list.reason) }));
+      return;
+    }
+    const events = early;
+    early = null;
+    change((state) =>
+      events.reduce(applyRosterEvent, {
+        ...applyList(state, list.value),
+        // Deleted chats stay said; anything else is tried again now that the engine is back.
+        chatProblems: Object.fromEntries(
+          Object.entries(state.chatProblems).filter(([, problem]) => problem.gone),
+        ),
+        ...(settings.status === "fulfilled" ? { order: settings.value.settings.order } : {}),
+        ...(roles.status === "fulfilled" ? { startingRoles: roles.value.roles } : {}),
+      }),
+    );
+    leaveGone(before);
+    // Instructions that were read may have changed while nobody listened.
+    for (const id of Object.keys(get().dawgs.details)) void readDetails(id);
+  }
+
+  /** With the open dawg gone, the tab goes to All dawgs, saying so unless it was deleted here. */
+  function leaveGone(before: DawgsState): void {
+    const { layout, dawgs } = get();
+    const { place } = layout.dawgs;
+    if (place.kind !== "dawg" || place.dawgId in dawgs.dawgs) return;
+    const { dawgId } = place;
+    go({ kind: "all" });
+    if (deleting.has(dawgId)) return;
+    const unreadable = dawgs.unreadable[dawgId];
+    const name = nameOf(before, dawgId);
+    if (unreadable !== undefined) deps.notice(unreadable.message, "neutral");
+    else if (name !== null) deps.notice(WORDS.deletedElsewhere(name), "neutral");
+  }
+
+  async function readDetails(dawgId: string): Promise<void> {
+    if (reading.has(dawgId)) return;
+    reading.add(dawgId);
+    try {
+      const answer = await request("dawg.get", { dawgId });
+      const { dawg, instructions, instructionsProblem } = answer;
+      change((state) => {
+        if (!(dawgId in state.dawgs)) return state;
+        const details = {
+          instructions,
+          problem: instructionsProblem,
+          grants: answer.grants ?? null,
+        };
+        return {
+          ...applyDawg(state, dawg),
+          details: { ...state.details, [dawgId]: details },
+        };
+      });
+    } catch (error) {
+      change((state) => {
+        // Gone meanwhile, or read before: nothing to say.
+        if (!(dawgId in state.dawgs) || dawgId in state.details) return state;
+        const details = { instructions: "", problem: sentence(error) };
+        return { ...state, details: { ...state.details, [dawgId]: details } };
+      });
+    } finally {
+      reading.delete(dawgId);
+    }
+  }
+
+  /** The person's own MCP servers, for About's grants: listed, never started. */
+  let readingServers = false;
+  async function readServers(): Promise<void> {
+    readingServers = true;
+    try {
+      const { servers } = await request("mcp.list", { projectDir: null });
+      const mine = servers.filter((server) => server.scope === "user").map(({ name }) => name);
+      change((state) => ({ ...state, servers: mine }));
+    } catch {
+      // About offers the servers already granted; the rest are listed once the engine answers.
+      change((state) => ({ ...state, servers: [] }));
+    } finally {
+      readingServers = false;
+    }
+  }
+
+  async function readPicture(dawgId: string, key: string): Promise<void> {
+    picturing.add(key);
+    let image: string | null;
+    try {
+      ({ image } = await request("dawg.picture", { dawgId }));
+    } catch {
+      // Not asked again until the engine is back: the drawing stands in meanwhile.
+      unread.add(key);
+      return;
+    } finally {
+      picturing.delete(key);
+    }
+    // With none to show, the drawing stands in; the empty text says it was asked for.
+    change((state) =>
+      dawgId in state.dawgs ? { ...state, images: { ...state.images, [key]: image ?? "" } } : state,
+    );
+  }
+
+  // Chats -----------------------------------------------------------------------------------------
+
+  /** The chat asked for; for a new one, one that nobody has said anything in yet. */
+  function savedChat(dawgId: string, chat: DawgChatChoice): SessionId | null {
+    if (chat.kind === "saved") return chat.sessionId;
+    const { transcripts, dawgs } = get();
+    const unused = dawgs.chats[dawgId]?.find(
+      ({ id, title, dawg }) =>
+        dawg?.main === false && title === null && (transcripts[id]?.length ?? 0) === 0,
+    );
+    return unused?.id ?? null;
+  }
+
+  /** Remembers whose chat a session is, and whether it is the main one now. */
+  function remember(chatId: SessionId, dawgId: string, main: boolean): void {
+    change((state) => ({
+      ...state,
+      chatOwners: { ...state.chatOwners, [chatId]: dawgId },
+      ...(main ? { mainChats: { ...state.mainChats, [dawgId]: chatId } } : {}),
+    }));
+  }
+
+  async function openChat(dawgId: string, chat: DawgChatChoice): Promise<void> {
+    opening.add(dawgId);
+    const unsay = (state: DawgsState): DawgsState => {
+      if (!(dawgId in state.chatProblems)) return state;
+      const { [dawgId]: _said, ...chatProblems } = state.chatProblems;
+      return { ...state, chatProblems };
+    };
+    change(unsay);
+    try {
+      let snapshot: SessionSnapshot;
+      try {
+        snapshot = await request("dawg.openChat", { dawgId, chat });
+      } catch (error) {
+        // A chat kept from an earlier launch can be gone; the main one is always there.
+        const gone = error instanceof RpcError && error.code === ErrorCodes.SessionNotFound;
+        if (chat.kind !== "saved" || !gone) throw error;
+        snapshot = await request("dawg.openChat", { dawgId, chat: { kind: "main" } });
+      }
+      remember(snapshot.session.id, dawgId, snapshot.session.dawg?.main === true);
+      const adopted = deps.adopt(snapshot);
+      const { place } = get().layout.dawgs;
+      if (place.kind === "dawg" && place.dawgId === dawgId) {
+        go({ ...place, chatId: snapshot.session.id });
+      }
+      await adopted;
+    } catch (error) {
+      change((state) => ({
+        ...state,
+        chatProblems: {
+          ...state.chatProblems,
+          [dawgId]: { gone: false, message: sentence(error) },
+        },
+      }));
+    } finally {
+      opening.delete(dawgId);
+      follow();
+    }
+  }
+
+  function follow(): void {
+    const { layout, dawgs, sessions, onboarding } = get();
+    if (dawgs.phase !== "ready" || !deps.connected() || onboarding !== null) return;
+    if (layout.view !== "dawgs") return;
+    for (const { id, picture } of Object.values(dawgs.dawgs)) {
+      if (picture.kind !== "image") continue;
+      const key = imageKey(id, picture.id);
+      if (!(key in dawgs.images) && !picturing.has(key) && !unread.has(key)) {
+        void readPicture(id, key);
+      }
+    }
+    const { place } = layout.dawgs;
+    if (place.kind !== "dawg" || !(place.dawgId in dawgs.dawgs)) return;
+    const { dawgId, page, chatId } = place;
+    if (page === "about") {
+      if (!(dawgId in dawgs.details)) void readDetails(dawgId);
+      if (dawgs.servers === null && !readingServers) void readServers();
+      return;
+    }
+    if (opening.has(dawgId) || deleting.has(dawgId) || dawgId in dawgs.chatProblems) return;
+    const session = chatId === null ? undefined : sessions[chatId];
+    if (session?.open) return;
+    const main = chatId === null || dawgs.mainChats[dawgId] === chatId;
+    void openChat(dawgId, main ? { kind: "main" } : savedChoice(chatId));
+  }
+
+  // The actions -----------------------------------------------------------------------------------
+
+  /** A change of one field made with one click: a failure is a notice. */
+  async function update(params: MethodParams<"dawg.update">): Promise<void> {
+    const name = nameOf(get().dawgs, params.dawgId) ?? WORDS.unnamed;
+    try {
+      const { dawg } = await request("dawg.update", params);
+      change((state) => applyDawg(state, dawg));
+    } catch (error) {
+      deps.notice(`${WORDS.notChanged(name)}: ${sentence(error)}`, "error");
+    }
+  }
+
+  async function startFrom(from: DawgFrom | null): Promise<void> {
+    const { startingRoles } = get().dawgs;
+    if (from === null) {
+      changeForm((form) => ({ ...form, from: null }));
+      return;
+    }
+    if (from.kind === "startingRole") {
+      const role = startingRoles.find(({ id }) => id === from.id);
+      if (role !== undefined) {
+        changeForm((form) => withStartingRole(get().dawgs, form, role));
+      }
+      return;
+    }
+    try {
+      const { dawg, instructions } = await request("dawg.get", { dawgId: from.dawgId });
+      changeForm((form) => withCopy(get().dawgs, form, dawg, instructions));
+    } catch (error) {
+      changeForm((form) => ({ ...form, refusal: refusalOf(error) }));
+    }
+  }
+
+  const actions: DawgActions = {
+    openDawg(dawgId, page = "chat") {
+      const { layout, dawgs } = get();
+      if (!(dawgId in dawgs.dawgs)) return;
+      const { place } = layout.dawgs;
+      const there = place.kind === "dawg" && place.dawgId === dawgId;
+      // Asked for again after it could not be opened: try again.
+      if (page === "chat" && dawgId in dawgs.chatProblems) {
+        const { [dawgId]: _said, ...chatProblems } = dawgs.chatProblems;
+        set({ dawgs: { ...dawgs, chatProblems } });
+      }
+      // The main chat at once when it was opened before; `follow` opens it otherwise.
+      const chatId = there ? place.chatId : (dawgs.mainChats[dawgId] ?? null);
+      show({ kind: "dawg", dawgId, page, chatId });
+    },
+    showAllDawgs: () => show({ kind: "all" }),
+
+    async newDawg(from) {
+      change((state) => {
+        const form = state.form;
+        const keep = from === undefined && form !== null && isFormTouched(form);
+        return keep ? state : { ...state, form: emptyForm(state) };
+      });
+      show({ kind: "new" });
+      if (from !== undefined) await startFrom(from);
+    },
+    changeNewDawg(fields) {
+      changeForm((form) => {
+        const { refusal } = form;
+        const answered = refusal !== null && (refusal.field === null || refusal.field in fields);
+        return { ...form, ...fields, refusal: answered ? null : refusal };
+      });
+    },
+    startNewDawgFrom: startFrom,
+    cancelNewDawg() {
+      change((state) => ({ ...state, form: null }));
+      go({ kind: "all" });
+    },
+    async makeDawg() {
+      const { form } = get().dawgs;
+      if (form === null || form.busy) return;
+      const { picture, handle } = form;
+      changeForm((now) => ({ ...now, busy: true, refusal: null }));
+      let made: MethodResult<"dawg.create">["dawg"];
+      try {
+        const answer = await request("dawg.create", {
+          ...createFields(form),
+          ...(picture.kind === "drawing" ? { picture } : {}),
+          ...(handle === null || handle.trim() === "" ? {} : { handle }),
+        });
+        made = answer.dawg;
+      } catch (error) {
+        changeForm((now) => ({ ...now, busy: false, refusal: refusalOf(error) }));
+        return;
+      }
+      if (picture.kind === "chosen") {
+        try {
+          const params = { dawgId: made.id, image: picture.image };
+          made = (await request("dawg.setPicture", params)).dawg;
+        } catch (error) {
+          deps.notice(WORDS.pictureAfter(made.name, sentence(error)), "error");
+        }
+      }
+      change((state) => ({ ...applyDawg(state, made), form: null }));
+      const { place } = get().layout.dawgs;
+      // The person may have gone elsewhere while it was made.
+      if (place.kind === "new") {
+        go({ kind: "dawg", dawgId: made.id, page: "chat", chatId: null });
+      }
+    },
+
+    searchDawgs(search) {
+      const { layout } = get();
+      set({ layout: { ...layout, dawgs: { ...layout.dawgs, search } } });
+    },
+    async moveDawg(dawgId, place) {
+      const before = get().dawgs.order;
+      // Ids of dawgs that are gone stay where they were: one put back from the Trash comes back there.
+      const order = keptOrder(before, movedTo(rosterOrder(get().dawgs), dawgId, place));
+      change((state) => ({ ...state, order }));
+      try {
+        await request("dawg.setSettings", { order });
+      } catch (error) {
+        change((state) => (state.order === order ? { ...state, order: before } : state));
+        deps.notice(`${WORDS.notMoved}: ${sentence(error)}`, "error");
+      }
+    },
+    setDawgMode: (dawgId, mode) => update({ dawgId, mode }),
+    setDawgPaused: (dawgId, paused) => update({ dawgId, paused }),
+    async deleteDawg(dawgId, options = {}) {
+      const before = get().dawgs;
+      const name = nameOf(before, dawgId) ?? WORDS.unnamed;
+      const forGood = options.forGood === true;
+      deleting.add(dawgId);
+      change((state) => (state.forGood === dawgId ? { ...state, forGood: null } : state));
+      const gone = () => {
+        const event = { dawgId, seq: Number.POSITIVE_INFINITY, time: 0 };
+        change((state) => applyRosterEvent(state, { event: "dawg.removed", payload: event }));
+        leaveGone(before);
+        deleting.delete(dawgId);
+        return true;
+      };
+      try {
+        const params = forGood ? { dawgId, forGood } : { dawgId };
+        await request("dawg.delete", params, { timeoutMs: DELETE_TIMEOUT_MS });
+        return gone();
+      } catch (error) {
+        if (error instanceof RpcError && dawgNotTrashed(error.data) && !forGood) {
+          deleting.delete(dawgId);
+          // The question says what happened; nothing else need.
+          change((state) =>
+            dawgId in state.dawgs || dawgId in state.unreadable
+              ? { ...state, forGood: dawgId }
+              : state,
+          );
+          return false;
+        }
+        // No answer: it may have gone all the same. Look before saying either way.
+        if (error instanceof RpcError && UNANSWERED.has(error.code)) {
+          const looked = await request("dawg.get", { dawgId }).then(
+            () => "here" as const,
+            (again: unknown) =>
+              again instanceof RpcError && again.code === ErrorCodes.InvalidParams
+                ? ("gone" as const)
+                : ("unknown" as const),
+          );
+          if (looked === "gone") return gone();
+          deleting.delete(dawgId);
+          const said = looked === "here" ? WORDS.deleteUnanswered(name) : WORDS.deleteUnknown(name);
+          deps.notice(said, "error");
+          return false;
+        }
+        deleting.delete(dawgId);
+        // The engine's refusals say that nothing was deleted, and why; anything else is said after
+        // what failed.
+        const refused =
+          error instanceof RpcError &&
+          (error.code === ErrorCodes.InvalidState || error.code === ErrorCodes.InvalidParams);
+        deps.notice(
+          refused ? sentence(error) : `${WORDS.notDeleted(name)}: ${sentence(error)}`,
+          "error",
+        );
+        return false;
+      }
+    },
+    keepDawg() {
+      change((state) => (state.forGood === null ? state : { ...state, forGood: null }));
+    },
+
+    editDawg(dawgId, fields) {
+      change((state) =>
+        dawgId in state.dawgs
+          ? {
+              ...state,
+              edits: { ...state.edits, [dawgId]: withEdit(state.edits[dawgId], fields) },
+            }
+          : state,
+      );
+    },
+    editDawgGrant(dawgId, grant) {
+      change((state) =>
+        dawgId in state.dawgs
+          ? {
+              ...state,
+              edits: { ...state.edits, [dawgId]: withGrantEdit(state.edits[dawgId], grant) },
+            }
+          : state,
+      );
+    },
+    async chooseDawgFolder(dawgId) {
+      const name = nameOf(get().dawgs, dawgId) ?? WORDS.unnamed;
+      const folder = await deps.chooseFolder(WORDS.chooseFolder(name)).catch(() => null);
+      if (folder !== null)
+        actions.editDawgGrant(dawgId, { section: "folders", path: folder, access: "read" });
+    },
+    putBackDawg(dawgId) {
+      change((state) => {
+        const { [dawgId]: _edits, ...edits } = state.edits;
+        return { ...state, edits };
+      });
+    },
+    async saveDawg(dawgId) {
+      const sent = changedFields(get().dawgs, dawgId);
+      const changeEdits = (next: (state: DawgsState) => Partial<DawgsState["edits"][string]>) =>
+        change((state) => {
+          const edits = state.edits[dawgId];
+          if (edits === undefined) return state;
+          return { ...state, edits: { ...state.edits, [dawgId]: { ...edits, ...next(state) } } };
+        });
+      if (get().dawgs.edits[dawgId]?.saving) return;
+      changeEdits(() => ({ saving: true, refusal: null }));
+      const { instructions, picture, ...record } = sent;
+      try {
+        if (instructions !== undefined) {
+          const { dawg } = await request("dawg.setInstructions", { dawgId, instructions });
+          change((state) => ({
+            ...applyDawg(state, dawg),
+            details: {
+              ...state.details,
+              [dawgId]: { ...state.details[dawgId], instructions, problem: null },
+            },
+          }));
+        }
+        if (picture?.kind === "chosen") {
+          const { dawg } = await request("dawg.setPicture", { dawgId, image: picture.image });
+          change((state) => applyDawg(state, dawg));
+        }
+        const drawing = picture?.kind === "drawing" ? { picture } : {};
+        if (Object.keys({ ...record, ...drawing }).length > 0) {
+          const { dawg } = await request("dawg.update", { dawgId, ...record, ...drawing });
+          change((state) => applyDawg(state, dawg));
+        }
+      } catch (error) {
+        changeEdits(() => ({ saving: false, refusal: refusalOf(error) }));
+        return;
+      }
+      // What was typed while it was being saved is still to be saved.
+      const left = Object.entries(get().dawgs.edits[dawgId]?.fields ?? {}).filter(
+        ([field, value]) => !(field in sent) || sent[field as keyof DawgFields] !== value,
+      );
+      changeEdits(() => ({ fields: Object.fromEntries(left) }));
+      // Grants given or taken back here, one at a time. Each stands alone: a refusal stays at its
+      // section, and the others are still sent.
+      let grantRefusal: { section: GrantStep["section"]; message: string } | null = null;
+      for (const step of changedGrants(get().dawgs, dawgId)) {
+        try {
+          const params = { dawgId, grant: step.grant };
+          const { grants } = await request(
+            step.op === "grant" ? "dawg.grant" : "dawg.revoke",
+            params,
+          );
+          change((state) => {
+            const details = state.details[dawgId];
+            if (details === undefined) return state;
+            const edits = state.edits[dawgId];
+            const left =
+              edits?.grants === undefined
+                ? {}
+                : { [dawgId]: { ...edits, grants: withoutGrantStep(edits.grants, step) } };
+            return {
+              ...state,
+              details: { ...state.details, [dawgId]: { ...details, grants } },
+              edits: { ...state.edits, ...left },
+            };
+          });
+        } catch (error) {
+          grantRefusal ??= { section: step.section, message: sentence(error) };
+        }
+      }
+      changeEdits(() => ({ saving: false, grantRefusal }));
+      if (grantRefusal !== null) return;
+      const unsaved =
+        Object.keys(changedFields(get().dawgs, dawgId)).length > 0 ||
+        changedGrants(get().dawgs, dawgId).length > 0;
+      if (!unsaved) actions.putBackDawg(dawgId);
+    },
+
+    openDawgChat(dawgId, chat) {
+      const { place } = get().layout.dawgs;
+      if (place.kind !== "dawg" || place.dawgId !== dawgId) actions.openDawg(dawgId);
+      else if (place.page !== "chat") go({ ...place, page: "chat" });
+      const mainChat = get().dawgs.mainChats[dawgId] ?? null;
+      const known = chat.kind === "main" ? mainChat : savedChat(dawgId, chat);
+      if (known !== null && get().sessions[known]?.open === true) showChat(dawgId, known);
+      else if (!opening.has(dawgId)) {
+        const choice = chat.kind === "main" || known === null ? chat : savedChoice(known);
+        void openChat(dawgId, choice);
+      }
+    },
+    async listDawgChats(dawgId) {
+      try {
+        const { chats } = await request("dawg.chats", { dawgId });
+        change((state) =>
+          dawgId in state.dawgs ? { ...state, chats: { ...state.chats, [dawgId]: chats } } : state,
+        );
+      } catch {
+        // The menu still offers the main chat and a new one.
+      }
+    },
+    readDawgs: read,
+  };
+
+  function showChat(dawgId: string, chatId: SessionId): void {
+    change((state) => {
+      const { [dawgId]: _said, ...chatProblems } = state.chatProblems;
+      return { ...state, chatProblems };
+    });
+    remember(chatId, dawgId, get().sessions[chatId]?.summary.dawg?.main === true);
+    show({ kind: "dawg", dawgId, page: "chat", chatId });
+  }
+
+  return {
+    actions,
+    synced: read,
+    heard(event) {
+      if (early !== null) {
+        early.push(event);
+        return;
+      }
+      const before = get().dawgs;
+      change((state) => applyRosterEvent(state, event));
+      if (get().dawgs === before) return;
+      leaveGone(before);
+      const { dawgId } = event.payload;
+      if (dawgId in get().dawgs.details) void readDetails(dawgId);
+    },
+    follow,
+    showChat,
+    chatsGone(ids) {
+      const { layout, dawgs } = get();
+      const { place } = layout.dawgs;
+      if (place.kind !== "dawg" || place.chatId === null || !ids.includes(place.chatId)) return;
+      const { dawgId } = place;
+      go({ ...place, chatId: null });
+      set({
+        dawgs: {
+          ...dawgs,
+          chatProblems: { ...dawgs.chatProblems, [dawgId]: { gone: true, message: null } },
+        },
+      });
+    },
+  };
+}
+
+const savedChoice = (sessionId: SessionId): DawgChatChoice => ({ kind: "saved", sessionId });
+
+/** Errors that say only that no answer came. */
+const UNANSWERED: ReadonlySet<number> = new Set([
+  ErrorCodes.RequestTimeout,
+  ErrorCodes.ConnectionClosed,
+]);

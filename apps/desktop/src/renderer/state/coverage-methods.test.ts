@@ -28,6 +28,7 @@ import { createFakeBridge, type FakeBridge } from "./__fixtures__/fake-bridge.ts
 import { FAKE_PREVIEW_CHANNEL, FakeEngine } from "./__fixtures__/fake-engine.ts";
 import { makeBackgroundTask, makeSubagent, PROJECT } from "./__fixtures__/streams.ts";
 import { makeWorkflowRun } from "./__fixtures__/workflows.ts";
+import type { DawgFields, GrantChange } from "./dawgs.ts";
 import { type AppStoreApi, createAppStore } from "./store.ts";
 import type { AppActions, UiState } from "./types.ts";
 
@@ -68,16 +69,10 @@ interface ComponentPath {
   uses?: string;
 }
 
-/**
- * Phase 6, milestone 1: reached from the Dawgs tab, which milestone 4 builds. Until then nothing
- * in the window sends these methods. Milestone 4 gives each its own entry, as every other method
- * has, and removes this kind of entry.
- */
-const FROM_THE_DAWGS_TAB = { dawgsTab: "milestone 4" } as const;
-
 type Reach =
   | { internal: string }
-  | typeof FROM_THE_DAWGS_TAB
+  /** Phase 6: a method the window has no use for, and why. Others use it. */
+  | { notByTheWindow: string }
   | { wire: WirePath[]; registry?: RegistryPath[]; components?: ComponentPath[] };
 
 // --- Engine states the actions need --------------------------------------------------------------
@@ -174,6 +169,46 @@ function turnDone(engine: FakeEngine): void {
     durationMs: 100,
   });
   engine.emit(ID, "session.status", { status: "idle", waitingOn: null, message: null });
+}
+
+// Phase 6: the Dawgs tab.
+const REX = "d-rex00000";
+/** A PNG's first bytes: all the mock engine looks at. */
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAE=";
+
+/** The mockup's team of five. */
+function team(engine: FakeEngine): void {
+  engine.startWithTeam("five");
+}
+
+/** A dawg made from a starting role, with a picture of the person's own when one is given. */
+async function makeHazel(
+  actions: AppActions,
+  picture?: { kind: "chosen"; image: string },
+): Promise<void> {
+  await actions.newDawg({ kind: "startingRole", id: "planner" });
+  if (picture !== undefined) actions.changeNewDawg({ picture });
+  await actions.makeDawg();
+}
+
+/** About's grants, read, changed and saved. */
+async function saveGrant(actions: AppActions, change: GrantChange): Promise<void> {
+  const store = currentStore;
+  if (!store) throw new Error("no harness");
+  actions.openDawg(REX, "about");
+  await vi.waitFor(() => expect(store.getState().dawgs.details[REX]?.grants).toBeTruthy());
+  actions.editDawgGrant(REX, change);
+  await actions.saveDawg(REX);
+}
+
+/** About, read, changed and saved. */
+async function saveAbout(actions: AppActions, change: Partial<DawgFields>): Promise<void> {
+  const store = currentStore;
+  if (!store) throw new Error("no harness");
+  actions.openDawg(REX, "about");
+  await vi.waitFor(() => expect(store.getState().dawgs.details[REX]).toBeDefined());
+  actions.editDawg(REX, change);
+  await actions.saveDawg(REX);
 }
 
 function runningCommand(engine: FakeEngine): void {
@@ -1082,18 +1117,141 @@ const REACH: Record<MethodName, Reach> = {
       { file: "composer/ComposerContainer.tsx", action: "submit" },
     ],
   },
-  "dawg.list": FROM_THE_DAWGS_TAB,
-  "dawg.watch": FROM_THE_DAWGS_TAB,
-  "dawg.get": FROM_THE_DAWGS_TAB,
-  "dawg.create": FROM_THE_DAWGS_TAB,
-  "dawg.update": FROM_THE_DAWGS_TAB,
-  "dawg.setInstructions": FROM_THE_DAWGS_TAB,
-  "dawg.delete": FROM_THE_DAWGS_TAB,
-  "dawg.startingRoles": FROM_THE_DAWGS_TAB,
-  "dawg.chats": FROM_THE_DAWGS_TAB,
-  "dawg.openChat": FROM_THE_DAWGS_TAB,
-  "dawg.grant": FROM_THE_DAWGS_TAB,
-  "dawg.revoke": FROM_THE_DAWGS_TAB,
+  // Phase 6, milestone 4: the Dawgs tab.
+  "dawg.list": {
+    notByTheWindow:
+      "The window watches the roster instead (dawg.watch answers as dawg.list does); the command line lists it.",
+  },
+  "dawg.watch": {
+    internal:
+      "The window watches the roster from the moment it connects, so the switch can count who needs the person from either side.",
+  },
+  "dawg.settings": {
+    internal: "Read with the roster at each connect, for the person's order.",
+  },
+  "dawg.startingRoles": {
+    internal: "Read with the roster at each connect, for New dawg and the first visit.",
+  },
+  "dawg.get": {
+    wire: [
+      { action: "openDawg", setup: team, call: async (a) => a.openDawg(REX, "about") },
+      { action: "newDawg", setup: team, call: (a) => a.newDawg({ kind: "dawg", dawgId: REX }) },
+    ],
+    components: [
+      { file: "dawgs/RosterRow.tsx", action: "openDawg" },
+      { file: "dawgs/RosterRow.tsx", action: "newDawg" },
+      { file: "dawgs/About.tsx", action: "newDawg" },
+    ],
+  },
+  "dawg.create": {
+    wire: [{ action: "makeDawg", setup: team, call: makeHazel }],
+    components: [{ file: "dawgs/NewDawg.tsx", action: "makeDawg" }],
+  },
+  "dawg.update": {
+    wire: [
+      { action: "setDawgPaused", setup: team, call: (a) => a.setDawgPaused(REX, true) },
+      { action: "setDawgMode", setup: team, call: (a) => a.setDawgMode(REX, "plan") },
+      { action: "saveDawg", setup: team, call: (a) => saveAbout(a, { role: "Organiser" }) },
+    ],
+    components: [
+      { file: "dawgs/RosterRow.tsx", action: "setDawgPaused" },
+      { file: "dawgs/AllDawgs.tsx", action: "setDawgPaused" },
+      { file: "dawgs/DawgPage.tsx", action: "setDawgPaused" },
+      { file: "dawgs/ModeMenu.tsx", action: "setDawgMode" },
+      { file: "dawgs/About.tsx", action: "saveDawg" },
+    ],
+  },
+  "dawg.setInstructions": {
+    wire: [
+      { action: "saveDawg", setup: team, call: (a) => saveAbout(a, { instructions: "Lead." }) },
+    ],
+    components: [{ file: "dawgs/About.tsx", action: "saveDawg" }],
+  },
+  "dawg.delete": {
+    wire: [{ action: "deleteDawg", setup: team, call: (a) => a.deleteDawg(REX) }],
+    components: [
+      { file: "dawgs/DeleteDawg.tsx", action: "deleteDawg" },
+      { file: "dawgs/DeleteForGood.tsx", action: "deleteDawg" },
+    ],
+  },
+  "dawg.setSettings": {
+    wire: [{ action: "moveDawg", setup: team, call: (a) => a.moveDawg(REX, 2) }],
+    components: [{ file: "dawgs/Roster.tsx", action: "moveDawg" }],
+  },
+  "dawg.setPicture": {
+    wire: [
+      {
+        action: "makeDawg",
+        setup: team,
+        call: (a) => makeHazel(a, { kind: "chosen", image: PNG }),
+      },
+      {
+        action: "saveDawg",
+        setup: team,
+        call: (a) => saveAbout(a, { picture: { kind: "chosen", image: PNG } }),
+      },
+    ],
+    components: [
+      { file: "dawgs/NewDawg.tsx", action: "makeDawg" },
+      { file: "dawgs/About.tsx", action: "saveDawg" },
+    ],
+  },
+  "dawg.picture": {
+    // Showing the Dawgs side reads the pictures of the person's own that it shows.
+    wire: [
+      {
+        action: "setView",
+        setup: (engine) => {
+          team(engine);
+          engine.dawgs.setPicture({ dawgId: REX, image: PNG });
+        },
+        call: async (a) => a.setView("dawgs"),
+      },
+    ],
+    registry: [{ id: "view.dawgs", calls: "setView" }],
+    components: [{ file: "dawgs/SideSwitch.tsx", action: "setView" }],
+  },
+  "dawg.chats": {
+    wire: [{ action: "listDawgChats", setup: team, call: (a) => a.listDawgChats(REX) }],
+    components: [{ file: "dawgs/ChatsMenu.tsx", action: "listDawgChats" }],
+  },
+  "dawg.openChat": {
+    wire: [
+      // Its Chat view shows: the chat is opened then, and not before.
+      { action: "openDawg", setup: team, call: async (a) => a.openDawg(REX) },
+      {
+        action: "openDawgChat",
+        setup: team,
+        call: async (a) => a.openDawgChat(REX, { kind: "new" }),
+      },
+    ],
+    components: [
+      { file: "dawgs/RosterRow.tsx", action: "openDawg" },
+      { file: "dawgs/AllDawgs.tsx", action: "openDawg" },
+      { file: "dawgs/ChatsMenu.tsx", action: "openDawgChat" },
+    ],
+  },
+  // Milestone 4: About's grants, sent with Save changes.
+  "dawg.grant": {
+    wire: [
+      {
+        action: "saveDawg",
+        setup: team,
+        call: (a) => saveGrant(a, { section: "hosts", host: "docs.example.com", on: true }),
+      },
+    ],
+    components: [{ file: "dawgs/About.tsx", action: "saveDawg" }],
+  },
+  "dawg.revoke": {
+    wire: [
+      {
+        action: "saveDawg",
+        setup: team,
+        call: (a) => saveGrant(a, { section: "mcp", server: "github", on: false }),
+      },
+    ],
+    components: [{ file: "dawgs/About.tsx", action: "saveDawg" }],
+  },
 };
 
 // --- Runtime harness -----------------------------------------------------------------------------
@@ -1238,13 +1396,12 @@ describe("every request is reachable from the UI", () => {
     }
   });
 
-  it("leaves the Dawgs tab's methods, and no others, to the milestone that builds it", async () => {
-    const waiting = Object.entries(REACH).filter(([, reach]) => reach === FROM_THE_DAWGS_TAB);
-    const methods = waiting.map(([method]) => method);
-    expect(methods.sort()).toEqual(METHOD_NAMES.filter((name) => name.startsWith("dawg.")).sort());
-    // So a connection that never asks for dawgs is what every window is today.
-    const { engine } = await started();
-    for (const method of methods) expect(engine.callsOf(method), method).toEqual([]);
+  it("leaves out only the roster's list, which the window watches instead", async () => {
+    const unused = Object.entries(REACH).filter(([, reach]) => "notByTheWindow" in reach);
+    expect(unused.map(([method]) => method)).toEqual(["dawg.list"]);
+    const { engine } = await started(team);
+    expect(engine.callsOf("dawg.list")).toEqual([]);
+    expect(engine.callsOf("dawg.watch")).toHaveLength(1);
   });
 
   it("sends the internal methods by itself when it starts and opens a session", async () => {

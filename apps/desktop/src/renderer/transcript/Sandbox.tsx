@@ -4,6 +4,7 @@
  * permission card for a command that would run outside it.
  */
 import type { CommandSandbox, SandboxOutsideReason } from "@dawg/protocol";
+import { useSpeaker } from "../app/speaker.tsx";
 import { Icon } from "../ui/index.ts";
 import styles from "./Sandbox.module.css";
 
@@ -47,6 +48,7 @@ export function SandboxMark({ sandbox }: { sandbox: CommandSandbox }) {
 
 /** In a command card's body: what the sandbox blocked, or why the command ran outside it. */
 export function SandboxDetails({ sandbox }: { sandbox: CommandSandbox }) {
+  const { name } = useSpeaker();
   if (sandbox.placement === "outside") {
     return (
       <p className={`${styles.details} ${styles.outsideText}`}>
@@ -65,7 +67,7 @@ export function SandboxDetails({ sandbox }: { sandbox: CommandSandbox }) {
       </ul>
       <p className={styles.hint}>
         Sandboxed commands write only in the working folders and temp, and reach only the allowed
-        hosts. dawg asks you before running a command outside the sandbox.
+        hosts. {name} asks you before running a command outside the sandbox.
       </p>
     </section>
   );

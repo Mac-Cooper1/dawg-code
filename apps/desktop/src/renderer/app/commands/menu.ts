@@ -20,8 +20,10 @@ import {
   type MenuItemModel,
   type MenuModel,
 } from "../../../shared/bridge.ts";
+import { WORDS as DAWG_WORDS } from "../../dawgs/words.ts";
 import { MODE_INFO, MODE_ORDER } from "../../lib/modes.ts";
 import { UNTITLED } from "../../state/attention.ts";
+import { isCoding } from "../../state/dawgs.ts";
 import type { AppStore, SessionView } from "../../state/types.ts";
 import { PANES } from "../panes.ts";
 import { commandChord, commandKeys } from "./keymap-state.ts";
@@ -154,6 +156,7 @@ export function sessionsNeedingYou(state: Pick<AppStore, "sessions" | "pending">
     .filter(
       (session) =>
         !session.summary.archived &&
+        isCoding(session.summary) &&
         ((state.pending[session.id]?.length ?? 0) > 0 || session.status === "waiting"),
     )
     .sort((a, b) => b.summary.lastActivityAt - a.summary.lastActivityAt);
@@ -188,6 +191,9 @@ export function buildMenuModel(state: AppStore): MenuModel {
       action("session.new-worktree"),
       action("session.new-in-folder"),
       SEPARATOR,
+      // Phase 6: the Dawgs tab.
+      action("dawgs.new"),
+      SEPARATOR,
       action("terminal.new"),
     ]),
     edit: compact([action("sessions.search")]),
@@ -212,6 +218,10 @@ export function buildMenuModel(state: AppStore): MenuModel {
         action("split.swap"),
         action("split.close-side", { label: "Close this side" }),
       ]),
+      SEPARATOR,
+      // Phase 6: the two sides of the window.
+      action("view.code", { label: DAWG_WORDS.code }),
+      action("view.dawgs", { label: DAWG_WORDS.tab }),
       SEPARATOR,
       action("palette.toggle", { label: "Command palette" }),
       SEPARATOR,

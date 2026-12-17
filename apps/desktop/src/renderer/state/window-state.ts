@@ -12,10 +12,12 @@ import {
   type DawgBridge,
   DOCK_WIDTH,
   type SavedComposer,
+  type SavedDawgs,
   type SavedMessage,
   SIDEBAR_WIDTH,
   type WindowState,
 } from "../../shared/bridge.ts";
+import { ALL_DAWGS, DAWG_PAGES, NO_DAWGS, sideShown } from "./dawgs.ts";
 import { restoreSplit, savedSplitOf, selectInLayout } from "./split.ts";
 import type { AppState, Layout, QueuedMessage, UiState } from "./types.ts";
 
@@ -27,7 +29,10 @@ export const SAVE_DELAY_MS = 500;
  */
 export const SAVE_MAX_WAIT_MS = 2000;
 
-export function windowStateOf(state: Pick<AppState, "layout" | "ui">): WindowState {
+/** Phase 6: the roster's part is left out by tests that have none. */
+type Remembered = Pick<AppState, "layout" | "ui"> & Partial<Pick<AppState, "dawgs">>;
+
+export function windowStateOf(state: Remembered): WindowState {
   const { layout, ui } = state;
   return {
     sidebarOpen: layout.sidebarOpen,
@@ -39,7 +44,34 @@ export function windowStateOf(state: Pick<AppState, "layout" | "ui">): WindowSta
     seenSeq: ui.seenSeq,
     composers: composersOf(ui),
     split: savedSplitOf(layout.split),
+    dawgs: savedDawgsOf(state),
   };
+}
+
+/** Phase 6: the Dawgs side: the dawg and view that show, and whose chat each unsent word is in. */
+function savedDawgsOf({ layout, ui, dawgs = NO_DAWGS }: Remembered): SavedDawgs {
+  const { place } = layout.dawgs;
+  const open = place.kind === "dawg" ? place : null;
+  const unsent = Object.entries(dawgs.chatOwners).filter(
+    ([id]) => (ui.drafts[id] ?? "") !== "" || (ui.queues[id]?.length ?? 0) > 0,
+  );
+  return {
+    shown: sideShown(layout) === "dawgs",
+    dawgId: open?.dawgId ?? null,
+    page: open?.page ?? "chat",
+    chatId: open === null || dawgs.mainChats[open.dawgId] === open.chatId ? null : open.chatId,
+    chatOwners: Object.fromEntries(unsent),
+  };
+}
+
+function restoreDawgs(saved: SavedDawgs | undefined): Pick<Layout, "view" | "back" | "dawgs"> {
+  const side = saved?.shown === true ? "dawgs" : "sessions";
+  if (saved === undefined || saved.dawgId === null) {
+    return { view: side, back: side, dawgs: ALL_DAWGS };
+  }
+  const page = DAWG_PAGES.find((name) => name === saved.page) ?? "chat";
+  const place = { kind: "dawg", dawgId: saved.dawgId, page, chatId: saved.chatId } as const;
+  return { view: side, back: side, dawgs: { ...ALL_DAWGS, place } };
 }
 
 function savedMessage(message: QueuedMessage): SavedMessage {
@@ -138,11 +170,13 @@ export function forgetComposersExcept(ui: UiState, known: ReadonlySet<string>): 
  * queued messages come back held.
  */
 export function applyWindowState(
-  state: Pick<AppState, "layout" | "ui">,
+  state: Remembered,
   saved: WindowState,
-): { layout: Layout; ui: UiState } {
+): Pick<AppState, "layout" | "ui" | "dawgs"> {
+  const { dawgs = NO_DAWGS } = state;
   const layout: Layout = {
     ...state.layout,
+    ...restoreDawgs(saved.dawgs),
     sidebarOpen: saved.sidebarOpen,
     sidebarWidth: saved.sidebarWidth,
     dockOpen: saved.dockOpen,
@@ -167,6 +201,7 @@ export function applyWindowState(
       { ...state.ui, seenSeq: { ...saved.seenSeq, ...state.ui.seenSeq } },
       saved.composers,
     ),
+    dawgs: { ...dawgs, chatOwners: { ...saved.dawgs?.chatOwners, ...dawgs.chatOwners } },
   };
 }
 
@@ -194,7 +229,8 @@ function sameWindowState(a: WindowState, b: WindowState): boolean {
     a.selectedSessionId === b.selectedSessionId &&
     a.seenSeq === b.seenSeq &&
     JSON.stringify(a.composers) === JSON.stringify(b.composers) &&
-    JSON.stringify(a.split) === JSON.stringify(b.split)
+    JSON.stringify(a.split) === JSON.stringify(b.split) &&
+    JSON.stringify(a.dawgs) === JSON.stringify(b.dawgs)
   );
 }
 

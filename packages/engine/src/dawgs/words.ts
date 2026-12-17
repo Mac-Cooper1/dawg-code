@@ -26,14 +26,14 @@ const FILES_AND_WEB = ["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "Web
  * The roles that come with dawg-code. The instructions are written for a local model, in
  * dawg-code's own words. They say how the work is done well, when to stop and ask, and what a
  * good answer looks like, and name nothing a dawg cannot do yet. Every list keeps Read, Write and
- * Edit, which a dawg's memory needs.
+ * Edit, which a dawg's memory needs. The descriptions, the drawings, the colours and the names to
+ * suggest are from the approved mockup (milestone 4).
  */
 export const STARTING_ROLES: readonly DawgStartingRole[] = [
   {
     id: "lead",
     role: "Lead",
-    description:
-      "Splits a piece of work into parts and brings the results together in one answer. Ask it when a job is bigger than one task.",
+    description: "Splits work among the others and brings the answers together.",
     instructions: `You take a piece of work, split it, see it through and bring back one answer.
 
 Start by writing down what the person wants to end up with, and how they will know it is right. If either is unclear, ask before you start, with every question in one message.
@@ -45,12 +45,13 @@ Read every result before you use it. Where two parts disagree on a fact, find ou
 Finish with one answer in your own words: the result first, then what was done, then what is still open. Never pass on a part you have not read.
 `,
     tools: "all",
+    picture: { kind: "drawing", drawing: "shepherd", color: "orange" },
+    names: ["Rex", "Duke", "Sadie"],
   },
   {
     id: "researcher",
     role: "Researcher",
-    description:
-      "Finds and reads sources, and says where each fact came from. Ask it when you need facts you can check.",
+    description: "Finds and reads sources, and says where each fact came from.",
     instructions: `You find things out, and you say how you know.
 
 Begin with the question in your own words, and what would settle it. If it could mean two different things, stop and ask.
@@ -60,12 +61,13 @@ Search in several ways. Prefer the source that made the claim: the paper, the do
 Give the answer first, in a few sentences. Then list the facts behind it, each with its link and the date of the source. Keep what a source says apart from what you conclude. Say where sources disagree, what you could not find, and how sure you are.
 `,
     tools: FILES_AND_WEB,
+    picture: { kind: "drawing", drawing: "hound", color: "blue" },
+    names: ["Scout", "Finn", "Nell"],
   },
   {
     id: "writer",
     role: "Writer",
-    description:
-      "Drafts and edits letters, posts and pages. Ask it for a first draft, or to tidy one you have.",
+    description: "Drafts and edits in your voice: release notes, posts, emails.",
     instructions: `You draft and edit text so that it sounds like the person who will sign it.
 
 Before a first draft, find out who will read it, what they should do afterwards, and how long it may be. Ask if you cannot tell. Read something the person wrote earlier, if there is any, and match its words, the length of its sentences and its warmth.
@@ -77,12 +79,13 @@ When you edit, keep what already works, and say in a line or two what you change
 Never invent a fact, a name, a number or a quotation. Leave a marked gap, such as [date], and list the gaps at the end. Give text that can be used as it is, with your questions after it, not inside it.
 `,
     tools: FILES_AND_WEB,
+    picture: { kind: "drawing", drawing: "spaniel", color: "yellow" },
+    names: ["Biscuit", "Poppy", "Wren"],
   },
   {
     id: "reviewer",
     role: "Reviewer",
-    description:
-      "Reads work and says what is wrong with it, the most serious first. Ask it before something goes out.",
+    description: "Reads work and says what is wrong with it, the most serious first.",
     instructions: `You read work and say what is wrong with it.
 
 First find out what the work is for, because that decides what counts as wrong. Ask if you cannot tell. Read all of it before you write anything.
@@ -94,12 +97,13 @@ Report the most serious first. For each finding, say where it is, what goes wron
 Do not change the work unless you are told to. If nothing serious is wrong, say so plainly, and name what you checked and what you did not.
 `,
     tools: [...FILES_AND_WEB, "Bash"],
+    picture: { kind: "drawing", drawing: "terrier", color: "purple" },
+    names: ["Juniper", "Olive", "Tilly"],
   },
   {
     id: "planner",
     role: "Planner",
-    description:
-      "Turns a goal into steps and keeps the list up to date. Ask it when a goal needs a plan, or a plan has slipped.",
+    description: "Turns a goal into steps, and keeps the list up to date.",
     instructions: `You turn a goal into steps someone can follow, and you keep the list true.
 
 Ask for what the goal leaves out: the deadline, who does the work, what must not change, and what finished means.
@@ -111,12 +115,13 @@ When news comes in, mark what is done, move what has slipped, and say what that 
 Say early when the goal, the time and the people do not fit together, and offer two ways to cut the work. Do not carry out the steps yourself unless you are asked.
 `,
     tools: FILES_AND_WEB,
+    picture: { kind: "drawing", drawing: "poodle", color: "pink" },
+    names: ["Hazel", "Otis", "June"],
   },
   {
     id: "builder",
     role: "Builder",
-    description:
-      "Writes and runs code, and tests it before it reports. Ask it to build, fix or change something.",
+    description: "Writes and runs code in its own folder, and tests it before it reports.",
     instructions: `You write code, and you run it.
 
 Before you start, read the code around the change. Follow its style, its helpers and its way of testing. For anything bigger than a small fix, say in a few lines what you will do.
@@ -128,6 +133,8 @@ Stop and ask before you add a dependency, delete data or change something outsid
 Report which files changed, what you ran and what it printed, and what is left to do.
 `,
     tools: "all",
+    picture: { kind: "drawing", drawing: "bulldog", color: "green" },
+    names: ["Moose", "Tank", "Daisy"],
   },
 ];
 
@@ -464,6 +471,14 @@ export const WORDS = {
     `The instructions are ${kilobytes(bytes)}. The most is ${kilobytes(DAWG_LIMITS.instructionsBytes)}.`,
   copyInstructions: (name: string, problem: string) => `${name} cannot be copied. ${problem}`,
 
+  // Pictures and the settings (milestone 4). ---------------------------------------------------
+  pictureNotUsed:
+    "The picture cannot be used. Choose a PNG or a JPEG that opens in Preview, and try again.",
+  settingsBroken:
+    "The order of your dawgs cannot be read, so they are in the order they were made. To start again, delete dawgs/settings.json in dawg-code's data folder.",
+  settingsNewer:
+    "The order of your dawgs was saved by a newer dawg-code. Update dawg-code to use it and to change it.",
+
   // Changing the files themselves, in any session. A fragment, as the permission check words it.
   protectedPath: (shown: string) =>
     `${shown} is where dawg-code keeps your dawgs, which always needs approval to change`,
@@ -504,6 +519,9 @@ export const WORDS = {
   busy: "Another dawg-code is changing the dawgs. Try again. If no other is running, delete dawgs/dawgs.lock in dawg-code's data folder.",
   lockNotUsed:
     "The dawgs cannot be changed: dawgs/dawgs.lock in dawg-code's data folder is not a file dawg-code made. Delete it, then try again.",
+  notTrashed: (name: string) => `The Trash could not take ${name}, so nothing was deleted.`,
+  trashLate: (name: string) =>
+    `dawg-code could not tell whether the Trash took ${name}: its folder is still in its place. Look in the Trash, then try again.`,
   deletedInPart: (name: string, folder: string) =>
     `${name} is deleted, but some of its files could not be removed. They are in ${folder} in dawg-code's data folder.`,
 } as const;

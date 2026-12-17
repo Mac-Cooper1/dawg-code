@@ -1,6 +1,10 @@
 import { DOCK_WIDTH, SIDEBAR_WIDTH } from "../../shared/bridge.ts";
+import { DawgsMain } from "../dawgs/DawgsMain.tsx";
+import { Roster } from "../dawgs/Roster.tsx";
+import { selectDawgsTitleBar } from "../dawgs/select.ts";
 import { RewindDialogContainer } from "../rewind/RewindDialog.tsx";
 import { SidebarContainer } from "../sidebar/SidebarContainer.tsx";
+import { shownChat } from "../state/dawgs.ts";
 import { selectChrome, selectSelectedSessionId, selectTitleBar } from "../state/selectors.ts";
 import { useActions, useAppStore, useAppStoreApi } from "../state/store.ts";
 import styles from "./App.module.css";
@@ -21,14 +25,21 @@ import { TitleBar } from "./TitleBar.tsx";
  */
 export function MainWindow() {
   const chrome = useAppStore(selectChrome);
-  const titleBar = useAppStore(selectTitleBar);
-  const selectedId = useAppStore(selectSelectedSessionId);
+  // Phase 6: the Dawgs side has the same frame, with the roster in the sidebar and a dawg's chat
+  // in place of the session: the panes follow it.
+  const dawgs = chrome.view === "dawgs";
+  const titleBar = useAppStore(dawgs ? selectDawgsTitleBar : selectTitleBar);
+  const selectedId = useAppStore((state) =>
+    dawgs ? shownChat(state.layout) : selectSelectedSessionId(state),
+  );
   // Round 6: two sessions side by side; the focused side's is `selectedId`.
-  const split = useAppStore((state) => state.layout.split);
+  const split = useAppStore((state) => (dawgs ? null : state.layout.split));
   const actions = useActions();
   const store = useAppStoreApi();
-  const dockShown = chrome.dockOpen && selectedId !== null;
+  // Phase 6: a chat's id can be known before the chat is open; its panes wait for it.
+  const dockShown = chrome.dockOpen && selectedId !== null && titleBar.sessionId !== null;
   const drop = useSessionDrop((id, side) => {
+    if (dawgs) return;
     const session = store.getState().sessions[id];
     if (session !== undefined && !session.summary.archived) actions.openBeside(id, side);
   });
@@ -48,11 +59,12 @@ export function MainWindow() {
         }}
         onSetAppearance={(appearance) => run(actions.setAppearance(appearance))}
         split={split !== null}
+        dawgs={dawgs}
       />
       <div className={styles.body}>
         {chrome.sidebarOpen && (
           <>
-            <SidebarContainer />
+            {dawgs ? <Roster /> : <SidebarContainer />}
             <ResizeHandle
               label="Resize the sidebar"
               value={chrome.sidebarWidth}
@@ -70,7 +82,9 @@ export function MainWindow() {
             connection={chrome.connection}
             onDismiss={(id) => actions.dismissNotice(id)}
           />
-          {split !== null ? (
+          {dawgs ? (
+            <DawgsMain />
+          ) : split !== null ? (
             <SplitView split={split} />
           ) : selectedId !== null ? (
             <SessionArea key={selectedId} sessionId={selectedId} />

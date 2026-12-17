@@ -6,6 +6,7 @@
  * Output is batched (about one message per frame) and the last ~256 KB of each terminal is kept,
  * so a reloaded window can redraw what it showed. Every shell ends when the app quits.
  */
+
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type {
@@ -16,6 +17,7 @@ import type {
   TerminalReattach,
   Unsubscribe,
 } from "../../shared/bridge.ts";
+import { IN_A_DAWG_FOLDER, type IsDawgFolder } from "../dawg-folders.ts";
 
 /** The slice of node-pty's `IPty` the service uses (a fake in tests). */
 export interface PtyProcess {
@@ -45,6 +47,11 @@ export interface TerminalServiceOptions {
   spawn: SpawnPty;
   /** Checks a folder is inside a tracked session's folders (throws when it is not). */
   resolveDirectory(sessionId: string, dir: string): Promise<{ real: string; logical: string }>;
+  /**
+   * Phase 6: a dawg's folders (../dawg-folders.ts), where no shell starts: a prompt that runs
+   * `git status` would run what the dawg's own repository names, as the person.
+   */
+  isDawgFolder?: IsDawgFolder;
   log: (message: string) => void;
   /** The environment shells start from (the app's own, by default). */
   env?: NodeJS.ProcessEnv;
@@ -173,6 +180,12 @@ export function createTerminalService(options: TerminalServiceOptions): Terminal
   return {
     async open(input) {
       const dir = await options.resolveDirectory(input.sessionId, input.cwd);
+      if (
+        options.isDawgFolder?.(dir.real) === true ||
+        options.isDawgFolder?.(dir.logical) === true
+      ) {
+        throw new Error(IN_A_DAWG_FOLDER);
+      }
       const env = options.env ?? process.env;
       const shell = loginShell(env);
       const pty = await spawn(shell, ["-l"], {

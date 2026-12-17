@@ -6,7 +6,8 @@ import { Icon, Kbd } from "../ui/index.ts";
 import styles from "./Composer.module.css";
 import { MenuOption } from "./MenuOption.tsx";
 
-const TONE_CLASS: Record<ModeTone, string | undefined> = {
+/** Also for a dawg's mode, in its header (dawgs/DawgPage.tsx). */
+export const TONE_CLASS: Record<ModeTone, string | undefined> = {
   neutral: undefined,
   accent: styles.toneAccent,
   blue: styles.toneBlue,

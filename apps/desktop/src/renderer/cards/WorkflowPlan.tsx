@@ -11,6 +11,7 @@
  */
 import { scriptLines, visibleText, type WorkflowPlan, type WorkflowSource } from "@dawg/protocol";
 import { useId, useState } from "react";
+import { useSpeaker } from "../app/speaker.tsx";
 import { displayPath } from "../lib/format.ts";
 import type { TranscriptEnv } from "../transcript/env.ts";
 import styles from "./WorkflowPlan.module.css";
@@ -19,11 +20,11 @@ import styles from "./WorkflowPlan.module.css";
  * Where the script comes from, in words. F4 review, finding 3: a plugin's workflow has the source
  * "user" (the person installed it), so it is named by its plugin, never as the person's own.
  */
-export function sourceText(source: WorkflowSource, plugin?: string): string {
+export function sourceText(source: WorkflowSource, plugin?: string, name = "dawg"): string {
   if (plugin !== undefined) return `From the plugin ${visibleText(plugin)}`;
   switch (source) {
     case "inline":
-      return "Written by dawg for this task";
+      return `Written by ${name} for this task`;
     case "project":
       return "Saved in this project";
     case "user":
@@ -41,6 +42,7 @@ export function WorkflowPlanView({ plan, env }: { plan: WorkflowPlan; env: Trans
     plan.path === null ? null : visibleText(displayPath(plan.path, env.cwd, env.homeDir));
   const shown = scriptLines(plan.script);
   const lines = shown.length;
+  const { name } = useSpeaker();
   return (
     <div className={styles.plan}>
       <p className={styles.name}>
@@ -51,7 +53,7 @@ export function WorkflowPlanView({ plan, env }: { plan: WorkflowPlan; env: Trans
         <p className={styles.description}>{visibleText(plan.description)}</p>
       )}
       <p className={styles.meta}>
-        {sourceText(plan.source, plan.plugin)}
+        {sourceText(plan.source, plan.plugin, name)}
         {path !== null && (
           <>
             {": "}

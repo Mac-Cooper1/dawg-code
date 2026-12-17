@@ -90,6 +90,11 @@
   --agent-orange: #ff9f5a;
   --agent-pink: #f590c8;
   --agent-cyan: #5fd0e0;
+  /* Phase 6: how much of a dawg's colour its picture's tile has, over the panel. */
+  --dawg-tile: 15%;
+  /* A sidebar row's fills made solid, for the ring between a dawg's picture and its mark. */
+  --side-hover: #262729;
+  --side-active: #2f3033;
 }
 
 :root[data-theme="light"] {
@@ -139,6 +144,9 @@
   --agent-orange: #b35300;
   --agent-pink: #b8327a;
   --agent-cyan: #00788a;
+  --dawg-tile: 12%;
+  --side-hover: #e3e3dd;
+  --side-active: #dcdcd6;
 }
 
 /*
@@ -156,6 +164,8 @@
     --hover: rgba(255, 255, 255, 0.1);
     --active: rgba(255, 255, 255, 0.16);
     --sel: rgba(200, 240, 60, 0.16);
+    --side-hover: #2f3033;
+    --side-active: #3d3e40;
   }
 
   :root[data-theme="light"] {
@@ -168,5 +178,7 @@
     --sel: #e6f5b4;
     --acc-text: #3f5800;
     --focus: #3f5800;
+    --side-hover: #dbdbd5;
+    --side-active: #d0d0ca;
   }
 }

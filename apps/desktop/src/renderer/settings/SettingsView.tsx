@@ -114,6 +114,8 @@ export interface SettingsViewProps {
   onSetNotifications(on: boolean): void;
   onSetDockBadge(on: boolean): void;
   onSetNewSessionWorktree(value: NewSessionWorktree): void;
+  /** Phase 6: where `onBack` goes, when that is not the sessions. */
+  backLabel?: string;
   onBack(): void;
 }
 
@@ -153,7 +155,7 @@ export function SettingsView(props: SettingsViewProps) {
         <span className={titleBar.actions}>
           <ThemeSwitch theme={props.theme} onSetAppearance={props.onSetAppearance} />
           <Button variant="ghost" size="sm" onClick={props.onBack}>
-            Back to sessions
+            {props.backLabel ?? "Back to sessions"}
           </Button>
         </span>
       </TitleBarFrame>

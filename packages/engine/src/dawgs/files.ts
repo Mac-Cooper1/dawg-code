@@ -152,33 +152,36 @@ export function utf8(bytes: Uint8Array): string | null {
 }
 
 /** A new file, private to the person, on disk before this resolves. */
-export async function writeNewFile(file: string, text: string): Promise<void> {
+export async function writeNewFile(file: string, content: string | Uint8Array): Promise<void> {
   const handle = await open(file, "wx", 0o600);
   try {
-    await handle.writeFile(text, "utf8");
+    await handle.writeFile(content, "utf8");
     await handle.sync();
   } finally {
     await handle.close();
   }
 }
 
-const TEMPORARY = /^\.(?:dawg\.json|INSTRUCTIONS\.md|chat\.json)\.[0-9a-f]{12}\.tmp$/;
+const TEMPORARY =
+  /^\.(?:dawg\.json|INSTRUCTIONS\.md|picture\.png|settings\.json|chat\.json)\.[0-9a-f]{12}\.tmp$/;
 
 /**
- * Puts `text` at `file` in one step, so a reader sees the old text or the new one. The rename
+ * Puts `content` at `file` in one step, so a reader sees the old file or the new one. The rename
  * replaces whatever is at the name, a link included, without following it.
  */
-export async function replaceFile(file: string, text: string): Promise<void> {
-  await replaceFiles([[file, text]]);
+export async function replaceFile(file: string, content: string | Uint8Array): Promise<void> {
+  await replaceFiles([[file, content]]);
 }
 
 /**
- * Review: several files replaced together. Every new text is written beside its file first, and
+ * Review: several files replaced together. Every new content is written beside its file first, and
  * only then is each renamed into place, so a write that fails (a full disk, a folder where a file
  * should be) changes none of them. A folder at a name is refused before anything is written: a
  * rename could not replace it.
  */
-export async function replaceFiles(files: readonly [file: string, text: string][]): Promise<void> {
+export async function replaceFiles(
+  files: readonly [file: string, content: string | Uint8Array][],
+): Promise<void> {
   for (const [file] of files) {
     const info = await lstat(file).catch(() => null);
     if (info?.isDirectory() === true) {
@@ -187,12 +190,12 @@ export async function replaceFiles(files: readonly [file: string, text: string][
   }
   const written: [temporary: string, file: string][] = [];
   try {
-    for (const [file, text] of files) {
+    for (const [file, content] of files) {
       const temporary = path.join(
         path.dirname(file),
         `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`,
       );
-      await writeNewFile(temporary, text);
+      await writeNewFile(temporary, content);
       written.push([temporary, file]);
     }
     for (const [temporary, file] of written) await rename(temporary, file);

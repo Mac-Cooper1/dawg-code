@@ -100,6 +100,10 @@ export interface ComposerProps {
    * (pull-request/CheckLogAttachments.tsx). Set only while there are some: they can be sent alone.
    */
   logs?: ReactNode;
+  /** Phase 6: the message field's name, where the message is not for dawg: "Message to Rex". */
+  label?: string;
+  /** Phase 6: a dawg's mode is its own, and set in its header. ⇧Tab still cycles it. */
+  modeElsewhere?: boolean;
 }
 
 /** A value that belongs to one session: it reads as `initial` in any other. */
@@ -505,7 +509,7 @@ export function Composer(props: ComposerProps) {
             rows={2}
             value={view.draft}
             placeholder={view.placeholder}
-            aria-label="Message to dawg"
+            aria-label={props.label ?? "Message to dawg"}
             // The keybindings files' "Chat" context (app/commands/keymap.ts).
             data-composer-input=""
             aria-haspopup="listbox"
@@ -542,8 +546,12 @@ export function Composer(props: ComposerProps) {
               disabled={props.disabled}
               onFiles={attachFiles}
             />
-            <ModeMenu mode={view.mode} disabled={props.disabled} onSetMode={props.onSetMode} />
-            <span className={styles.separator} aria-hidden="true" />
+            {!props.modeElsewhere && (
+              <>
+                <ModeMenu mode={view.mode} disabled={props.disabled} onSetMode={props.onSetMode} />
+                <span className={styles.separator} aria-hidden="true" />
+              </>
+            )}
             <ModelMenu
               current={view.model}
               models={props.models}

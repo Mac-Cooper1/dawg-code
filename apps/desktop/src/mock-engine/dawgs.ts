@@ -1,6 +1,7 @@
 /**
  * Dawgs in the mock engine (Phase 6, milestone 1): the eight `dawg.*` methods and the roster's two
- * events, from memory. There are none to start with, so nothing that exists changes.
+ * events, from memory. There are none to start with, so nothing that exists changes, unless a test
+ * asks for one of the teams in dawg-team.ts. Milestone 4 adds the order and images.
  *
  * It keeps to the engine's rules with the protocol's own checks (dawgs.ts there). The starting
  * roles are the engine's but for the instructions, which stand in for its longer ones
@@ -12,19 +13,22 @@ import {
   checkDawgLine,
   DAWG_LIMITS,
   type Dawg,
+  type DawgField,
   type DawgListResult,
   type DawgPicture,
   type DawgStartingRole,
   dawgHandleFromName,
   dawgHandleProblem,
   ErrorCodes,
+  freeDawgColor,
   type MethodResult,
   type ParsedParams,
   type RosterEvent,
   RpcError,
-  SubagentColorSchema,
+  type UnreadableDawg,
   writtenDawgHandle,
 } from "@dawg/protocol";
+import { type MockTeamName, mockTeam } from "./dawg-team.ts";
 
 const FILES_AND_WEB = ["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch"];
 
@@ -32,50 +36,56 @@ export const MOCK_STARTING_ROLES: readonly DawgStartingRole[] = [
   {
     id: "lead",
     role: "Lead",
-    description:
-      "Splits a piece of work into parts and brings the results together in one answer. Ask it when a job is bigger than one task.",
+    description: "Splits work among the others and brings the answers together.",
     instructions: "You split a piece of work, see it through and bring back one answer.\n",
     tools: "all",
+    picture: { kind: "drawing", drawing: "shepherd", color: "orange" },
+    names: ["Rex", "Duke", "Sadie"],
   },
   {
     id: "researcher",
     role: "Researcher",
-    description:
-      "Finds and reads sources, and says where each fact came from. Ask it when you need facts you can check.",
+    description: "Finds and reads sources, and says where each fact came from.",
     instructions: "You find things out, and you say how you know.\n",
     tools: FILES_AND_WEB,
+    picture: { kind: "drawing", drawing: "hound", color: "blue" },
+    names: ["Scout", "Finn", "Nell"],
   },
   {
     id: "writer",
     role: "Writer",
-    description:
-      "Drafts and edits letters, posts and pages. Ask it for a first draft, or to tidy one you have.",
+    description: "Drafts and edits in your voice: release notes, posts, emails.",
     instructions: "You draft and edit text so that it sounds like the person who will sign it.\n",
     tools: FILES_AND_WEB,
+    picture: { kind: "drawing", drawing: "spaniel", color: "yellow" },
+    names: ["Biscuit", "Poppy", "Wren"],
   },
   {
     id: "reviewer",
     role: "Reviewer",
-    description:
-      "Reads work and says what is wrong with it, the most serious first. Ask it before something goes out.",
+    description: "Reads work and says what is wrong with it, the most serious first.",
     instructions: "You read work and say what is wrong with it.\n",
     tools: [...FILES_AND_WEB, "Bash"],
+    picture: { kind: "drawing", drawing: "terrier", color: "purple" },
+    names: ["Juniper", "Olive", "Tilly"],
   },
   {
     id: "planner",
     role: "Planner",
-    description:
-      "Turns a goal into steps and keeps the list up to date. Ask it when a goal needs a plan, or a plan has slipped.",
+    description: "Turns a goal into steps, and keeps the list up to date.",
     instructions: "You turn a goal into steps someone can follow, and you keep the list true.\n",
     tools: FILES_AND_WEB,
+    picture: { kind: "drawing", drawing: "poodle", color: "pink" },
+    names: ["Hazel", "Otis", "June"],
   },
   {
     id: "builder",
     role: "Builder",
-    description:
-      "Writes and runs code, and tests it before it reports. Ask it to build, fix or change something.",
+    description: "Writes and runs code in its own folder, and tests it before it reports.",
     instructions: "You write code, and you run it.\n",
     tools: "all",
+    picture: { kind: "drawing", drawing: "bulldog", color: "green" },
+    names: ["Moose", "Tank", "Daisy"],
   },
 ];
 
@@ -86,11 +96,16 @@ interface MockDawg {
 
 type Watcher = (event: RosterEvent) => void;
 
-function refuse(message: string): never {
-  throw new RpcError(ErrorCodes.InvalidParams, message);
+/** `field`: the one it is about, as the engine says it in the error's data. */
+function refuse(message: string, field?: DawgField): never {
+  throw new RpcError(
+    ErrorCodes.InvalidParams,
+    message,
+    field === undefined ? undefined : { field },
+  );
 }
 
-function line(what: string, text: string, max: number): string {
+function line(what: "name" | "role" | "description", text: string, max: number): string {
   const checked = checkDawgLine(text, max);
   if (checked.ok) return checked.line;
   const { problem } = checked;
@@ -100,6 +115,7 @@ function line(what: string, text: string, max: number): string {
       : problem.kind === "too-long"
         ? `The ${what} has ${problem.characters} characters. The most is ${problem.max}.`
         : `The ${what} holds a character that hides or reorders text.`,
+    what,
   );
 }
 
@@ -111,14 +127,61 @@ export class MockDawgs {
   readonly #watchers = new Map<object, Watcher>();
   /** Milestone 2: what a dawg with a chat at work is doing, or needs (dawg-chats.ts). */
   readonly #shown = new Map<string, [Dawg["state"], string]>();
+  /** Milestone 4: folders that cannot be read, the images by dawg, and the roster's order. */
+  readonly #unreadable = new Map<string, UnreadableDawg>();
+  readonly #images = new Map<string, string>();
+  #order: string[] = [];
   #made = 0;
 
-  constructor(now: () => number) {
+  constructor(now: () => number, team: MockTeamName | null = null) {
     this.#now = now;
+    if (team === null) return;
+    const { dawgs, unreadable } = mockTeam(team, now());
+    for (const { dawg, instructions, shown } of dawgs) {
+      this.#dawgs.set(dawg.id, { dawg, instructions });
+      if (shown !== null) this.#shown.set(dawg.id, shown);
+    }
+    for (const dawg of unreadable) this.#unreadable.set(dawg.id, dawg);
   }
 
   list(): DawgListResult {
-    return { dawgs: [...this.#dawgs.values()].map(({ dawg }) => dawg), unreadable: [] };
+    return {
+      dawgs: [...this.#dawgs.values()].map(({ dawg }) => dawg),
+      unreadable: [...this.#unreadable.values()],
+    };
+  }
+
+  settings(): MethodResult<"dawg.settings"> {
+    return { settings: { order: [...this.#order] }, problem: null };
+  }
+
+  setSettings({ order }: ParsedParams<"dawg.setSettings">): MethodResult<"dawg.settings"> {
+    if (order !== undefined) this.#order = [...new Set(order)];
+    return this.settings();
+  }
+
+  picture(dawgId: string): MethodResult<"dawg.picture"> {
+    const { dawg } = this.#find(dawgId);
+    const image = dawg.picture.kind === "image" ? this.#images.get(dawgId) : undefined;
+    return { image: image ?? null };
+  }
+
+  /** The image as it came: the engine's own checks are not repeated here. */
+  setPicture({ dawgId, image }: ParsedParams<"dawg.setPicture">): { dawg: Dawg } {
+    const { dawg, instructions } = this.#find(dawgId);
+    if (!image.startsWith("iVBORw0KGgo")) {
+      refuse(
+        "The picture cannot be used. Choose a PNG or a JPEG that opens in Preview, and try again.",
+        "picture",
+      );
+    }
+    this.#images.set(dawgId, image);
+    let hash = 0xcbf29ce484222325n;
+    for (const character of image) {
+      hash = ((hash ^ BigInt(character.charCodeAt(0))) * 0x100000001b3n) & 0xffffffffffffffffn;
+    }
+    const picture: DawgPicture = { kind: "image", id: hash.toString(16).padStart(16, "0") };
+    return this.#keep({ ...dawg, picture, updatedAt: this.#now() }, instructions);
   }
 
   /** The list, and from then on every change, to one connection until `unwatch`. */
@@ -133,11 +196,13 @@ export class MockDawgs {
   }
 
   get(dawgId: string): MethodResult<"dawg.get"> {
+    const unreadable = this.#unreadable.get(dawgId);
+    if (unreadable !== undefined) throw new RpcError(ErrorCodes.InvalidState, unreadable.message);
     return { ...this.#find(dawgId), instructionsProblem: null };
   }
 
   create(params: ParsedParams<"dawg.create">): { dawg: Dawg } {
-    if (this.#dawgs.size >= DAWG_LIMITS.dawgs) {
+    if (this.#dawgs.size + this.#unreadable.size >= DAWG_LIMITS.dawgs) {
       throw new RpcError(
         ErrorCodes.InvalidState,
         `There are ${DAWG_LIMITS.dawgs} dawgs, the most dawg-code keeps. Delete one first.`,
@@ -148,7 +213,10 @@ export class MockDawgs {
     const role = params.role ?? from?.role;
     const description = params.description ?? from?.description;
     if (role === undefined || description === undefined) {
-      return refuse(`Say what ${name} is for: give a role and a description.`);
+      return refuse(
+        `Say what ${name} is for: give a role and a description.`,
+        role === undefined ? "role" : "description",
+      );
     }
     this.#made += 1;
     const id = `d-${this.#made.toString(36).padStart(8, "0")}`;
@@ -162,7 +230,7 @@ export class MockDawgs {
       name,
       role: line("role", role, DAWG_LIMITS.roleCharacters),
       description: line("description", description, DAWG_LIMITS.descriptionCharacters),
-      picture: params.picture ?? this.#picture(),
+      picture: params.picture ?? this.#picture(from?.picture),
       state: "resting",
       stateDetail: null,
       mode: "default",
@@ -174,7 +242,8 @@ export class MockDawgs {
       createdAt: at,
       updatedAt: at,
     };
-    return this.#keep(dawg, params.instructions ?? from?.instructions ?? "");
+    const instructions = params.instructions ?? from?.instructions ?? "";
+    return this.#keep(dawg, this.#instructions(instructions));
   }
 
   update({ dawgId, ...edit }: ParsedParams<"dawg.update">): { dawg: Dawg } {
@@ -196,7 +265,8 @@ export class MockDawgs {
   }
 
   setInstructions(dawgId: string, instructions: string): { dawg: Dawg } {
-    return this.#keep({ ...this.#find(dawgId).dawg, updatedAt: this.#now() }, instructions);
+    const { dawg } = this.#find(dawgId);
+    return this.#keep({ ...dawg, updatedAt: this.#now() }, this.#instructions(instructions));
   }
 
   /** A dawg's state from its chats; null when none is at work. Told only when it changes. */
@@ -216,7 +286,8 @@ export class MockDawgs {
   }
 
   delete(dawgId: string): Record<string, never> {
-    this.#find(dawgId);
+    if (!this.#unreadable.delete(dawgId)) this.#find(dawgId);
+    this.#images.delete(dawgId);
     this.#dawgs.delete(dawgId);
     this.#shown.delete(dawgId);
     this.#tell((base) => ({ event: "dawg.removed", payload: base }), dawgId);
@@ -235,33 +306,48 @@ export class MockDawgs {
     if (from === undefined) return null;
     if (from.kind === "dawg") {
       const { dawg, instructions } = this.#find(from.dawgId);
-      return { ...dawg, instructions };
+      const { role, description, tools, skills } = dawg;
+      return { role, description, tools, skills, instructions };
     }
     const role = MOCK_STARTING_ROLES.find(({ id }) => id === from.id);
     return role ?? refuse(`There is no starting role “${from.id}”.`);
   }
 
+  #instructions(text: string): string {
+    const bytes = new TextEncoder().encode(text).length;
+    if (bytes <= DAWG_LIMITS.instructionsBytes) return text;
+    return refuse(
+      `The instructions are ${Math.ceil(bytes / 1024)} KB. The most is ${DAWG_LIMITS.instructionsBytes / 1024} KB.`,
+      "instructions",
+    );
+  }
+
   #handles(): Set<string> {
-    return new Set([...this.#dawgs.values()].map(({ dawg }) => dawg.handle));
+    const all = [
+      ...[...this.#dawgs.values()].map(({ dawg }) => dawg),
+      ...this.#unreadable.values(),
+    ];
+    return new Set(all.flatMap(({ handle }) => (handle === null ? [] : [handle])));
   }
 
   #handle(text: string, own?: string): string {
     const handle = writtenDawgHandle(text);
-    if (dawgHandleProblem(handle) !== null) return refuse(`“${text}” cannot be a handle.`);
+    if (dawgHandleProblem(handle) !== null) {
+      return refuse(`“${text}” cannot be a handle.`, "handle");
+    }
     if (handle !== own && this.#handles().has(handle)) {
-      return refuse(`@${handle} is taken. Choose another handle.`);
+      return refuse(`@${handle} is taken. Choose another handle.`, "handle");
     }
     return handle;
   }
 
-  /** The app's mark, in a colour no more dawgs have than any other. */
-  #picture(): DawgPicture {
-    const used = [...this.#dawgs.values()].map(({ dawg }) =>
-      dawg.picture.kind === "drawing" ? dawg.picture.color : null,
+  /** The starting role's drawing, or the app's mark, in a colour that is free where one is. */
+  #picture(role?: Extract<DawgPicture, { kind: "drawing" }>): DawgPicture {
+    const used = [...this.#dawgs.values()].flatMap(({ dawg }) =>
+      dawg.picture.kind === "drawing" ? [dawg.picture.color] : [],
     );
-    const count = (color: string) => used.filter((other) => other === color).length;
-    const [color = "blue"] = [...SubagentColorSchema.options].sort((a, b) => count(a) - count(b));
-    return { kind: "drawing", drawing: "mark", color };
+    const color = freeDawgColor(used, role?.color);
+    return { kind: "drawing", drawing: role?.drawing ?? "mark", color };
   }
 
   #keep(dawg: Dawg, instructions: string): { dawg: Dawg } {

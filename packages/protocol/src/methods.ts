@@ -27,6 +27,7 @@ import {
   UsageSchema,
 } from "./common.ts";
 import * as dawgGrants from "./dawg-grants.ts";
+import * as dawgTab from "./dawg-tab.ts";
 import * as dawgs from "./dawgs.ts";
 import * as elicitation from "./elicitation.ts";
 import { PendingRequestSchema, ReplayedEventsSchema } from "./events.ts";
@@ -634,6 +635,11 @@ export const methods = {
   "dawg.setInstructions": dawgs.DawgSetInstructionsMethod,
   "dawg.delete": dawgs.DawgDeleteMethod,
   "dawg.startingRoles": dawgs.DawgStartingRolesMethod,
+  // Phase 6, milestone 4: the roster's order, and pictures the person chose (dawg-tab.ts).
+  "dawg.settings": dawgTab.DawgSettingsMethod,
+  "dawg.setSettings": dawgTab.DawgSetSettingsMethod,
+  "dawg.setPicture": dawgTab.DawgSetPictureMethod,
+  "dawg.picture": dawgTab.DawgPictureMethod,
   // Phase 6, milestone 2: a dawg's chats. Opening one answers as opening any session does.
   "dawg.chats": dawgs.DawgChatsMethod,
   "dawg.openChat": { params: dawgs.DawgOpenChatParamsSchema, result: SessionSnapshotSchema },

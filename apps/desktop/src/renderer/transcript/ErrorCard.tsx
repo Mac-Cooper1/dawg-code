@@ -1,5 +1,6 @@
 import type { ErrorKind } from "@dawg/protocol";
 import { memo, useId } from "react";
+import { useSpeaker } from "../app/speaker.tsx";
 import { TextWithCode } from "../markdown/index.ts";
 import type { ErrorItem } from "../state/types.ts";
 import { Icon, Tag } from "../ui/index.ts";
@@ -31,12 +32,15 @@ export const ErrorCard = memo(function ErrorCard({
   const detailId = useId();
   const titleId = useId();
   const { error } = item;
+  // Phase 6: in a chat with a dawg, the app says its whole name.
+  const { app } = useSpeaker();
+  const title = TITLE[error.kind] ?? TITLE.other;
   return (
     <section className={styles.card} aria-labelledby={titleId}>
       <div className={styles.header}>
         <Icon name="alert" />
         <span id={titleId} className={styles.title}>
-          {TITLE[error.kind] ?? TITLE.other}
+          {error.kind === "internal" ? title.replace(/dawg$/, app) : title}
         </span>
         {error.retryable && (
           <span title="Trying again may work">
