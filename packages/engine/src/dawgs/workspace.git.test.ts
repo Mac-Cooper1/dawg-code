@@ -302,6 +302,25 @@ describe.skipIf(!sandboxRuns)("a copy of the person's repository", () => {
     expect(git("ls-tree", "--name-only", commit).split("\n")).toContain(".gitattributes");
   });
 
+  it("says a branch git cannot compare, never that nothing is on it", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const repo = await personsRepository(h.home, REPOSITORY);
+    await h.engine.workspace.make(rex, repo);
+    const chat = await h.engine.chats.open(rex, NEW);
+    // The dawg cuts its branch's history short: there is no common commit to compare from.
+    await turn(
+      chat,
+      commitOn("cut", "README.md", "Cut\\n", "Cut"),
+      toolCall("Bash", {
+        command: 'cd "$HOME/tally" && git rev-parse HEAD > .git/shallow && echo cut',
+      }),
+    );
+    await expect(h.engine.workspace.branch(rex, "tally", "cut")).rejects.toThrow(
+      /could not be read/,
+    );
+  });
+
   it("refuses a branch whose name git or a person could misread", async () => {
     h = await startRuns();
     const rex = await h.make();

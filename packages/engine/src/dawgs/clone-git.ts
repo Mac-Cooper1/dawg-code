@@ -435,6 +435,11 @@ export async function readBranch(
   ]);
   const tip = ran[0]?.out.toString("ascii").trim() ?? "";
   if (ran[0]?.code !== 0 || !COMMIT.test(tip)) return null;
+  // A log or a diff git could not make is said, never shown as a branch with nothing on it.
+  const broken = [ran[1], ran[2], ran[3]].find((section) => section?.code !== 0);
+  if (broken !== undefined) {
+    throw new CopyError(WORKSPACE.couldNotRead(said(broken?.out.toString("utf8") ?? "")));
+  }
   const commits: DawgCommit[] = [];
   for (const record of nulSplit(ran[1]?.out ?? Buffer.alloc(0))) {
     const [commit = "", time = "", ...subject] = record.replace(/^\n/, "").split("\x1f");
