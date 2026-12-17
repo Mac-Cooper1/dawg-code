@@ -974,6 +974,8 @@ export class DawgChats implements HandoffTeam {
     dawgId: string,
     unattended: UnattendedRun,
     title: string,
+    /** Milestone 14 (review): the session's id, chosen when a handoff that did not wait was left. */
+    sessionId?: string,
   ): Promise<SessionRuntime> {
     return this.#inTurn(dawgId, async () => {
       const { ctx } = this.#host;
@@ -996,6 +998,7 @@ export class DawgChats implements HandoffTeam {
           cwd: place.cwd,
           title,
           dawg: { id: dawgId, kind: RUN_KIND },
+          ...(sessionId === undefined ? {} : { id: sessionId }),
           initialState: { mode, model, effort, additionalDirectories: [] },
           initialMessages: [{ ...context, kind: "note" }],
         }),

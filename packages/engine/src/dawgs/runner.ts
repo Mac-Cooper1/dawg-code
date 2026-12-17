@@ -845,7 +845,7 @@ export class DawgRunner {
     try {
       session =
         started === null
-          ? await chats.openUnattended(dawgId, unattended, title)
+          ? await chats.openUnattended(dawgId, unattended, title, handoff?.sessionId)
           : await chats.reopenUnattended(dawgId, started.sessionId, unattended);
     } catch (error) {
       await end({

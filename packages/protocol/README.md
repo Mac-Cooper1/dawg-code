@@ -323,8 +323,8 @@ session in the teammate's folder that no connection opens.
 - *Added*, milestone 14: a handoff that does not wait goes to the teammate's inbox, and its row is
   a background one (`agent.background` true) with `agent.dawg.runId`, the run's id as `dawg.runs`
   and `dawg.run.updated` give it. While the run waits in the inbox the row is `queued`, its
-  `sessionId` is that id (no session to replay yet) and `agent.dawg.ahead` says how many runs are
-  ahead of it; then `running` with the run's session, and its end with the report's answer. When
+  `sessionId` names the run's session, which is made when the run starts (nothing to replay
+  before), and `agent.dawg.ahead` says how many runs are ahead of it; then `running` with the run's session, and its end with the report's answer. When
   the run ends, the sender's idle chat is woken: `turn.started` with `wake` and `dawgWake`, the
   teammate, whose report is the note before that turn's prompt.
 - *Added*, milestone 14: a Workflow's step handed to a dawg (`agent()`'s `dawg`) is a run of the

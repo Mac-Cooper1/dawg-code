@@ -99,8 +99,9 @@ export const SubagentDawgSchema = DawgLabelSchema.extend({
   asked: z.string().max(DAWG_CHAIN_LIMITS.askedCharacters + 1),
   /**
    * Added (milestone 14): a handoff that did not wait (`SubagentInfo.background`): its run's id in
-   * the teammate's inbox and activity, as `dawg.runs` and `dawg.run.updated` give it. While the run
-   * waits in the inbox (`status` queued), `sessionId` is this id: it has no session to replay yet.
+   * the teammate's inbox and activity, as `dawg.runs` and `dawg.run.updated` give it. `sessionId`
+   * is the run's session as for any handoff, made when the run starts: while it waits in the
+   * inbox (`status` queued) there is nothing to replay yet.
    */
   runId: z
     .string()

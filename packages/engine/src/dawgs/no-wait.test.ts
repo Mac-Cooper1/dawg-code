@@ -135,7 +135,8 @@ describe.each([
         dawg: { id: scout, handle: "scout", from: { id: rex }, asked: "Find every change." },
       });
       const runId = queued?.dawg?.runId as string;
-      expect(queued?.sessionId).toBe(runId);
+      // Review: its session is its run's, as for any row, named from the start.
+      expect(queued?.sessionId).not.toBe(runId);
       expect(await activityOf(h, scout)).toEqual([]);
       expect((await readdir(h.of(scout, "inbox"))).some((n) => n.endsWith(`${runId}.json`))).toBe(
         true,
@@ -144,6 +145,7 @@ describe.each([
       // Let go: the runner runs it, as Scout's, under Scout's own instructions.
       await h.engine.dawgs.store.setSettings({ pauseAll: false });
       const line = await reportOf(h, scout, runId);
+      expect(line.sessionId).toBe(queued?.sessionId);
       expect(line.run).toEqual({
         cause: "handoff",
         from: { id: rex, name: "Rex", handle: "rex", sessionId: chat.id },

@@ -86,6 +86,14 @@ const HandoffSchema = z.object({
    * run starts. `card`: the person said yes to this handoff on its card.
    */
   consent: z.enum(["grant", "card"]),
+  /**
+   * Review: the run's session, chosen when the message is left, so the sender's row names it from
+   * the start. Absent: one is made when the run starts.
+   */
+  sessionId: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
+    .optional(),
 });
 export type InboxHandoff = z.infer<typeof HandoffSchema>;
 

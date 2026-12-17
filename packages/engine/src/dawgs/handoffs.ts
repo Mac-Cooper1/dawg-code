@@ -58,6 +58,7 @@ import type { Emit } from "../loop/types.ts";
 import type { SlotScheduler } from "../model/slots.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
+import { newSessionId } from "../session/index.ts";
 import type { TurnOutcome } from "../runtime/types.ts";
 import type { AgentOutcome, AgentProgress, WorkflowAgentRequest } from "../workflows/run.ts";
 import type { InboxHandoff } from "./inbox.ts";
@@ -846,6 +847,8 @@ export class DawgHandoffs {
     if (team.leave === undefined) return text(NO_WAIT.noInbox, true);
     const from = labelOf(sender);
     const run: DawgRun = { cause: "handoff", from: { ...from, sessionId: host.sessionId } };
+    // Review: its run's session is chosen now, so its row names it from the start, as a row does.
+    const sessionId = newSessionId();
     let left: DawgRunInfo;
     try {
       left = await team.leave(
@@ -859,6 +862,7 @@ export class DawgHandoffs {
           handoffs: chain.handoffs,
           dawgs: [...chain.dawgs],
           consent,
+          sessionId,
         },
         chain,
       );
@@ -866,14 +870,14 @@ export class DawgHandoffs {
       const why = error instanceof Error ? error.message : String(error);
       return text(NO_WAIT.notLeft(teammate.name, why), true);
     }
-    // Its row, as a background subagent's: in the inbox, at work, then its report. Until its run
-    // starts it has no session: `sessionId` is the run's id there.
+    // Its row, as a background subagent's: in the inbox, at work, then its report. Its `sessionId`
+    // is its run's session, which is made when the run starts.
     const handoff: Handoff = {
       controller: null,
       progress: null,
       info: {
         agentId: `handoff-${number}`,
-        sessionId: left.runId,
+        sessionId,
         agentType: "dawg",
         description: visibleLine(message, 120),
         toolCallId: call.toolCallId,
