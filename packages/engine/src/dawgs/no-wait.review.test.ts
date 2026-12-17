@@ -11,10 +11,10 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
-import type { PermissionRequest } from "@dawg/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import type { PermissionRequest, WorkflowRun } from "@dawg/protocol";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoggedEvent } from "../runtime/event-log.ts";
-import type { SessionRuntime } from "../runtime/session.ts";
+import { SessionRuntime } from "../runtime/session.ts";
 import { type ChatHarness, MAIN, say } from "./__fixtures__/chats.ts";
 import {
   bodiesOf,
@@ -452,3 +452,95 @@ return await agent('Find the date.', { dawg: 'scout', label: 'Scout finds it' })
     expect(note).toContain("- Hooks in x.json were run");
   });
 });
+
+describe("work a woken turn starts (second look)", () => {
+  it("is background on the model too: its subagents, its handoffs and its workflow's steps", async () => {
+    h = await startRuns({ share: true });
+    const { rex, scout, biscuit } = await makeTeam(h);
+    const moose = await h.make({ name: "Moose", role: "Builder", description: "Builds things." });
+    await grantHandoffs(h, rex, scout, biscuit, moose);
+    h.mock.addLane("helper", { match: { system: "general-purpose" }, replies: [text("Looked.")] });
+    const script = `export const meta = { name: 'build', description: 'Moose builds.' }
+return await agent('Build it.', { dawg: 'moose' })`;
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      later("scout", "Check it."),
+      text("Handed."),
+      // Woken: a handoff that waits, a subagent, and a workflow with a step to a dawg.
+      {
+        toolCalls: [
+          { id: "wait", name: "DawgSend", arguments: { to: "biscuit", message: "Write." } },
+          {
+            id: "look",
+            name: "Agent",
+            arguments: {
+              description: "look",
+              prompt: "Look at it.",
+              subagent_type: "general-purpose",
+            },
+          },
+          { id: "flow", name: "Workflow", arguments: { script } },
+        ],
+      },
+      text("All started."),
+      text("The workflow is back."),
+      text("Nothing more."),
+    );
+    laneFor(h, "scout", "scout", text("Checked."));
+    laneFor(h, "biscuit", "biscuit", text("Written."));
+    laneFor(h, "moose", "moose", text("Built."));
+    // Every session started from the wake on, with the priority it was given.
+    let woken = false;
+    const started: { id: string; priority: string }[] = [];
+    const start = SessionRuntime.start.bind(SessionRuntime);
+    const spy = vi.spyOn(SessionRuntime, "start").mockImplementation(async (init) => {
+      const runtime = await start(init);
+      if (woken) started.push({ id: runtime.id, priority: runtime.priority });
+      return runtime;
+    });
+    try {
+      const chat = await h.engine.chats.open(rex, MAIN);
+      const watch = chat.subscribe((event: LoggedEvent) => {
+        if (event.event === "turn.started" && event.payload.wake === true) woken = true;
+        if (event.event !== "permission.requested") return;
+        const request = (event.payload as unknown as { request: PermissionRequest }).request;
+        if (request.toolName !== "Workflow") return;
+        setImmediate(() =>
+          chat.respondPermission(request.requestId, { behavior: "allow", scope: "once" }),
+        );
+      });
+      await chat.run(say("Keep Scout on it."));
+      const ended = h.waitFor(
+        (e) =>
+          e.event === "workflow.updated" &&
+          e.payload.sessionId === chat.id &&
+          ["completed", "failed"].includes((e.payload.run as WorkflowRun).status),
+        30_000,
+      );
+      const run = (await ended).payload.run as WorkflowRun;
+      watch();
+      expect(run.status).toBe("completed");
+      expect(JSON.stringify(run.result)).toContain("Built.");
+      expect(resultIn(chat.id, "wait")).toContain("Written.");
+      expect(resultIn(chat.id, "look")).toContain("Looked.");
+    } finally {
+      spy.mockRestore();
+    }
+    // Biscuit's run, the subagent and Moose's run: each background, as the turn was.
+    expect(started).toHaveLength(3);
+    expect(started.map((session) => session.priority)).toEqual([
+      "background",
+      "background",
+      "background",
+    ]);
+  });
+});
+
+function resultIn(sessionId: string, callId: string): string {
+  const finished = h
+    .ofType(sessionId, "tool.finished")
+    .find((e) => e.payload.toolCallId === callId);
+  return JSON.stringify(finished?.payload ?? null);
+}

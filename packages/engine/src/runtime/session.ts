@@ -258,6 +258,8 @@ import { SessionWork, timedClient } from "./work.ts";
  * ceiling) is left. At the start of a turn the profile's lower threshold applies instead.
  */
 const REPLY_RESERVE_SHARE = 0.25;
+/** Phase 6, milestone 14 (second look): how many woken turns' priority is kept. */
+const BACKGROUND_TURNS = 64;
 const MIN_REPLY_RESERVE = 4096;
 /** Kept between the predicted prompt and the reply limit, for estimation error. */
 const OUTPUT_MARGIN_SHARE = 0.02;
@@ -698,6 +700,11 @@ export class SessionRuntime {
   #outsideAtStart = false;
   /** Phase 6, milestone 14 (review): the turn at work's own priority, where it is not the session's. */
   #turnPriority: RequestPriority | null = null;
+  /**
+   * Phase 6, milestone 14 (second look): the latest turns that ran as background work, so that
+   * what they started (subagents, handoffs, a workflow's steps) is too, after they end.
+   */
+  #backgroundTurns: string[] = [];
 
   #usage: UsageTracker;
   /** Where the last request's reported size applies: later messages are estimated. */
@@ -1907,6 +1914,7 @@ export class SessionRuntime {
     // person's: background work on the model, in the chain its work was handed over in.
     if (options.wake === true && this.#dawg !== null && this.priority === "foreground") {
       this.#turnPriority = "background";
+      this.#backgroundTurns = [...this.#backgroundTurns, turnId].slice(-BACKGROUND_TURNS);
     }
     if (options.wake === true && options.dawgChain !== undefined) {
       this.#handoffs?.continueChain(turnId, options.dawgChain);
@@ -5374,6 +5382,7 @@ export class SessionRuntime {
       scheduler: () =>
         this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
       priority: this.priority,
+      priorityOf: (turnId) => this.priorityOf(turnId),
       waitMs: waitLimit(ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS),
     });
     this.#handoffs = handoffs;
@@ -5394,6 +5403,14 @@ export class SessionRuntime {
   /** Phase 6, milestone 14 (review): the priority of the turn at work, or the session's. */
   get turnPriority(): RequestPriority {
     return this.#turnPriority ?? this.priority;
+  }
+
+  /**
+   * Phase 6, milestone 14 (second look): the priority of what a turn started: background for a
+   * dawg's turn that a report woke, the session's otherwise.
+   */
+  priorityOf(turnId: string | null): RequestPriority {
+    return turnId !== null && this.#backgroundTurns.includes(turnId) ? "background" : this.priority;
   }
 
   /** Phase 6, milestone 12: whether this is a run the runner holds, with nobody there. */
@@ -5633,6 +5650,7 @@ export class SessionRuntime {
       scheduler: () =>
         this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
       priority: this.priority,
+      priorityOf: (turnId) => this.priorityOf(turnId),
       waitMs: waitLimit(ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS),
     });
     this.#handoffs = handoffs;
@@ -5911,6 +5929,7 @@ export class SessionRuntime {
       // Round 9 (review): its agents' request time and edits count in this session's totals.
       work: this.#work,
       priority: this.priority,
+      priorityOf: (turnId) => this.priorityOf(turnId),
       allows: (source) => this.#allowsCode(source),
       effortLevels: () => this.#effortLevels(),
       // Round 5: the subagent model and effort variables, with the settings' env laid over.
@@ -6001,7 +6020,8 @@ export class SessionRuntime {
                 }),
             // Phase 6, milestone 3: and all it starts is confined as it is.
             ...(this.#confined === null ? {} : { confinement: this.#confined.confinement }),
-            priority: this.priority,
+            // Second look: the priority of the turn that started it.
+            priority: input.priority ?? this.priority,
           },
           connection: this.#connection,
           // Its permission prompts go to whoever answers the parent's; nobody answers its

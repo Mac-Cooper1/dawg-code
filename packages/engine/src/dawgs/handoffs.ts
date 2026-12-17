@@ -308,6 +308,11 @@ export interface HandoffHost {
   storedEvents(): readonly LoggedEvent[];
   scheduler(): SlotScheduler | null;
   readonly priority?: RequestPriority;
+  /**
+   * Milestone 14 (second look): the priority of what a turn started, where it is not the
+   * session's: a dawg's woken turn is background work, its handoffs and its workflows' steps too.
+   */
+  priorityOf?(turnId: string | null): RequestPriority;
   /** The longest a handoff waits in line, and its run's asks. */
   readonly waitMs: number;
 }
@@ -1075,6 +1080,8 @@ export class DawgHandoffs {
       asked,
       waitMs,
     };
+    // Second look: the priority of the turn that made the call, or started the workflow.
+    const priority = host.priorityOf?.(ctx.turnId) ?? host.priority;
     // The sender waits from now on, so its seat is lent: the run takes it when its turn comes.
     // Milestone 14: a Workflow's step does not hold its sender's turn, which lends nothing.
     const seats = seatsFor(host.scheduler());
@@ -1091,7 +1098,7 @@ export class DawgHandoffs {
     try {
       try {
         // Its transcript exists from now on, so it can be opened while it waits.
-        run = await team.openRun(teammate.id, link, host.priority);
+        run = await team.openRun(teammate.id, link, priority);
       } catch (error) {
         return text(
           HANDOFFS.couldNotStart(
@@ -1174,7 +1181,7 @@ export class DawgHandoffs {
             owner: run.id,
             signal,
             onQueue: (position) => this.#update(current, { queuePosition: position }),
-            ...(host.priority === undefined ? {} : { priority: host.priority }),
+            ...(priority === undefined ? {} : { priority }),
           });
         } catch {
           this.#end(handoff, { status: "stopped" });
@@ -1182,7 +1189,7 @@ export class DawgHandoffs {
         }
         // From here its own turn holds the seat, as a conversation does, and lends it to its own
         // helpers while it waits on them.
-        seats.setActive(run.id, true, host.priority);
+        seats.setActive(run.id, true, priority);
         seat.release();
         seat = null;
       }
@@ -1221,7 +1228,7 @@ export class DawgHandoffs {
       seat?.release();
       unsayRun();
       if (run !== null) {
-        seats?.setActive(run.id, false, host.priority);
+        seats?.setActive(run.id, false, priority);
         await run.close().catch(() => {});
       }
       place?.leave();
