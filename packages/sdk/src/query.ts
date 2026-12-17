@@ -24,6 +24,7 @@ import {
   type MethodName,
   type MethodParams,
   type MethodResult,
+  onlyThePersonCard,
   PermissionModeSchema,
   type PermissionResponse,
   type PlanResponse,
@@ -1591,7 +1592,8 @@ class DawgQuery implements Query {
     const { request, sessionId } = ask;
     // Phase 6, milestone 9: a dawg's proposal is the person's alone. No callback answers it, and
     // nothing here does: it waits for a client that can show it, as where nobody can answer.
-    if (request.dawg !== undefined || request.dawgEdit !== undefined) {
+    // Milestone 15 (review): so is every card only the person answers: a job, a first handoff.
+    if (onlyThePersonCard(request)) {
       this.#log(
         "A dawg suggests something only the person can answer, in dawg-code. It waits for them.",
       );

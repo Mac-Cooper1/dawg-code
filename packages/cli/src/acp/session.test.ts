@@ -151,6 +151,45 @@ function setup(
 
 const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
 
+describe("a card only the person answers (milestone 15, review)", () => {
+  it("is never put to the editor, nor answered: it waits for the person", async () => {
+    const t = setup(async () => "turn-editor");
+    const prompting = t.session.prompt([{ type: "text", text: "Every morning, check it" }]);
+    await tick();
+    t.event("permission.requested", {
+      turnId: "turn-editor",
+      request: {
+        requestId: "job-1",
+        toolCallId: "call-job",
+        toolName: "CronCreate",
+        input: { cron: "0 9 * * *", prompt: "Check it.", durable: true },
+        title: "Rex wants to run this every day at 09:00",
+        reason: "Only you can make a job.",
+        suggestions: [],
+        onceOnly: true,
+        dawgJob: {
+          by: { dawgId: "d-7k2m9x4q", name: "Rex" },
+          name: "Morning",
+          cron: "0 9 * * *",
+          schedule: "every day at 09:00",
+          recurring: true,
+          firstAt: 0,
+          prompt: "Check it.",
+          writtenOut: [],
+          replaces: null,
+          problems: {},
+        },
+      },
+    });
+    await tick();
+    expect(t.asked).toEqual([]);
+    expect(t.answers()).toEqual([]);
+    expect(JSON.stringify(t.notified)).toContain("only you can answer");
+    t.finish("turn-editor");
+    expect(await prompting).toEqual({ stopReason: "end_turn" });
+  });
+});
+
 describe("requests while an editor's prompt waits or runs", () => {
   it("refuses a self-started turn's requests while the prompt waits for that turn", async () => {
     let busy = true;

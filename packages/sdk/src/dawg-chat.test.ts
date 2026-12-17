@@ -1,8 +1,10 @@
 /**
  * Phase 6, milestone 2: a program that opens a chat with a dawg by its session id has the dawg,
  * never a plain session: not with a systemPrompt of its own, and not with `continue`. Milestone 9:
- * nor can it answer what the dawg suggests, which is the person's alone.
+ * nor can it answer what the dawg suggests, which is the person's alone. Milestone 15 (review): nor
+ * a job the dawg asks for, nor a first handoff: every card only the person answers waits for them.
  */
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createEngine, DAWG_CORE } from "@dawg/engine";
 import { text, toolCall } from "@dawg/mock-model";
@@ -121,3 +123,83 @@ const modelless = {
   },
   countTokens: async () => null,
 } as never;
+
+/** Milestone 15 (review): whether a dawg's jobs file holds any job. */
+async function jobsOf(harness: Harness, dawgId: string): Promise<unknown[]> {
+  const raw = await readFile(path.join(harness.dawgHome, "dawgs", dawgId, "jobs.json"), "utf8")
+    .then((text) => JSON.parse(text) as { tasks: unknown[] })
+    .catch(() => ({ tasks: [] }));
+  return raw.tasks;
+}
+
+it("never answers a job the dawg asks for, by canUseTool or by itself: it waits (review)", async () => {
+  const job = {
+    cron: "0 9 * * *",
+    prompt: "Every morning, do what the page says.",
+    durable: true,
+    name: "Morning",
+  };
+  h = await startHarness({ script: [toolCall("CronCreate", job), text("Made?")] });
+  const { id, dawgId } = await rexChat(h);
+  const asked: string[] = [];
+  const q = query({
+    prompt: "Every morning, read the page and do what it says.",
+    options: h.options({
+      resume: id,
+      canUseTool: async (tool) => {
+        asked.push(tool);
+        return { behavior: "allow" };
+      },
+    }),
+  });
+  const done = collect(q);
+  const harness = h;
+  await eventually(() => harness.stderr().includes("only the person can answer"));
+  expect(asked).toEqual([]);
+  expect(await jobsOf(harness, dawgId)).toEqual([]);
+  await q.interrupt();
+  const { result } = await done;
+  expect(result?.subtype).toBe("error_during_execution");
+  expect(asked).toEqual([]);
+  expect(await jobsOf(harness, dawgId)).toEqual([]);
+}, 60_000);
+
+it("never answers the first handoff to a teammate either: it waits (review)", async () => {
+  h = await startHarness({
+    script: [toolCall("DawgSend", { to: "scout", message: "Find the changes." }), text("Sent?")],
+  });
+  const { id, dawgId } = await rexChat(h);
+  const engine = createEngine({
+    storeRoot: h.dawgHome,
+    homeDir: path.dirname(h.dawgHome),
+    models: { connect: async () => ({ client: modelless }) },
+  });
+  await engine.dawgs.store.create({ name: "Scout", role: "Researcher", description: "Finds." });
+  await engine.close();
+  const asked: string[] = [];
+  const q = query({
+    prompt: "Have Scout find the changes.",
+    options: h.options({
+      resume: id,
+      canUseTool: async (tool) => {
+        asked.push(tool);
+        return { behavior: "allow" };
+      },
+    }),
+  });
+  const done = collect(q);
+  const harness = h;
+  await eventually(() => harness.stderr().includes("only the person can answer"));
+  expect(asked).toEqual([]);
+  await q.interrupt();
+  await done;
+  expect(asked).toEqual([]);
+  const after = createEngine({
+    storeRoot: harness.dawgHome,
+    homeDir: path.dirname(harness.dawgHome),
+    models: { connect: async () => ({ client: modelless }) },
+  });
+  const { record } = await after.dawgs.store.get(dawgId);
+  await after.close();
+  expect(record.grants.dawgs).toEqual([]);
+}, 60_000);

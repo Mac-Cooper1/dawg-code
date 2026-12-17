@@ -342,6 +342,21 @@ export const PermissionRequestSchema = z.object({
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 
+/**
+ * Phase 6: a card only the person answers: a dawg proposed or changed (`dawg`, `dawgEdit`), the
+ * first handoff between two dawgs (`dawgGrant`), a job a dawg asks for (`dawgJob`). No program,
+ * callback, hook, editor or piped line answers one: a client that is not the person at the app's
+ * window or a terminal leaves it waiting for them.
+ */
+export function onlyThePersonCard(request: PermissionRequest): boolean {
+  return (
+    request.dawg !== undefined ||
+    request.dawgEdit !== undefined ||
+    request.dawgGrant !== undefined ||
+    request.dawgJob !== undefined
+  );
+}
+
 export const PermissionResponseSchema = z.discriminatedUnion("behavior", [
   z.object({
     behavior: z.literal("allow"),
