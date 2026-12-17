@@ -16,6 +16,7 @@ import {
   DawgPictureInputSchema,
   type DawgProposalAnswer,
   type DawgRunBudgetsChange,
+  type DawgRunInfo,
   dawgNotTrashed,
   ErrorCodes,
   type MethodName,
@@ -30,6 +31,7 @@ import {
 } from "@dawg/protocol";
 import { WORDS } from "../dawgs/words.ts";
 import { type ActivityActions, createActivityRuntime } from "./dawg-activity.ts";
+import { createJobsRuntime, type JobsActions } from "./dawg-jobs.ts";
 import { createMemoryRuntime, type MemoryActions } from "./dawg-memory.ts";
 import {
   applyDawg,
@@ -65,7 +67,12 @@ import type { AppStore, Layout, Notice } from "./types.ts";
 /** What the person changes in the form for a new dawg. */
 export type NewDawgChange = Partial<DawgFields & Pick<NewDawgForm, "handle" | "more">>;
 
-export interface DawgActions extends MemoryActions, ActivityActions {
+export interface DawgActions extends MemoryActions, ActivityActions, JobsActions {
+  /**
+   * Milestone 15: opens a job's last run in Activity, kept with the dawg's runs when the list
+   * Activity read does not reach back to it.
+   */
+  openJobRun(dawgId: string, run: DawgRunInfo): void;
   /**
    * Milestone 13: a dawg's own limits on its runs (`dawg.update`'s `budgets`): null puts one back
    * to the default. Resolves with the engine's words when it refused, else null.
@@ -243,6 +250,20 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     },
     notice: (text) => deps.notice(text, "error"),
   });
+  // Milestone 15: the Jobs view (dawg-jobs.ts).
+  const jobs = createJobsRuntime({
+    get: () => get().dawgs.jobs,
+    set: (next) => change((state) => ({ ...state, jobs: next })),
+    request,
+    sentence,
+    shown: () => {
+      const { layout, dawgs } = get();
+      const { place } = layout.dawgs;
+      if (layout.view !== "dawgs" || place.kind !== "dawg" || dawgs.phase !== "ready") return null;
+      return place.dawgId in dawgs.dawgs ? { dawgId: place.dawgId, page: place.page } : null;
+    },
+    notice: (text) => deps.notice(text, "error"),
+  });
   const changeForm = (next: (form: NewDawgForm) => NewDawgForm) =>
     change((state) => (state.form === null ? state : { ...state, form: next(state.form) }));
   const refusalOf = (error: unknown): Refusal => {
@@ -280,6 +301,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       change((state) => ({ ...state, phase: "failed", problem: sentence(list.reason) }));
       return;
     }
+    // Milestone 15: jobs read again where they show.
+    jobs.reconnected();
     // Milestone 13: "Pause all", and the runs listed again where they show.
     activity.reconnected(
       settings.status === "fulfilled" ? settings.value.settings.pauseAll === true : null,
@@ -460,6 +483,11 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     // Milestone 13: its runs, for the count on Activity, and the run that shows there.
     activity.follow();
     if (page === "activity") return;
+    // Milestone 15: its jobs.
+    if (page === "jobs") {
+      jobs.follow();
+      return;
+    }
     if (page === "memory") {
       memory.follow(dawgId);
       return;
@@ -513,9 +541,21 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   const actions: DawgActions = {
     ...memory.actions,
     ...activity.actions,
+    ...jobs.actions,
     openRun(dawgId, runId) {
       activity.actions.openRun(dawgId, runId);
       actions.openDawg(dawgId, "activity");
+    },
+    openJobRun(dawgId, run) {
+      change((state) =>
+        state.runs[dawgId]?.[run.runId] !== undefined
+          ? state
+          : {
+              ...state,
+              runs: { ...state.runs, [dawgId]: { ...state.runs[dawgId], [run.runId]: run } },
+            },
+      );
+      actions.openRun(dawgId, run.runId);
     },
     async setDawgBudgets(dawgId, budgets) {
       try {
@@ -925,6 +965,9 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
         memory.heard(event);
         return;
       }
+      // Milestone 15: its jobs changed, or one of its runs did (dawg-jobs.ts).
+      jobs.heard(event);
+      if (event.event === "dawg.jobsChanged") return;
       // Milestone 13: a run moved on, or its dawg did.
       activity.heard(event);
       leaveGone(before);

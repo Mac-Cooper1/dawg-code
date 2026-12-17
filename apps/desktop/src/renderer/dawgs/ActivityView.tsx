@@ -22,6 +22,8 @@ import { Transcript } from "../transcript/Transcript.tsx";
 import { Button, Icon } from "../ui/index.ts";
 import styles from "./Activity.module.css";
 import { DawgPicture } from "./DawgPicture.tsx";
+import { jobName } from "./job-schedule.ts";
+import { JOB_WORDS } from "./job-words.ts";
 import { OUTCOME_WORDS, REPORT_WORDS, STATUS_WORDS } from "./report-words.ts";
 import { useRosterDawg } from "./roster-dawg.ts";
 import { countOf, dayOf, minutesOf, timeOf, titleOf, whenOf } from "./run-format.ts";
@@ -31,9 +33,9 @@ const NO_FLAGS: Readonly<Record<string, boolean>> = Object.freeze({});
 const NO_TURNS: Readonly<Record<string, true>> = Object.freeze({});
 
 /** How a run's mark is drawn: a shape of its own for each, so colour is never the only sign. */
-type Mark = "work" | "need" | "queue" | "fin" | "err" | "lim" | "stp";
+export type Mark = "work" | "need" | "queue" | "fin" | "err" | "lim" | "stp";
 
-function markOf(run: DawgRunInfo): Mark {
+export function markOf(run: DawgRunInfo): Mark {
   if (run.status === "queued") return "queue";
   if (run.status === "working") return "work";
   if (run.status === "waiting") return "need";
@@ -212,6 +214,17 @@ function RunPane(props: { dawg: Dawg; run: DawgRunInfo }) {
                     <DawgPicture picture={from.picture} size={16} dawgId={from.id} />
                   )}
                   <span>{REPORT_WORDS.handedOver(run.run.from.name)}</span>
+                </>
+              ) : run.run.job !== undefined ? (
+                // Milestone 15: a job's run says which job, and when it runs.
+                <>
+                  <Icon name="clock" size={14} />
+                  <span>
+                    {JOB_WORDS.fromJob(
+                      jobName(run.run.job.name),
+                      visibleText(run.run.job.schedule),
+                    )}
+                  </span>
                 </>
               ) : (
                 <>

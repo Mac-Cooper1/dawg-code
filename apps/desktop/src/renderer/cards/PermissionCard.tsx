@@ -8,6 +8,7 @@ import { Fragment, memo, type ReactNode, useEffect, useId, useRef, useState } fr
 import { useSpeaker } from "../app/speaker.tsx";
 import { DawgPicture } from "../dawgs/DawgPicture.tsx";
 import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
+import { JobAskCard } from "../dawgs/JobAsk.tsx";
 import { ProposalCard } from "../dawgs/Proposal.tsx";
 import { useRosterDawg } from "../dawgs/roster-dawg.ts";
 import { agentTitle } from "../lib/agents.ts";
@@ -489,6 +490,10 @@ export const PermissionCard = memo(function PermissionCard({
   // Phase 6, milestone 9: what a dawg suggests has a card of its own, whatever tool raised it.
   if (item.request.dawg !== undefined || item.request.dawgEdit !== undefined) {
     return <ProposalCard item={item} shownAgain={shownAgain} autoFocus={autoFocus} env={env} />;
+  }
+  // Milestone 15: and so does a job a dawg asks to make.
+  if (item.request.dawgJob !== undefined) {
+    return <JobAskCard item={item} shownAgain={shownAgain} autoFocus={autoFocus} env={env} />;
   }
   // Phase 6, milestone 6: the first handoff to a teammate has a card of its own.
   const ask = item.request.dawgGrant;

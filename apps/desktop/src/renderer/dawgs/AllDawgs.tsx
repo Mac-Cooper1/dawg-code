@@ -8,8 +8,10 @@ import { DawgPicture } from "./DawgPicture.tsx";
 import { DeleteDawg } from "./DeleteDawg.tsx";
 import { FirstVisit } from "./FirstVisit.tsx";
 import { type HeadlinePart, headline, subline } from "./headline.ts";
+import { nextPhrase } from "./job-schedule.ts";
+import { JOB_WORDS } from "./job-words.ts";
 import { REPORT_WORDS } from "./report-words.ts";
-import { type RosterEntry, readOut, selectRoster, stateLine, toneOf } from "./select.ts";
+import { nextJobAt, type RosterEntry, readOut, selectRoster, stateLine, toneOf } from "./select.ts";
 import { listed, STATE_NAMES, WORDS } from "./words.ts";
 
 /** With more than this many, the cards are smaller. */
@@ -194,6 +196,12 @@ function Frame(props: {
   );
 }
 
+/** Milestone 15: a resting dawg's card says when it runs a job next, if it has one. */
+function restingLine(dawg: Dawg): string {
+  const next = nextJobAt(dawg);
+  return next === null ? STATE_NAMES.resting : JOB_WORDS.nextRun(nextPhrase(next, Date.now()));
+}
+
 function Card(props: { dawg: Dawg; small: boolean }) {
   const { dawg } = props;
   const { id, name, state } = dawg;
@@ -214,7 +222,7 @@ function Card(props: { dawg: Dawg; small: boolean }) {
       name={name}
       purpose={dawg.role}
       text={dawg.description}
-      line={stateLine(dawg) ?? STATE_NAMES.resting}
+      line={stateLine(dawg) ?? restingLine(dawg)}
       hit={
         <button
           type="button"

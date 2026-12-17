@@ -35,6 +35,7 @@ import {
 import { HEAD_NAMES, headName } from "../dawgs/heads.ts";
 import { TOOL_GROUPS, withGroup } from "../dawgs/tools.ts";
 import type { ActivityState } from "./dawg-activity.ts";
+import { type JobsState, NO_JOBS } from "./dawg-jobs.ts";
 import { type MemoryState, NO_MEMORY, withoutDawg } from "./dawg-memory.ts";
 import type { Layout } from "./types.ts";
 
@@ -42,8 +43,8 @@ import type { Layout } from "./types.ts";
 // Where the tab is
 // ---------------------------------------------------------------------------------------------
 
-export const DAWG_PAGES = ["chat", "activity", "memory", "about"] as const;
-/** The views of a dawg's page. Milestone 13: Activity; Jobs and Workspace come with theirs. */
+export const DAWG_PAGES = ["chat", "activity", "jobs", "memory", "about"] as const;
+/** The views of a dawg's page. Milestone 13: Activity; 15: Jobs; Workspace comes with its own. */
 export type DawgPage = (typeof DAWG_PAGES)[number];
 
 export type DawgPlace =
@@ -349,6 +350,8 @@ export interface DawgsState {
   runs: Readonly<Record<string, Readonly<Record<string, DawgRunInfo>>>>;
   /** Milestone 13: the Activity view: which runs were listed, the one shown, transcripts. */
   activity: ActivityState;
+  /** Milestone 15: the Jobs view: each dawg's jobs, as last read. */
+  jobs: JobsState;
 }
 
 export const NO_DAWGS: DawgsState = {
@@ -375,6 +378,7 @@ export const NO_DAWGS: DawgsState = {
   runs: {},
   // As dawg-activity.ts's `NO_ACTIVITY`, which this module cannot import: it reads the reducer.
   activity: { listed: {}, open: {}, transcripts: {}, pauseAll: null, pauseProblem: null },
+  jobs: NO_JOBS,
 };
 
 function byRunId(list: readonly DawgRunInfo[]): Record<string, DawgRunInfo> {
@@ -434,6 +438,7 @@ function forget(state: DawgsState, id: string): DawgsState {
       listed: without(state.activity.listed, id),
       open: without(state.activity.open, id),
     },
+    jobs: { ...state.jobs, dawgs: without(state.jobs.dawgs, id) },
   };
 }
 
@@ -477,6 +482,8 @@ export function applyRosterEvent(state: DawgsState, event: RosterEvent): DawgsSt
   const seen = { ...state, seqs: { ...state.seqs, [dawgId]: seq } };
   // Milestone 5: what a dawg's notes say is read again where it shows (dawg-memory.ts).
   if (event.event === "dawg.memoryChanged") return seen;
+  // Milestone 15: and so are its jobs (dawg-jobs.ts).
+  if (event.event === "dawg.jobsChanged") return seen;
   // Milestone 12: a run of the dawg's, kept as it is now; the latest few hundred.
   if (event.event === "dawg.run.updated") {
     const { run } = event.payload;

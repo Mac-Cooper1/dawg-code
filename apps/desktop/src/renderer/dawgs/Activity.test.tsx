@@ -28,7 +28,7 @@ describe.each(THEMES)("the Activity view (%s)", (theme) => {
       within(main())
         .getAllByRole("tab")
         .map((one) => one.textContent),
-    ).toEqual(["Chat", "Activity1", "Memory", "About"]);
+    ).toEqual(["Chat", "Activity1", "Jobs", "Memory", "About"]);
 
     await user.click(tab());
     const list = await screen.findByRole("navigation", { name: "Moose’s runs" });

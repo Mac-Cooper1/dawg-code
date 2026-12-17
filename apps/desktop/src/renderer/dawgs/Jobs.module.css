@@ -1,0 +1,387 @@
+/* A dawg's Jobs view (Phase 6, milestone 15; mockup .jobs, .jhd, .job, .jt, .jic, .jn, .jw, .jcr,
+   .jed, .jp, .jpt, .jf, .jfi, .jcu, .jmade): each job a card, its schedule editor folded in it. */
+
+.page {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.jobs {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 26px 34px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.head {
+  margin-bottom: 4px;
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.title:focus-visible {
+  outline-offset: 2px;
+}
+
+.lead {
+  max-width: 660px;
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.quiet {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--ink-2);
+}
+
+.failed p {
+  margin: 0;
+}
+
+/* The engine says its jobs file cannot be used. */
+.problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--amber-bg);
+  color: var(--amber);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.problemIcon {
+  margin-top: 2px;
+}
+
+/* A job. */
+
+.job {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+
+.top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: var(--hover);
+  color: var(--ink-2);
+}
+
+.job[data-paused="true"] .icon {
+  opacity: 0.55;
+}
+
+.what {
+  flex: 1;
+  min-width: 0;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.when {
+  margin: 1px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.cron {
+  margin-left: 8px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* The prompt, clamped to two lines until it is opened. */
+
+.prompt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.promptText {
+  margin: 0;
+  color: var(--ink-2);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.promptText:not([data-open="true"]) {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-left: -4px;
+  padding: 0 7px 0 4px;
+  border-radius: 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.more:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.chevron {
+  transition: transform 0.12s ease;
+}
+
+.more[aria-expanded="true"] .chevron {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
+}
+
+/* Next, Last and Mode. */
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fact dt {
+  margin-right: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.fact dd {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.link {
+  color: var(--acc-text);
+  font-weight: 500;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+/* What was missed, and run once. */
+.caught {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--hover);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.caughtIcon {
+  margin-top: 2px;
+  color: var(--ink-3);
+}
+
+.made {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+/* Changing the schedule. */
+
+.editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--ink-2);
+}
+
+.days {
+  display: inline-grid;
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.dayButton {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.dayButton:hover {
+  color: var(--ink);
+}
+
+.dayButton[aria-pressed="true"] {
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.time,
+.cronField {
+  height: 28px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.time {
+  width: 64px;
+  text-align: center;
+}
+
+.cronField {
+  width: 168px;
+  padding: 0 8px;
+  font-family: var(--mono);
+  font-size: var(--text-code);
+}
+
+.time:focus-visible,
+.cronField:focus-visible {
+  outline-offset: 0;
+  border-color: var(--focus);
+}
+
+.time[aria-invalid="true"],
+.cronField[aria-invalid="true"] {
+  border-color: var(--red);
+}
+
+.grow {
+  flex: 1;
+}
+
+.refused {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+
+.hintLine {
+  display: block;
+}

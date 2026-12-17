@@ -14,15 +14,19 @@ import { ChatsMenu } from "./ChatsMenu.tsx";
 import { ChatView } from "./ChatView.tsx";
 import styles from "./DawgPage.module.css";
 import { DawgPicture } from "./DawgPicture.tsx";
+import { JobsView } from "./JobsView.tsx";
+import { nextPhrase } from "./job-schedule.ts";
+import { JOB_WORDS } from "./job-words.ts";
 import { MemoryView } from "./MemoryView.tsx";
 import { ModeMenu } from "./ModeMenu.tsx";
 import { REPORT_WORDS } from "./report-words.ts";
-import { stateLine, toneOf } from "./select.ts";
+import { nextJobAt, stateLine, toneOf } from "./select.ts";
 import { STATE_NAMES, WORDS } from "./words.ts";
 
 const PAGE_NAMES: Readonly<Record<Page, string>> = {
   chat: WORDS.chat,
   activity: REPORT_WORDS.activity,
+  jobs: JOB_WORDS.jobs,
   memory: WORDS.memory,
   about: WORDS.about,
 };
@@ -37,7 +41,15 @@ export function DawgPage(props: { dawg: Dawg; page: Page; chatId: string | null 
     if (chatId === null || (store.dawgs.mainChats[id] ?? chatId) === chatId) return null;
     return store.sessions[chatId]?.summary.title ?? WORDS.untitledChat;
   });
-  const line = state === "paused" ? WORDS.pausedLine : (stateLine(dawg) ?? STATE_NAMES.resting);
+  // Milestone 15: resting, it says when it runs a job next.
+  const next = nextJobAt(dawg);
+  const line =
+    state === "paused"
+      ? WORDS.pausedLine
+      : (stateLine(dawg) ??
+        (next === null
+          ? STATE_NAMES.resting
+          : JOB_WORDS.restingNext(nextPhrase(next, Date.now()))));
   // Milestone 13: reports to read, counted on the Activity tab.
   const unread = useAppStore((store) => unreadCount(store.dawgs.runs[id]));
   return (
@@ -126,6 +138,9 @@ export function DawgPage(props: { dawg: Dawg; page: Page; chatId: string | null 
       </Tabs.Content>
       <Tabs.Content value="activity" className={styles.view} tabIndex={-1}>
         <ActivityView key={id} dawg={dawg} />
+      </Tabs.Content>
+      <Tabs.Content value="jobs" className={styles.view} tabIndex={-1}>
+        <JobsView key={id} dawg={dawg} />
       </Tabs.Content>
       <Tabs.Content value="memory" className={styles.view} tabIndex={-1}>
         <MemoryView key={id} dawg={dawg} />

@@ -160,6 +160,8 @@ export interface UserMessageItem extends ItemBase {
    * (`dawg.send`), and never the person's words in a chat.
    */
   sentFrom?: DawgRun["cause"];
+  /** Phase 6, milestone 15: the job whose prompt it is, for a job's run. */
+  sentJob?: { name: string; schedule: string };
   /**
    * Round 6: failing checks' logs the person sent with it (state/pull-requests.ts), shown as
    * chips; their text is left out of `text`.

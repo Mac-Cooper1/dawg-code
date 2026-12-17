@@ -7,6 +7,8 @@ import { type DawgsState, rosterOrder, shownChat } from "../state/dawgs.ts";
 import { createKeyedMemo, stable } from "../state/memo.ts";
 import { selectSessionTitleBar } from "../state/selectors.ts";
 import type { AppStore, TitleBarView } from "../state/types.ts";
+import { nextPhrase } from "./job-schedule.ts";
+import { JOB_WORDS } from "./job-words.ts";
 import { STATE_NAMES, WORDS } from "./words.ts";
 
 /** One line of the roster: a dawg, or a folder that cannot be read. */
@@ -73,6 +75,15 @@ export function stateLine(dawg: Pick<Dawg, "state" | "stateDetail">): string | n
   return (state === "paused" ? null : stateDetail) ?? STATE_NAMES[state];
 }
 
+/**
+ * Milestone 15: when a resting dawg with nothing else to say runs a job next, for its row, its
+ * card and its header; null otherwise.
+ */
+export function nextJobAt(dawg: Pick<Dawg, "state" | "stateDetail" | "nextJobAt">): number | null {
+  if (dawg.state !== "resting" || dawg.stateDetail !== null) return null;
+  return dawg.nextJobAt ?? null;
+}
+
 /** How a line about a state is coloured. */
 export function toneOf(state: DawgState): "need" | "failed" | "work" | undefined {
   if (state === "needs-you") return "need";
@@ -81,12 +92,15 @@ export function toneOf(state: DawgState): "need" | "failed" | "work" | undefined
 }
 
 /** A dawg read out: "Scout, Researcher, Needs you: open a new site". */
-export function readOut(dawg: Dawg): string {
+export function readOut(dawg: Dawg, now = Date.now()): string {
   const state = STATE_NAMES[dawg.state];
   const line = stateLine(dawg);
   const said =
     line === null || line === state ? state : line.startsWith(state) ? line : `${state}: ${line}`;
-  return [dawg.name, dawg.role, said].join(", ");
+  // Milestone 15: and when it runs a job next.
+  const next = nextJobAt(dawg);
+  const when = next === null ? [] : [JOB_WORDS.nextRun(nextPhrase(next, now))];
+  return [dawg.name, dawg.role, said, ...when].join(", ");
 }
 
 const titleMemo = createKeyedMemo<TitleBarView>(2);

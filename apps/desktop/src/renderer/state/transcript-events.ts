@@ -170,7 +170,13 @@ export function turnStarted(
   // Phase 6, milestone 6: a teammate's run: the words are the dawg's that handed it the work.
   if (p.dawgRun?.from != null) item.fromDawg = p.dawgRun.from;
   // Milestone 13: a run's message sent from elsewhere: nobody typed it here either.
-  else if (p.dawgRun !== undefined) item.sentFrom = p.dawgRun.cause;
+  else if (p.dawgRun !== undefined) {
+    item.sentFrom = p.dawgRun.cause;
+    // Milestone 15: a job's prompt, said as the job's.
+    if (p.dawgRun.job !== undefined) {
+      item.sentJob = { name: p.dawgRun.job.name, schedule: p.dawgRun.job.schedule };
+    }
+  }
   items.push(item);
 }
 
