@@ -834,8 +834,9 @@ export class DawgHandoffs {
     if (answer.behavior === "deny") {
       return NO_WAIT.stepRefused(teammate.name, visibleLine(answer.message ?? "", 2000));
     }
-    // Rules and a changed input are no part of this answer: it lets this dawg take steps.
-    this.#stepsAllowed.add(teammate.id);
+    // Rules and a changed input are no part of this answer. Second look: "once" is this step
+    // alone; "always" is this dawg's steps until the session closes.
+    if (answer.scope === "always") this.#stepsAllowed.add(teammate.id);
     return null;
   }
 

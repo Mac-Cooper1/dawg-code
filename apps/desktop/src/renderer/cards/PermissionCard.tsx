@@ -24,6 +24,7 @@ import styles from "./DecisionCard.module.css";
 import { DecisionFrame, DecisionRecord, useFocusOnAppear } from "./DecisionFrame.tsx";
 import handoff from "./HandoffGrantCard.module.css";
 import { HandoffGrantCard } from "./HandoffGrantCard.tsx";
+import { WorkflowStepCard } from "./WorkflowStepCard.tsx";
 import { permissionRecord, savedRules } from "./records.ts";
 import { WorkflowPlanView } from "./WorkflowPlan.tsx";
 
@@ -494,6 +495,11 @@ export const PermissionCard = memo(function PermissionCard({
   const ask = item.request.dawgGrant;
   if (item.state === "pending" && ask !== undefined) {
     return <HandoffGrantCard item={item} ask={ask} env={env} autoFocus={autoFocus} />;
+  }
+  // Milestone 14 (second look): a coding session's Workflow step to a dawg has a card of its own.
+  const step = item.request.dawgStep;
+  if (item.state === "pending" && step !== undefined) {
+    return <WorkflowStepCard item={item} ask={step} env={env} autoFocus={autoFocus} />;
   }
   if (item.state === "pending")
     return <PendingPermission item={item} env={env} autoFocus={autoFocus} />;

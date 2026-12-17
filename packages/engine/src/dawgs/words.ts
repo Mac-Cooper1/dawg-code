@@ -750,7 +750,7 @@ export const NO_WAIT = {
   stepCardTitle: (to: { name: string; handle?: string | undefined }) =>
     `Let this session's workflow hand work to ${to.handle === undefined ? to.name : `${to.name} (@${to.handle})`}?`,
   stepCardWhy: (name: string) =>
-    `A workflow the model wrote here hands a step to ${name}. ${name} does it in its own folder, under its own limits, and sees only the step's words. Allowing it lets this session's workflows hand ${name} steps until the session closes.`,
+    `A workflow the model wrote here hands a step to ${name}. ${name} does it in its own folder, under its own limits, and sees only the step's words.`,
   stepRefused: (name: string, said: string) =>
     `The person did not let this workflow hand a step to ${name}.${said === "" ? "" : ` They said: ${said}`}`,
   stepNoOneToAsk: (name: string) =>

@@ -128,8 +128,9 @@ export type DawgHandoffAsk = z.infer<typeof DawgHandoffAskSchema>;
 
 /**
  * Added (milestone 14, review): `PermissionRequest.dawgStep`: a Workflow of a coding session hands
- * a step to this dawg for the first time in the session. Answered allow (for that dawg, for the
- * rest of the session) or deny; no rule, hook, mode or check answers it.
+ * a step to this dawg, with no yes for it yet in the session. Answered allow once (this step
+ * alone), allow always (this dawg's steps until the session closes; no rule is saved) or deny; no
+ * rule, hook, mode or check answers it.
  */
 export const DawgStepAskSchema = z.object({
   to: DawgLabelSchema,

@@ -34,7 +34,7 @@ function allowWorkflows(
   session: SessionRuntime,
   asked: PermissionRequest[],
   /** Milestone 14 (review): how the person answers a coding session's first step to a dawg. */
-  steps: "allow" | "deny" | null = null,
+  steps: "once" | "session" | "deny" | null = null,
 ): () => void {
   return session.subscribe((event: LoggedEvent) => {
     if (event.event !== "permission.requested") return;
@@ -44,9 +44,11 @@ function allowWorkflows(
       request.dawgStep !== undefined
         ? steps === "deny"
           ? { behavior: "deny", message: "Not that dawg." }
-          : steps === "allow"
+          : steps === "once"
             ? { behavior: "allow", scope: "once" }
-            : null
+            : steps === "session"
+              ? { behavior: "allow", scope: "always", rules: [] }
+              : null
         : request.toolName === "Workflow"
           ? { behavior: "allow", scope: "once" }
           : null;
@@ -137,14 +139,14 @@ describe("a Workflow's step handed to a dawg", () => {
     });
     const session = await h.engine.createSession({ cwd: h.project });
     const asked: PermissionRequest[] = [];
-    const stop = allowWorkflows(session, asked, "allow");
+    const stop = allowWorkflows(session, asked, "session");
     try {
       await session.run(say("Get the launch written up."));
       const run = await runEnded(session.id);
       expect(run.status).toBe("completed");
       expect(run.result).toContain("Tally launched.");
-      // Review: each dawg's first step asked the person, on a card of its own; the next run's
-      // steps to the same dawgs ask nothing more.
+      // Review: each dawg's first step asked the person, on a card of its own; allowed for the
+      // session, the next run's steps to the same dawgs ask nothing more.
       const cards = asked.filter((request) => request.dawgStep !== undefined);
       expect(cards.map((card) => card.dawgStep?.to.id).sort()).toEqual([scout, biscuit].sort());
       expect(cards[0]?.title).toMatch(/^Let this session's workflow hand work to /);
@@ -241,5 +243,66 @@ return await agent('Find the date.', { dawg: 'scout' })`;
     expect(cards[0]?.dawgStep).toMatchObject({ to: { id: scout }, message: "Find the date." });
     expect(await activityOf(h, scout)).toEqual([]);
     expect(await readdir(h.of(scout)).catch(() => [])).not.toContain("runs");
+  });
+});
+
+describe("a coding session's card for a step to a dawg (second look)", () => {
+  it("allowed for this step alone, asks again at the dawg's next step", async () => {
+    h = await startRuns({ share: true });
+    const { scout } = await makeTeam(h);
+    const script = (what: string) =>
+      `export const meta = { name: 'one', description: 'One step to Scout.' }
+return await agent('Find the ${what}.', { dawg: 'scout' })`;
+    laneFor(h, "scout", "scout", text("2 March."), text("Lisbon."));
+    h.mock.addLane("coding", {
+      match: { system: "You are dawg" },
+      replies: [
+        toolCall("Workflow", { script: script("date") }),
+        text("Started."),
+        text("Done."),
+        toolCall("Workflow", { script: script("place") }),
+        text("Again."),
+        text("Done again."),
+      ],
+    });
+    const session = await h.engine.createSession({ cwd: h.project });
+    const asked: PermissionRequest[] = [];
+    const stop = allowWorkflows(session, asked, "once");
+    try {
+      await session.run(say("Find the date."));
+      expect((await runEnded(session.id)).status).toBe("completed");
+      const woke = await h.waitFor(
+        (e) =>
+          e.event === "turn.started" &&
+          e.payload.sessionId === session.id &&
+          e.payload.wake === true,
+        30_000,
+      );
+      await h.waitFor(
+        (e) =>
+          e.event === "turn.finished" &&
+          e.payload.sessionId === session.id &&
+          e.payload.turnId === woke.payload.turnId,
+        30_000,
+      );
+      await session.run(say("Now the place."));
+      await h.waitFor(
+        (e) =>
+          e.event === "workflow.updated" &&
+          e.payload.sessionId === session.id &&
+          (e.payload.run as WorkflowRun).status === "completed" &&
+          JSON.stringify(e.payload.run).includes("Lisbon."),
+        30_000,
+      );
+    } finally {
+      stop();
+    }
+    // Once was that step: Scout's next one asked again.
+    const cards = asked.filter((request) => request.dawgStep !== undefined);
+    expect(cards.map((card) => card.dawgStep?.message)).toEqual([
+      "Find the date.",
+      "Find the place.",
+    ]);
+    expect(await activityOf(h, scout)).toHaveLength(2);
   });
 });

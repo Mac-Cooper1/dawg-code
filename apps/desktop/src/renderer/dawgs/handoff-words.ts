@@ -146,4 +146,12 @@ export const NO_WAIT_WORDS = {
   sent: (name: string, text: string) =>
     `You sent this to ${name}: “${shortened(text, 70)}” It works on it alone; the report comes to its Activity.`,
   open: (name: string) => `Open ${name}`,
+
+  // The card for a coding session's Workflow step to a dawg (second look). ---------------------
+  stepHeading: "A workflow's step",
+  stepAllowOne: "Allow this step",
+  stepAllowSession: "Allow for this session",
+  stepNo: "Say no",
+  stepHint: (name: string) =>
+    `Allow this step lets ${name} do this one. Allow for this session lets this session's workflows hand ${name} steps until the session closes, and saves nothing.`,
 } as const;
