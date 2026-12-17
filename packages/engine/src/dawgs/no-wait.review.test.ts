@@ -17,6 +17,7 @@ import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { type ChatHarness, MAIN, say } from "./__fixtures__/chats.ts";
 import {
+  bodiesOf,
   grantHandoffs,
   handoffsIn,
   laneFor,
@@ -371,8 +372,8 @@ return await agent('Find the date.', { dawg: 'scout', label: 'Scout finds it' })
       h,
       "scout",
       "scout",
-      // Slow, so the person restarts it while it works.
-      { text: "Never seen.", pacing: { firstEventDelayMs: 5_000 } },
+      // So slow it is still at work when the person restarts it, however busy the machine.
+      { text: "Never seen.", pacing: { firstEventDelayMs: 600_000 } },
       text("Found it on the second go."),
     );
     const chat = await h.engine.chats.open(rex, MAIN);
@@ -395,6 +396,12 @@ return await agent('Find the date.', { dawg: 'scout', label: 'Scout finds it' })
         20_000,
       );
       const runId = (running.payload.run as { runId: string }).runId;
+      // Its first attempt has reached the model, and is waiting on its reply.
+      const until = Date.now() + 20_000;
+      while (bodiesOf(h, "scout").length === 0 && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(bodiesOf(h, "scout")).toHaveLength(1);
       expect(chat.agents?.workflows.restartAgent(runId, 0)).toMatchObject({ restarted: true });
       const ended = await h.waitFor(
         (e) =>
