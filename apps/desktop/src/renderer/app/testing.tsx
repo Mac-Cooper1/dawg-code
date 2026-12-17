@@ -313,6 +313,9 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     readDawgRuns: vi.fn(done),
     setPauseAll: vi.fn(async () => null),
     setDawgBudgets: vi.fn(async () => null),
+    grantFromReport: vi.fn(async () => null),
+    continueRunInChat: vi.fn(),
+    readDawgDetails: vi.fn(),
   };
 
   const base = initialAppState(HOME);

@@ -99,6 +99,44 @@ describe.each(THEMES)("the Activity view (%s)", (theme) => {
     expect(screen.getByRole("region", { name: "Report: Finished" })).toBeInTheDocument();
   });
 
+  it("acts from the card: a grant for what nobody answered, Undo, and a chat to go on", async () => {
+    const { store, user } = await dawgsWindow(theme, "alone");
+    await act(async () => store.getState().actions.openDawg(REX, "activity"));
+    const list = await screen.findByRole("navigation", { name: "Rex’s runs" });
+    await user.click(within(list).getByRole("button", { name: /Write three lines on what moved/ }));
+    const card = await screen.findByRole("region", { name: "Report: Needs you" });
+    // Its figures against its limits.
+    expect(main()).toHaveTextContent(/2 min of work, of its 30 · 58K tokens, of 2M/);
+
+    // The grant that would have let it hand work to Moose, given from the card.
+    await user.click(
+      within(card).getByRole("button", { name: "Let Rex hand work to Moose from now on" }),
+    );
+    await within(card).findByText("Rex may hand work to Moose now.");
+    expect(store.getState().dawgs.details[REX]?.grants?.dawgs).toContain(MOOSE);
+
+    // What it remembered, undone and put back.
+    const undo = await within(card).findByRole("button", {
+      name: "Undo: The notes for 0.9 are checked.",
+    });
+    await user.click(undo);
+    await within(card).findByRole("button", {
+      name: "Remember it again: The notes for 0.9 are checked.",
+    });
+
+    // A chat to go on from it, with the report in its message field.
+    await user.click(screen.getByRole("button", { name: "Continue in chat" }));
+    await waitFor(() => {
+      const { place } = store.getState().layout.dawgs;
+      expect(place.kind === "dawg" && place.page).toBe("chat");
+      const chatId = place.kind === "dawg" ? place.chatId : null;
+      expect(chatId).not.toBe(store.getState().dawgs.mainChats[REX]);
+      expect(store.getState().ui.drafts[chatId ?? ""]).toContain(
+        "> Moved: the notes for 0.9 are written and checked.",
+      );
+    });
+  });
+
   it("stops a run at work, and the report says the person stopped it", async () => {
     const { store, user } = await dawgsWindow(theme, "alone");
     await act(async () => store.getState().actions.openDawg(REX, "activity"));

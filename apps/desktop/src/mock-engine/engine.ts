@@ -193,6 +193,9 @@ class Engine implements MockEngine {
       paused: (dawgId) => this.#dawgs.isPaused(dawgId),
       show: (dawgId, shown) => this.#dawgs.show(dawgId, shown),
       play: (session, steps) => this.#play(session, steps),
+      remember: (dawgId, sessionId, line) => {
+        this.#dawgs.memory.remember(dawgId, { sessionId, title: null }, line);
+      },
     });
     if (options.dawgs === "alone") this.#dawgRuns.seed(ALONE_IDS);
     // Phase 6, milestone 5: an undo is told in the chat where the change was made.

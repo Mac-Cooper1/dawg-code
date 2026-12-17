@@ -289,6 +289,8 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     looking: () =>
       typeof document === "undefined" ||
       (document.visibilityState === "visible" && document.hasFocus()),
+    // Milestone 13 (review): a new chat's words, to go on from a run's report.
+    setDraft: (sessionId, text) => actions.setDraft(sessionId, text),
     // Milestone 13 (review): a dawg gone is muted no longer.
     forgotten: (dawgId) => {
       const muted = get().settings.mutedDawgs;
