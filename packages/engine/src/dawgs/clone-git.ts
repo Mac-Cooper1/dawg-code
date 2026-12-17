@@ -39,6 +39,11 @@ import { WORKSPACE } from "./words.ts";
 export const COPY_TIMEOUT_MS = 20 * 60_000;
 /** Reading a copy: its branches, one branch, one file's changes. */
 const READ_TIMEOUT_MS = 60_000;
+/**
+ * Review: the view waits this long for a copy's branches, and this long for its count of what is
+ * not committed, the one read that runs the copy's own clean filters, which may take their time.
+ */
+export const COPY_READ_LIMITS = { branchesMs: 20_000, statusMs: 8_000 };
 /** A branch's bundle, to bring it in. */
 export const BUNDLE_TIMEOUT_MS = 20 * 60_000;
 /** What one read may print. */
@@ -360,6 +365,7 @@ export async function readCopy(
   sandbox: SessionSandbox,
   folder: string,
   base: string,
+  limits: { branchesMs: number; statusMs: number } = COPY_READ_LIMITS,
 ): Promise<CopyState> {
   if (!COMMIT.test(base)) throw new CopyError(WORKSPACE.noCommit);
   const limit = String(DAWG_WORKSPACE_LIMITS.branches);
@@ -372,13 +378,29 @@ export async function readCopy(
   );
   // Commits on each branch since the copy was made, one line each, by a loop over the same list.
   const counts = `${refs} | while IFS=' ' read -r id ref; do n=$(${git(folder, "rev-list", "--count")} ${commandLine([`^${base}`])} "$id" 2>/dev/null || echo -); printf '%s %s\\n' "$n" "$ref"; done`;
-  const ran = await sectioned(sandbox, "(reading a copy's branches)", [
-    `${git(folder, "symbolic-ref", "-q", "HEAD")} || true`,
-    refs,
-    counts,
-    `( set -o pipefail; ${git(folder, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal")} | tr -cd '\\000' | wc -c )`,
-    git(folder, "ls-files", "-z", "--", ...leftOutPathspecs()),
-  ]);
+  // What is not committed is counted on its own, with a short limit: `git status` runs the copy's
+  // clean filters, and one that takes its time costs that count alone (review).
+  const status = sectioned(
+    sandbox,
+    "(counting what a copy has not committed)",
+    [
+      `( set -o pipefail; ${git(folder, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal")} | tr -cd '\\000' | wc -c )`,
+    ],
+    { timeoutMs: limits.statusMs },
+  ).catch(() => null);
+  const listed = await sectioned(
+    sandbox,
+    "(reading a copy's branches)",
+    [
+      `${git(folder, "symbolic-ref", "-q", "HEAD")} || true`,
+      refs,
+      counts,
+      git(folder, "ls-files", "-z", "--", ...leftOutPathspecs()),
+    ],
+    { timeoutMs: limits.branchesMs },
+  );
+  const counted = await status;
+  const ran = [listed[0], listed[1], listed[2], counted?.[0], listed[3]];
   if (ran[1]?.code !== 0)
     throw new CopyError(WORKSPACE.couldNotRead(said(ran[1]?.out.toString() ?? "")));
   const head = ran[0]?.out.toString("utf8").trim() ?? "";

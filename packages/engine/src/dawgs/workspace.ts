@@ -189,9 +189,8 @@ export class DawgWorkspace {
     clones: readonly CloneRecord[],
   ): Promise<DawgClone[]> {
     const inside = await this.#sandbox(record, confinement);
-    const out: DawgClone[] = [];
-    for (const clone of clones) out.push(await this.#cloneOf(record, confinement, inside, clone));
-    return out;
+    // Review: side by side, so a copy slow to read holds up no other.
+    return Promise.all(clones.map((clone) => this.#cloneOf(record, confinement, inside, clone)));
   }
 
   async #cloneOf(

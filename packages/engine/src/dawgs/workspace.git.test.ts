@@ -15,12 +15,16 @@ import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { SandboxHost } from "../sandbox/runtime.ts";
+import { SessionSandbox } from "../sandbox/session.ts";
 import type { CodeTrust } from "../trust/index.ts";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { NEW, say } from "./__fixtures__/chats.ts";
 import { personsGit, personsRepository, treeHash } from "./__fixtures__/repositories.ts";
 import { startRuns } from "./__fixtures__/runs.ts";
 import { clashes } from "./bring.ts";
+import { readCopy } from "./clone-git.ts";
+import { readClones } from "./clones.ts";
+import { Confinement } from "./confinement.ts";
 
 const sandboxRuns = new SandboxHost().availability().available;
 
@@ -505,6 +509,47 @@ describe.skipIf(!sandboxRuns)("a copy of the person's repository", () => {
       "src/plain.py": null,
     });
   });
+
+  it("reads a copy whose clean filter takes its time without waiting for it (review)", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const repo = await personsRepository(h.home, REPOSITORY);
+    await h.engine.workspace.make(rex, repo);
+    const chat = await h.engine.chats.open(rex, NEW);
+    // `git status` runs this filter on a changed file: it sleeps, as a stalling copy's would.
+    await turn(
+      chat,
+      toolCall("Bash", {
+        command: [
+          'cd "$HOME/tally"',
+          'git config filter.slow.clean "sleep 30; cat"',
+          "echo '* filter=slow' > .git/info/attributes",
+          "echo changed >> README.md",
+          "echo ok",
+        ].join(" && "),
+      }),
+    );
+    const { record } = await h.engine.dawgs.store.get(rex);
+    const confinement = Confinement.of(record, { dataRoot: h.storeRoot, homeDir: h.home });
+    const sandbox = new SessionSandbox({
+      host: new SandboxHost(),
+      settings: () => undefined,
+      rules: () => ({ allow: [], deny: [] }),
+      homeDir: h.home,
+      dataRoot: h.storeRoot,
+      confined: () => confinement.commands(undefined, { output: [], outsideText: false }),
+    });
+    const { clones } = await readClones(h.of(rex));
+    const started = Date.now();
+    const state = await readCopy(sandbox, h.of(rex, "home", "tally"), clones[0]?.base ?? "", {
+      branchesMs: 20_000,
+      statusMs: 1_500,
+    });
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(state.branches.map((branch) => branch.name)).toEqual(["main"]);
+    expect(state.uncommitted).toBeNull();
+    await sandbox.host.close();
+  }, 60_000);
 
   it("brings nothing into a repository the dawg may write now (review)", async () => {
     h = await startRuns();
