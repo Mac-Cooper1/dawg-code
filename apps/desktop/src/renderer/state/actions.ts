@@ -77,6 +77,7 @@ import type {
   EngineSlice,
   ImageAttachment,
   Layout,
+  MessagePart,
   NewSessionOffer,
   Notice,
   OnboardingState,
@@ -289,8 +290,8 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     looking: () =>
       typeof document === "undefined" ||
       (document.visibilityState === "visible" && document.hasFocus()),
-    // Milestone 13 (review): a new chat's words, to go on from a run's report.
-    setDraft: (sessionId, text) => actions.setDraft(sessionId, text),
+    // Milestone 13 (second look): a run's report, attached to a new chat's next message.
+    attachQuote: (sessionId, quote) => actions.attachQuote(sessionId, quote),
     // Milestone 13 (review): a dawg gone is muted no longer.
     forgotten: (dawgId) => {
       const muted = get().settings.mutedDawgs;
@@ -1842,7 +1843,9 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       const session = get().sessions[sessionId];
       const hasImages =
         (get().ui.attachments[sessionId]?.length ?? 0) > 0 ||
-        (get().ui.checkLogs[sessionId]?.length ?? 0) > 0;
+        (get().ui.checkLogs[sessionId]?.length ?? 0) > 0 ||
+        // Phase 6, milestone 13: a report attached to go on from.
+        get().ui.quotes[sessionId] !== undefined;
       if ((trimmed === "" && !hasImages) || !session) return;
       try {
         // A stored session must be open before the engine takes a prompt (and its commands known).
@@ -1897,14 +1900,35 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         const isCommand = parsed !== null;
         const images = isCommand ? [] : (get().ui.attachments[sessionId] ?? []);
         const logs = isCommand ? [] : (get().ui.checkLogs[sessionId] ?? []);
+        // Phase 6, milestone 13 (second look): a report attached to go on from goes as an
+        // attached part, before the person's words, never as them.
+        const quote = isCommand ? undefined : get().ui.quotes[sessionId];
+        const withQuote: MessagePart[] =
+          quote === undefined
+            ? parts
+            : [
+                { text: quote.text, attached: true },
+                ...(parts.length > 0
+                  ? parts
+                  : trimmed === ""
+                    ? []
+                    : [{ text: trimmed, attached: false }]),
+              ];
         const message = {
           text: trimmed,
           ...(images.length > 0 ? { images } : {}),
           ...(logs.length > 0 ? { logs } : {}),
           ...(!isCommand && mentions.length > 0 ? { mentions } : {}),
-          ...(!isCommand && parts.length > 0 ? { parts } : {}),
+          ...(!isCommand && withQuote.length > 0 ? { parts: withQuote } : {}),
         };
-        if (message.text === "" && images.length === 0 && logs.length === 0) return;
+        if (
+          message.text === "" &&
+          images.length === 0 &&
+          logs.length === 0 &&
+          quote === undefined
+        ) {
+          return;
+        }
         const sentLogs = logs.map((log) => log.id);
         if (isRunning(sessionId)) {
           setUi((ui) => ({
@@ -1918,12 +1942,14 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
           clearDraftIf(sessionId, text);
           detachSent(sessionId, images);
           setUi((ui) => detachCheckLogs(ui, sessionId, sentLogs));
+          if (quote !== undefined) actions.attachQuote(sessionId, null);
           return;
         }
         await send(sessionId, message);
         clearDraftIf(sessionId, text);
         detachSent(sessionId, images);
         setUi((ui) => detachCheckLogs(ui, sessionId, sentLogs));
+        if (quote !== undefined) actions.attachQuote(sessionId, null);
       } catch (error) {
         notice(`Could not send your message: ${errorText(error)}.`);
       }
@@ -1981,6 +2007,16 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     removeAttachment(sessionId, imageId) {
       const image = get().ui.attachments[sessionId]?.find((candidate) => candidate.id === imageId);
       if (image) detachSent(sessionId, [image]);
+    },
+    attachQuote(sessionId, quote) {
+      setUi((ui) => {
+        if (quote === null) {
+          if (!(sessionId in ui.quotes)) return ui;
+          const { [sessionId]: _sent, ...quotes } = ui.quotes;
+          return { ...ui, quotes };
+        }
+        return { ...ui, quotes: { ...ui.quotes, [sessionId]: quote } };
+      });
     },
     rememberMention(sessionId, relativePath) {
       setUi((ui) => {

@@ -64,7 +64,7 @@ import {
   withoutGrantStep,
   withStartingRole,
 } from "./dawgs.ts";
-import type { AppStore, Layout, Notice } from "./types.ts";
+import type { AppStore, AttachedQuote, Layout, Notice } from "./types.ts";
 
 /** What the person changes in the form for a new dawg. */
 export type NewDawgChange = Partial<DawgFields & Pick<NewDawgForm, "handle" | "more">>;
@@ -177,8 +177,11 @@ export interface DawgRuntimeDeps {
   looking?(): boolean;
   /** Milestone 13 (review): a dawg is gone, from any window or process. */
   forgotten?(dawgId: string): void;
-  /** Milestone 13 (review): puts words in a chat's message field. */
-  setDraft?(sessionId: SessionId, text: string): void;
+  /**
+   * Milestone 13 (second look): attaches a run's report to a chat's next message, sent as an
+   * attached part: someone else's words, never the person's.
+   */
+  attachQuote?(sessionId: SessionId, quote: AttachedQuote): void;
 }
 
 export interface DawgRuntime {
@@ -209,8 +212,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   const unread = new Set<string>();
   /** Dawgs this window is deleting: their going away is no news. */
   const deleting = new Set<string>();
-  /** Milestone 13 (review): words for the new chat a dawg is opening, from a run's report. */
-  const drafts = new Map<string, string>();
+  /** Milestone 13 (review): the report a new chat a dawg is opening goes on from. */
+  const drafts = new Map<string, AttachedQuote>();
 
   const change = (next: (state: DawgsState) => DawgsState) => {
     const before = get().dawgs;
@@ -456,7 +459,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       const draft = drafts.get(dawgId);
       if (draft !== undefined && chat.kind === "new") {
         drafts.delete(dawgId);
-        void adopted.then(() => deps.setDraft?.(snapshot.session.id, draft));
+        void adopted.then(() => deps.attachQuote?.(snapshot.session.id, draft));
       }
       const { place } = get().layout.dawgs;
       if (place.kind === "dawg" && place.dawgId === dawgId) {
@@ -569,16 +572,21 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       const run = get().dawgs.runs[dawgId]?.[runId];
       if (run === undefined) return;
       const at = run.startedAt ?? run.sentAt;
-      const draft = REPORT_WORDS.continueDraft(
-        dayOf(at, Date.now()),
-        timeOf(at),
-        titleOf(run),
-        run.report?.answer == null ? null : cutAnswer(visibleText(run.report.answer)),
-      );
+      // Second look: the report, its title included, is attached, never typed: the person's
+      // words are only what they type under it.
+      const draft: AttachedQuote = {
+        label: REPORT_WORDS.quoteLabel(dayOf(at, Date.now()), timeOf(at)),
+        text: REPORT_WORDS.quoteText(
+          dayOf(at, Date.now()),
+          timeOf(at),
+          titleOf(run),
+          run.report?.answer == null ? null : cutAnswer(visibleText(run.report.answer)),
+        ),
+      };
       const unused = savedChat(dawgId, { kind: "new" });
       if (unused !== null && get().sessions[unused]?.open === true) {
         actions.openDawgChat(dawgId, { kind: "saved", sessionId: unused });
-        deps.setDraft?.(unused, draft);
+        deps.attachQuote?.(unused, draft);
         return;
       }
       drafts.set(dawgId, draft);

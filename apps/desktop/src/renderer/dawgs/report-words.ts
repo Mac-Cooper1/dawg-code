@@ -87,14 +87,20 @@ export const REPORT_WORDS = {
   limitOf: (limit: number) => `its limit is ${limit} min of work`,
   continueInChat: "Continue in chat",
   /** The words put in a new chat's message field, for the person to go on from. */
-  continueDraft: (day: string, time: string, title: string, answer: string | null) => {
-    const about = `About the run of ${String(day).toLowerCase()} at ${time}, “${title}”`;
-    if (answer === null) return `${about}: `;
+  /** Second look: a report attached to a new chat, in its block above the message field. */
+  quoteLabel: (day: string, time: string) =>
+    `The report of the run of ${String(day).toLowerCase()} at ${time}`,
+  quoteRemove: "Take the report off this message",
+  quoteGoes: "It goes with your message, as the report's own words, not yours.",
+  /** The text that goes, attached: the report's answer, quoted. */
+  quoteText: (day: string, time: string, title: string, answer: string | null) => {
+    const about = `The report of the run of ${String(day).toLowerCase()} at ${time}, “${title}”`;
+    if (answer === null) return `${about}. It left no answer.`;
     const quoted = String(answer)
       .split("\n")
       .map((line) => `> ${line}`)
       .join("\n");
-    return `${about}. Its report said:\n\n${quoted}\n\n`;
+    return `${about}:\n\n${quoted}`;
   },
   undo: "Undo",
   rememberAgain: "Remember it",

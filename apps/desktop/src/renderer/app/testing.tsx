@@ -316,6 +316,7 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     grantFromReport: vi.fn(async () => null),
     continueRunInChat: vi.fn(),
     readDawgDetails: vi.fn(),
+    attachQuote: vi.fn(),
   };
 
   const base = initialAppState(HOME);

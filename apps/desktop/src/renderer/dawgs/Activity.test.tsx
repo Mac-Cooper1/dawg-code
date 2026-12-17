@@ -7,6 +7,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { THEMES } from "../test/render.tsx";
+import { REPORT_WORDS } from "./report-words.ts";
 import { dawgsWindow } from "./testing.tsx";
 
 const REX = "d-rex00000";
@@ -124,17 +125,25 @@ describe.each(THEMES)("the Activity view (%s)", (theme) => {
       name: "Remember it again: The notes for 0.9 are checked.",
     });
 
-    // A chat to go on from it, with the report in its message field.
+    // A chat to go on from it, with the report attached to its next message (second look): not
+    // in the message field, where it would be sent as the person's own words.
     await user.click(screen.getByRole("button", { name: "Continue in chat" }));
+    let chatId = "";
     await waitFor(() => {
       const { place } = store.getState().layout.dawgs;
       expect(place.kind === "dawg" && place.page).toBe("chat");
-      const chatId = place.kind === "dawg" ? place.chatId : null;
+      chatId = place.kind === "dawg" ? (place.chatId ?? "") : "";
       expect(chatId).not.toBe(store.getState().dawgs.mainChats[REX]);
-      expect(store.getState().ui.drafts[chatId ?? ""]).toContain(
+      expect(store.getState().ui.quotes[chatId]?.text).toContain(
         "> Moved: the notes for 0.9 are written and checked.",
       );
     });
+    expect(store.getState().ui.drafts[chatId] ?? "").toBe("");
+    const attached = await screen.findByRole("region", { name: /^The report of the run of / });
+    expect(attached).toHaveTextContent("Moved: the notes for 0.9 are written and checked.");
+    expect(attached).toHaveTextContent(REPORT_WORDS.quoteGoes);
+    await user.click(within(attached).getByRole("button", { name: REPORT_WORDS.quoteRemove }));
+    expect(store.getState().ui.quotes[chatId]).toBeUndefined();
   });
 
   it("stops a run at work, and the report says the person stopped it", async () => {
