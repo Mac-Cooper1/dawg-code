@@ -246,6 +246,10 @@ export const WORDS = {
   newFile: "New",
   goneFile: "Removed",
   notText: "not text",
+  runsCode: (kind: string) => `Runs code: ${kind}`,
+  /** `files`: the first few, written out as a list; `count`: how many there are. */
+  branchRunsCode: (files: string, count: number) =>
+    `This branch changes ${count === 1 ? "a file" : "files"} that would run code once you check it out: ${files}${count > 5 ? `, and ${count - 5} more` : ""}. Look at ${count === 1 ? "it" : "them"} before you use the branch.`,
   readingChanges: "Reading its changes…",
   diffCut: "The rest is not shown.",
   uncommitted: (name: string, count: number) =>

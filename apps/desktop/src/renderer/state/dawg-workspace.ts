@@ -73,8 +73,9 @@ export function branchKey(clone: string, branch: string): string {
   return `${clone}\u0000${branch}`;
 }
 
-export function diffKey(clone: string, branch: string, path: string): string {
-  return `${clone}\u0000${branch}\u0000${path}`;
+/** A file's changes in a commit of a copy: the branch's commit as it was read. */
+export function diffKey(clone: string, commit: string, path: string): string {
+  return `${clone}\u0000${commit}\u0000${path}`;
 }
 
 /** The branch a copy shows: the person's pick, else the one it has out with work, else any work. */
@@ -230,7 +231,12 @@ export function createWorkspaceRuntime(deps: WorkspaceDeps): WorkspaceRuntime {
       const state = get()[dawgId] ?? NO_WORKSPACE;
       const copy = state.workspace.value?.clones.find((one) => one.name === clone);
       const branch = copy === undefined ? null : shownBranch(state, copy);
-      if (branch === null) return;
+      // The changes of the commit the branch was read at: what would be brought in.
+      const commit =
+        branch === null
+          ? undefined
+          : state.branches[branchKey(clone, branch)]?.value?.branch.commit;
+      if (branch === null || commit === undefined) return;
       if (state.open[clone] === path) {
         changeDawg(dawgId, (now) => {
           const { [clone]: _closed, ...open } = now.open;
@@ -239,14 +245,14 @@ export function createWorkspaceRuntime(deps: WorkspaceDeps): WorkspaceRuntime {
         return;
       }
       changeDawg(dawgId, (now) => ({ ...now, open: { ...now.open, [clone]: path } }));
-      const key = diffKey(clone, branch, path);
+      const key = diffKey(clone, commit, path);
       if (state.diffs[key]?.phase === "ready") return;
       changeDawg(dawgId, (now) => ({
         ...now,
         diffs: { ...now.diffs, [key]: { phase: "reading", value: null, problem: null } },
       }));
       try {
-        const value = await request("dawg.clone.diff", { dawgId, clone, branch, path });
+        const value = await request("dawg.clone.diff", { dawgId, clone, commit, path });
         changeDawg(dawgId, (now) => ({
           ...now,
           diffs: { ...now.diffs, [key]: { phase: "ready", value, problem: null } },
@@ -301,11 +307,10 @@ export function createWorkspaceRuntime(deps: WorkspaceDeps): WorkspaceRuntime {
       const state = get()[dawgId] ?? NO_WORKSPACE;
       const copy = state.workspace.value?.clones.find((one) => one.name === clone);
       const name = copy === undefined ? null : shownBranch(state, copy);
-      const branch = copy?.branches.find((one) => one.name === name);
-      // What the person sees on the question: the branch's last commit as read, and its new name.
+      // What the person was shown: the branch as read, its commit and the name it arrives as.
       const read = name === null ? null : state.branches[branchKey(clone, name)]?.value;
-      const commit = read?.branch.commit ?? branch?.commit;
-      const as = read?.branch.bringAs ?? branch?.bringAs ?? null;
+      const commit = read?.branch.commit;
+      const as = read?.branch.bringAs ?? null;
       if (name === null || commit === undefined || as === null) return;
       changeDawg(dawgId, (now) => ({
         ...now,

@@ -1,8 +1,8 @@
 /**
  * "Reveal in Finder" for a dawg's home (Phase 6, milestone 17). The window names the dawg by its
- * id, never a path: main works the folder out from its own data root, and opens it only when it is
- * a folder there, not a link a command put in its place. Finder shows it; nothing of the app's runs
- * in it.
+ * id, never a path: main works the folder out from its own data root, and shows it only when it is
+ * a folder there, not a link a command put in its place. Finder selects it, and never opens it
+ * (review): a folder the dawg writes could be made to look like an app, which opening would start.
  *
  * A test never opens Finder: with the end-to-end tests' model server set, or the mock engine
  * running, it is only said in the log.
@@ -13,8 +13,8 @@ import path from "node:path";
 export interface DawgHomeOptions {
   dataRoot: string;
   env: Record<string, string | undefined>;
-  /** `shell.openPath`: an empty string when it opened, else what went wrong. */
-  openPath(folder: string): Promise<string>;
+  /** `shell.showItemInFolder`: shows it selected in its folder, and opens nothing. */
+  showItem(folder: string): void;
   log(message: string): void;
 }
 
@@ -34,7 +34,6 @@ export function createRevealDawgHome(options: DawgHomeOptions) {
       options.log(`Would show ${home} in Finder.`);
       return;
     }
-    const failure = await options.openPath(home);
-    if (failure !== "") throw new Error(failure);
+    options.showItem(home);
   };
 }

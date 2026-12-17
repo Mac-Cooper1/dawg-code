@@ -24,8 +24,8 @@ export function workspaceHandlers(
     }),
     "dawg.clone.branch": async ({ dawgId, clone, branch }) =>
       workspace.branch(dawgId, clone, branch),
-    "dawg.clone.diff": async ({ dawgId, clone, branch, path }) =>
-      workspace.diff(dawgId, clone, branch, path),
+    "dawg.clone.diff": async ({ dawgId, clone, commit, path }) =>
+      workspace.diff(dawgId, clone, commit, path),
     "dawg.clone.bring": async ({ dawgId, clone, branch, commit, as }) => ({
       brought: await workspace.bring(dawgId, clone, { branch, commit, as }),
     }),

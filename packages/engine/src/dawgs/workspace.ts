@@ -287,15 +287,28 @@ export class DawgWorkspace {
     };
   }
 
-  /** One file's changes on a branch. */
+  /** One file's changes in a commit of a copy: the branch's, as the person was shown it. */
   async diff(
     dawgId: string,
     name: string,
-    branch: string,
+    commit: string,
     file: string,
   ): Promise<{ lines: DawgDiffLine[]; cut: boolean }> {
     const { clone, folder, sandbox } = await this.#copy(dawgId, name);
-    return readDiff(sandbox, folder, clone.base, branch, file).catch(rethrown);
+    return readDiff(sandbox, folder, clone.base, commit, file).catch(rethrown);
+  }
+
+  /**
+   * Review: whether the dawg may write the repository now, or a folder in it: then its `.git` is
+   * not the person's alone (a `commondir`, an alternates file), and nothing is brought into it.
+   */
+  #mayWrite(record: DawgRecord, repository: string): boolean {
+    return Confinement.of(record, this.#places()).folders.some(
+      (folder) =>
+        folder.broken === null &&
+        folder.access === "write" &&
+        (within(repository, folder.path) || within(folder.path, repository)),
+    );
   }
 
   // The person's acts ----------------------------------------------------------------------------
@@ -316,14 +329,11 @@ export class DawgWorkspace {
         throw refused(WORKSPACE.tooMany(record.name, DAWG_WORKSPACE_LIMITS.clones));
       }
       const confinement = Confinement.of(record, this.#places());
-      const working = confinement.folders.filter((folder) => folder.broken === null);
-      const granted = working.filter((folder) => within(real, folder.path));
-      // Writing in it, or in a folder inside it (its .git), would let the dawg change it itself.
-      const writes = working.filter(
-        (folder) =>
-          folder.access === "write" && (within(real, folder.path) || within(folder.path, real)),
+      const granted = confinement.folders.filter(
+        (folder) => folder.broken === null && within(real, folder.path),
       );
-      if (writes.length > 0) throw refused(WORKSPACE.canChange(record.name, source));
+      // Writing in it, or in a folder inside it (its .git), would let the dawg change it itself.
+      if (this.#mayWrite(record, real)) throw refused(WORKSPACE.canChange(record.name, source));
       const home = confinement.home;
       if (!(await madeFolder(this.#host.ctx.storeRoot, home))) {
         throw refused(WORKSPACE.homeNotItself(record.name));
@@ -367,6 +377,9 @@ export class DawgWorkspace {
       const { record, clones, clone, folder, sandbox } = await this.#copy(dawgId, name);
       if (folderGrantProblem(clone.source, this.#places()) !== null) {
         throw refused(WORKSPACE.repositoryGone(clone.source));
+      }
+      if (this.#mayWrite(record, clone.source)) {
+        throw refused(WORKSPACE.canChangeNow(record.name, clone.source));
       }
       if (!BRANCH_NAME_PATTERN.test(input.branch)) {
         throw refused(WORKSPACE.nameNotBrought(record.name));

@@ -722,6 +722,8 @@ export const WORKSPACE = {
     `${name} has ${most} copies already, the most it keeps. Delete one from its home first.`,
   canChange: (name: string, folder: string) =>
     `${name} may change ${folder} already: you gave it that in About. A copy is made of a repository it may only read, so take back “Can change” there first.`,
+  canChangeNow: (name: string, folder: string) =>
+    `${name} may change ${folder} now: you gave it that in About. Its .git is then not yours alone, so nothing is brought into it until you take back “Can change”. Nothing was changed.`,
   homeNotItself: (name: string) =>
     `${name}’s home is not where it should be, so no copy is made in it.`,
   noSandbox: (reason: string) =>

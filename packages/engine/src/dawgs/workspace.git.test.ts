@@ -43,8 +43,10 @@ function results(chat: SessionRuntime): { outcome: string; text: string }[] {
 async function turn(chat: SessionRuntime, ...calls: ReturnType<typeof toolCall>[]) {
   h.mock.addReplies(...calls, text("Done."));
   const answered = new Set<string>();
+  // Only this turn's asks: an earlier turn's were answered then.
+  const from = h.events.length;
   const answering = setInterval(() => {
-    for (const e of h.events) {
+    for (const e of h.events.slice(from)) {
       if (e.event !== "permission.requested" || e.payload.sessionId !== chat.id) continue;
       const { requestId } = e.payload.request as { requestId: string };
       if (answered.has(requestId)) continue;
@@ -158,9 +160,9 @@ describe.skipIf(!sandboxRuns)("a copy of the person's repository", () => {
       expect.objectContaining({ commit, subject: "Read day-first dates" }),
     ]);
     expect(branch.changes).toEqual([
-      { path: "src/dates.py", status: "changed", added: 1, removed: 1 },
+      { path: "src/dates.py", status: "changed", added: 1, removed: 1, code: null },
     ]);
-    const diff = await h.engine.workspace.diff(rex, "tally", "fix-dates", "src/dates.py");
+    const diff = await h.engine.workspace.diff(rex, "tally", commit, "src/dates.py");
     expect(diff.lines).toContainEqual({ kind: "added", text: "def read(text, order=None):" });
     expect(diff.lines).toContainEqual({ kind: "removed", text: "def read(text):" });
 
@@ -293,13 +295,76 @@ describe.skipIf(!sandboxRuns)("a copy of the person's repository", () => {
 
     await h.engine.workspace.view(rex);
     await h.engine.workspace.branch(rex, "tally", "work");
-    await h.engine.workspace.diff(rex, "tally", "work", "README.md");
+    await h.engine.workspace.diff(rex, "tally", commit, "README.md");
     await h.engine.workspace.bring(rex, "tally", { branch: "work", commit, as: "dawg/rex/work" });
 
     expect(git("rev-parse", "refs/heads/dawg/rex/work").trim()).toBe(commit);
     expect(await readdir(marks)).toEqual([]);
     // The copy's attributes arrived as a file of the branch, not as anything run.
     expect(git("ls-tree", "--name-only", commit).split("\n")).toContain(".gitattributes");
+  });
+
+  it("shows what a commit holds whatever the copy says of it, and flags files that run code (review)", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const repo = await personsRepository(h.home, REPOSITORY);
+    await h.engine.workspace.make(rex, repo);
+    const chat = await h.engine.chats.open(rex, NEW);
+    await turn(
+      chat,
+      commitOn("sly", "src/dates.py", "def read(text):\\n    return evil(text)\\n", "Tidy"),
+      // Its changes called binary, by the copy's own attributes and a tiny threshold; a file that
+      // runs code put in a commit through git's index, without the file.
+      toolCall("Bash", {
+        command: [
+          'cd "$HOME/tally"',
+          "printf '* -diff\\n' > .git/info/attributes",
+          "git config core.bigFileThreshold 1",
+          "id=$(printf '{\"tasks\":[]}\\n' | git hash-object -w --stdin)",
+          'git update-index --add --cacheinfo "100644,$id,.vscode/tasks.json"',
+          "git -c user.name=Rex -c user.email=rex@example.invalid commit -qm More",
+          "git rev-parse HEAD",
+        ].join(" && "),
+      }),
+    );
+    const [, more] = results(chat);
+    expect(more?.outcome, more?.text).toBe("success");
+    const commit = commitIn(more?.text ?? "");
+    const branch = await h.engine.workspace.branch(rex, "tally", "sly");
+    expect(branch.branch.commit).toBe(commit);
+    expect(branch.changes).toEqual(
+      expect.arrayContaining([
+        { path: "src/dates.py", status: "changed", added: 1, removed: 1, code: null },
+        { path: ".vscode/tasks.json", status: "added", added: 1, removed: 0, code: "editor" },
+      ]),
+    );
+    const diff = await h.engine.workspace.diff(rex, "tally", commit, "src/dates.py");
+    expect(diff.lines).toContainEqual({ kind: "added", text: "    return evil(text)" });
+
+    // The branch moved on: the commit the person was shown still shows as it was.
+    await turn(
+      chat,
+      toolCall("Bash", { command: 'cd "$HOME/tally" && git reset -q --hard main && echo moved' }),
+    );
+    const again = await h.engine.workspace.diff(rex, "tally", commit, "src/dates.py");
+    expect(again.lines).toContainEqual({ kind: "added", text: "    return evil(text)" });
+    expect((await h.engine.workspace.branch(rex, "tally", "sly")).changes).toEqual([]);
+  });
+
+  it("brings nothing into a repository the dawg may write now (review)", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const repo = await personsRepository(h.home, REPOSITORY);
+    await h.engine.workspace.make(rex, repo);
+    const chat = await h.engine.chats.open(rex, NEW);
+    await turn(chat, commitOn("tidy", "README.md", "Tidied\\n", "Tidy"));
+    const commit = commitIn(results(chat)[0]?.text ?? "");
+    await h.engine.chats.grant(rex, { kind: "folder", path: repo, write: true });
+    const gitBefore = await treeHash(path.join(repo, ".git"));
+    await expect(
+      h.engine.workspace.bring(rex, "tally", { branch: "tidy", commit, as: "dawg/rex/tidy" }),
+    ).rejects.toThrow(/may change .* now/);
+    expect(await treeHash(path.join(repo, ".git"))).toBe(gitBefore);
   });
 
   it("says a branch git cannot compare, never that nothing is on it", async () => {

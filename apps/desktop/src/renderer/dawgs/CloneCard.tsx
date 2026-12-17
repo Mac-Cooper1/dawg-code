@@ -13,7 +13,7 @@ import { branchKey, diffKey, NO_WORKSPACE, shownBranch } from "../state/dawg-wor
 import { useActions, useAppStore } from "../state/store.ts";
 import { Button, ConfirmDialog, Icon, Spinner, Tag } from "../ui/index.ts";
 import styles from "./Workspace.module.css";
-import { WORDS } from "./words.ts";
+import { listed, WORDS } from "./words.ts";
 
 const DAY = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
 
@@ -33,7 +33,11 @@ export function CloneCard(props: { dawg: Dawg; clone: DawgClone }) {
   const bringing = state.bringing?.clone === clone.name ? state.bringing : null;
   const brought = info?.brought ?? null;
   const broughtNow = brought !== null && brought.commit === info?.commit;
-  const canBring = info !== null && info.bringAs !== null && (info.commits ?? 0) > 0 && !broughtNow;
+  // Brought in only as it was read: its commit, its changes and the name it arrives as.
+  const canBring =
+    held !== null && held.branch.bringAs !== null && (held.branch.commits ?? 0) > 0 && !broughtNow;
+  // Review: files that would run code once the person opens the branch, changed by a commit.
+  const runsCode = (held?.changes ?? []).filter((change) => change.code !== null);
   return (
     <section className={styles.card} aria-label={clone.name}>
       <div className={styles.head}>
@@ -143,8 +147,7 @@ export function CloneCard(props: { dawg: Dawg; clone: DawgClone }) {
           <div className={styles.changeList}>
             {held.changes.map((change) => {
               const open = state.open[clone.name] === change.path;
-              const diff =
-                shown === null ? undefined : state.diffs[diffKey(clone.name, shown, change.path)];
+              const diff = state.diffs[diffKey(clone.name, held.branch.commit, change.path)];
               return (
                 <div key={change.path}>
                   <button
@@ -156,6 +159,9 @@ export function CloneCard(props: { dawg: Dawg; clone: DawgClone }) {
                   >
                     <Icon name="file" size={14} />
                     <span className={`${styles.mono} ${styles.grow}`}>{change.path}</span>
+                    {change.code !== null && (
+                      <Tag tone="amber">{WORDS.runsCode(WORDS.codeKinds[change.code])}</Tag>
+                    )}
                     {change.status === "added" && <Tag>{WORDS.newFile}</Tag>}
                     {change.status === "removed" && <Tag>{WORDS.goneFile}</Tag>}
                     {change.added === null ? (
@@ -234,7 +240,17 @@ export function CloneCard(props: { dawg: Dawg; clone: DawgClone }) {
         </div>
       )}
 
-      {canBring && info !== null && (
+      {canBring && runsCode.length > 0 && (
+        <p className={styles.warn} role="note">
+          <Icon name="alert" size={14} />
+          {WORDS.branchRunsCode(
+            listed(runsCode.slice(0, 5).map((change) => change.path)),
+            runsCode.length,
+          )}
+        </p>
+      )}
+
+      {canBring && held !== null && (
         <div className={styles.bring}>
           <Button
             variant="primary"
@@ -252,7 +268,7 @@ export function CloneCard(props: { dawg: Dawg; clone: DawgClone }) {
             ) : (
               <p className={styles.hint}>
                 {brought !== null && `${WORDS.broughtBefore(brought.as)} `}
-                {WORDS.bringHint(info.bringAs ?? "")}
+                {WORDS.bringHint(held.branch.bringAs ?? "")}
               </p>
             )}
             {bringing?.problem != null && (
@@ -274,6 +290,14 @@ export function CloneCard(props: { dawg: Dawg; clone: DawgClone }) {
         onConfirm={() => run(actions.bringDawgBranch(dawg.id))}
       >
         <p>{WORDS.bringText(dawg.name, bringing?.as ?? "")}</p>
+        {runsCode.length > 0 && (
+          <p>
+            {WORDS.branchRunsCode(
+              listed(runsCode.slice(0, 5).map((change) => change.path)),
+              runsCode.length,
+            )}
+          </p>
+        )}
       </ConfirmDialog>
     </section>
   );

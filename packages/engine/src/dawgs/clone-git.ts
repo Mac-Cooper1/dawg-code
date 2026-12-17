@@ -16,7 +16,8 @@
  * repository's, and the repository is read through the sandbox as a folder granted for reading,
  * so nothing in it can be written. The files the sandbox keeps from a dawg's commands (settings,
  * MCP servers, skills, editor folders: `PROTECTED_FILES`, `PROTECTED_DIRS`) are left out of the
- * copy's files by a sparse checkout; they stay in its repository, unchanged on every branch.
+ * copy's files by a sparse checkout; they stay in its repository. A commit can still change them
+ * (git's index takes a file without the file being there), so a branch's change to one is flagged.
  */
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -78,7 +79,7 @@ export function gitProgram(): string {
 const PRELUDE = [
   "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1",
   "GIT_GRAFT_FILE=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_PAGER=cat PAGER=cat",
-  "GIT_ATTR_NOSYSTEM=1 LC_ALL=C;",
+  "GIT_ATTR_NOSYSTEM=1 GIT_NO_LAZY_FETCH=1 LC_ALL=C;",
 ].join(" ");
 
 /** Settings given on git's line, over whatever the copy's own config says. */
@@ -103,6 +104,30 @@ const OVER = [
   "diff.relative=false",
   "-c",
   "core.quotePath=false",
+  // Review: what the copy keeps beside its objects (a commit graph, a size past which a file is
+  // "binary", an attributes file) must not change what a branch is shown to hold.
+  "-c",
+  "core.commitGraph=false",
+  "-c",
+  "core.bigFileThreshold=2g",
+  "-c",
+  "core.attributesFile=/dev/null",
+  "-c",
+  "diff.ignoreSubmodules=none",
+];
+
+/**
+ * How a branch's changes are asked for. `--text`: a file the copy's attributes call binary is
+ * shown all the same, so nothing it changes can be hidden that way (review).
+ */
+const DIFF = [
+  "diff",
+  "--no-renames",
+  "--no-ext-diff",
+  "--no-textconv",
+  "--no-color",
+  "--text",
+  "--ignore-submodules=none",
 ];
 
 /** A git line of argv, run in `folder`, with the settings above. */
@@ -414,24 +439,17 @@ export async function readBranch(
 ): Promise<BranchState | null> {
   if (!COMMIT.test(base)) throw new CopyError(WORKSPACE.noCommit);
   const ref = `refs/heads/${branch}`;
-  const range = `${base}...${ref}`;
-  const diff = ["diff", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"];
+  // Review: the branch is looked up once, and everything after reads that commit by its id, so a
+  // branch the dawg moves meanwhile cannot show one commit's changes beside another's id.
+  const range = `${base}..."$tip"`;
+  const diff = [...DIFF, "-z"];
   const ran = await sectioned(sandbox, "(reading a branch of a copy)", [
-    git(folder, "rev-parse", "--verify", "-q", `${ref}^{commit}`),
-    git(
-      folder,
-      "log",
-      "-z",
-      `--max-count=${DAWG_WORKSPACE_LIMITS.commits}`,
-      "--format=%H%x1f%ct%x1f%s",
-      `^${base}`,
-      ref,
-      "--",
-    ),
-    git(folder, ...diff, "--numstat", range, "--"),
-    git(folder, ...diff, "--name-status", range, "--"),
+    `tip=$(${git(folder, "rev-parse", "--verify", "-q", `${ref}^{commit}`)}) && printf '%s' "$tip"`,
+    `${git(folder, "log", "-z", `--max-count=${DAWG_WORKSPACE_LIMITS.commits}`, "--format=%H%x1f%ct%x1f%s", `^${base}`)} "$tip" --`,
+    `${git(folder, ...diff, "--numstat")} ${range} --`,
+    `${git(folder, ...diff, "--name-status")} ${range} --`,
     `${git(folder, "symbolic-ref", "-q", "HEAD")} || true`,
-    git(folder, "rev-list", "--count", `^${base}`, ref, "--"),
+    `${git(folder, "rev-list", "--count", `^${base}`)} "$tip" --`,
   ]);
   const tip = ran[0]?.out.toString("ascii").trim() ?? "";
   if (ran[0]?.code !== 0 || !COMMIT.test(tip)) return null;
@@ -474,7 +492,20 @@ export async function readBranch(
       status: statuses.get(file) ?? "changed",
       added: count(added),
       removed: count(removed),
+      // Review: left out of its files, such a file can still be changed by a commit (git's index
+      // takes it without the file), and it would run code once the person opens the branch.
+      code: leftOutOf(file)?.kind ?? null,
     });
+  }
+  // Review: git's count calls a file binary as the copy's own attributes say (`-diff`), which
+  // nothing turns off. Such a file is counted again from its changes written as text.
+  const unread = changes.filter((change) => change.added === null).map((change) => change.path);
+  if (unread.length > 0) {
+    const counted = await countAsText(sandbox, folder, base, tip, names, unread);
+    for (const change of changes) {
+      const found = counted.get(change.path);
+      if (found !== undefined) Object.assign(change, found);
+    }
   }
   const count = Number.parseInt(ran[5]?.out.toString("ascii").trim() ?? "", 10);
   return {
@@ -487,15 +518,58 @@ export async function readBranch(
   };
 }
 
+/**
+ * Lines added and removed in each of `files` (as shown), counted from its changes written as
+ * text, by the real paths `names` (name-status's list) holds for them. Truly binary files are
+ * counted too: their bytes as lines, which is more than nothing.
+ */
+async function countAsText(
+  sandbox: SessionSandbox,
+  folder: string,
+  base: string,
+  tip: string,
+  names: readonly string[],
+  files: readonly string[],
+): Promise<Map<string, { added: number; removed: number }>> {
+  const real = new Map<string, string>();
+  for (let i = 1; i < names.length; i += 2) {
+    const file = names[i] ?? "";
+    if (files.includes(shown(file))) real.set(shown(file), file);
+  }
+  const listed = [...real.entries()];
+  if (listed.length === 0) return new Map();
+  // After the first hunk's header every + and - line is the file's own.
+  const awk = commandLine([
+    "awk",
+    "/^@@/ { h = 1; next } h && /^[+]/ { a++ } h && /^-/ { d++ } END { print a + 0, d + 0 }",
+  ]);
+  const ran = await sectioned(
+    sandbox,
+    "(counting a branch's changes)",
+    listed.map(
+      ([, file]) =>
+        `( set -o pipefail; ${git(folder, "--literal-pathspecs", ...DIFF, "--unified=0", `${base}...${tip}`, "--", file)} | ${awk} )`,
+    ),
+  );
+  const out = new Map<string, { added: number; removed: number }>();
+  listed.forEach(([shownPath], i) => {
+    const [added, removed] = (ran[i]?.out.toString("ascii").trim() ?? "").split(" ").map(Number);
+    if (ran[i]?.code === 0 && Number.isInteger(added) && Number.isInteger(removed)) {
+      out.set(shownPath, { added: added as number, removed: removed as number });
+    }
+  });
+  return out;
+}
+
 /** One file's changes on a branch, since it parted from the commit the copy started from. */
 export async function readDiff(
   sandbox: SessionSandbox,
   folder: string,
   base: string,
-  branch: string,
+  commit: string,
   file: string,
 ): Promise<{ lines: DawgDiffLine[]; cut: boolean }> {
-  if (!COMMIT.test(base)) throw new CopyError(WORKSPACE.noCommit);
+  if (!COMMIT.test(base) || !COMMIT.test(commit)) throw new CopyError(WORKSPACE.noCommit);
   // A path is a literal (`--literal-pathspecs`), after `--`; one git could not be given is none.
   if (file.includes("\0") || file.length > DAWG_WORKSPACE_LIMITS.text) {
     return { lines: [{ kind: "note", text: WORKSPACE.noDiff }], cut: false };
@@ -503,21 +577,7 @@ export async function readDiff(
   const ran = await sectioned(
     sandbox,
     "(reading a file's changes in a copy)",
-    [
-      git(
-        folder,
-        "--literal-pathspecs",
-        "diff",
-        "--no-renames",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-color",
-        "--unified=3",
-        `${base}...refs/heads/${branch}`,
-        "--",
-        file,
-      ),
-    ],
+    [git(folder, "--literal-pathspecs", ...DIFF, "--unified=3", `${base}...${commit}`, "--", file)],
     { maxBytes: DIFF_MAX_BYTES + 4096 },
   ).catch((error: unknown) => {
     if (error instanceof CopyError && error.message === WORKSPACE.saidTooMuch) return null;

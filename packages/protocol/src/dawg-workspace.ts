@@ -11,8 +11,9 @@
  *   Files that would run code (settings, MCP servers, skills, editor folders) are left out of the
  *   copy's files, as the sandbox keeps them from its commands; they stay in the repository.
  * - What a branch holds (`dawg.clone.branch`, `dawg.clone.diff`) is read by git in the dawg's
- *   sandbox, never by a program of the app's outside it. Every text in it is the dawg's: data,
- *   written out where it hides or reorders characters.
+ *   sandbox, never by a program of the app's outside it, each read bound to one commit by its id.
+ *   Every text in it is the dawg's: data, written out where it hides or reorders characters. A
+ *   change to a file that would run code is flagged (`DawgChange.code`).
  * - `dawg.clone.bring` is the one way a dawg's work reaches the person's repository: the branch
  *   arrives under a new name (`dawg/<handle>/<branch>`), fetched as data, with nothing of the
  *   copy's config, hooks or filters run. The person's branches, working tree and current branch
@@ -205,6 +206,11 @@ export const DawgChangeSchema = z.object({
   /** Lines added and removed; null for a file git does not read as text. */
   added: z.number().int().nonnegative().nullable(),
   removed: z.number().int().nonnegative().nullable(),
+  /**
+   * What the file would do once the person opens the branch, when it is one left out of the copy
+   * because it runs code: a commit can change it all the same. Null for any other file.
+   */
+  code: DawgCodeKindSchema.nullable(),
 });
 export type DawgChange = z.infer<typeof DawgChangeSchema>;
 
@@ -254,11 +260,14 @@ export const DawgCloneBranchMethod = {
   }),
 };
 
-/** One file's changes on a branch, since the copy was made. */
+/**
+ * One file's changes in a commit of a copy, since it parted from where the copy started: the
+ * branch's commit as `dawg.clone.branch` gave it, so what shows is what would be brought in.
+ */
 export const DawgCloneDiffMethod = {
   params: z.object({
     ...CloneParams,
-    branch: z.string().min(1).max(256),
+    commit: CommitIdSchema,
     /** As `dawg.clone.branch` listed it. */
     path: z.string().min(1).max(DAWG_WORKSPACE_LIMITS.text),
   }),

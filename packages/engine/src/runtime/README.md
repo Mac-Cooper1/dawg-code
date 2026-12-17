@@ -868,8 +868,10 @@ Phase 6, milestone 17 (docs/specs/phase-6-dawgs.md, "The workspace"); the code i
 - **Nothing of the app's runs in a dawg's folder** (milestone 4): every git that reads or writes a
   copy runs inside the dawg's sandbox (`runInside`, a `SessionSandbox` made from its confinement
   and the person's deny lists), with no global or system config, no replacement objects or grafts,
-  no external diff, text conversion, hooks or fsmonitor, and its output read as data, bounded and
-  written out. Where the sandbox cannot run, no copy is made, read or brought in.
+  no external diff, text conversion, hooks, fsmonitor, commit graph or lazy fetch, changes read as
+  text whatever the copy's attributes say, and its output read as data, bounded and written out. A
+  branch is looked up once and read by its commit's id. Where the sandbox cannot run, no copy is
+  made, read or brought in.
 - **A copy** (`make`) is the person's act: a folder with a `.git` folder, one a dawg may be
   granted, cloned with git's transport (`--no-local`: objects copied, never linked) in the sandbox,
   the repository readable for that one run, so nothing in it can be written. It is then granted for
@@ -878,9 +880,10 @@ Phase 6, milestone 17 (docs/specs/phase-6-dawgs.md, "The workspace"); the code i
   from a dawg's commands (`PROTECTED_FILES`, `PROTECTED_DIRS`: settings, MCP servers, skills,
   editor folders...): they stay in the repository, unchanged on every branch, and `leftOut` names
   them. So a copy's hooks, skills and MCP servers are not there to load, and no session of the dawg
-  runs them.
+  runs them. A commit can still change one through git's index: `DawgChange.code` flags it.
 - **Bringing a branch in** (`bring`) is the person's act, with the name and commit they were shown
-  (`as`, `commit`; anything else is refused, nothing changed). Git in the sandbox prints a bundle of
+  (`as`, `commit`; anything else is refused, nothing changed), and refused while the dawg may write
+  the repository or a folder in it. Git in the sandbox prints a bundle of
   the branch (without the commit the copy started from, when the repository still has it) into a
   folder of the engine's own; git as the person, in their repository, checks it holds exactly that
   branch at that commit, fetches it with `fsckObjects`, no tags, no submodules, no FETCH_HEAD, no

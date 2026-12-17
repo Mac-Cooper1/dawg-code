@@ -64,6 +64,11 @@ describe.each(THEMES)("the Workspace view (%s)", (theme) => {
     await user.click(within(branches).getByRole("tab", { name: /csv-test-files/ }));
     await within(tally()).findByText("Change nine test files to day-first dates");
     expect(within(tally()).getByText("and 6 more files")).toBeInTheDocument();
+    // A file that would run code, changed by a commit, is flagged, and said before bringing it in.
+    expect(within(tally()).getByText("Runs code: Editor")).toBeInTheDocument();
+    expect(within(tally()).getByRole("note")).toHaveTextContent(
+      "This branch changes a file that would run code once you check it out: .vscode/settings.json.",
+    );
   });
 
   it("brings a branch in only on the person's yes, and says how to look at it", async () => {

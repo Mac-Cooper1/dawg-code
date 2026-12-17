@@ -16,9 +16,8 @@ async function setUp(env: Record<string, string | undefined> = {}) {
   const reveal = createRevealDawgHome({
     dataRoot: root,
     env,
-    openPath: async (folder) => {
+    showItem: (folder) => {
       opened.push(folder);
-      return "";
     },
     log: (message) => logs.push(message),
   });

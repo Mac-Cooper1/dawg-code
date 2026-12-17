@@ -738,7 +738,7 @@ function registerIpc(): void {
     revealDawgHome: createRevealDawgHome({
       dataRoot,
       env: process.env,
-      openPath: (folder) => shell.openPath(folder),
+      showItem: (folder) => shell.showItemInFolder(folder),
       log,
     }),
   });

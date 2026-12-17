@@ -57,6 +57,9 @@ const PERSON_OVER = [
   "fetch.fsckObjects=true",
   "-c",
   "transfer.fsckObjects=true",
+  // Review: nothing an alternates file names is run to list its refs.
+  "-c",
+  "core.alternateRefsCommand=",
 ];
 
 /** The person's environment, without a variable that would send git to another repository. */

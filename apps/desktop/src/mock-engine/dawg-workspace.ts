@@ -104,9 +104,15 @@ function tallyCopy(homeDir: string, now: number): MockClone {
           },
         ],
         changes: [
-          { path: "src/tally/import/csv.py", status: "changed", added: 18, removed: 6 },
-          { path: "tests/test_csv_dates.py", status: "added", added: 41, removed: 0 },
-          { path: "tests/data/made-by-0.8.csv", status: "added", added: 12, removed: 0 },
+          { path: "src/tally/import/csv.py", status: "changed", added: 18, removed: 6, code: null },
+          { path: "tests/test_csv_dates.py", status: "added", added: 41, removed: 0, code: null },
+          {
+            path: "tests/data/made-by-0.8.csv",
+            status: "added",
+            added: 12,
+            removed: 0,
+            code: null,
+          },
         ],
         more: 0,
         diffs: { "src/tally/import/csv.py": csv },
@@ -117,9 +123,29 @@ function tallyCopy(homeDir: string, now: number): MockClone {
           { commit: commitId(4), subject: "Change nine test files to day-first dates", at: now },
         ],
         changes: [
-          { path: "tests/data/receipts-day-first.csv", status: "changed", added: 12, removed: 12 },
-          { path: "tests/data/split-even.csv", status: "changed", added: 8, removed: 8 },
-          { path: "tests/data/refunds.csv", status: "changed", added: 6, removed: 6 },
+          {
+            path: "tests/data/receipts-day-first.csv",
+            status: "changed",
+            added: 12,
+            removed: 12,
+            code: null,
+          },
+          {
+            path: "tests/data/split-even.csv",
+            status: "changed",
+            added: 8,
+            removed: 8,
+            code: null,
+          },
+          { path: "tests/data/refunds.csv", status: "changed", added: 6, removed: 6, code: null },
+          // A commit can change what runs code though the copy's files leave it out.
+          {
+            path: ".vscode/settings.json",
+            status: "changed",
+            added: 1,
+            removed: 1,
+            code: "editor",
+          },
         ],
         more: 6,
         diffs: {},
@@ -283,10 +309,10 @@ export class MockDawgWorkspace {
     };
   }
 
-  diff({ dawgId, clone, branch, path }: ParsedParams<"dawg.clone.diff">) {
+  diff({ dawgId, clone, commit, path }: ParsedParams<"dawg.clone.diff">) {
     const copy = this.#clone(dawgId, clone);
-    const found = copy.branches.find((one) => one.name === branch);
-    if (found === undefined) refuse(`The copy has no branch named ${branch}.`);
+    const found = copy.branches.find((one) => (one.commits[0]?.commit ?? copy.base) === commit);
+    if (found === undefined) refuse("The copy has no such commit.");
     const lines = found.diffs[path] ?? [
       { kind: "note" as const, text: "No changes to show in this file." },
     ];

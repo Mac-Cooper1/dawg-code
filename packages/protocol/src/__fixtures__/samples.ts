@@ -1172,8 +1172,20 @@ const dawgSamples = {
       branch: dawgClone.branches[0] as DawgClone["branches"][number],
       commits: [{ commit: COMMIT_B, subject: "Read day-first dates", at: 1_700_000_000_000 }],
       changes: [
-        { path: "src/tally/import/csv.py", status: "changed" as const, added: 18, removed: 6 },
-        { path: "tests/data/made-by-0.8.csv", status: "added" as const, added: null, removed: null },
+        {
+          path: "src/tally/import/csv.py",
+          status: "changed" as const,
+          added: 18,
+          removed: 6,
+          code: null,
+        },
+        {
+          path: ".vscode/tasks.json",
+          status: "added" as const,
+          added: null,
+          removed: null,
+          code: "editor" as const,
+        },
       ],
       more: 0,
     },
@@ -1189,7 +1201,7 @@ const dawgSamples = {
     params: {
       dawgId: dawg.id,
       clone: "tally",
-      branch: "csv-date-order",
+      commit: COMMIT_B,
       path: "src/tally/import/csv.py",
     },
     result: {
@@ -1200,7 +1212,7 @@ const dawgSamples = {
       ],
       cut: false,
     },
-    badParams: { dawgId: dawg.id, clone: "tally", branch: "main", path: "" },
+    badParams: { dawgId: dawg.id, clone: "tally", commit: "main", path: "a.py" },
     badResult: { lines: [{ kind: "moved", text: "x" }], cut: false },
   },
   "dawg.clone.bring": {
