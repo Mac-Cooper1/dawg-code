@@ -18,6 +18,7 @@ import { isWithin } from "../permissions/paths.ts";
 import { dawgWriteEntries } from "./dawgs.ts";
 import { isExcludedCommand } from "./excluded.ts";
 import { steadyPath } from "./inside.ts";
+import { protectedProfileRules } from "./profile-rules.ts";
 import { rulesForSandbox } from "./rules.ts";
 import type { SandboxHost, WrappedCommand } from "./runtime.ts";
 import { describeViolations } from "./violations.ts";
@@ -116,7 +117,25 @@ const PROTECTED_FILES = [
  * Phase 6, milestone 3 (review): a repository's own git files, which a dawg's commands write in its
  * home (`git init`, `git clone`): nothing outside its sandbox runs git there.
  */
-const GIT_INSIDE: ReadonlySet<string> = new Set([".git/config", ".git/hooks"]);
+const GIT_INSIDE: ReadonlySet<string> = new Set([
+  ".git/config",
+  ".git/hooks",
+  ".git/**/config",
+  ".git/**/config.worktree",
+  ".git/**/commondir",
+  ".git/**/hooks",
+]);
+/** The same for the folders that hold protected names (./profile-rules.ts): `.git` in its home. */
+const GIT_FOLDER_INSIDE: ReadonlySet<string> = new Set([".git"]);
+
+/**
+ * Review (2026-12-16): where else git reads a repository's configuration and hooks: a submodule's
+ * folder (`.git/modules/<name>/`), a worktree's (`.git/worktrees/<name>/config.worktree`), and the
+ * `commondir` file in any of them, `.git` itself too, which sends git to another folder for its
+ * configuration and hooks. Patterns below `.git`, at any depth of the working directory.
+ */
+const GIT_FILES_BELOW = [".git/**/config", ".git/**/config.worktree", ".git/**/commondir"];
+const GIT_DIRS_BELOW = [".git/**/hooks"];
 
 /** Folders that hold configuration that runs code, kept read-only in every working directory. */
 const PROTECTED_DIRS = [
@@ -153,6 +172,12 @@ export function protectedWriteEntries(
     if (except.has(name)) continue;
     out.push({ path: path.join(dir, name), literal: true });
     out.push(path.join(dir, "**", name, "**"));
+  }
+  for (const name of GIT_FILES_BELOW) {
+    if (!except.has(name)) out.push(path.join(dir, "**", name));
+  }
+  for (const name of GIT_DIRS_BELOW) {
+    if (!except.has(name)) out.push(path.join(dir, "**", name, "**"));
   }
   return out;
 }
@@ -361,6 +386,10 @@ export class SessionSandbox {
       allowedDomains: hosts.allowed,
       deniedDomains: [...s.network.deniedDomains, ...fromRules.deniedDomains],
       credentials: s.credentials,
+      // Review (2026-12-16): what the runtime's entries cannot say about the protected names.
+      profileRules: s.filesystem.disabled
+        ? ""
+        : protectedProfileRules(workingDirectories.map((dir) => ({ dir }))),
       switches: {
         allowLocalBinding: s.network.allowLocalBinding,
         allowUnixSockets: s.network.allowUnixSockets,
@@ -509,6 +538,13 @@ export class SessionSandbox {
       },
       // Review: the Keychain's services, which the runtime's own profile leaves open, are closed.
       closeKeychain: true,
+      // Review (2026-12-16): what the runtime's entries cannot say about the protected names.
+      profileRules:
+        run?.writes !== undefined
+          ? ""
+          : protectedProfileRules(
+              writable.map((dir) => (dir === home ? { dir, except: GIT_FOLDER_INSIDE } : { dir })),
+            ),
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     });
     this.#hostsFor.set(wrapped.commandId, hosts);
