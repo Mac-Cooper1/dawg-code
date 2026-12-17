@@ -24,6 +24,7 @@ import type {
 } from "../contracts/prompt.ts";
 import type { AnyTool, ToolLimits } from "../contracts/tools.ts";
 import type { SearchProvider } from "../contracts/web.ts";
+import type { RunnerOptions } from "../dawgs/runner.ts";
 import type { CallbackHook } from "../hooks/callback.ts";
 import type { IdKind, LoopLimits } from "../loop/types.ts";
 import type { LspManagerOptions } from "../lsp/manager.ts";
@@ -237,6 +238,13 @@ export interface EngineOptions {
    * time every wait is measured on, for tests.
    */
   backgroundWork?: { behaviour?: () => BackgroundBehaviour; clock?: GateClock };
+  /**
+   * Phase 6, milestone 12: the runner of dawgs' runs with nobody there (../dawgs/runner.ts): how
+   * many may work at once across dawgs (the model's background room, at least one), and how often
+   * the inboxes and a run's budgets are looked at. It runs only once `engine.runner.start()` is
+   * called.
+   */
+  dawgRuns?: RunnerOptions;
 }
 
 export interface OpenSessionOptions {

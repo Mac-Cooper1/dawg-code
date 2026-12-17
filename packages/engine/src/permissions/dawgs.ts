@@ -11,6 +11,9 @@
  *   memory or a chat is an ordinary file, and so is one anywhere outside `dawgs/`;
  * - milestone 5: `<id>/memory-changes/` and what is in it, the changes to the dawg's memory kept to
  *   show and undo, which the dawg must not forge, hide or undo itself.
+ * - milestone 12: `<id>/inbox/` and what is in it, the messages that become runs with nobody
+ *   watching, which only `dawg.send` and `dawg dawgs send` leave; and `<id>/activity.jsonl`, the
+ *   reports of its runs, which nothing may rewrite to steer the person.
  *
  * Names are compared as a disk that ignores case compares them, so `DAWG.JSON` is `dawg.json`.
  *
@@ -49,10 +52,14 @@ const FILES: ReadonlySet<string> = new Set(
     "group.json",
     "jobs.json",
     "host.lock",
+    // Milestone 12: the reports of a dawg's runs.
+    "activity.jsonl",
   ].map(folded),
 );
 const GROUPS = "groups";
 const CHANGES = folded("memory-changes");
+/** Milestone 12: the messages waiting to become a dawg's runs. */
+const INBOX = folded("inbox");
 
 /**
  * A name as such a disk folds it. Upper case first: some letters have one upper case between them
@@ -116,7 +123,7 @@ export class DawgPaths {
       const [first, second, third, ...deeper] = rest;
       // The folder itself, and whatever is right inside it: a dawg's folder, the group chats'.
       if (first === undefined || second === undefined) return true;
-      if (second === CHANGES) return deeper.length === 0;
+      if (second === CHANGES || second === INBOX) return deeper.length === 0;
       if (first !== GROUPS) return third === undefined && FILES.has(second);
       return third === undefined || (deeper.length === 0 && FILES.has(third));
     });
@@ -161,6 +168,8 @@ export class DawgPaths {
         ...files.map((file) => [...f, GROUPS, ANY, file]),
         [...f, ANY, CHANGES],
         [...f, ANY, CHANGES, ANY],
+        [...f, ANY, INBOX],
+        [...f, ANY, INBOX, ANY],
       ];
       if (reach === "root") places.push(f.slice(0, -1));
       if (reach === "above") for (let k = 0; k < f.length; k += 1) places.push(f.slice(0, k));

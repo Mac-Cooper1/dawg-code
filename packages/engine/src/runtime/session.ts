@@ -32,6 +32,7 @@ import {
   type BackgroundTask,
   type Checkpoint,
   type ClientCapabilities,
+  type CompatSource,
   type ContentPart,
   type ContextBreakdown,
   type DawgRun,
@@ -107,6 +108,7 @@ import {
 import { chatInstructions, chatSkills, readThrough } from "../dawgs/parts.ts";
 import { askThePerson, isProposal, PROPOSAL_TOOLS, setProposalPlace } from "../dawgs/proposals.ts";
 import { DAWG_MCP_TOOLS, type DawgRole } from "../dawgs/role.ts";
+import { isUnattended, ownRunLink, type UnattendedRun } from "../dawgs/unattended.ts";
 import { CHAT, GRANTS, HANDOFFS } from "../dawgs/words.ts";
 import type { HookAgents } from "../hooks/agent.ts";
 import { ifRuleMatches } from "../hooks/if-rule.ts";
@@ -378,6 +380,12 @@ export interface RuntimeInit {
    * read for auto mode's check. Comes with `dawg`.
    */
   member?: DawgMemberLink;
+  /**
+   * Added (Phase 6, milestone 12): this session is a dawg's run that the runner holds, with nobody
+   * there (../dawgs/unattended.ts): the first of its own chain, whose asks it raises itself and
+   * waits on within its limit. Comes with `dawg`, never with `run`.
+   */
+  unattended?: UnattendedRun;
 }
 
 interface PendingEntry {
@@ -397,6 +405,9 @@ interface RestoredAsk {
   answer: Promise<unknown>;
   settle(response: unknown): void;
 }
+
+/** Phase 6, milestone 12: the answer a run nobody watches gives itself when its wait is over. */
+const NOBODY_ANSWERED = Symbol("nobody answered");
 
 /** A turn that waited on the person when the session stopped, brought back with it. */
 interface RestoredTurn {
@@ -530,6 +541,15 @@ export class SessionRuntime {
   readonly #member: DawgMemberLink | null;
   /** Phase 6, milestone 7: the turn about to run holds a teammate's lines. */
   #groupLinesFromTeammates = false;
+  /** Phase 6, milestone 12 (review): asks of this run waiting on the person, and who hears of it. */
+  #asking = 0;
+  readonly #askingListeners = new Set<() => void>();
+  /** Phase 6, milestone 12 (second look): its subagents waiting on the person, by session. */
+  readonly #childrenAsking = new Map<string, number>();
+  /** Phase 6, milestone 12: what the runner gave a run it holds; null for every other session. */
+  readonly #unattended: UnattendedRun | null;
+  /** Phase 6, milestone 12 (review): project code held back for want of consent. */
+  readonly #heldBack = new Set<string>();
   /** Added (round 5): its `initialPrompt`, until the first turn of a new session takes it. */
   #initialPrompt: string | null = null;
   /** The tools a subagent's subset is taken from: those offered before the agent tools. */
@@ -704,7 +724,9 @@ export class SessionRuntime {
     // Phase 6, milestone 6: a dawg's chats and runs hand work to teammates; nothing else does.
     this.#team =
       init.dawg !== undefined && init.subagent === undefined ? (init.team ?? null) : null;
-    this.#run = init.dawg !== undefined ? (init.run ?? null) : null;
+    this.#run = init.dawg !== undefined ? (init.run ?? this.#ownRun(init.unattended)) : null;
+    this.#unattended =
+      init.dawg !== undefined && init.run === undefined ? (init.unattended ?? null) : null;
     this.#member = init.dawg !== undefined ? (init.member ?? null) : null;
     // Phase 6, milestone 3: a chat's confinement is its dawg's; a subagent's comes from its parent.
     const confinement = init.dawg?.confinement ?? init.confinement;
@@ -1309,6 +1331,8 @@ export class SessionRuntime {
     this.#backgroundPaths = stored.outputPaths;
     getBackgroundTasks(this.#bag).continueAfter(stored.highestNumber);
     if (waiting !== null) this.#restore(waiting);
+    // Phase 6, milestone 12: a run nobody watches waits for them no longer than for any ask.
+    if (waiting !== null && isUnattended(this.#run)) this.#timeRestored();
     await this.#saveSidecar();
   }
 
@@ -1409,9 +1433,48 @@ export class SessionRuntime {
       signal.addEventListener("abort", cancel, { once: true });
       void restored.answer.then((response) => {
         signal.removeEventListener("abort", cancel);
-        resolve(response as R);
+        // Phase 6, milestone 12: a run nobody watches waited its limit for it.
+        if (response === NOBODY_ANSWERED) {
+          reject(new Error(HANDOFFS.nobodyAnswered(Math.round((this.#run?.waitMs ?? 0) / 60_000))));
+        } else resolve(response as R);
       });
     });
+  }
+
+  /**
+   * Phase 6, milestone 12: the asks of a run nobody watches, brought back after a restart, wait
+   * only what is left of its limit, counted from when each was raised; then each is refused with
+   * dawg-code's note that nobody answered, and the turn carries on.
+   */
+  #timeRestored(): void {
+    const run = this.#run;
+    if (run === null) return;
+    const raisedAt = new Map<string, number>();
+    for (const event of this.#log.all()) {
+      const payload = event.payload as { time: number; requestId?: unknown; request?: unknown };
+      const id =
+        event.event === "permission.requested"
+          ? (payload.request as { requestId?: unknown } | undefined)?.requestId
+          : payload.requestId;
+      if (typeof id === "string") raisedAt.set(id, payload.time);
+    }
+    const now = this.#ctx.clock();
+    for (const restored of this.#restoredAsks.values()) {
+      const left = (raisedAt.get(restored.requestId) ?? now) + run.waitMs - now;
+      const timer = setTimeout(
+        () => {
+          const entry = this.#pending.get(restored.requestId);
+          if (this.#closed || entry === undefined) return;
+          // Review: paused meanwhile, it does no more: its turn ends there, as an interrupt ends it.
+          if (this.stopIfPaused()) return;
+          this.#cancel(entry);
+          restored.settle(NOBODY_ANSWERED);
+          this.#carryOn();
+        },
+        Math.min(Math.max(0, left), run.waitMs),
+      );
+      timer.unref?.();
+    }
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1800,7 +1863,10 @@ export class SessionRuntime {
       // Review (round 8): told only now the prompt is accepted and the notes are written.
       workflowNotes.told();
       // The person's message ends the last skill's grants; a skill they ran grants its own.
-      this.#skills.startTurn(promptText(prompt.content) ?? "", options.invocation ?? null);
+      // Phase 6, milestone 12 (review): only words the person wrote name a skill only they may
+      // start: never a run's message, a teammate's, a wake or a prompt the model scheduled.
+      const said = personsWords(options) ? (promptText(prompt.content) ?? "") : "";
+      this.#skills.startTurn(said, options.invocation ?? null);
     } catch (error) {
       this.#busy = null;
       release();
@@ -3151,7 +3217,7 @@ export class SessionRuntime {
         }),
       contextWindow: () => this.#contextWindow(),
       // Project code in skills runs only with the person's approval (principle 3).
-      allows: (source) => ctx.trust.allows(source, this.projectDir),
+      allows: (source) => this.#allowsCode(source),
       // Added (Phase 4, round 4): PreSkillShellCommand hooks, `if` rules matched as for Bash.
       shellHooks: (load, signal) =>
         this.#hooks.preSkillShellCommand({
@@ -5174,6 +5240,11 @@ export class SessionRuntime {
     return this.#handoffs;
   }
 
+  /** Phase 6, milestone 12: whether this is a run the runner holds, with nobody there. */
+  get isUnattended(): boolean {
+    return isUnattended(this.#run);
+  }
+
   /** Whether anyone can answer this session's permission requests: for a run, its chain's chat. */
   #canAsk(): boolean {
     const run = this.#run;
@@ -5216,12 +5287,106 @@ export class SessionRuntime {
     const timer = setTimeout(() => timeUp.abort(), run.waitMs);
     timer.unref?.();
     try {
-      return await work(AbortSignal.any([signal, timeUp.signal]));
+      // Milestone 12 (review): the run waits on the person meanwhile, wherever the ask is raised.
+      return await this.whileAsking(() => work(AbortSignal.any([signal, timeUp.signal])));
     } catch (error) {
-      if (timeUp.signal.aborted && !signal.aborted) throw late();
+      if (timeUp.signal.aborted && !signal.aborted) {
+        // Milestone 12 (review): paused meanwhile, a run nobody watches does no more.
+        this.stopIfPaused();
+        throw late();
+      }
       throw error;
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Phase 6, milestone 12 (review): `work` waits on the person for this run, whether its ask is
+   * raised here or in the chat that started its chain; its minutes do not count meanwhile.
+   */
+  async whileAsking<T>(work: () => Promise<T>): Promise<T> {
+    this.#asking += 1;
+    if (this.#asking === 1) for (const listener of [...this.#askingListeners]) listener();
+    try {
+      return await work();
+    } finally {
+      this.#asking -= 1;
+      if (this.#asking === 0) for (const listener of [...this.#askingListeners]) listener();
+    }
+  }
+
+  /**
+   * Phase 6, milestone 12 (review): project code (a skill's commands, an agent, a workflow) this
+   * session asked consent for and did not run, by the file that defines it, for a run's report.
+   */
+  heldBack(): string[] {
+    return [...this.#heldBack];
+  }
+
+  #allowsCode(source: CompatSource): Promise<boolean> {
+    return this.#heard(source, this.#ctx.trust.allows(source, this.projectDir));
+  }
+
+  async #heard(source: CompatSource, allowed: Promise<boolean>): Promise<boolean> {
+    const yes = await allowed;
+    if (!yes && this.#heldBack.size < 100) this.#heldBack.add(source.path);
+    return yes;
+  }
+
+  /**
+   * Phase 6, milestone 12 (review): one of its waits on the person ran out. A run nobody watches
+   * whose dawg is paused does no more: its turn is interrupted there, and true is answered.
+   */
+  stopIfPaused(): boolean {
+    if (this.#unattended?.stopWhenPaused?.() !== true) return false;
+    this.interrupt();
+    return true;
+  }
+
+  /** Phase 6, milestone 12 (review): whether an ask of this run waits on the person now. */
+  get asking(): boolean {
+    return this.#asking > 0 || this.#pending.size > 0;
+  }
+
+  /** Phase 6, milestone 12 (review): called each time `asking` may have changed. */
+  onAsking(listener: () => void): () => void {
+    this.#askingListeners.add(listener);
+    return () => {
+      this.#askingListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Phase 6, milestone 12 (review): whether work this session started goes on beside its turn: a
+   * background command or monitor, a subagent, a workflow. A run's minutes count while it does,
+   * an ask waiting on the person or not, and it keeps its room on the model.
+   */
+  get workingBeside(): boolean {
+    if (this.background().some((task) => task.status === "running")) return true;
+    // Second look: a subagent or a workflow that waits on the person is not at work.
+    const going = (this.#agents?.running ?? 0) + (this.#agents?.workflows.running ?? 0);
+    return going > this.#childrenAsking.size;
+  }
+
+  /**
+   * Phase 6, milestone 12 (second look): `work` is an ask of one of this session's subagents (by its
+   * session), which waits on the person meanwhile. Those who measure the session hear of it.
+   */
+  async #childAsks<T>(child: string | undefined, work: () => Promise<T>): Promise<T> {
+    if (child === undefined) return work();
+    const tell = () => {
+      for (const listener of [...this.#askingListeners]) listener();
+    };
+    this.#childrenAsking.set(child, (this.#childrenAsking.get(child) ?? 0) + 1);
+    tell();
+    try {
+      return await work();
+    } finally {
+      const left = (this.#childrenAsking.get(child) ?? 1) - 1;
+      if (left > 0) this.#childrenAsking.set(child, left);
+      else this.#childrenAsking.delete(child);
+      tell();
     }
   }
 
@@ -5233,6 +5398,23 @@ export class SessionRuntime {
       agentType: "dawg",
       description: run.asked,
     };
+  }
+
+  /**
+   * Phase 6, milestone 12: a run the runner holds is the first of its own chain, and raises its asks
+   * here, where they wait on the person (../dawgs/unattended.ts). Null for every other session.
+   */
+  #ownRun(unattended: UnattendedRun | undefined): DawgRunLink | null {
+    if (unattended === undefined) return null;
+    const turnOf = () => this.activeTurnId ?? "";
+    return ownRunLink(unattended, {
+      sessionId: this.id,
+      canAsk: () => this.#capabilities.permissionPrompts,
+      raise: (request, signal) =>
+        this.#raise<PermissionResponse>({ kind: "permission", turnId: turnOf(), request }, signal),
+      elicit: (request, signal, label) => this.#elicit(request, turnOf(), signal, label),
+      mode: () => this.#mode,
+    });
   }
 
   /**
@@ -5536,9 +5718,12 @@ export class SessionRuntime {
       modeAllowed: (mode) => this.#modeAllowed(mode),
       permissionState: () => this.#permissionState(),
       canAskPermission: () => this.#canAsk(),
-      // Phase 6, milestone 6: a run's subagents ask where the run asks.
-      askPermission: (request, turnId, signal) => this.#ask(request, turnId, signal),
-      elicit: (request, turnId, signal, agent) => this.#elicit(request, turnId, signal, agent),
+      // Phase 6, milestone 6: a run's subagents ask where the run asks. Milestone 12 (second look):
+      // one that waits on the person is not at work beside the turn meanwhile.
+      askPermission: (request, turnId, signal) =>
+        this.#childAsks(request.agent?.sessionId, () => this.#ask(request, turnId, signal)),
+      elicit: (request, turnId, signal, agent) =>
+        this.#childAsks(agent?.sessionId, () => this.#elicit(request, turnId, signal, agent)),
       allowAlways: (rules) => this.#allowAlways(rules),
       activeTurnId: () => this.activeTurnId,
       busy: () => this.#busy !== null,
@@ -5561,7 +5746,7 @@ export class SessionRuntime {
       // Round 9 (review): its agents' request time and edits count in this session's totals.
       work: this.#work,
       priority: this.priority,
-      allows: (source) => ctx.trust.allows(source, this.projectDir),
+      allows: (source) => this.#allowsCode(source),
       effortLevels: () => this.#effortLevels(),
       // Round 5: the subagent model and effort variables, with the settings' env laid over.
       agentEnvironment: () => readAgentEnvironment({ ...process.env, ...this.#settings.env }),
@@ -5571,8 +5756,11 @@ export class SessionRuntime {
       // Phase 6, milestone 3: a dawg's session makes no worktree: git would run in its folders.
       worktreesOff: () => this.#confined?.worktreesOff() ?? null,
       allowsDefinition: (source, id) =>
-        ctx.trust.allowsDefinition?.(source, id, this.projectDir) ??
-        ctx.trust.allows(source, this.projectDir),
+        this.#heard(
+          source,
+          ctx.trust.allowsDefinition?.(source, id, this.projectDir) ??
+            ctx.trust.allows(source, this.projectDir),
+        ),
       workflowsOff: () => workflowsOff(this.#settings.files),
       // Round 8: the size guideline, ultracode and the keyword trigger, and consent for a
       // workflow the person saved into the project themselves.

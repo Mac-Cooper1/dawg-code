@@ -31,9 +31,10 @@ import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
 import { DawgChats } from "../dawgs/chats.ts";
 import type { DawgMemberLink } from "../dawgs/group-member.ts";
 import { DawgGroups } from "../dawgs/groups.ts";
-import type { DawgRunLink, HandoffTeam } from "../dawgs/handoffs.ts";
+import { type DawgRunLink, HANDOFF_WAIT_MS, type HandoffTeam } from "../dawgs/handoffs.ts";
 import type { DawgRole } from "../dawgs/role.ts";
 import { DawgRoster } from "../dawgs/roster.ts";
+import { DawgRunner } from "../dawgs/runner.ts";
 import { DawgStore } from "../dawgs/store.ts";
 import { AppWorktreeHooks } from "../hooks/app-worktrees.ts";
 import { DEFAULT_LOOP_LIMITS, type IdKind } from "../loop/types.ts";
@@ -102,6 +103,8 @@ export class Engine {
   readonly chats: DawgChats;
   /** Added (Phase 6, milestone 7): their group chats (../dawgs/groups.ts). */
   readonly groups: DawgGroups;
+  /** Added (Phase 6, milestone 12): their runs with nobody there (../dawgs/runner.ts). */
+  readonly runner: DawgRunner;
   readonly #ctx: EngineContext;
   readonly #open = new Map<string, SessionRuntime>();
   readonly #listeners = new Set<(event: LoggedEvent) => void>();
@@ -273,6 +276,18 @@ export class Engine {
       newStore: (folder) => new SessionStore({ ...storeOptions, folder }),
     });
     this.dawgs.followGroups(this.groups);
+    this.runner = new DawgRunner(
+      {
+        store: this.dawgs.store,
+        roster: this.dawgs,
+        chats: this.chats,
+        dataRoot: options.storeRoot,
+        now: clock,
+        askWaitMs: this.#ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS,
+      },
+      options.dawgRuns,
+    );
+    this.chats.useRunner(this.runner);
   }
 
   /** Events of every session open in this engine. Returns a function that stops them. */
@@ -887,6 +902,8 @@ export class Engine {
 
   /** Closes every open session. */
   async close(): Promise<void> {
+    // Phase 6, milestone 12: the runs nobody watches first: one that waits is let go as it is.
+    await this.runner.close();
     // Phase 6, milestone 7: a group chat closes its member first.
     await this.groups.close();
     await Promise.all([...this.#open.values()].map((s) => s.close()));
@@ -1039,7 +1056,7 @@ export class Engine {
       run?: DawgRunLink;
       /** Added (Phase 6, milestone 7): a member session, held by its group chat, not here. */
       member?: DawgMemberLink;
-    } & Pick<RuntimeInit, "memory" | "skills" | "pluginParts" | "outputStyle">,
+    } & Pick<RuntimeInit, "memory" | "skills" | "pluginParts" | "outputStyle" | "unattended">,
   ): Promise<SessionRuntime> {
     const ctx = init.ctx ?? this.#ctx;
     const sessionId = writer.sessionId;
@@ -1089,14 +1106,18 @@ export class Engine {
         ...(init.team === undefined ? {} : { team: init.team }),
         ...(init.run === undefined ? {} : { run: init.run }),
         ...(init.member === undefined ? {} : { member: init.member }),
+        ...(init.unattended === undefined ? {} : { unattended: init.unattended }),
         ...(init.memory === undefined ? {} : { memory: init.memory }),
         ...(init.skills === undefined ? {} : { skills: init.skills }),
         ...(init.pluginParts === undefined ? {} : { pluginParts: init.pluginParts }),
         ...(init.outputStyle === undefined ? {} : { outputStyle: init.outputStyle }),
       });
       // Phase 6, milestone 6: a run is no connection's to open: its handoff holds it. Milestone 7:
-      // nor is a member session, which its group chat holds.
-      if (init.run === undefined && init.member === undefined) this.#open.set(sessionId, runtime);
+      // nor is a member session, which its group chat holds. Milestone 12: nor is a run nobody
+      // watches, which the runner holds.
+      if (init.run === undefined && init.member === undefined && init.unattended === undefined) {
+        this.#open.set(sessionId, runtime);
+      }
       return runtime;
     } catch (error) {
       log?.close();

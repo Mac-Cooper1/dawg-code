@@ -175,6 +175,11 @@ interface RosterScenario {
    * roster (the test of the Memory view below).
    */
   memory?: true;
+  /**
+   * Milestone 12: kept in the Dawgs tab's state, the latest of each run, for the Activity view that
+   * shows it (milestone 13); the roster's marks come from `dawg.updated`.
+   */
+  kept?: true;
 }
 
 const AT = T0 + 1000;
@@ -248,6 +253,32 @@ const ROSTER: Record<RosterEventName, RosterScenario[]> = {
   // Milestone 7: shown from milestone 8 (IGNORED says so).
   "dawg.group.updated": [],
   "dawg.group.removed": [],
+  "dawg.run.updated": [
+    {
+      shows: "the dawg's run kept as it is now, for its Activity view",
+      event: {
+        event: "dawg.run.updated",
+        payload: {
+          dawgId: "d-rex00000",
+          seq: 2,
+          time: AT,
+          run: {
+            runId: "r-000000000001",
+            dawgId: "d-rex00000",
+            sessionId: "s-run",
+            run: { cause: "send", from: null },
+            asked: "Check the dependencies.",
+            status: "waiting",
+            sentAt: T0,
+            startedAt: AT,
+            endedAt: null,
+            report: null,
+          },
+        },
+      },
+      kept: true,
+    },
+  ],
 };
 
 /** Milestone 5: a change to Rex's memory, made in a chat, as the engine tells it. */
@@ -979,7 +1010,9 @@ describe("every protocol event has a visible representation", () => {
   });
 
   const roster = ROSTER_EVENT_NAMES.flatMap((name) =>
-    ROSTER[name].flatMap((scenario) => (scenario.memory ? [] : [{ name, scenario }])),
+    ROSTER[name].flatMap((scenario) =>
+      scenario.memory || scenario.kept ? [] : [{ name, scenario }],
+    ),
   );
   it.each(roster)("$name: the Dawgs side shows $scenario.shows", ({ name, scenario }) => {
     expect(scenario.event.event).toBe(name);
@@ -996,6 +1029,24 @@ describe("every protocol event has a visible representation", () => {
         headline: headline(Object.values(dawgs.dawgs)),
       });
     expect(shown(after)).not.toBe(shown(before));
+  });
+
+  const kept = ROSTER_EVENT_NAMES.flatMap((name) =>
+    ROSTER[name].flatMap((scenario) => (scenario.kept ? [{ name, scenario }] : [])),
+  );
+  it.each(kept)("$name: $scenario.shows", ({ name, scenario }) => {
+    expect(scenario.event.event).toBe(name);
+    const before = applyList(NO_DAWGS, {
+      dawgs: [rex("resting")],
+      unreadable: [],
+      lastSeqs: { "d-rex00000": 1 },
+    });
+    const after = applyRosterEvent(before, scenario.event);
+    if (scenario.event.event !== "dawg.run.updated") throw new Error("Only runs are kept.");
+    const { run } = scenario.event.payload;
+    expect(after.runs["d-rex00000"]?.[run.runId]).toEqual(run);
+    // An older event of the same run changes nothing.
+    expect(applyRosterEvent(after, scenario.event)).toBe(after);
   });
 
   const memoryEvents = ROSTER_EVENT_NAMES.flatMap((name) =>

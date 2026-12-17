@@ -49,6 +49,7 @@ import { MockDawgGrants } from "./dawg-grants.ts";
 import { MockGroups } from "./dawg-groups.ts";
 import { rememberTurn, toRemember } from "./dawg-memory.ts";
 import { asksForProposal, checkedMockAnswer, proposalTurn } from "./dawg-proposals.ts";
+import { MockDawgRuns } from "./dawg-runs.ts";
 import { mockTeamGrants } from "./dawg-team.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "./dawgs.ts";
 import { asksForElicitation, elicitationTurn } from "./elicitation.ts";
@@ -152,6 +153,8 @@ class Engine implements MockEngine {
   readonly #dawgChats: MockDawgChats;
   /** Phase 6, milestone 3: what each dawg may touch beside its own folder (dawg-grants.ts). */
   readonly #dawgGrants = new MockDawgGrants();
+  /** Phase 6, milestone 12: messages sent to dawgs (dawg-runs.ts). */
+  readonly #dawgRuns: MockDawgRuns;
   readonly #plugins: MockPlugins;
   readonly #outputStyles: MockOutputStyles;
   readonly #autoModeRules: MockAutoModeRules;
@@ -176,6 +179,13 @@ class Engine implements MockEngine {
     this.#agentFiles = new MockSubagentFiles(options.homeDir);
     this.#memory = new MockMemory(options.homeDir, () => this.#clock.now());
     this.#dawgs = new MockDawgs(() => this.#clock.now(), options.dawgs ?? null);
+    this.#dawgRuns = new MockDawgRuns({
+      now: () => this.#clock.now(),
+      check: (dawgId) => {
+        this.#dawgs.get(dawgId);
+      },
+      tell: (dawgId, run) => this.#dawgs.tellRun(dawgId, run),
+    });
     // Phase 6, milestone 5: an undo is told in the chat where the change was made.
     this.#dawgs.tellChat = (sessionId, dawgId, change) =>
       this.#sessions
@@ -732,6 +742,10 @@ class Engine implements MockEngine {
         this.#dawgs.get(params.dawgId);
         return this.#dawgGrants.revoke(params);
       },
+      // Milestone 12: runs with nobody there; the mock has no runner (dawg-runs.ts).
+      "dawg.send": (params) => this.#dawgRuns.send(params),
+      "dawg.runs": (params) => this.#dawgRuns.runs(params),
+      "dawg.stop": (params) => this.#dawgRuns.stop(params),
       "memory.importPreview": (params) => this.#memory.preview(params.projectDir),
       "memory.import": (params) => this.#memory.import(params.projectDir, params.hash),
       // Plugins and marketplaces (plugins.ts), round 5.

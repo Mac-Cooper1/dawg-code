@@ -223,6 +223,7 @@ export type DawgChange = Partial<
     | "model"
     | "effort"
     | "paused"
+    | "budgets"
   >
 >;
 

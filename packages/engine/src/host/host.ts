@@ -34,6 +34,7 @@ import type { GroupChat } from "../dawgs/group-chat.ts";
 import { groupHandlers } from "../dawgs/group-host.ts";
 import { dawgHandlers, RosterChannel } from "../dawgs/host-handlers.ts";
 import { checkProposalAnswer } from "../dawgs/proposals.ts";
+import { runHandlers } from "../dawgs/run-handlers.ts";
 import { GROUPS } from "../dawgs/words.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
 import { lspHandlers } from "../lsp/host-handlers.ts";
@@ -250,6 +251,14 @@ export function createEngineHost(
       "InvalidState",
       `Session ${sessionId} is not open on this connection; resume it first.`,
     );
+  }
+
+  /**
+   * Phase 6, milestone 12: a run the runner holds is open in no window, and its asks are answered
+   * by its session's id from any connection: nobody else is there to answer them.
+   */
+  async function requireAnswerable(sessionId: string): Promise<SessionRuntime> {
+    return engine.runner.session(sessionId) ?? requireOpen(sessionId);
   }
 
   function absolute(value: string, field: string): void {
@@ -770,6 +779,8 @@ export function createEngineHost(
 
     // Phase 6: dawgs, for the Dawgs tab (../dawgs/host-handlers.ts).
     ...dawgHandlers(engine.dawgs, rosterChannel, engine.chats, engine.groups),
+    // Phase 6, milestone 12: runs with nobody there (../dawgs/run-handlers.ts).
+    ...runHandlers(engine.runner),
     "dawg.chats": async ({ dawgId, includeArchived }) => ({
       chats: await engine.chats.list(dawgId, includeArchived === true),
     }),
@@ -801,7 +812,7 @@ export function createEngineHost(
         group.respondPermission(params.requestId, params.response);
         return {};
       }
-      const runtime = await requireOpen(params.sessionId);
+      const runtime = await requireAnswerable(params.sessionId);
       // Phase 6, milestone 9: a yes to a dawg's proposal is checked first, and one refused at a
       // field leaves the card open.
       await checkProposalAnswer(runtime, params.requestId, params.response, {
@@ -844,7 +855,7 @@ export function createEngineHost(
         });
         return {};
       }
-      const runtime = await requireOpen(params.sessionId);
+      const runtime = await requireAnswerable(params.sessionId);
       runtime.respondElicitation(params.requestId, {
         action: params.action,
         ...(params.content === undefined ? {} : { content: params.content }),

@@ -3,8 +3,9 @@
  * Watching belongs to the connection: one that never called `dawg.watch` is sent nothing about
  * dawgs, and one that closes stops its watch with it.
  */
-import type { Handlers, MethodResult, RosterEvent } from "@dawg/protocol";
+import type { DawgRunBudgets, Handlers, MethodResult, RosterEvent } from "@dawg/protocol";
 import type { DawgChats } from "./chats.ts";
+import type { DawgRecord } from "./record.ts";
 import type { DawgRoster } from "./roster.ts";
 import type { StoredSettings } from "./shared-settings.ts";
 import { exportDawg, importPreview } from "./transfer.ts";
@@ -80,6 +81,14 @@ type DawgHandlers = Pick<
   | "dawg.importPreview"
 >;
 
+/** Milestone 12: the limits on a dawg's runs that it sets itself; the others are the defaults. */
+function ownBudgets(record: DawgRecord): DawgRunBudgets {
+  const { minutesPerRun, tokensPerRun, minutesPerDay, runsPerDay, homeBytes, askWaitMinutes } =
+    record.budgets;
+  const own = { minutesPerRun, tokensPerRun, minutesPerDay, runsPerDay, homeBytes, askWaitMinutes };
+  return Object.fromEntries(Object.entries(own).filter(([, value]) => value !== undefined));
+}
+
 function settingsResult({ settings, problem }: StoredSettings): MethodResult<"dawg.settings"> {
   return { settings, problem };
 }
@@ -97,11 +106,14 @@ export function dawgHandlers(
     "dawg.list": () => roster.list(),
     "dawg.watch": () => channel.watch(),
     "dawg.get": async ({ dawgId }) => {
-      const dawg = roster.show(await store.get(dawgId));
+      const stored = await store.get(dawgId);
+      const dawg = roster.show(stored);
       const { text, problem } = await store.instructions(dawgId);
       // Milestone 3: and what it may touch beside its own folder.
       const grants = await chats.grants(dawgId);
-      return { dawg, instructions: text, instructionsProblem: problem, grants };
+      // Milestone 12: and the limits on its runs it has of its own.
+      const budgets = ownBudgets(stored.record);
+      return { dawg, instructions: text, instructionsProblem: problem, grants, budgets };
     },
     "dawg.create": async (params) => {
       const dawg = roster.show(await store.create(params));

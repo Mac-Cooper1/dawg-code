@@ -12,9 +12,12 @@
 import { readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-const IN_A_DAWG = ["dawg.json", "INSTRUCTIONS.md", "jobs.json", "picture.png"];
-/** Milestone 5: what changed in its memory, kept so the dawg cannot forge, hide or undo it. */
-const CHANGES = "memory-changes";
+const IN_A_DAWG = ["dawg.json", "INSTRUCTIONS.md", "jobs.json", "picture.png", "activity.jsonl"];
+/**
+ * Milestone 5: what changed in its memory, kept so the dawg cannot forge, hide or undo it.
+ * Milestone 12: and its inbox, so it cannot leave itself work that runs with nobody watching.
+ */
+const KEPT_FOLDERS = ["memory-changes", "inbox"];
 const BESIDE_THEM = ["ABOUT.md", "host.lock", "settings.json"];
 /** Far more dawgs and group chats than there can be. */
 const MAX_FOLDERS = 200;
@@ -55,10 +58,12 @@ export function dawgWriteEntries(
       .flatMap((id) => IN_A_DAWG.map((name) => literal(path.join(dir, id, name)))),
     ...folders(dir)
       .filter((id) => id !== "groups")
-      .flatMap((id) => {
-        const changes = path.join(dir, id, CHANGES);
-        return [literal(changes), path.join(changes, "**")];
-      }),
+      .flatMap((id) =>
+        KEPT_FOLDERS.flatMap((name) => {
+          const kept = path.join(dir, id, name);
+          return [literal(kept), path.join(kept, "**")];
+        }),
+      ),
     ...folders(groups).map((id) => literal(path.join(groups, id, "group.json"))),
   ];
 }

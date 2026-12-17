@@ -36,6 +36,7 @@ import * as groupFields from "./dawg-group-fields.ts";
 import * as groups from "./dawg-groups.ts";
 import * as handoffs from "./dawg-handoffs.ts";
 import * as dawgMemory from "./dawg-memory.ts";
+import * as dawgRuns from "./dawg-runs.ts";
 import * as dawgs from "./dawgs.ts";
 import * as elicitation from "./elicitation.ts";
 import * as library from "./library.ts";
@@ -473,6 +474,8 @@ export const events = {
   // Phase 6, milestone 7: the group chats on the roster, after `dawg.watch` (dawg-groups.ts).
   "dawg.group.updated": groups.DawgGroupUpdatedEventSchema,
   "dawg.group.removed": groups.DawgGroupRemovedEventSchema,
+  // Phase 6, milestone 12: a run of a dawg's, to its watchers (dawg-runs.ts).
+  "dawg.run.updated": dawgRuns.DawgRunUpdatedEventSchema,
   error: ErrorEventSchema,
 } as const satisfies Record<string, z.ZodType>;
 
@@ -517,6 +520,7 @@ const ROSTER_EVENTS: Readonly<Record<RosterEventName, true>> = {
   "dawg.memoryChanged": true,
   "dawg.group.updated": true,
   "dawg.group.removed": true,
+  "dawg.run.updated": true,
 };
 export const ROSTER_EVENT_NAMES = Object.keys(ROSTER_EVENTS) as RosterEventName[];
 

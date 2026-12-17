@@ -52,7 +52,7 @@ import type { TeammateLines } from "./line.ts";
 import type { DawgRecord } from "./record.ts";
 import type { DawgStore } from "./store.ts";
 import { DAWG_LIST, DAWG_SEND, mayHandTo, teamList } from "./team.ts";
-import { HANDOFFS } from "./words.ts";
+import { HANDOFFS, RUNS } from "./words.ts";
 
 /** Where a dawg session's handoffs are found by its tools (`ToolContext.state`). */
 export const HANDOFFS_STATE_KEY = "dawgs.handoffs";
@@ -157,13 +157,39 @@ export interface HandoffTeam {
   saying(session: SessionRuntime, dawgId: string, line: string): () => void;
   /** A run ended: its teammate's work log, and a note for its chats. Never throws. */
   ran(entry: RanEntry): Promise<void>;
+  /**
+   * Milestone 12: a handoff's run is a run, under the teammate's budgets (./runner.ts): refused
+   * when its day or its home is over a limit; else measured while it works, and reported.
+   */
+  account?(
+    teammateId: string,
+    run: DawgRun,
+    asked: string,
+  ): Promise<RunAccount | { refused: string }>;
+}
+
+/** Milestone 12: one run's budgets and report (./runner.ts). */
+export interface RunAccount {
+  /** Measures the run's work; `onLimit` is called once, when it passes one. */
+  watch(run: SessionRuntime, onLimit: () => void): void;
+  /** The limit it passed, in words for the sender; null while it has not. */
+  readonly passed: string | null;
+  /** Its report, once it has ended. Never throws. */
+  end(ended: {
+    sessionId: string;
+    outcome: RanEntry["outcome"];
+    why: string | null;
+    answer: string | null;
+  }): Promise<void>;
 }
 
 export interface RanEntry {
   dawgId: string;
-  from: DawgLabel;
+  /** The teammate that handed it the work; milestone 12: null for a message sent from elsewhere. */
+  from: DawgLabel | null;
   asked: string;
-  outcome: "finished" | "limit" | "failed" | "stopped";
+  /** Milestone 12: `needs-you` for a run nobody watched that left something for the person. */
+  outcome: "finished" | "limit" | "failed" | "stopped" | "needs-you";
   /** Why it failed. */
   why: string | null;
   time: number;
@@ -466,9 +492,14 @@ export class DawgHandoffs {
         const timer = setTimeout(() => late.abort(), link.waitMs);
         timer.unref?.();
         try {
-          answer = await target.ask(request, AbortSignal.any([ctx.signal, late.signal]));
+          // Milestone 12 (review): the run waits on the person meanwhile; its minutes stop.
+          answer = await host.session.whileAsking(() =>
+            target.ask(request, AbortSignal.any([ctx.signal, late.signal])),
+          );
         } catch (error) {
           if (late.signal.aborted && !ctx.signal.aborted) {
+            // Milestone 12 (second look): a run nobody watches, paused meanwhile, does no more.
+            host.session.stopIfPaused();
             return HANDOFFS.cardUnanswered(teammate.name, Math.round(link.waitMs / 60_000));
           }
           throw error;
@@ -513,6 +544,15 @@ export class DawgHandoffs {
     const { team } = host;
     const from = labelOf(sender);
     const asked = askedText(message);
+    // Milestone 12: its run is a run, under the teammate's budgets: its day and its home first.
+    // Review: before anything is listened to, so a refusal leaves nothing attached.
+    const account =
+      (await team.account?.(
+        teammate.id,
+        { cause: "handoff", from: { ...labelOf(sender), sessionId: host.sessionId } },
+        message,
+      )) ?? null;
+    if (account !== null && "refused" in account) return text(account.refused, true);
     const controller = new AbortController();
     const forward = () => controller.abort();
     if (ctx.signal.aborted) controller.abort();
@@ -580,7 +620,8 @@ export class DawgHandoffs {
 
       // One at a time for each teammate, in order.
       // A run holds its own dawg's line while it works: that is what a crossing chain waits for.
-      const holding = host.link?.label.id ?? null;
+      // Milestone 12: a run the runner holds is in no line of handoffs, so it holds none.
+      const holding = host.link !== null && host.link.depth > 0 ? host.link.label.id : null;
       const entered = await team.lines.enter(teammate.id, signal, waitMs, holding);
       if (entered.kind === "crossing") {
         const why = HANDOFFS.crossing(teammate.name);
@@ -629,6 +670,9 @@ export class DawgHandoffs {
       }
       this.#update(handoff, { status: "running", queuePosition: null, activity: null });
       unsayRun = team.saying(run, teammate.id, HANDOFFS.workingFor(sender.name));
+      // Milestone 12: at the teammate's limit of minutes or tokens its turn is interrupted.
+      const working = run;
+      account?.watch(working, () => working.interrupt());
       let outcome: TurnOutcome | null;
       try {
         outcome = await this.#work(handoff, run, message, link, signal);
@@ -643,6 +687,12 @@ export class DawgHandoffs {
         this.#end(handoff, { status: "failed", error: why });
         return text(HANDOFFS.couldNotStart(teammate.name, why), true);
       }
+      // Milestone 12: stopped at one of the teammate's budgets, which the sender is told.
+      const passed = account?.passed ?? null;
+      if (passed !== null && !signal.aborted) {
+        this.#end(handoff, { status: "completed", result: passed, limit: true });
+        return text(RUNS.teammateStopped(teammate.name, passed), true);
+      }
       return this.#answer(handoff, teammate, outcome, signal, notes);
     } finally {
       ctx.signal.removeEventListener("abort", forward);
@@ -656,6 +706,16 @@ export class DawgHandoffs {
       giveBack?.();
       unsay();
       // A handoff whose run never began leaves nothing in the teammate's log.
+      if (handoff?.ended !== undefined && run !== null) {
+        // Milestone 12: and no report; one that began leaves one, as every run does.
+        await account?.end({
+          sessionId: run.id,
+          outcome: handoff.ended,
+          why:
+            handoff.info.error?.message ?? (handoff.ended === "limit" ? handoff.info.result : null),
+          answer: handoff.ended === "finished" ? handoff.info.result : null,
+        });
+      }
       if (handoff?.ended !== undefined) {
         await team.ran({
           dawgId: teammate.id,
@@ -796,7 +856,11 @@ export class DawgHandoffs {
 
   /** For the teammate's chats: when a run of it ended, in its words. */
   static ranLine(entry: RanEntry): string {
-    return HANDOFFS.ranLine(clock(entry.time), entry.from.name, HANDOFFS.outcome[entry.outcome]);
+    const outcome =
+      entry.outcome === "needs-you" ? RUNS.outcome.needsYou : HANDOFFS.outcome[entry.outcome];
+    // Milestone 12: a message sent from elsewhere has no teammate to name.
+    if (entry.from === null) return RUNS.ranLine(clock(entry.time), outcome);
+    return HANDOFFS.ranLine(clock(entry.time), entry.from.name, outcome);
   }
 }
 

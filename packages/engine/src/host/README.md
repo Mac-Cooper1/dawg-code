@@ -85,6 +85,12 @@ Milestone 5: `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memor
 engine. An undo reaches the chat the change was made in when it is open in this engine, on every
 connection holding it (`memory.changed`); the roster's watchers hear `dawg.memoryChanged`.
 
+Milestone 12: `dawg.send`, `dawg.runs` and `dawg.stop` are the engine's runner
+(`../dawgs/run-handlers.ts`, `../dawgs/runner.ts`); the roster's watchers hear `dawg.run.updated`.
+A run the runner holds is open on no connection, and `permission.respond` and `elicitation.respond`
+answer its asks by its session's id from any connection; `session.replay` reads it, as a handoff's
+run. The host does not start the runner: the app's engine host does (`engine.runner.start()`).
+
 `dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
 (`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their
 next call. `dawg.get` answers with the grants, a folder that is gone or became a link marked

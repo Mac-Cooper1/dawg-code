@@ -23,6 +23,7 @@ import {
   SessionSummarySchema,
   TimestampSchema,
 } from "./common.ts";
+import { DawgRunBudgetsChangeSchema, DawgRunBudgetsSchema } from "./dawg-budgets.ts";
 import { DawgGroupListResultSchema } from "./dawg-groups.ts";
 import { DawgHandoffGrantSchema } from "./dawg-handoffs.ts";
 import { SubagentColorSchema } from "./subagents.ts";
@@ -287,6 +288,11 @@ export const DawgGetMethod = {
     instructionsProblem: z.string().nullable(),
     /** Added (milestone 3): its grants. Absent from an older engine. */
     grants: DawgGrantsSchema.optional(),
+    /**
+     * Added (milestone 12): the limits on its runs it has of its own; one left out is the Dawgs
+     * settings' default. Absent from an older engine.
+     */
+    budgets: DawgRunBudgetsSchema.optional(),
   }),
 };
 
@@ -331,6 +337,8 @@ export const DawgUpdateMethod = {
     model: z.string().min(1).nullable().optional(),
     mode: DawgModeSchema.optional(),
     paused: z.boolean().optional(),
+    /** Added (milestone 12): limits of its own on its runs; null puts one back to the default. */
+    budgets: DawgRunBudgetsChangeSchema.optional(),
   }),
   result: DawgResultSchema,
 };
