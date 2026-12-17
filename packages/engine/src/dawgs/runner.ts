@@ -82,7 +82,7 @@ import {
 import type { DawgRecord } from "./record.ts";
 import type { DawgRoster } from "./roster.ts";
 import { SETTINGS_FILE } from "./shared-settings.ts";
-import { DawgError, type DawgStore } from "./store.ts";
+import type { DawgStore } from "./store.ts";
 import { mayHandTo } from "./team.ts";
 import type { UnattendedRun } from "./unattended.ts";
 import { CHAT, HANDOFFS, NO_WAIT, RUNS } from "./words.ts";
@@ -1213,9 +1213,12 @@ export class DawgRunner {
 
   /**
    * The session of a run that has not started. Milestone 14 (second look): a handoff that did not
-   * wait chose its id when it was left; a crash between making that session and marking the
-   * message started leaves it behind, with no turn in it, so it is opened again and goes on. Where
-   * the id is taken by anything else, the run takes an id of its own: its row follows the run.
+   * wait chose its id when it was left. Where a file is at that id (a crash between making the
+   * session and marking the message started, or one put there), the run takes an id of its own,
+   * and its row follows the run. Third look: such a file is never opened: the runs folder is no
+   * protected path, so what is in it is no run's until the runner made it so. It is left as it
+   * is, and is no run anywhere: the activity, the day's budgets and the report know the run by its
+   * own session.
    */
   async #openNew(
     dawgId: string,
@@ -1230,14 +1233,6 @@ export class DawgRunner {
     } catch (error) {
       // A file there. A lock another process holds is never taken over, nor run around.
       if (!(error instanceof SessionStoreError) || error.file === null) throw error;
-    }
-    try {
-      return await chats.reopenUnattended(dawgId, chosen, unattended, { unstarted: true });
-    } catch (error) {
-      const notOurs =
-        (error instanceof DawgError && error.code === "SessionNotFound") ||
-        (error instanceof SessionStoreError && error.code !== "locked");
-      if (!notOurs) throw error;
     }
     return chats.openUnattended(dawgId, unattended, title);
   }

@@ -771,8 +771,8 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   its dawgs, its count and its runs not yet ended, which every handoff in it reads and changes under
   the record's lock, in any process, before or after a restart (`DawgHandoffs`'s `#count`); a run
   starts from it, a wake carries what it held at the run's end, and it goes with its last run. A
-  run whose session a crash left before it was marked started opens that session again; what a
-  woken turn starts is background work (`SessionRuntime.priorityOf`).
+  run whose chosen session id is taken (a crash, or a file put there) takes one of its own and
+  never opens that file; what a woken turn starts is background work (`SessionRuntime.priorityOf`).
 - **A Workflow's step** (milestone 14, `agent()`'s `dawg`, `DawgHandoffs.step`): a handoff that
   waits, held by the workflow, not the sender's turn (it lends no seat), shown with the workflow
   (`WorkflowAgent.dawg`). In a dawg's session it is under that dawg's grants and card and the chain
