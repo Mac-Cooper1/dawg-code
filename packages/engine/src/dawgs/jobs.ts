@@ -24,6 +24,7 @@
  * - **Told.** The roster looks at each dawg's file with its other files (`look`) and tells its
  *   watchers `dawg.jobsChanged`, whichever process changed it, and a dawg's next time (`next`).
  */
+import { createHash } from "node:crypto";
 import path from "node:path";
 import {
   checkDawgLine,
@@ -49,8 +50,8 @@ import { DawgError, type DawgStore } from "./store.ts";
 import { JOBS } from "./words.ts";
 
 export const JOBS_FILE = "jobs.json";
-/** The most times a run is counted as standing for, when it caught up. */
-const MAX_COUNTED = 1000;
+/** The most times a run is counted as standing for: every minute of the 7-day window. */
+const MAX_COUNTED = 7 * 24 * 60;
 
 /** A job as it is kept: a durable task with its job's fields. */
 export type JobRecord = DurableRecord & { job: JobFields };
@@ -65,6 +66,8 @@ export interface JobsHost {
   look(): void;
   /** Takes a run out of the inbox before it starts, as the person's `dawg.stop` does. */
   stop(dawgId: string, runId: string): Promise<boolean>;
+  /** Review: whether a run of this id has its line in the dawg's activity. */
+  reported(dawgId: string, runId: string): Promise<boolean>;
   /** A run of a job that never reached the inbox: one line in the activity, saying why. */
   notRun(
     dawgId: string,
@@ -126,6 +129,20 @@ export function jobRun(record: JobRecord): DawgRun {
     job: { id: record.id, name: record.job.name, schedule: record.humanSchedule },
   };
 }
+
+/**
+ * Review: the id of a job's run for one of its times, made from the dawg, the job and the time, so
+ * whoever fires it, here or in another process, before or after a crash, names the same run.
+ */
+export function jobRunId(dawgId: string, job: Pick<DurableRecord, "id" | "nextFireAt">): string {
+  const digest = createHash("sha256")
+    .update(`${dawgId}\u0000${job.id}\u0000${job.nextFireAt}`, "utf8")
+    .digest();
+  let id = "r-";
+  for (let i = 0; i < 12; i += 1) id += ID_CHARACTERS[(digest[i] as number) % ID_CHARACTERS.length];
+  return id;
+}
+const ID_CHARACTERS = "0123456789abcdefghijklmnopqrstuvwxyz";
 
 /** How many times a job was due from its planned time to `now`, within the catch-up window. */
 function missedTimes(record: DurableRecord, now: number, zone: Zone): number {
@@ -308,7 +325,10 @@ export class DawgJobs {
     const now = this.#host.now();
     parseCron(input.cron);
     const made = await this.#change(dawgId, (jobs) => {
-      const list = jobs ?? [];
+      // Review: a file that cannot be read (a newer dawg-code's, or damaged) is never set aside for
+      // a new job: every job in it would stop. The person mends it, or deletes it, first.
+      if (jobs === null) throw new DawgError("InvalidState", JOBS.jobsUnread(dawgName));
+      const list = jobs;
       const replaced =
         input.replaces === null ? null : (list.find((job) => job.id === input.replaces) ?? null);
       if (input.replaces !== null && replaced === null) {
@@ -358,6 +378,7 @@ export class DawgJobs {
     change: { paused?: boolean; cron?: string },
   ): Promise<JobRecord> {
     const { name } = await this.#name(dawgId);
+    if (!this.#own(dawgId)) throw new DawgError("InvalidState", JOBS.jobsFolder(name));
     if (change.cron !== undefined) {
       try {
         parseCron(change.cron);
@@ -400,7 +421,8 @@ export class DawgJobs {
 
   /** The person deletes a job: its run still in the inbox goes too. False when there was none. */
   async remove(dawgId: string, jobId: string): Promise<boolean> {
-    await this.#name(dawgId);
+    const { name } = await this.#name(dawgId);
+    if (!this.#own(dawgId)) throw new DawgError("InvalidState", JOBS.jobsFolder(name));
     const removed = await this.#change(dawgId, (jobs) => {
       const list = jobs ?? [];
       if (!list.some((job) => job.id === jobId)) return { jobs: null, result: false };
@@ -417,24 +439,24 @@ export class DawgJobs {
    */
   async runNow(dawgId: string, jobId: string): Promise<DawgRunInfo> {
     const { name } = await this.#name(dawgId);
-    const { jobs, problem } = await this.read(dawgId);
+    if (!this.#own(dawgId)) throw new DawgError("InvalidState", JOBS.jobsFolder(name));
+    const { problem } = await this.read(dawgId);
     if (problem !== null) throw new DawgError("InvalidState", problem);
-    const job = jobs.find((one) => one.id === jobId);
-    if (job === undefined) throw new DawgError("InvalidParams", JOBS.noSuchJobOf(name, jobId));
-    const waiting = await this.#waiting(dawgId, jobId);
-    if (waiting !== null) return queuedRun(dawgId, waiting);
-    const runId = newRunId();
-    await this.#change(dawgId, (list) => {
+    // Review: looked for and left under the file's lock, so a look of the schedule meanwhile
+    // cannot leave a second run of it beside this one.
+    const left = await this.#change(dawgId, async (list) => {
       const stored = (list ?? []).find((one) => one.id === jobId);
       if (list === null || stored === undefined) {
         throw new DawgError("InvalidParams", JOBS.noSuchJobOf(name, jobId));
       }
-      const marked = { ...stored, job: { ...stored.job, lastRunId: runId, caughtUp: null } };
-      return { jobs: list.map((one) => (one.id === jobId ? marked : one)), result: null };
-    });
-    const left = await this.#host.inbox.leave(dawgId, job.prompt, jobRun(job), {
-      id: runId,
-      mode: job.mode ?? "default",
+      const waiting = await this.#waiting(dawgId, jobId);
+      if (waiting !== null) return { jobs: null, result: waiting };
+      const message = await this.#host.inbox.leave(dawgId, stored.prompt, jobRun(stored), {
+        id: newRunId(),
+        mode: stored.mode ?? "default",
+      });
+      const marked = { ...stored, job: { ...stored.job, lastRunId: message.id, caughtUp: null } };
+      return { jobs: list.map((one) => (one.id === jobId ? marked : one)), result: message };
     });
     this.#host.look();
     return queuedRun(dawgId, left);
@@ -515,10 +537,13 @@ export class DawgJobs {
    * inbox. A run of it still waiting there stands for this time too.
    */
   async #fire(dawgName: string, dawgId: string, due: JobRecord, now: number): Promise<void> {
-    const waiting = await this.#waiting(dawgId, due.id);
-    const runId = waiting === null ? newRunId() : null;
     const missed = missedTimes(due, now, this.#zone);
-    const claimed = await this.#change(dawgId, (jobs) => {
+    let failed: { runId: string; why: string } | null = null;
+    // Review: under the file's lock, its run is left in the inbox first, under an id made from the
+    // job and its time, and the claim is written after. A process that dies between the two leaves
+    // the run, and the next look (here or elsewhere) finds it by that id and only writes the claim:
+    // no run is lost, and none is left twice.
+    const claimed = await this.#change(dawgId, async (jobs) => {
       const stored = jobs?.find((job) => job.id === due.id);
       if (
         jobs === null ||
@@ -528,32 +553,64 @@ export class DawgJobs {
       ) {
         return { jobs: null, result: null };
       }
+      const runId = jobRunId(dawgId, stored);
+      let left = await this.#there(dawgId, runId);
+      // A run of it still waiting in the inbox (Run now, or the last time's) stands for this time.
+      if (!left && (await this.#waiting(dawgId, stored.id)) === null) {
+        try {
+          await this.#host.inbox.leave(dawgId, stored.prompt, jobRun(stored), {
+            id: runId,
+            mode: stored.mode ?? "default",
+          });
+          left = true;
+        } catch (error) {
+          failed = {
+            runId,
+            why: JOBS.notLeft(dawgName, error instanceof Error ? error.message : String(error)),
+          };
+        }
+      }
       const { next, last } = claimedRun(stored, now, this.#zone);
-      const job: JobFields =
-        runId === null
-          ? stored.job
-          : { ...stored.job, lastRunId: runId, caughtUp: missed >= 2 ? { missed, at: now } : null };
+      // Review: a time no run was left for is no firing: only its next time moves on.
+      const counted = left || failed !== null;
+      const moved: JobRecord = counted
+        ? {
+            ...next,
+            job: {
+              ...stored.job,
+              lastRunId: runId,
+              caughtUp: left && missed >= 2 ? { missed, at: now } : null,
+            },
+          }
+        : {
+            ...next,
+            fireCount: stored.fireCount,
+            lastFiredAt: stored.lastFiredAt,
+            job: stored.job,
+          };
       const kept = last
         ? jobs.filter((one) => one.id !== stored.id)
-        : jobs.map((one) => (one.id === stored.id ? { ...next, job } : one));
+        : jobs.map((one) => (one.id === stored.id ? moved : one));
       return { jobs: kept, result: stored };
     });
-    if (claimed === null || runId === null) return;
-    try {
-      await this.#host.inbox.leave(dawgId, claimed.prompt, jobRun(claimed), {
-        id: runId,
-        mode: claimed.mode ?? "default",
-      });
-    } catch (error) {
-      const why = error instanceof Error ? error.message : String(error);
+    const notLeft = failed as { runId: string; why: string } | null;
+    if (claimed !== null && notLeft !== null) {
       await this.#host.notRun(dawgId, {
-        runId,
+        runId: notLeft.runId,
         run: jobRun(claimed),
         asked: claimed.prompt,
-        why: JOBS.notLeft(dawgName, why),
+        why: notLeft.why,
       });
     }
     this.#host.look();
+  }
+
+  /** Review: whether a run of this id is in the inbox, or has its report already. */
+  async #there(dawgId: string, runId: string): Promise<boolean> {
+    if ((await this.#host.inbox.waiting(dawgId)).some((message) => message.id === runId)) {
+      return true;
+    }
+    return this.#host.reported(dawgId, runId);
   }
 
   // Inside ---------------------------------------------------------------------------------------
@@ -579,11 +636,13 @@ export class DawgJobs {
   /** Changes a dawg's file under its lock; refusals pass through, and the file's own trouble too. */
   async #change<T>(
     dawgId: string,
-    change: (jobs: JobRecord[] | null) => { jobs: JobRecord[] | null; result: T },
+    change: (
+      jobs: JobRecord[] | null,
+    ) => { jobs: JobRecord[] | null; result: T } | Promise<{ jobs: JobRecord[] | null; result: T }>,
   ): Promise<T> {
     try {
-      return await this.#store.update(dawgId, (tasks) => {
-        const { jobs, result } = change(tasks === null ? null : tasks.filter(isJob));
+      return await this.#store.update(dawgId, async (tasks) => {
+        const { jobs, result } = await change(tasks === null ? null : tasks.filter(isJob));
         return { tasks: jobs, result };
       });
     } catch (error) {

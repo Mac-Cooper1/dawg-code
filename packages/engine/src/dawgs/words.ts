@@ -1532,6 +1532,11 @@ export const JOBS = {
   badCron: (why: string) => `That schedule cannot be used: ${why}`,
   neverRuns: (cron: string) =>
     `“${visibleLine(cron, 60)}” never comes round in the next few years, so the job would never run.`,
+  /** Review: a new job never sets aside a jobs file that cannot be read. */
+  jobsUnread: (name: string) =>
+    `${name}'s jobs file cannot be read, so no job is made: it may be a newer dawg-code's. Its jobs are not run meanwhile. Mend the file, or remove it, first.`,
+  notWhileUnread: (problem: string) =>
+    `No job can be asked for while your jobs file cannot be read: ${problem} Tell the person: they mend or remove the file, then you can ask.`,
   jobsFolder: (name: string) =>
     `${name}'s folder is a link, or not a folder of its own, so its jobs are not read or written.`,
 

@@ -228,13 +228,18 @@ export class DurableTaskStore {
    * Changes a folder's tasks under the lock: `change` gets what the file holds now (null when it
    * is broken, with the reason) and returns the tasks to keep, or null to leave the file as it is.
    * A broken file is moved aside (`<name>.broken.json`) before new tasks replace it, never read.
+   * Milestone 15 (review): never over one moved aside before (`<name>.broken-2.json`, and so on);
+   * and `change` may be async, its work held under the same lock (a job's run left in its inbox
+   * before the job is claimed).
    */
   async update<T>(
     folder: string,
     change: (
       tasks: DurableRecord[] | null,
       broken: string | null,
-    ) => { tasks: DurableRecord[] | null; result: T },
+    ) =>
+      | { tasks: DurableRecord[] | null; result: T }
+      | Promise<{ tasks: DurableRecord[] | null; result: T }>,
   ): Promise<T> {
     const file = this.fileFor(folder);
     const jobs = this.#place !== null;
@@ -244,13 +249,9 @@ export class DurableTaskStore {
     try {
       const read = await readFile(file, this.#owner(folder), jobs);
       const current = read.kind === "ok" ? read.tasks : read.kind === "missing" ? [] : null;
-      const { tasks, result } = change(current, read.kind === "broken" ? read.reason : null);
+      const { tasks, result } = await change(current, read.kind === "broken" ? read.reason : null);
       if (tasks !== null) {
-        if (read.kind === "broken") {
-          await rename(file, file.replace(/\.json$/, ".broken.json")).catch(async () => {
-            await rm(file, { force: true, recursive: false }).catch(() => {});
-          });
-        }
+        if (read.kind === "broken") await setAside(file);
         await writeTasks(file, this.#owner(folder), tasks);
       }
       return result;
@@ -280,6 +281,33 @@ export class DurableTaskStore {
     }
     return count;
   }
+}
+
+/** The most files a store moves aside, one beside the other, before it refuses to write. */
+const MAX_SET_ASIDE = 20;
+
+/**
+ * Milestone 15 (review): moves a broken file aside under a name no earlier one has, so none is
+ * written over. When every name is taken, or the move fails, nothing is written.
+ */
+async function setAside(file: string): Promise<void> {
+  for (let n = 1; n <= MAX_SET_ASIDE; n += 1) {
+    const aside = file.replace(/\.json$/, n === 1 ? ".broken.json" : `.broken-${n}.json`);
+    const taken = await lstat(aside).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => error.code !== "ENOENT",
+    );
+    if (taken) continue;
+    try {
+      await rename(file, aside);
+      return;
+    } catch {
+      break;
+    }
+  }
+  throw new DurableStoreError(
+    `The broken file ${path.basename(file)} could not be moved aside, so nothing was written over it.`,
+  );
 }
 
 async function lockWithin(file: string): Promise<LockHandle> {

@@ -235,10 +235,12 @@ async function jobAsk(
     throw error;
   }
   const { jobs: kept, problem } = await jobs.read(place.dawgId);
+  // Review: while its jobs file cannot be read, no job is asked for: one would set it aside.
+  if (problem !== null) return { refused: JOBS.notWhileUnread(problem) };
   let replaces: DawgJobAsk["replaces"] = null;
   if (input.job !== undefined) {
     const found = kept.find((job) => job.id === input.job?.trim());
-    if (found === undefined || problem !== null) return { refused: JOBS.noSuchJob(input.job) };
+    if (found === undefined) return { refused: JOBS.noSuchJob(input.job) };
     replaces = {
       jobId: found.id,
       name: found.job.name,
@@ -246,7 +248,7 @@ async function jobAsk(
       prompt: found.prompt,
       mode: found.mode ?? "default",
     };
-  } else if (problem === null && kept.length >= DAWG_JOB_LIMITS.jobs) {
+  } else if (kept.length >= DAWG_JOB_LIMITS.jobs) {
     return { refused: JOBS.full(dawgName, DAWG_JOB_LIMITS.jobs) };
   }
   const recurring = input.recurring !== false;
