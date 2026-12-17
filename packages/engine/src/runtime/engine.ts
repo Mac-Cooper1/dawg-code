@@ -290,6 +290,8 @@ export class Engine {
     this.chats.useRunner(this.runner);
     // Phase 6, milestone 13: a resting dawg with a report to read says so on the roster.
     this.dawgs.followReports(this.runner.reads);
+    // Phase 6, milestone 15: and when its next job is due; its watchers hear when its jobs change.
+    this.dawgs.followJobs(this.runner.jobs);
   }
 
   /** Events of every session open in this engine. Returns a function that stops them. */

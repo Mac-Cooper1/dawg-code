@@ -1,6 +1,7 @@
 /** What the tests of runs share (Phase 6, milestone 12): a started runner and its reports. */
 import { readFile } from "node:fs/promises";
 import type { DawgRunInfo } from "@dawg/protocol";
+import type { GateClock } from "../../model/gate.ts";
 import type { Engine } from "../../runtime/engine.ts";
 import type { LoggedEvent } from "../../runtime/event-log.ts";
 import type { ActivityLine } from "../activity.ts";
@@ -20,6 +21,11 @@ export async function startRuns(
     walkWaitMs?: number;
     walkFreshMs?: number;
     measure?: (home: string, limits: { entries: number; ms: number }) => Promise<HomeMeasure>;
+    /**
+     * Milestone 15: the clock of the hold-off after foreground work (../../model/gate.ts), for a
+     * test whose chat turn is followed by a run once the engine's clock is moved on.
+     */
+    gateClock?: GateClock;
   } = {},
 ): Promise<ChatHarness> {
   const h = await startChats([], {
@@ -38,6 +44,7 @@ export async function startRuns(
         walkFreshMs: options.walkFreshMs ?? 50,
         ...(options.measure === undefined ? {} : { measure: options.measure }),
       },
+      ...(options.gateClock === undefined ? {} : { backgroundWork: { clock: options.gateClock } }),
       ...(options.sandbox === false
         ? {
             sandboxAvailability: () => ({

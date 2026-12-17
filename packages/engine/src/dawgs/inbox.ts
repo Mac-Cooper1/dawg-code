@@ -31,6 +31,8 @@ import {
   type DawgRun,
   type DawgRunInfo,
   DawgRunSchema,
+  type PermissionMode,
+  PermissionModeSchema,
 } from "@dawg/protocol";
 import { z } from "zod";
 import { SessionStoreError } from "../session/errors.ts";
@@ -60,6 +62,11 @@ const MessageSchema = z.object({
   run: DawgRunSchema,
   message: z.string().min(1).max(DAWG_RUN_LIMITS.messageCharacters),
   sentAt: time,
+  /**
+   * Milestone 15: a job's run works in the mode the job was approved in, or the dawg's when that
+   * is stricter. Absent for any other message.
+   */
+  mode: PermissionModeSchema.optional(),
 });
 
 const StartedSchema = z.object({
@@ -107,7 +114,13 @@ export class DawgInbox {
    * Leaves a message for a dawg that is there and can be used. Refused when its inbox is full, or
    * the folder is not its own. The message is checked as `dawg.send` checks it.
    */
-  async leave(dawgId: string, message: string, run: DawgRun): Promise<InboxMessage> {
+  async leave(
+    dawgId: string,
+    message: string,
+    run: DawgRun,
+    // Milestone 15: a job's run has its id chosen before it is left, and the job's mode.
+    options: { id?: string; mode?: PermissionMode } = {},
+  ): Promise<InboxMessage> {
     const { record } = await this.#store.get(dawgId);
     const text = message.trim();
     if (text === "") throw new DawgError("InvalidParams", RUNS.emptyMessage);
@@ -123,10 +136,11 @@ export class DawgInbox {
     }
     const left: InboxMessage = {
       v: VERSION,
-      id: newRunId(),
+      id: options.id ?? newRunId(),
       run: DawgRunSchema.parse(run),
       message: text,
       sentAt: this.#now(),
+      ...(options.mode === undefined ? {} : { mode: options.mode }),
     };
     const name = `${String(left.sentAt).padStart(15, "0")}-${left.id}.json`;
     await replaceFile(path.join(folder, name), `${JSON.stringify(left)}\n`);

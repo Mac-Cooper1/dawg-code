@@ -23,6 +23,9 @@
  * - **Closing.** A run that waits on the person when the engine closes is let go as it is: the next
  *   runner to hold the inbox, here after a restart or in another process, brings its turn back and
  *   waits on with what is left of its limit. A run at work then ends as stopped.
+ * - **Jobs** (milestone 15, ./jobs.ts): each look first fires the dawgs' jobs that are due, each
+ *   into its dawg's inbox. A job's run is told it is that job, by its name, before its prompt, works
+ *   in the mode the job was approved in or a stricter one, and its report names the job.
  */
 import path from "node:path";
 import {
@@ -57,6 +60,7 @@ import { HOME_DIR } from "./folders.ts";
 import type { RunAccount } from "./handoffs.ts";
 import { waitLimit } from "./handoffs.ts";
 import { DawgInbox, type InboxHold, type InboxMessage, newRunId, queuedRun } from "./inbox.ts";
+import { DawgJobs } from "./jobs.ts";
 import { DawgReads } from "./reads.ts";
 
 import type { DawgRecord } from "./record.ts";
@@ -64,7 +68,7 @@ import type { DawgRoster } from "./roster.ts";
 import { SETTINGS_FILE } from "./shared-settings.ts";
 import type { DawgStore } from "./store.ts";
 import type { UnattendedRun } from "./unattended.ts";
-import { CHAT, RUNS } from "./words.ts";
+import { CHAT, JOBS, RUNS } from "./words.ts";
 
 /** How often the inboxes are looked at while the runner works. */
 export const RUNNER_LOOK_MS = 1000;
@@ -155,6 +159,8 @@ export class DawgRunner {
   readonly #activity: DawgActivity;
   /** Milestone 13: which reports the person has read. */
   readonly #reads: DawgReads;
+  /** Milestone 15: the dawgs' jobs, fired at each look. */
+  readonly #jobs: DawgJobs;
   readonly #slots: number;
   readonly #lookMs: number;
   readonly #tickMs: number | undefined;
@@ -188,6 +194,16 @@ export class DawgRunner {
     this.#inbox = new DawgInbox({ store: host.store, dataRoot: host.dataRoot, now: host.now });
     this.#activity = new DawgActivity((dawgId) => host.store.folder(dawgId));
     this.#reads = new DawgReads((dawgId) => host.store.folder(dawgId), this.#activity);
+    this.#jobs = new DawgJobs({
+      store: host.store,
+      inbox: this.#inbox,
+      dataRoot: host.dataRoot,
+      now: () => host.now(),
+      look: () => void this.look(),
+      stop: (dawgId, runId) => this.stop(dawgId, runId),
+      notRun: (dawgId, line) => this.#notRun(dawgId, line),
+      changed: () => host.roster.workChanged(),
+    });
     this.#slots = Math.max(1, Math.floor(options.slots ?? 1));
     this.#lookMs = options.lookMs ?? RUNNER_LOOK_MS;
     this.#tickMs = options.tickMs;
@@ -211,6 +227,11 @@ export class DawgRunner {
   /** Milestone 13: which reports the person has read, for the roster too. */
   get reads(): DawgReads {
     return this.#reads;
+  }
+
+  /** Milestone 15: the dawgs' jobs, for the chats that ask for them, the host and the roster. */
+  get jobs(): DawgJobs {
+    return this.#jobs;
   }
 
   /** Starts running the dawgs' inboxes in this process, until `close`. */
@@ -523,6 +544,8 @@ export class DawgRunner {
 
   async #look(): Promise<void> {
     const { store, chats } = this.#host;
+    // Milestone 15: what is due fires first, so its message is looked at in this same look.
+    await this.#jobs.tick();
     const { settings, problem } = await store.settings();
     const paused = (record: { paused: boolean } | null) =>
       record === null || record.paused || settings.pauseAll === true || problem !== null;
@@ -773,9 +796,12 @@ export class DawgRunner {
       return this.#report(dawgId, message, ended, theirs);
     };
 
+    // Milestone 15: a job's run is told it is that job, and works in its mode or a stricter one.
+    const job = message.run.cause === "job" ? (message.run.job ?? null) : null;
     const unattended: UnattendedRun = {
       run: message.run,
-      note: RUNS.fromElsewhere,
+      note: job === null ? RUNS.fromElsewhere : JOBS.fromJob(job.name, job.schedule),
+      ...(message.mode === undefined ? {} : { mode: message.mode }),
       label: { id: record.id, name: record.name, handle: record.handle },
       asked: askedText(message.message),
       waitMs: waitLimit(budgets.askWaitMs),
@@ -796,7 +822,11 @@ export class DawgRunner {
     try {
       session =
         started === null
-          ? await chats.openUnattended(dawgId, unattended, RUNS.runTitle(unattended.asked))
+          ? await chats.openUnattended(
+              dawgId,
+              unattended,
+              job === null ? RUNS.runTitle(unattended.asked) : JOBS.runTitle(job.name),
+            )
           : await chats.reopenUnattended(dawgId, started.sessionId, unattended);
     } catch (error) {
       await end({
@@ -1056,6 +1086,8 @@ export class DawgRunner {
         outcome: ended.report.outcome,
         why: ended.report.why,
         time: ended.endedAt,
+        // Milestone 15: a job's run is logged by the job's name.
+        ...(message.run.job === undefined ? {} : { job: { name: message.run.job.name } }),
       });
       await this.#activity.append(dawgId, line).catch(() => {});
     }
@@ -1068,6 +1100,30 @@ export class DawgRunner {
       ));
     this.#tell(dawgId, { ...runOfLine(dawgId, { v: 1, ...line }), read: marked });
     // Milestone 13: the roster says a report waits to be read, or no longer.
+    this.#host.roster.workChanged();
+  }
+
+  /**
+   * Milestone 15: a run of a job that never reached the inbox (it could not be left there, or a
+   * one-off was missed for too long): one line in the activity, failed, saying why. Never throws.
+   */
+  async #notRun(
+    dawgId: string,
+    line: { runId: string; run: DawgRun; asked: string; why: string },
+  ): Promise<void> {
+    const now = this.#host.now();
+    const kept = {
+      runId: line.runId,
+      sessionId: null,
+      run: line.run,
+      asked: askedText(line.asked),
+      sentAt: now,
+      startedAt: null,
+      endedAt: now,
+      report: emptyReport("failed", null, line.why),
+    };
+    await this.#activity.append(dawgId, kept).catch(() => {});
+    this.#tell(dawgId, { ...runOfLine(dawgId, { v: 1, ...kept }), read: false });
     this.#host.roster.workChanged();
   }
 

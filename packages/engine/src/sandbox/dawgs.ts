@@ -16,6 +16,8 @@ const IN_A_DAWG = [
   "dawg.json",
   "INSTRUCTIONS.md",
   "jobs.json",
+  // Milestone 15: the lock the jobs are written under.
+  "jobs.json.lock",
   "picture.png",
   "activity.jsonl",
   // Milestone 13: which reports the person has read.

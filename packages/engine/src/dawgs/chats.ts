@@ -42,6 +42,7 @@ import type { loadSessionSettings } from "../runtime/settings-reload.ts";
 import { readSidecar, type Sidecar } from "../runtime/sidecar.ts";
 import { firstPromptText } from "../runtime/transcript.ts";
 import type { ModelConnection } from "../runtime/types.ts";
+import { stricterMode } from "../schedule/durable.ts";
 import {
   type SessionStore,
   SessionStoreError,
@@ -56,6 +57,7 @@ import { CHATS_DIR, HOME_DIR, isItself, MEMORY_DIR, madeFolder, RUNS_DIR } from 
 import { checkedGrant, type GrantOptions, giveGrant, takeGrant } from "./grants.ts";
 import type { DawgMemberLink, SpokeEntry } from "./group-member.ts";
 import type { DawgRunLink, HandoffTeam, RanEntry, RunAccount } from "./handoffs.ts";
+import type { DawgJobs } from "./jobs.ts";
 import { TeammateLines } from "./line.ts";
 import { logSummary } from "./memory.ts";
 import { DawgMemoryBook } from "./memory-book.ts";
@@ -67,7 +69,7 @@ import type { DawgRoster } from "./roster.ts";
 import { loadDawgSettings } from "./settings.ts";
 import { DawgError, type DawgStore } from "./store.ts";
 import type { UnattendedRun } from "./unattended.ts";
-import { CHAT, GROUPS, HANDOFFS, RUNS } from "./words.ts";
+import { CHAT, GROUPS, HANDOFFS, JOBS, RUNS } from "./words.ts";
 import { DawgWork, type StoredChat } from "./work.ts";
 
 /** What a session is to its dawg, in the meta record: a chat, or (milestone 6) a run. */
@@ -94,6 +96,8 @@ export interface RunKeeper {
   ): Promise<RunAccount | { refused: string }>;
   /** A member's turn in a group chat, measured against its dawg's limits on a turn. */
   meterTurn(dawgId: string, session: SessionRuntime, onLimit: () => void): Promise<TurnMeter>;
+  /** Milestone 15: the dawgs' jobs, which a chat asks for. */
+  readonly jobs?: DawgJobs;
 }
 
 /** Milestone 12: one turn measured against its dawg's minutes and tokens. */
@@ -557,6 +561,19 @@ export class DawgChats implements HandoffTeam {
           : {}),
         // Milestone 7: where a member session's changes to memory were made.
         ...(input.member === undefined ? {} : { group: input.member.group }),
+        // Milestone 15: a chat asks for jobs; a run or a member session never does.
+        ...(input.run === undefined &&
+        input.member === undefined &&
+        input.unattended === undefined &&
+        this.#runner?.jobs !== undefined
+          ? {
+              jobs: {
+                jobs: this.#runner.jobs,
+                waiting: (dawgId: string, except: { sessionId: string; toolCallId: string }) =>
+                  proposalsWaiting(this.#host.openSessions(), dawgId, except),
+              },
+            }
+          : {}),
         // Milestone 9: the dawg's proposals, counted across this engine's open chats.
         proposals: {
           store: this.#roster.store,
@@ -585,7 +602,10 @@ export class DawgChats implements HandoffTeam {
       }
       const { state } = writer.snapshot;
       const planning = dawg.planning && state.mode === "plan";
-      const mode = planning ? "plan" : this.#modeNow(record.mode, settings, notices);
+      const dawgMode = planning ? "plan" : this.#modeNow(record.mode, settings, notices);
+      // Milestone 15: a job's run works in the mode the job was approved in, or a stricter one.
+      const cap = input.unattended?.mode;
+      const mode = cap === undefined ? dawgMode : stricterMode(cap, dawgMode);
       if (dawg.planning && !planning) await dawg.setPlanning(false);
       if (mode !== state.mode) changes.mode = mode;
       if (Object.keys(changes).length > 0) await writer.setState(changes);
@@ -948,7 +968,9 @@ export class DawgChats implements HandoffTeam {
       const notices: string[] = [];
       const { connection, model } = await this.#connect(record, record.model, notices);
       const { settings, stamp } = await this.#settings(place.cwd, record, notices);
-      const mode = this.#modeNow(record.mode, settings, notices);
+      const modeNow = this.#modeNow(record.mode, settings, notices);
+      // Milestone 15: a job's run, in the mode its job was approved in or a stricter one.
+      const mode = unattended.mode === undefined ? modeNow : stricterMode(unattended.mode, modeNow);
       const levels = connection.client.endpoint.template?.reasoningEffortLevels ?? [];
       const effort = record.effort === null ? null : mapEffort(record.effort, levels);
       const environment = await chatContext(ctx, place.store).environment({
@@ -1106,11 +1128,21 @@ export class DawgChats implements HandoffTeam {
       .join("\n");
     const memoryDir = path.join(this.#roster.store.folder(entry.dawgId), MEMORY_DIR);
     // Milestone 12: a message sent from elsewhere is said as that, with no teammate to name.
-    const { from } = entry;
+    // Milestone 15: a job's run, by the job's name.
+    const { from, job } = entry;
     await logSummary(this.#host.ctx.storeRoot, memoryDir, {
-      title: from === null ? RUNS.logTitle : HANDOFFS.logTitle(from.name),
+      title:
+        job !== undefined
+          ? JOBS.logTitle(job.name)
+          : from === null
+            ? RUNS.logTitle
+            : HANDOFFS.logTitle(from.name),
       summary:
-        from === null ? RUNS.logEntry(asked, ended) : HANDOFFS.logEntry(from.name, asked, ended),
+        job !== undefined
+          ? JOBS.logEntry(job.name, asked, ended)
+          : from === null
+            ? RUNS.logEntry(asked, ended)
+            : HANDOFFS.logEntry(from.name, asked, ended),
       time: entry.time,
     }).catch(() => {});
   }

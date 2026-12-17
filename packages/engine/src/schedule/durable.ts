@@ -78,6 +78,17 @@ export function modeAllows(made: PermissionMode | undefined, now: PermissionMode
   return RUNS_IN[made ?? "default"].includes(now);
 }
 
+/**
+ * Phase 6, milestone 15: the stricter of two modes, for a job's run (the mode it was approved in,
+ * and its dawg's now): the one the other allows, else default, where neither allows the other
+ * (acceptEdits and auto).
+ */
+export function stricterMode(a: PermissionMode, b: PermissionMode): PermissionMode {
+  if (modeAllows(a, b)) return b;
+  if (modeAllows(b, a)) return a;
+  return "default";
+}
+
 /** "runs only in sessions in default mode or a stricter one", for CronList and /tasks. */
 export function modeRule(made: PermissionMode | undefined): string {
   const mode = made ?? "default";

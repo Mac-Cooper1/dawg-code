@@ -105,6 +105,7 @@ import {
   type HandoffTeam,
   waitLimit,
 } from "../dawgs/handoffs.ts";
+import { setJobPlace } from "../dawgs/job-tool.ts";
 import { chatInstructions, chatSkills, readThrough } from "../dawgs/parts.ts";
 import { askThePerson, isProposal, PROPOSAL_TOOLS, setProposalPlace } from "../dawgs/proposals.ts";
 import { DAWG_MCP_TOOLS, type DawgRole } from "../dawgs/role.ts";
@@ -179,6 +180,7 @@ import { PullRequestTracker } from "../pull-request/tracker.ts";
 import { trafficOffInSettings } from "../pull-request/traffic.ts";
 import { readInside } from "../sandbox/inside.ts";
 import { getSessionSandbox, SANDBOX_STATE_KEY, SessionSandbox } from "../sandbox/session.ts";
+import { stricterMode } from "../schedule/durable.ts";
 import { readLoopPrompt } from "../schedule/loop-prompt.ts";
 import {
   ScheduleRunner,
@@ -966,6 +968,10 @@ export class SessionRuntime {
       // Milestone 9: what its proposals need, for the chat's own tools and nothing it starts.
       if (role === null && dawg.proposals !== null) {
         setProposalPlace(this.#bag, { ...dawg.proposals, dawgId: dawg.id });
+      }
+      // Milestone 15: and a job it asks for, only in a chat (never a run or a member session).
+      if (role === null && dawg.jobs !== null && this.#run === null) {
+        setJobPlace(this.#bag, { ...dawg.jobs, dawgId: dawg.id });
       }
     }
     // Round 7 follow-up: the main conversation answers through StructuredOutput; it comes last,
@@ -5524,7 +5530,10 @@ export class SessionRuntime {
     void dawg.setPlanning(false);
     const allowed = this.#modeAllowed(mode);
     if (!allowed && mode === "auto") this.notice(this.#autoModeRefusal() ?? "");
-    this.#applyMode(allowed ? mode : "default");
+    // Milestone 15: a job's run works in the mode the job was approved in, or a stricter one.
+    const cap = this.#unattended?.mode;
+    const next = allowed ? mode : "default";
+    this.#applyMode(cap === undefined ? next : stricterMode(cap, next));
   }
 
   async #answeredPlan(dawg: DawgRole, next: PermissionMode, named: boolean): Promise<void> {
