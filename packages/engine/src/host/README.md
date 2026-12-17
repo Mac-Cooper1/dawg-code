@@ -91,6 +91,11 @@ A run the runner holds is open on no connection, and `permission.respond` and `e
 answer its asks by its session's id from any connection; `session.replay` reads it, as a handoff's
 run. The host does not start the runner: the app's engine host does (`engine.runner.start()`).
 
+Milestone 17: `dawg.workspace` and `dawg.clone.make`, `.branch`, `.diff` and `.bring` are the
+engine's workspace (`../dawgs/workspace-handlers.ts`, `../dawgs/workspace.ts`). Making a copy and
+bringing a branch in are the person's acts: only a client calls them, no tool does. A refusal is
+`InvalidParams`, its message the reason for the person.
+
 `dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
 (`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their
 next call. `dawg.get` answers with the grants, a folder that is gone or became a link marked
