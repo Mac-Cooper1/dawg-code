@@ -1,9 +1,10 @@
 /**
  * Phase 6, milestone 6: what Settings → Dawgs reads and changes (`dawg.settings`,
- * `dawg.setSettings`): how far a chain of handoffs reaches. Each action answers `{ error }`, a
+ * `dawg.setSettings`): how far a chain of handoffs reaches; milestone 13: the default limits on
+ * runs ("Pause all" is the store's, which the roster shows). Each action answers `{ error }`, a
  * sentence, when the engine refused or could not do it; none of them throws.
  */
-import type { MethodName, MethodParams, MethodResult } from "@dawg/protocol";
+import type { DawgRunBudgets, MethodName, MethodParams, MethodResult } from "@dawg/protocol";
 
 export type DawgSettingsRead = MethodResult<"dawg.settings">;
 
@@ -16,6 +17,8 @@ export interface DawgSettingsActions {
   readDawgSettings(): Promise<DawgSettingsRead | DawgSettingsFailure>;
   /** Sets how far a chain of handoffs reaches, 1 to 4. */
   setDawgHops(hops: number): Promise<DawgSettingsRead | DawgSettingsFailure>;
+  /** Milestone 13: the default limits on runs, given whole; a limit left out is dawg-code's. */
+  setDawgDefaults(budgets: DawgRunBudgets): Promise<DawgSettingsRead | DawgSettingsFailure>;
 }
 
 type Request = <M extends MethodName>(
@@ -37,5 +40,6 @@ export function dawgSettingsActions(
   return {
     readDawgSettings: () => attempt(() => request("dawg.settings", {})),
     setDawgHops: (hops) => attempt(() => request("dawg.setSettings", { hopsPerChain: hops })),
+    setDawgDefaults: (budgets) => attempt(() => request("dawg.setSettings", { budgets })),
   };
 }

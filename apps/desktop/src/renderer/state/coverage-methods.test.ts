@@ -226,6 +226,15 @@ async function makeHazel(
   await actions.makeDawg();
 }
 
+/** Milestone 13: Rex's Activity, with the report it has to read opened. */
+async function openReport(actions: AppActions): Promise<void> {
+  const store = currentStore;
+  if (!store) throw new Error("no harness");
+  actions.openDawg(REX, "activity");
+  await vi.waitFor(() => expect(store.getState().dawgs.runs[REX]).toBeDefined());
+  actions.openRun(REX, "r-000000000001");
+}
+
 /** Milestone 5: Rex's Memory view, turned to a page. */
 async function openPage(actions: AppActions, page: MemoryPage): Promise<void> {
   actions.openDawg(REX, "memory");
@@ -1194,7 +1203,8 @@ const REACH: Record<MethodName, Reach> = {
     notByTheWindow:
       "The window watches the roster instead (dawg.watch answers as dawg.list does); the command line lists it.",
   },
-  // Milestone 12: runs with nobody there. Milestone 14: "Send to a dawg…" in a coding session.
+  // Milestone 12: runs with nobody there. The window shows them from milestone 13 (Activity) and
+  // sends them from milestone 14 ("Send to a dawg…" in a coding session).
   "dawg.send": {
     wire: [
       {
@@ -1205,11 +1215,26 @@ const REACH: Record<MethodName, Reach> = {
     ],
     components: [{ file: "composer/SendToDawg.tsx", action: "sendToDawg" }],
   },
+  // Milestone 13: the Activity view lists a dawg's runs when any of its pages shows.
   "dawg.runs": {
-    notByTheWindow: "The Activity view that lists a dawg's runs is milestone 13's.",
+    wire: [
+      { action: "openDawg", setup: team, call: async (a) => a.openDawg(REX, "activity") },
+      { action: "readDawgRuns", setup: team, call: (a) => a.readDawgRuns(REX) },
+    ],
+    components: [
+      { file: "dawgs/DawgPage.tsx", action: "openDawg" },
+      { file: "dawgs/RosterRow.tsx", action: "openDawg" },
+      { file: "dawgs/ActivityView.tsx", action: "readDawgRuns" },
+    ],
   },
   "dawg.stop": {
-    notByTheWindow: "Stopping a run from its Activity view is milestone 13's.",
+    wire: [{ action: "stopRun", setup: team, call: (a) => a.stopRun(REX, "r-000000000002") }],
+    components: [{ file: "dawgs/ActivityView.tsx", action: "stopRun" }],
+  },
+  // Milestone 13: a report shown in Activity is read.
+  "dawg.markRead": {
+    wire: [{ action: "openRun", setup: team, call: openReport }],
+    components: [{ file: "dawgs/ActivityView.tsx", action: "openRun" }],
   },
   "dawg.watch": {
     internal:
@@ -1241,8 +1266,15 @@ const REACH: Record<MethodName, Reach> = {
       { action: "setDawgPaused", setup: team, call: (a) => a.setDawgPaused(REX, true) },
       { action: "setDawgMode", setup: team, call: (a) => a.setDawgMode(REX, "plan") },
       { action: "saveDawg", setup: team, call: (a) => saveAbout(a, { role: "Organiser" }) },
+      // Milestone 13: its own limits on runs, in About.
+      {
+        action: "setDawgBudgets",
+        setup: team,
+        call: (a) => a.setDawgBudgets(REX, { minutesPerRun: 20 }),
+      },
     ],
     components: [
+      { file: "dawgs/Limits.tsx", action: "setDawgBudgets" },
       { file: "dawgs/RosterRow.tsx", action: "setDawgPaused" },
       { file: "dawgs/AllDawgs.tsx", action: "setDawgPaused" },
       { file: "dawgs/DawgPage.tsx", action: "setDawgPaused" },
@@ -1264,8 +1296,24 @@ const REACH: Record<MethodName, Reach> = {
     ],
   },
   "dawg.setSettings": {
-    wire: [{ action: "moveDawg", setup: team, call: (a) => a.moveDawg(REX, 2) }],
-    components: [{ file: "dawgs/Roster.tsx", action: "moveDawg" }],
+    wire: [
+      { action: "moveDawg", setup: team, call: (a) => a.moveDawg(REX, 2) },
+      // Milestone 13: "Pause all", from the roster, All dawgs, Settings and the palette; the
+      // default limits from Settings → Dawgs.
+      { action: "setPauseAll", setup: team, call: (a) => a.setPauseAll(true) },
+      {
+        action: "setDawgDefaults",
+        setup: team,
+        call: (a) => a.setDawgDefaults({ runsPerDay: 20 }),
+      },
+    ],
+    components: [
+      { file: "dawgs/Roster.tsx", action: "moveDawg" },
+      { file: "dawgs/Roster.tsx", action: "setPauseAll" },
+      { file: "dawgs/AllDawgs.tsx", action: "setPauseAll" },
+      { file: "settings/DawgsPage.tsx", action: "setPauseAll" },
+      { file: "settings/DawgsPage.tsx", action: "setDawgDefaults" },
+    ],
   },
   "dawg.setPicture": {
     wire: [
@@ -1596,15 +1644,10 @@ describe("every request is reachable from the UI", () => {
     }
   });
 
-  it("leaves out only the roster's lists, which the window watches instead, and runs (milestone 13)", async () => {
+  it("leaves out only the roster's lists, which the window watches instead (milestones 13 and 14)", async () => {
     const unused = Object.entries(REACH).filter(([, reach]) => "notByTheWindow" in reach);
-    // Milestone 14: "Send to a dawg…" sends dawg.send.
-    expect(unused.map(([method]) => method)).toEqual([
-      "dawg.list",
-      "dawg.runs",
-      "dawg.stop",
-      "dawg.group.list",
-    ]);
+    // Milestone 13 reads and stops runs in Activity; milestone 14 sends them.
+    expect(unused.map(([method]) => method)).toEqual(["dawg.list", "dawg.group.list"]);
     const { engine, store } = await started(withRelease);
     expect(engine.callsOf("dawg.list")).toEqual([]);
     expect(engine.callsOf("dawg.group.list")).toEqual([]);

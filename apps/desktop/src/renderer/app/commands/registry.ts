@@ -15,6 +15,7 @@ import {
 import { GROUP_WORDS } from "../../dawgs/group-words.ts";
 import { NO_WAIT_WORDS } from "../../dawgs/handoff-words.ts";
 import { ROSTER_SEARCH_ID } from "../../dawgs/ids.ts";
+import { REPORT_WORDS } from "../../dawgs/report-words.ts";
 import { WORDS as DAWG_WORDS } from "../../dawgs/words.ts";
 import { openExportDiagnostics } from "../../diagnostics/open.ts";
 import { shortenPath } from "../../lib/format.ts";
@@ -463,6 +464,30 @@ const DAWGS: Command[] = [
     keywords: ["folder", "export", "share", "helper"],
     when: afterFirstRun,
     run: ({ actions }) => run(actions.importDawg()),
+  },
+  // Phase 6, milestone 13: "Pause all", and back.
+  {
+    id: "dawgs.pause-all",
+    title: REPORT_WORDS.pauseAllDawgs,
+    group: "Dawgs",
+    keywords: ["stop", "runs", "hold", "helpers"],
+    // Review: with Dawgs settings that cannot be read, why it cannot be changed.
+    when: (state) =>
+      isFirstRun(state) || state.dawgs.activity.pauseAll !== false
+        ? false
+        : (state.dawgs.activity.settingsProblem ?? true),
+    run: ({ actions }) => run(actions.setPauseAll(true)),
+  },
+  {
+    id: "dawgs.resume-all",
+    title: REPORT_WORDS.resumeAllDawgs,
+    group: "Dawgs",
+    keywords: ["start", "runs", "unpause", "helpers"],
+    when: (state) =>
+      isFirstRun(state) || state.dawgs.activity.pauseAll !== true
+        ? false
+        : (state.dawgs.activity.settingsProblem ?? true),
+    run: ({ actions }) => run(actions.setPauseAll(false)),
   },
   // Phase 6, milestone 8: a new group chat, once there are two dawgs to put in it.
   {

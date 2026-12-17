@@ -104,9 +104,32 @@ export function writtenHost(text: string): string {
   return text.trim().toLowerCase().replace(/\.$/, "");
 }
 
+/**
+ * Milestone 13 (second look): second-level suffixes whose names belong to many owners, so a
+ * wildcard over one ("*.co.uk") would grant every site there. Hand-kept, as asking's look-alike
+ * table is (./lookalike.ts): the Public Suffix List that would say it whole is MPL-2.0, which this
+ * project's licences do not take. A wildcard's base needs two labels, and three under one of these.
+ */
+const SHARED_SUFFIXES: ReadonlySet<string> = new Set([
+  ...["co.uk", "org.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk", "ac.uk", "gov.uk", "sch.uk"],
+  ...["nhs.uk", "police.uk", "com.au", "net.au", "org.au", "edu.au", "gov.au", "asn.au", "id.au"],
+  ...["co.nz", "net.nz", "org.nz", "ac.nz", "govt.nz", "co.jp", "ne.jp", "or.jp", "ac.jp"],
+  ...["go.jp", "gr.jp", "ed.jp", "co.kr", "or.kr", "ne.kr", "go.kr", "ac.kr", "com.br"],
+  ...["net.br", "org.br", "gov.br", "edu.br", "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn"],
+  ...["com.hk", "org.hk", "net.hk", "gov.hk", "edu.hk", "com.tw", "org.tw", "net.tw", "gov.tw"],
+  ...["edu.tw", "co.in", "net.in", "org.in", "gov.in", "ac.in", "co.za", "org.za", "gov.za"],
+  ...["ac.za", "co.il", "org.il", "ac.il", "gov.il", "com.mx", "org.mx", "gob.mx", "com.ar"],
+  ...["org.ar", "gob.ar", "com.sg", "org.sg", "gov.sg", "edu.sg", "com.my", "org.my", "gov.my"],
+  ...["co.id", "or.id", "go.id", "ac.id", "com.ph", "org.ph", "gov.ph", "com.vn", "gov.vn"],
+  ...["com.tr", "org.tr", "gov.tr", "edu.tr", "com.ua", "org.ua", "gov.ua", "com.pl", "org.pl"],
+  ...["com.ru", "org.ru", "com.eg", "com.sa", "com.ng", "com.pk", "com.co", "com.pe", "com.ve"],
+  ...["co.th", "or.th", "go.th", "ac.th", "com.es", "co.at", "or.at", "gv.at", "co.ke"],
+]);
+
 /** Why this is no host a dawg may be granted, for a person; null when it may. */
 export function hostProblem(host: string): string | null {
-  const name = host.startsWith("*.") ? host.slice(2) : host;
+  const wildcard = host.startsWith("*.");
+  const name = wildcard ? host.slice(2) : host;
   if (/^\[|:/.test(name) || /^\d{1,3}(\.\d{1,3}){3}$/.test(name) || /^\d+$/.test(name)) {
     return GRANTS.hostAddress;
   }
@@ -115,6 +138,10 @@ export function hostProblem(host: string): string | null {
   if (name.length > 253 || !labels.every((part) => label.test(part))) return GRANTS.hostForm;
   // A name of one part is looked up on the local network.
   if (labels.length < 2) return GRANTS.hostPrivate;
+  // Second look: a wildcard over a suffix many owners share would grant all their sites.
+  if (wildcard && labels.length < 3 && SHARED_SUFFIXES.has(labels.slice(-2).join("."))) {
+    return GRANTS.hostShared;
+  }
   if (PRIVATE_NAMES.test(name)) return GRANTS.hostPrivate;
   // The sandbox's own rules on what it lets through.
   if (acceptedDomains([host], "allowedDomains").accepted.length === 0) return GRANTS.hostForm;

@@ -390,8 +390,10 @@ describe("a dawg's inbox and the reports of its runs (milestone 12)", () => {
   const INBOX = `${REX}/inbox`;
   const MESSAGE = `${INBOX}/001700000000000-r-0a1b2c3d4e5f.json`;
   const ACTIVITY = `${REX}/activity.jsonl`;
+  // Milestone 13: which of its reports the person has read.
+  const READ = `${REX}/activity-read.json`;
 
-  it.each([MESSAGE, `${INBOX}/run.lock`, ACTIVITY])(
+  it.each([MESSAGE, `${INBOX}/run.lock`, ACTIVITY, READ])(
     "%s needs the person, whatever is allowed",
     (file) => {
       for (const subject of [

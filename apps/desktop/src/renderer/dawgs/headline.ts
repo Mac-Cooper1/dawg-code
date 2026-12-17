@@ -1,9 +1,12 @@
 /**
  * The sentence at the top of All dawgs (Phase 6, milestone 4): who needs the person, what went
- * wrong, who is done and who is at work, in that order. People read it many times a day, so it
- * says only what is worth knowing: while nobody needs anything and nobody works, one short line.
+ * wrong and who is at work, in that order. People read it many times a day, so it says only what
+ * is worth knowing: while nobody needs anything and nobody works, one short line. Milestone 13:
+ * who has a report to read is said under it (`subline`), as the approved design has it; a dawg
+ * with one rests meanwhile.
  */
 import type { Dawg, DawgState } from "@dawg/protocol";
+import { REPORT_WORDS } from "./report-words.ts";
 import { counted, listed } from "./words.ts";
 
 /** A piece of the sentence. One with a dawg is its name, and opens it. */
@@ -70,8 +73,6 @@ export function headline(team: readonly Member[]): HeadlinePart[] {
   if (failed.length > 0) {
     parts.push(...named(failed, "failed", "could not finish", "could not finish"));
   }
-  const finished = inState("finished");
-  if (finished.length > 0) parts.push(...named(finished, undefined, "is done", "are done"));
   for (const [state, doing] of [
     ["working", "working"],
     ["waiting-for-model", "waiting for the model"],
@@ -85,6 +86,7 @@ export function headline(team: readonly Member[]): HeadlinePart[] {
   // not news (the mockup's headline leaves Juniper out).
   if (parts.length === 0) {
     const paused = inState("paused");
+    // Milestone 13: one with a report to read rests; the line under says it has one.
     const resting = team.filter(({ state }) => state !== "paused");
     if (paused.length === 0 || resting.length === 0) {
       const doing = resting.length === 0 ? "paused" : "resting";
@@ -95,6 +97,16 @@ export function headline(team: readonly Member[]): HeadlinePart[] {
       else parts.push(...named(resting, undefined, "is resting", "are resting"));
     }
   }
+  const last = parts.at(-1);
+  if (last !== undefined) last.text = last.text.trimEnd();
+  return parts;
+}
+
+/** Milestone 13: the line under the headline: who has a report to read. Nothing for nobody. */
+export function subline(team: readonly Member[]): HeadlinePart[] {
+  const finished = team.filter((dawg) => dawg.state === "finished");
+  if (finished.length === 0) return [];
+  const parts = named(finished, undefined, REPORT_WORDS.hasReport, REPORT_WORDS.haveReports);
   const last = parts.at(-1);
   if (last !== undefined) last.text = last.text.trimEnd();
   return parts;

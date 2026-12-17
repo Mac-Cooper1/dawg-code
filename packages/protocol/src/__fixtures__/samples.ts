@@ -908,6 +908,8 @@ const endedRun: DawgRunInfo = {
     unanswered: ["Run a command: pnpm test"],
     notRun: [],
   },
+  // Milestone 13: not opened yet.
+  read: false,
 };
 /** Phase 6, milestone 2: a chat's summary: a session's, with its dawg. */
 const chat: SessionSummary = {
@@ -1119,6 +1121,13 @@ const dawgSamples = {
     result: { stopped: true },
     badParams: { dawgId: dawg.id },
     badResult: {},
+  },
+  // Milestone 13: reports the person has read (dawg-activity.ts).
+  "dawg.markRead": {
+    params: { dawgId: dawg.id, runIds: [endedRun.runId] },
+    result: {},
+    badParams: { dawgId: dawg.id, runIds: [] },
+    badResult: null,
   },
   // Milestone 5 (dawg-memory.ts).
   "dawg.memory": {

@@ -12,9 +12,11 @@
 import {
   type DawgChatChoice,
   type DawgFrom,
+  type DawgGrant,
   type DawgMode,
   DawgPictureInputSchema,
   type DawgProposalAnswer,
+  type DawgRunBudgetsChange,
   dawgNotTrashed,
   ErrorCodes,
   type MethodName,
@@ -26,9 +28,13 @@ import {
   refusedDawgField,
   type SessionId,
   type SessionSnapshot,
+  visibleText,
 } from "@dawg/protocol";
 import { GROUP_WORDS } from "../dawgs/group-words.ts";
+import { REPORT_WORDS } from "../dawgs/report-words.ts";
+import { dayOf, timeOf, titleOf } from "../dawgs/run-format.ts";
 import { WORDS } from "../dawgs/words.ts";
+import { type ActivityActions, createActivityRuntime } from "./dawg-activity.ts";
 import {
   createGroupRuntime,
   type GroupActions,
@@ -65,12 +71,30 @@ import {
   withoutGrantStep,
   withStartingRole,
 } from "./dawgs.ts";
-import type { AppStore, Layout, Notice } from "./types.ts";
+import type { AppStore, AttachedQuote, Layout, Notice } from "./types.ts";
 
 /** What the person changes in the form for a new dawg. */
 export type NewDawgChange = Partial<DawgFields & Pick<NewDawgForm, "handle" | "more">>;
 
-export interface DawgActions extends MemoryActions, GroupActions {
+export interface DawgActions extends MemoryActions, ActivityActions, GroupActions {
+  /**
+   * Milestone 13: a dawg's own limits on its runs (`dawg.update`'s `budgets`): null puts one back
+   * to the default. Resolves with the engine's words when it refused, else null.
+   */
+  setDawgBudgets(dawgId: string, change: DawgRunBudgetsChange): Promise<string | null>;
+  /**
+   * Milestone 13 (review): gives, from a run's report, what would let an unanswered ask through
+   * from now on (`dawg.grant`, checked by the engine as About's are). The engine's words when it
+   * refused, else null.
+   */
+  grantFromReport(dawgId: string, grant: DawgGrant): Promise<string | null>;
+  /**
+   * Milestone 13 (review): opens a new chat of the dawg with the run's report in its message
+   * field, for the person to go on from.
+   */
+  continueRunInChat(dawgId: string, runId: string): void;
+  /** Milestone 13 (review): reads a dawg's own limits and grants, for its Activity's card. */
+  readDawgDetails(dawgId: string): void;
   /** Shows a dawg's page (the Dawgs side comes forward). Its chat is opened with the Chat view. */
   openDawg(dawgId: string, page?: DawgPage): void;
   showAllDawgs(): void;
@@ -156,6 +180,15 @@ export interface DawgRuntimeDeps {
   sentence(error: unknown): string;
   /** The system's folder picker; null when the person cancelled. */
   chooseFolder(title: string): Promise<string | null>;
+  /** Milestone 13 (review): whether the person can see the window now. Default: they can. */
+  looking?(): boolean;
+  /** Milestone 13 (review): a dawg is gone, from any window or process. */
+  forgotten?(dawgId: string): void;
+  /**
+   * Milestone 13 (second look): attaches a run's report to a chat's next message, sent as an
+   * attached part: someone else's words, never the person's.
+   */
+  attachQuote?(sessionId: SessionId, quote: AttachedQuote): void;
 }
 
 export interface DawgRuntime {
@@ -169,6 +202,9 @@ export interface DawgRuntime {
   showChat(dawgId: string, chatId: SessionId): void;
   /** Sessions that are gone: a chat that shows says so rather than opening another. */
   chatsGone(ids: readonly SessionId[]): void;
+  /** Milestone 13 (review): the window came forward: what shows is looked at, the settings read. */
+  cameForward(): void;
+  dispose(): void;
 }
 
 export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
@@ -183,6 +219,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   const unread = new Set<string>();
   /** Dawgs this window is deleting: their going away is no news. */
   const deleting = new Set<string>();
+  /** Milestone 13 (review): the report a new chat a dawg is opening goes on from. */
+  const drafts = new Map<string, AttachedQuote>();
 
   const change = (next: (state: DawgsState) => DawgsState) => {
     const before = get().dawgs;
@@ -222,6 +260,34 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       const showing = layout.view === "dawgs" && place.kind === "dawg" && place.page === "memory";
       return showing ? place.dawgId : null;
     },
+  });
+  // Milestone 13: the Activity view (dawg-activity.ts).
+  const activity = createActivityRuntime({
+    get: () => get().dawgs.activity,
+    set: (next) => change((state) => ({ ...state, activity: next })),
+    runs: (dawgId) => get().dawgs.runs[dawgId],
+    setRuns: (dawgId, runs) =>
+      change((state) => ({ ...state, runs: { ...state.runs, [dawgId]: runs } })),
+    request,
+    sentence,
+    homeOf: (dawgId) => {
+      const { dawgs, sessions } = get();
+      const chat = dawgs.mainChats[dawgId] ?? dawgs.chats[dawgId]?.[0]?.id;
+      return (
+        (chat === undefined ? undefined : sessions[chat]?.summary.cwd) ??
+        dawgs.chats[dawgId]?.[0]?.cwd ??
+        "/"
+      );
+    },
+    shown: () => {
+      const { layout, dawgs } = get();
+      const { place } = layout.dawgs;
+      if (layout.view !== "dawgs" || place.kind !== "dawg" || dawgs.phase !== "ready") return null;
+      return place.dawgId in dawgs.dawgs ? { dawgId: place.dawgId, page: place.page } : null;
+    },
+    notice: (text) => deps.notice(text, "error"),
+    looking: () => deps.looking?.() ?? true,
+    pauseFailed: (why) => REPORT_WORDS.pauseFailed(why),
   });
   // Milestone 8: the group chats (dawg-groups.ts).
   const groups = createGroupRuntime({
@@ -283,6 +349,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       change((state) => ({ ...state, phase: "failed", problem: sentence(list.reason) }));
       return;
     }
+    // Milestone 13: "Pause all", the defaults, and the runs listed again where they show.
+    activity.reconnected(settings.status === "fulfilled" ? settings.value : null);
     const events = early;
     early = null;
     change((state) =>
@@ -336,6 +404,8 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
           instructions,
           problem: instructionsProblem,
           grants: answer.grants ?? null,
+          // Milestone 13: its own limits on runs, for About.
+          ...(answer.budgets === undefined ? {} : { budgets: answer.budgets }),
         };
         return {
           ...applyDawg(state, dawg),
@@ -430,6 +500,12 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       }
       remember(snapshot.session.id, dawgId, snapshot.session.dawg?.main === true);
       const adopted = deps.adopt(snapshot);
+      // Milestone 13 (review): a new chat opened to go on from a run's report.
+      const draft = drafts.get(dawgId);
+      if (draft !== undefined && chat.kind === "new") {
+        drafts.delete(dawgId);
+        void adopted.then(() => deps.attachQuote?.(snapshot.session.id, draft));
+      }
       const { place } = get().layout.dawgs;
       if (place.kind === "dawg" && place.dawgId === dawgId) {
         go({ ...place, chatId: snapshot.session.id });
@@ -468,6 +544,13 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     }
     if (place.kind !== "dawg" || !(place.dawgId in dawgs.dawgs)) return;
     const { dawgId, page, chatId } = place;
+    // Milestone 13: its runs, for the count on Activity, and the run that shows there.
+    activity.follow();
+    if (page === "activity") {
+      // Review: its own limits, which the run's figures are measured against.
+      if (!(dawgId in dawgs.details)) void readDetails(dawgId);
+      return;
+    }
     if (page === "memory") {
       memory.follow(dawgId);
       return;
@@ -520,6 +603,70 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
 
   const actions: DawgActions = {
     ...memory.actions,
+    ...activity.actions,
+    openRun(dawgId, runId) {
+      activity.actions.openRun(dawgId, runId);
+      actions.openDawg(dawgId, "activity");
+    },
+    async grantFromReport(dawgId, grant) {
+      try {
+        await request("dawg.grant", { dawgId, grant });
+      } catch (error) {
+        return sentence(error);
+      }
+      // Its grants as they are now: read whole, so About and the card agree.
+      void readDetails(dawgId);
+      return null;
+    },
+    continueRunInChat(dawgId, runId) {
+      const run = get().dawgs.runs[dawgId]?.[runId];
+      if (run === undefined) return;
+      const at = run.startedAt ?? run.sentAt;
+      // Second look: the report, its title included, is attached, never typed: the person's
+      // words are only what they type under it.
+      const draft: AttachedQuote = {
+        label: REPORT_WORDS.quoteLabel(dayOf(at, Date.now()), timeOf(at)),
+        text: REPORT_WORDS.quoteText(
+          dayOf(at, Date.now()),
+          timeOf(at),
+          titleOf(run),
+          run.report?.answer == null ? null : cutAnswer(visibleText(run.report.answer)),
+        ),
+      };
+      const unused = savedChat(dawgId, { kind: "new" });
+      if (unused !== null && get().sessions[unused]?.open === true) {
+        actions.openDawgChat(dawgId, { kind: "saved", sessionId: unused });
+        deps.attachQuote?.(unused, draft);
+        return;
+      }
+      drafts.set(dawgId, draft);
+      // Opened before the Chat view shows, so the view does not open the main chat meanwhile.
+      const opened = openChat(dawgId, { kind: "new" });
+      show({ kind: "dawg", dawgId, page: "chat", chatId: null });
+      void opened;
+    },
+    readDawgDetails(dawgId) {
+      if (dawgId in get().dawgs.dawgs) void readDetails(dawgId);
+    },
+    async setDawgBudgets(dawgId, budgets) {
+      try {
+        await request("dawg.update", { dawgId, budgets });
+      } catch (error) {
+        return sentence(error);
+      }
+      // Its own limits as they are now: what was given, less what went back to the default.
+      change((state) => {
+        const details = state.details[dawgId];
+        if (details === undefined) return state;
+        const own: Record<string, number> = { ...details.budgets };
+        for (const [key, value] of Object.entries(budgets)) {
+          if (value === null) delete own[key];
+          else if (value !== undefined) own[key] = value;
+        }
+        return { ...state, details: { ...state.details, [dawgId]: { ...details, budgets: own } } };
+      });
+      return null;
+    },
     ...groups.actions,
     openDawg(dawgId, asked) {
       const { layout, dawgs } = get();
@@ -918,6 +1065,10 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
         memory.heard(event);
         return;
       }
+      // Milestone 13: a run moved on, or its dawg did.
+      activity.heard(event);
+      // Review: a dawg gone is muted no longer.
+      if (event.event === "dawg.removed") deps.forgotten?.(event.payload.dawgId);
       leaveGone(before);
       if (!("dawgId" in event.payload)) return;
       const { dawgId } = event.payload;
@@ -925,6 +1076,11 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     },
     follow,
     showChat,
+    cameForward() {
+      follow();
+      void activity.readSettings();
+    },
+    dispose: () => activity.dispose(),
     chatsGone(ids) {
       const { layout, dawgs } = get();
       const { place } = layout.dawgs;
@@ -942,6 +1098,20 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
 }
 
 const savedChoice = (sessionId: SessionId): DawgChatChoice => ({ kind: "saved", sessionId });
+
+/** Milestone 13 (review): a report's answer as a new chat's message quotes it, at most this long. */
+const QUOTED_CHARACTERS = 1500;
+
+function cutAnswer(answer: string): string {
+  if (answer.length <= QUOTED_CHARACTERS) return answer;
+  const segments = [...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(answer)];
+  let kept = "";
+  for (const { segment } of segments) {
+    if (kept.length + segment.length > QUOTED_CHARACTERS) break;
+    kept += segment;
+  }
+  return `${kept}…`;
+}
 
 /** Errors that say only that no answer came. */
 const UNANSWERED: ReadonlySet<number> = new Set([

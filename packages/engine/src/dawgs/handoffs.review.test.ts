@@ -140,7 +140,8 @@ describe("a run whose first turn does not start", () => {
       expect(resultIn(h, chat.id)).toContain("Scout could not start");
       expect(resultIn(h, chat.id)).toContain("not that");
       const team = await h.engine.chats.team();
-      expect(team.find((dawg) => dawg.id === scout)?.state).toBe("resting");
+      // Milestone 13 (review): not at work, and its report, that it could not start, waits.
+      expect(team.find((dawg) => dawg.id === scout)?.state).toBe("failed");
       expect(h.mock.pending()).toMatchObject({ scout: 1 });
     } finally {
       await hooks.close();

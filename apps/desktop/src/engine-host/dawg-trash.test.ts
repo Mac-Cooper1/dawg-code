@@ -13,7 +13,7 @@ describe("asking main for the Trash", () => {
       "d-7k2m9x4q",
       "d-00000000",
     ]);
-    const [one, two] = sent.map(({ requestId }) => requestId);
+    const [one, two] = sent.map((message) => ("requestId" in message ? message.requestId : ""));
     trash.receive({ type: "dawg-trashed", requestId: two ?? "", ok: false });
     trash.receive({ type: "dawg-trashed", requestId: one ?? "", ok: true });
     await expect(first).resolves.toBe("taken");

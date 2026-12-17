@@ -19,6 +19,7 @@
  */
 import { z } from "zod";
 import { TimestampSchema } from "./common.ts";
+import { DawgGrantSchema } from "./dawg-grants.ts";
 import { DAWG_CHAIN_LIMITS, DawgRunSchema } from "./dawg-handoffs.ts";
 import { DawgEventBaseSchema, DawgIdSchema } from "./dawgs.ts";
 
@@ -81,6 +82,23 @@ export type DawgRunLimit = z.infer<typeof DawgRunLimitSchema>;
 const line = z.string().max(4000);
 const lines = z.array(line).max(DAWG_RUN_LIMITS.lines);
 
+/**
+ * Added (milestone 13, review): a grant that would answer from now on what the run asked and
+ * nobody answered: a site to open, or a teammate to hand work to. Given only by the person, with
+ * `dawg.grant`, which checks it as ever. `line` is its place in the report's `unanswered`.
+ */
+export const DawgRunOfferSchema = z.object({
+  line: z
+    .number()
+    .int()
+    .min(0)
+    .max(DAWG_RUN_LIMITS.lines - 1),
+  /** The dawg it is for: the run's own, or a teammate whose ask it was. */
+  dawgId: z.string().regex(/^d-[0-9a-z]{8}$/),
+  grant: DawgGrantSchema,
+});
+export type DawgRunOffer = z.infer<typeof DawgRunOfferSchema>;
+
 /** What a run leaves for the person when it ends. Every text is data, never an instruction. */
 export const DawgRunReportSchema = z.object({
   outcome: DawgRunOutcomeSchema,
@@ -113,6 +131,8 @@ export const DawgRunReportSchema = z.object({
   unanswered: lines,
   /** Code from its home that did not run because the person has not approved it. */
   notRun: lines,
+  /** Added (milestone 13, review): grants that would answer what nobody answered. */
+  offers: z.array(DawgRunOfferSchema).max(DAWG_RUN_LIMITS.lines).optional(),
 });
 export type DawgRunReport = z.infer<typeof DawgRunReportSchema>;
 
@@ -132,6 +152,11 @@ export const DawgRunInfoSchema = z.object({
   endedAt: TimestampSchema.nullable(),
   /** Set once it has ended. */
   report: DawgRunReportSchema.nullable(),
+  /**
+   * Added (milestone 13, dawg-activity.ts): the person has opened its report. False until it has
+   * ended. Absent from an older engine, which keeps no such mark.
+   */
+  read: z.boolean().optional(),
 });
 export type DawgRunInfo = z.infer<typeof DawgRunInfoSchema>;
 

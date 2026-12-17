@@ -24,10 +24,15 @@
  * the sidebar), sent at most once per `badgeDelayMs` with the latest count, and only when it
  * changed. Clicking a notification (`onOpenSession`) selects the session, leaving Settings; first
  * run stays until a model runs, with the session selected behind it.
+ *
+ * Phase 6, milestone 13: a dawg's notifications are main's, raised from the engine host's word
+ * whether a window is open or not (engine-host/dawg-attention.ts); the window only opens the dawg
+ * a click names (`onOpenDawg`), at its run in Activity. Dawgs that need the person are on the
+ * badge through main too: this window counts its coding sessions.
  */
 import type { SessionId } from "@dawg/protocol";
 import type { StoreApi } from "zustand";
-import type { AttentionReason, DawgBridge, NotifyInput } from "../../shared/bridge.ts";
+import type { AttentionReason, DawgBridge, DawgTarget, NotifyInput } from "../../shared/bridge.ts";
 import { originLabel } from "../lib/schedules.ts";
 import { isCoding } from "./dawgs.ts";
 import { scheduledOrigin, sessionMark } from "./session-marks.ts";
@@ -255,6 +260,18 @@ export function createAttentionWatcher(deps: AttentionWatcherDeps): AttentionWat
 
   /** A clicked notification's session, while the window is still loading the session list. */
   let wanted: SessionId | null = null;
+  /** Milestone 13: a clicked dawg's notification, while the roster is still loading. */
+  let wantedDawg: DawgTarget | null = null;
+
+  function openDawg(target: DawgTarget): void {
+    wantedDawg = null;
+    queueMicrotask(() => {
+      if (disposed) return;
+      const { actions } = store.getState();
+      if (target.runId === null) actions.openDawg(target.dawgId);
+      else actions.openRun(target.dawgId, target.runId);
+    });
+  }
 
   function select(sessionId: SessionId): void {
     wanted = null;
@@ -265,6 +282,11 @@ export function createAttentionWatcher(deps: AttentionWatcherDeps): AttentionWat
   }
 
   function followWanted(state: AppStore): void {
+    if (wantedDawg !== null && state.dawgs.phase === "ready") {
+      if (wantedDawg.dawgId in state.dawgs.dawgs) openDawg(wantedDawg);
+      // Deleted meanwhile: the window came forward, which is all there is to do.
+      else wantedDawg = null;
+    }
     if (wanted === null) return;
     if (wanted in state.sessions) select(wanted);
     // Connected and still unknown: deleted meanwhile.
@@ -291,12 +313,19 @@ export function createAttentionWatcher(deps: AttentionWatcherDeps): AttentionWat
     // Otherwise it was deleted: main brought the window forward, which is all there is to do.
   });
 
+  const stopOpeningDawgs = notifications.onOpenDawg((target) => {
+    const { dawgs } = store.getState();
+    if (dawgs.phase !== "ready") wantedDawg = target;
+    else if (target.dawgId in dawgs.dawgs) openDawg(target);
+  });
+
   return {
     dispose() {
       if (disposed) return;
       disposed = true;
       unsubscribe();
       stopOpening();
+      stopOpeningDawgs();
       if (badgeTimer !== null) clearTimeout(badgeTimer);
       badgeTimer = null;
     },

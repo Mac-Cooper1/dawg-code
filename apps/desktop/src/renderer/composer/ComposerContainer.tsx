@@ -13,6 +13,7 @@ import { useActions, useAppStore } from "../state/store.ts";
 import type { ImageAttachment, McpOffer, PendingRef } from "../state/types.ts";
 import { Composer } from "./Composer.tsx";
 import { resourceMatches } from "./mcpResources.ts";
+import { QuoteAttachment } from "./QuoteAttachment.tsx";
 import { SendToDawg } from "./SendToDawg.tsx";
 
 const NO_IMAGES: readonly ImageAttachment[] = Object.freeze([]);
@@ -45,6 +46,8 @@ export function ComposerContainer(props: {
   const mentionPaths = useAppStore((state) => state.ui.mentionPaths[sessionId] ?? NO_PATHS);
   // Round 6: failing checks' logs from the header's pull request (pull-request/).
   const logs = useAppStore((state) => state.ui.checkLogs[sessionId] ?? NO_LOGS);
+  // Phase 6, milestone 13 (second look): a run's report attached to go on from.
+  const quote = useAppStore((state) => state.ui.quotes[sessionId]);
   // Round 8 (review): a message-field binding (a null included) takes ⇧Tab from the mode.
   const os = usePlatformOs();
   const cyclesMode = useAppStore((state) => !chatKeyTaken(keymapOf(state, os), SHIFT_TAB));
@@ -172,8 +175,19 @@ export function ComposerContainer(props: {
           }
         : {})}
       logs={
-        logs.length === 0 ? undefined : (
-          <CheckLogAttachments sessionId={sessionId} logs={logs} disabled={phase === "failed"} />
+        logs.length === 0 && quote === undefined ? undefined : (
+          <>
+            {quote !== undefined && (
+              <QuoteAttachment sessionId={sessionId} quote={quote} disabled={phase === "failed"} />
+            )}
+            {logs.length > 0 && (
+              <CheckLogAttachments
+                sessionId={sessionId}
+                logs={logs}
+                disabled={phase === "failed"}
+              />
+            )}
+          </>
         )
       }
     />

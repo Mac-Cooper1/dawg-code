@@ -13,7 +13,9 @@
  *   show and undo, which the dawg must not forge, hide or undo itself.
  * - milestone 12: `<id>/inbox/` and what is in it, the messages that become runs with nobody
  *   watching, which only `dawg.send` and `dawg dawgs send` leave; and `<id>/activity.jsonl`, the
- *   reports of its runs, which nothing may rewrite to steer the person.
+ *   reports of its runs, which nothing may rewrite to steer the person;
+ * - milestone 13: `<id>/activity-read.json`, which of them the person read: a dawg must not mark
+ *   its own report read before the person sees it.
  * - milestone 14 (second look): `chains/` and what is in it, the records of chains of handoffs with
  *   work in an inbox, which hold how many handoffs a chain has left and which dawgs it has handed
  *   work: a dawg must not give its chain more.
@@ -57,6 +59,8 @@ const FILES: ReadonlySet<string> = new Set(
     "host.lock",
     // Milestone 12: the reports of a dawg's runs.
     "activity.jsonl",
+    // Milestone 13: which of them the person has read.
+    "activity-read.json",
   ].map(folded),
 );
 const GROUPS = "groups";

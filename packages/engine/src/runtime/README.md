@@ -874,6 +874,22 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
   tokens in a turn too (`DawgChats.meterTurn`), and is no run: no day's count, no report.
 - **Paused.** While its dawg is paused or "Pause all" is on, a run that waits keeps only its ask
   open: an answer carries it on; a wait that runs out ends its turn (`UnattendedRun.stopWhenPaused`).
+  Milestone 13 (the approved design): turning "Pause all" on stops a run at work where it is, at
+  the runner's next look; it ends `stopped`, its `why` saying so (`RUNS.stoppedPausedAll`). A run
+  being let start when it comes on does not start, and its message stays in the inbox. Review: a
+  run whose session is still opening is looked at again at each look, and the settings are read
+  again after its session opens and before its turn: paused, the session goes (`chats.dropRun`)
+  and the message waits.
+- **Reports to read** (milestone 13, `../dawgs/reads.ts`): `<id>/activity-read.json` keeps the ids
+  of the runs whose report the person opened (`dawg.markRead`), pruned to the newest 200 the
+  activity holds; read bounded and checked, written whole, a protected path closed to sandboxed
+  commands. `dawg.runs` and `dawg.run.updated` carry `read`. A run the person ended (`dawg.stop`,
+  "Pause all") is read from the start, and so is a handoff's run that finished or was stopped,
+  whose answer is in the sender's chat. A report's `offers` (review) name the grant that would let
+  an unanswered first handoff, or a site a fetch would open, through from now on.
+  The roster (`DawgRoster.followReports`) shows a resting, unpaused dawg with a report to read as
+  `finished` ("A report to read", "Stopped at a limit") or `failed`, looking again only when the
+  activity's or the marks' stamp changed.
 - **Closing.** A run waiting on the person when the engine closes is let go as it is (its work so far
   kept in `inbox/<run>.started.json`); the next runner to hold the inbox brings its turn back, and an
   ask whose wait ran out meanwhile is refused at once (`#timeRestored`). A run at work ends stopped.
