@@ -73,7 +73,9 @@ async function launch(theme: ResolvedTheme): Promise<void> {
     .first()
     .click({ timeout: 10_000 })
     .catch(() => {});
-  await page.getByRole("button", { name: "Dawgs", exact: true }).click();
+  // The switch counts who needs the person: "Dawgs, 1 needs you".
+  await page.getByRole("button", { name: /^Dawgs/ }).click();
+  await expect(page.getByRole("navigation", { name: "Dawgs" })).toBeVisible();
 }
 
 async function quit(): Promise<void> {

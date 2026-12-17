@@ -74,13 +74,21 @@ export function DawgPage(props: { dawg: Dawg; page: Page; chatId: string | null 
                 data-on={on ? "true" : undefined}
                 role="presentation"
               >
-                <Tabs.Trigger value={one} className={styles.trigger} data-chats={chats}>
+                <Tabs.Trigger
+                  value={one}
+                  className={styles.trigger}
+                  data-chats={chats}
+                  aria-label={
+                    one === "activity" && unread > 0
+                      ? `${PAGE_NAMES[one]}, ${REPORT_WORDS.toRead(unread)}`
+                      : undefined
+                  }
+                >
                   {PAGE_NAMES[one]}
                   {chats && chatTitle !== null && <span className={styles.chat}>{chatTitle}</span>}
                   {one === "activity" && unread > 0 && (
-                    <span className={styles.count}>
-                      <span aria-hidden="true">{unread}</span>
-                      <span className="vh">{`, ${REPORT_WORDS.toRead(unread)}`}</span>
+                    <span className={styles.count} aria-hidden="true">
+                      {unread}
                     </span>
                   )}
                 </Tabs.Trigger>
