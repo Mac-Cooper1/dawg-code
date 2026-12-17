@@ -13,7 +13,7 @@
  *
  * Shared by the engine host, which decides, and main, which shows; it imports nothing from Node.
  */
-import { visibleLine, visibleText } from "@dawg/protocol";
+import { visibleLine } from "@dawg/protocol";
 import { z } from "zod";
 
 /** Review: a name says at most this many characters as a person counts them, and code units. */
@@ -52,12 +52,12 @@ export const DAWG_NOTICE_WORDS = {
   handedOver: (from: string) => `work from ${noticeName(from)}`,
   job: "a job",
   /**
-   * Milestone 15: a job's name, written out on one line and cut to a dawg's name's length, so what
-   * a file holds cannot pass for dawg-code's words or push them off a notification.
+   * Milestone 15: a job's name, written out on one line and cut as a dawg's name is (whole
+   * characters), so what a file holds cannot pass for dawg-code's words or push them off a notice.
    */
   jobNamed: (name: string) => {
-    const line = visibleText(name.trim()).replace(/[\t\r\n]+/g, " ");
-    return line === "" ? "a job" : line.length > 64 ? `${line.slice(0, 63)}…` : line;
+    const line = noticeName(name.trim());
+    return line === "" ? "a job" : line;
   },
   trigger: "a trigger",
 } as const;

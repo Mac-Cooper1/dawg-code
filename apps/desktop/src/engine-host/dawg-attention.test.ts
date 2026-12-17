@@ -147,7 +147,8 @@ describe("what a run's end says", () => {
       ended({ report: report("finished"), run: { ...run, job: odd } }),
     )?.title;
     expect(title).toMatch(/^Rex finished: Check\\u\{202e\} nowx+…$/);
-    expect(title?.length).toBeLessThanOrEqual("Rex finished: ".length + 64);
+    // At most 64 characters as a person counts them, and the "…".
+    expect(title?.length).toBeLessThanOrEqual("Rex finished: ".length + 65);
     // A job's run from an engine that names no job.
     expect(
       noticeOfEnd("Rex", ended({ report: report("finished"), run: { cause: "job", from: null } }))
