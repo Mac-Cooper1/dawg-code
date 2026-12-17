@@ -98,6 +98,12 @@ export function DawgsPage({ actions }: DawgsPageProps) {
       <p className={styles.lead}>{REPORT_WORDS.settingsLead}</p>
 
       <h2 className={styles.h2}>{REPORT_WORDS.pauseHeading}</h2>
+      {/* Review: settings that cannot be read hold every run back; said where Pause all is. */}
+      {problem !== null && (
+        <p className={styles.note} role="alert">
+          {problem}
+        </p>
+      )}
       {pauseAll !== null && (
         <div className={page.switches}>
           <div className={page.switchRow}>
@@ -164,11 +170,6 @@ export function DawgsPage({ actions }: DawgsPageProps) {
             </RadioGroup.Item>
           ))}
         </RadioGroup.Root>
-      )}
-      {problem !== null && (
-        <p className={styles.note} role="alert">
-          {problem}
-        </p>
       )}
       <h2 className={styles.h2}>{HANDOFF_WORDS.fenceHeading}</h2>
       <p className={styles.lead}>{HANDOFF_WORDS.fence}</p>

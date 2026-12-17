@@ -19,13 +19,18 @@ export const SentMessage = memo(function SentMessage({ item }: { item: UserMessa
   return (
     <article
       className={styles.message}
-      aria-label={job === undefined ? REPORT_WORDS.sentFirst : JOB_WORDS.jobFirst}
+      aria-label={
+        job === undefined ? REPORT_WORDS.sentFirstBy(item.sentFrom ?? "send") : JOB_WORDS.jobFirst
+      }
     >
       <p className={styles.header}>
-        <Icon name={job === undefined ? "send" : "clock"} size={12} />
+        <Icon
+          name={item.sentFrom === "send" || item.sentFrom === undefined ? "send" : "clock"}
+          size={12}
+        />
         <span>
           {job === undefined
-            ? REPORT_WORDS.sent
+            ? REPORT_WORDS.sentBy(item.sentFrom ?? "send")
             : JOB_WORDS.fromJob(jobName(job.name), visibleText(job.schedule))}
         </span>
       </p>

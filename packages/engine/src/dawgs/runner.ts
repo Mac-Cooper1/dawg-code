@@ -36,6 +36,7 @@ import {
   type DawgRun,
   type DawgRunInfo,
   type DawgRunLimit,
+  type DawgRunOffer,
   type DawgRunOutcome,
   type DawgRunReport,
   type DawgSettings,
@@ -57,6 +58,7 @@ import {
 } from "./budgets.ts";
 import type { DawgChats } from "./chats.ts";
 import { HOME_DIR } from "./folders.ts";
+import { hostProblem, writtenHost } from "./grants.ts";
 import type { RunAccount } from "./handoffs.ts";
 import { waitLimit } from "./handoffs.ts";
 import { DawgInbox, type InboxHold, type InboxMessage, newRunId, queuedRun } from "./inbox.ts";
@@ -440,11 +442,15 @@ export class DawgRunner {
           report,
         };
         await this.#activity.append(dawgId, line).catch(() => {});
-        // Milestone 13: its answer is in the sender's chat, so its report is read from the start.
-        const read = await this.#reads.mark(dawgId, [runId]).then(
-          () => true,
-          () => false,
-        );
+        // Milestone 13: its answer is in the sender's chat, so a report of one that finished, or
+        // that was stopped, is read from the start. Review: one that failed, stopped at a limit
+        // or needs the person waits to be read, as any run's.
+        const read =
+          (report.outcome === "finished" || report.outcome === "stopped") &&
+          (await this.#reads.mark(dawgId, [runId]).then(
+            () => true,
+            () => false,
+          ));
         this.#tell(dawgId, { ...runOfLine(dawgId, { v: 1, ...line }), read });
         this.#host.roster.workChanged();
         await this.#prune(dawgId);
@@ -558,9 +564,11 @@ export class DawgRunner {
       held.paused = paused(record);
       // Milestone 13 (the approved design): turning "Pause all" on stops a run at work where it
       // is. One that waits on the person keeps its ask open; an answer carries it on, as theirs.
+      // Review: it counts as seen only once the run stopped or was left waiting, so a run whose
+      // session is still opening is looked at again (and `#run` checks once more before its turn).
       const all = settings.pauseAll === true;
-      if (all && !held.pausedAll) this.#stopForPauseAll(held);
-      held.pausedAll = all;
+      if (!all) held.pausedAll = false;
+      else if (!held.pausedAll && this.#stopForPauseAll(held)) held.pausedAll = true;
     }
     const candidates: { dawgId: string; first: InboxMessage }[] = [];
     for (const dawgId of await store.ids().catch(() => [] as string[])) {
@@ -709,11 +717,28 @@ export class DawgRunner {
     return measured;
   }
 
-  /** Milestone 13: "Pause all" was turned on while the run worked: it stops where it is. */
-  #stopForPauseAll(held: Held): void {
-    if (held.stopping !== null || held.session === null || held.info.status !== "working") return;
+  /**
+   * Milestone 13: "Pause all" was turned on while the run worked: it stops where it is. Whether
+   * that is settled for this run: stopped, stopping already, or left waiting on the person. False
+   * for one whose session is not at work yet, to be looked at again.
+   */
+  #stopForPauseAll(held: Held): boolean {
+    if (held.stopping !== null || held.info.status === "waiting") return true;
+    if (held.session === null || held.info.status !== "working") return false;
     held.stopping = "pausedAll";
     held.session.interrupt();
+    return true;
+  }
+
+  /** Review: whether its dawg is paused, or "Pause all" on, now; settings unread count as paused. */
+  async #pausedNow(dawgId: string): Promise<boolean> {
+    const { store } = this.#host;
+    const record = await store.get(dawgId).then(
+      ({ record: r }) => r,
+      () => null,
+    );
+    const { settings, problem } = await store.settings();
+    return record === null || record.paused || settings.pauseAll === true || problem !== null;
   }
 
   /** A dawg's messages wait at a limit until `ms` from now, and the roster says why meanwhile. */
@@ -838,6 +863,14 @@ export class DawgRunner {
       return;
     }
     held.session = session;
+    // Milestone 13 (review): paused while its session opened, before its turn: nothing starts.
+    // The session goes, and its message stays in the inbox for when the person resumes.
+    if (started === null && held.stopping === null && (await this.#pausedNow(dawgId))) {
+      held.session = null;
+      await session.close().catch(() => {});
+      await chats.dropRun(dawgId, session.id).catch(() => {});
+      return;
+    }
     if (started === null) {
       await this.#inbox.markStarted(dawgId, message.id, {
         sessionId: session.id,
@@ -912,7 +945,11 @@ export class DawgRunner {
       return;
     }
     // Closed at once: nothing it scheduled or started in the background works on unmeasured.
-    const unanswered = unansweredIn(session, waitLimit(budgets.askWaitMs));
+    const { lines: unanswered, offers } = unansweredIn(
+      session,
+      waitLimit(budgets.askWaitMs),
+      dawgId,
+    );
     // Review: project code its home defines that waited for approval, beside its hooks.
     for (const file of session.heldBack()) {
       if (held.notRun.length < DAWG_RUN_LIMITS.lines) held.notRun.push(RUNS.codeNotRun(file));
@@ -923,6 +960,8 @@ export class DawgRunner {
     const report = this.#reportOf(held, outcome, failed, budgets, after, unanswered);
     report.files = changedFiles(before, after);
     report.remembered = rememberedLines(remembered);
+    // Milestone 13 (review): what the person may grant so the same ask goes through next time.
+    if (offers.length > 0) report.offers = offers;
     await end({
       sessionId: session.id,
       startedAt,
@@ -1171,9 +1210,14 @@ function emptyReport(
  * stop cut short by how long it waited. From the run's whole log, so a wait that ran over a
  * restart counts too.
  */
-function unansweredIn(session: SessionRuntime, waitMs: number): string[] {
-  const asked = new Map<string, { time: number; line: string }>();
+function unansweredIn(
+  session: SessionRuntime,
+  waitMs: number,
+  dawgId: string,
+): { lines: string[]; offers: DawgRunOffer[] } {
+  const asked = new Map<string, { time: number; line: string; offer: Offered | null }>();
   const lines: string[] = [];
+  const offers: DawgRunOffer[] = [];
   let after = 0;
   for (;;) {
     const page = session.eventsAfter(after, 500);
@@ -1185,16 +1229,54 @@ function unansweredIn(session: SessionRuntime, waitMs: number): string[] {
           kind: event.event === "permission.requested" ? "permission" : "elicitation",
           ...payload,
         } as unknown as PendingRequest;
-        asked.set(requestIdOf(pending), { time: payload.time, line: unansweredLine(pending) });
+        asked.set(requestIdOf(pending), {
+          time: payload.time,
+          line: unansweredLine(pending),
+          offer: offerOf(pending, dawgId),
+        });
       } else if (event.event === "request.resolved" && payload.outcome === "cancelled") {
         const ask = asked.get(String(payload.requestId));
         // A little early is still its wait: timers are not exact to the millisecond.
-        if (ask !== undefined && payload.time - ask.time >= waitMs * 0.95) lines.push(ask.line);
+        if (ask !== undefined && payload.time - ask.time >= waitMs * 0.95) {
+          if (ask.offer !== null && lines.length < DAWG_RUN_LIMITS.lines) {
+            offers.push({ line: lines.length, ...ask.offer });
+          }
+          lines.push(ask.line);
+        }
       }
     }
     if (!page.hasMore || page.events.length === 0) break;
   }
-  return lines.slice(0, DAWG_RUN_LIMITS.lines);
+  return { lines: lines.slice(0, DAWG_RUN_LIMITS.lines), offers };
+}
+
+type Offered = Omit<DawgRunOffer, "line">;
+
+/**
+ * Milestone 13 (review): the grant that would let an unanswered ask through from now on: the
+ * first handoff to a teammate, or a site a fetch opens. Nothing else is offered: a command or a
+ * folder is the person's to judge in a chat. A site is offered only when `dawg.grant` could give
+ * it; it checks it again when the person does.
+ */
+function offerOf(pending: PendingRequest, dawgId: string): Offered | null {
+  if (pending.kind !== "permission") return null;
+  const { request } = pending;
+  if (request.dawgGrant !== undefined) {
+    const { from, to } = request.dawgGrant;
+    return { dawgId: from.id, grant: { kind: "dawg", dawgId: to.id } };
+  }
+  if (request.toolName !== "WebFetch") return null;
+  const url = (request.input as { url?: unknown }).url;
+  if (typeof url !== "string") return null;
+  let host: string;
+  try {
+    host = writtenHost(new URL(url).hostname);
+  } catch {
+    return null;
+  }
+  // Second look: only the one site fetched, never a wildcard a URL may hold ("https://*.co.uk/").
+  if (host.includes("*") || hostProblem(host) !== null) return null;
+  return { dawgId: request.askedBy?.id ?? dawgId, grant: { kind: "host", host } };
 }
 
 function requestIdOf(pending: PendingRequest): string {

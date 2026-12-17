@@ -21,6 +21,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { GROUP_WORDS } from "../dawgs/group-words.ts";
 import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
 import { agentPlacement, agentStatusText } from "../lib/agents.ts";
 import type { SubagentPanelView } from "../state/types.ts";
@@ -158,8 +159,10 @@ export function SubagentPanel(props: SubagentPanelProps) {
 
   const placement = agentPlacement(view.agent);
   const onSend = props.onSend;
-  // Phase 6, milestone 6: a handoff's run is its teammate's, who takes no message from here.
-  const teammate = view.agent.dawg ?? null;
+  // Phase 6, milestone 6: a handoff's run is its teammate's, who takes no message from here; nor
+  // does a group chat's member, whose work this is there (milestone 8).
+  const member = view.agent.member ?? null;
+  const teammate = view.agent.dawg ?? member;
   const replying =
     onSend !== undefined && teammate === null && TAKES_MESSAGES.has(view.agent.status);
   return (
@@ -174,7 +177,11 @@ export function SubagentPanel(props: SubagentPanelProps) {
           aria-keyshortcuts="Escape"
           onClick={props.onClose}
         >
-          {teammate === null ? "Back to the session" : HANDOFF_WORDS.back}
+          {member !== null
+            ? GROUP_WORDS.back
+            : teammate === null
+              ? "Back to the session"
+              : HANDOFF_WORDS.back}
         </Button>
         <div className={panel.heading}>
           <h2 id="subagent-title" className={panel.title} title={view.title}>

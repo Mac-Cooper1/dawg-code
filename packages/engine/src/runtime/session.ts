@@ -3888,8 +3888,10 @@ export class SessionRuntime {
     for (const mention of prompt.mentions) {
       content.push({ type: "text", text: await this.#mentionText(mention) });
     }
-    // MCP resources mentioned as `@server:scheme://…` are read from their servers.
-    const typed = prompt.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
+    // MCP resources mentioned as `@server:scheme://…` are read from their servers. Phase 6,
+    // milestone 13 (second look): only in the person's own words, never in a part they attached
+    // (a review comment's quoted lines, a report quoted to go on from), which is someone else's.
+    const typed = personWords(prompt);
     const signal = AbortSignal.timeout(this.#mcp.mentionTimeoutMs);
     for (const text of await this.#mcp.mentionTexts(
       typed,

@@ -1,5 +1,5 @@
 import type { CommandInfo, SessionId } from "@dawg/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatKeyTaken } from "../app/commands/keymap.ts";
 import { keymapOf } from "../app/commands/keymap-state.ts";
 import { usePlatformOs } from "../app/platform.tsx";
@@ -12,6 +12,7 @@ import { useActions, useAppStore } from "../state/store.ts";
 import type { ImageAttachment, McpOffer, PendingRef } from "../state/types.ts";
 import { Composer } from "./Composer.tsx";
 import { resourceMatches } from "./mcpResources.ts";
+import { QuoteAttachment } from "./QuoteAttachment.tsx";
 
 const NO_IMAGES: readonly ImageAttachment[] = Object.freeze([]);
 const NO_PATHS: readonly string[] = Object.freeze([]);
@@ -31,8 +32,10 @@ export function ComposerContainer(props: {
   sessionId: SessionId;
   /** Phase 6: a chat with a dawg says who the message is for, and has its mode in its header. */
   words?: { label: string; placeholder(answering: PendingRef["kind"] | null): string };
+  /** Phase 6, milestone 8: a group chat's members, for `@`; and no model of its own. */
+  people?: ComponentProps<typeof Composer>["people"];
 }) {
-  const { sessionId, words } = props;
+  const { sessionId, words, people } = props;
   const view = useAppStore((state) => selectComposer(state, sessionId));
   const models = useAppStore((state) => state.models);
   const loadedModelId = useAppStore((state) => state.modelStatus?.modelId ?? null);
@@ -41,6 +44,8 @@ export function ComposerContainer(props: {
   const mentionPaths = useAppStore((state) => state.ui.mentionPaths[sessionId] ?? NO_PATHS);
   // Round 6: failing checks' logs from the header's pull request (pull-request/).
   const logs = useAppStore((state) => state.ui.checkLogs[sessionId] ?? NO_LOGS);
+  // Phase 6, milestone 13 (second look): a run's report attached to go on from.
+  const quote = useAppStore((state) => state.ui.quotes[sessionId]);
   // Round 8 (review): a message-field binding (a null included) takes ⇧Tab from the mode.
   const os = usePlatformOs();
   const cyclesMode = useAppStore((state) => !chatKeyTaken(keymapOf(state, os), SHIFT_TAB));
@@ -117,6 +122,7 @@ export function ComposerContainer(props: {
           : { ...shown, placeholder: words.placeholder(shown.answering?.kind ?? null) }
       }
       {...(words === undefined ? {} : { label: words.label, modeElsewhere: true })}
+      {...(people === undefined ? {} : { people })}
       models={models}
       loadedModelId={loadedModelId}
       canSend={phase === "ready"}
@@ -134,7 +140,8 @@ export function ComposerContainer(props: {
       onInterrupt={() => run(actions.interrupt(sessionId))}
       onSetMode={(mode) => run(actions.setMode(sessionId, mode))}
       onCycleMode={() => run(actions.cycleMode(sessionId))}
-      cyclesMode={cyclesMode}
+      // Milestone 8 (review): a group chat has no mode of its own, and no checkpoints.
+      cyclesMode={cyclesMode && people === undefined}
       onSetModel={(id) => run(actions.setModel(sessionId, id))}
       onSetEffort={(effort) => run(actions.setEffort(sessionId, effort))}
       onCompact={() => run(actions.compact(sessionId))}
@@ -144,12 +151,23 @@ export function ComposerContainer(props: {
         actions.setSettingsPage("models");
         actions.setView("settings");
       }}
-      onRewind={() => run(actions.openRewind(sessionId))}
+      {...(people === undefined ? { onRewind: () => run(actions.openRewind(sessionId)) } : {})}
       pendingWakeup={pendingWakeup}
       onCancelWakeup={(id) => actions.cancelSchedule(sessionId, id)}
       logs={
-        logs.length === 0 ? undefined : (
-          <CheckLogAttachments sessionId={sessionId} logs={logs} disabled={phase === "failed"} />
+        logs.length === 0 && quote === undefined ? undefined : (
+          <>
+            {quote !== undefined && (
+              <QuoteAttachment sessionId={sessionId} quote={quote} disabled={phase === "failed"} />
+            )}
+            {logs.length > 0 && (
+              <CheckLogAttachments
+                sessionId={sessionId}
+                logs={logs}
+                disabled={phase === "failed"}
+              />
+            )}
+          </>
         )
       }
     />

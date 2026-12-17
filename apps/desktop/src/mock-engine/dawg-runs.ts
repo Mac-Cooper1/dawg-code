@@ -54,6 +54,8 @@ export interface MockRunsHost {
   show(dawgId: string, shown: [Dawg["state"], string] | null): void;
   /** Plays steps on a run's session, as the engine plays its sessions'. */
   play(session: MockSession, steps: Step[]): void;
+  /** Milestone 13 (review): a run wrote a line to its dawg's memory, which can be undone. */
+  remember(dawgId: string, sessionId: string, line: string): void;
 }
 
 /** What the roster says of a dawg whose report waits to be read, as the engine says it. */
@@ -302,6 +304,7 @@ export class MockDawgRuns {
         report: { ...emptyReport(report.outcome, null), workMs: minutes(2), ...report },
         read,
       };
+      return run;
     };
     const day = 24 * 60 * 60_000;
     ended(
@@ -323,7 +326,7 @@ export class MockDawgRuns {
       },
       true,
     );
-    ended(
+    const morning = ended(
       ids.rex,
       "Write three lines on what moved in Tally since yesterday.",
       now - minutes(480),
@@ -334,10 +337,17 @@ export class MockDawgRuns {
         tokens: 58_000,
         files: { changed: ["checks/morning-14-dec.md"], more: 0 },
         remembered: ["The notes for 0.9 are checked."],
-        unanswered: ["Run a command: uv run pytest -q"],
+        unanswered: [
+          "Run a command: uv run pytest -q",
+          "Let Rex hand work to Moose? Nobody answered in time, so it went on without.",
+        ],
+        offers: [{ line: 1, dawgId: ids.rex, grant: { kind: "dawg", dawgId: ids.moose } }],
       },
       false,
     );
+    // Review: its transcript can be read, and what it remembered undone.
+    this.#seedTranscript(morning, ["checks/morning-14-dec.md"]);
+    this.#host.remember(ids.rex, morning.session?.id ?? "", "The notes for 0.9 are checked.");
     ended(
       ids.scout,
       "Collect what people asked for in the last month of feedback emails.",
@@ -433,6 +443,94 @@ export class MockDawgRuns {
     }
   }
 
+  /** A seeded run's session: its message, a file read, and its answer, ended. */
+  #seedTranscript(run: MockRun, files: readonly string[]): void {
+    const at = run.info.startedAt ?? run.info.sentAt;
+    const session = this.#newSession(run, at);
+    const turnId = run.turnId as string;
+    session.emit("session.status", { ...WORKING, message: "Working" });
+    session.emit("turn.started", {
+      turnId,
+      prompt: { content: [{ type: "text", text: run.info.asked }], mentions: [] },
+      command: null,
+      dawgRun: run.info.run,
+    });
+    for (const file of files) {
+      const messageId = session.ids.fresh("message");
+      const toolCallId = session.ids.fresh("call");
+      session.emit("message.started", { turnId, messageId });
+      session.emit("message.finished", {
+        turnId,
+        messageId,
+        text: "",
+        reasoning: null,
+        toolCalls: [{ toolCallId, toolName: "Write" }],
+      });
+      session.emit("tool.started", {
+        turnId,
+        messageId,
+        toolCallId,
+        toolName: "Write",
+        input: { file_path: `${session.settings.cwd}/${file}`, content: "…" },
+      });
+      session.emit("tool.finished", {
+        turnId,
+        toolCallId,
+        toolName: "Write",
+        outcome: "success",
+        content: [{ type: "text", text: `The file ${file} has been written.` }],
+        display: null,
+        durationMs: 12,
+      });
+    }
+    const answer = run.info.report?.answer ?? "";
+    const messageId = session.ids.fresh("message");
+    session.emit("message.started", { turnId, messageId });
+    session.emit("message.delta", { turnId, messageId, text: answer });
+    session.emit("message.finished", {
+      turnId,
+      messageId,
+      text: answer,
+      reasoning: null,
+      toolCalls: [],
+    });
+    session.emit("turn.finished", {
+      turnId,
+      stopReason: "completed",
+      finalText: answer,
+      error: null,
+      durationMs: run.info.report?.workMs ?? 0,
+    });
+    session.emit("session.status", IDLE);
+    run.info = { ...run.info, sessionId: session.id };
+  }
+
+  /** A run's own session, open on no connection, read by `session.replay`. */
+  #newSession(run: MockRun, at: number): MockSession {
+    const home = `${this.#host.homeDir}/.dawg/dawgs/${run.info.dawgId}/home`;
+    const session = new MockSession(
+      {
+        id: `run-${run.info.runId.slice(2)}`,
+        settings: {
+          title: null,
+          cwd: home,
+          projectDir: home,
+          mode: "default",
+          model: MOCK_DEFAULT_MODEL_ID,
+          effort: null,
+          archived: false,
+          additionalDirectories: [],
+        },
+        createdAt: at,
+      },
+      { clock: this.#host.clock, onTurnEnded: () => {} },
+    );
+    run.session = session;
+    run.turnId = session.ids.fresh("turn");
+    this.#sessions.set(session.id, run);
+    return session;
+  }
+
   // Running ----------------------------------------------------------------------------------------
 
   #queue(
@@ -490,30 +588,10 @@ export class MockDawgRuns {
 
   #start(run: MockRun): void {
     const now = this.#host.now();
-    const home = `${this.#host.homeDir}/.dawg/dawgs/${run.info.dawgId}/home`;
-    const session = new MockSession(
-      {
-        id: `run-${run.info.runId.slice(2)}`,
-        settings: {
-          title: null,
-          cwd: home,
-          projectDir: home,
-          mode: "default",
-          model: MOCK_DEFAULT_MODEL_ID,
-          effort: null,
-          archived: false,
-          additionalDirectories: [],
-        },
-        createdAt: now,
-      },
-      { clock: this.#host.clock, onTurnEnded: () => {} },
-    );
-    run.session = session;
-    run.turnId = session.ids.fresh("turn");
-    this.#sessions.set(session.id, run);
+    const session = this.#newSession(run, now);
     session.emit("session.status", { ...WORKING, message: "Working" });
     session.emit("turn.started", {
-      turnId: run.turnId,
+      turnId: run.turnId as string,
       prompt: { content: [{ type: "text", text: run.info.asked }], mentions: [] },
       command: null,
       dawgRun: run.info.run,
@@ -689,6 +767,8 @@ export class MockDawgRuns {
           reasoning: null,
           toolCalls: [],
         });
+        // Review: what it remembered is in its dawg's memory, and can be undone from its report.
+        for (const line of remembered) this.#host.remember(run.info.dawgId, session.id, line);
         this.#end(run, {
           ...emptyReport("finished", null),
           answer: text,

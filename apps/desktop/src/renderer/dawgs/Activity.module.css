@@ -469,3 +469,46 @@
   display: flex;
   flex-direction: column;
 }
+
+/* Review (the approved design): a remembered line with Undo; an unanswered one with its grant. */
+.lineRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.lineRow .line {
+  flex: 1;
+  min-width: 0;
+}
+
+.line[data-undone="true"] {
+  text-decoration: line-through;
+  color: var(--ink-3);
+}
+
+.lineBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.offer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.given {
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.problem {
+  font-size: var(--text-xs);
+  color: var(--red);
+}

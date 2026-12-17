@@ -74,11 +74,6 @@ type Reach =
   | { internal: string }
   /** Phase 6: a method the window has no use for, and why. Others use it. */
   | { notByTheWindow: string }
-  /**
-   * Phase 6, milestone 7: a group chat's method, which the engine and the mock engine answer and
-   * the tab reaches from milestone 8, when the group chat's page is built.
-   */
-  | { groupChatPage: string }
   | { wire: WirePath[]; registry?: RegistryPath[]; components?: ComponentPath[] };
 
 // --- Engine states the actions need --------------------------------------------------------------
@@ -185,6 +180,40 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAE=";
 /** The mockup's team of five. */
 function team(engine: FakeEngine): void {
   engine.startWithTeam("five");
+}
+
+/** Milestone 8: the team, and a group chat of three of them. */
+const RELEASE = "g-00000001";
+function withRelease(engine: FakeEngine): void {
+  team(engine);
+  engine.addGroup({ id: RELEASE, members: [REX, "d-scout000", "d-biscuit0"] });
+}
+
+function pausedRelease(engine: FakeEngine): void {
+  team(engine);
+  const pause = { limit: "rounds" as const, count: 3 };
+  engine.addGroup({
+    id: RELEASE,
+    members: [REX, "d-scout000", "d-biscuit0"],
+    state: "paused",
+    pause,
+  });
+}
+
+/** Milestone 8: "New group chat", filled in and started. */
+async function makeRelease(actions: AppActions): Promise<void> {
+  actions.newGroup();
+  actions.changeNewGroup({ name: "Release 0.9" });
+  for (const id of [REX, "d-scout000", "d-biscuit0"]) actions.pickGroupMember(id);
+  await actions.makeGroup();
+}
+
+/** Milestone 8: a group chat's row clicked; its page opens its conversation. */
+async function openRelease(actions: AppActions): Promise<void> {
+  await vi.waitFor(() =>
+    expect(currentStore?.getState().dawgs.groups.groups[RELEASE]).toBeDefined(),
+  );
+  actions.openGroup(RELEASE);
 }
 
 /** A dawg made from a starting role, with a picture of the person's own when one is given. */
@@ -1298,14 +1327,21 @@ const REACH: Record<MethodName, Reach> = {
   "dawg.setSettings": {
     wire: [
       { action: "moveDawg", setup: team, call: (a) => a.moveDawg(REX, 2) },
-      // Milestone 13: "Pause all", from the roster, All dawgs, Settings and the palette.
+      // Milestone 13: "Pause all", from the roster, All dawgs, Settings and the palette; the
+      // default limits from Settings → Dawgs.
       { action: "setPauseAll", setup: team, call: (a) => a.setPauseAll(true) },
+      {
+        action: "setDawgDefaults",
+        setup: team,
+        call: (a) => a.setDawgDefaults({ runsPerDay: 20 }),
+      },
     ],
     components: [
       { file: "dawgs/Roster.tsx", action: "moveDawg" },
       { file: "dawgs/Roster.tsx", action: "setPauseAll" },
       { file: "dawgs/AllDawgs.tsx", action: "setPauseAll" },
       { file: "settings/DawgsPage.tsx", action: "setPauseAll" },
+      { file: "settings/DawgsPage.tsx", action: "setDawgDefaults" },
     ],
   },
   "dawg.setPicture": {
@@ -1454,13 +1490,43 @@ const REACH: Record<MethodName, Reach> = {
       { file: "dawgs/ImportDawg.tsx", action: "importDawg" },
     ],
   },
-  // Phase 6, milestone 7: group chats, in the engine; the tab's page is milestone 8's.
-  "dawg.group.list": { groupChatPage: "The roster's group chats come with dawg.watch." },
-  "dawg.group.create": { groupChatPage: "New group chat." },
-  "dawg.group.update": { groupChatPage: "The header's menu: members, lead, limits." },
-  "dawg.group.delete": { groupChatPage: "The header's menu: delete." },
-  "dawg.group.open": { groupChatPage: "A click on a group chat's row." },
-  "dawg.group.continue": { groupChatPage: "The pause line's Continue." },
+  // Phase 6, milestone 8: group chats in the tab.
+  "dawg.group.list": {
+    notByTheWindow: "The roster's group chats come with dawg.watch, as the dawgs do.",
+  },
+  "dawg.group.create": {
+    wire: [{ action: "makeGroup", setup: team, call: makeRelease }],
+    components: [{ file: "dawgs/NewGroup.tsx", action: "makeGroup" }],
+  },
+  "dawg.group.update": {
+    wire: [
+      {
+        action: "changeGroup",
+        setup: withRelease,
+        call: (a) => a.changeGroup(RELEASE, { kind: "lead", dawgId: "d-scout000" }),
+      },
+      {
+        action: "changeGroup",
+        setup: withRelease,
+        call: (a) => a.changeGroup(RELEASE, { kind: "add", dawgId: "d-moose000" }),
+      },
+    ],
+    components: [{ file: "dawgs/GroupPage.tsx", action: "changeGroup" }],
+  },
+  "dawg.group.delete": {
+    wire: [{ action: "deleteGroup", setup: withRelease, call: (a) => a.deleteGroup(RELEASE) }],
+    components: [{ file: "dawgs/GroupPage.tsx", action: "deleteGroup" }],
+  },
+  "dawg.group.open": {
+    wire: [{ action: "openGroup", setup: withRelease, call: openRelease }],
+    components: [{ file: "dawgs/GroupRows.tsx", action: "openGroup" }],
+  },
+  "dawg.group.continue": {
+    wire: [
+      { action: "continueGroup", setup: pausedRelease, call: (a) => a.continueGroup(RELEASE) },
+    ],
+    components: [{ file: "transcript/GroupMessage.tsx", action: "continueGroup" }],
+  },
 };
 
 // --- Runtime harness -----------------------------------------------------------------------------
@@ -1607,20 +1673,15 @@ describe("every request is reachable from the UI", () => {
     }
   });
 
-  it("leaves only the group chats' methods to their page (milestone 8)", () => {
-    const later = Object.entries(REACH).filter(([, reach]) => "groupChatPage" in reach);
-    expect(
-      later.map(([method]) => method).every((method) => method.startsWith("dawg.group.")),
-    ).toBe(true);
-    expect(later).toHaveLength(6);
-  });
-
-  it("leaves out only the roster's list, which the window watches instead, and sending (milestone 14)", async () => {
+  it("leaves out only the roster's lists, which the window watches instead, and sending (milestone 14)", async () => {
     const unused = Object.entries(REACH).filter(([, reach]) => "notByTheWindow" in reach);
-    expect(unused.map(([method]) => method)).toEqual(["dawg.list", "dawg.send"]);
-    const { engine } = await started(team);
+    expect(unused.map(([method]) => method)).toEqual(["dawg.list", "dawg.send", "dawg.group.list"]);
+    const { engine, store } = await started(withRelease);
     expect(engine.callsOf("dawg.list")).toEqual([]);
+    expect(engine.callsOf("dawg.group.list")).toEqual([]);
     expect(engine.callsOf("dawg.watch")).toHaveLength(1);
+    // Milestone 8: the group chats come with it.
+    await vi.waitFor(() => expect(store.getState().dawgs.groups.made).toEqual([RELEASE]));
   });
 
   it("sends the internal methods by itself when it starts and opens a session", async () => {

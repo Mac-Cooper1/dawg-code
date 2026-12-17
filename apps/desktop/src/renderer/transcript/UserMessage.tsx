@@ -1,10 +1,12 @@
 import { memo } from "react";
+import { GROUP_WORDS } from "../dawgs/group-words.ts";
 import { displayPath } from "../lib/format.ts";
 import { withInlineCode } from "../markdown/index.ts";
 import type { UserMessageItem } from "../state/types.ts";
 import { Chip } from "../ui/index.ts";
 import { Divider } from "./Divider.tsx";
 import type { TranscriptEnv } from "./env.ts";
+import { GroupLines } from "./GroupMessage.tsx";
 import { OriginMessage } from "./OriginMessage.tsx";
 import { SentMessage } from "./SentMessage.tsx";
 import { TeammateMessage } from "./TeammateMessage.tsx";
@@ -37,6 +39,9 @@ export const UserMessage = memo(function UserMessage({
   if (item.fromDawg !== undefined) return <TeammateMessage item={item} from={item.fromDawg} />;
   // Milestone 13: a run's message sent from elsewhere, never the person's own in a chat.
   if (item.sentFrom !== undefined) return <SentMessage item={item} />;
+  // Phase 6, milestone 8: Continue after a group chat's pause; a member's turn in its session.
+  if (item.continued) return <Divider text={GROUP_WORDS.continued} />;
+  if (item.inGroup !== undefined) return <GroupLines item={item} group={item.inGroup} />;
   const images = item.images.filter((image) => image.mediaType.startsWith("image/"));
   return (
     <article className={styles.message} aria-label="Your message">

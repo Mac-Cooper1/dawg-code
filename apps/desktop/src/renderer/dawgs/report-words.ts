@@ -55,6 +55,23 @@ export const REPORT_WORDS = {
   sent: "Sent from elsewhere",
   sentLong: "Sent from elsewhere: the command line, a program, or a coding session",
   sentFirst: "This was sent from elsewhere, not typed in a chat",
+  /** Review: a run's first message by what started it, never as typed in a chat. */
+  sentBy: (cause: DawgRunInfo["run"]["cause"]) =>
+    cause === "job"
+      ? "From a job"
+      : cause === "trigger"
+        ? "From a trigger"
+        : cause === "handoff"
+          ? "Handed over by a teammate"
+          : "Sent from elsewhere",
+  sentFirstBy: (cause: DawgRunInfo["run"]["cause"]) =>
+    cause === "job"
+      ? "This came from a job, not typed in a chat"
+      : cause === "trigger"
+        ? "This came from a trigger, not typed in a chat"
+        : cause === "handoff"
+          ? "This was handed over by a teammate, not typed in a chat"
+          : "This was sent from elsewhere, not typed in a chat",
   fromDawg: (name: string) => `From ${name}`,
   handedOver: (name: string) => `Handed over by ${name}`,
   job: "Job",
@@ -64,6 +81,37 @@ export const REPORT_WORDS = {
   ran: (day: string, from: string, to: string) => `${day}, ${from} to ${to}`,
   workDone: (minutes: string) => `${minutes} of work`,
   tokens: (count: string) => `${count} tokens`,
+  /** Review (the approved design): against its limits, "6 min of work, of its 30". */
+  workOf: (minutes: string, limit: number) => `${minutes} of work, of its ${limit}`,
+  tokensOf: (count: string, limit: string) => `${count} tokens, of ${limit}`,
+  limitOf: (limit: number) => `its limit is ${limit} min of work`,
+  continueInChat: "Continue in chat",
+  /** The words put in a new chat's message field, for the person to go on from. */
+  /** Second look: a report attached to a new chat, in its block above the message field. */
+  quoteLabel: (day: string, time: string) =>
+    `The report of the run of ${String(day).toLowerCase()} at ${time}`,
+  quoteRemove: "Take the report off this message",
+  quoteGoes: "It goes with your message, as the report's own words, not yours.",
+  /** The text that goes, attached: the report's answer, quoted. */
+  quoteText: (day: string, time: string, title: string, answer: string | null) => {
+    const about = `The report of the run of ${String(day).toLowerCase()} at ${time}, “${title}”`;
+    if (answer === null) return `${about}. It left no answer.`;
+    const quoted = String(answer)
+      .split("\n")
+      .map((line) => `> ${line}`)
+      .join("\n");
+    return `${about}:\n\n${quoted}`;
+  },
+  undo: "Undo",
+  rememberAgain: "Remember it",
+  undoLine: (line: string) => `Undo: ${line}`,
+  rememberLine: (line: string) => `Remember it again: ${line}`,
+  /** Review (the approved design): what would let it through from now on, from the card. */
+  offerDawg: (from: string, to: string) => `Let ${from} hand work to ${to} from now on`,
+  offerHost: (name: string, host: string) => `Let ${name} open ${host} from now on`,
+  givenDawg: (from: string, to: string) => `${from} may hand work to ${to} now.`,
+  givenHost: (name: string, host: string) => `${name} may open ${host} now.`,
+  notGiven: (why: string) => `Not given: ${why}`,
   workingSince: (time: string) => `Working since ${time}`,
   waiting: "Waiting on you. Time waiting does not count.",
   inLine: (time: string, name: string) =>
@@ -101,6 +149,11 @@ export const REPORT_WORDS = {
   muted: "Notifications muted",
 
   // Pause all. ------------------------------------------------------------------------------------
+  /** Review: said in a notice, wherever it was asked from. */
+  pauseFailed: (why: string) => `“Pause all” could not be changed. ${why}`,
+  /** Review: the Dawgs settings cannot be read, so the engine runs nothing alone. */
+  settingsProblem: "Nothing runs with nobody watching",
+  settingsProblemShort: "The Dawgs settings cannot be read",
   pauseAll: "Pause all",
   resumeAll: "Resume all",
   pauseAllDawgs: "Pause all dawgs",

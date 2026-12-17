@@ -61,6 +61,7 @@ export function initialAppState(
       drafts: {},
       attachments: {},
       checkLogs: {},
+      quotes: {},
       mentionPaths: {},
       queues: {},
       draftImagesNotKept: {},

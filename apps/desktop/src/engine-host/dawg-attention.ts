@@ -15,11 +15,12 @@ import {
   createClient,
   createMemoryTransportPair,
   type Dawg,
+  type DawgGroup,
   type DawgRunInfo,
   type RosterEvent,
   type Transport,
 } from "@dawg/protocol";
-import { DAWG_NOTICE_WORDS, type DawgNotice } from "../shared/dawg-notices.ts";
+import { DAWG_NOTICE_WORDS, type DawgNotice, DawgNoticeSchema } from "../shared/dawg-notices.ts";
 import type { HostToMain } from "../shared/engine-host-messages.ts";
 
 export interface DawgAttentionOptions {
@@ -104,15 +105,38 @@ export function noticeOfNeed(dawg: Pick<Dawg, "id" | "name">, waiting: string | 
   };
 }
 
+/** Review: runs whose status is kept, at most; more than any dawg-code has at work or in reports. */
+export const KEPT_STATUSES = 2000;
+
 export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
   const [clientEnd, engineEnd] = createMemoryTransportPair();
   options.connect(engineEnd);
   const client = createClient(clientEnd, { timeoutMs: 0 });
   /** Each dawg as last told: its name and whether it needs the person. */
   const dawgs = new Map<string, { name: string; needs: boolean }>();
-  /** Each run's status as last told, and the run of each dawg that waits on the person. */
+  /**
+   * Each run's status as last told, the latest `KEPT_STATUSES` of them (review: not for ever), and
+   * the run of each dawg that waits on the person.
+   */
   const statuses = new Map<string, DawgRunInfo["status"]>();
+  const keep = (runId: string, status: DawgRunInfo["status"]) => {
+    statuses.delete(runId);
+    statuses.set(runId, status);
+    for (const oldest of statuses.keys()) {
+      if (statuses.size <= KEPT_STATUSES) break;
+      statuses.delete(oldest);
+    }
+  };
   const waiting = new Map<string, string>();
+  /**
+   * Merge with group chats: each group chat that waits on the person, with the dawg whose ask it
+   * is when one is, so the badge counts as the Dawgs switch does (renderer/state/dawgs.ts).
+   */
+  const groups = new Map<string, { asking: string | null }>();
+  const keepGroup = (group: DawgGroup) => {
+    if (group.state === "needs-you") groups.set(group.id, { asking: group.asking?.id ?? null });
+    else groups.delete(group.id);
+  };
   let started = false;
   let closed = false;
   let told = -1;
@@ -120,13 +144,24 @@ export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
   const early: RosterEvent[] = [];
 
   const tellCount = () => {
-    const count = Math.min([...dawgs.values()].filter(({ needs }) => needs).length, 9999);
+    const needing = new Set([...dawgs].flatMap(([id, { needs }]) => (needs ? [id] : [])));
+    // A dawg's ask in a group chat is one need, counted once.
+    const asked = [...groups.values()].filter(
+      ({ asking }) => asking === null || !needing.has(asking),
+    );
+    const count = Math.min(needing.size + asked.length, 9999);
     if (count === told || closed) return;
     told = count;
     options.send({ type: "dawg-attention", count });
   };
   const notify = (notice: DawgNotice | null) => {
-    if (notice !== null && !closed) options.send({ type: "dawg-notice", ...notice });
+    if (notice === null || closed) return;
+    // Review: checked as main will check it, so none is dropped there without a word.
+    if (!DawgNoticeSchema.safeParse(notice).success) {
+      options.log(`A notification for ${notice.dawgId} was not sent: it is not one main takes.`);
+      return;
+    }
+    options.send({ type: "dawg-notice", ...notice });
   };
 
   const heard = (event: RosterEvent) => {
@@ -140,10 +175,22 @@ export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
       tellCount();
       return;
     }
+    if (event.event === "dawg.group.removed") {
+      groups.delete(event.payload.groupId);
+      tellCount();
+      return;
+    }
+    if (event.event === "dawg.group.updated") {
+      const { group } = event.payload;
+      if (group === null) groups.delete(event.payload.groupId);
+      else keepGroup(group);
+      tellCount();
+      return;
+    }
     if (event.event === "dawg.run.updated") {
       const { run } = event.payload;
       const before = statuses.get(run.runId);
-      statuses.set(run.runId, run.status);
+      keep(run.runId, run.status);
       if (run.status === "waiting") waiting.set(run.dawgId, run.runId);
       else if (waiting.get(run.dawgId) === run.runId) waiting.delete(run.dawgId);
       // Told once, as it ends: a mark of it read later says nothing.
@@ -180,6 +227,7 @@ export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
     for (const dawg of list.dawgs) {
       dawgs.set(dawg.id, { name: dawg.name, needs: dawg.state === "needs-you" });
     }
+    for (const group of list.groups?.groups ?? []) keepGroup(group);
     started = true;
     tellCount();
     // What came after the list: what is older than it was in it already.
@@ -187,6 +235,8 @@ export function watchDawgs(options: DawgAttentionOptions): DawgAttention {
       const seq = event.payload.seq;
       const dawgId = "dawgId" in event.payload ? event.payload.dawgId : null;
       if (dawgId !== null && seq <= (list.lastSeqs[dawgId] ?? 0)) continue;
+      const groupId = "groupId" in event.payload ? event.payload.groupId : null;
+      if (groupId !== null && seq <= (list.groupLastSeqs?.[groupId] ?? 0)) continue;
       heard(event);
     }
   })().catch((error: unknown) => {

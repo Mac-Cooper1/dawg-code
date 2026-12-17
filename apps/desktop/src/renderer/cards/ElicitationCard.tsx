@@ -17,6 +17,7 @@ import {
   type ElicitationContent,
   type ElicitationField,
   elicitationFieldIssue,
+  visibleLine,
 } from "@dawg/protocol";
 import {
   type FormEvent,
@@ -33,6 +34,7 @@ import { agentTitle } from "../lib/agents.ts";
 import type { ElicitationAnswer, ElicitationItem } from "../state/types.ts";
 import type { TranscriptEnv } from "../transcript/env.ts";
 import { Button, Icon } from "../ui/index.ts";
+import { AskedBy } from "./AskedBy.tsx";
 import styles from "./DecisionCard.module.css";
 import { DecisionFrame, DecisionRecord, useFocusOnAppear } from "./DecisionFrame.tsx";
 import own from "./ElicitationCard.module.css";
@@ -104,18 +106,35 @@ function labelOf(field: ElicitationField): string {
   return field.title ?? field.name;
 }
 
+/**
+ * Who asks, in words: a subagent's type and its task ("booker agent: Book a table"), or, for a
+ * dawg's (milestone 8: a group chat's member, or a teammate's run), its name. The task is the
+ * model's words, written out so nothing in it hides or reorders the line.
+ */
+function askerTitle(agent: NonNullable<ElicitationItem["agent"]>): string {
+  if (agent.agentType === "dawg") return agent.agentId;
+  return agentTitle({ ...agent, description: visibleLine(agent.description, 200) });
+}
+
 /** The card's accessible name: its heading, and which agent's call asks when one does. */
 function cardLabel(heading: string, item: ElicitationItem): string {
-  return item.agent ? `${heading} for the ${agentTitle(item.agent)}` : heading;
+  if (!item.agent) return heading;
+  if (item.agent.agentType === "dawg") return `${heading}, asked by ${askerTitle(item.agent)}`;
+  return `${heading} for the ${askerTitle(item.agent)}`;
 }
 
 /** "Asked by the booker agent: Book a table", for a request a subagent's call caused. */
 function AgentLine({ item }: { item: ElicitationItem }) {
   if (!item.agent) return null;
+  // Milestone 8: a dawg's, by its name and picture, as its questions and plans have it.
+  if (item.agent.agentType === "dawg") {
+    const { agentId, description } = item.agent;
+    return <AskedBy dawg={{ id: null, name: agentId }} detail={visibleLine(description, 200)} />;
+  }
   return (
     <p className={styles.agent}>
       <span className="vh">Asked by </span>
-      {agentTitle(item.agent)}
+      {askerTitle(item.agent)}
     </p>
   );
 }
@@ -704,7 +723,7 @@ export const ElicitationCard = memo(function ElicitationCard({
         icon={action === "accept" ? "check" : action === "decline" ? "close" : "clock"}
         text={
           item.agent
-            ? `${elicitationRecord(item)} · ${agentTitle(item.agent)}`
+            ? `${elicitationRecord(item)} · ${askerTitle(item.agent)}`
             : elicitationRecord(item)
         }
         shown={shownAgain}

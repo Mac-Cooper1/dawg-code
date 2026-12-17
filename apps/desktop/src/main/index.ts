@@ -41,7 +41,7 @@ import type { MainToHost } from "../shared/engine-host-messages.ts";
 import { appLocation, appUrl, describeRefusedSender, isTrustedSender } from "./app-url.ts";
 import { checkConfigFile } from "./config-files.ts";
 import { dawgFolderTest } from "./dawg-folders.ts";
-import { tellOfDawgs } from "./dawg-notices.ts";
+import { dawgsForNotice, tellOfDawgs } from "./dawg-notices.ts";
 import { createDawgTrash } from "./dawg-trash.ts";
 import { compatReportSource } from "./diagnostics/compat-report.ts";
 import { startLocalCrashReports } from "./diagnostics/crash.ts";
@@ -664,16 +664,7 @@ async function openDawgInMainWindow(dawgId: string, runId: string | null): Promi
   }
   try {
     const saved = await windowState.load("main");
-    const dawgs = {
-      chatOwners: {},
-      ...saved.dawgs,
-      shown: true,
-      dawgId,
-      page: runId === null ? "chat" : "activity",
-      chatId: null,
-      ...(runId === null ? {} : { runId }),
-    };
-    await windowState.save("main", { ...saved, dawgs });
+    await windowState.save("main", { ...saved, dawgs: dawgsForNotice(saved.dawgs, dawgId, runId) });
   } catch (error) {
     log(
       `Could not choose the dawg for the new window: ${error instanceof Error ? error.message : String(error)}`,

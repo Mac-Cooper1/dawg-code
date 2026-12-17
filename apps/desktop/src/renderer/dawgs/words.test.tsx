@@ -7,6 +7,7 @@
 import { act, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { DAWG_NOTICE_WORDS } from "../../shared/dawg-notices.ts";
+import { GROUP_WORDS } from "./group-words.ts";
 import { HANDOFF_WORDS } from "./handoff-words.ts";
 import { JOB_WORDS } from "./job-words.ts";
 import { LIMIT_WORDS, OUTCOME_WORDS, REPORT_WORDS, STATUS_WORDS } from "./report-words.ts";
@@ -65,6 +66,8 @@ describe("the words of the Dawgs tab", () => {
       ...allWords(STATUS_WORDS),
       ...allWords(LIMIT_WORDS),
       ...allWords(DAWG_NOTICE_WORDS),
+      // Milestone 8: the words of group chats.
+      ...allWords(GROUP_WORDS),
       // Milestone 15: jobs, and the card that makes one.
       ...allWords(JOB_WORDS),
     ];
@@ -132,6 +135,41 @@ describe("the words of the Dawgs tab", () => {
         at === -1 ? null : `${index}: ${text.slice(Math.max(0, at - 80), at + 40)}`,
       ).toBeNull();
     }
+  });
+
+  // Milestone 8: New's menu, "New group chat", a group chat talking, its menu and `@`.
+  it("say neither in a group chat", { timeout: 30_000 }, async () => {
+    const { store, user } = await dawgsWindow("light", "five");
+    const { actions } = store.getState();
+    const seen: string[] = [];
+    await user.click(screen.getByRole("button", { name: "New" }));
+    seen.push(pageWords());
+    await user.keyboard("{Escape}");
+    act(() => actions.newGroup());
+    act(() => actions.changeNewGroup({ name: "Release 0.9" }));
+    for (const id of ["d-rex00000", "d-scout000", "d-biscuit0"]) {
+      act(() => actions.pickGroupMember(id));
+    }
+    seen.push(pageWords());
+    await act(async () => actions.makeGroup());
+    await screen.findByRole("heading", { name: "Release 0.9 is ready" }, SLOW);
+    seen.push(pageWords());
+    const field = screen.getByRole("textbox", { name: "Message to Release 0.9" });
+    await user.type(field, "What could trip people up?{Enter}");
+    await screen.findByText("Bringing it together: we looked at it, and it is ready.", {}, SLOW);
+    seen.push(pageWords());
+    await user.type(field, "@");
+    seen.push(pageWords());
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: /^Release 0\.9: 3 dawgs/ }));
+    seen.push(pageWords());
+    await user.keyboard("{Escape}");
+    await user.click(
+      screen.getAllByRole("button", { name: "Show Scout’s work" })[0] as HTMLElement,
+    );
+    await screen.findByRole("heading", { name: "Scout’s work in Release 0.9" }, SLOW);
+    seen.push(pageWords());
+    for (const text of seen) expect(text.match(FORBIDDEN)?.[0] ?? null).toBeNull();
   });
 
   // Milestone 15: a dawg's jobs, changing one's schedule, deleting one, and the card in a chat.

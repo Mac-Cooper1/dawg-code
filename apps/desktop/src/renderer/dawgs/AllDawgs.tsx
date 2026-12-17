@@ -76,7 +76,17 @@ export function AllDawgs() {
 
 function Headline(props: { entries: readonly RosterEntry[] }) {
   const pausedAll = useAppStore((state) => state.dawgs.activity.pauseAll === true);
+  const settingsProblem = useAppStore((state) => state.dawgs.activity.settingsProblem);
   const team = props.entries.flatMap((entry) => (entry.kind === "dawg" ? [entry.dawg] : []));
+  // Review: settings the engine cannot read hold every run back, as "Pause all" would.
+  if (settingsProblem !== null) {
+    return (
+      <div className={styles.say}>
+        <h2 className={styles.headline}>{REPORT_WORDS.settingsProblem}</h2>
+        <p className={styles.sub}>{settingsProblem}</p>
+      </div>
+    );
+  }
   // Milestone 13: under "Pause all", that first, and whose question stays open.
   if (pausedAll) {
     const asking = team.filter(({ state }) => state === "needs-you").map(({ name }) => name);

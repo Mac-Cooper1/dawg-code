@@ -7,6 +7,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { THEMES } from "../test/render.tsx";
+import { REPORT_WORDS } from "./report-words.ts";
 import { dawgsWindow } from "./testing.tsx";
 
 const REX = "d-rex00000";
@@ -99,6 +100,52 @@ describe.each(THEMES)("the Activity view (%s)", (theme) => {
     expect(screen.getByRole("region", { name: "Report: Finished" })).toBeInTheDocument();
   });
 
+  it("acts from the card: a grant for what nobody answered, Undo, and a chat to go on", async () => {
+    const { store, user } = await dawgsWindow(theme, "alone");
+    await act(async () => store.getState().actions.openDawg(REX, "activity"));
+    const list = await screen.findByRole("navigation", { name: "Rex’s runs" });
+    await user.click(within(list).getByRole("button", { name: /Write three lines on what moved/ }));
+    const card = await screen.findByRole("region", { name: "Report: Needs you" });
+    // Its figures against its limits.
+    expect(main()).toHaveTextContent(/2 min of work, of its 30 · 58K tokens, of 2M/);
+
+    // The grant that would have let it hand work to Moose, given from the card.
+    await user.click(
+      within(card).getByRole("button", { name: "Let Rex hand work to Moose from now on" }),
+    );
+    await within(card).findByText("Rex may hand work to Moose now.");
+    expect(store.getState().dawgs.details[REX]?.grants?.dawgs).toContain(MOOSE);
+
+    // What it remembered, undone and put back.
+    const undo = await within(card).findByRole("button", {
+      name: "Undo: The notes for 0.9 are checked.",
+    });
+    await user.click(undo);
+    await within(card).findByRole("button", {
+      name: "Remember it again: The notes for 0.9 are checked.",
+    });
+
+    // A chat to go on from it, with the report attached to its next message (second look): not
+    // in the message field, where it would be sent as the person's own words.
+    await user.click(screen.getByRole("button", { name: "Continue in chat" }));
+    let chatId = "";
+    await waitFor(() => {
+      const { place } = store.getState().layout.dawgs;
+      expect(place.kind === "dawg" && place.page).toBe("chat");
+      chatId = place.kind === "dawg" ? (place.chatId ?? "") : "";
+      expect(chatId).not.toBe(store.getState().dawgs.mainChats[REX]);
+      expect(store.getState().ui.quotes[chatId]?.text).toContain(
+        "> Moved: the notes for 0.9 are written and checked.",
+      );
+    });
+    expect(store.getState().ui.drafts[chatId] ?? "").toBe("");
+    const attached = await screen.findByRole("region", { name: /^The report of the run of / });
+    expect(attached).toHaveTextContent("Moved: the notes for 0.9 are written and checked.");
+    expect(attached).toHaveTextContent(REPORT_WORDS.quoteGoes);
+    await user.click(within(attached).getByRole("button", { name: REPORT_WORDS.quoteRemove }));
+    expect(store.getState().ui.quotes[chatId]).toBeUndefined();
+  });
+
   it("stops a run at work, and the report says the person stopped it", async () => {
     const { store, user } = await dawgsWindow(theme, "alone");
     await act(async () => store.getState().actions.openDawg(REX, "activity"));
@@ -109,5 +156,25 @@ describe.each(THEMES)("the Activity view (%s)", (theme) => {
     const card = await screen.findByRole("region", { name: "Report: Stopped" });
     expect(card).toHaveTextContent("The person stopped it.");
     expect(runs("Rex")).toBeInTheDocument();
+  });
+});
+
+describe("a run's title (review)", () => {
+  it("is cut whole characters at a time", async () => {
+    const { titleOf } = await import("./run-format.ts");
+    const run = (asked: string) => ({ asked }) as Parameters<typeof titleOf>[0];
+    const title = titleOf(run("👨‍👩‍👧‍👦".repeat(250)));
+    expect([...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(title)]).toHaveLength(
+      200,
+    );
+    expect(title.endsWith("👨‍👩‍👧‍👦…")).toBe(true);
+    expect(titleOf(run("\n  Short.\nMore."))).toBe("Short.");
+  });
+
+  it("says what started a message that nobody typed in a chat", async () => {
+    const { REPORT_WORDS } = await import("./report-words.ts");
+    expect(REPORT_WORDS.sentBy("send")).toBe("Sent from elsewhere");
+    expect(REPORT_WORDS.sentBy("job")).toBe("From a job");
+    expect(REPORT_WORDS.sentBy("trigger")).toBe("From a trigger");
   });
 });

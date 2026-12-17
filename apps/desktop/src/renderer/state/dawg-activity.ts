@@ -8,13 +8,19 @@
  * - A run shown in Activity is read (`session.replay`) from where the last read stopped, live while
  *   it works: each change of the run, or of its dawg's line on the roster, reads on, and so does a
  *   look every `RUN_LOOK_MS` while it is at work.
- * - A report is unread until the person sees it here: a run that ended and shows is marked read
- *   (`dawg.markRead`), in every window.
+ * - A report is unread until the person sees it here: a run they open, or one that shows while the
+ *   window is in front and focused, is marked read (`dawg.markRead`), in every window. Review: one
+ *   that shows while nobody looks stays unread until they do.
+ * - "Pause all", the default limits and whether the Dawgs settings can be read are read at each
+ *   connect, when the window comes forward and every `SETTINGS_LOOK_MS` while it shows, so a change
+ *   another process made is followed (review). With settings that cannot be read the engine runs
+ *   nothing alone, which the window says where "Pause all" is.
  * - Its asks are answered here, by the run's session (`permission.respond`), from this window
  *   though no connection opened it. Only the person answers.
  * - Every text of a report is a model's: shown written out, never followed.
  */
 import type {
+  DawgRunBudgets,
   DawgRunInfo,
   MethodName,
   MethodParams,
@@ -50,8 +56,10 @@ export interface ActivityState {
   transcripts: Readonly<Record<SessionId, RunTranscript>>;
   /** "Pause all", as the engine last said; null before it was read. */
   pauseAll: boolean | null;
-  /** Why "Pause all" could not be changed, in the engine's words. */
-  pauseProblem: string | null;
+  /** Review: why the Dawgs settings cannot be read, in the engine's words; nothing runs alone. */
+  settingsProblem: string | null;
+  /** The default limits on runs, as the settings give them; null before they were read. */
+  defaults: DawgRunBudgets | null;
 }
 
 export const NO_ACTIVITY: ActivityState = {
@@ -59,8 +67,12 @@ export const NO_ACTIVITY: ActivityState = {
   open: {},
   transcripts: {},
   pauseAll: null,
-  pauseProblem: null,
+  settingsProblem: null,
+  defaults: null,
 };
+
+/** How often the Dawgs settings are read again while the window shows. */
+export const SETTINGS_LOOK_MS = 5000;
 
 /** How often a run at work that shows is read on, between the events that say it moved. */
 export const RUN_LOOK_MS = 1500;
@@ -173,6 +185,10 @@ export interface ActivityDeps {
   /** The dawg whose page shows, with its view, or null. */
   shown(): { dawgId: string; page: string } | null;
   notice(text: string): void;
+  /** Review: whether the person can see the window now: in front, focused and not hidden. */
+  looking(): boolean;
+  /** Its words for "Pause all" that could not be changed. */
+  pauseFailed(why: string): string;
 }
 
 export interface ActivityActions {
@@ -194,8 +210,10 @@ export interface ActivityRuntime {
   /** A page of the dawg shows: what it needs is read. */
   follow(): void;
   heard(event: RosterEvent): void;
-  /** The engine is back: lists are read again where they show. */
-  reconnected(pauseAll: boolean | null): void;
+  /** The engine is back: lists are read again where they show; the settings as read then. */
+  reconnected(settings: MethodResult<"dawg.settings"> | null): void;
+  /** Review: reads the Dawgs settings again: the window came forward, or a while went by. */
+  readSettings(): Promise<void>;
   dispose(): void;
 }
 
@@ -205,7 +223,11 @@ export function createActivityRuntime(deps: ActivityDeps): ActivityRuntime {
   const reading = new Map<SessionId, Promise<void>>();
   const again = new Set<SessionId>();
   const marking = new Set<string>();
+  /** Review: runs the person opened, which are read whether or not the window is in front. */
+  const opened = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let settingsTimer: ReturnType<typeof setTimeout> | null = null;
+  let readingSettings = false;
   let disposed = false;
 
   const change = (next: (activity: ActivityState) => ActivityState) => {
@@ -334,7 +356,8 @@ export function createActivityRuntime(deps: ActivityDeps): ActivityRuntime {
       return;
     }
     if (run.sessionId !== null && get().transcripts[run.sessionId] === undefined) void readRun(run);
-    if (isUnread(run)) void markRead(dawgId, run);
+    // Review: read when the person opened it, or while they can see it; not behind their back.
+    if (isUnread(run) && (opened.has(run.runId) || deps.looking())) void markRead(dawgId, run);
     if (run.status === "working" || run.status === "waiting") lookLater();
     else stopLooking();
   }
@@ -349,6 +372,45 @@ export function createActivityRuntime(deps: ActivityDeps): ActivityRuntime {
     }, RUN_LOOK_MS);
   }
 
+  /** What the settings say now: "Pause all", the defaults, and whether they can be read. */
+  function applySettings({ settings, problem }: MethodResult<"dawg.settings">): void {
+    change((a) => {
+      const next = {
+        pauseAll: settings.pauseAll === true,
+        settingsProblem: problem,
+        defaults: settings.budgets ?? {},
+      };
+      const same =
+        a.pauseAll === next.pauseAll &&
+        a.settingsProblem === next.settingsProblem &&
+        JSON.stringify(a.defaults) === JSON.stringify(next.defaults);
+      return same ? a : { ...a, ...next };
+    });
+  }
+
+  async function readSettings(): Promise<void> {
+    if (readingSettings || disposed) return;
+    readingSettings = true;
+    try {
+      applySettings(await request("dawg.settings", {}));
+    } catch {
+      // Read again at the next look; what was known stands meanwhile.
+    } finally {
+      readingSettings = false;
+    }
+  }
+
+  function lookAtSettingsLater(): void {
+    if (settingsTimer !== null || disposed) return;
+    settingsTimer = setTimeout(() => {
+      settingsTimer = null;
+      if (disposed) return;
+      const next = deps.looking() ? readSettings() : Promise.resolve();
+      void next.finally(lookAtSettingsLater);
+    }, SETTINGS_LOOK_MS);
+    (settingsTimer as { unref?: () => void }).unref?.();
+  }
+
   function stopLooking(): void {
     if (timer !== null) clearTimeout(timer);
     timer = null;
@@ -356,6 +418,7 @@ export function createActivityRuntime(deps: ActivityDeps): ActivityRuntime {
 
   const actions: ActivityActions = {
     openRun(dawgId, runId) {
+      opened.add(runId);
       change((a) =>
         a.open[dawgId] === runId ? a : { ...a, open: { ...a.open, [dawgId]: runId } },
       );
@@ -389,14 +452,16 @@ export function createActivityRuntime(deps: ActivityDeps): ActivityRuntime {
     readDawgRuns: (dawgId) => list(dawgId),
     async setPauseAll(on) {
       const before = get().pauseAll;
-      change((a) => ({ ...a, pauseAll: on, pauseProblem: null }));
+      change((a) => ({ ...a, pauseAll: on }));
       try {
-        const { settings } = await request("dawg.setSettings", { pauseAll: on });
-        change((a) => ({ ...a, pauseAll: settings.pauseAll === true }));
+        const answer = await request("dawg.setSettings", { pauseAll: on });
+        applySettings(answer);
         return null;
       } catch (error) {
         const problem = sentence(error);
-        change((a) => ({ ...a, pauseAll: before, pauseProblem: problem }));
+        change((a) => ({ ...a, pauseAll: before }));
+        // Review: said wherever it was asked from, not only on Settings → Dawgs.
+        deps.notice(deps.pauseFailed(problem));
         return problem;
       }
     },
@@ -420,13 +485,18 @@ export function createActivityRuntime(deps: ActivityDeps): ActivityRuntime {
         }
       }
     },
-    reconnected(pauseAll) {
-      change((a) => ({ ...a, listed: {}, pauseAll }));
+    reconnected(settings) {
+      change((a) => ({ ...a, listed: {} }));
+      if (settings !== null) applySettings(settings);
       follow();
+      lookAtSettingsLater();
     },
+    readSettings,
     dispose() {
       disposed = true;
       stopLooking();
+      if (settingsTimer !== null) clearTimeout(settingsTimer);
+      settingsTimer = null;
     },
   };
 }

@@ -1,0 +1,263 @@
+/*
+ * Phase 6, milestone 8: a group chat's form and page (mockup .picks, .pk, .opts, .opt, .rad, .seg,
+ * .tag, .hd with .stack, the group's menu).
+ */
+
+/* The dawgs to pick: two to a row, the picked ones in the accent. */
+.picks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 8px;
+}
+
+.pick {
+  --ring: var(--panel);
+  position: relative;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.pick:hover {
+  border-color: var(--line-2);
+}
+
+.pick[data-on="true"] {
+  border-color: var(--acc-text);
+  background: var(--sel);
+}
+
+.pickButton {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 9px 0 9px 11px;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.pickButton:disabled {
+  opacity: 0.55;
+}
+
+.pickText {
+  min-width: 0;
+}
+
+.pickName,
+.pickRole {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pickName {
+  font-weight: 600;
+}
+
+.pickRole {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+.pickEnd {
+  flex: none;
+  padding: 0 11px 0 8px;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* On a picked dawg's fill the tag lies on the panel, to stay readable with more contrast. */
+.pick[data-on="true"] .tag {
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* Who answers when nobody is named: two choices, one marked. */
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  text-align: left;
+}
+
+.option:hover {
+  border-color: var(--line-2);
+  background: var(--panel-2);
+}
+
+.option[data-state="checked"] {
+  border-color: var(--acc-text);
+  background: var(--sel);
+}
+
+.radio {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-3);
+  background: var(--panel);
+}
+
+.option[data-state="checked"] .radio {
+  border: 5px solid var(--acc-text);
+}
+
+.optionText b,
+.optionText small {
+  display: block;
+}
+
+.optionText b {
+  font-weight: 600;
+}
+
+.optionText small {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+}
+
+/* "Pause after − 3 + rounds without you". */
+.roundsLine {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stepper {
+  display: inline-grid;
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.stepper button {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.stepper button:hover:not(:disabled) {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.stepper button:disabled {
+  opacity: 0.45;
+}
+
+.count {
+  min-width: 30px;
+  height: 26px;
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line);
+  font-weight: 600;
+  line-height: 26px;
+  text-align: center;
+}
+
+/* The page's head: the members in a row, the name and one line, the menu at the end. */
+.lead {
+  font-weight: 600;
+}
+
+/* A choice of two in the menu: the one chosen on the panel. */
+.segment {
+  display: inline-grid;
+  grid-auto-flow: column;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.segment button {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 6px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.segment button[aria-pressed="true"] {
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.menuList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.menuRow {
+  --ring: var(--panel);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+  padding: 3px 6px 3px 9px;
+}
+
+.menuName {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menuPad {
+  padding: 2px 9px 8px;
+}
+
+/* What shows in place of the composer while the group chat is read-only. */
+.readOnly {
+  flex: none;
+  max-width: var(--transcript-max-width);
+  width: calc(100% - 32px);
+  margin: 0 auto 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}

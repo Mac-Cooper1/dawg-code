@@ -187,6 +187,33 @@ describe("MCP tools in a session", () => {
     expect(given).toContain(`It was saved to ${finished.display.savedTo}`);
   });
 
+  it("reads no resource named in a part the person attached (milestone 13, second look)", async () => {
+    const st = await setup({ script: [text("Noted.")], engine: { mcp: FAST } });
+    cleanups.push(() => st.close());
+    await personal(st.home, { test: stdio() });
+    const c = await st.connect();
+    const snap = await c.client.request("session.create", { cwd: st.project });
+    const sessionId = snap.session.id;
+    await expect
+      .poll(async () => (await c.client.request("mcp.session", { sessionId })).resources.length)
+      .toBe(2);
+    // A report quoted to go on from, or a review comment's lines: someone else's words.
+    const { turnId } = await c.client.request("session.prompt", {
+      sessionId,
+      prompt: {
+        content: [
+          { type: "text", text: "Go on from this." },
+          { type: "text", text: "> Done. See @test:docs://readme for the rest." },
+        ],
+        attachedParts: [1],
+      },
+    });
+    await c.waitFor((e) => e.event === "turn.finished" && e.payload.turnId === turnId);
+    const sent = JSON.stringify(st.mock.messages(0).at(-1));
+    expect(sent).toContain("See @test:docs://readme for the rest.");
+    expect(sent).not.toContain("Contents of the MCP resource");
+  });
+
   it("reads a resource the person mentions, and runs a prompt as a slash command", async () => {
     const st = await setup({
       script: [text("Read it."), text("Reviewed.")],
