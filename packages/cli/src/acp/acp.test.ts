@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ClientCapabilities, ContentBlock } from "@agentclientprotocol/sdk/unstable";
+import { DawgStore } from "@dawg/engine";
 import { stalled, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -216,6 +217,44 @@ describe("dawg acp", () => {
     expect(agentText(ed.updates)).toBe("onetwothreefourfivesix");
     expect((await closeEditor(ed)).code).toBe(EXIT.ok);
     expectPureStdout(ed.child);
+  });
+
+  it("never puts a card only the person answers to the editor: a Workflow's step to a dawg waits", async () => {
+    const script = `export const meta = { name: 'scout', description: 'One step to Scout.' }
+return await agent('Find the launch date.', { dawg: 'scout' })`;
+    h = await startHarness({
+      script: withTitles([
+        toolCall("Workflow", { script }),
+        // The turn goes on a while, so the step's card is raised while it does.
+        toolCall("Bash", { command: "sleep 4" }),
+        text("Waited."),
+      ]),
+    });
+    const scout = await new DawgStore({ dataRoot: h.dawgHome }).create({
+      name: "Scout",
+      role: "Researcher",
+      description: "Finds things.",
+    });
+    const ed = editor(h);
+    await ed.initialize();
+    const sessionId = await ed.newSession();
+    // An editor that allows whatever it is asked, as one set to do so would.
+    ed.answer = allowOnce;
+    const done = ed.agent.request("session/prompt", {
+      sessionId,
+      prompt: [{ type: "text", text: "Run the workflow." }],
+    });
+    expect((await done).stopReason).toBe("end_turn");
+    expect(agentText(ed.updates)).toContain("A card only the person answers is open.");
+    // The editor was asked about the workflow, never about its step to Scout.
+    const steps = ed.asked.filter((asked) =>
+      JSON.stringify(asked.toolCall.rawInput ?? {}).includes('"dawg":"scout"'),
+    );
+    expect(ed.asked.length).toBeGreaterThan(0);
+    expect(steps).toEqual([]);
+    const folder = path.join(h.dawgHome, "dawgs", scout.record.id);
+    expect(await exists(path.join(folder, "activity.jsonl"))).toBe(false);
+    expect((await closeEditor(ed)).code).toBe(EXIT.ok);
   });
 
   it("cancels a running turn and a waiting request, ignores a late answer, and goes on", async () => {

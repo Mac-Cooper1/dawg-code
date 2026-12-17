@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dawgEditProposal, dawgProposal } from "./__fixtures__/samples.ts";
-import { PermissionRequestSchema } from "./common.ts";
+import { onlyThePersonCard, PermissionRequestSchema } from "./common.ts";
 import { DawgGrantSchema } from "./dawg-grants.ts";
 import { askedText, DAWG_CHAIN_LIMITS, DawgRunSchema } from "./dawg-handoffs.ts";
 import { DawgSettingsSchema } from "./dawg-tab.ts";
@@ -231,5 +231,26 @@ describe("a coding session's Workflow step to a dawg (milestone 14, review)", ()
     // The person's own "Send to a dawg…" is as it was: no new cause.
     expect(DawgRunSchema.parse({ cause: "send", from: null }).workflow).toBeUndefined();
     expect(DawgRunSchema.safeParse({ ...run, workflow: { sessionId: "" } }).success).toBe(false);
+  });
+});
+
+describe("a card only the person answers (onlyThePersonCard)", () => {
+  it("is a proposal, a change suggested, a first handoff or a Workflow's step to a dawg", () => {
+    const base = PermissionRequestSchema.parse({
+      requestId: "q1",
+      toolCallId: "c1",
+      toolName: "Bash",
+      input: {},
+      title: "Run a command",
+      reason: "No rule allows it.",
+      suggestions: [],
+    });
+    expect(onlyThePersonCard(base)).toBe(false);
+    const step = { to: { ...scout, handle: "scout" }, message: "Find the date." };
+    expect(onlyThePersonCard({ ...base, dawgStep: step })).toBe(true);
+    const grant = { from: scout, to: scout, message: "Check it." };
+    expect(onlyThePersonCard({ ...base, dawgGrant: grant })).toBe(true);
+    expect(onlyThePersonCard({ ...base, dawg: dawgProposal })).toBe(true);
+    expect(onlyThePersonCard({ ...base, dawgEdit: dawgEditProposal })).toBe(true);
   });
 });

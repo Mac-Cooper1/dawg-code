@@ -341,6 +341,22 @@ export const PermissionRequestSchema = z.object({
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 
+/**
+ * Added (Phase 6): whether a request is a card only the person answers: a dawg suggested or a
+ * change a dawg suggests to itself (milestone 9), a first handoff (milestone 6), a coding
+ * session's Workflow step to a dawg (milestone 14). No program answers one: not an SDK program's
+ * `canUseTool` or hooks, piped input, an ACP client, a rule, a hook or a mode. It waits for a
+ * client that shows it to the person.
+ */
+export function onlyThePersonCard(request: PermissionRequest): boolean {
+  return (
+    request.dawg !== undefined ||
+    request.dawgEdit !== undefined ||
+    request.dawgGrant !== undefined ||
+    request.dawgStep !== undefined
+  );
+}
+
 export const PermissionResponseSchema = z.discriminatedUnion("behavior", [
   z.object({
     behavior: z.literal("allow"),

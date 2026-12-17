@@ -197,3 +197,25 @@ describe("dawg dawgs chat", () => {
     expect(broken.stderr).toContain("cannot be used");
   });
 });
+
+describe("a card only the person answers, with input from a pipe (Phase 6)", () => {
+  it("is refused, never answered by the next line: a first handoff's grant stays ungiven", async () => {
+    const { id, chat } = await start(
+      toolCall("DawgSend", { to: "scout", message: "Check the sources." }),
+      text("Not handed."),
+      text("Noted."),
+      text("Noted again."),
+    );
+    await new DawgStore({ dataRoot: h.dawgHome }).create({
+      name: "Scout",
+      role: "Researcher",
+      description: "Finds things.",
+    });
+    // A program's lines: the second would answer "always" if it were taken as the answer.
+    const result = await chat(["rex"], "Have Scout check the sources\na\n");
+    expect(result.code).toBe(EXIT.ok);
+    expect(result.stdout).toContain("only the person answers this card");
+    const { record } = await new DawgStore({ dataRoot: h.dawgHome }).get(id);
+    expect(record.grants.dawgs).toEqual([]);
+  });
+});

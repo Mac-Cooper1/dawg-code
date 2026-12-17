@@ -42,6 +42,7 @@ import {
   type ErrorInfo,
   elicitationIssues,
   type ModelInfo,
+  onlyThePersonCard,
   type PendingRequest,
   type PermissionMode,
   type PermissionRequest,
@@ -109,7 +110,7 @@ import {
   waitLimit,
 } from "../dawgs/handoffs.ts";
 import { chatInstructions, chatSkills, readThrough } from "../dawgs/parts.ts";
-import { askThePerson, isProposal, PROPOSAL_TOOLS, setProposalPlace } from "../dawgs/proposals.ts";
+import { askThePerson, PROPOSAL_TOOLS, setProposalPlace } from "../dawgs/proposals.ts";
 import { DAWG_MCP_TOOLS, type DawgRole } from "../dawgs/role.ts";
 import { isUnattended, ownRunLink, type UnattendedRun } from "../dawgs/unattended.ts";
 import { CHAT, GRANTS, HANDOFFS, NO_WAIT } from "../dawgs/words.ts";
@@ -6056,9 +6057,7 @@ export class SessionRuntime {
  * coding session's card for a Workflow's step to a dawg, whose id a model's own call may give.
  */
 export function raisedByItsTool(ask: PendingRequest | undefined): boolean {
-  if (ask?.kind === "permission" && ask.request.dawgGrant !== undefined) return true;
-  if (ask?.kind === "permission" && ask.request.dawgStep !== undefined) return true;
-  return isProposal(ask);
+  return ask?.kind === "permission" && onlyThePersonCard(ask.request);
 }
 
 /**

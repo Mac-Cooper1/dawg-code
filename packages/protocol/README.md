@@ -334,6 +334,10 @@ session in the teammate's folder that no connection opens.
   (`{to, message}`), which only the person answers: `allow` with `scope: "once"` for that step,
   `"always"` for that dawg's steps until the session closes (no rule is saved); that run's `dawgRun` is
   `{cause: "send", from: null, workflow: {sessionId}}`, told apart from "Send to a dawg…".
+- *Added*, milestone 14 (review): `onlyThePersonCard(request)` says whether a permission request
+  is a card only the person answers: `dawg`, `dawgEdit`, `dawgGrant` or `dawgStep`. No program
+  answers one (an SDK program's `canUseTool`, piped input, an ACP editor): it waits for a client
+  that shows it to the person.
 
 ### Group chats
 

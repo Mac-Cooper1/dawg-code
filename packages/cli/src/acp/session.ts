@@ -43,6 +43,7 @@ import {
   ErrorCodes,
   type EventPayload,
   type ModelInfo,
+  onlyThePersonCard,
   type PermissionMode,
   type PermissionResponse,
   type PlanResponse,
@@ -98,6 +99,12 @@ const PermissionAnswerSchema = z.object({
 const NOBODY_WAITING =
   "Nobody in the editor is waiting on this turn (dawg started it by itself), so it was not allowed.";
 const NOT_ANSWERED = "The person did not allow it in the editor.";
+/**
+ * Phase 6: a card only the person answers (a first handoff, a Workflow's step to a dawg, a dawg's
+ * proposal) is never put to the editor, whose answer may be a setting of its own.
+ */
+const PERSON_ONLY =
+  "A card only the person answers is open. An editor cannot show it, so nothing answers it here: it waits. Cancel the prompt to go on without it.";
 const NOBODY_TO_ANSWER =
   "Nobody in the editor is waiting on this turn (dawg started it by itself), so nobody can answer.";
 const NO_FORMS = "The editor cannot show questions, so nobody can answer.";
@@ -683,6 +690,10 @@ export class AcpSession {
 
   async #askPermission(payload: EventPayload<"permission.requested">): Promise<void> {
     const { request } = payload;
+    if (onlyThePersonCard(request)) {
+      this.#say(PERSON_ONLY);
+      return;
+    }
     const respond = (response: PermissionResponse) =>
       this.#deps.client
         .request("permission.respond", {

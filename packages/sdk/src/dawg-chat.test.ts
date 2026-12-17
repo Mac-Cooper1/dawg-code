@@ -108,6 +108,95 @@ it("never answers a dawg's proposal, by canUseTool or by itself: it waits", asyn
   expect(asked).toEqual([]);
 }, 60_000);
 
+/** Scout, beside Rex, in the harness's data root: no grant lets Rex hand it work. */
+async function scoutToo(harness: Harness): Promise<string> {
+  const engine = createEngine({
+    storeRoot: harness.dawgHome,
+    homeDir: path.dirname(harness.dawgHome),
+    models: { connect: async () => ({ client: modelless }) },
+  });
+  const { record } = await engine.dawgs.store.create({
+    name: "Scout",
+    role: "Researcher",
+    description: "Finds things.",
+  });
+  await engine.close();
+  return record.id;
+}
+
+/** Rex's record as it is now, read from the data root. */
+async function grantsOf(harness: Harness, dawgId: string) {
+  const engine = createEngine({
+    storeRoot: harness.dawgHome,
+    homeDir: path.dirname(harness.dawgHome),
+    models: { connect: async () => ({ client: modelless }) },
+  });
+  const { record } = await engine.dawgs.store.get(dawgId);
+  await engine.close();
+  return record.grants.dawgs;
+}
+
+it("never answers a first handoff's card, by canUseTool or by itself: it waits", async () => {
+  h = await startHarness({
+    script: [toolCall("DawgSend", { to: "scout", message: "Check the sources." }), text("Handed?")],
+  });
+  const { id, dawgId } = await rexChat(h);
+  await scoutToo(h);
+  const asked: string[] = [];
+  const q = query({
+    prompt: "Have Scout check the sources",
+    options: h.options({
+      resume: id,
+      canUseTool: async (tool) => {
+        asked.push(tool);
+        return { behavior: "allow", updatedPermissions: [] };
+      },
+    }),
+  });
+  const done = collect(q);
+  const harness = h;
+  await eventually(() => harness.stderr().includes("only the person can answer"));
+  expect(asked).toEqual([]);
+  // Nobody gave Rex the grant: not once, not always.
+  expect(await grantsOf(harness, dawgId)).toEqual([]);
+  await q.interrupt();
+  await done;
+  expect(asked).toEqual([]);
+  expect(await grantsOf(harness, dawgId)).toEqual([]);
+}, 60_000);
+
+it("never answers a coding session's card for a Workflow's step to a dawg", async () => {
+  const script = `export const meta = { name: 'scout', description: 'One step to Scout.' }
+return await agent('Find the launch date.', { dawg: 'scout' })`;
+  h = await startHarness({
+    script: [
+      toolCall("Workflow", { script }),
+      // The turn goes on a while, so the step's card is raised before it ends.
+      toolCall("Bash", { command: "sleep 4" }),
+      text("Waited."),
+      text("Done."),
+    ],
+  });
+  await rexChat(h);
+  await scoutToo(h);
+  const asked: string[] = [];
+  const q = query({
+    prompt: "Run the workflow",
+    options: h.options({
+      canUseTool: async (tool) => {
+        asked.push(tool);
+        return { behavior: "allow" };
+      },
+    }),
+  });
+  const done = collect(q);
+  const harness = h;
+  await eventually(() => harness.stderr().includes("only the person can answer"));
+  await done;
+  // The workflow was the program's to allow; the step to Scout was not.
+  expect(asked).toEqual(["Workflow"]);
+}, 60_000);
+
 const modelless = {
   endpoint: {
     kind: "remote",
