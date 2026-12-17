@@ -21,6 +21,7 @@ import {
   DawgBroughtSchema,
 } from "@dawg/protocol";
 import { z } from "zod";
+import { folded } from "../permissions/confined.ts";
 import { readSmallFile, replaceFile } from "./files.ts";
 import { WORKSPACE } from "./words.ts";
 
@@ -97,12 +98,13 @@ export function withBrought(clone: CloneRecord, brought: DawgBrought): CloneReco
  * A branch the person made of that name meanwhile is not written over: bringing then refuses.
  */
 export function bringName(handle: string, branch: string, clone: CloneRecord): string {
-  const used = new Set(clone.brought.map((b) => b.as));
+  // Review: compared as a Mac's disk compares names, so `FIX` is never brought where `fix` was.
+  const used = new Set(clone.brought.map((b) => folded(b.as)));
   const first = `dawg/${handle}/${branch}`;
-  if (!used.has(first)) return first;
+  if (!used.has(folded(first))) return first;
   for (let n = 2; ; n += 1) {
     const next = `${first}-${n}`;
-    if (!used.has(next)) return next;
+    if (!used.has(folded(next))) return next;
   }
 }
 

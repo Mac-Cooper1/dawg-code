@@ -20,6 +20,8 @@ import { execFile } from "node:child_process";
 import { lstat, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { visibleText } from "@dawg/protocol";
+import { folded } from "../permissions/confined.ts";
 import type { SessionSandbox } from "../sandbox/session.ts";
 import { CopyError, tipOf, writeBundle } from "./clone-git.ts";
 import { WORKSPACE } from "./words.ts";
@@ -95,14 +97,51 @@ function personsGit(repository: string, args: readonly string[], timeoutMs = ASK
   });
 }
 
-/** The end of what git said, for a person. */
-function said(text: string): string {
-  return text
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .slice(-3)
-    .join(" ")
-    .slice(0, 600);
+/**
+ * The end of what git said, for a person, written out (review): git's errors can quote names the
+ * dawg chose, a file's or a branch's.
+ */
+export function said(text: string): string {
+  return visibleText(
+    text
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .slice(-3)
+      .join(" ")
+      .slice(0, 600),
+  );
+}
+
+/**
+ * Every branch of the person's repository: those it has, packed or loose, the one it has out (an
+ * unborn one too), and those its worktrees have out.
+ */
+async function branchesOf(repository: string): Promise<string[]> {
+  const [refs, head, worktrees] = await Promise.all([
+    personsGit(repository, ["for-each-ref", "--format=%(refname)", "refs/heads/"]),
+    personsGit(repository, ["symbolic-ref", "-q", "HEAD"]),
+    personsGit(repository, ["worktree", "list", "--porcelain"]),
+  ]);
+  if (refs.code !== 0) throw new CopyError(WORKSPACE.fetchFailed(said(refs.stderr)));
+  const names = [
+    ...refs.stdout.split("\n"),
+    head.stdout.trim(),
+    ...worktrees.stdout.split("\n").flatMap((line) => {
+      const [key, ...rest] = line.split(" ");
+      return key === "branch" ? [rest.join(" ")] : [];
+    }),
+  ];
+  return names.filter((name) => name.startsWith("refs/heads/"));
+}
+
+/**
+ * Whether two refs would be one on a Mac's disk, or one a folder the other's file must be in: the
+ * same name in any case, or one a parent of the other.
+ */
+export function clashes(a: string, b: string): boolean {
+  const x = folded(a);
+  const y = folded(b);
+  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 }
 
 /** Whether `folder` is still a repository of the person's: a folder with a `.git` folder in it. */
@@ -140,6 +179,14 @@ export async function bringIn(
   }
   if ((await personsGit(repository, ["show-ref", "--verify", "--quiet", ref])).code === 0) {
     throw new CopyError(WORKSPACE.branchThere(as));
+  }
+  // Review: on a Mac's disk a loose ref is found whatever its case, and a ref is a file in a
+  // folder of its name's parts. So no branch of the person's, packed or not, checked out here or
+  // in a worktree, may have the new name in another case, or be a folder or a file on its way.
+  const theirs = await branchesOf(repository);
+  const clash = theirs.find((name) => clashes(name, ref));
+  if (clash !== undefined) {
+    throw new CopyError(WORKSPACE.branchClash(as, clash.slice("refs/heads/".length)));
   }
   // The person brings what they were shown: the branch must not have moved since.
   if ((await tipOf(sandbox, folder, branch)) !== commit)

@@ -757,6 +757,8 @@ export const WORKSPACE = {
   badName: (as: string) => `${as} is not a name git takes for a branch. Nothing was changed.`,
   branchThere: (as: string) =>
     `Your repository has a branch named ${as} already, and dawg-code never writes over one. Nothing was changed.`,
+  branchClash: (as: string, theirs: string) =>
+    `Your repository has a branch named ${theirs}, which ${as} would stand for or stand in, as a Mac's disk compares names. dawg-code never writes over one. Nothing was changed.`,
   bundleTooLarge: (most: number) =>
     `The branch is too large to bring in at once: over ${bytesInWords(most)}. Nothing was changed.`,
   bundleFailed: (said: string) => `The branch could not be read from the copy${saying(said)}`,

@@ -20,6 +20,7 @@ import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { NEW, say } from "./__fixtures__/chats.ts";
 import { personsGit, personsRepository, treeHash } from "./__fixtures__/repositories.ts";
 import { startRuns } from "./__fixtures__/runs.ts";
+import { clashes, said } from "./bring.ts";
 
 const sandboxRuns = new SandboxHost().availability().available;
 
@@ -244,6 +245,112 @@ describe.skipIf(!sandboxRuns)("a copy of the person's repository", () => {
     expect(await treeHash(path.join(repo, ".git"))).toBe(gitBefore);
   });
 
+  it("never shadows a branch of the person's by case, packed or not, the one checked out included (review)", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const repo = await personsRepository(h.home, REPOSITORY);
+    const git = personsGit(repo, h.home);
+    await h.engine.workspace.make(rex, repo);
+    const chat = await h.engine.chats.open(rex, NEW);
+    await turn(chat, commitOn("fix", "README.md", "One\\n", "One"));
+    const first = commitIn(results(chat).at(-1)?.text ?? "");
+    await h.engine.workspace.bring(rex, "tally", {
+      branch: "fix",
+      commit: first,
+      as: "dawg/rex/fix",
+    });
+    // The person works on the branch brought in; git packs its refs (gc, maintenance).
+    git("switch", "-q", "dawg/rex/fix");
+    git(
+      "-c",
+      "user.name=P",
+      "-c",
+      "user.email=p@example.invalid",
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "Mine",
+    );
+    const mine = git("rev-parse", "HEAD").trim();
+    git("pack-refs", "--all");
+    // The dawg makes FIX: it arrives under a name of its own, and the person's branch stays.
+    await turn(
+      chat,
+      toolCall("Bash", {
+        command:
+          'cd "$HOME/tally" && git switch -q main && git pack-refs --all && git switch -q -c FIX main && echo two > b && git add -A && git -c user.name=R -c user.email=r@example.invalid commit -qm two && git rev-parse HEAD',
+      }),
+    );
+    const second = commitIn(results(chat).at(-1)?.text ?? "");
+    const view = await h.engine.workspace.view(rex);
+    const FIX = view.clones[0]?.branches.find((b) => b.name === "FIX");
+    expect(FIX?.bringAs).toBe("dawg/rex/FIX-2");
+    await expect(
+      h.engine.workspace.bring(rex, "tally", { branch: "FIX", commit: second, as: "dawg/rex/FIX" }),
+    ).rejects.toThrow(/Look at the branch again/);
+    await h.engine.workspace.bring(rex, "tally", {
+      branch: "FIX",
+      commit: second,
+      as: "dawg/rex/FIX-2",
+    });
+    expect(git("symbolic-ref", "HEAD").trim()).toBe("refs/heads/dawg/rex/fix");
+    expect(git("rev-parse", "HEAD").trim()).toBe(mine);
+    expect(git("status", "--porcelain")).toBe("");
+
+    // A branch of the person's own in another case, a parent or a child of the name: refused.
+    git("switch", "-q", "main");
+    git("branch", "Dawg/Rex/Tidy");
+    git("branch", "dawg/rex/deep/inside");
+    git("pack-refs", "--all");
+    await turn(
+      chat,
+      toolCall("Bash", {
+        command:
+          'cd "$HOME/tally" && for b in tidy deep; do git switch -q -c $b main && echo $b > $b && git add -A && git -c user.name=R -c user.email=r@example.invalid commit -qm $b; done && git rev-parse tidy deep',
+      }),
+    );
+    const [tidy, deep] = (results(chat).at(-1)?.text ?? "").match(/\b[0-9a-f]{40}\b/g) ?? [];
+    const gitBefore = await treeHash(path.join(repo, ".git"));
+    await expect(
+      h.engine.workspace.bring(rex, "tally", {
+        branch: "tidy",
+        commit: tidy ?? "",
+        as: "dawg/rex/tidy",
+      }),
+      // Git files it under the folders the disk has: dawg/rex/Tidy.
+    ).rejects.toThrow(/has a branch named dawg\/rex\/Tidy/i);
+    await expect(
+      h.engine.workspace.bring(rex, "tally", {
+        branch: "deep",
+        commit: deep ?? "",
+        as: "dawg/rex/deep",
+      }),
+    ).rejects.toThrow(/has a branch named dawg\/rex\/deep\/inside/);
+    expect(await treeHash(path.join(repo, ".git"))).toBe(gitBefore);
+    // A parent: a branch of the person's named as a folder the new one must be in.
+    git("branch", "-D", "-q", "dawg/rex/deep/inside");
+    git("branch", "-q", "DAWG/REX/DEEP");
+    await turn(
+      chat,
+      toolCall("Bash", {
+        command:
+          'cd "$HOME/tally" && git switch -q -c deep/two main && echo two > two && git add -A && git -c user.name=R -c user.email=r@example.invalid commit -qm two && git rev-parse HEAD',
+      }),
+    );
+    const two = commitIn(results(chat).at(-1)?.text ?? "");
+    await expect(
+      h.engine.workspace.bring(rex, "tally", {
+        branch: "deep/two",
+        commit: two,
+        as: "dawg/rex/deep/two",
+      }),
+    ).rejects.toThrow(/has a branch named dawg\/rex\/DEEP/i);
+    expect(clashes("refs/heads/dawg/rex", "refs/heads/dawg/rex/x")).toBe(true);
+    expect(clashes("refs/heads/dawg/rex/x", "refs/heads/DAWG/REX")).toBe(true);
+    expect(clashes("refs/heads/dawg/rex/xy", "refs/heads/dawg/rex/x")).toBe(false);
+  });
+
   it("runs nothing of the copy's, nor the hooks of the person's repository, to bring a branch in", async () => {
     h = await startRuns();
     const rex = await h.make();
@@ -411,6 +518,15 @@ describe.skipIf(!sandboxRuns)("a copy of the person's repository", () => {
         as: "dawg/rex/café",
       }),
     ).rejects.toThrow(/does not bring in/);
+  });
+});
+
+describe("what git says as the person, for the person (review)", () => {
+  it("is written out: an error can quote a name the dawg chose", () => {
+    const shown = said("error: invalid path 'invoice\u202etxt.exe'\nfatal: index-pack failed\n");
+    expect(shown).not.toContain("\u202e");
+    expect(shown).toContain("invoice");
+    expect(shown).toContain("index-pack failed");
   });
 });
 
