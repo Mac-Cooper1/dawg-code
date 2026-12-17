@@ -6,7 +6,7 @@ import { useAppStore } from "../state/store.ts";
 import styles from "./DawgPicture.module.css";
 import { HEADS, headName } from "./heads.ts";
 
-export const PICTURE_SIZES = [16, 24, 30, 40, 64, 84] as const;
+export const PICTURE_SIZES = [16, 24, 30, 36, 40, 64, 84] as const;
 export type PictureSize = (typeof PICTURE_SIZES)[number];
 
 /** A picture in a form is drawn as one that is saved: the engine's kinds, and one chosen now. */

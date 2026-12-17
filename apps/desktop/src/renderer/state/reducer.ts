@@ -352,6 +352,8 @@ function applyEvent(draft: Draft, event: EngineEvent, live: boolean): void {
       session.internals.messageStart = {
         messageId: event.payload.messageId,
         time: event.payload.time,
+        // Phase 6, milestone 8: in a group chat, the member speaking.
+        ...(event.payload.dawg === undefined ? {} : { dawg: event.payload.dawg }),
       };
       clearPromptProgress(session);
       return;

@@ -204,6 +204,7 @@ class Engine implements MockEngine {
     this.#groups = new MockGroups({
       dawgs: this.#dawgs,
       homeDir: options.homeDir,
+      clock: this.#clock,
       now: () => this.#clock.now(),
       speed: () => this.#speed,
       make: (settings) => this.#newSession(settings),
@@ -560,8 +561,12 @@ class Engine implements MockEngine {
         mockCheckpoints(this.#openHere(connection, params.sessionId).log),
       "session.rewind": (params) => this.#rewind(connection, params),
       "session.replay": (params) => {
-        // A subagent's own session is never listed or opened, but it can be read.
-        const session = this.#agents.child(params.sessionId) ?? this.#get(params.sessionId);
+        // A subagent's own session is never listed or opened, but it can be read; so can a group
+        // chat's member session (milestone 8).
+        const session =
+          this.#agents.child(params.sessionId) ??
+          this.#groups.member(params.sessionId) ??
+          this.#get(params.sessionId);
         const after = session.log.filter((event) => event.payload.seq > params.afterSeq);
         const page = params.limit === undefined ? after : after.slice(0, params.limit);
         return { events: page, lastSeq: session.lastSeq, hasMore: page.length < after.length };
@@ -708,7 +713,12 @@ class Engine implements MockEngine {
       },
       "dawg.setInstructions": (params) =>
         this.#dawgs.setInstructions(params.dawgId, params.instructions),
-      "dawg.delete": (params) => this.#dawgChats.delete(params.dawgId),
+      "dawg.delete": (params) => {
+        const deleted = this.#dawgChats.delete(params.dawgId);
+        // Milestone 8: a dawg deleted is no longer a member of a group chat.
+        this.#groups.dawgGone(params.dawgId);
+        return deleted;
+      },
       "dawg.startingRoles": () => ({ roles: [...MOCK_STARTING_ROLES] }),
       "dawg.settings": () => this.#dawgs.settings(),
       "dawg.setSettings": (params) => this.#dawgs.setSettings(params),
@@ -1050,6 +1060,8 @@ class Engine implements MockEngine {
     if (session.state.turn === null) return false;
     session.player?.stop();
     session.player = null;
+    // Milestone 8: a group chat's member at work stops with its rounds.
+    if (this.#groups.owns(session)) this.#groups.interrupted(session);
     const wasQueued = session.queue !== null;
     session.queue = null;
     interruptTurn(session, this.#clock.now());

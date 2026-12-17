@@ -1,0 +1,52 @@
+/*
+ * Phase 6, milestone 8: a group chat's pictures (mockup .stk30, .stack). --ring is what is behind
+ * them, drawn between the heads where they overlap and around the mark; a row sets it.
+ */
+
+.stack {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 30px;
+}
+
+.stack > * {
+  position: absolute;
+  box-shadow: 0 0 0 1.5px var(--ring, var(--bg));
+}
+
+.at0 {
+  left: -1px;
+  top: -1px;
+}
+
+.at1 {
+  right: -1px;
+  top: -1px;
+}
+
+.at2 {
+  left: 7px;
+  bottom: -1px;
+}
+
+/* The mark sits over the heads, at the stack's corner. */
+.stack > .mark {
+  right: -5px;
+  bottom: -5px;
+  box-shadow: none;
+  z-index: 1;
+}
+
+.row {
+  display: inline-flex;
+  flex: none;
+}
+
+.overlap {
+  box-shadow: 0 0 0 2px var(--ring, var(--bg));
+}
+
+.row[data-size="64"] {
+  gap: 4px;
+}

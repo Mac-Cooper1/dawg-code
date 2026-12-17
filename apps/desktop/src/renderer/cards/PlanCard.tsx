@@ -10,6 +10,7 @@ import { Markdown } from "../markdown/index.ts";
 import type { PlanItem } from "../state/types.ts";
 import type { TranscriptEnv } from "../transcript/env.ts";
 import { Button } from "../ui/index.ts";
+import { AskedBy } from "./AskedBy.tsx";
 import styles from "./DecisionCard.module.css";
 import { DecisionFrame, DecisionRecord, useFocusOnAppear } from "./DecisionFrame.tsx";
 import { planRecord } from "./records.ts";
@@ -92,9 +93,15 @@ function PendingPlan({
       icon="plan"
       heading="Plan ready for review"
       aside={<PathAside item={item} env={env} />}
-      label="Plan ready for review"
+      label={
+        item.askedBy === undefined
+          ? "Plan ready for review"
+          : `Plan ready for review, from ${item.askedBy.name}`
+      }
       shortcuts={sent ? null : shortcuts}
     >
+      {/* Phase 6, milestone 8: a group chat's member proposes it, under its name. */}
+      {item.askedBy !== undefined && <AskedBy dawg={item.askedBy} />}
       <PlanBox item={item} env={env} />
       {mode === "main" ? (
         <div className={styles.stack}>
@@ -186,6 +193,7 @@ function AnsweredPlan({ item, env }: { item: PlanItem; env: TranscriptEnv }) {
       shortcuts={null}
       readOnly
     >
+      {item.askedBy !== undefined && <AskedBy dawg={item.askedBy} />}
       <PlanBox item={item} env={env} />
       <div className={styles.actions}>
         <Button

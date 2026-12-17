@@ -7,6 +7,7 @@ import { type DawgsState, rosterOrder, shownChat } from "../state/dawgs.ts";
 import { createKeyedMemo, stable } from "../state/memo.ts";
 import { selectSessionTitleBar } from "../state/selectors.ts";
 import type { AppStore, TitleBarView } from "../state/types.ts";
+import type { GroupEntry } from "./GroupRows.tsx";
 import { STATE_NAMES, WORDS } from "./words.ts";
 
 /** One line of the roster: a dawg, or a folder that cannot be read. */
@@ -27,6 +28,41 @@ export function selectRoster(state: Pick<AppStore, "dawgs">): readonly RosterEnt
       return broken === undefined ? [] : [{ kind: "unreadable", id, dawg: broken }];
     }),
   );
+}
+
+const groupsMemo = createKeyedMemo<readonly GroupEntry[]>(2);
+
+/** Milestone 8: every group chat, in the order they were made. */
+export function selectGroupEntries(state: Pick<AppStore, "dawgs">): readonly GroupEntry[] {
+  const { groups, unreadable, made } = state.dawgs.groups;
+  return groupsMemo.get("groups", [groups, unreadable, made], () =>
+    made.flatMap((id): GroupEntry[] => {
+      const group = groups[id];
+      if (group !== undefined) return [{ kind: "group", id, group }];
+      const broken = unreadable[id];
+      return broken === undefined ? [] : [{ kind: "unreadable", id, group: broken }];
+    }),
+  );
+}
+
+const namesMemo = createKeyedMemo<Readonly<Record<string, string>>>(2);
+
+/** Milestone 8: each dawg's name by its id, for what names the members of a group chat. */
+export function selectNames(state: Pick<AppStore, "dawgs">): Readonly<Record<string, string>> {
+  const { dawgs } = state.dawgs;
+  return namesMemo.get("names", [dawgs], () =>
+    Object.fromEntries(Object.values(dawgs).map(({ id, name }) => [id, name])),
+  );
+}
+
+/** Milestone 8: the group chats whose name holds what was typed. */
+export function matchingGroups(
+  entries: readonly GroupEntry[],
+  search: string,
+): readonly GroupEntry[] {
+  const query = search.trim().toLowerCase();
+  if (query === "") return entries;
+  return entries.filter((entry) => (entry.group.name ?? "").toLowerCase().includes(query));
 }
 
 /** Those whose name or role holds what was typed. */

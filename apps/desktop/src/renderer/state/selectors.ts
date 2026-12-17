@@ -5,6 +5,7 @@
  * to the sidebar does not re-render for every streamed token of another session.
  */
 import type { SessionId, SubagentInfo, WorkflowRun } from "@dawg/protocol";
+import { GROUP_WORDS } from "../dawgs/group-words.ts";
 import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
 import { agentTitle } from "../lib/agents.ts";
 import { basename, formatRelativeTime, shortenPath } from "../lib/format.ts";
@@ -356,11 +357,14 @@ export function selectSubagentPanel(
       return {
         sessionId,
         agent,
-        // Phase 6, milestone 6: a handoff's run is its teammate's work for the dawg that sent it.
+        // Phase 6, milestone 6: a handoff's run is its teammate's work for the dawg that sent it;
+        // milestone 8: a member's turn, its work in the group chat.
         title:
-          agent.dawg === undefined
-            ? agentTitle(agent)
-            : HANDOFF_WORDS.workTitle(agent.dawg.name, agent.dawg.from.name),
+          agent.member !== undefined
+            ? GROUP_WORDS.workTitle(agent.member.name, parent.summary.title ?? agent.description)
+            : agent.dawg === undefined
+              ? agentTitle(agent)
+              : HANDOFF_WORDS.workTitle(agent.dawg.name, agent.dawg.from.name),
         transcript,
         error: child?.error ?? null,
       };

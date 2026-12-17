@@ -32,6 +32,7 @@ import { ElicitationCard } from "../cards/ElicitationCard.tsx";
 import { PermissionCard } from "../cards/PermissionCard.tsx";
 import { PlanCard } from "../cards/PlanCard.tsx";
 import { QuestionCard } from "../cards/QuestionCard.tsx";
+import { GROUP_WORDS } from "../dawgs/group-words.ts";
 import { RememberedLine } from "../dawgs/RememberedLine.tsx";
 import { hookLine, hookTone, skippedLine } from "../lib/hooks.ts";
 import { useReducedMotion } from "../markdown/index.ts";
@@ -53,6 +54,7 @@ import { Divider } from "./Divider.tsx";
 import { ErrorCard } from "./ErrorCard.tsx";
 import type { TranscriptEnv } from "./env.ts";
 import { ForkMarker, type ForkMarkerView, forkBoundary, turnNumber } from "./ForkMarker.tsx";
+import { GroupMessage, MemberLine, RoundsEnd } from "./GroupMessage.tsx";
 import { HandoffRow } from "./HandoffRow.tsx";
 import { HookSkippedView, HookView } from "./HookView.tsx";
 import {
@@ -98,13 +100,22 @@ export function announcementFor(item: TranscriptItem, name = "dawg"): string | n
       if (item.stopReason === "interrupted") return "The turn was stopped.";
       return null;
     case "permission":
-      return item.state === "pending" ? `${name} needs permission: ${item.request.title}` : null;
+      // Phase 6: a teammate's or a group chat member's ask is theirs, by name.
+      return item.state === "pending"
+        ? `${item.request.askedBy?.name ?? name} needs permission: ${item.request.title}`
+        : null;
     case "question":
       return item.state === "pending"
-        ? `${name} is asking: ${item.questions.map((q) => q.question).join(" ")}`
+        ? `${item.askedBy?.name ?? name} is asking: ${item.questions.map((q) => q.question).join(" ")}`
         : null;
     case "plan":
-      return item.state === "pending" ? `${name} has a plan ready for review.` : null;
+      return item.state === "pending"
+        ? `${item.askedBy?.name ?? name} has a plan ready for review.`
+        : null;
+    // Phase 6, milestone 8: a group chat's rounds paused, or a member handed it to the person.
+    case "rounds":
+      if (item.end.ended === "you") return GROUP_WORDS.handedToYou(item.by);
+      return item.end.pause === null ? null : GROUP_WORDS.pausedSay(item.end.pause);
     case "elicitation":
       if (item.state !== "pending") return null;
       return item.mode === "url"
@@ -184,6 +195,10 @@ function renderItem(item: TranscriptItem, context: RowContext, env: TranscriptEn
     case "user":
       return <UserMessage item={item} env={env} />;
     case "assistant":
+      // Phase 6, milestone 8: a member's message in a group chat, under its picture and name.
+      if (item.member !== undefined) {
+        return <GroupMessage item={item} member={item.member} env={env} />;
+      }
       return <AssistantText item={item} env={env} />;
     case "reasoning":
       return <Reasoning item={item} open={opened ?? false} env={env} />;
@@ -283,6 +298,11 @@ function renderItem(item: TranscriptItem, context: RowContext, env: TranscriptEn
     // Phase 6, milestone 14: what the person sent to a dawg from this coding session.
     case "sent":
       return <SentLine item={item} env={env} />;
+    // Phase 6, milestone 8: a group chat's member at work, or passing; where its rounds paused.
+    case "member":
+      return <MemberLine item={item} />;
+    case "rounds":
+      return <RoundsEnd item={item} env={env} />;
   }
 }
 
@@ -303,6 +323,8 @@ const ESTIMATED_HEIGHT: Partial<Record<TranscriptItem["kind"], number>> = {
   "hook-skipped": 28,
   remembered: 30,
   sent: 24,
+  member: 24,
+  rounds: 28,
 };
 const DEFAULT_HEIGHT = 120;
 /** The column's gap between items, as in Transcript.module.css. */

@@ -25,6 +25,7 @@ import type {
   CompatSource,
   ContentPart,
   ContextBreakdown,
+  DawgGroupEnd,
   DawgLabel,
   DawgMemoryChange,
   DawgRun,
@@ -42,6 +43,7 @@ import type {
   McpServerInfo,
   MemoryImportPlan,
   MemoryImportResult,
+  MessageDawg,
   MethodResult,
   ModelInfo,
   PermissionMode,
@@ -66,6 +68,7 @@ import type {
   TaskItem,
   ToolDisplay,
   ToolOutcome,
+  TurnGroup,
   TurnOrigin,
   Usage,
   WorkflowRun,
@@ -165,6 +168,16 @@ export interface UserMessageItem extends ItemBase {
   /** Phase 6, milestone 14: when the turn started, for the line a report woke. */
   time?: number;
   /**
+   * Phase 6, milestone 8: in a group chat, a turn the person started with Continue after a pause:
+   * drawn as a quiet line, not as words they typed.
+   */
+  continued?: true;
+  /**
+   * Phase 6, milestone 8: in a member session ("Show work"), the member's turn in a group chat,
+   * whose prompt is dawg-code's labelled lines: drawn as what was said there, never as typed.
+   */
+  inGroup?: TurnGroup;
+  /**
    * Round 6: failing checks' logs the person sent with it (state/pull-requests.ts), shown as
    * chips; their text is left out of `text`.
    */
@@ -177,6 +190,11 @@ export interface AssistantTextItem extends ItemBase {
   messageId: string;
   text: string;
   streaming: boolean;
+  /**
+   * Phase 6, milestone 8: in a group chat, the member whose message it is (`message.started.dawg`)
+   * and how many calls its turn made, so "Show work" is offered only where there is work.
+   */
+  member?: MessageDawg & { toolUses: number };
 }
 
 /** An assistant reply's reasoning. Collapsed by default ("Thought for 5 s"). */
@@ -265,6 +283,8 @@ export interface QuestionItem extends ItemBase {
   questions: Question[];
   state: DecisionState;
   response: QuestionResponse | null;
+  /** Phase 6, milestone 7: a group chat's member asks it, under its name. */
+  askedBy?: DawgLabel;
 }
 
 export interface PlanItem extends ItemBase {
@@ -281,6 +301,8 @@ export interface PlanItem extends ItemBase {
    * returns to Ask first". Null in plans stored before engines reported it.
    */
   modeBeforePlan: PermissionMode | null;
+  /** Phase 6, milestone 7: a group chat's member proposes it, under its name. */
+  askedBy?: DawgLabel;
 }
 
 /**
@@ -423,6 +445,27 @@ export interface SentLine {
   text: string;
 }
 
+/**
+ * Phase 6, milestone 8: a member's turn in a group chat (`subagent.updated` with `agent.member`):
+ * one line while it works, a small line for a pass or a member passed over, the reason when it
+ * failed or was stopped. A member that spoke shows its message instead, which follows.
+ */
+export interface MemberTurnItem extends ItemBase {
+  kind: "member";
+  agent: SubagentInfo & { member: NonNullable<SubagentInfo["member"]> };
+}
+
+/**
+ * Phase 6, milestone 8: how the rounds after a message ended, where the person has something to
+ * do (`turn.finished.group`): paused at a limit, with Continue, or a member handed it to them.
+ */
+export interface RoundsEndItem extends ItemBase {
+  kind: "rounds";
+  end: DawgGroupEnd;
+  /** Who handed it to the person (`@you`): the last member that spoke in the rounds. */
+  by: string | null;
+}
+
 export type TranscriptItem =
   | SentItem
   | UserMessageItem
@@ -441,7 +484,9 @@ export type TranscriptItem =
   | CommandOutputItem
   | HookItem
   | HookSkippedItem
-  | RememberedItem;
+  | RememberedItem
+  | MemberTurnItem
+  | RoundsEndItem;
 
 export type TranscriptItemKind = TranscriptItem["kind"];
 

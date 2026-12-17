@@ -7,11 +7,20 @@ import { selectModelFooter } from "../state/selectors.ts";
 import { useActions, useAppStore } from "../state/store.ts";
 import { useFocusFallback } from "../ui/focus.ts";
 import { Icon } from "../ui/index.ts";
+import { GroupRows } from "./GroupRows.tsx";
 import { ROSTER_SEARCH_ID } from "./ids.ts";
+import { NewMenu } from "./NewMenu.tsx";
 import styles from "./Roster.module.css";
 import { ROW_ATTRIBUTE, RosterRow } from "./RosterRow.tsx";
 import { SideSwitch } from "./SideSwitch.tsx";
-import { entryName, matching, selectRoster } from "./select.ts";
+import {
+  entryName,
+  matching,
+  matchingGroups,
+  selectGroupEntries,
+  selectNames,
+  selectRoster,
+} from "./select.ts";
 import { WORDS } from "./words.ts";
 
 /** ↑ and ↓ move between the rows, Home and End go to the first and last. */
@@ -53,6 +62,9 @@ export function Roster() {
   useFocusFallback(ref);
 
   const shown = matching(entries, search);
+  const groups = useAppStore(selectGroupEntries);
+  const shownGroups = matchingGroups(groups, search);
+  const names = useAppStore(selectNames);
   const order = entries.map(({ id }) => id);
   const openId = place.kind === "dawg" ? place.dawgId : null;
   const tabbableId =
@@ -83,10 +95,8 @@ export function Roster() {
     <nav ref={ref} className={frame.sidebar} style={{ width }} aria-label={WORDS.sidebar}>
       <div className={frame.top}>
         <SideSwitch />
-        <button type="button" className={frame.newButton} onClick={() => run(actions.newDawg())}>
-          <Icon name="plus" />
-          <span className={frame.grow}>{WORDS.newDawg}</span>
-        </button>
+        {/* Milestone 8: a new dawg, or a new group chat. */}
+        <NewMenu />
         <div className={frame.search}>
           <Icon name="search" size={14} />
           <input
@@ -120,6 +130,12 @@ export function Roster() {
           <Icon name="grid" />
           {WORDS.all}
         </button>
+        {/* Milestone 8: the group chats, above the dawgs. */}
+        <GroupRows
+          entries={shownGroups}
+          names={names}
+          openId={place.kind === "group" ? place.groupId : null}
+        />
         {shown.length > 0 && (
           <>
             <h2 id={headingId} className={styles.heading}>
@@ -159,7 +175,7 @@ export function Roster() {
             </ul>
           </>
         )}
-        {ready && shown.length === 0 && (
+        {ready && shown.length === 0 && shownGroups.length === 0 && (
           <p className={frame.emptyList}>{entries.length === 0 ? WORDS.none : WORDS.noMatch}</p>
         )}
       </div>

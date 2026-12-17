@@ -193,6 +193,12 @@ export const SavedDawgsSchema = z.object({
   page: z.string().max(32).default("chat"),
   /** The chat that was open, where it was not the dawg's main one. */
   chatId: z.string().min(1).max(200).nullable().default(null),
+  /** Milestone 8: the group chat whose page was open, in place of a dawg's. */
+  groupId: z
+    .string()
+    .regex(/^g-[0-9a-z]{8}$/)
+    .nullable()
+    .optional(),
   /** For the unsent words in `composers`: which dawg's chat each of these sessions is. */
   chatOwners: z.record(z.string(), z.string()).default({}),
 });

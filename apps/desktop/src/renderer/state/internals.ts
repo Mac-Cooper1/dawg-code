@@ -9,6 +9,8 @@
  * `(EngineSlice, input) => EngineSlice`, and a replay rebuilds them like everything else.
  */
 
+import type { MessageDawg } from "@dawg/protocol";
+
 /** Session usage totals when a turn started, so its summary can count over the turn. */
 export interface UsageTotals {
   requests: number;
@@ -27,8 +29,11 @@ export interface HiddenCall {
 }
 
 export interface SessionInternals {
-  /** `message.started` of the message in flight. */
-  messageStart: { messageId: string; time: number } | null;
+  /**
+   * `message.started` of the message in flight; in a group chat, the member whose message it is
+   * (Phase 6, milestone 8).
+   */
+  messageStart: { messageId: string; time: number; dawg?: MessageDawg } | null;
   /** First `prompt.progress` sample of the request being read. */
   progressStart: { turnId: string; total: number; time: number; processed: number } | null;
   /** Usage totals when the running (or last) turn started; null before any turn was applied. */

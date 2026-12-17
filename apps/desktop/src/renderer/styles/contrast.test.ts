@@ -251,6 +251,20 @@ const PAIRS: Pair[] = [
   { fg: "amber", bg: "amber-bg over bg", min: TEXT, where: "a note changed since it was opened" },
   { fg: "ink-2", bg: "amber-bg over bg", min: TEXT, where: "what the person wrote, folded" },
   { fg: "ink", bg: "amber-bg over bg", min: TEXT, where: "what the person wrote, open" },
+  // Phase 6, milestone 8: group chats. The Lead tag (on a picked dawg it lies on the panel); the
+  // member turns' lines and the pause line on the window; the pressed half of the menu's choice
+  // and the rounds' count on the panel; a picked dawg's role; the people `@` offers.
+  { fg: "ink-2", bg: "panel", min: TEXT, where: "the Lead tag on a picked dawg" },
+  ...onEach("ink-2", ["hover over bg"], TEXT, "the Lead tag on a member's message"),
+  ...onEach("ink-3", ["bg"], TEXT, "a pass, or a member passed over"),
+  ...onEach("ink-2", ["bg"], TEXT, "a member at work, and the pause line"),
+  { fg: "red", bg: "bg", min: TEXT, where: "a member that could not answer" },
+  { fg: "amber", bg: "bg", min: TEXT, where: "a member handed it to the person" },
+  { fg: "ink", bg: "panel", min: TEXT, where: "the chosen half of a choice, the rounds' count" },
+  { fg: "ink-2", bg: "hover over panel", min: TEXT, where: "the other half, and − and +" },
+  { fg: "ink-2", bg: "hover over bg", min: TEXT, where: "− and + on the form" },
+  { fg: "ink-3", bg: "sel over panel", min: TEXT, where: "a picked dawg's role" },
+  ...onEach("ink-3", ["panel", "active over panel"], TEXT, "a member's role in the @ menu"),
 ];
 
 /** Under Increase contrast, lines and borders are strong enough to find a control by its edge. */
