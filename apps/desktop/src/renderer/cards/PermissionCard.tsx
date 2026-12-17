@@ -24,9 +24,9 @@ import styles from "./DecisionCard.module.css";
 import { DecisionFrame, DecisionRecord, useFocusOnAppear } from "./DecisionFrame.tsx";
 import handoff from "./HandoffGrantCard.module.css";
 import { HandoffGrantCard } from "./HandoffGrantCard.tsx";
-import { WorkflowStepCard } from "./WorkflowStepCard.tsx";
 import { permissionRecord, savedRules } from "./records.ts";
 import { WorkflowPlanView } from "./WorkflowPlan.tsx";
+import { WorkflowStepCard } from "./WorkflowStepCard.tsx";
 
 /** Where "always allow" saves its rule (the project's personal settings). */
 export const LOCAL_SETTINGS_FILE = ".dawg/settings.local.json";
