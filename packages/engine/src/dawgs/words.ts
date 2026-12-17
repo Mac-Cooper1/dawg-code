@@ -13,6 +13,7 @@ import {
   type DawgEditProposal,
   type DawgGrantAsk,
   type DawgGroupPause,
+  type DawgJobAsk,
   type DawgLineProblem,
   type DawgList,
   type DawgProposal,
@@ -1238,6 +1239,21 @@ export const TERMINAL = {
   // In a chat with a dawg (packages/cli/src/dawg-proposals.ts).
   askProposal: (name: string) => `Make ${name}? y = yes, n = not now (n <reason> to say why): `,
   askChange: (name: string) => `Change ${name}? y = yes, n = not now (n <reason> to say why): `,
+  // Milestone 15: a job a dawg asks for, in a terminal chat.
+  jobAsked: (by: string) =>
+    `${by} asks to make a job. Nothing is made unless you say yes, and every run follows this prompt.`,
+  jobChange: (by: string, job: string) =>
+    `${by} asks to change the job ${job}. Nothing changes unless you say yes.`,
+  jobCard: (job: DawgJobAsk): string[] => [
+    `Name: ${visibleLine(job.name)}`,
+    `Schedule: ${job.schedule} (${visibleLine(job.cron)})`,
+    "Prompt:",
+    "",
+    ...visibleText(job.prompt.trimEnd()).split("\n"),
+    "",
+  ],
+  askJob: (name: string) => `Make the job ${name}? y = yes, n = no (n <reason> to say why): `,
+  cannotMakeJob: "It cannot be made as it stands. n = no (n <reason> to say why): ",
   cannotMakeHere:
     "It cannot be made as it stands, and its fields cannot be changed here: open the chat in the app to change them. n = not now (n <reason> to say why): ",
   cannotChangeHere:
