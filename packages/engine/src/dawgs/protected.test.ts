@@ -4,7 +4,7 @@
  * whatever it tries (real Seatbelt, so macOS only).
  */
 import { existsSync, realpathSync } from "node:fs";
-import { cp, mkdir, readdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";

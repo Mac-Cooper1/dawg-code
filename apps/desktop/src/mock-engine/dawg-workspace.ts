@@ -18,7 +18,6 @@ import {
   type DawgGrants,
   type DawgHomeFile,
   type DawgLeftOut,
-  type DawgWorkspace,
   ErrorCodes,
   type MethodResult,
   type ParsedParams,
