@@ -136,10 +136,21 @@ for (const theme of ["dark", "light"] as const) {
       const unread = list.getByRole("button", { name: /Write three lines on what moved/ });
       await expect(unread).toContainText("Not read yet");
       await unread.click();
-      await expect(main().getByRole("region", { name: "Report: Needs you" })).toBeVisible();
+      const card = main().getByRole("region", { name: "Report: Needs you" });
+      await expect(card).toBeVisible();
       await expect(unread).not.toContainText("Not read yet");
       await expect(activityTab()).toHaveAccessibleName("Activity");
+      // Its figures against its limits, and what the card offers to do.
+      await expect(main().getByText(/of work, of its 30 · 58K tokens, of 2M/)).toBeVisible();
+      const grant = card.getByRole("button", { name: "Let Rex hand work to Moose from now on" });
+      await expect(grant).toBeVisible();
+      await expect(
+        card.getByRole("button", { name: "Undo: The notes for 0.9 are checked." }),
+      ).toBeVisible();
+      await expect(main().getByRole("button", { name: "Continue in chat" })).toBeVisible();
       await shot("activity", theme);
+      await grant.click();
+      await expect(card.getByText("Rex may hand work to Moose now.")).toBeVisible();
     });
 
     test("a run waits on the person, who answers it in Activity, and its report is there", async () => {
