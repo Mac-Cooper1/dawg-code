@@ -67,7 +67,7 @@ describe.each(THEMES)("the Workspace view (%s)", (theme) => {
     // A file that would run code, changed by a commit, is flagged, and said before bringing it in.
     expect(within(tally()).getByText("Runs code: Editor")).toBeInTheDocument();
     expect(within(tally()).getByRole("note")).toHaveTextContent(
-      "This branch changes a file that would run code once you check it out: .vscode/settings.json.",
+      "This branch changes a file that runs code once you check it out, open or build it: .vscode/settings.json.",
     );
   });
 

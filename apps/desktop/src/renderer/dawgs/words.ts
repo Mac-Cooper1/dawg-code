@@ -236,6 +236,11 @@ export const WORDS = {
     editor: "Editor",
     shell: "Shell",
     submodules: "Submodules",
+    githooks: "Git hooks",
+    attributes: "Git attributes",
+    environment: "Environment",
+    workflows: "CI workflow",
+    scripts: "Package scripts",
   },
   branches: "Branches",
   asCopied: "As copied",
@@ -251,7 +256,7 @@ export const WORDS = {
   runsCode: (kind: string) => `Runs code: ${kind}`,
   /** `files`: the first few, written out as a list; `count`: how many there are. */
   branchRunsCode: (files: string, count: number) =>
-    `This branch changes ${count === 1 ? "a file" : "files"} that would run code once you check it out: ${files}${count > 5 ? `, and ${count - 5} more` : ""}. Look at ${count === 1 ? "it" : "them"} before you use the branch.`,
+    `This branch changes ${count === 1 ? "a file that runs" : "files that run"} code once you check it out, open or build it: ${files}${count > 5 ? `, and ${count - 5} more` : ""}. Look at ${count === 1 ? "it" : "them"} first. Other files can run code too, a test or a build script: none flagged does not mean none.`,
   readingChanges: "Reading its changes…",
   diffCut: "The rest is not shown.",
   uncommitted: (name: string, count: number) =>
@@ -261,7 +266,7 @@ export const WORDS = {
     `It arrives as ${as}, beside your branches. Nothing switches, your files stay as they are, and nothing from the copy runs.`,
   bringTitle: (branch: string, folder: string) => `Bring ${branch} into ${folder}?`,
   bringText: (name: string, as: string) =>
-    `dawg-code fetches it from ${name}’s copy into your repository, as ${as}. Your current branch, your files and your hooks are not touched, and nothing from the copy runs.`,
+    `dawg-code fetches it from ${name}’s copy into your repository, as ${as}. Your current branch, your files and your hooks are not touched, and nothing from the copy runs. Checking it out, building or testing it runs its code: look at its changes first.`,
   bringConfirm: "Bring the branch",
   bringing: "Bringing it in…",
   notBrought: "Not brought in",

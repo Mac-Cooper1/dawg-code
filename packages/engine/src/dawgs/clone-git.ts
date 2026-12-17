@@ -248,6 +248,31 @@ function leftOutOf(file: string): { path: string; kind: DawgCodeKind } | null {
   return null;
 }
 
+/**
+ * Whether a file a branch changes runs code once the person has the branch (review): a protected
+ * name, or a file the copy keeps that git, a shell, CI or a package manager runs. `hooksPath` is
+ * the person's `core.hooksPath` when it is inside their repository, relative to it.
+ */
+export function runsCodeOf(file: string, hooksPath: string | null): DawgCodeKind | null {
+  const left = leftOutOf(file);
+  if (left !== null) return left.kind;
+  const lower = file.toLowerCase();
+  const parts = lower.split("/");
+  const name = parts.at(-1) ?? "";
+  if (parts.slice(0, -1).some((part) => part === ".githooks" || part === ".husky")) {
+    return "githooks";
+  }
+  const hooks = hooksPath?.toLowerCase().replace(/^\.\//, "").replace(/\/+$/, "") ?? "";
+  if (hooks !== "" && hooks !== "." && lower.startsWith(`${hooks}/`)) return "githooks";
+  if (name === ".gitattributes") return "attributes";
+  if (name === ".envrc") return "environment";
+  if (lower.startsWith(".github/workflows/") || lower.includes("/.github/workflows/")) {
+    return "workflows";
+  }
+  if (name === "package.json") return "scripts";
+  return null;
+}
+
 /** Splits output on NUL, the empty end left off. */
 function nulSplit(out: Buffer): string[] {
   const parts = out.toString("utf8").split("\0");
@@ -436,6 +461,8 @@ export async function readBranch(
   folder: string,
   base: string,
   branch: string,
+  /** The person's `core.hooksPath` inside their repository, relative to it; else null. */
+  hooksPath: string | null = null,
 ): Promise<BranchState | null> {
   if (!COMMIT.test(base)) throw new CopyError(WORKSPACE.noCommit);
   const ref = `refs/heads/${branch}`;
@@ -494,7 +521,7 @@ export async function readBranch(
       removed: count(removed),
       // Review: left out of its files, such a file can still be changed by a commit (git's index
       // takes it without the file), and it would run code once the person opens the branch.
-      code: leftOutOf(file)?.kind ?? null,
+      code: runsCodeOf(file, hooksPath),
     });
   }
   // Review: git's count calls a file binary as the copy's own attributes say (`-diff`), which

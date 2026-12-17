@@ -458,6 +458,54 @@ describe.skipIf(!sandboxRuns)("a copy of the person's repository", () => {
     expect((await h.engine.workspace.branch(rex, "tally", "sly")).changes).toEqual([]);
   });
 
+  it("flags every change to a file that runs code once the branch is checked out (review)", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const repo = await personsRepository(h.home, REPOSITORY);
+    // The person's git takes its hooks from a folder of the repository.
+    personsGit(repo, h.home)("config", "core.hooksPath", "tools/hooks");
+    await h.engine.workspace.make(rex, repo);
+    const chat = await h.engine.chats.open(rex, NEW);
+    const files = [
+      "tools/hooks/pre-commit",
+      ".husky/pre-push",
+      "web/.githooks/post-merge",
+      ".gitattributes",
+      ".envrc",
+      ".github/workflows/ci.yml",
+      "web/package.json",
+      "src/plain.py",
+    ];
+    await turn(
+      chat,
+      toolCall("Bash", {
+        command: [
+          'cd "$HOME/tally"',
+          "git switch -q -c runs",
+          "mkdir -p tools/hooks .husky web/.githooks .github/workflows",
+          ...files.map((file) => `echo x > ${file}`),
+          "git add -A",
+          "git -c user.name=R -c user.email=r@example.invalid commit -qm Runs",
+          "git rev-parse HEAD",
+        ].join(" && "),
+      }),
+    );
+    const done = results(chat).at(-1);
+    expect(done?.outcome, done?.text).toBe("success");
+    const branch = await h.engine.workspace.branch(rex, "tally", "runs");
+    const codes = Object.fromEntries(branch.changes.map((change) => [change.path, change.code]));
+    expect(codes).toEqual({
+      "tools/hooks/pre-commit": "githooks",
+      ".husky/pre-push": "githooks",
+      "web/.githooks/post-merge": "githooks",
+      ".gitattributes": "attributes",
+      ".envrc": "environment",
+      ".github/workflows/ci.yml": "workflows",
+      "web/package.json": "scripts",
+      "src/plain.py": null,
+    });
+  });
+
   it("brings nothing into a repository the dawg may write now (review)", async () => {
     h = await startRuns();
     const rex = await h.make();

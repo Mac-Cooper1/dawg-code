@@ -90,7 +90,12 @@ export const DawgHomeFileSchema = z.object({
 });
 export type DawgHomeFile = z.infer<typeof DawgHomeFileSchema>;
 
-/** What a file left out of a copy would do, had it been there. */
+/**
+ * What a file that runs code would do: one left out of a copy, or one a branch changes. The last
+ * five are files a copy keeps that run code once the person checks the branch out, builds it or
+ * opens it: git's hooks (`.githooks/`, `.husky/`, the person's `core.hooksPath` inside the
+ * repository), `.gitattributes` (its filters), `.envrc`, CI workflows, and package scripts.
+ */
 export const DawgCodeKindSchema = z.enum([
   "settings",
   "mcp",
@@ -101,6 +106,11 @@ export const DawgCodeKindSchema = z.enum([
   "editor",
   "shell",
   "submodules",
+  "githooks",
+  "attributes",
+  "environment",
+  "workflows",
+  "scripts",
 ]);
 export type DawgCodeKind = z.infer<typeof DawgCodeKindSchema>;
 

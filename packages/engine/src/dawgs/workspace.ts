@@ -29,7 +29,7 @@ import {
 import { within } from "../permissions/confined.ts";
 import type { EngineContext } from "../runtime/context.ts";
 import { SessionSandbox } from "../sandbox/session.ts";
-import { bringIn, isRepository } from "./bring.ts";
+import { bringIn, hooksPathOf, isRepository } from "./bring.ts";
 import { budgetsOf, type HomeMeasure, measureHome } from "./budgets.ts";
 import type { DawgChats } from "./chats.ts";
 import { CopyError, makeCopy, readBranch, readCopy, readDiff, removeCopy } from "./clone-git.ts";
@@ -272,7 +272,8 @@ export class DawgWorkspace {
   /** One branch of a copy: its commits and the files it changed since the copy was made. */
   async branch(dawgId: string, name: string, branch: string) {
     const { record, clone, folder, sandbox } = await this.#copy(dawgId, name);
-    const state = await readBranch(sandbox, folder, clone.base, branch).catch(rethrown);
+    const hooksPath = await hooksPathOf(clone.source).catch(() => null);
+    const state = await readBranch(sandbox, folder, clone.base, branch, hooksPath).catch(rethrown);
     if (state === null) throw refused(WORKSPACE.noBranch(shown(branch)));
     return {
       branch: this.#branchOf(record, clone, {

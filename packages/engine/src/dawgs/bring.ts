@@ -82,12 +82,20 @@ interface Ran {
   stderr: string;
 }
 
-/** Git as the person, in their repository: an argv, never a line a shell reads. */
-function personsGit(repository: string, args: readonly string[], timeoutMs = ASK_TIMEOUT_MS) {
+/**
+ * Git as the person, in their repository: an argv, never a line a shell reads. `over`: with the
+ * settings above over theirs; without, to read their own config as it is.
+ */
+function personsGit(
+  repository: string,
+  args: readonly string[],
+  timeoutMs = ASK_TIMEOUT_MS,
+  over = true,
+) {
   return new Promise<Ran>((resolve) => {
     execFile(
       "git",
-      ["-C", repository, ...PERSON_OVER, ...args],
+      ["-C", repository, ...(over ? PERSON_OVER : []), ...args],
       { env: personsEnvironment(), timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 },
       (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === "number" ? error.code : -1;
@@ -142,6 +150,28 @@ export function clashes(a: string, b: string): boolean {
   const x = folded(a);
   const y = folded(b);
   return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+}
+
+/**
+ * The person's `core.hooksPath`, when it names a folder inside their repository: relative to it.
+ * Files a branch changes there would run as their git's hooks. Null otherwise, or when it cannot
+ * be read. Git reads the person's config only: nothing is written, and nothing runs.
+ */
+export async function hooksPathOf(repository: string): Promise<string | null> {
+  if (!(await isRepository(repository))) return null;
+  const read = await personsGit(
+    repository,
+    ["config", "--get", "core.hooksPath"],
+    ASK_TIMEOUT_MS,
+    false,
+  );
+  const value = read.stdout.trim();
+  if (read.code !== 0 || value === "") return null;
+  const absolute = path.resolve(repository, value);
+  const relative = path.relative(repository, absolute);
+  return relative === "" || relative.startsWith("..") || path.isAbsolute(relative)
+    ? null
+    : relative;
 }
 
 /** Whether `folder` is still a repository of the person's: a folder with a `.git` folder in it. */
