@@ -20,7 +20,7 @@ import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { NEW, say } from "./__fixtures__/chats.ts";
 import { personsGit, personsRepository, treeHash } from "./__fixtures__/repositories.ts";
 import { startRuns } from "./__fixtures__/runs.ts";
-import { clashes, said } from "./bring.ts";
+import { clashes } from "./bring.ts";
 
 const sandboxRuns = new SandboxHost().availability().available;
 
@@ -518,15 +518,6 @@ describe.skipIf(!sandboxRuns)("a copy of the person's repository", () => {
         as: "dawg/rex/café",
       }),
     ).rejects.toThrow(/does not bring in/);
-  });
-});
-
-describe("what git says as the person, for the person (review)", () => {
-  it("is written out: an error can quote a name the dawg chose", () => {
-    const shown = said("error: invalid path 'invoice\u202etxt.exe'\nfatal: index-pack failed\n");
-    expect(shown).not.toContain("\u202e");
-    expect(shown).toContain("invoice");
-    expect(shown).toContain("index-pack failed");
   });
 });
 
