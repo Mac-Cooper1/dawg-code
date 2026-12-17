@@ -209,6 +209,12 @@ export const SavedDawgsSchema = z.object({
     .string()
     .regex(/^r-[0-9a-z]{12}$/)
     .optional(),
+  /** Milestone 8: the group chat whose page was open, in place of a dawg's. */
+  groupId: z
+    .string()
+    .regex(/^g-[0-9a-z]{8}$/)
+    .nullable()
+    .optional(),
   /** For the unsent words in `composers`: which dawg's chat each of these sessions is. */
   chatOwners: z.record(z.string(), z.string()).default({}),
 });

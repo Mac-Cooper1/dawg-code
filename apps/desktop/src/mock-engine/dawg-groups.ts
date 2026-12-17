@@ -11,8 +11,10 @@
  * - a paused member is passed over; the limits pause the rounds, and Continue goes on.
  *
  * Each member's turn is a `subagent.updated` with `agent.member`, and a member that spoke adds a
- * message with `message.started.dawg`, as the engine sends them. No member session is played:
- * "Show work" replays an empty one. No Node APIs (the mock runs in a browser tab too).
+ * message with `message.started.dawg`, as the engine sends them. Milestone 8: each member has a
+ * member session per group chat, never listed, which `session.replay` reads ("Show work"): its
+ * turn there reads a note and answers. Stop leaves the group chat at rest, the member speaking
+ * stopped. No Node APIs (the mock runs in a browser tab too).
  */
 import {
   afterTurn,
@@ -35,16 +37,19 @@ import {
   type SubagentInfo,
   startRounds,
 } from "@dawg/protocol";
+import type { MockClock } from "./api.ts";
 import type { MockDawgs } from "./dawgs.ts";
 import { IDLE, WORKING } from "./generate.ts";
 import { type Step, scaledDelay } from "./player.ts";
-import type { MockSession, SessionSettings } from "./session.ts";
+import { MockSession, type SessionSettings } from "./session.ts";
 
 type Watcher = (event: RosterEvent) => void;
 
 export interface MockGroupHost {
   dawgs: MockDawgs;
   homeDir: string;
+  /** Milestone 8: for the members' sessions, which the engine never lists. */
+  clock: MockClock;
   now(): number;
   speed(): number;
   make(settings: SessionSettings): MockSession;
@@ -61,6 +66,8 @@ interface MockGroup {
   paused: RoundsState | null;
   /** How many member turns were told so far, for their ids. */
   agents: number;
+  /** Milestone 8: the member at work now, for Stop. */
+  speaking: SubagentInfo | null;
 }
 
 function invalid(message: string, field?: string): RpcError {
@@ -72,6 +79,8 @@ export class MockGroups {
   readonly #groups = new Map<string, MockGroup>();
   readonly #watchers = new Map<object, Watcher>();
   readonly #seqs = new Map<string, number>();
+  /** Milestone 8: each member's session in each group chat, by its id. */
+  readonly #memberSessions = new Map<string, MockSession>();
   #made = 0;
 
   constructor(host: MockGroupHost) {
@@ -163,7 +172,13 @@ export class MockGroups {
       createdAt: now,
       updatedAt: now,
     };
-    this.#groups.set(group.id, { group, sessionId: session.id, paused: null, agents: 0 });
+    this.#groups.set(group.id, {
+      group,
+      sessionId: session.id,
+      paused: null,
+      agents: 0,
+      speaking: null,
+    });
     this.#tell(group.id);
     return { group: { ...group } };
   }
@@ -210,6 +225,10 @@ export class MockGroups {
     const found = this.#find(groupId);
     const session = this.#host.session(found.sessionId);
     if (session !== undefined) this.#host.remove(session);
+    // Its members' sessions in it go with it.
+    for (const id of [...this.#memberSessions.keys()]) {
+      if (id.startsWith(`${found.sessionId}-`)) this.#memberSessions.delete(id);
+    }
     this.#groups.delete(groupId);
     this.#tell(groupId);
     return {};
@@ -231,6 +250,50 @@ export class MockGroups {
   /** Whether a session is a group chat's. */
   owns(session: MockSession): boolean {
     return session.settings.group !== undefined;
+  }
+
+  /**
+   * Milestone 8: a dawg was deleted: it is no longer a member, and a group chat left with one can
+   * be read, not written to, as in the engine. Its messages stay under its name.
+   */
+  dawgGone(dawgId: string): void {
+    for (const found of this.#groups.values()) {
+      if (!found.group.members.includes(dawgId)) continue;
+      const members = found.group.members.filter((id) => id !== dawgId);
+      const lead = members.includes(found.group.lead ?? "")
+        ? found.group.lead
+        : (members[0] ?? null);
+      found.group = {
+        ...found.group,
+        members,
+        lead,
+        readOnly: members.length < DAWG_GROUP_LIMITS.minMembers,
+        updatedAt: this.#host.now(),
+      };
+      this.#tell(found.group.id);
+    }
+  }
+
+  /** Milestone 8: a member's session, which only `session.replay` reads. */
+  member(sessionId: string): MockSession | undefined {
+    return this.#memberSessions.get(sessionId);
+  }
+
+  /**
+   * Milestone 8: Stop, before the turn is interrupted: the member at work stops with it, and the
+   * group chat is at rest.
+   */
+  interrupted(session: MockSession): void {
+    const found = this.#bySession(session);
+    const speaking = found.speaking;
+    found.speaking = null;
+    if (speaking !== null) {
+      session.emit("subagent.updated", {
+        agent: { ...speaking, status: "stopped", activity: null, endedAt: this.#host.now() },
+      });
+    }
+    found.group = { ...found.group, state: "resting", stateDetail: null, pause: null };
+    this.#tell(found.group.id);
   }
 
   /** The person's message: the rounds after it, scripted. */
@@ -319,9 +382,7 @@ export class MockGroups {
       const agentId = `member-${found.agents}`;
       const said = dawg.paused ? null : this.#line(dawg, group, step, message, leadAsked);
       if (step.id === group.lead && !step.closing) leadAsked = true;
-      steps.push(
-        ...this.#turnSteps(session, turnId, agentId, dawg, step, said, speed, found.group.name),
-      );
+      steps.push(...this.#turnSteps(session, found, turnId, agentId, dawg, step, said, speed));
       const after = afterTurn(state, group, step.id, said === "pass" ? null : said, !dawg.paused);
       state = after.state;
       if (after.you) {
@@ -384,14 +445,15 @@ export class MockGroups {
 
   #turnSteps(
     session: MockSession,
+    found: MockGroup,
     turnId: string,
     agentId: string,
     dawg: Dawg,
     step: { round: number; closing: boolean },
     said: string | null,
     speed: number,
-    groupName: string,
   ): Step[] {
+    const groupName = found.group.name;
     const label = { id: dawg.id, name: dawg.name, handle: dawg.handle };
     const now = () => this.#host.now();
     const passed = dawg.paused
@@ -440,7 +502,9 @@ export class MockGroups {
         delay: scaledDelay(300, speed),
         run: () => {
           session.emit("session.status", { ...WORKING, message: `${dawg.name} is speaking` });
-          session.emit("subagent.updated", { agent: { ...base(), activity: "Reading the notes" } });
+          const running = { ...base(), activity: "Reading the notes" };
+          found.speaking = running;
+          session.emit("subagent.updated", { agent: running });
         },
       },
       {
@@ -454,6 +518,9 @@ export class MockGroups {
             result: said,
             member: { ...label, round: step.round, closing: step.closing, passed },
           };
+          found.speaking = null;
+          // Its work, in its own session: a note read, then what it said.
+          this.#worked(ended.sessionId, found.group, dawg, said);
           session.emit("subagent.updated", { agent: ended });
           if (passed !== null || said === null) return;
           const messageId = session.ids.fresh("message");
@@ -472,6 +539,78 @@ export class MockGroups {
         },
       },
     ];
+  }
+
+  /** Milestone 8: a member's turn in its session for the group chat: it reads a note, and says. */
+  #worked(sessionId: string, group: DawgGroup, dawg: Dawg, said: string | null): void {
+    let member = this.#memberSessions.get(sessionId);
+    if (member === undefined) {
+      const folder = `${this.#host.homeDir}/.dawg/dawgs/${dawg.id}/home`;
+      member = new MockSession(
+        {
+          id: sessionId,
+          settings: {
+            title: `${dawg.name} in ${group.name}`,
+            cwd: folder,
+            projectDir: folder,
+            mode: "default",
+            model: null,
+            effort: null,
+            archived: false,
+            additionalDirectories: [],
+          },
+          createdAt: this.#host.now(),
+        },
+        { clock: this.#host.clock, onTurnEnded: () => {} },
+      );
+      this.#memberSessions.set(sessionId, member);
+    }
+    const turnId = member.ids.fresh("turn");
+    const messageId = member.ids.fresh("message");
+    const callId = member.ids.fresh("call");
+    member.emit("turn.started", {
+      turnId,
+      prompt: {
+        content: [
+          { type: "text", text: `[What was said in "${group.name}" since you last spoke]` },
+        ],
+        mentions: [],
+      },
+      command: null,
+      group: { id: group.id, name: group.name },
+    });
+    member.emit("tool.started", {
+      turnId,
+      messageId,
+      toolCallId: callId,
+      toolName: "Read",
+      input: { file_path: "notes.md" },
+    });
+    member.emit("tool.finished", {
+      turnId,
+      toolCallId: callId,
+      toolName: "Read",
+      outcome: "success",
+      content: [{ type: "text", text: "Nothing new in the notes." }],
+      display: null,
+      durationMs: 8,
+    });
+    const answer = member.ids.fresh("message");
+    member.emit("message.started", { turnId, messageId: answer });
+    member.emit("message.finished", {
+      turnId,
+      messageId: answer,
+      text: said ?? "",
+      reasoning: null,
+      toolCalls: [],
+    });
+    member.emit("turn.finished", {
+      turnId,
+      stopReason: "completed",
+      finalText: said,
+      error: null,
+      durationMs: 700,
+    });
   }
 
   // Internals ----------------------------------------------------------------------------------------

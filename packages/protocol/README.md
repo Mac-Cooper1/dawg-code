@@ -152,7 +152,7 @@ or forked on this connection; a connection receives events for the sessions it h
 | `dawg.stop` *added* | Stops a run at work, or takes one out of the inbox before it starts; either ends `stopped`, with a report | `dawgId`, `runId` | `stopped`: false when it had ended, or another process holds it |
 | `dawg.markRead` *added* | The person opened these runs' reports (Phase 6, milestone 13: `dawg-activity.ts`). Only runs that ended, among those `dawg.runs` lists, are marked; each is told again with `dawg.run.updated`, `read` true. `DawgRunInfo.read` (added) is false until then, and for a run not ended; a run the person ended (`dawg.stop`, "Pause all") and a handoff that waited are read from the start. While a resting dawg has a report to read, the roster's `state` is `finished`, or `failed` when the newest unread one failed, with a line in dawg-code's words. `DawgRunReport.offers` (added, review): for a line of `unanswered`, the grant (`dawgId`, `grant`) that would let it through from now on, which the person gives with `dawg.grant` | `dawgId`, `runIds` (1 to 200) | `{}` |
 | `dawg.importPreview` *added* | Reads a folder `dawg.export` wrote (bounded, no link followed, checked) and gives back the dawg it holds as the card shows it. Nothing is made: the person's yes is `dawg.create` with the fields as they left them | `folder` | `proposal: DawgProposal` with `by` null and no `grants`. `InvalidParams` in words for anything that is not an export, or one of a newer dawg-code |
-| `dawg.group.list` *added* | Every group chat (Phase 6, milestone 7: `dawg-groups.ts`), in the order made | none | `groups: DawgGroup[]` (`id`, `name`, `members` in speaking order, `lead`, `answers` lead/everyone, `limits {rounds, turns}`, `sessionId`, `state` resting/working/needs-you/paused, `stateDetail`, `pause`, `readOnly`, times), `unreadable` |
+| `dawg.group.list` *added* | Every group chat (Phase 6, milestone 7: `dawg-groups.ts`), in the order made | none | `groups: DawgGroup[]` (`id`, `name`, `members` in speaking order, `lead`, `answers` lead/everyone, `limits {rounds, turns}`, `sessionId`, `state` resting/working/needs-you/paused, `stateDetail`, `pause`, `readOnly`, times; milestone 8 adds `asking?`, the dawg whose ask it waits on), `unreadable` |
 | `dawg.group.create` *added* | Makes a group chat: two to six dawgs, a lead (the first member unless named) | `name`, `members`, `lead?`, `answers?`, `limits?` (each part optional) | `group`. `InvalidParams` in words, with `data.field`, for a bad name, too few or too many members, one twice, a dawg that is not there, or a lead who is no member |
 | `dawg.group.update` *added* | Changes a group chat: name, members (the whole list), lead, who answers, limits. A member added starts from the group's note and the last lines; one removed keeps its messages | `groupId` and what changes | `group`. Refused while the rounds run, for members and the lead |
 | `dawg.group.delete` *added* | Deletes a group chat and its transcript; the members' own sessions stay theirs | `groupId` | `{}`. Closes it on every connection first (`session.deleted`) |
@@ -347,6 +347,10 @@ the person and two to six dawgs. Only the person makes, changes, continues or de
 - In a member session, a turn with `turn.started.group` holds the lines said since it last spoke,
   each labelled with who said it: the person's lines are the person's word, a teammate's are not,
   and auto mode's check reads only the person's, from the group chat.
+- *Added*, milestone 8: while a group chat waits on the person's answer to an ask, the roster's
+  `DawgGroup.asking` names the dawg whose ask it is (`id`, `name`): a member, or a teammate a
+  member handed work to. A client opens the group chat from that dawg's own row. Null otherwise;
+  absent from an older engine.
 
 ## Ordering guarantees
 

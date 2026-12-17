@@ -439,10 +439,12 @@ test("the Dawgs side: the switch, a new dawg from a role, and the roster", async
   await press("Enter");
   await expect(page.getByRole("textbox", { name: "Message to Moose" })).toBeFocused();
 
-  // A second, from the roster's New dawg, with another role chosen with the arrows.
+  // A second, from the roster's New menu (milestone 8), with another role chosen with the arrows.
   await press("Shift+F6");
   await expect(dawg("Moose")).toBeFocused();
-  await pressUntilFocused(roster.getByRole("button", { name: "New dawg" }), "Shift+Tab");
+  await pressUntilFocused(roster.getByRole("button", { name: "New", exact: true }), "Shift+Tab");
+  await press("Enter");
+  await expect(page.getByRole("menuitem", { name: /^New dawg/ })).toBeFocused();
   await press("Enter");
   await expect(name).toBeFocused();
   await pressUntilFocused(page.getByRole("radio", { name: "Lead" }), "Shift+Tab");

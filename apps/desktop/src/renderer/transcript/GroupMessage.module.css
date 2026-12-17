@@ -1,0 +1,138 @@
+/*
+ * Phase 6, milestone 8: a group chat's lines (GroupMessage.tsx; mockup .gm, .gmt, .gl, .ps, .tag,
+ * .qk). A member's message has its picture at its left and its words under its name; the small
+ * lines start where the words do, past the picture.
+ */
+
+.message {
+  --ring: var(--bg);
+  display: flex;
+  gap: 12px;
+}
+
+.message > :first-child {
+  margin-top: 2px;
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 22px;
+  margin: 0;
+}
+
+.name {
+  font-size: 13.5px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.role {
+  font-size: var(--text-sm);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--hover);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* "Show work", at the end of the name's line. */
+.work {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  margin: 0 -7px 0 auto;
+  padding: 0 7px 0 4px;
+  border-radius: 6px;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.work:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.text {
+  font-size: var(--text-chat);
+  line-height: 1.62;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* A member at work, a pass, a member passed over: one small line under the words' edge. */
+.line {
+  --ring: var(--bg);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin: 0;
+  padding-left: 48px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.line[data-live="true"] {
+  color: var(--ink-2);
+}
+
+.line[data-tone="error"] {
+  color: var(--red);
+}
+
+.line[data-tone="need"] {
+  color: var(--amber);
+  font-weight: 500;
+}
+
+.lineText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Where the rounds paused: a rule across, the words and Continue in the middle. */
+.pause {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0;
+}
+
+.pause::before,
+.pause::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line-2);
+}
+
+.pauseText {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}

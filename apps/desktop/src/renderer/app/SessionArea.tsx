@@ -33,6 +33,10 @@ export function SessionArea(props: {
   /** Phase 6: a chat with a dawg: what its message field says, and what an empty one shows. */
   words?: ComponentProps<typeof ComposerContainer>["words"];
   empty?: ReactNode;
+  /** Phase 6, milestone 8: a group chat's members, for `@` in its composer. */
+  people?: ComponentProps<typeof ComposerContainer>["people"];
+  /** Phase 6, milestone 8: shown in place of the composer (a group chat that is read-only). */
+  instead?: ReactNode;
 }) {
   const { sessionId, focused = true } = props;
   const view = useAppStore((state) => selectTranscript(state, sessionId));
@@ -143,10 +147,13 @@ export function SessionArea(props: {
           <p className={styles.loading}>Loading the session…</p>
         )}
       </div>
-      <ComposerContainer
-        sessionId={sessionId}
-        {...(props.words === undefined ? {} : { words: props.words })}
-      />
+      {props.instead ?? (
+        <ComposerContainer
+          sessionId={sessionId}
+          {...(props.words === undefined ? {} : { words: props.words })}
+          {...(props.people === undefined ? {} : { people: props.people })}
+        />
+      )}
     </>
   );
 }

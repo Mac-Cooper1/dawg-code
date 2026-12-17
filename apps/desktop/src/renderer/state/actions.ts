@@ -214,6 +214,11 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
   const nextId = (prefix: string) => `${prefix}-${deps.now().toString(36)}-${++counter}`;
   /** Queued messages being sent, so a burst of events cannot send one twice. */
   const sending = new Set<string>();
+  /**
+   * Phase 6, milestone 8: group chats whose rounds the person's message stopped: when the turn
+   * ends, however it ends, the message waiting in line goes.
+   */
+  const stopThenSend = new Set<SessionId>();
   const unsubscribe: (() => void)[] = [];
   let started: Promise<void> | null = null;
   let stopped = false;
@@ -329,7 +334,10 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       show(neighbourOf(groups, selected), false);
     }
     for (const turn of ended) {
-      if (turn.stopReason === "completed") void sendNextQueued(turn.sessionId);
+      // Phase 6, milestone 8: a group chat's rounds stopped for the person's messages, which go now,
+      // as one (review): another sent after would only wait through the rounds of the first.
+      if (stopThenSend.delete(turn.sessionId)) void sendQueuedTogether(turn.sessionId);
+      else if (turn.stopReason === "completed") void sendNextQueued(turn.sessionId);
       else
         setUi((current) => ({ ...current, queues: queue.holdAll(current.queues, turn.sessionId) }));
     }
@@ -1056,6 +1064,39 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       notice(`Could not send your queued message: ${errorText(error)}.`);
     } finally {
       sending.delete(message.id);
+    }
+  }
+
+  /**
+   * Phase 6, milestone 8 (review): every message waiting in line, sent as one, in the order typed,
+   * a blank line between them. A group chat takes words only, so there is nothing else to join.
+   * What the person held stays held.
+   */
+  async function sendQueuedTogether(sessionId: SessionId): Promise<void> {
+    const waiting = (get().ui.queues[sessionId] ?? []).filter(
+      (message) => message.state === "queued" && !sending.has(message.id),
+    );
+    if (waiting.length <= 1) return sendNextQueued(sessionId);
+    const ids = new Set(waiting.map((message) => message.id));
+    for (const id of ids) sending.add(id);
+    const drop = (queues: UiState["queues"]) =>
+      waiting.reduce((left, message) => queue.removeQueued(left, sessionId, message.id), queues);
+    try {
+      const text = waiting.map((message) => message.text).join("\n\n");
+      const turnId = await send(sessionId, { text });
+      setUi((ui) => ({ ...ui, queues: drop(ui.queues) }));
+      rememberQueuedTurn(turnId);
+    } catch (error) {
+      setUi((ui) => ({
+        ...ui,
+        queues: waiting.reduce(
+          (left, message) => queue.setQueuedState(left, sessionId, message.id, "held"),
+          ui.queues,
+        ),
+      }));
+      notice(`Could not send your queued message: ${errorText(error)}.`);
+    } finally {
+      for (const id of ids) sending.delete(id);
     }
   }
 
@@ -1930,6 +1971,9 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
           return;
         }
         const sentLogs = logs.map((log) => log.id);
+        // Phase 6, milestone 8: a group chat takes no message while its rounds run (the engine
+        // refuses it). The message waits in line, the rounds stop, and then it goes.
+        const stopFirst = isRunning(sessionId) && session.summary.group !== undefined;
         if (isRunning(sessionId)) {
           setUi((ui) => ({
             ...ui,
@@ -1943,6 +1987,12 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
           detachSent(sessionId, images);
           setUi((ui) => detachCheckLogs(ui, sessionId, sentLogs));
           if (quote !== undefined) actions.attachQuote(sessionId, null);
+          if (stopFirst) {
+            stopThenSend.add(sessionId);
+            await request("Could not stop the group chat", () =>
+              connection.request("session.interrupt", { sessionId }),
+            );
+          }
           return;
         }
         await send(sessionId, message);

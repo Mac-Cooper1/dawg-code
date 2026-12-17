@@ -189,7 +189,9 @@ test.describe("starting with nobody", () => {
   });
 
   test("a refusal stands at its field, and what was typed stays", async () => {
-    await sidebar().getByRole("button", { name: "New dawg" }).click();
+    // Milestone 8: the sidebar's New is a menu: a new dawg, or a new group chat.
+    await sidebar().getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^New dawg/ }).click();
     await page.getByRole("textbox", { name: "Name" }).fill("Otis");
     await page.getByRole("textbox", { name: "Role" }).fill("Archivist");
     await page.getByRole("textbox", { name: "What it does" }).fill("Files notes.");

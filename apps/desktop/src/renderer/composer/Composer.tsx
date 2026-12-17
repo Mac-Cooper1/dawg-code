@@ -34,6 +34,7 @@ import { ModelMenu } from "./ModelMenu.tsx";
 import { ModeMenu } from "./ModeMenu.tsx";
 import { isResourceMatch } from "./mcpResources.ts";
 import { activeMention, applyMention, resolveMentions } from "./mentions.ts";
+import { type MentionPerson, PeopleMenu, peopleMatching } from "./PeopleMenu.tsx";
 import { imagesNotKeptText, QueueList } from "./QueueList.tsx";
 import { StatusLineBar } from "./StatusLine.tsx";
 import { useFileSearch } from "./useFileSearch.ts";
@@ -104,6 +105,12 @@ export interface ComposerProps {
   label?: string;
   /** Phase 6: a dawg's mode is its own, and set in its header. ⇧Tab still cycles it. */
   modeElsewhere?: boolean;
+  /**
+   * Phase 6, milestone 8: a group chat's composer. `@` offers these (its members, `@all`) in place
+   * of files, with a note at the menu's foot; and nothing that is a model's (images, the model,
+   * effort, the context), since a group chat calls none: each member speaks with its own.
+   */
+  people?: { list: readonly MentionPerson[]; label: string; note: string };
 }
 
 /** A value that belongs to one session: it reads as `initial` in any other. */
@@ -166,12 +173,26 @@ export function Composer(props: ComposerProps) {
       ? activeMention(view.draft, Math.min(caret, view.draft.length))
       : null;
   const mentionOpen = mention !== null && dismissedMention !== mention.start;
-  const search = useFileSearch(mentionOpen ? mention.query : null, props.onFindFiles, sessionId);
+  // Phase 6, milestone 8: in a group chat `@` names a member, and no file is searched.
+  const people = props.people;
+  const naming = mentionOpen && people !== undefined;
+  const named = naming ? peopleMatching(people.list, mention.query) : [];
+  const search = useFileSearch(
+    mentionOpen && !naming ? mention.query : null,
+    props.onFindFiles,
+    sessionId,
+  );
 
-  const optionCount = commandOpen ? commands.length : mentionOpen ? search.matches.length : 0;
+  const optionCount = commandOpen
+    ? commands.length
+    : naming
+      ? named.length
+      : mentionOpen
+        ? search.matches.length
+        : 0;
   const activeIndex = Math.max(0, Math.min(active, optionCount - 1));
   const optionId = (index: number) => `${optionPrefix}-option-${index}`;
-  const listOpen = commandOpen || mentionOpen;
+  const listOpen = commandOpen || (naming ? named.length > 0 : mentionOpen);
   const listId = commandOpen ? commandListId : mentionListId;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the new draft is on screen
@@ -258,9 +279,19 @@ export function Composer(props: ComposerProps) {
     changeDraft(next.text);
   };
 
+  /** Phase 6, milestone 8: writes the chosen member's handle over the `@` token. */
+  const choosePerson = (person: MentionPerson) => {
+    if (!mention) return;
+    const next = applyMention(view.draft, { ...mention, suffix: "" }, person.handle);
+    pendingCaret.current = next.caret;
+    setCaret(next.caret);
+    changeDraft(next.text);
+  };
+
   /** Pasted, dropped or picked files: the images among them are prepared and attached. */
   const attachFiles = (files: readonly File[]) => {
-    if (files.length === 0 || props.disabled) return;
+    // Phase 6, milestone 8: a group chat takes words only.
+    if (files.length === 0 || props.disabled || people !== undefined) return;
     // Bound to this session, even if the person switches away while images are prepared.
     const scope = sessionId;
     const add = props.onAddAttachments;
@@ -319,10 +350,16 @@ export function Composer(props: ComposerProps) {
       if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey && plain) {
         const how = event.key === "Tab" ? "tab" : "enter";
         const command = commandOpen ? commands[activeIndex] : undefined;
-        const match = mentionOpen ? search.matches[activeIndex] : undefined;
+        const person = naming ? named[activeIndex] : undefined;
+        const match = mentionOpen && !naming ? search.matches[activeIndex] : undefined;
         if (command) {
           event.preventDefault();
           chooseCommand(command, how);
+          return;
+        }
+        if (person) {
+          event.preventDefault();
+          choosePerson(person);
           return;
         }
         if (match) {
@@ -427,7 +464,19 @@ export function Composer(props: ComposerProps) {
             onHover={setActive}
           />
         )}
-        {mentionOpen && (
+        {naming && named.length > 0 && (
+          <PeopleMenu
+            id={mentionListId}
+            label={people.label}
+            people={named}
+            active={activeIndex}
+            optionId={optionId}
+            onChoose={choosePerson}
+            onHover={setActive}
+            note={people.note}
+          />
+        )}
+        {mentionOpen && !naming && (
           <MentionMenu
             id={mentionListId}
             search={search}
@@ -539,35 +588,41 @@ export function Composer(props: ComposerProps) {
             }}
           />
           <div className={styles.bar}>
-            <AttachButton
-              canAttach={view.canAttachImages}
-              modelLabel={view.model.label}
-              full={full}
-              disabled={props.disabled}
-              onFiles={attachFiles}
-            />
+            {people === undefined && (
+              <AttachButton
+                canAttach={view.canAttachImages}
+                modelLabel={view.model.label}
+                full={full}
+                disabled={props.disabled}
+                onFiles={attachFiles}
+              />
+            )}
             {!props.modeElsewhere && (
               <>
                 <ModeMenu mode={view.mode} disabled={props.disabled} onSetMode={props.onSetMode} />
                 <span className={styles.separator} aria-hidden="true" />
               </>
             )}
-            <ModelMenu
-              current={view.model}
-              models={props.models}
-              loadedModelId={props.loadedModelId ?? null}
-              disabled={props.disabled}
-              onSetModel={props.onSetModel}
-              onManageModels={props.onManageModels}
-            />
-            <EffortMenu
-              effort={view.effort}
-              modelLabel={view.model.label}
-              disabled={props.disabled}
-              onSetEffort={props.onSetEffort}
-            />
+            {people === undefined && (
+              <>
+                <ModelMenu
+                  current={view.model}
+                  models={props.models}
+                  loadedModelId={props.loadedModelId ?? null}
+                  disabled={props.disabled}
+                  onSetModel={props.onSetModel}
+                  onManageModels={props.onManageModels}
+                />
+                <EffortMenu
+                  effort={view.effort}
+                  modelLabel={view.model.label}
+                  disabled={props.disabled}
+                  onSetEffort={props.onSetEffort}
+                />
+              </>
+            )}
             <span className={styles.grow} />
-            {view.context && (
+            {view.context && people === undefined && (
               <ContextMeter
                 context={view.context}
                 disabled={props.disabled}

@@ -1,5 +1,5 @@
 import type { CommandInfo, SessionId } from "@dawg/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { chatKeyTaken } from "../app/commands/keymap.ts";
 import { keymapOf } from "../app/commands/keymap-state.ts";
 import { usePlatformOs } from "../app/platform.tsx";
@@ -32,8 +32,10 @@ export function ComposerContainer(props: {
   sessionId: SessionId;
   /** Phase 6: a chat with a dawg says who the message is for, and has its mode in its header. */
   words?: { label: string; placeholder(answering: PendingRef["kind"] | null): string };
+  /** Phase 6, milestone 8: a group chat's members, for `@`; and no model of its own. */
+  people?: ComponentProps<typeof Composer>["people"];
 }) {
-  const { sessionId, words } = props;
+  const { sessionId, words, people } = props;
   const view = useAppStore((state) => selectComposer(state, sessionId));
   const models = useAppStore((state) => state.models);
   const loadedModelId = useAppStore((state) => state.modelStatus?.modelId ?? null);
@@ -120,6 +122,7 @@ export function ComposerContainer(props: {
           : { ...shown, placeholder: words.placeholder(shown.answering?.kind ?? null) }
       }
       {...(words === undefined ? {} : { label: words.label, modeElsewhere: true })}
+      {...(people === undefined ? {} : { people })}
       models={models}
       loadedModelId={loadedModelId}
       canSend={phase === "ready"}
@@ -137,7 +140,8 @@ export function ComposerContainer(props: {
       onInterrupt={() => run(actions.interrupt(sessionId))}
       onSetMode={(mode) => run(actions.setMode(sessionId, mode))}
       onCycleMode={() => run(actions.cycleMode(sessionId))}
-      cyclesMode={cyclesMode}
+      // Milestone 8 (review): a group chat has no mode of its own, and no checkpoints.
+      cyclesMode={cyclesMode && people === undefined}
       onSetModel={(id) => run(actions.setModel(sessionId, id))}
       onSetEffort={(effort) => run(actions.setEffort(sessionId, effort))}
       onCompact={() => run(actions.compact(sessionId))}
@@ -147,7 +151,7 @@ export function ComposerContainer(props: {
         actions.setSettingsPage("models");
         actions.setView("settings");
       }}
-      onRewind={() => run(actions.openRewind(sessionId))}
+      {...(people === undefined ? { onRewind: () => run(actions.openRewind(sessionId)) } : {})}
       pendingWakeup={pendingWakeup}
       onCancelWakeup={(id) => actions.cancelSchedule(sessionId, id)}
       logs={

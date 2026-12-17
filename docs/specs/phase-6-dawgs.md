@@ -604,7 +604,7 @@ The pane dock works on a chat, a group chat or an open run as it does on a sessi
 | Methods | `dawg.watch`, `dawg.list`, `dawg.get`, `dawg.create`, `dawg.update`, `dawg.setInstructions`, `dawg.setPicture`, `dawg.delete`, `dawg.startingRoles`, `dawg.chats`, `dawg.openChat`, `dawg.runs`, `dawg.send`, `dawg.stop`, `dawg.jobs`, `dawg.job.update`, `dawg.job.remove`, `dawg.job.run`, `dawg.export`, `dawg.importPreview`, `dawg.settings`, `dawg.setSettings` (the defaults, the roster's order and "Pause all"), `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memory.undo`, `dawg.about`, `dawg.setAbout` |
 | Methods | For group chats: `dawg.group.list`, `dawg.group.create`, `dawg.group.update`, `dawg.group.delete`, `dawg.group.open`, `dawg.group.continue`                                                                                                                                                                                                                                                                                              |
 | Events  | `dawg.updated`, `dawg.removed`, `dawg.memoryChanged`, `dawg.run.updated`, `dawg.group.updated`, `dawg.group.removed`; the session event `memory.changed`                                                                                                                                                                                                                                                                                                                                           |
-| Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `turn.finished.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?` and `.member?`, `PermissionRequest.dawg?`, `.dawgEdit?`, `.askedBy?` and `.dawgGrant?`, `askedBy?` on a question and a plan, `DawgMemoryChange.group?`, the group chats in `dawg.watch`'s answer |
+| Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `turn.finished.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?` and `.member?`, `PermissionRequest.dawg?`, `.dawgEdit?`, `.askedBy?` and `.dawgGrant?`, `askedBy?` on a question and a plan, `DawgMemoryChange.group?`, the group chats in `dawg.watch`'s answer, `DawgGroup.asking?` |
 
 - The roster's events are the protocol's first that belong to no session. They carry the dawg's or the group chat's id and its own `seq`, and go only to a connection that called `dawg.watch`. The tests' rule that every event has a `sessionId` is narrowed to session events. An older client never asks, so it never gets one.
 - A chat, a run or a group chat is watched by opening it, like any session. Its events are the existing ones. `dawg.group.open` returns a session snapshot, as `dawg.openChat` does, and `session.prompt` sends the person's message.
@@ -862,7 +862,7 @@ Spec lines this changed: the note under Open questions that a picture is the app
 
 Left:
 
-- Group chats in the roster (milestone 8), the Memory view and "Remembered" lines (5), handoff lines (6), Activity, Jobs and Workspace (13, 15, 17), the Dawgs settings page, and notifications for a dawg that needs the person (13).
+- The Memory view and "Remembered" lines (5), handoff lines (6), Activity, Jobs and Workspace (13, 15, 17), the Dawgs settings page, and notifications for a dawg that needs the person (13). (Group chats in the roster came with milestone 8.)
 - About's places for rules, "May hand work to" and budgets (milestones 3, 6 and 12) are left out; the page has room for them. A dawg's own rules ("always allow") are kept in its record but not shown yet.
 - An order change in another window is not pushed to the others.
 - A terminal in a dawg's folder, and its changes, wait for milestone 17's safe way.
@@ -944,7 +944,7 @@ What it settled:
 - **Asks** are raised in the member's own session, which asks as a chat does, and raised again in the group chat under its name: permission requests and cards with `askedBy`, questions and plans with the new `askedBy`, an MCP server's request for input with `agent`. A member is offered `DawgCreate` and `DawgEdit` as a chat is; its suggestion is the group chat's card. Its handoffs are a chat's: one hop, a chain per turn, the grant card in the group chat.
 - **Fields beyond the spec's table**: `SubagentInfo.member` (each member's turn: the working line, "Show work", stopping one member with `subagent.stop`), `turn.finished.group` (how the rounds ended and where they paused), `DawgMemoryChange.group`, and the group chats in `dawg.watch`'s answer. `message.started.dawg` names the member session and the turn's `agentId`.
 - **Changes by the person.** Members, lead and limits are read at each step; a change of members or of the lead while the rounds run is refused. A dawg deleted is no longer a member; its messages stay under its name. A group chat with fewer than two members refuses a message. Deleting a group chat deletes its transcript and its members' sessions in it.
-- **The app** ignores the group chats' roster events until milestone 8, and the coverage tests leave the six methods to the group chat's page.
+- **The app** ignored the group chats' roster events until milestone 8, which draws them and gives the six methods their paths from the window.
 - **Review (2026-12-15).** None of the four attacks worked. What it found is fixed, each with a test that fails without it (`groups.test.ts`, `groups.security.test.ts`, the protocol's `dawg-group-rounds.test.ts`):
   - The lead's closing turn is owed once: a pass, a stop, a failure or a pause at it no longer brings it back every round until a limit.
   - A member's group's note counts as given only once a turn has started with it: a first turn that never starts (Stop, a hook's refusal) no longer leaves it without the members and the rules.
@@ -956,7 +956,6 @@ What it settled:
 
 Left:
 
-- A dawg's roster row says "Needs you" for its ask in a group chat, and a click opens its main chat, not the group chat (milestone 8).
 - A group chat is open in one process at a time; what another process's rounds are doing is not shown here.
 - After a restart a member's turn that was at work shows stopped, and its asks are not brought back.
 - What the person's message mentions (`@file`) is not read: members get its words, and read files themselves.
@@ -964,7 +963,30 @@ Left:
 
 #### Milestone 8: group chats in the tab
 
-Not built yet.
+Built 2026-12-16, from the approved mockup, on the mock engine and then the real one (`e2e/dawgs-groups.spec.ts` dark and light, `e2e/dawgs-groups-real.spec.ts` with the scripted model). Desktop `state/dawg-groups.ts`, `dawgs/` (`GroupRows.tsx`, `NewMenu.tsx`, `NewGroup.tsx`, `GroupPage.tsx`, `GroupPictures.tsx`, `group-words.ts`), `transcript/GroupMessage.tsx`, `composer/PeopleMenu.tsx`, `cards/AskedBy.tsx`; protocol `DawgGroup.asking`.
+
+What it settled:
+
+- **The roster.** Group chats are a section above the dawgs, in the order they were made (no dragging), each with up to three members' pictures, the group chat's mark, its name and one line: the members' names at rest, the engine's line while it works or needs the person, "Paused after 3 rounds", or that one member is left. The switch counts group chats that need the person, a dawg's ask in one once. The sidebar's New is a menu, New dawg or New group chat; the second says so until there are two dawgs. "Import a dawg…" stays on New dawg and in the palette, which also lists each group chat and "New group chat…".
+- **New group chat** takes a name, the dawgs (the first picked leads; "Make lead" on another), who answers when nobody is named, and the rounds before a pause (1 to 12). The member turns' limit is the engine's default; the app neither shows nor sets it.
+- **The page.** Its head has the members' pictures, the lead first (and named to VoiceOver), the name and one line, and a menu with the members (Make lead, Take out), Add, who answers, the rounds and Delete, each change sent at once (`dawg.group.update`). Its conversation is opened when it shows (`dawg.group.open`) and is the session area of a chat: the person's messages as anywhere, each member's message under its picture and name with "Lead" or its role, its turn as one line while it works ("Scout: Reading notes.md") and a small line for a pass, a member passed over, stopped or failed. No turn summary under rounds that called no model. A member's message is a model's words: what hides or reorders text is written out (`visibleDawgText`, emoji whole) and Markdown renders no markup of its own.
+- **Pause and Continue.** Where the rounds paused, a line says which limit; Continue is on it only while that pause is the one the group chat waits at (its last turn, none running, not read-only), and only the person presses it. The turn it starts is drawn as "You chose Continue". A member that named `@you` leaves "Scout handed it to you".
+- **`@` in the composer** offers the members by name and handle, the lead marked "Leads here", and Everyone (`@all`), with a line on what `@you` means; choosing writes the handle. No files are searched. Names count as the engine counts them, and the composer marks nothing. A group chat's composer has no images, model, effort or context meter: a group chat calls no model, and the engine takes words only. (The mockup showed the coding composer's pickers there.)
+- **A message while the rounds run** waits in line where queued messages show, the rounds are stopped (`session.interrupt`), and it goes when the turn ends, however it ends. Stop pressed by the person holds what is in line, as in a session.
+- **"Show work"** is on a member's message only when its turn made calls (`SubagentInfo.toolUses`), and opens its member session in the subagent panel, read-only, with no message field: "Scout's work in Release 0.9", "Back to the group chat". Its turn's prompt is drawn as what was said in the group chat, never as typed.
+- **A member's cards** are the existing ones, with "Asked by Scout (@scout)" and its picture on a question and a plan too (milestone 7's `askedBy`); VoiceOver hears the member's name.
+- **Whose ask it is.** `DawgGroup.asking` (optional, protocol and engine) names the dawg whose ask a group chat waits on, a teammate's run's included; that dawg's row, its card and the palette open the group chat, while a view asked for by name (Edit, a tab) stays the dawg's. A form an MCP server of a teammate's run raised names no id, so there it is null.
+- **Read-only** with fewer than two members: the composer's place says so, and how to talk in it again.
+- **Window state** keeps a group chat's page (`SavedDawgs.groupId`, optional, so an older file reads); its conversation is opened again when it shows. Its unsent words are kept as a chat's. The panes treat its conversation as a dawg's chat: no git and no shell in its folder.
+- `dawg.group.list` is not sent by the window: the group chats come with `dawg.watch`, as the dawgs do.
+- **The mock engine** keeps a member session per group chat (its turn reads a note, then answers) for Show work, leaves its group chat at rest on Stop, and takes a deleted dawg out of its group chats.
+
+Left:
+
+- `@` names in a member's message are not coloured by member, as the mockup does.
+- Group chats cannot be renamed or reordered in the app; the engine can rename one.
+- The panes beside a group chat say what they say for a dawg's chat, naming the group chat.
+- A message typed while a member's card waits answers that card, as in a chat.
 
 #### Milestone 9: making a dawg by asking
 
@@ -982,7 +1004,7 @@ What it settled:
 - **Look-alikes** (review): a card writes out the blank Braille pattern, and in a line every space but the plain one, and warns (`warnings`, no refusal) when a suggested name folds to a dawg's name the person has (scripts that look alike, marks and blanks left out). Which letters look Latin is a hand-kept table (Cyrillic, Greek, Armenian, Cherokee, small capitals, IPA), not Unicode's confusables data, whose licence this project does not take. A folder asked for by a path the disk takes for its own but spells otherwise (letter case) is refused at its box as that, not as a link. At the yes, the folder shown goes down to confinement's own look, and no folder may end with more than was ticked for it (second review).
 - **No `dawg.import`.** The yes to an import is `dawg.create` with the card's fields, as the person's dawg. An export is `dawg.json` (`v: 1`, `export: "dawg"`, with the handle, name, role, description, a drawing, tools and skills) and `INSTRUCTIONS.md`, written new, 0600 in a 0700 folder: into the folder given when it is missing or empty, else into a new one of the dawg's handle inside it. Never memory, chats, home, grants, rules, budgets, mode, model or a picture of the person's own.
 - **Nobody to answer.** The SDK neither passes a proposal to `canUseTool` nor answers it: the card waits. So does a `-p` run, until it is stopped. The terminal chat shows the card whole and takes yes or not now, never "always", with no grant ticked.
-- **In the app** "Import a dawg…" is on New dawg and in the palette (the sidebar's button keeps its one action until group chats give it a menu), and "Export…" in a row's menu. A message typed while a card waits means not now.
+- **In the app** "Import a dawg…" is on New dawg and in the palette (the sidebar's New became a menu with group chats, milestone 8), and "Export…" in a row's menu. A message typed while a card waits means not now.
 - `dawg dawgs --help` has its line for `chat` (milestone 2's left item).
 
 Spec lines this changed: the protocol's methods (no `dawg.import`), "Export and import" (never memory, chats, home or grants), and milestone 19's row (`export` and `import` are built here).

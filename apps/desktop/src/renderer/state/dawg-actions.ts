@@ -30,10 +30,17 @@ import {
   type SessionSnapshot,
   visibleText,
 } from "@dawg/protocol";
+import { GROUP_WORDS } from "../dawgs/group-words.ts";
 import { REPORT_WORDS } from "../dawgs/report-words.ts";
 import { dayOf, timeOf, titleOf } from "../dawgs/run-format.ts";
 import { WORDS } from "../dawgs/words.ts";
 import { type ActivityActions, createActivityRuntime } from "./dawg-activity.ts";
+import {
+  createGroupRuntime,
+  type GroupActions,
+  groupAsking,
+  groupOfSession,
+} from "./dawg-groups.ts";
 import { createMemoryRuntime, type MemoryActions } from "./dawg-memory.ts";
 import {
   applyDawg,
@@ -69,7 +76,7 @@ import type { AppStore, AttachedQuote, Layout, Notice } from "./types.ts";
 /** What the person changes in the form for a new dawg. */
 export type NewDawgChange = Partial<DawgFields & Pick<NewDawgForm, "handle" | "more">>;
 
-export interface DawgActions extends MemoryActions, ActivityActions {
+export interface DawgActions extends MemoryActions, ActivityActions, GroupActions {
   /**
    * Milestone 13: a dawg's own limits on its runs (`dawg.update`'s `budgets`): null puts one back
    * to the default. Resolves with the engine's words when it refused, else null.
@@ -228,9 +235,15 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   const show = (place: DawgPlace) => {
     const { ui, dawgs } = get();
     const open = ui.openSubagent;
-    // A subagent's transcript closes with the chat it belongs to, as it does with a session.
-    if (open !== null && open.sessionId in dawgs.chatOwners) {
-      const stays = place.kind === "dawg" && place.chatId === open.sessionId;
+    // A subagent's transcript closes with the chat it belongs to, as it does with a session; a
+    // member's work with its group chat (milestone 8).
+    const ours =
+      open !== null &&
+      (open.sessionId in dawgs.chatOwners || groupOfSession(dawgs.groups, open.sessionId) !== null);
+    if (open !== null && ours) {
+      const stays =
+        (place.kind === "dawg" && place.chatId === open.sessionId) ||
+        (place.kind === "group" && place.sessionId === open.sessionId);
       if (!stays) set({ ui: { ...ui, openSubagent: null } });
     }
     go(place, { view: "dawgs", back: "dawgs" });
@@ -276,6 +289,28 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
     looking: () => deps.looking?.() ?? true,
     pauseFailed: (why) => REPORT_WORDS.pauseFailed(why),
   });
+  // Milestone 8: the group chats (dawg-groups.ts).
+  const groups = createGroupRuntime({
+    get: () => get().dawgs.groups,
+    set: (next) => change((state) => ({ ...state, groups: next })),
+    request,
+    sentence,
+    place: () => get().layout.dawgs.place,
+    show,
+    isOpen: (sessionId) => get().sessions[sessionId]?.open === true,
+    adopt(snapshot) {
+      // Whose conversation it is, for the words typed in it (window-state.ts).
+      const groupId = snapshot.session.group?.id;
+      if (groupId !== undefined) {
+        change((state) => ({
+          ...state,
+          chatOwners: { ...state.chatOwners, [snapshot.session.id]: groupId },
+        }));
+      }
+      return deps.adopt(snapshot);
+    },
+    notice: deps.notice,
+  });
   const changeForm = (next: (form: NewDawgForm) => NewDawgForm) =>
     change((state) => (state.form === null ? state : { ...state, form: next(state.form) }));
   const refusalOf = (error: unknown): Refusal => {
@@ -296,6 +331,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   async function read(): Promise<void> {
     early = [];
     memory.reconnected();
+    groups.reconnected();
     // The engine is back: a picture it could not give, or had none of, is asked for again.
     unread.clear();
     change((state) => {
@@ -337,6 +373,15 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   function leaveGone(before: DawgsState): void {
     const { layout, dawgs } = get();
     const { place } = layout.dawgs;
+    // Milestone 8: a group chat deleted elsewhere. One deleted here has already left its page.
+    if (place.kind === "group" && !(place.groupId in dawgs.groups.groups)) {
+      go({ kind: "all" });
+      const name = before.groups.groups[place.groupId]?.name;
+      const unreadable = dawgs.groups.unreadable[place.groupId];
+      if (unreadable !== undefined) deps.notice(unreadable.message, "neutral");
+      else if (name !== undefined) deps.notice(GROUP_WORDS.deletedElsewhere(name), "neutral");
+      return;
+    }
     if (place.kind !== "dawg" || place.dawgId in dawgs.dawgs) return;
     const { dawgId } = place;
     go({ kind: "all" });
@@ -492,6 +537,11 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       }
     }
     const { place } = layout.dawgs;
+    // Milestone 8: a group chat's page opens its conversation.
+    if (place.kind === "group") {
+      groups.follow();
+      return;
+    }
     if (place.kind !== "dawg" || !(place.dawgId in dawgs.dawgs)) return;
     const { dawgId, page, chatId } = place;
     // Milestone 13: its runs, for the count on Activity, and the run that shows there.
@@ -617,11 +667,20 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       });
       return null;
     },
-    openDawg(dawgId, page = "chat") {
+    ...groups.actions,
+    openDawg(dawgId, asked) {
       const { layout, dawgs } = get();
       if (!(dawgId in dawgs.dawgs)) return;
       const { place } = layout.dawgs;
       const there = place.kind === "dawg" && place.dawgId === dawgId;
+      // Milestone 8: a dawg that waits on the person in a group chat is answered there, from its
+      // row, its card or the palette. A view asked for by name is the dawg's own.
+      const asking = groupAsking(dawgs.groups, dawgId);
+      if (asked === undefined && !there && asking !== null) {
+        actions.openGroup(asking);
+        return;
+      }
+      const page = asked ?? "chat";
       // Asked for again after it could not be opened: try again.
       if (page === "chat" && dawgId in dawgs.chatProblems) {
         const { [dawgId]: _said, ...chatProblems } = dawgs.chatProblems;

@@ -217,6 +217,16 @@ const ICONS = {
       <path d="M6.6 14a1.5 1.5 0 0 0 2.8 0M2.5 2.5l11 11" />
     </>
   ),
+  // Phase 6, milestone 8: a group chat, and every member of one (`@all`).
+  chat: (
+    <path d="M3.5 3h9A1.5 1.5 0 0 1 14 4.5v5a1.5 1.5 0 0 1-1.5 1.5H8l-3 2.6V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3z" />
+  ),
+  people: (
+    <>
+      <circle cx="5.8" cy="5.5" r="2.2" />
+      <path d="M1.8 13c0-2.4 1.8-4 4-4s4 1.6 4 4M10.6 3.5a2.2 2.2 0 0 1 0 4M11.8 9.4c1.5.5 2.4 1.9 2.4 3.6" />
+    </>
+  ),
 } satisfies Record<string, ReactElement>;
 
 export type IconName = keyof typeof ICONS;
