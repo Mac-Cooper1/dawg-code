@@ -13,9 +13,9 @@ import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { MAIN, say } from "./__fixtures__/chats.ts";
-import { activityOf, reportOf, startRuns } from "./__fixtures__/runs.ts";
+import { activityOf, reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
 import type { NewJob } from "./jobs.ts";
-import { JOBS } from "./words.ts";
+import { JOBS, RUNS } from "./words.ts";
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -279,6 +279,27 @@ describe.each([
         async () => (await h.engine.runner.jobs.read(rex)).jobs[0]?.job.lastRunId ?? undefined,
       );
       expect((await reportOf(h, rex, runId)).report.outcome).toBe("finished");
+    });
+  });
+
+  describe("Pause all", () => {
+    it("stops a job's run at work, and the job starts nothing more until it is off", async () => {
+      h = await startRuns({ sandbox });
+      const rex = await h.make();
+      const made = await h.engine.runner.jobs.make(rex, job({ cron: "0 * * * *" }));
+      // A reply that never ends: the run stays at work until something stops it.
+      h.mock.addReplies({ text: "Working", fault: { type: "stall", afterEvents: 1 } });
+      const run = await h.engine.runner.jobs.runNow(rex, made.id);
+      await runBecomes(h.engine, rex, run.runId, (r) => r.status === "working");
+      await h.engine.dawgs.store.setSettings({ pauseAll: true });
+      const stopped = await reportOf(h, rex, run.runId);
+      expect(stopped.report).toMatchObject({ outcome: "stopped", why: RUNS.stoppedPausedAll });
+      expect(stopped.run.job?.name).toBe("Dependency check");
+      // Its hours pass with Pause all on: nothing is left in the inbox.
+      h.advanceClock(3 * HOUR);
+      await looked();
+      expect(await inbox(rex)).toEqual([]);
+      expect(await activityOf(h, rex)).toHaveLength(1);
     });
   });
 
