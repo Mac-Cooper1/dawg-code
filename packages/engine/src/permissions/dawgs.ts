@@ -176,6 +176,8 @@ export class DawgPaths {
         [...f, ANY, CHANGES, ANY],
         [...f, ANY, INBOX],
         [...f, ANY, INBOX, ANY],
+        // Milestone 14 (third look): the chains' records, through a glob too.
+        [...f, CHAINS, ANY],
       ];
       if (reach === "root") places.push(f.slice(0, -1));
       if (reach === "above") for (let k = 0; k < f.length; k += 1) places.push(f.slice(0, k));

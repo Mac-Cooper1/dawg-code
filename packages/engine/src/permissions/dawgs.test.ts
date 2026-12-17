@@ -452,6 +452,10 @@ describe("the records of chains of handoffs (milestone 14, second look)", () => 
       `cp evil.json ${CHAINS}/`,
       `rm -rf ${CHAINS}`,
       `mv ${CHAINS} elsewhere`,
+      // Third look: through a glob too.
+      `rm ${CHAINS}/c-*.json`,
+      `rm ${CHAINS}/*`,
+      `sed -i "" s/8/0/ ${CHAINS}/c*`,
     ]) {
       const decision = decide(running(command), { mode: "acceptEdits", allow: ALLOW });
       expect([decision.behavior, why(decision)], command).toEqual(["ask", "dawgs"]);
