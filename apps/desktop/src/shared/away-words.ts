@@ -83,8 +83,8 @@ export const AWAY_WORDS = {
   sleepNote: "Nothing runs while the Mac sleeps.",
   onBattery: "On battery: nothing starts by itself until the Mac is plugged in.",
   /** Which process runs the dawgs' work when dawg-code does not. */
-  hostElsewhere: (who: string, pid: number, host: string, since: string) =>
-    `${who} runs your dawgs’ work now (process ${pid} on ${host}, since ${since}), so nothing starts here by itself. dawg-code takes it over when that one stops.`,
+  hostElsewhere: (who: string, pid: number, host: string, since: string, lock: string) =>
+    `${who} runs your dawgs’ work now (process ${pid} on ${host}, since ${since}), so nothing starts here by itself. dawg-code takes it over when that one stops. If no such process runs, delete ${lock}`,
   hostWho: (by: "app" | "terminal" | "other") =>
     by === "app"
       ? "Another dawg-code"

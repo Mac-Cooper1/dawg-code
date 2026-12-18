@@ -4,7 +4,7 @@
  * look on a timer is needed), and at the next look when its holder died without letting go.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -141,6 +141,18 @@ describe("the host lock", () => {
     expect(await app.stillHeld()).toBe(true);
   });
 
+  it("stays this process's when the Mac's name changes, as it does with the network", async () => {
+    const app = lockFor("app");
+    expect((await app.take()).taken).toBe(true);
+    const written = JSON.parse(await readFile(app.file, "utf8")) as Record<string, unknown>;
+    await writeFile(app.file, JSON.stringify({ ...written, hostname: "renamed.local" }));
+    expect(await app.stillHeld()).toBe(true);
+    expect(await app.describe(false)).toEqual({ here: true, holder: null, onBattery: false });
+    // Another process's lock in its place is not.
+    await writeFile(app.file, JSON.stringify({ ...written, token: "someone-else" }));
+    expect(await app.stillHeld()).toBe(false);
+  });
+
   it("says when what is in its place is not a lock, and takes nothing", async () => {
     await mkdir(path.join(dir, "host.lock"), { recursive: true });
     const app = lockFor("app");
@@ -165,6 +177,7 @@ describe("the host lock", () => {
       host: hostname(),
       since: "2026-12-16T09:00:00.000Z",
       by: "other",
+      lock: app.file,
     });
   });
 });

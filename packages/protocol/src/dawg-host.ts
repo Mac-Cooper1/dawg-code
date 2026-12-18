@@ -23,6 +23,11 @@ export const DawgHostHolderSchema = z.object({
   /** When it took the lock, as an ISO time. */
   since: z.string().max(64),
   by: DawgHostKindSchema,
+  /**
+   * The lock file, for the person to delete when no such process runs: its process id was reused,
+   * or the Mac was renamed since it died, and nothing takes the lock over by itself then.
+   */
+  lock: z.string().min(1).max(4096),
 });
 export type DawgHostHolder = z.infer<typeof DawgHostHolderSchema>;
 

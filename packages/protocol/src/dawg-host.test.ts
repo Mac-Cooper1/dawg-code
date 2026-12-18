@@ -13,7 +13,13 @@ describe("the host in dawg.settings", () => {
   it("names the process that holds the lock, and the battery", () => {
     const host = {
       here: false,
-      holder: { pid: 4242, host: "studio.local", since: "2026-12-16T09:00:00.000Z", by: "app" },
+      holder: {
+        pid: 4242,
+        host: "studio.local",
+        since: "2026-12-16T09:00:00.000Z",
+        by: "app",
+        lock: "/d/dawgs/host.lock",
+      },
       onBattery: true,
     };
     expect(result.parse({ settings: { order: [] }, problem: null, host }).host).toEqual(host);
@@ -21,9 +27,9 @@ describe("the host in dawg.settings", () => {
   });
 
   it("refuses a holder it cannot name", () => {
-    const holder = { pid: -1, host: "x", since: "now", by: "app" };
+    const holder = { pid: -1, host: "x", since: "now", by: "app", lock: "/l" };
     expect(DawgHostSchema.safeParse({ here: false, holder, onBattery: false }).success).toBe(false);
-    const by = { pid: 1, host: "x", since: "now", by: "launchd" };
+    const by = { pid: 1, host: "x", since: "now", by: "launchd", lock: "/l" };
     expect(DawgHostSchema.safeParse({ here: false, holder: by, onBattery: false }).success).toBe(
       false,
     );

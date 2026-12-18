@@ -18,7 +18,6 @@
  */
 import { type FSWatcher, watch } from "node:fs";
 import { lstat, mkdir } from "node:fs/promises";
-import { hostname } from "node:os";
 import path from "node:path";
 import type { DawgHost, DawgHostHolder, DawgHostKind } from "@dawg/protocol";
 import { SessionStoreError } from "../session/errors.ts";
@@ -138,14 +137,14 @@ export class DawgHostLock {
 
   /**
    * Whether the lock is still this process's: a lock someone removed, or another process took
-   * over meanwhile, is not. One that is not is let go, so `follow` can take it again.
+   * over meanwhile, is not. One that is not is let go, so `follow` can take it again. Told by the
+   * lock's token, never by the Mac's name, which changes with the network.
    */
   async stillHeld(): Promise<boolean> {
-    if (this.#handle === null) return false;
-    const read = await readLockFile(this.file).catch(() => null);
-    const ours =
-      read?.kind === "held" && read.info.pid === process.pid && read.info.hostname === hostname();
-    if (!ours) this.#handle = null;
+    const handle = this.#handle;
+    if (handle === null) return false;
+    const ours = await handle.stillOurs();
+    if (!ours && this.#handle === handle) this.#handle = null;
     return ours;
   }
 
@@ -153,13 +152,14 @@ export class DawgHostLock {
   async holder(): Promise<DawgHostHolder | null> {
     const read = await readLockFile(this.file).catch(() => null);
     if (read?.kind !== "held" || !isHolderLive(read.info)) return null;
+    if ((await this.#handle?.stillOurs()) === true) return null;
     const { pid, hostname: host, since, by } = read.info;
-    if (pid === process.pid && host === hostname() && this.#handle !== null) return null;
     return {
       pid,
       host: host.slice(0, 256),
       since: since.slice(0, 64),
       by: by === "app" || by === "terminal" ? by : "other",
+      lock: this.file,
     };
   }
 

@@ -40,6 +40,11 @@ export interface LockHandle {
   readonly file: string;
   /** Removes the lock if it is still ours. Safe to call more than once. */
   release(): Promise<void>;
+  /**
+   * Phase 6, milestone 16: whether the file is still the one this handle took, by its token alone:
+   * the Mac's name may have changed since (it follows the network).
+   */
+  stillOurs(): Promise<boolean>;
 }
 
 type LockRead =
@@ -211,6 +216,11 @@ function handle(file: string, token: string): LockHandle {
   let released = false;
   return {
     file,
+    async stillOurs() {
+      if (released) return false;
+      const current = await readLockFile(file).catch(() => null);
+      return current?.kind === "held" && current.info.token === token;
+    },
     async release() {
       if (released) return;
       released = true;

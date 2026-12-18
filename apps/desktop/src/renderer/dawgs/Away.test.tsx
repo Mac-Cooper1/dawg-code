@@ -132,6 +132,7 @@ describe.each(THEMES)("Settings → Dawgs, working while you are away (%s)", (th
             host: "studio‮.local",
             since: "2026-12-16T09:00:00.000Z",
             by: "terminal",
+            lock: "/Users/me/.dawg/dawgs/host.lock",
           },
           onBattery: true,
         }}
@@ -144,6 +145,7 @@ describe.each(THEMES)("Settings → Dawgs, working while you are away (%s)", (th
     expect(said[1]).toMatch(
       /^dawg dawgs host in a terminal runs your dawgs’ work now \(process 4242 on studio\\u\{202e\}\.local, since /,
     );
+    expect(said[1]).toContain("If no such process runs, delete /Users/me/.dawg/dawgs/host.lock");
     expect(said[1]).not.toContain("‮");
   });
 });

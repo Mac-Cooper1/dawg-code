@@ -92,6 +92,9 @@ answer its asks by its session's id from any connection; `session.replay` reads 
 run. The host does not start the runner: the app's engine host does (`engine.runner.start()`).
 Milestone 13: `dawg.markRead` is the runner's too (`runner.markRead`); the app's engine host also
 watches the roster on a connection of its own, to tell main what to notify with no window open.
+Milestone 16: `dawg.settings` and `dawg.setSettings` also answer with `host`
+(`../dawgs/host-settings.ts`): whether this process runs the dawgs' work, the one that does when it
+is another, and whether the battery holds new runs back.
 
 `dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
 (`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their

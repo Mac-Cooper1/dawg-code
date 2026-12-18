@@ -90,6 +90,7 @@ export function BackgroundWork(props: BackgroundWorkProps) {
             holder.pid,
             visibleLine(holder.host, 80),
             sinceInWords(holder.since),
+            visibleLine(holder.lock, 4096),
           )}
         </p>
       )}
