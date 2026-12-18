@@ -308,6 +308,42 @@ describe("on the fake engine, which records what is sent", () => {
     await vi.waitFor(() => expect(store.getState().dawgs.images[key]).toBe(PNG));
   });
 
+  it("keeps what was saved here when a read asked for before it comes back after it", async () => {
+    const engine = fake();
+    const { store } = await connectedStore(engine);
+    const { actions } = store.getState();
+    actions.openDawg(REX_ID, "about");
+    const limits = () => store.getState().dawgs.details[REX_ID]?.budgets;
+    await vi.waitFor(() => expect(limits()).toEqual({}));
+    const shown: unknown[] = [];
+    store.subscribe(() => shown.push(limits()));
+    // Rex moves elsewhere, and is read again: that answer is held until the limit is saved here.
+    let holding = true;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    engine.overrides["dawg.get"] = (params) => {
+      const answer = {
+        ...engine.dawgs.get(params.dawgId),
+        grants: engine.dawgGrants.of(params.dawgId),
+      };
+      return holding ? held.then(() => answer) : answer;
+    };
+    const reads = engine.callsOf("dawg.get").length;
+    engine.dawgs.update({ dawgId: REX_ID, paused: true });
+    await vi.waitFor(() => expect(engine.callsOf("dawg.get")).toHaveLength(reads + 1));
+    holding = false;
+    expect(await actions.setDawgBudgets(REX_ID, { minutesPerDay: 60 })).toBeNull();
+    expect(limits()).toEqual({ minutesPerDay: 60 });
+    shown.length = 0;
+    release();
+    await vi.waitFor(() => expect(engine.callsOf("dawg.get").length).toBeGreaterThan(reads + 1));
+    await vi.waitFor(() => expect(store.getState().dawgs.dawgs[REX_ID]?.paused).toBe(true));
+    expect(limits()).toEqual({ minutesPerDay: 60 });
+    expect(shown).not.toContainEqual({});
+  });
+
   it("lets a gone dawg's images go with it", async () => {
     const engine = fake();
     engine.dawgs.setPicture({ dawgId: REX_ID, image: PNG });
