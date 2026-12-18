@@ -65,12 +65,18 @@ export async function lookUpNamed(wanted: NamedPullRequest, deps: NamedDeps): Pr
   const dirs = await (deps.dirs ?? searchDirs)(base, deps.exclude);
   const find = (name: "gh" | "glab") =>
     deps.find !== undefined ? deps.find(name, deps.exclude) : findProgram(name, dirs);
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...quietEnv(base),
     PATH: dirs.join(path.delimiter),
     // Neither looks for a repository above the folder it runs in.
     GIT_CEILING_DIRECTORIES: path.dirname(deps.cwd),
   };
+  // gh sends this token to any host but GitHub's own. The host here was read from a file a dawg may
+  // have written, so it goes only to the host the person set it for; another has gh's own sign-in.
+  if (base.GH_HOST?.toLowerCase() !== wanted.host) {
+    delete env.GH_ENTERPRISE_TOKEN;
+    delete env.GITHUB_ENTERPRISE_TOKEN;
+  }
   if (wanted.host === "gitlab.com") return askGitLab(wanted, deps, env, find);
   const github = await askGitHub(wanted, deps, env, find);
   if (github.answer.kind === "found" || wanted.host === "github.com" || !github.unknownHost) {

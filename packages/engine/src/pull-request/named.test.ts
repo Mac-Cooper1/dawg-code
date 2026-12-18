@@ -156,6 +156,24 @@ describe("a named pull request", () => {
     });
   });
 
+  it("gives an enterprise token only to the host it was set for", async () => {
+    const token = ["ghp", "_made", "up"].join("");
+    const host = "git.example.com";
+    for (const [set, given] of [
+      [undefined, undefined],
+      ["other.example.com", undefined],
+      [host, token],
+    ] as const) {
+      const { deps, calls } = fake({ gh: { exitCode: 4, stderr: "gh auth login" } });
+      const env = () => ({
+        GH_ENTERPRISE_TOKEN: token,
+        ...(set === undefined ? {} : { GH_HOST: set }),
+      });
+      await lookUpNamed({ ...WANTED, host }, { ...deps, env });
+      expect(calls[0]?.env.GH_ENTERPRISE_TOKEN).toBe(given);
+    }
+  });
+
   it("runs nothing while the lookups are switched off", async () => {
     const { deps, calls } = fake({ gh: { stdout: JSON.stringify(ANSWER) } });
     const answer = await lookUpNamed(WANTED, { ...deps, trafficOff: async () => true });

@@ -476,6 +476,8 @@ export class DawgTriggers {
    * a moment after it closes.
    */
   follow(dawgId: string, session: SessionRuntime): void {
+    // Where nothing is watched, nothing is followed.
+    if (!this.#host.started() || this.#closed) return;
     this.#runs.set(session, dawgId);
     this.#ownWork(dawgId, this.#host.now());
   }

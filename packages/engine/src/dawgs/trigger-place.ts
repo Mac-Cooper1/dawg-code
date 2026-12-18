@@ -93,7 +93,8 @@ export class TriggerPlace {
       memoryDirectories: confinement.memory === null ? [] : [confinement.memory],
       confinement: confinement.permission(part),
     };
-    this.key = JSON.stringify([commands(), rules]);
+    // Of the rules, a confined command's sandbox takes only what they deny.
+    this.key = JSON.stringify([commands(), rules.deny]);
   }
 
   static async of(record: DawgRecord, engine: TriggerEngine): Promise<TriggerPlace> {
