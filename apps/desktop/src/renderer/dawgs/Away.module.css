@@ -45,8 +45,11 @@
   height: 32px;
 }
 
-/* The app's own picture: its tile and colour in either theme, as its icon has them. */
-.appIcon {
+/*
+ * The app's own picture: its tile and colour in either theme, as its icon has them. Under the
+ * question, to come before a dawg's picture's own colours.
+ */
+.question .appIcon {
   color: #c8f03c;
   background: #16171a;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
