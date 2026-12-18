@@ -150,9 +150,16 @@ export async function startProxy(options: ProxyOptions): Promise<RunningProxy> {
   let inputTokensEndpoint: boolean | null = null;
   const inFlight = new Map<Exchange, Promise<void>>();
 
-  /** Client path /v1/<rest> → <upstream base>/<rest>. */
-  const upstreamUrl = (clientPath: string, search: string): URL =>
-    new URL(`${base.href.replace(/\/+$/, "")}${clientPath.slice(3)}${search}`);
+  /**
+   * Client path /v1/<rest> → <upstream base>/<rest>. Any other path (llama-server's /props) is
+   * served from the upstream's root: the base without its trailing /v1.
+   */
+  const upstreamUrl = (clientPath: string, search: string): URL => {
+    const href = base.href.replace(/\/+$/, "");
+    return clientPath === "/v1" || clientPath.startsWith("/v1/")
+      ? new URL(`${href}${clientPath.slice(3)}${search}`)
+      : new URL(`${href.replace(/\/v1$/, "")}${clientPath}${search}`);
+  };
 
   const server = http.createServer((req, res) => {
     const exchange = newExchange(++seq, req);
@@ -264,6 +271,10 @@ export async function startProxy(options: ProxyOptions): Promise<RunningProxy> {
       await countTokens(ex, req, res, body);
     } else if (path === "/v1" || path.startsWith("/v1/")) {
       if (ex.method === "POST" && path === "/v1/chat/completions") ex.api = "openai.chat";
+      await passThrough(ex, req, res, body, url);
+    } else if (ex.method === "GET" && path === "/props") {
+      // llama-server's server info. Agents read the chat template's capabilities here, such as
+      // the reasoning effort levels dawg checks --effort against, so it must reach them.
       await passThrough(ex, req, res, body, url);
     } else {
       ex.error = `no route for ${ex.method} ${url.pathname}`;
