@@ -43,7 +43,7 @@ function hook(repo: string, name: string, script: string): void {
 
 it("is sandboxed on a Mac", () => {
   // Where this fails, the app's own git is back to settings on its line alone.
-  expect(sandboxed).toBe(process.platform === "darwin");
+  expect(sandboxed).toBe(process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec"));
 });
 
 describe("a session's facts", () => {

@@ -4,17 +4,17 @@
  * places and nothing else. A pattern such as "`config` anywhere in `.git`" also names branches
  * (`.git/refs/heads/config`) and their logs.
  *
- * - Each of its git folders: `.git` itself, or the folder a `.git` file leads to and the one it
- *   shares (a linked worktree, a submodule's checkout), and every submodule's, which is at
- *   `modules/<name>` with any number of slashes in the name. In each, `config`, `config.worktree`,
- *   `commondir` and `hooks`.
+ * - Its git folders: `.git` itself, or the folder a `.git` file leads to and the one it shares (a
+ *   linked worktree, a submodule's checkout). In each, `config`, `config.worktree`, `commondir` and
+ *   `hooks`.
+ * - Where its submodules' folders are, at `modules/<name>` with any number of slashes in the name:
+ *   the folders that hold them, in which nothing new is made (./profile-rules.ts names what is kept
+ *   in the submodules' own). A list of every submodule would make a profile that takes seconds to
+ *   read where there are many.
  * - What its settings send git to inside the project: the folder of hooks (`core.hooksPath`), and
  *   settings files included from others (`include.path`). Git is asked for them in dawg-code's own
  *   sandbox (./own-git.ts), so nothing of the repository's runs.
  * - A hook that is a link to a script in the project: the script.
- *
- * The walk is bounded. What it did not reach is not left open: a folder of submodules is closed but
- * for the ones found in it (./profile-rules.ts).
  */
 import { execFile } from "node:child_process";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
@@ -24,9 +24,9 @@ import { diskFolded } from "../permissions/fold.ts";
 import { isWithin } from "../permissions/paths.ts";
 import { READ_GIT_ENV, readGit } from "./own-git.ts";
 
-/** Submodules found in one repository, and folders looked into for them. */
-const MAX_SUBMODULES = 200;
+/** Folders looked into for submodules, and linked worktrees whose own are looked for. */
 const MAX_FOLDERS = 4_000;
+const MAX_WORKTREES = 200;
 /** Links among one folder's hooks that are followed. */
 const MAX_HOOKS = 100;
 const GIT_FILE_BYTES = 4_096;
@@ -40,12 +40,14 @@ export interface GitPlaces {
   readOnly: string[];
   /** The git folders (`.git`, and what a `.git` file leads to), absolute, where they really are. */
   folders: string[];
-  /** Each folder of submodules, and the git folders found in it. */
-  modules: { dir: string; found: string[] }[];
+  /** Folders that hold submodules' git folders and are not one: nothing new is made in them. */
+  holders: string[];
+  /** Folders of submodules that could not be walked whole: nothing in them is written. */
+  closed: string[];
 }
 
 /** The places of a folder that is in no repository, or whose repositories nothing is kept of. */
-export const NO_GIT: GitPlaces = { readOnly: [], folders: [], modules: [] };
+export const NO_GIT: GitPlaces = { readOnly: [], folders: [], holders: [], closed: [] };
 
 type Kind = "folder" | "file" | "link" | null;
 
@@ -113,26 +115,42 @@ export async function gitFolderOf(
   }
 }
 
-/** The git folders of submodules below `dir` (a git folder's `modules`), at any depth of name. */
-async function submodulesIn(dir: string, left: { folders: number; found: number }) {
-  const found: string[] = [];
-  let level = [dir];
-  while (level.length > 0 && left.folders > 0 && left.found > 0) {
+/** A submodule with one of these in its name needs its settings named one by one. */
+const LIKE_REFS = /\/(?:refs|logs)\//;
+
+/**
+ * Walks a git folder's `modules` for the submodules in it, theirs included, adding to `places`.
+ * Never into a submodule's objects or branches.
+ */
+async function submodules(modules: string, places: GitPlaces, left: { folders: number }) {
+  // Not there: it cannot be made either.
+  if ((await kindOf(modules)) !== "folder") return;
+  let level = [modules];
+  const holders: string[] = [];
+  while (level.length > 0) {
     const next: string[] = [];
     for (const at of level) {
-      if (left.folders-- <= 0) break;
+      if (left.folders-- <= 0) {
+        places.closed.push(modules);
+        return;
+      }
       const entries = await readdir(at, { withFileTypes: true }).catch(() => []);
-      // Never `dir` itself: that is where they are kept.
-      if (at !== dir && entries.some((entry) => entry.name === "HEAD" && !entry.isDirectory())) {
-        if (left.found-- <= 0) break;
-        found.push(at);
+      const has = (name: string, folder: boolean) =>
+        entries.some((entry) => entry.name === name && entry.isDirectory() === folder);
+      // `modules` itself holds them, whatever is in it.
+      if (at !== modules && has("HEAD", false)) {
+        if (LIKE_REFS.test(diskFolded(`${at.slice(modules.length)}/`))) {
+          places.readOnly.push(...GIT_SETTINGS.map((name) => path.join(at, name)));
+        }
+        if (has("modules", true)) next.push(path.join(at, "modules"));
         continue;
       }
+      holders.push(at);
       for (const entry of entries) if (entry.isDirectory()) next.push(path.join(at, entry.name));
     }
     level = next;
   }
-  return found;
+  places.holders.push(...holders);
 }
 
 /** Where links in a folder of hooks lead. */
@@ -150,8 +168,8 @@ interface Setting {
   value: string;
 }
 
-/** What `git config --list` says in `dir`, or nothing when git cannot say. */
-async function listed(dir: string, ...from: string[]): Promise<Setting[]> {
+/** What `git config --list` says in `dir`, or nothing when git cannot say. Its paths are from `top`. */
+async function listed(dir: string, top: string, ...from: string[]): Promise<Setting[]> {
   const { file, args } = await readGit(["config", ...from, "--list", "--show-origin", "-z"]);
   const said = await new Promise<string>((resolve) => {
     execFile(
@@ -173,7 +191,7 @@ async function listed(dir: string, ...from: string[]): Promise<Setting[]> {
     const origin = fields[i] as string;
     const [key = "", ...value] = (fields[i + 1] as string).split("\n");
     if (!origin.startsWith("file:")) continue;
-    out.push({ from: path.resolve(dir, origin.slice(5)), key, value: value.join("\n") });
+    out.push({ from: path.resolve(top, origin.slice(5)), key, value: value.join("\n") });
   }
   return out;
 }
@@ -182,12 +200,12 @@ async function listed(dir: string, ...from: string[]): Promise<Setting[]> {
  * Every setting git has in `dir`. The repository's own file is read by its name too when git does
  * not take the folder for a repository just now (see `gitFolderOf`).
  */
-async function settingsOf(dir: string, common: string): Promise<Setting[]> {
-  const all = await listed(dir);
+async function settingsOf(dir: string, top: string, common: string): Promise<Setting[]> {
+  const all = await listed(dir, top);
   const own = path.join(common, "config");
   const read = await Promise.all(all.map(({ from }) => from).map((from) => realOf(from)));
   if (read.includes(await realOf(own)) || (await kindOf(own)) === null) return all;
-  return [...all, ...(await listed(common, "--file", own, "--includes"))];
+  return [...all, ...(await listed(common, common, "--file", own, "--includes"))];
 }
 
 function expanded(p: string, base: string): string {
@@ -227,40 +245,41 @@ export const HOOK_NAMES = [
  * The places of the repository `dir` is in; none when it is in no repository. `inside` says whether
  * a path is somewhere commands may write: the rest of what the settings name is not listed.
  */
-export async function gitPlaces(dir: string, inside: (p: string) => boolean): Promise<GitPlaces> {
+export async function gitPlaces(
+  dir: string,
+  inside: (p: string) => boolean,
+  maxFolders = MAX_FOLDERS,
+): Promise<GitPlaces> {
   const git = await gitFolderOf(dir);
   if (git === null) return NO_GIT;
-  const places: GitPlaces = { readOnly: [], folders: [], modules: [] };
-  const readOnly = new Set<string>();
+  const places: GitPlaces = { readOnly: [], folders: [], holders: [], closed: [] };
 
   const shared = await pathIn(path.join(git.folder, "commondir"));
   const common = shared === null ? git.folder : await realOf(path.resolve(git.folder, shared));
   const folders = [...new Set([git.folder, ...(common === null ? [] : [common])])];
   places.folders = folders;
 
-  // Its submodules, their own submodules, and those of its other worktrees.
-  const left = { folders: MAX_FOLDERS, found: MAX_SUBMODULES };
-  const all = [...folders];
+  const left = { folders: maxFolders };
   for (const folder of folders) {
+    await submodules(path.join(folder, "modules"), places, left);
+    // A linked worktree has its submodules' folders in its own.
     const worktrees = path.join(folder, "worktrees");
     const names = await readdir(worktrees).catch(() => []);
-    all.push(...names.slice(0, MAX_SUBMODULES).map((name) => path.join(worktrees, name)));
-  }
-  const holds = [...new Set(all)];
-  for (let i = 0; i < holds.length; i++) {
-    const modules = path.join(holds[i] as string, "modules");
-    const found = (await kindOf(modules)) === "folder" ? await submodulesIn(modules, left) : [];
-    places.modules.push({ dir: modules, found });
-    holds.push(...found);
+    for (const name of names.slice(0, MAX_WORKTREES)) {
+      await submodules(path.join(worktrees, name, "modules"), places, left);
+    }
   }
 
-  for (const folder of [...folders, ...places.modules.flatMap((m) => m.found)]) {
+  const readOnly = new Set<string>(places.readOnly);
+  for (const folder of folders) {
     for (const name of GIT_SETTINGS) readOnly.add(path.join(folder, name));
   }
   const hookFolders = folders.map((folder) => path.join(folder, "hooks"));
 
+  // Where git works from, and what a relative path in its settings is from.
+  const base = git.top ?? git.folder;
   let hooksPath: string | null = null;
-  for (const { from, key, value } of await settingsOf(dir, common ?? git.folder)) {
+  for (const { from, key, value } of await settingsOf(dir, base, common ?? git.folder)) {
     const file = (await realOf(from)) ?? from;
     if (inside(file)) readOnly.add(file);
     if (/^include(?:if\..*)?\.path$/s.test(key) && value !== "") {
@@ -271,7 +290,6 @@ export async function gitPlaces(dir: string, inside: (p: string) => boolean): Pr
     if (key === "core.hookspath") hooksPath = value;
   }
   if (hooksPath !== null && hooksPath !== "") {
-    const base = git.top ?? git.folder;
     const named = expanded(hooksPath, base);
     const hooks = (await realOf(named)) ?? named;
     // The working directory itself, or a folder above it: only the names git would run.

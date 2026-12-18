@@ -182,6 +182,36 @@ describe.skipIf(!onMac)("ways to have git run something as the person", () => {
     expect(existsSync(path.join(project, at))).toBe(true);
   });
 
+  it("nor a submodule's of a submodule, of a repository below, or with a name like a branch's", async () => {
+    const inner = repository(path.join(root, "inner"));
+    const lib = repository(path.join(root, "lib"));
+    git(lib, "submodule", "add", "-q", inner, "deps/inner");
+    git(lib, "commit", "-q", "-m", "inner");
+    repository(project);
+    git(project, "submodule", "add", "-q", lib, "vendor/refs/lib");
+    git(project, "submodule", "update", "-q", "--init", "--recursive");
+    const below = repository(path.join(project, "below"));
+    git(below, "submodule", "add", "-q", inner, "vendor/inner");
+    const own = [
+      ".git/modules/vendor/refs/lib",
+      ".git/modules/vendor/refs/lib/modules/deps/inner",
+      "below/.git/modules/vendor/inner",
+    ];
+    const files = own.flatMap((at) => [
+      `${at}/config`,
+      `${at}/hooks/pre-commit`,
+      `${at}/commondir`,
+    ]);
+    const said = await run(
+      `${tryEach([
+        ...files.map(put),
+        `cp -R ${own[1]} g && ${put("g/config")}; mv ${own[1]} gone; mv g ${own[1]}`,
+      ])}; cd vendor/refs/lib && git checkout -q -b hooks && git checkout -q -b feat/config && echo branched`,
+    );
+    for (const file of files) expect(reached(project, file), file).toBe(false);
+    expect(said).toContain("branched");
+  });
+
   it("the hooks git was pointed at are not written, nor settings it includes", async () => {
     repository(project);
     mkdirSync(path.join(project, "tools", "hooks"), { recursive: true });

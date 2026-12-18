@@ -21,9 +21,11 @@
  *   and `refs` is, to git, when it finds no `.git`. No file called `HEAD` is made at its top.
  *   (`.git/HEAD` cannot be kept from being deleted: git puts a new one in its place by a rename, which
  *   is judged as a deletion too. `.git/refs` and `.git/objects` can.)
- * - **Submodules' folders** (`.git/modules`) are closed but for the ones found there (git-places.ts),
- *   so none is made ready for a later `git submodule update --init`. The ones found are ordinary
- *   entries: read-only settings and hooks, which the runtime keeps from moving.
+ * - **Submodules' folders** (`.git/modules/<name>`, with any slashes in the name): no new folder is
+ *   made beside them, so none is swapped for another or made ready for a later `git submodule update
+ *   --init`, and their settings and hooks are not made or written. A branch has the same names in
+ *   `refs` and `logs`, so what is below one of those is left out; the settings of a submodule with
+ *   such a name are ordinary entries (git-places.ts).
  * - **Worktrees' folders** (`.git/worktrees/<name>`) are not made. In the ones there, `commondir` and
  *   `config.worktree` say where git finds settings and hooks, and without a `commondir` the folder's
  *   own `config` and `hooks` would count: none of the four is made or written. All can be deleted, as
@@ -68,8 +70,44 @@ const not = (filter: string) => `(require-not ${filter})`;
 const all = (...filters: string[]) =>
   filters.length === 1 ? (filters[0] as string) : `(require-all ${filters.join(" ")})`;
 
-/** Below a worktree's folder, what is not made or written. */
-const WORKTREE_SETTINGS = "(config|config\\.worktree|commondir|hooks)";
+/** What sends git somewhere, in a submodule's or a worktree's folder. */
+const SETTINGS = "(config|config\\.worktree|commondir|hooks)";
+
+/** The longest pattern: the runtime keeps its own well under what sandbox-exec takes (1,025 bytes). */
+const MAX_PATTERN_BYTES = 900;
+
+/** The rules for what is below a git folder that the pattern `git` ends at. */
+function belowGit(git: string, elsewhere: readonly string[]): string[] {
+  const modules = `${git}/(worktrees/[^/]+/)?modules`;
+  const notRefs = not(regex(`${modules}/.+/(refs|logs)/`));
+  return [
+    all(regex(`${git}/(modules|worktrees)(/[^/]+)?$`), ...elsewhere),
+    all(regex(`${git}/worktrees/[^/]+/(${SETTINGS}|modules)$`), ...elsewhere),
+    all(regex(`${modules}/(.+/)?${SETTINGS}(/.*)?$`), notRefs, ...elsewhere),
+    all(regex(`${modules}/.+/modules$`), notRefs, ...elsewhere),
+  ];
+}
+
+/** Anything right inside one of these folders, in as few patterns as they fit in. */
+function rightInside(folders: readonly string[]): string[] {
+  const out: string[] = [];
+  let names: string[] = [];
+  let size = 0;
+  const flush = () => {
+    if (names.length > 0) out.push(regex(`^(${names.join("|")})/[^/]+$`));
+    names = [];
+    size = 0;
+  };
+  for (const folder of folders) {
+    const name = escapeRegex(folder);
+    const bytes = Buffer.byteLength(JSON.stringify(name));
+    if (size + bytes > MAX_PATTERN_BYTES) flush();
+    names.push(name);
+    size += bytes;
+  }
+  flush();
+  return out;
+}
 
 /** Making a file or folder (by a rename or a link too), or writing into a file that is there. */
 const PUT = "file-write-create file-write-data";
@@ -95,11 +133,7 @@ export interface ProtectedPlaces {
 export function protectedProfileRules(places: ProtectedPlaces, message: string): string {
   const own = places.own ?? [];
   const elsewhere = own.map((dir) => not(subpath(dir)));
-  const put: string[] = [
-    all(regex("/\\.git$"), ...elsewhere),
-    all(regex("/\\.git/(modules|worktrees)(/[^/]+)?$"), ...elsewhere),
-    all(regex(`/\\.git/worktrees/[^/]+/${WORKTREE_SETTINGS}$`), ...elsewhere),
-  ];
+  const put = [all(regex("/\\.git$"), ...elsewhere), ...belowGit("/\\.git", elsewhere)];
   const keep = new Set<string>();
   const invisible: string[] = [];
   for (const { dir, works, git } of places.folders) {
@@ -112,16 +146,10 @@ export function protectedProfileRules(places: ProtectedPlaces, message: string):
     for (const folder of git.folders) {
       keep.add(literal(path.join(folder, "refs")));
       keep.add(literal(path.join(folder, "objects")));
-      // The same as above for a git folder by another name (`git init --separate-git-dir`).
-      if (path.basename(folder) !== ".git") {
-        const worktrees = `^${escapeRegex(path.join(folder, "worktrees"))}`;
-        put.push(regex(`${worktrees}(/[^/]+)?$`));
-        put.push(regex(`${worktrees}/[^/]+/${WORKTREE_SETTINGS}$`));
-      }
+      // A git folder by another name: a submodule's, or `git init --separate-git-dir`'s.
+      if (path.basename(folder) !== ".git") put.push(...belowGit(`^${escapeRegex(folder)}`, []));
     }
-    for (const modules of git.modules) {
-      put.push(all(subpath(modules.dir), ...modules.found.map((found) => not(subpath(found)))));
-    }
+    put.push(...rightInside(git.holders), ...git.closed.map(subpath));
     if (!works) continue;
     const root = `^${escapeRegex(dir.replace(/\/+$/, ""))}/(.*/)?`;
     invisible.push(regex(`${root}${ONE_IGNORED}+\\.`));
