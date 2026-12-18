@@ -21,6 +21,9 @@
  *   (./job-handlers.ts). Pausing or deleting one takes its run out of the inbox when it has not
  *   started. A paused job's next time is planned afresh when it is resumed; a one-off keeps its time,
  *   and runs once if that passed, within the 7 days.
+ * - **Triggers** (milestone 18, ./triggers.ts) are jobs that start on an event. They are in the same
+ *   file, in a list of their own: this reads and writes it for both, and neither list's work
+ *   touches the other.
  * - **Told.** The roster looks at each dawg's file with its other files (`look`) and tells its
  *   watchers `dawg.jobsChanged`, whichever process changed it, and a dawg's next time (`next`).
  */
@@ -45,6 +48,7 @@ import {
   DurableTaskStore,
   type JobFields,
 } from "../schedule/durable-store.ts";
+import type { TriggerRecord } from "../schedule/durable-trigger.ts";
 import { type PlannedRun, planFirstRun } from "../schedule/scheduler.ts";
 import { isItself } from "./folders.ts";
 import { type DawgInbox, type InboxMessage, newRunId, queuedRun } from "./inbox.ts";
@@ -104,6 +108,8 @@ export interface NewJob {
 interface Known {
   stamp: string | null;
   jobs: JobRecord[];
+  /** Milestone 18: those that start on an event. */
+  triggers: TriggerRecord[];
   problem: string | null;
 }
 
@@ -217,6 +223,8 @@ export class DawgJobs {
   readonly #known = new Map<string, Known>();
   /** What the roster was last told of each dawg's file. */
   readonly #told = new Map<string, string | null>();
+  /** Milestone 18: dawgs whose triggers are watched otherwise than the roster was last told. */
+  readonly #watched = new Set<string>();
   #ticking: Promise<void> | null = null;
 
   constructor(host: JobsHost) {
@@ -244,7 +252,7 @@ export class DawgJobs {
   }
 
   /** Whether a dawg's folder is its own (no link on the way), so its file may be used. */
-  #own(dawgId: string): boolean {
+  own(dawgId: string): boolean {
     try {
       return isItself(this.#host.dataRoot, this.#host.store.folder(dawgId));
     } catch {
@@ -254,9 +262,14 @@ export class DawgJobs {
 
   /** A dawg's jobs as its file holds them now, read again only when its stamp changed. */
   async read(dawgId: string): Promise<Known> {
-    if (!this.#own(dawgId)) {
+    if (!this.own(dawgId)) {
       const { name } = await this.#name(dawgId);
-      const known = { stamp: "not-its-own", jobs: [], problem: JOBS.jobsFolder(name) };
+      const known = {
+        stamp: "not-its-own",
+        jobs: [],
+        triggers: [],
+        problem: JOBS.jobsFolder(name),
+      };
       this.#known.set(dawgId, known);
       return known;
     }
@@ -267,6 +280,7 @@ export class DawgJobs {
     const known: Known = {
       stamp,
       jobs: read.kind === "ok" ? read.tasks.filter(isJob) : [],
+      triggers: read.kind === "ok" ? (read.triggers ?? []) : [],
       problem: read.kind === "broken" ? read.reason : null,
     };
     this.#known.set(dawgId, known);
@@ -295,7 +309,9 @@ export class DawgJobs {
       if (known === null) continue;
       const told = this.#told.get(dawgId);
       this.#told.set(dawgId, known.stamp);
-      if (told !== undefined && told !== known.stamp) changed.push(dawgId);
+      // Milestone 18: how a trigger is watched changes with no file.
+      const watched = this.#watched.delete(dawgId);
+      if (told !== undefined && (told !== known.stamp || watched)) changed.push(dawgId);
     }
     for (const dawgId of [...this.#told.keys()]) {
       if (!dawgIds.includes(dawgId)) {
@@ -349,11 +365,11 @@ export class DawgJobs {
    */
   async make(dawgId: string, input: NewJob): Promise<JobRecord> {
     const { name: dawgName } = await this.#name(dawgId);
-    if (!this.#own(dawgId)) throw new DawgError("InvalidState", JOBS.jobsFolder(dawgName));
+    if (!this.own(dawgId)) throw new DawgError("InvalidState", JOBS.jobsFolder(dawgName));
     const name = checkedJobName(input.name);
     const now = this.#host.now();
     parseCron(input.cron);
-    const made = await this.#change(dawgId, (jobs) => {
+    const made = await this.#change(dawgId, (jobs, triggers) => {
       // Review: a file that cannot be read (a newer dawg-code's, or damaged) is never set aside for
       // a new job: every job in it would stop. The person mends it, or deletes it, first.
       if (jobs === null) throw new DawgError("InvalidState", JOBS.jobsUnread(dawgName));
@@ -366,10 +382,10 @@ export class DawgJobs {
       if (shown !== null && replaced !== null && !isDeepStrictEqual(shown, shownJob(replaced))) {
         throw new DawgError("InvalidState", JOBS.changedSince(replaced.job.name));
       }
-      if (replaced === null && list.length >= DAWG_JOB_LIMITS.jobs) {
+      if (replaced === null && list.length + triggers.length >= DAWG_JOB_LIMITS.jobs) {
         throw new DawgError("InvalidState", JOBS.full(dawgName, DAWG_JOB_LIMITS.jobs));
       }
-      const id = replaced?.id ?? this.#newId(list);
+      const id = replaced?.id ?? this.newId([...list, ...triggers]);
       const plan = planned({ id, cron: input.cron, recurring: input.recurring }, now, this.#zone);
       if (plan === null) throw new DawgError("InvalidParams", JOBS.neverRuns(input.cron));
       const record: JobRecord = {
@@ -409,7 +425,7 @@ export class DawgJobs {
     jobId: string,
     change: { paused?: boolean; cron?: string },
   ): Promise<JobRecord> {
-    const name = await this.#usable(dawgId);
+    const name = await this.usable(dawgId);
     if (change.cron !== undefined) {
       try {
         parseCron(change.cron);
@@ -446,20 +462,20 @@ export class DawgJobs {
       }
       return { jobs: list.map((job) => (job.id === jobId ? next : job)), result: next };
     });
-    if (updated.job.paused) await this.#stopWaiting(dawgId, jobId);
+    if (updated.job.paused) await this.stopWaiting(dawgId, jobId);
     return updated;
   }
 
   /** The person deletes a job: its run still in the inbox goes too. False when there was none. */
   async remove(dawgId: string, jobId: string): Promise<boolean> {
-    await this.#usable(dawgId);
+    await this.usable(dawgId);
     const removed = await this.#change(dawgId, (jobs) => {
       const list = jobs ?? [];
       if (!list.some((job) => job.id === jobId)) return { jobs: null, result: false };
       return { jobs: list.filter((job) => job.id !== jobId), result: true };
     });
     // Whether it was there or not: a run of it left waiting goes.
-    await this.#stopWaiting(dawgId, jobId);
+    await this.stopWaiting(dawgId, jobId);
     return removed;
   }
 
@@ -468,7 +484,7 @@ export class DawgJobs {
    * schedule stays. When a run of it waits in the inbox already, that one is given.
    */
   async runNow(dawgId: string, jobId: string): Promise<DawgRunInfo> {
-    const name = await this.#usable(dawgId);
+    const name = await this.usable(dawgId);
     // Review: looked for and left under the file's lock, so a look of the schedule meanwhile
     // cannot leave a second run of it beside this one.
     const left = await this.#change(dawgId, async (list) => {
@@ -476,7 +492,7 @@ export class DawgJobs {
       if (list === null || stored === undefined) {
         throw new DawgError("InvalidParams", JOBS.noSuchJobOf(name, jobId));
       }
-      const waiting = await this.#waiting(dawgId, jobId);
+      const waiting = await this.waiting(dawgId, jobId);
       if (waiting !== null) return { jobs: null, result: waiting };
       const message = await this.#host.inbox.leave(dawgId, stored.prompt, jobRun(stored), {
         id: newRunId(),
@@ -583,7 +599,7 @@ export class DawgJobs {
         return { jobs: null, result: null };
       }
       let runId = jobRunId(dawgId, stored);
-      let there = await this.#there(dawgId, runId);
+      let there = await this.there(dawgId, runId);
       // Second look: a one-off whose run was left, then taken out before it started (the job was
       // paused before its claim was written), has not run: it gets a run of another id.
       for (
@@ -592,13 +608,13 @@ export class DawgJobs {
         again += 1
       ) {
         runId = jobRunId(dawgId, stored, again);
-        there = await this.#there(dawgId, runId);
+        there = await this.there(dawgId, runId);
       }
       let left = there !== null;
       // Second look: a clock set back brings a time again whose run is counted already.
       const counted = left && stored.lastFiredAt !== null && stored.lastFiredAt >= due.nextFireAt;
       // A run of it still waiting in the inbox (Run now, or the last time's) stands for this time.
-      if (!left && (await this.#waiting(dawgId, stored.id)) === null) {
+      if (!left && (await this.waiting(dawgId, stored.id)) === null) {
         try {
           await this.#host.inbox.leave(dawgId, stored.prompt, jobRun(stored), {
             id: runId,
@@ -647,7 +663,7 @@ export class DawgJobs {
    * Review: whether a run of this id is in the inbox or has its report already (`ran`), or
    * (`never`) its report says the person took it out before it started; null for none.
    */
-  async #there(dawgId: string, runId: string): Promise<"ran" | "never" | null> {
+  async there(dawgId: string, runId: string): Promise<"ran" | "never" | null> {
     if ((await this.#host.inbox.waiting(dawgId)).some((message) => message.id === runId)) {
       return "ran";
     }
@@ -656,19 +672,19 @@ export class DawgJobs {
 
   // Inside ---------------------------------------------------------------------------------------
 
-  /** A run of the job waiting in the inbox, not started yet; null when none. */
-  async #waiting(dawgId: string, jobId: string): Promise<InboxMessage | null> {
+  /** A run of the job (or trigger) waiting in the inbox, not started yet; null when none. */
+  async waiting(dawgId: string, jobId: string): Promise<InboxMessage | null> {
     for (const message of await this.#host.inbox.waiting(dawgId)) {
-      if (message.run.cause !== "job" || message.run.job?.id !== jobId) continue;
+      if (message.run.job?.id !== jobId) continue;
       if ((await this.#host.inbox.started(dawgId, message.id)) === null) return message;
     }
     return null;
   }
 
   /** Takes a job's runs that have not started out of the inbox, each ended as stopped. */
-  async #stopWaiting(dawgId: string, jobId: string): Promise<void> {
+  async stopWaiting(dawgId: string, jobId: string): Promise<void> {
     for (let i = 0; i < 3; i += 1) {
-      const waiting = await this.#waiting(dawgId, jobId);
+      const waiting = await this.waiting(dawgId, jobId);
       if (waiting === null) return;
       if (!(await this.#host.stop(dawgId, waiting.id))) return;
     }
@@ -679,13 +695,53 @@ export class DawgJobs {
     dawgId: string,
     change: (
       jobs: JobRecord[] | null,
+      triggers: TriggerRecord[],
     ) => { jobs: JobRecord[] | null; result: T } | Promise<{ jobs: JobRecord[] | null; result: T }>,
   ): Promise<T> {
+    return this.#write(dawgId, async (tasks, triggers) => {
+      const { jobs, result } = await change(tasks === null ? null : tasks.filter(isJob), triggers);
+      return { tasks: jobs, result };
+    });
+  }
+
+  /**
+   * Milestone 18: changes a dawg's triggers under the same lock, its jobs by time left as they are.
+   * `change` gets the triggers (null when the file cannot be read) and how many jobs there are
+   * beside them, and gives those to keep, or null for no change.
+   */
+  async changeTriggers<T>(
+    dawgId: string,
+    change: (
+      triggers: TriggerRecord[] | null,
+      others: readonly JobRecord[],
+    ) => Promise<{ triggers: TriggerRecord[] | null; result: T }>,
+  ): Promise<T> {
+    return this.#write(dawgId, async (tasks, held) => {
+      const { triggers, result } = await change(
+        tasks === null ? null : held,
+        (tasks ?? []).filter(isJob),
+      );
+      return { tasks: null, ...(triggers === null ? {} : { triggers }), result };
+    });
+  }
+
+  /** Milestone 18: how a dawg's triggers are watched changed: its watchers read its jobs again. */
+  triggersChanged(dawgId: string): void {
+    this.#watched.add(dawgId);
+    this.#host.changed();
+  }
+
+  async #write<T>(
+    dawgId: string,
+    change: (
+      tasks: DurableRecord[] | null,
+      triggers: TriggerRecord[],
+    ) => Promise<{ tasks: DurableRecord[] | null; triggers?: TriggerRecord[]; result: T }>,
+  ): Promise<T> {
     try {
-      return await this.#store.update(dawgId, async (tasks) => {
-        const { jobs, result } = await change(tasks === null ? null : tasks.filter(isJob));
-        return { tasks: jobs, result };
-      });
+      return await this.#store.update(dawgId, (tasks, _broken, triggers) =>
+        change(tasks, triggers),
+      );
     } catch (error) {
       if (error instanceof DurableStoreError) throw new DawgError("InvalidState", error.message);
       throw error;
@@ -696,7 +752,7 @@ export class DawgJobs {
   }
 
   /** A new job's id: 8 hexadecimal digits, none of the dawg's others'. */
-  #newId(jobs: readonly JobRecord[]): string {
+  newId(jobs: readonly { id: string }[]): string {
     const taken = new Set(jobs.map((job) => job.id));
     for (let i = 0; i < 20; i += 1) {
       const id = Math.floor(Math.random() * 0x1_0000_0000)
@@ -711,7 +767,7 @@ export class DawgJobs {
    * Review: the dawg's name, once its folder is its own and its jobs file can be read (`read` looks
    * at both); otherwise refused with the reason, never as if it had no such job.
    */
-  async #usable(dawgId: string): Promise<string> {
+  async usable(dawgId: string): Promise<string> {
     const { name } = await this.#name(dawgId);
     const { problem } = await this.read(dawgId);
     if (problem !== null) throw new DawgError("InvalidState", problem);

@@ -26,6 +26,10 @@
  * and a recurring one has no 30-day limit (`expiresAt` null). A folder's file holding a job, or a
  * dawg's holding a task with none, is broken.
  *
+ * Milestone 18: a dawg's file may hold `triggers` beside its `tasks`: jobs that start on an event
+ * (./durable-trigger.ts). One without any is written byte for byte as before; the two lists share the
+ * cap and no id, and a folder's file that holds the list is broken.
+ *
  * Read defensively: a file that is not a regular file (a link included), is larger than
  * `MAX_STORE_FILE_BYTES`, is not JSON, has a field it should not have or lacks one, names another
  * folder, holds more than `MAX_DURABLE_PER_FOLDER` tasks, or holds a task whose cron does not
@@ -43,6 +47,7 @@ import { z } from "zod";
 import { SessionStoreError } from "../session/errors.ts";
 import { acquireLock, type LockHandle } from "../session/lock.ts";
 import { parseCron } from "./cron.ts";
+import { type TriggerRecord, TriggerRecordSchema } from "./durable-trigger.ts";
 import { MAX_PROMPT_CHARS, MAX_SCHEDULED_TASKS } from "./scheduler.ts";
 
 /** The folder under the data root that holds the files. */
@@ -150,13 +155,23 @@ const FileSchema = z.strictObject({
   version: z.literal(1),
   folder: z.string().min(1).max(4096),
   tasks: z.array(RecordSchema).max(MAX_DURABLE_PER_FOLDER),
+  // Phase 6, milestone 18: a dawg's jobs that start on an event.
+  triggers: z.array(TriggerRecordSchema).max(MAX_DURABLE_PER_FOLDER).optional(),
 });
 
 export type DurableRead =
   | { kind: "missing" }
-  | { kind: "ok"; tasks: DurableRecord[] }
+  /** Milestone 18: a dawg's `triggers`, when its file has any. */
+  | { kind: "ok"; tasks: DurableRecord[]; triggers?: TriggerRecord[] }
   /** Never trusted: `reason` says why, for the person. */
   | { kind: "broken"; reason: string };
+
+/** What a change of a file gives back: the tasks to keep (null: as they are), and the triggers. */
+interface Changed<T> {
+  tasks: DurableRecord[] | null;
+  triggers?: TriggerRecord[];
+  result: T;
+}
 
 export class DurableStoreError extends Error {
   override name = "DurableStoreError";
@@ -231,15 +246,16 @@ export class DurableTaskStore {
    * Milestone 15 (review): never over one moved aside before (`<name>.broken-2.json`, and so on);
    * and `change` may be async, its work held under the same lock (a job's run left in its inbox
    * before the job is claimed).
+   * Milestone 18: `change` gets a dawg's triggers too, and may give those to keep; not given, they
+   * stay as they are.
    */
   async update<T>(
     folder: string,
     change: (
       tasks: DurableRecord[] | null,
       broken: string | null,
-    ) =>
-      | { tasks: DurableRecord[] | null; result: T }
-      | Promise<{ tasks: DurableRecord[] | null; result: T }>,
+      triggers: TriggerRecord[],
+    ) => Changed<T> | Promise<Changed<T>>,
   ): Promise<T> {
     const file = this.fileFor(folder);
     const jobs = this.#place !== null;
@@ -249,10 +265,17 @@ export class DurableTaskStore {
     try {
       const read = await readFile(file, this.#owner(folder), jobs);
       const current = read.kind === "ok" ? read.tasks : read.kind === "missing" ? [] : null;
-      const { tasks, result } = await change(current, read.kind === "broken" ? read.reason : null);
-      if (tasks !== null) {
+      const triggers = read.kind === "ok" ? (read.triggers ?? []) : [];
+      const changed = await change(current, read.kind === "broken" ? read.reason : null, triggers);
+      const { tasks, result } = changed;
+      if (tasks !== null || changed.triggers !== undefined) {
         if (read.kind === "broken") await setAside(file);
-        await writeTasks(file, this.#owner(folder), tasks);
+        await writeTasks(
+          file,
+          this.#owner(folder),
+          tasks ?? current ?? [],
+          changed.triggers ?? triggers,
+        );
       }
       return result;
     } finally {
@@ -382,7 +405,23 @@ async function readFile(file: string, folder: string | null, jobs: boolean): Pro
         return broken(file, jobs, `the task ${task.id} is not of the kind this file keeps`);
       }
     }
-    return { kind: "ok", tasks: parsed.data.tasks.map((t) => ({ ...t })) };
+    // Milestone 18: a dawg's triggers, under the same cap, and no id twice.
+    const triggers = parsed.data.triggers ?? [];
+    if (triggers.length > 0 && !jobs) {
+      return broken(file, jobs, "it holds what this file does not keep");
+    }
+    if (parsed.data.tasks.length + triggers.length > MAX_DURABLE_PER_FOLDER) {
+      return broken(file, jobs, "it holds more than one dawg may have");
+    }
+    for (const { id } of triggers) {
+      if (ids.has(id)) return broken(file, jobs, "two of its jobs share an id");
+      ids.add(id);
+    }
+    return {
+      kind: "ok",
+      tasks: parsed.data.tasks.map((t) => ({ ...t })),
+      ...(triggers.length === 0 ? {} : { triggers }),
+    };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ELOOP") return broken(file, jobs, "it is a link");
@@ -402,14 +441,20 @@ function broken(file: string, jobs: boolean, why: string): DurableRead {
 }
 
 /** Writes the tasks atomically, or removes the file when there are none. */
-async function writeTasks(file: string, folder: string, tasks: DurableRecord[]): Promise<void> {
-  if (tasks.length === 0) {
+async function writeTasks(
+  file: string,
+  folder: string,
+  tasks: DurableRecord[],
+  triggers: TriggerRecord[],
+): Promise<void> {
+  if (tasks.length === 0 && triggers.length === 0) {
     await unlink(file).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
     });
     return;
   }
-  const body = `${JSON.stringify({ version: 1, folder, tasks }, null, 2)}\n`;
+  const kept = { version: 1, folder, tasks, ...(triggers.length === 0 ? {} : { triggers }) };
+  const body = `${JSON.stringify(kept, null, 2)}\n`;
   const bytes = Buffer.from(body, "utf8");
   if (bytes.length > MAX_STORE_FILE_BYTES) {
     throw new DurableStoreError("The durable tasks for this folder would not fit in dawg's store.");
