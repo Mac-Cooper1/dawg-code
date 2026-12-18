@@ -219,43 +219,75 @@ describe("dawg acp", () => {
     expectPureStdout(ed.child);
   });
 
-  it("never puts a card only the person answers to the editor: a Workflow's step to a dawg waits", async () => {
-    const script = `export const meta = { name: 'scout', description: 'One step to Scout.' }
-return await agent('Find the launch date.', { dawg: 'scout' })`;
-    h = await startHarness({
-      script: withTitles([
+  it.each([
+    { when: "while its turn works", first: "" },
+    { when: "after its turn ended", first: "await agent('Look around.')\n" },
+  ])(
+    "refuses a Workflow's step to a dawg without asking the editor, $when",
+    async ({ first }) => {
+      const script = `export const meta = { name: 'scout', description: 'One step to Scout.' }
+${first}return await agent('Find the launch date.', { dawg: 'scout' })`;
+      const { replies, lanes } = withTitles([
         toolCall("Workflow", { script }),
-        // The turn goes on a while, so the step's card is raised while it does.
-        toolCall("Bash", { command: "sleep 4" }),
-        text("Waited."),
-      ]),
-    });
-    const scout = await new DawgStore({ dataRoot: h.dawgHome }).create({
-      name: "Scout",
-      role: "Researcher",
-      description: "Finds things.",
-    });
-    const ed = editor(h);
-    await ed.initialize();
-    const sessionId = await ed.newSession();
-    // An editor that allows whatever it is asked, as one set to do so would.
-    ed.answer = allowOnce;
-    const done = ed.agent.request("session/prompt", {
-      sessionId,
-      prompt: [{ type: "text", text: "Run the workflow." }],
-    });
-    expect((await done).stopReason).toBe("end_turn");
-    expect(agentText(ed.updates)).toContain("A card only the person answers is open.");
-    // The editor was asked about the workflow, never about its step to Scout.
-    const steps = ed.asked.filter((asked) =>
-      JSON.stringify(asked.toolCall.rawInput ?? {}).includes('"dawg":"scout"'),
-    );
-    expect(ed.asked.length).toBeGreaterThan(0);
-    expect(steps).toEqual([]);
-    const folder = path.join(h.dawgHome, "dawgs", scout.record.id);
-    expect(await exists(path.join(folder, "activity.jsonl"))).toBe(false);
-    expect((await closeEditor(ed)).code).toBe(EXIT.ok);
-  });
+        // Either the turn outlasts the step's card, or it is over well before.
+        ...(first === "" ? [toolCall("Bash", { command: "sleep 3" })] : []),
+        text("Started."),
+        text("It needs the person."),
+        text("Done."),
+      ]);
+      h = await startHarness({
+        script: {
+          replies,
+          lanes: {
+            ...lanes,
+            helper: {
+              match: { system: "general-purpose" },
+              replies: [text("Looked.", { pacing: { firstEventDelayMs: 3000 } })],
+            },
+          },
+        },
+      });
+      const harness = h;
+      const scout = await new DawgStore({ dataRoot: h.dawgHome }).create({
+        name: "Scout",
+        role: "Researcher",
+        description: "Finds things.",
+      });
+      const ed = editor(h);
+      await ed.initialize();
+      const sessionId = await ed.newSession();
+      // An editor that allows whatever it is asked, as one set to do so would.
+      ed.answer = allowOnce;
+      const where =
+        "Only the person can answer this, in the dawg-code app or with `dawg` at a terminal.";
+      const done = await ed.agent.request("session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: "Run the workflow." }],
+      });
+      expect(done.stopReason).toBe("end_turn");
+      expect(agentText(ed.updates).includes(where)).toBe(first === "");
+      // Told in the editor, and the workflow goes on without the step: the model hears why.
+      await until(() => agentText(ed.updates).includes(where), "the words in the editor");
+      await until(
+        () =>
+          JSON.stringify(harness.mock.chatRequests.map((r) => r.body)).includes(
+            `The person was not asked to let this workflow hand a step to Scout, so it was not handed over. ${where}`,
+          ),
+        "the model told why",
+      );
+      // The editor was asked about the workflow, never about its step to Scout.
+      expect(ed.asked.length).toBeGreaterThan(0);
+      expect(
+        ed.asked.filter((asked) =>
+          JSON.stringify(asked.toolCall.rawInput ?? {}).includes('"dawg":"scout"'),
+        ),
+      ).toEqual([]);
+      const folder = path.join(h.dawgHome, "dawgs", scout.record.id);
+      expect(await exists(path.join(folder, "activity.jsonl"))).toBe(false);
+      expect((await closeEditor(ed)).code).toBe(EXIT.ok);
+    },
+    60_000,
+  );
 
   it("cancels a running turn and a waiting request, ignores a late answer, and goes on", async () => {
     h = await startHarness({

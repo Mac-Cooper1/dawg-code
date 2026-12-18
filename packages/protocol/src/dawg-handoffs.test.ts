@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { dawgEditProposal, dawgProposal } from "./__fixtures__/samples.ts";
-import { onlyThePersonCard, PermissionRequestSchema } from "./common.ts";
+import {
+  onlyThePersonCard,
+  PermissionRequestSchema,
+  PermissionResponseSchema,
+  personOnlyRefusal,
+} from "./common.ts";
 import { DawgGrantSchema } from "./dawg-grants.ts";
 import { askedText, DAWG_CHAIN_LIMITS, DawgRunSchema } from "./dawg-handoffs.ts";
 import { DawgSettingsSchema } from "./dawg-tab.ts";
@@ -252,5 +257,16 @@ describe("a card only the person answers (onlyThePersonCard)", () => {
     expect(onlyThePersonCard({ ...base, dawgGrant: grant })).toBe(true);
     expect(onlyThePersonCard({ ...base, dawg: dawgProposal })).toBe(true);
     expect(onlyThePersonCard({ ...base, dawgEdit: dawgEditProposal })).toBe(true);
+    // A teammate's ordinary ask is none: a program may allow it, once.
+    expect(onlyThePersonCard({ ...base, askedBy: scout })).toBe(false);
+    // Where it is refused, it says where the person can answer: a coding session's, in that one.
+    expect(personOnlyRefusal({ ...base, dawgGrant: grant })).toBe(
+      "Only the person can answer this, in the dawg-code app or with `dawg dawgs chat` at a terminal.",
+    );
+    expect(personOnlyRefusal({ ...base, dawgStep: step })).toBe(
+      "Only the person can answer this, in the dawg-code app or with `dawg` at a terminal.",
+    );
+    const no = { behavior: "deny", message: "Not here.", unasked: true };
+    expect(PermissionResponseSchema.parse(no)).toEqual(no);
   });
 });

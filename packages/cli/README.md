@@ -268,6 +268,10 @@ messages only; diagnostics go to standard error.
 - The editor shows the reply as it streams, each tool call with its diff, the plan, the mode,
   dawg's slash commands, and the permission requests and plans to answer. Cancel interrupts the
   turn.
+- A card only the person answers (a workflow's step to a dawg) is not put to the editor: it is
+  refused at once, and the editor and the model are told where you can answer it, the dawg-code app
+  or `dawg` at a terminal. A dawg's other asks are allowed once, with no "Always allow": its rules are
+  yours to change.
 - Questions (AskUserQuestion) and MCP servers' requests for input go to an editor that shows ACP
   forms (`elicitation`), labelled with the server that asks; a page an MCP server asks you to open
   goes only to an editor that opens pages. When the server waits until you are done on that page,

@@ -341,8 +341,14 @@ session in the teammate's folder that no connection opens.
   `{cause: "send", from: null, workflow: {sessionId}}`, told apart from "Send to a dawg…".
 - *Added*, milestone 14 (review): `onlyThePersonCard(request)` says whether a permission request
   is a card only the person answers: `dawg`, `dawgEdit`, `dawgGrant` or `dawgStep`. No program
-  answers one (an SDK program's `canUseTool`, piped input, an ACP editor): it waits for a client
-  that shows it to the person.
+  answers one for them (an SDK program's `canUseTool`, piped input, an ACP editor). A client that
+  cannot show it to the person refuses it at once: `deny` with `unasked: true` and
+  `personOnlyRefusal(request)`, which says where they can answer it, and the turn goes on. The model
+  is then told that the person was not asked, never that they said no.
+- *Corrected*, milestone 14 (review): an ordinary ask with `askedBy` (a dawg's run, a group chat's
+  member) may be answered by a program too, but only once: "always" is kept in that dawg's record,
+  and only the person changes a dawg's rules, grants or mode. The same holds for every ask in a
+  dawg's own chat.
 
 ### Group chats
 
@@ -362,7 +368,8 @@ the person and two to six dawgs. Only the person makes, changes, continues or de
   with `dawg` naming it, then `message.finished` with its text. A pass, or a paused member passed
   over, adds none.
 - A member's permission requests, questions, plans and MCP servers' requests for input are raised
-  in the group chat with `askedBy` (an elicitation with `agent`), and only the person answers.
+  in the group chat with `askedBy` (an elicitation with `agent`), and are answered there; "always"
+  is the person's alone to give.
 - `turn.finished.group` says how the rounds ended (`done`, `you`, `limit`, `stopped`, `failed`) and
   where they paused. `dawg.group.continue` starts a turn whose `turn.started.group.continued` is
   true; its prompt is dawg-code's word, never the person's.

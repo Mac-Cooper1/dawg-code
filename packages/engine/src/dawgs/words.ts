@@ -491,6 +491,9 @@ export const HANDOFFS = {
     `Nobody answered within ${minutes} ${minutes === 1 ? "minute" : "minutes"} whether you may hand work to ${name}, so it was not handed over.`,
   noOneToAsk: (name: string) =>
     `You may not hand work to ${name} yet, and nobody is here to allow it, so it was not handed over. Tell the person.`,
+  /** Refused where the person cannot answer the card: never said as their no. */
+  unasked: (name: string, why: string) =>
+    `You may not hand work to ${name} yet, and the person was not asked, so it was not handed over. ${why} Tell them.`,
   refused: (name: string, said: string) =>
     `The person did not let you hand this to ${name}.${said === "" ? "" : ` They said: ${said}`} Do not try it again unchanged.`,
   grantNotSaved: (name: string) =>
@@ -759,6 +762,8 @@ export const NO_WAIT = {
     `Let this session's workflow hand work to ${to.handle === undefined ? to.name : `${to.name} (@${to.handle})`}?`,
   stepCardWhy: (name: string) =>
     `A workflow the model wrote here hands a step to ${name}. ${name} does it in its own folder, under its own limits, and sees only the step's words.`,
+  stepUnasked: (name: string, why: string) =>
+    `The person was not asked to let this workflow hand a step to ${name}, so it was not handed over. ${why}`,
   stepRefused: (name: string, said: string) =>
     `The person did not let this workflow hand a step to ${name}.${said === "" ? "" : ` They said: ${said}`}`,
   stepNoOneToAsk: (name: string) =>
@@ -1126,6 +1131,9 @@ export const PROPOSALS = {
     `Nothing was suggested: your own record cannot be read. ${problem}`,
 
   // What the person said, to the model. ----------------------------------------------------------
+  /** Refused where the person cannot answer the card: never said as their no. */
+  unasked: (why: string) => `The person was not asked, so nothing was made. ${why} Tell them.`,
+  unaskedEdit: (why: string) => `The person was not asked, so nothing changed. ${why} Tell them.`,
   notNow: (said: string) =>
     `The person said not now, so nothing was made.${said === "" ? "" : ` They said: ${said}`}`,
   notNowEdit: (said: string) =>

@@ -858,7 +858,9 @@ export class DawgHandoffs {
       return HANDOFFS.stopped(teammate.name);
     }
     if (answer.behavior === "deny") {
-      return HANDOFFS.refused(teammate.name, visibleLine(answer.message ?? "", 2000));
+      const said = visibleLine(answer.message ?? "", 2000);
+      const words = answer.unasked === true ? HANDOFFS.unasked : HANDOFFS.refused;
+      return words(teammate.name, said);
     }
     // Rules and a changed input are no part of this answer: the person allowed this handoff.
     if (answer.scope === "always") {
@@ -909,7 +911,9 @@ export class DawgHandoffs {
       return HANDOFFS.stopped(teammate.name);
     }
     if (answer.behavior === "deny") {
-      return NO_WAIT.stepRefused(teammate.name, visibleLine(answer.message ?? "", 2000));
+      const said = visibleLine(answer.message ?? "", 2000);
+      const words = answer.unasked === true ? NO_WAIT.stepUnasked : NO_WAIT.stepRefused;
+      return words(teammate.name, said);
     }
     // Rules and a changed input are no part of this answer. Second look: "once" is this step
     // alone; "always" is this dawg's steps until the session closes.

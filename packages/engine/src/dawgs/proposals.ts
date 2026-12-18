@@ -639,10 +639,15 @@ function admission(place: ProposalPlace, ctx: ToolContext): () => string | null 
     place.waiting(place.dawgId, except) >= DAWG_PROPOSAL_LIMITS.waiting ? PROPOSALS.tooMany : null;
 }
 
-/** A deny, in words for the model, with what the person said. */
-function saidNo(response: PermissionResponse, words: (said: string) => string): ToolOutput {
-  const said = response.behavior === "deny" ? (response.message?.trim() ?? "") : "";
-  return text(words(said));
+/** A deny, in words for the model, with what the person said, or that they were not asked. */
+function saidNo(
+  response: PermissionResponse,
+  words: (said: string) => string,
+  unasked: (why: string) => string,
+): ToolOutput {
+  if (response.behavior !== "deny") return text(words(""));
+  const said = response.message?.trim() ?? "";
+  return text(response.unasked === true ? unasked(said) : words(said));
 }
 
 const grantsSchema = {
@@ -727,7 +732,7 @@ export const dawgCreateTool: ToolDefinition<DawgCreateInput> = {
     const { response, request } = asked;
     const shown = request.dawg;
     if (shown === undefined) return text(PROPOSALS.notHere, true);
-    if (response.behavior === "deny") return saidNo(response, PROPOSALS.notNow);
+    if (response.behavior === "deny") return saidNo(response, PROPOSALS.notNow, PROPOSALS.unasked);
     // Its name as the card showed it, which was a record's, so a line that needs no writing out.
     const proposer = shown.by;
     const createdBy: CreatedBy | null =
@@ -842,7 +847,8 @@ export const dawgEditTool: ToolDefinition<DawgEditInput> = {
     const { response, request } = asked;
     const shown = request.dawgEdit;
     if (shown === undefined) return text(PROPOSALS.notHere, true);
-    if (response.behavior === "deny") return saidNo(response, PROPOSALS.notNowEdit);
+    if (response.behavior === "deny")
+      return saidNo(response, PROPOSALS.notNowEdit, PROPOSALS.unaskedEdit);
     try {
       let checked: CheckedChange = { fields: {}, edited: false };
       // Applies from its next chat or compaction: the start of this chat's prompt is kept. Checked
