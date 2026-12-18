@@ -346,7 +346,9 @@ describe.each([
       watch.touch("new.md");
       await looked();
       h.advanceClock(10_000);
-      await until(async () => ((await keptTriggers(h, rex))[0]?.fireCount === 2 ? true : undefined));
+      await until(async () =>
+        (await keptTriggers(h, rex))[0]?.fireCount === 2 ? true : undefined,
+      );
       const next = (await keptTriggers(h, rex))[0]?.job.lastRunId as string;
       await reportOf(h, rex, next);
       const said = userTexts(h.bodies().at(-1));
@@ -362,10 +364,7 @@ describe.each([
       await h.engine.runner.triggers.make(rex, trigger(inFolder(folder)));
       await watched(h, rex);
       await looked();
-      h.mock.addReplies(
-        { text: "First.", pacing: { firstEventDelayMs: 600 } },
-        text("Second."),
-      );
+      h.mock.addReplies({ text: "First.", pacing: { firstEventDelayMs: 600 } }, text("Second."));
       await writeFile(path.join(folder, "one.md"), "x");
       watch.touch("one.md");
       await looked();
@@ -378,7 +377,9 @@ describe.each([
       watch.touch("meanwhile.md");
       await looked();
       h.advanceClock(10_000);
-      await until(async () => ((await keptTriggers(h, rex))[0]?.fireCount === 2 ? true : undefined));
+      await until(async () =>
+        (await keptTriggers(h, rex))[0]?.fireCount === 2 ? true : undefined,
+      );
       await reportOf(h, rex, (await keptTriggers(h, rex))[0]?.job.lastRunId as string);
       expect(userTexts(h.bodies().at(-1))).toContain("added: meanwhile.md");
     });
@@ -699,7 +700,11 @@ describe.each([
         { prompt: "x", command: "dawg dawgs edit rex --role Boss" },
         TRIGGERS.commandChangesDawgs,
       ],
-      ["a copy that is none", { prompt: "x", pull_request: 3, repository: "nope" }, TRIGGERS.noRepository("nope")],
+      [
+        "a copy that is none",
+        { prompt: "x", pull_request: 3, repository: "nope" },
+        TRIGGERS.noRepository("nope"),
+      ],
       ["no prompt", { prompt: " ", folder: "." }, JOBS.emptyPrompt],
     ])("%s", async (_what, args, why) => {
       h = await startRuns({ sandbox, watchFolder: fakeWatch() });
@@ -717,10 +722,7 @@ describe.each([
       const folder = path.join(h.root, "private");
       await mkdir(folder);
       const chat = await h.engine.chats.open(rex, MAIN);
-      h.mock.addReplies(
-        toolCall("CronCreate", { prompt: "x", folder }),
-        text("I could not."),
-      );
+      h.mock.addReplies(toolCall("CronCreate", { prompt: "x", folder }), text("I could not."));
       await chat.run(say("Watch that."));
       expect(resultIn(h, chat.id)).toContain("You may not read");
       expect(await keptTriggers(h, rex)).toEqual([]);
@@ -750,9 +752,9 @@ describe.each([
       await triggers.make(rex, watching(4));
       const full = TRIGGERS.tooManyCommands("Rex", 5);
       const yes = { behavior: "allow", scope: "once" } as const;
-      await expect(
-        checkJobAnswer(chat, request.requestId, yes, jobs, triggers),
-      ).rejects.toThrow(full);
+      await expect(checkJobAnswer(chat, request.requestId, yes, jobs, triggers)).rejects.toThrow(
+        full,
+      );
       // The card stays. A yes that reaches the tool all the same makes nothing.
       expect(chat.pending()).toHaveLength(1);
       chat.respondPermission(request.requestId, yes);
