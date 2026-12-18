@@ -30,6 +30,7 @@ import {
 } from "@dawg/protocol";
 import { type MockTeamName, mockTeamGrants } from "../../../mock-engine/dawg-team.ts";
 import { MockDawgGrants } from "../../../mock-engine/dawg-grants.ts";
+import { MockDawgWorkspace } from "../../../mock-engine/dawg-workspace.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "../../../mock-engine/dawgs.ts";
 import { HOME, makeEvent, makeSnapshot, makeSummary, T0 } from "./streams.ts";
 
@@ -154,6 +155,8 @@ export class FakeEngine {
   readonly sentToDawgs = new Map<string, DawgRunInfo[]>();
   /** Phase 6, milestone 8: group chats, each a fake session of its own (`addGroup`). */
   readonly groups = new Map<string, DawgGroup>();
+  /** Phase 6, milestone 17: their homes and copies, as the mock engine keeps them. */
+  dawgWorkspace = this.#workspace();
   /** Round 8: the files `workflow.save` wrote, by path. */
   readonly savedWorkflows = new Set<string>();
 
@@ -213,6 +216,19 @@ export class FakeEngine {
     this.sentToDawgs.clear();
     this.dawgGrants = new MockDawgGrants();
     this.dawgGrants.seed(mockTeamGrants(HOME));
+    this.dawgWorkspace = this.#workspace();
+    this.dawgWorkspace.seedTeam();
+  }
+
+  #workspace(): MockDawgWorkspace {
+    return new MockDawgWorkspace({
+      now: () => this.time,
+      homeDir: HOME,
+      dawg: (dawgId) => this.dawgs.get(dawgId).dawg,
+      grants: (dawgId) => this.dawgGrants.of(dawgId),
+      grantToRead: (dawgId, folder) =>
+        this.dawgGrants.grant({ dawgId, grant: { kind: "folder", path: folder } }),
+    });
   }
 
   /**
@@ -1172,6 +1188,12 @@ export class FakeEngine {
       "dawg.runs": (params) => ({ runs: fakeRuns(params.dawgId, this.time) }),
       "dawg.stop": () => ({ stopped: true }),
       "dawg.markRead": () => ({}),
+      // Phase 6, milestone 17: a dawg's workspace and copies, as the mock engine has them.
+      "dawg.workspace": (params) => this.dawgWorkspace.view(params),
+      "dawg.clone.make": (params) => this.dawgWorkspace.make(params),
+      "dawg.clone.branch": (params) => this.dawgWorkspace.branch(params),
+      "dawg.clone.diff": (params) => this.dawgWorkspace.diff(params),
+      "dawg.clone.bring": (params) => this.dawgWorkspace.bring(params),
       // Round 5: no WorktreeCreate or WorktreeRemove hooks: git makes and removes worktrees.
       "worktreeHooks.create": () => ({ path: null, waitingForApproval: false }),
       "worktreeHooks.remove": () => ({ handled: false, removed: false, reason: null }),

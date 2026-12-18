@@ -93,6 +93,11 @@ run. The host does not start the runner: the app's engine host does (`engine.run
 Milestone 13: `dawg.markRead` is the runner's too (`runner.markRead`); the app's engine host also
 watches the roster on a connection of its own, to tell main what to notify with no window open.
 
+Milestone 17: `dawg.workspace` and `dawg.clone.make`, `.branch`, `.diff` and `.bring` are the
+engine's workspace (`../dawgs/workspace-handlers.ts`, `../dawgs/workspace.ts`). Making a copy and
+bringing a branch in are the person's acts: only a client calls them, no tool does. A refusal is
+`InvalidParams`, its message the reason for the person.
+
 `dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
 (`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their
 next call. `dawg.get` answers with the grants, a folder that is gone or became a link marked

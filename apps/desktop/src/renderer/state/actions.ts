@@ -308,6 +308,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         void updateSettings({ mutedDawgs: muted.filter((id) => id !== dawgId) });
       }
     },
+    revealHome: (dawgId) => bridge.shell.revealDawgHome(dawgId),
   });
 
   function applyInputs(inputs: ReducerInput[]): void {
@@ -1614,9 +1615,17 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       let dir = options?.projectDir ?? null;
       if (dir === null) {
         try {
-          dir = await bridge.dialogs.chooseFolder({ title: "Choose a project folder" });
+          dir = await bridge.dialogs.chooseFolder({
+            title: "Choose a project folder",
+            project: true,
+          });
         } catch (error) {
-          notice(`Could not open the folder picker: ${errorText(error)}.`);
+          // Phase 6, milestone 17 (review): a dawg's folder, refused by main with why.
+          const why = errorText(error);
+          const refused = why.indexOf("That folder is a dawg's");
+          notice(
+            refused >= 0 ? `${why.slice(refused)}.` : `Could not open the folder picker: ${why}.`,
+          );
           return null;
         }
       }

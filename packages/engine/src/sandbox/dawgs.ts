@@ -20,6 +20,8 @@ const IN_A_DAWG = [
   "activity.jsonl",
   // Milestone 13: which reports the person has read.
   "activity-read.json",
+  // Milestone 17: where its copies came from, and so where a branch is brought.
+  "clones.json",
 ];
 /**
  * Milestone 5: what changed in its memory, kept so the dawg cannot forge, hide or undo it.

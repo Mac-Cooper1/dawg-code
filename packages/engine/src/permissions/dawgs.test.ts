@@ -471,6 +471,28 @@ describe("the records of chains of handoffs (milestone 14, second look)", () => 
   });
 });
 
+describe("where a dawg's copies of repositories came from (milestone 17)", () => {
+  const CLONES = `${REX}/clones.json`;
+
+  it("needs the person, whatever is allowed", () => {
+    for (const subject of [
+      editing(CLONES),
+      running(`echo {} > ${CLONES}`),
+      running(`rm ${CLONES}`),
+      running(`mv elsewhere.json ${CLONES}`),
+    ]) {
+      const decision = decide(subject, { mode: "acceptEdits", allow: ALLOW });
+      expect([decision.behavior, why(decision)], JSON.stringify(subject)).toEqual(["ask", "dawgs"]);
+    }
+  });
+
+  it("is nothing special in its home, or elsewhere", () => {
+    for (const file of [`${REX}/home/clones.json`, `${PROJECT}/clones.json`]) {
+      expect(decide(editing(file), { mode: "acceptEdits" }).behavior, file).toBe("allow");
+    }
+  });
+});
+
 describe("the changes kept to a dawg's memory (milestone 5)", () => {
   const CHANGES = `${REX}/memory-changes`;
   const KEPT = [`${CHANGES}/1700000000000-c-0a1b2c3d4e5f.json`, `${CHANGES}/c-0a1b2c3d4e5f.before`];

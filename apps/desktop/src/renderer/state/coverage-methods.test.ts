@@ -235,6 +235,25 @@ async function openReport(actions: AppActions): Promise<void> {
   actions.openRun(REX, "r-000000000001");
 }
 
+/** Milestone 17: a copy of the folder the person chose, made on their yes. */
+async function makeCopy(actions: AppActions): Promise<void> {
+  await actions.chooseDawgRepository(REX);
+  await actions.makeDawgCopy(REX);
+}
+
+/** Milestone 17: one file's changes on the branch Rex's copy of Tally shows. */
+async function openChange(actions: AppActions): Promise<void> {
+  await actions.readDawgWorkspace(REX);
+  await actions.toggleDawgChange(REX, "tally", "src/tally/import/csv.py");
+}
+
+/** Milestone 17: the branch Rex's copy of Tally shows, brought in as it was shown. */
+async function bringBranch(actions: AppActions): Promise<void> {
+  await actions.readDawgWorkspace(REX);
+  actions.askBringDawgBranch(REX, "tally");
+  await actions.bringDawgBranch(REX);
+}
+
 /** Milestone 5: Rex's Memory view, turned to a page. */
 async function openPage(actions: AppActions, page: MemoryPage): Promise<void> {
   actions.openDawg(REX, "memory");
@@ -1235,6 +1254,47 @@ const REACH: Record<MethodName, Reach> = {
   "dawg.markRead": {
     wire: [{ action: "openRun", setup: team, call: openReport }],
     components: [{ file: "dawgs/ActivityView.tsx", action: "openRun" }],
+  },
+  // Milestone 17: a dawg's Workspace view, its copies, and bringing a branch in.
+  "dawg.workspace": {
+    wire: [
+      // Read each time the view comes to show, and again on "Measure again".
+      { action: "openDawg", setup: team, call: async (a) => a.openDawg(REX, "workspace") },
+      { action: "readDawgWorkspace", setup: team, call: (a) => a.readDawgWorkspace(REX) },
+    ],
+    components: [
+      { file: "dawgs/DawgPage.tsx", action: "openDawg" },
+      { file: "dawgs/WorkspaceView.tsx", action: "readDawgWorkspace" },
+    ],
+  },
+  "dawg.clone.make": {
+    wire: [{ action: "makeDawgCopy", setup: team, call: makeCopy }],
+    // The confirm button of the question that "Make a copy of a repository…" opens.
+    components: [{ file: "dawgs/WorkspaceView.tsx", action: "makeDawgCopy" }],
+  },
+  "dawg.clone.branch": {
+    wire: [
+      // The branch each copy shows is read with the view.
+      { action: "readDawgWorkspace", setup: team, call: (a) => a.readDawgWorkspace(REX) },
+      {
+        action: "pickDawgBranch",
+        setup: team,
+        call: (a) => a.pickDawgBranch(REX, "tally", "csv-test-files"),
+      },
+    ],
+    components: [
+      { file: "dawgs/WorkspaceView.tsx", action: "readDawgWorkspace" },
+      { file: "dawgs/CloneCard.tsx", action: "pickDawgBranch" },
+    ],
+  },
+  "dawg.clone.diff": {
+    wire: [{ action: "toggleDawgChange", setup: team, call: openChange }],
+    components: [{ file: "dawgs/CloneCard.tsx", action: "toggleDawgChange" }],
+  },
+  "dawg.clone.bring": {
+    wire: [{ action: "bringDawgBranch", setup: team, call: bringBranch }],
+    // The confirm button of the question that "Bring the branch…" opens.
+    components: [{ file: "dawgs/CloneCard.tsx", action: "bringDawgBranch" }],
   },
   "dawg.watch": {
     internal:

@@ -44,14 +44,15 @@ import {
   NO_GROUPS,
 } from "./dawg-groups.ts";
 import { type MemoryState, NO_MEMORY, withoutDawg } from "./dawg-memory.ts";
+import { NO_WORKSPACES, type WorkspaceState, withoutWorkspace } from "./dawg-workspace.ts";
 import type { Layout } from "./types.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Where the tab is
 // ---------------------------------------------------------------------------------------------
 
-export const DAWG_PAGES = ["chat", "activity", "memory", "about"] as const;
-/** The views of a dawg's page. Milestone 13: Activity; Jobs and Workspace come with theirs. */
+export const DAWG_PAGES = ["chat", "activity", "workspace", "memory", "about"] as const;
+/** The views of a dawg's page. Milestone 13: Activity; milestone 17: Workspace; Jobs comes with its own. */
 export type DawgPage = (typeof DAWG_PAGES)[number];
 
 export type DawgPlace =
@@ -368,6 +369,8 @@ export interface DawgsState {
    * each by its id, for the Activity view (milestone 13) to begin from.
    */
   runs: Readonly<Record<string, Readonly<Record<string, DawgRunInfo>>>>;
+  /** Milestone 17: what each dawg's Workspace view has read, and the person's acts there. */
+  workspace: WorkspaceState;
   /** Milestone 13: the Activity view: which runs were listed, the one shown, transcripts. */
   activity: ActivityState;
 }
@@ -395,6 +398,7 @@ export const NO_DAWGS: DawgsState = {
   servers: null,
   groups: NO_GROUPS,
   runs: {},
+  workspace: NO_WORKSPACES,
   // As dawg-activity.ts's `NO_ACTIVITY`, which this module cannot import: it reads the reducer.
   activity: {
     listed: {},
@@ -458,6 +462,7 @@ function forget(state: DawgsState, id: string): DawgsState {
     forGood: state.forGood === id ? null : state.forGood,
     memory: withoutDawg(state.memory, id),
     runs: without(state.runs, id),
+    workspace: withoutWorkspace(state.workspace, id),
     activity: {
       ...state.activity,
       listed: without(state.activity.listed, id),
