@@ -27,8 +27,8 @@ const later = (to: string, message: string) => ({
   toolCalls: [{ id: `later-${to}`, name: "DawgSend", arguments: { to, message, wait: false } }],
 });
 
-async function team() {
-  h = await startRuns({ share: true });
+async function team(sandbox: boolean) {
+  h = await startRuns({ share: true, sandbox });
   const ids = await makeTeam(h);
   await grantHandoffs(h, ids.rex, ids.scout);
   return ids;
@@ -50,9 +50,12 @@ async function wokenTurnEnds(sessionId: string): Promise<void> {
   );
 }
 
-describe("a handoff that did not wait, in the app's reports", () => {
+describe.each([
+  { sandbox: true, where: "with the sandbox" },
+  { sandbox: false, where: "where the sandbox cannot run" },
+])("a handoff that did not wait, in the app's reports, $where", ({ sandbox }) => {
   it("is a report to read, handed over by its sender, told as it ends", async () => {
-    const { rex, scout } = await team();
+    const { rex, scout } = await team(sandbox);
     const runs: DawgRunInfo[] = [];
     const { stop } = await h.engine.dawgs.watch((event: RosterEvent) => {
       if (event.event === "dawg.run.updated") runs.push(event.payload.run);
@@ -83,7 +86,7 @@ describe("a handoff that did not wait, in the app's reports", () => {
   });
 
   it("waits in the inbox under Pause all, and is stopped by it at work, its sender told", async () => {
-    const { rex, scout } = await team();
+    const { rex, scout } = await team(sandbox);
     laneFor(h, "rex", "rex", later("scout", "Check it."), text("Handed."), text("Noted."));
     laneFor(h, "scout", "scout", endless);
     await h.engine.dawgs.store.setSettings({ pauseAll: true });
@@ -104,7 +107,7 @@ describe("a handoff that did not wait, in the app's reports", () => {
   });
 
   it("puts its sender among those that need the person while the turn it woke waits on them", async () => {
-    const { rex, scout } = await team();
+    const { rex, scout } = await team(sandbox);
     // With a host granted, a command that does more than read asks in a turn a report woke.
     await h.engine.chats.grant(rex, { kind: "host", host: "example.com" });
     laneFor(
