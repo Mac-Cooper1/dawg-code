@@ -5,12 +5,13 @@
  * turn its report woke that waits on the person puts the sender among those that need them (the
  * badge).
  */
+import { readFile } from "node:fs/promises";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import type { DawgRunInfo, RosterEvent } from "@dawg/protocol";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import { type ChatHarness, MAIN, say } from "./__fixtures__/chats.ts";
-import { grantHandoffs, handoffsIn, laneFor, makeTeam } from "./__fixtures__/handoffs.ts";
+import { bodiesOf, grantHandoffs, handoffsIn, laneFor, makeTeam } from "./__fixtures__/handoffs.ts";
 import { reportOf, runBecomes, startRuns, stateOf } from "./__fixtures__/runs.ts";
 import { REPORTS, RUNS } from "./words.ts";
 
@@ -133,5 +134,49 @@ describe("a handoff that did not wait, in the app's reports", () => {
     } finally {
       stop();
     }
+  });
+});
+
+describe("a handoff that did not wait, with coding sessions refused in the dawgs' folder (milestone 17)", () => {
+  it.each([
+    { sandbox: true, where: "with the sandbox" },
+    { sandbox: false, where: "where the sandbox cannot run" },
+  ])("works in its own home, and so does the turn it wakes, $where", async ({ sandbox }) => {
+    h = await startRuns({ share: true, sandbox });
+    const { rex, scout } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout);
+    const write = (content: string) =>
+      toolCall("Write", { file_path: "found.md", content: `${content}\n` });
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      later("scout", "Write down what you find."),
+      text("Handed."),
+      write("Rex"),
+      text("Noted."),
+    );
+    laneFor(h, "scout", "scout", write("Scout"), text("Written."));
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Have Scout look."));
+    const runId = handoffsIn(h, chat.id)[0]?.dawg?.runId as string;
+    expect((await reportOf(h, scout, runId)).report).toMatchObject({
+      outcome: "finished",
+      answer: "Written.",
+    });
+    await wokenTurnEnds(chat.id);
+    await chat.waitForIdle();
+    const found = (id: string) => readFile(h.of(id, "home", "found.md"), "utf8").catch(() => null);
+    // Where the sandbox cannot run, a dawg's file tools write nothing (milestone 3), in words of
+    // their own; the run still starts, ends and wakes its sender.
+    expect(await found(scout)).toBe(sandbox ? "Scout\n" : null);
+    expect(await found(rex)).toBe(sandbox ? "Rex\n" : null);
+    const said = JSON.stringify([bodiesOf(h, "scout"), bodiesOf(h, "rex")]);
+    expect(said.includes("only in its sandbox")).toBe(!sandbox);
+    expect(said).not.toContain("is a dawg's folder");
+    // The same folder is no place for a coding session.
+    await expect(h.engine.createSession({ cwd: h.of(scout, "home") })).rejects.toThrow(
+      /is a dawg's folder/,
+    );
   });
 });
