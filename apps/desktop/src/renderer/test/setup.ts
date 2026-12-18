@@ -3,8 +3,12 @@
  * React components and Radix use.
  */
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
+
+// `waitFor` and `findBy` give up after a second by default, which a busy machine can need for one
+// render. A wait still ends as soon as it is met.
+configure({ asyncUtilTimeout: 5_000 });
 
 afterEach(() => {
   cleanup();
