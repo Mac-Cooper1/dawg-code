@@ -162,13 +162,18 @@ describe.each(THEMES)("the Activity view (%s)", (theme) => {
 describe("a run's title (review)", () => {
   it("is cut whole characters at a time", async () => {
     const { titleOf } = await import("./run-format.ts");
-    const run = (asked: string) => ({ asked }) as Parameters<typeof titleOf>[0];
+    type Run = Parameters<typeof titleOf>[0];
+    const run = (asked: string, why: Run["run"] = { cause: "send", from: null }) =>
+      ({ asked, run: why }) as Run;
     const title = titleOf(run("👨‍👩‍👧‍👦".repeat(250)));
     expect([...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(title)]).toHaveLength(
       200,
     );
     expect(title.endsWith("👨‍👩‍👧‍👦…")).toBe(true);
     expect(titleOf(run("\n  Short.\nMore."))).toBe("Short.");
+    // Milestone 15: a job's run is called by its job's name, never its prompt.
+    const job = { id: "0a1b2c3d", name: "Weekly check", schedule: "every Monday at 09:00" };
+    expect(titleOf(run("Check it.", { cause: "job", from: null, job }))).toBe("Weekly check");
   });
 
   it("says what started a message that nobody typed in a chat", async () => {
