@@ -158,6 +158,7 @@ export class CommandWatch {
       if (this.#process !== started) return;
       lines.end();
       await this.#letGo(started);
+      if (this.#closed) return;
       this.#ended(
         exit.error !== undefined
           ? TRIGGERS.couldNotStart(exit.error.message)
@@ -179,8 +180,10 @@ export class CommandWatch {
 
   /** Whatever the command left running goes with it. */
   async #letGo(started: ProcessHandle): Promise<void> {
-    this.#process = null;
     await started.terminate(KILL_GRACE_MS).catch(() => {});
+    // It runs until then, so whoever asks never sees it neither running nor ended.
+    if (this.#process !== started) return;
+    this.#process = null;
     started.detachOutput();
     this.#wrapped?.release();
     this.#wrapped = null;
