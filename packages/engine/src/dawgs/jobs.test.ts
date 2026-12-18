@@ -13,10 +13,10 @@ import { type GateClock, realGateClock } from "../model/gate.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
-import { MAIN, say } from "./__fixtures__/chats.ts";
+import { MAIN, NEW, say } from "./__fixtures__/chats.ts";
 import { activityOf, reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
 import { checkJobAnswer } from "./job-tool.ts";
-import { jobRunId, type NewJob } from "./jobs.ts";
+import { jobRun, jobRunId, type NewJob } from "./jobs.ts";
 import { JOBS, RUNS } from "./words.ts";
 
 let h: ChatHarness;
@@ -223,6 +223,55 @@ describe.each([
       });
     });
 
+    it("is left as a newer card made it, whatever an older card's yes says (second look)", async () => {
+      h = await startRuns({ sandbox });
+      const rex = await h.make();
+      const { jobs } = h.engine.runner;
+      const mode = async (to: "default" | "acceptEdits") => {
+        await h.engine.dawgs.store.update(rex, { mode: to });
+        h.engine.chats.modeChanged(rex, to);
+      };
+      await mode("acceptEdits");
+      const made = await jobs.make(rex, job({ mode: "acceptEdits" }));
+      const change = (prompt: string) =>
+        toolCall("CronCreate", {
+          cron: "0 10 * * *",
+          prompt,
+          durable: true,
+          name: "Dependency check",
+          job: made.id,
+        });
+      const ask = async (chat: SessionRuntime, prompt: string) => {
+        h.mock.addReplies(change(prompt));
+        const turn = chat.run(say("Change it."));
+        return { turn, request: await requestOf(chat) };
+      };
+      const yes = { behavior: "allow", scope: "once" } as const;
+      // Card A waits, in the freer mode; B, in another chat, makes the job stricter.
+      const first = await h.engine.chats.open(rex, MAIN);
+      const a = await ask(first, "Check them all.");
+      expect(a.request.dawgJob?.mode).toBe("acceptEdits");
+      await mode("default");
+      const other = await h.engine.chats.open(rex, NEW);
+      const b = await ask(other, "Check them, and change nothing.");
+      h.mock.addReplies(text("Changed."));
+      other.respondPermission(b.request.requestId, yes);
+      await b.turn;
+      const [stricter] = (await jobs.read(rex)).jobs;
+      expect(stricter).toMatchObject({
+        mode: "default",
+        prompt: "Check them, and change nothing.",
+      });
+      // A's yes comes last: it changes nothing, and Rex hears why.
+      await mode("acceptEdits");
+      h.mock.addReplies(text("I will ask again."));
+      first.respondPermission(a.request.requestId, yes);
+      await a.turn;
+      expect(resultOf(first.id, "CronCreate")).toContain("The job was not changed");
+      expect(resultOf(first.id, "CronCreate")).toContain("has changed since this card was shown");
+      expect((await jobs.read(rex)).jobs).toEqual([stricter]);
+    });
+
     it("is never made when the person says no, and the dawg hears what they said", async () => {
       h = await startRuns({ sandbox });
       const rex = await h.make();
@@ -409,6 +458,51 @@ describe.each([
       },
     );
 
+    it("counts a time once, when the clock is set back onto it (second look)", async () => {
+      h = await startRuns({ sandbox });
+      await h.engine.runner.close();
+      const rex = await h.make();
+      const { jobs } = h.engine.runner;
+      const made = await jobs.make(rex, job());
+      h.advanceClock(2 * HOUR);
+      await jobs.tick();
+      const [fired] = (await jobs.read(rex)).jobs;
+      expect(fired).toMatchObject({ fireCount: 1, job: { lastRunId: jobRunId(rex, made) } });
+      h.advanceClock(-2 * HOUR);
+      await jobs.update(rex, made.id, { paused: true });
+      const resumed = await jobs.update(rex, made.id, { paused: false });
+      expect(resumed.nextFireAt).toBe(made.nextFireAt);
+      h.advanceClock(2 * HOUR);
+      await jobs.tick();
+      expect(await inbox(rex)).toEqual([]);
+      const [kept] = (await jobs.read(rex)).jobs;
+      expect(kept).toMatchObject({
+        nextFireAt: fired?.nextFireAt,
+        fireCount: 1,
+        lastFiredAt: fired?.lastFiredAt,
+        job: fired?.job,
+      });
+    });
+
+    it("still runs a one-off whose run was left, then taken out by a pause (second look)", async () => {
+      h = await startRuns({ sandbox });
+      await h.engine.runner.close();
+      const rex = await h.make();
+      const { inbox: box, jobs } = h.engine.runner;
+      const made = await jobs.make(rex, job({ cron: "30 11 20 11 *", recurring: false }));
+      h.advanceClock(4 * HOUR);
+      // As far as a process that died before its claim got.
+      await box.leave(rex, made.prompt, jobRun(made), { id: jobRunId(rex, made) });
+      await jobs.update(rex, made.id, { paused: true });
+      expect(await inbox(rex)).toEqual([]);
+      await jobs.update(rex, made.id, { paused: false });
+      await jobs.tick();
+      const [left, ...more] = await inbox(rex);
+      expect(left).toContain(jobRunId(rex, made, 1));
+      expect(more).toEqual([]);
+      expect((await jobs.read(rex)).jobs).toEqual([]);
+    });
+
     it("moves on, counting no firing, when a run of it already waits", async () => {
       h = await startRuns({ sandbox });
       await h.engine.runner.close();
@@ -520,6 +614,12 @@ describe.each([
       await expect(h.engine.runner.jobs.make(rex, job())).rejects.toMatchObject({
         code: "InvalidState",
       });
+      // The person's own client is told the reason too, never that Rex has no such job.
+      const why = { code: "InvalidState", message: expect.stringContaining("is not used") };
+      const id = "0a1b2c3d";
+      await expect(jobs.update(rex, id, { paused: true })).rejects.toMatchObject(why);
+      await expect(jobs.remove(rex, id)).rejects.toMatchObject(why);
+      await expect(jobs.runNow(rex, id)).rejects.toMatchObject(why);
       expect(await readFile(h.of(rex, "jobs.json"), "utf8")).toBe(newer);
       expect((await readdir(h.of(rex))).filter((name) => name.includes("broken"))).toEqual([]);
     });

@@ -205,10 +205,12 @@ export class DawgRunner {
       stop: (dawgId, runId) => this.stop(dawgId, runId),
       notRun: (dawgId, line) => this.#notRun(dawgId, line),
       // Review: a job's run already reported, found by its id among the newest lines.
-      reported: async (dawgId, runId) =>
-        (await this.#activity.back(dawgId, { limit: DAWG_RUN_LIMITS.listed })).some(
-          (line) => line.runId === runId,
-        ),
+      reported: async (dawgId, runId) => {
+        const lines = await this.#activity.back(dawgId, { limit: DAWG_RUN_LIMITS.listed });
+        const line = lines.find((kept) => kept.runId === runId);
+        if (line === undefined) return null;
+        return line.startedAt === null && line.report.outcome === "stopped" ? "never" : "ran";
+      },
       changed: () => host.roster.workChanged(),
     });
     this.#slots = Math.max(1, Math.floor(options.slots ?? 1));

@@ -51,7 +51,7 @@ import {
   cronListTool,
 } from "../tools/schedule/index.ts";
 import type { DawgJobs } from "./jobs.ts";
-import { checkedJobName, type JobRecord } from "./jobs.ts";
+import { checkedJobName, type JobRecord, shownJob } from "./jobs.ts";
 import { DawgError } from "./store.ts";
 import { JOBS } from "./words.ts";
 
@@ -189,11 +189,15 @@ export const jobCreateTool: ToolDefinition<JobCreateInput> = {
         // person approved is never loosened, by a change of the job or of the chat meanwhile.
         mode: stricterMode(shown.mode, ctx.session.getMode()),
         sessionId: ctx.sessionId,
-        replaces: shown.replaces?.jobId ?? null,
+        // Second look: as the card showed it, so a job changed since is left as it is.
+        replaces: shown.replaces,
       });
       return text(madeText(made, shown, place));
     } catch (error) {
-      if (error instanceof DawgError) return text(JOBS.notMade(error.message), true);
+      if (error instanceof DawgError) {
+        const why = shown.replaces === null ? JOBS.notMade : JOBS.notChanged;
+        return text(why(error.message), true);
+      }
       throw error;
     }
   },
@@ -242,13 +246,7 @@ async function jobAsk(
     if (problem !== null) return { refused: JOBS.notWhileUnread(problem) };
     const found = kept.find((job) => job.id === input.job?.trim());
     if (found === undefined) return { refused: JOBS.noSuchJob(input.job) };
-    replaces = {
-      jobId: found.id,
-      name: found.job.name,
-      schedule: found.humanSchedule,
-      prompt: found.prompt,
-      mode: found.mode ?? "default",
-    };
+    replaces = shownJob(found);
   } else if (kept.length >= DAWG_JOB_LIMITS.jobs) {
     return { refused: JOBS.full(dawgName, DAWG_JOB_LIMITS.jobs) };
   }

@@ -1536,6 +1536,10 @@ export const JOBS = {
       ? "The person did not make the job. Do it when they ask in a chat, and ask again only if they want it."
       : `The person did not make the job. They said: "${visibleLine(said, 2000)}"`,
   notMade: (why: string) => `The job was not made: ${why}`,
+  notChanged: (why: string) => `The job was not changed: ${why}`,
+  /** Second look: an older card's yes, after a newer one or the person changed the job. */
+  changedSince: (name: string) =>
+    `"${name}" has changed since this card was shown, so it was left as it is now. CronList says what it is; ask again, with a new card, if it should still change.`,
 
   // The person's own client. -----------------------------------------------------------------
   noSuchJobOf: (name: string, id: string) => `${name} has no job ${visibleLine(id, 40)}.`,
