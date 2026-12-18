@@ -480,6 +480,9 @@ export class DawgJobs {
 
   async #tick(): Promise<void> {
     const { store } = this.#host;
+    // Taken before the pauses are read: a job due only after the person paused never fires on a
+    // look that read them just before.
+    const now = this.#host.now();
     const settings = await store.settings();
     const allPaused = settings.settings.pauseAll === true || settings.problem !== null;
     for (const dawgId of await store.ids()) {
@@ -492,7 +495,6 @@ export class DawgJobs {
         () => null,
       );
       if (record === null || record.paused) continue;
-      const now = this.#host.now();
       const due = (await this.read(dawgId)).jobs
         .filter((job) => !job.job.paused && job.nextFireAt <= now)
         .sort((a, b) => a.nextFireAt - b.nextFireAt);

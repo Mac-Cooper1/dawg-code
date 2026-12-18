@@ -4,10 +4,11 @@
  * with no chat open, and its run reports under the job's name. A time missed makes one run, and a
  * paused job, a paused dawg and "Pause all" start nothing.
  */
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import { DAWG_RUN_LIMITS, type PermissionRequest } from "@dawg/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type GateClock, realGateClock } from "../model/gate.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
 import type { SessionRuntime } from "../runtime/session.ts";
@@ -15,7 +16,7 @@ import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { MAIN, say } from "./__fixtures__/chats.ts";
 import { activityOf, reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
 import { checkJobAnswer } from "./job-tool.ts";
-import { jobRun, jobRunId, type NewJob } from "./jobs.ts";
+import { jobRunId, type NewJob } from "./jobs.ts";
 import { JOBS, RUNS } from "./words.ts";
 
 let h: ChatHarness;
@@ -316,50 +317,151 @@ describe.each([
     });
   });
 
-  describe("a crash, and two at once (review)", () => {
-    it("loses no run when dawg-code stops between leaving it and writing the claim", async () => {
-      h = await startRuns({ sandbox });
-      await h.engine.runner.close();
-      const rex = await h.make();
-      const made = await h.engine.runner.jobs.make(rex, job({ cron: "0 * * * *" }));
+  it("does not fire what came due after the person paused, on a look begun before", async () => {
+    h = await startRuns({ sandbox });
+    await h.engine.runner.close();
+    const rex = await h.make();
+    const { jobs } = h.engine.runner;
+    await jobs.make(rex, job({ cron: "0 * * * *" }));
+    // The look reads that nothing is paused; then the person pauses all, and the hour comes.
+    const { store } = h.engine.dawgs;
+    const read = store.settings.bind(store);
+    vi.spyOn(store, "settings").mockImplementationOnce(async () => {
+      const settings = await read();
+      await store.setSettings({ pauseAll: true });
       h.advanceClock(2 * HOUR);
-      // As far as the run: left in the inbox under the id of the job and its time, and no more.
-      const runId = jobRunId(rex, made);
-      await h.engine.runner.inbox.leave(rex, made.prompt, jobRun(made), { id: runId });
-      // Opened again: the next look finds the run by its id, leaves no second, and claims it.
-      const again = h.newEngine({ dawgRuns: { lookMs: 20, tickMs: 20 } });
-      h.mock.addReplies(text("Done once."));
-      again.runner.start();
-      const line = await reportOf(h, rex, runId);
-      expect(line.report.outcome).toBe("finished");
-      const [kept] = (await again.runner.jobs.read(rex)).jobs;
-      expect(kept).toMatchObject({ fireCount: 1, job: { lastRunId: runId } });
-      expect(kept?.nextFireAt).toBeGreaterThan(again.runner.jobs.now());
-      expect((await activityOf(h, rex)).filter((l) => l.run.job?.id === made.id)).toHaveLength(1);
-      await again.close();
+      return settings;
     });
+    await jobs.tick();
+    expect(await inbox(rex)).toEqual([]);
+  });
 
-    it("leaves one run when Run now and its time come together, and counts no firing", async () => {
+  describe("a crash, and two at once (review)", () => {
+    it.each(["before", "after"] as const)(
+      "loses no run, and makes no second, when dawg-code dies just %s leaving it",
+      async (when) => {
+        h = await startRuns({ sandbox });
+        await h.engine.runner.close();
+        const rex = await h.make();
+        const { inbox: box, jobs } = h.engine.runner;
+        const made = await jobs.make(rex, job({ cron: "0 * * * *" }));
+        h.advanceClock(2 * HOUR);
+        // The process stops here for good: this look never goes on.
+        const leave = box.leave.bind(box);
+        const died = new Promise<void>((resolve) => {
+          vi.spyOn(box, "leave").mockImplementation(async (...args) => {
+            if (when === "after") await leave(...args);
+            resolve();
+            return new Promise(() => {});
+          });
+        });
+        void jobs.tick();
+        await died;
+        // A dead process's lock is taken over; this one still lives, so its lock is taken away.
+        await rm(h.of(rex, "jobs.json.lock"), { force: true });
+
+        const again = h.newEngine({ dawgRuns: { lookMs: 20, tickMs: 20 } });
+        h.mock.addReplies(text("Done once."));
+        again.runner.start();
+        const runId = jobRunId(rex, made);
+        const line = await reportOf(h, rex, runId);
+        expect(line.report.outcome).toBe("finished");
+        await until(async () =>
+          (await again.runner.jobs.read(rex)).jobs[0]?.fireCount === 1 ? true : undefined,
+        );
+        await again.runner.look();
+        const [kept] = (await again.runner.jobs.read(rex)).jobs;
+        expect(kept).toMatchObject({ fireCount: 1, job: { lastRunId: runId } });
+        expect(kept?.nextFireAt).toBeGreaterThan(again.runner.jobs.now());
+        expect((await activityOf(h, rex)).filter((l) => l.run.job?.id === made.id)).toHaveLength(1);
+        await again.close();
+      },
+    );
+
+    it.each(["Run now", "its time"] as const)(
+      "leaves one run when the other comes while %s leaves one",
+      async (first) => {
+        h = await startRuns({ sandbox });
+        await h.engine.runner.close();
+        const rex = await h.make();
+        const { inbox: box, jobs } = h.engine.runner;
+        const made = await jobs.make(rex, job({ cron: "0 * * * *" }));
+        h.advanceClock(2 * HOUR);
+        const both = {
+          "Run now": () => jobs.runNow(rex, made.id),
+          "its time": () => jobs.tick(),
+        };
+        const second = first === "Run now" ? "its time" : "Run now";
+        // The second comes just as the first is to leave its run, and has time to finish if
+        // nothing holds it back: what holds it is the file's lock.
+        const leave = box.leave.bind(box);
+        let other: Promise<unknown> = Promise.resolve();
+        vi.spyOn(box, "leave").mockImplementationOnce(async (...args) => {
+          other = both[second]();
+          await Promise.race([other, new Promise((resolve) => setTimeout(resolve, 400))]);
+          return leave(...args);
+        });
+        await both[first]();
+        await other;
+        expect(await inbox(rex)).toHaveLength(1);
+        await jobs.tick();
+        expect(await inbox(rex)).toHaveLength(1);
+      },
+    );
+
+    it("moves on, counting no firing, when a run of it already waits", async () => {
       h = await startRuns({ sandbox });
       await h.engine.runner.close();
       const rex = await h.make();
-      const made = await h.engine.runner.jobs.make(rex, job({ cron: "0 * * * *" }));
+      const { jobs } = h.engine.runner;
+      const made = await jobs.make(rex, job({ cron: "0 * * * *" }));
+      const run = await jobs.runNow(rex, made.id);
       h.advanceClock(2 * HOUR);
-      const [run] = await Promise.all([
-        h.engine.runner.jobs.runNow(rex, made.id),
-        h.engine.runner.jobs.tick(),
-      ]);
+      await jobs.tick();
       expect(await inbox(rex)).toHaveLength(1);
-      await h.engine.runner.jobs.tick();
-      expect(await inbox(rex)).toHaveLength(1);
-      const [kept] = (await h.engine.runner.jobs.read(rex)).jobs;
-      // Its time moved on with the run that waits standing for it: no firing of its own.
-      expect(kept?.nextFireAt).toBeGreaterThan(h.engine.runner.jobs.now());
-      expect(kept?.job.lastRunId === run.runId || kept?.fireCount === 1).toBe(true);
-      if (kept?.job.lastRunId === run.runId) {
-        expect(kept).toMatchObject({ fireCount: 0, lastFiredAt: null });
-      }
+      const [kept] = (await jobs.read(rex)).jobs;
+      expect(kept?.nextFireAt).toBeGreaterThan(jobs.now());
+      expect(kept).toMatchObject({
+        fireCount: 0,
+        lastFiredAt: null,
+        job: { lastRunId: run.runId, caughtUp: null },
+      });
     });
+  });
+
+  it("counts every time missed in the 7 days, past a thousand (review)", async () => {
+    h = await startRuns({ sandbox });
+    await h.engine.runner.close();
+    const rex = await h.make();
+    const { jobs } = h.engine.runner;
+    await jobs.make(rex, job({ cron: "* * * * *" }));
+    h.advanceClock(2 * 24 * HOUR);
+    await jobs.tick();
+    const [kept] = (await jobs.read(rex)).jobs;
+    expect(kept?.job.caughtUp?.missed).toBeGreaterThan(2 * 24 * 60 - 5);
+    expect(await inbox(rex)).toHaveLength(1);
+  });
+
+  it("is not changed, deleted or run through a folder swapped for a link (review)", async () => {
+    h = await startRuns({ sandbox });
+    await h.engine.runner.close();
+    const rex = await h.make();
+    const { jobs } = h.engine.runner;
+    const made = await jobs.make(rex, job());
+    // Swapped just after the store looked: the dawg was itself then.
+    const { store } = h.engine.dawgs;
+    vi.spyOn(store, "get").mockResolvedValue(await store.get(rex));
+    const elsewhere = path.join(h.storeRoot, "elsewhere");
+    await rename(h.of(rex), elsewhere);
+    await symlink(elsewhere, h.of(rex));
+    const file = path.join(elsewhere, "jobs.json");
+    const before = await readFile(file, "utf8");
+    const refusal = { code: "InvalidState", message: JOBS.jobsFolder("Rex") };
+    await expect(jobs.update(rex, made.id, { paused: true })).rejects.toMatchObject(refusal);
+    await expect(jobs.runNow(rex, made.id)).rejects.toMatchObject(refusal);
+    await expect(jobs.remove(rex, made.id)).rejects.toMatchObject(refusal);
+    await expect(jobs.make(rex, job())).rejects.toMatchObject(refusal);
+    expect(await readFile(file, "utf8")).toBe(before);
   });
 
   it("counts no firing for a run the inbox had no room for, and says so (review)", async () => {
