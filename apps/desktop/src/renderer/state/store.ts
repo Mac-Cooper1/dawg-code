@@ -90,6 +90,7 @@ export function initialAppState(
     subagentTranscripts: {},
     keybindings: null,
     dawgs: NO_DAWGS,
+    awayOffer: null,
   };
 }
 

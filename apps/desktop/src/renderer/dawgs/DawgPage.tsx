@@ -10,6 +10,7 @@ import { useActions, useAppStore } from "../state/store.ts";
 import { Icon } from "../ui/index.ts";
 import { About } from "./About.tsx";
 import { ActivityView } from "./ActivityView.tsx";
+import { BackgroundOfferContainer } from "./BackgroundOffer.tsx";
 import { ChatsMenu } from "./ChatsMenu.tsx";
 import { ChatView } from "./ChatView.tsx";
 import styles from "./DawgPage.module.css";
@@ -122,6 +123,8 @@ export function DawgPage(props: { dawg: Dawg; page: Page; chatId: string | null 
       </div>
       <Tabs.Content value="chat" className={styles.view} tabIndex={-1}>
         <WaitingRun dawg={dawg} />
+        {/* Milestone 16: the offer made at the first job, until milestone 15 places it. */}
+        <BackgroundOfferContainer dawgId={id} />
         <ChatView dawg={dawg} chatId={chatId} />
       </Tabs.Content>
       <Tabs.Content value="activity" className={styles.view} tabIndex={-1}>

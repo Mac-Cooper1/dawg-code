@@ -1,0 +1,88 @@
+/*
+ * Phase 6, milestone 16, from the approved design: the Quit question (mockup .qdl, .qic, .qac),
+ * the app's own picture in it (.appi), and the offer made at the first job (.ofr, .ofh).
+ */
+
+.question {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 22px 22px 18px;
+  text-align: center;
+}
+
+.question h2 {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.question p {
+  margin: 0;
+  color: var(--ink-2);
+  line-height: var(--leading);
+  text-wrap: pretty;
+}
+
+.question .hint {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.answers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.answers > button {
+  justify-content: center;
+  width: 100%;
+  height: 32px;
+}
+
+/* The app's own picture: its tile and colour in either theme, as its icon has them. */
+.appIcon {
+  color: #c8f03c;
+  background: #16171a;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+}
+
+.offer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shadow-1);
+}
+
+.offer > p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.offer > p b {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.offerActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.offerActions span {
+  font-size: 12px;
+  color: var(--ink-3);
+}

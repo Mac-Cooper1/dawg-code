@@ -1592,6 +1592,16 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       return updateSettings({ mutedDawgs: muted ? [...others, dawgId] : others });
     },
     setNewSessionWorktree: (newSessionWorktree) => updateSettings({ newSessionWorktree }),
+    // Phase 6, milestone 16: working while the person is away.
+    setAwaySettings: (patch) => updateSettings(patch),
+    offerBackgroundWork: (dawgId) => {
+      if (get().settings.awayOfferMade) return false;
+      store.setState({ awayOffer: dawgId });
+      // Made once: never again, whether or not the person answers it.
+      void updateSettings({ awayOfferMade: true });
+      return true;
+    },
+    endBackgroundOffer: () => store.setState({ awayOffer: null }),
     setPreviewSettings: (patch) => updateSettings(patch),
     setResolvedTheme(theme) {
       if (get().resolvedTheme !== theme) store.setState({ resolvedTheme: theme });
