@@ -104,7 +104,12 @@ describe.each(THEMES)("dawgs at work alone (%s)", (theme) => {
     expect(minutes).toHaveValue("240");
     expect(minutes).toHaveAccessibleDescription("The default");
     await user.clear(minutes);
-    await user.type(minutes, "60{Enter}");
+    await user.type(minutes, "60");
+    // What was typed is still there, in the field that shows, when Return is pressed.
+    expect(minutes).toBeInTheDocument();
+    expect(minutes).toHaveFocus();
+    expect(minutes).toHaveValue("60");
+    await user.keyboard("{Enter}");
     await waitFor(() =>
       expect(store.getState().dawgs.details[BISCUIT]?.budgets).toEqual({ minutesPerDay: 60 }),
     );
