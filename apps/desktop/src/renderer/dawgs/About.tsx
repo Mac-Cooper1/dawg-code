@@ -18,6 +18,7 @@ import { PictureChoice, problemOf, SkillChips, TextField, ToolChips } from "./Fi
 import styles from "./Form.module.css";
 import { FolderGrants, McpGrants, SiteGrants } from "./Grants.tsx";
 import { HandoffGrants } from "./HandoffGrants.tsx";
+import { DawgLimits } from "./Limits.tsx";
 import { ModeMenu } from "./ModeMenu.tsx";
 import { MODE_WORDS, WORDS } from "./words.ts";
 
@@ -148,6 +149,8 @@ export function About(props: { dawg: Dawg }) {
                 <SiteGrants {...grantProps} />
               </>
             )}
+            {/* Milestone 13: its own limits on runs, saved one at a time. */}
+            <DawgLimits dawg={dawg} />
             <div className={styles.buttons}>
               <Button
                 icon="copy"

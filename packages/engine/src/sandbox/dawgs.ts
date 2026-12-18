@@ -12,7 +12,15 @@
 import { readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-const IN_A_DAWG = ["dawg.json", "INSTRUCTIONS.md", "jobs.json", "picture.png", "activity.jsonl"];
+const IN_A_DAWG = [
+  "dawg.json",
+  "INSTRUCTIONS.md",
+  "jobs.json",
+  "picture.png",
+  "activity.jsonl",
+  // Milestone 13: which reports the person has read.
+  "activity-read.json",
+];
 /**
  * Milestone 5: what changed in its memory, kept so the dawg cannot forge, hide or undo it.
  * Milestone 12: and its inbox, so it cannot leave itself work that runs with nobody watching.

@@ -25,6 +25,9 @@ export default defineConfig({
           environment: "jsdom",
           include: ["src/renderer/**/*.test.tsx"],
           setupFiles: ["src/renderer/test/setup.ts"],
+          // Whole windows in jsdom are slow on a busy machine or CI's Intel runner; each wait has
+          // its own limit in the setup file.
+          testTimeout: 20_000,
         },
       },
     ],

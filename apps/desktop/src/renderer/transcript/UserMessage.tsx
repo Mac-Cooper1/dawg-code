@@ -8,6 +8,7 @@ import { Divider } from "./Divider.tsx";
 import type { TranscriptEnv } from "./env.ts";
 import { GroupLines } from "./GroupMessage.tsx";
 import { OriginMessage } from "./OriginMessage.tsx";
+import { SentMessage } from "./SentMessage.tsx";
 import { TeammateMessage } from "./TeammateMessage.tsx";
 import styles from "./UserMessage.module.css";
 
@@ -36,6 +37,8 @@ export const UserMessage = memo(function UserMessage({
   if (item.origin !== undefined) return <OriginMessage item={item} origin={item.origin} />;
   // Phase 6, milestone 6: a teammate's run begins with the words of the dawg that handed it over.
   if (item.fromDawg !== undefined) return <TeammateMessage item={item} from={item.fromDawg} />;
+  // Milestone 13: a run's message sent from elsewhere, never the person's own in a chat.
+  if (item.sentFrom !== undefined) return <SentMessage item={item} />;
   // Phase 6, milestone 8: Continue after a group chat's pause; a member's turn in its session.
   if (item.continued) return <Divider text={GROUP_WORDS.continued} />;
   if (item.inGroup !== undefined) return <GroupLines item={item} group={item.inGroup} />;

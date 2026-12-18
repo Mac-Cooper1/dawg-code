@@ -6,8 +6,10 @@
  */
 import { act, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { DAWG_NOTICE_WORDS } from "../../shared/dawg-notices.ts";
 import { GROUP_WORDS } from "./group-words.ts";
 import { HANDOFF_WORDS } from "./handoff-words.ts";
+import { LIMIT_WORDS, OUTCOME_WORDS, REPORT_WORDS, STATUS_WORDS } from "./report-words.ts";
 import { dawgsWindow } from "./testing.tsx";
 import {
   COLOR_NAMES,
@@ -57,6 +59,12 @@ describe("the words of the Dawgs tab", () => {
       ...allWords(COLOR_NAMES),
       // Milestone 6: the words of handoffs.
       ...allWords(HANDOFF_WORDS),
+      // Milestone 13: reports, Pause all, limits, mute, and what notifications say.
+      ...allWords(REPORT_WORDS),
+      ...allWords(OUTCOME_WORDS),
+      ...allWords(STATUS_WORDS),
+      ...allWords(LIMIT_WORDS),
+      ...allWords(DAWG_NOTICE_WORDS),
       // Milestone 8: the words of group chats.
       ...allWords(GROUP_WORDS),
     ];
@@ -92,6 +100,38 @@ describe("the words of the Dawgs tab", () => {
     await act(async () => actions.showAllDawgs());
     seen.push(pageWords());
     for (const text of seen) expect(text.match(FORBIDDEN)?.[0] ?? null).toBeNull();
+  });
+
+  // Milestone 13: the screens of dawgs at work alone, each with its words.
+  it("say neither while dawgs work alone", { timeout: 30_000 }, async () => {
+    const { store, user } = await dawgsWindow("dark", "alone");
+    const { actions } = store.getState();
+    const seen: string[] = [pageWords()];
+    await act(async () => actions.openDawg("d-moose000", "activity"));
+    await screen.findByRole("region", { name: "Report: Stopped at a limit" }, SLOW);
+    seen.push(pageWords());
+    await act(async () => actions.openDawg("d-scout000", "activity"));
+    await screen.findByRole("button", { name: /Allow once/ }, SLOW);
+    seen.push(pageWords());
+    await act(async () => actions.openDawg("d-scout000", "chat"));
+    seen.push(pageWords());
+    await act(async () => actions.openDawg("d-biscuit0", "about"));
+    await screen.findByRole("textbox", { name: "Runs a day" }, SLOW);
+    seen.push(pageWords());
+    await user.click(screen.getByRole("button", { name: "More for Biscuit" }));
+    seen.push(pageWords());
+    await user.keyboard("{Escape}");
+    await act(async () => actions.showAllDawgs());
+    seen.push(pageWords());
+    await act(async () => actions.setPauseAll(true));
+    await screen.findByRole("heading", { name: "All dawgs are paused" }, SLOW);
+    seen.push(pageWords());
+    for (const [index, text] of seen.entries()) {
+      const at = text.search(FORBIDDEN);
+      expect(
+        at === -1 ? null : `${index}: ${text.slice(Math.max(0, at - 80), at + 40)}`,
+      ).toBeNull();
+    }
   });
 
   // Milestone 8: New's menu, "New group chat", a group chat talking, its menu and `@`.

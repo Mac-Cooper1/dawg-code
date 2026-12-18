@@ -246,6 +246,8 @@ describe.skipIf(!onMac)("a sandboxed command", () => {
     await opaque(folder, [
       "echo x > inbox/001700000000000-r-0a1b2c3d4e5f.json",
       "echo forged >> activity.jsonl",
+      // Milestone 13: nor mark its own reports read.
+      "echo forged > activity-read.json",
       "rm -rf inbox",
       "echo mine > notes.md",
     ]);
@@ -253,6 +255,7 @@ describe.skipIf(!onMac)("a sandboxed command", () => {
     expect(await readFile(path.join(folder, "notes.md"), "utf8")).toBe("mine\n");
     expect(await readdir(inbox)).toEqual([]);
     expect(await readFile(path.join(folder, "activity.jsonl"), "utf8")).toBe("kept\n");
+    expect(existsSync(path.join(folder, "activity-read.json"))).toBe(false);
   });
 
   it("cannot write the record of the dawg whose folder it works in", async () => {

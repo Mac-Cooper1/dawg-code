@@ -173,6 +173,8 @@ export function turnStarted(
   if (p.origin !== undefined) item.origin = p.origin;
   // Phase 6, milestone 6: a teammate's run: the words are the dawg's that handed it the work.
   if (p.dawgRun?.from != null) item.fromDawg = p.dawgRun.from;
+  // Milestone 13: a run's message sent from elsewhere: nobody typed it here either.
+  else if (p.dawgRun !== undefined) item.sentFrom = p.dawgRun.cause;
   // Milestone 8: Continue after a pause in a group chat, or a member's turn in one (its session).
   if (p.group?.continued === true) item.continued = true;
   else if (p.group !== undefined) item.inGroup = p.group;

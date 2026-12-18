@@ -12,6 +12,33 @@
   padding: 40px 40px 48px;
 }
 
+/* Milestone 13: the headline, with the line under it, and "Pause all" beside them. */
+.top {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.say {
+  flex: 1;
+  min-width: 0;
+}
+
+.sub {
+  margin: 6px 0 0;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.topButtons {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
 .headline {
   margin: 0;
   font-size: 24px;
@@ -37,6 +64,12 @@
 .who:hover {
   text-decoration: underline;
   text-underline-offset: 4px;
+}
+
+/* Milestone 13: names in the line under the headline. */
+.sub .who {
+  font-weight: 600;
+  color: var(--ink);
 }
 
 /* Three across at full width, fewer in a narrow window. */

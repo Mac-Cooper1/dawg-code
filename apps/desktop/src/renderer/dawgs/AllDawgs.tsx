@@ -2,14 +2,15 @@ import type { Dawg, UnreadableDawg } from "@dawg/protocol";
 import { type ReactNode, useId, useState } from "react";
 import { run } from "../app/run.ts";
 import { useActions, useAppStore } from "../state/store.ts";
-import { Button, Icon } from "../ui/index.ts";
+import { Button, Icon, IconButton } from "../ui/index.ts";
 import styles from "./AllDawgs.module.css";
 import { DawgPicture } from "./DawgPicture.tsx";
 import { DeleteDawg } from "./DeleteDawg.tsx";
 import { FirstVisit } from "./FirstVisit.tsx";
-import { headline } from "./headline.ts";
+import { type HeadlinePart, headline, subline } from "./headline.ts";
+import { REPORT_WORDS } from "./report-words.ts";
 import { type RosterEntry, readOut, selectRoster, stateLine, toneOf } from "./select.ts";
-import { STATE_NAMES, WORDS } from "./words.ts";
+import { listed, STATE_NAMES, WORDS } from "./words.ts";
 
 /** With more than this many, the cards are smaller. */
 const LARGE_CARDS = 11;
@@ -40,7 +41,10 @@ export function AllDawgs() {
   return (
     <div className={styles.page}>
       <div className={styles.all}>
-        <Headline entries={entries} />
+        <div className={styles.top}>
+          <Headline entries={entries} />
+          <TopButtons />
+        </div>
         <ul className={many ? styles.many : styles.grid}>
           {entries.map((entry) => (
             <li key={entry.id}>
@@ -69,30 +73,99 @@ export function AllDawgs() {
 }
 
 function Headline(props: { entries: readonly RosterEntry[] }) {
-  const actions = useActions();
+  const pausedAll = useAppStore((state) => state.dawgs.activity.pauseAll === true);
+  const settingsProblem = useAppStore((state) => state.dawgs.activity.settingsProblem);
   const team = props.entries.flatMap((entry) => (entry.kind === "dawg" ? [entry.dawg] : []));
+  // Review: settings the engine cannot read hold every run back, as "Pause all" would.
+  if (settingsProblem !== null) {
+    return (
+      <div className={styles.say}>
+        <h2 className={styles.headline}>{REPORT_WORDS.settingsProblem}</h2>
+        <p className={styles.sub}>{settingsProblem}</p>
+      </div>
+    );
+  }
+  // Milestone 13: under "Pause all", that first, and whose question stays open.
+  if (pausedAll) {
+    const asking = team.filter(({ state }) => state === "needs-you").map(({ name }) => name);
+    const open =
+      asking.length === 0
+        ? ""
+        : asking.length === 1
+          ? REPORT_WORDS.questionStays(listed(asking))
+          : REPORT_WORDS.questionsStay(listed(asking));
+    return (
+      <div className={styles.say}>
+        <h2 className={styles.headline}>{REPORT_WORDS.allPaused}</h2>
+        <p className={styles.sub}>{`${REPORT_WORDS.allPausedText} ${open}`.trim()}</p>
+      </div>
+    );
+  }
   const parts = headline(team);
+  const under = subline(team);
   return (
-    <h2 className={styles.headline}>
-      {parts.length === 0
-        ? WORDS.all
-        : parts.map(({ text, dawgId, tone }, index) =>
-            dawgId === undefined ? (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one sentence, in order.
-              <span key={index}>{text}</span>
-            ) : (
-              <button
-                key={dawgId}
-                type="button"
-                className={styles.who}
-                data-tone={tone}
-                onClick={() => actions.openDawg(dawgId)}
-              >
-                {text}
-              </button>
-            ),
-          )}
-    </h2>
+    <div className={styles.say}>
+      <h2 className={styles.headline}>
+        {parts.length === 0 ? WORDS.all : <Parts parts={parts} />}
+      </h2>
+      {under.length > 0 && (
+        <p className={styles.sub}>
+          <Parts parts={under} />
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A sentence's pieces: each name opens its dawg. */
+function Parts(props: { parts: readonly HeadlinePart[] }) {
+  const actions = useActions();
+  return (
+    <>
+      {props.parts.map(({ text, dawgId, tone }, index) =>
+        dawgId === undefined ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one sentence, in order.
+          <span key={index}>{text}</span>
+        ) : (
+          <button
+            key={dawgId}
+            type="button"
+            className={styles.who}
+            data-tone={tone}
+            onClick={() => actions.openDawg(dawgId)}
+          >
+            {text}
+          </button>
+        ),
+      )}
+    </>
+  );
+}
+
+/** Milestone 13: "Pause all" or "Resume all", and the way to the Dawgs settings. */
+function TopButtons() {
+  const actions = useActions();
+  const pausedAll = useAppStore((state) => state.dawgs.activity.pauseAll === true);
+  return (
+    <div className={styles.topButtons}>
+      <Button
+        size="sm"
+        variant={pausedAll ? "primary" : "default"}
+        icon={pausedAll ? "play" : "pause"}
+        onClick={() => run(actions.setPauseAll(!pausedAll))}
+      >
+        {pausedAll ? REPORT_WORDS.resumeAll : REPORT_WORDS.pauseAll}
+      </Button>
+      <IconButton
+        icon="settings"
+        size="sm"
+        label={REPORT_WORDS.dawgsSettings}
+        onClick={() => {
+          actions.setSettingsPage("dawgs");
+          actions.setView("settings");
+        }}
+      />
+    </div>
   );
 }
 
@@ -179,6 +252,17 @@ function Card(props: { dawg: Dawg; small: boolean }) {
             onClick={() => run(actions.setDawgPaused(id, false))}
           >
             {WORDS.resume}
+          </Button>
+        ) : state === "finished" || state === "failed" ? (
+          // Milestone 13: its report waits in Activity.
+          <Button
+            size="sm"
+            variant="ghost"
+            className={styles.button ?? ""}
+            aria-label={`${REPORT_WORDS.readReport}, ${name}`}
+            onClick={() => actions.openDawg(id, "activity")}
+          >
+            {REPORT_WORDS.readReport}
           </Button>
         ) : null
       }

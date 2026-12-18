@@ -160,6 +160,11 @@ export interface UserMessageItem extends ItemBase {
    */
   fromDawg?: NonNullable<DawgRun["from"]>;
   /**
+   * Phase 6, milestone 13: a run's first message that no dawg handed over: sent from elsewhere
+   * (`dawg.send`), and never the person's words in a chat.
+   */
+  sentFrom?: DawgRun["cause"];
+  /**
    * Phase 6, milestone 8: in a group chat, a turn the person started with Continue after a pause:
    * drawn as a quiet line, not as words they typed.
    */
@@ -592,6 +597,14 @@ export interface QueuedMessage {
   imagesNotKept?: number;
 }
 
+/** Phase 6, milestone 13: a report quoted in a message, attached: someone else's words. */
+export interface AttachedQuote {
+  /** What it is, in dawg-code's words, for its block in the composer. */
+  label: string;
+  /** The text sent, as an attached part. */
+  text: string;
+}
+
 /** Round 8 review: part of a message's text; `attached`: context, not the person's words. */
 export interface MessagePart {
   text: string;
@@ -802,6 +815,11 @@ export interface UiState {
   attachments: Record<SessionId, ImageAttachment[]>;
   /** Round 6: failing checks' logs attached in the composer per session, until sent. */
   checkLogs: Record<SessionId, CheckLogAttachment[]>;
+  /**
+   * Phase 6, milestone 13 (second look): a run's report attached to a dawg's chat to go on from,
+   * until sent: sent as an attached part, never as the person's words.
+   */
+  quotes: Record<SessionId, AttachedQuote>;
   /**
    * Paths the composer's `@` menu inserted per session ("src/a.ts", a folder ending with "/"),
    * until the draft is sent: an `@path` in the text that names one becomes a mention.
@@ -1224,6 +1242,8 @@ export interface AppActions
   setNotifications(on: boolean): Promise<void>;
   /** Settings → General → Notifications: the count of sessions that need the person on the Dock. */
   setDockBadge(on: boolean): Promise<void>;
+  /** Phase 6, milestone 13: mutes a dawg's notifications, or turns them back on. */
+  setDawgMuted(dawgId: string, muted: boolean): Promise<void>;
   /** Round 9: the Preview pane's ⋯ menu: keep site data after quitting, and auto-verify. */
   setPreviewSettings(
     patch: Pick<DesktopSettingsPatch, "previewKeepData" | "previewAutoVerify">,
@@ -1423,6 +1443,8 @@ export interface AppActions
   ): Promise<void>;
   /** Attaches images to the session's composer (the composer keeps a message to ten). */
   addAttachments(sessionId: SessionId, images: ImageAttachment[]): void;
+  /** Phase 6, milestone 13: attaches a report to a chat's next message, or takes it off (null). */
+  attachQuote(sessionId: SessionId, quote: AttachedQuote | null): void;
   removeAttachment(sessionId: SessionId, imageId: string): void;
   /** The `@` menu inserted this path into the session's draft. */
   rememberMention(sessionId: SessionId, relativePath: string): void;

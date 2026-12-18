@@ -27,6 +27,7 @@ import { homedir } from "node:os";
 import { resolveDawgHome, setOutputCheckWorker, setWorkflowWorkerEntry } from "@dawg/engine";
 import { parseMockTeam } from "../mock-engine/dawg-team.ts";
 import { parseLongSession } from "../mock-engine/long-session.ts";
+import { watchDawgs } from "./dawg-attention.ts";
 import { createHostedEngine, type EngineConfig, parseEngineKind, parseSpeed } from "./engine.ts";
 import { startEngineHost } from "./host.ts";
 import { appWorkflowWorker, bundledRipgrepPath, outputCheckWorkerPath } from "./real-engine.ts";
@@ -102,6 +103,15 @@ const { engine } = startEngineHost(
   (send) => createHostedEngine(engineConfig(), send),
   log,
 );
+// Phase 6, milestone 13: what main tells the person of the dawgs, window or none.
+const attention =
+  engine === null
+    ? null
+    : watchDawgs({
+        connect: (transport) => engine.connect(transport),
+        send: (message) => parentPort.postMessage(message),
+        log,
+      });
 
 let stopping = false;
 async function stop(signal: string): Promise<void> {
@@ -112,6 +122,7 @@ async function stop(signal: string): Promise<void> {
     log("The engine did not close in time; exiting anyway.");
     process.exit(0);
   }, STOP_DEADLINE_MS);
+  attention?.close();
   try {
     await engine?.dispose();
   } catch (error) {

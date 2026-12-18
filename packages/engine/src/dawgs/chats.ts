@@ -1127,6 +1127,15 @@ export class DawgChats implements HandoffTeam {
    * Milestone 12: a dawg's run transcripts are kept for its last `runs` runs, or since `since`,
    * whichever keeps more; older ones go. One still open (`open`) stays. Never throws.
    */
+  /**
+   * Milestone 13 (review): a run's session that never began its turn ("Pause all" came while it
+   * opened) goes, so its message starts afresh when the person resumes. Never throws.
+   */
+  async dropRun(dawgId: string, sessionId: string): Promise<void> {
+    const { store, cwd } = this.#runPlace(dawgId);
+    await store.delete(cwd, sessionId).catch(() => {});
+  }
+
   async pruneRuns(
     dawgId: string,
     runs: number,

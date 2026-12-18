@@ -9,6 +9,7 @@ import {
   type DawgGroup,
   createMessagePortTransport,
   createServer,
+  type DawgRunInfo,
   type EngineEvent,
   ErrorCodes,
   type EventName,
@@ -1135,6 +1136,10 @@ export class FakeEngine {
       "dawg.memory.undo": (params) => this.dawgs.memory.undo(params),
       "dawg.about": () => this.dawgs.memory.about(),
       "dawg.setAbout": (params) => this.dawgs.memory.setAbout(params),
+      // Phase 6, milestone 13: a dawg's runs: a report to read, and a message in its inbox.
+      "dawg.runs": (params) => ({ runs: fakeRuns(params.dawgId, this.time) }),
+      "dawg.stop": () => ({ stopped: true }),
+      "dawg.markRead": () => ({}),
       // Round 5: no WorktreeCreate or WorktreeRemove hooks: git makes and removes worktrees.
       "worktreeHooks.create": () => ({ path: null, waitingForApproval: false }),
       "worktreeHooks.remove": () => ({ handled: false, removed: false, reason: null }),
@@ -1205,4 +1210,48 @@ export class FakeEngine {
     if (!pending) throw new RpcError(ErrorCodes.RequestNotFound, "No such request");
     return {};
   }
+}
+
+/** Phase 6, milestone 13: a dawg's runs: a message in its inbox, then a report not read yet. */
+export function fakeRuns(dawgId: string, now: number): DawgRunInfo[] {
+  const base = {
+    dawgId,
+    run: { cause: "send" as const, from: null },
+    asked: "Check the dependencies.",
+    sentAt: now - 60_000,
+  };
+  return [
+    {
+      ...base,
+      runId: "r-000000000002",
+      sessionId: null,
+      status: "queued",
+      startedAt: null,
+      endedAt: null,
+      report: null,
+      read: false,
+    },
+    {
+      ...base,
+      runId: "r-000000000001",
+      sessionId: "run-000000000001",
+      status: "ended",
+      startedAt: now - 50_000,
+      endedAt: now - 40_000,
+      report: {
+        outcome: "finished",
+        limit: null,
+        why: null,
+        answer: "Nothing to change.",
+        workMs: 10_000,
+        tokens: 900,
+        files: null,
+        homeBytes: null,
+        remembered: [],
+        unanswered: [],
+        notRun: [],
+      },
+      read: false,
+    },
+  ];
 }

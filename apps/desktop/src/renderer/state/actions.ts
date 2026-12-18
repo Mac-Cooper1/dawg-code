@@ -77,6 +77,7 @@ import type {
   EngineSlice,
   ImageAttachment,
   Layout,
+  MessagePart,
   NewSessionOffer,
   Notice,
   OnboardingState,
@@ -290,6 +291,19 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     notice,
     sentence,
     chooseFolder: (title) => bridge.dialogs.chooseFolder({ title }),
+    // Milestone 13 (review): a report shows as read only while the person can see it.
+    looking: () =>
+      typeof document === "undefined" ||
+      (document.visibilityState === "visible" && document.hasFocus()),
+    // Milestone 13 (second look): a run's report, attached to a new chat's next message.
+    attachQuote: (sessionId, quote) => actions.attachQuote(sessionId, quote),
+    // Milestone 13 (review): a dawg gone is muted no longer.
+    forgotten: (dawgId) => {
+      const muted = get().settings.mutedDawgs;
+      if (muted.includes(dawgId)) {
+        void updateSettings({ mutedDawgs: muted.filter((id) => id !== dawgId) });
+      }
+    },
   });
 
   function applyInputs(inputs: ReducerInput[]): void {
@@ -1393,6 +1407,14 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         remember: (projectSetupNoticed) => updateSettings({ projectSetupNoticed }),
       }),
     );
+    // Milestone 13 (review): the window came forward: a run that shows is read now, and the Dawgs
+    // settings again, which another process may have changed.
+    const cameForward = () => dawgs.cameForward();
+    globalThis.addEventListener?.("focus", cameForward);
+    unsubscribe.push(() => {
+      globalThis.removeEventListener?.("focus", cameForward);
+      dawgs.dispose();
+    });
     // The window is going (quit, or closed): the last keystrokes are saved now, not after the delay.
     const flushOnHide = () => saver.flush();
     globalThis.addEventListener?.("pagehide", flushOnHide);
@@ -1564,6 +1586,11 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     setToolCallDisplay: (toolCalls) => updateSettings({ toolCalls }),
     setNotifications: (notifications) => updateSettings({ notifications }),
     setDockBadge: (dockBadge) => updateSettings({ dockBadge }),
+    // Phase 6, milestone 13: a dawg's notifications, from its row's menu.
+    setDawgMuted: (dawgId, muted) => {
+      const others = get().settings.mutedDawgs.filter((id) => id !== dawgId);
+      return updateSettings({ mutedDawgs: muted ? [...others, dawgId] : others });
+    },
     setNewSessionWorktree: (newSessionWorktree) => updateSettings({ newSessionWorktree }),
     setPreviewSettings: (patch) => updateSettings(patch),
     setResolvedTheme(theme) {
@@ -1857,7 +1884,9 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       const session = get().sessions[sessionId];
       const hasImages =
         (get().ui.attachments[sessionId]?.length ?? 0) > 0 ||
-        (get().ui.checkLogs[sessionId]?.length ?? 0) > 0;
+        (get().ui.checkLogs[sessionId]?.length ?? 0) > 0 ||
+        // Phase 6, milestone 13: a report attached to go on from.
+        get().ui.quotes[sessionId] !== undefined;
       if ((trimmed === "" && !hasImages) || !session) return;
       try {
         // A stored session must be open before the engine takes a prompt (and its commands known).
@@ -1912,14 +1941,35 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         const isCommand = parsed !== null;
         const images = isCommand ? [] : (get().ui.attachments[sessionId] ?? []);
         const logs = isCommand ? [] : (get().ui.checkLogs[sessionId] ?? []);
+        // Phase 6, milestone 13 (second look): a report attached to go on from goes as an
+        // attached part, before the person's words, never as them.
+        const quote = isCommand ? undefined : get().ui.quotes[sessionId];
+        const withQuote: MessagePart[] =
+          quote === undefined
+            ? parts
+            : [
+                { text: quote.text, attached: true },
+                ...(parts.length > 0
+                  ? parts
+                  : trimmed === ""
+                    ? []
+                    : [{ text: trimmed, attached: false }]),
+              ];
         const message = {
           text: trimmed,
           ...(images.length > 0 ? { images } : {}),
           ...(logs.length > 0 ? { logs } : {}),
           ...(!isCommand && mentions.length > 0 ? { mentions } : {}),
-          ...(!isCommand && parts.length > 0 ? { parts } : {}),
+          ...(!isCommand && withQuote.length > 0 ? { parts: withQuote } : {}),
         };
-        if (message.text === "" && images.length === 0 && logs.length === 0) return;
+        if (
+          message.text === "" &&
+          images.length === 0 &&
+          logs.length === 0 &&
+          quote === undefined
+        ) {
+          return;
+        }
         const sentLogs = logs.map((log) => log.id);
         // Phase 6, milestone 8: a group chat takes no message while its rounds run (the engine
         // refuses it). The message waits in line, the rounds stop, and then it goes.
@@ -1936,6 +1986,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
           clearDraftIf(sessionId, text);
           detachSent(sessionId, images);
           setUi((ui) => detachCheckLogs(ui, sessionId, sentLogs));
+          if (quote !== undefined) actions.attachQuote(sessionId, null);
           if (stopFirst) {
             stopThenSend.add(sessionId);
             await request("Could not stop the group chat", () =>
@@ -1948,6 +1999,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         clearDraftIf(sessionId, text);
         detachSent(sessionId, images);
         setUi((ui) => detachCheckLogs(ui, sessionId, sentLogs));
+        if (quote !== undefined) actions.attachQuote(sessionId, null);
       } catch (error) {
         notice(`Could not send your message: ${errorText(error)}.`);
       }
@@ -2005,6 +2057,16 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     removeAttachment(sessionId, imageId) {
       const image = get().ui.attachments[sessionId]?.find((candidate) => candidate.id === imageId);
       if (image) detachSent(sessionId, [image]);
+    },
+    attachQuote(sessionId, quote) {
+      setUi((ui) => {
+        if (quote === null) {
+          if (!(sessionId in ui.quotes)) return ui;
+          const { [sessionId]: _sent, ...quotes } = ui.quotes;
+          return { ...ui, quotes };
+        }
+        return { ...ui, quotes: { ...ui.quotes, [sessionId]: quote } };
+      });
     },
     rememberMention(sessionId, relativePath) {
       setUi((ui) => {

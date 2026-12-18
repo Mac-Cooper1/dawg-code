@@ -20,6 +20,7 @@ import {
   type DawgList,
   type DawgPicture,
   type DawgProposal,
+  type DawgRunBudgets,
   type DawgRunInfo,
   type DawgStartingRole,
   dawgHandleFromName,
@@ -33,6 +34,7 @@ import {
 } from "@dawg/protocol";
 import { HEAD_NAMES, headName } from "../dawgs/heads.ts";
 import { TOOL_GROUPS, withGroup } from "../dawgs/tools.ts";
+import type { ActivityState } from "./dawg-activity.ts";
 import {
   applyGroupEvent,
   applyGroupList,
@@ -48,8 +50,8 @@ import type { Layout } from "./types.ts";
 // Where the tab is
 // ---------------------------------------------------------------------------------------------
 
-export const DAWG_PAGES = ["chat", "memory", "about"] as const;
-/** The views of a dawg's page. Activity and the others come with their milestones. */
+export const DAWG_PAGES = ["chat", "activity", "memory", "about"] as const;
+/** The views of a dawg's page. Milestone 13: Activity; Jobs and Workspace come with theirs. */
 export type DawgPage = (typeof DAWG_PAGES)[number];
 
 export type DawgPlace =
@@ -194,6 +196,8 @@ export interface DawgDetails {
   problem: string | null;
   /** What it may touch beside its own folder. Null from an engine without grants. */
   grants?: DawgGrants | null;
+  /** Milestone 13: its own limits on runs; the others are the Dawgs settings' defaults. */
+  budgets?: DawgRunBudgets;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -364,6 +368,8 @@ export interface DawgsState {
    * each by its id, for the Activity view (milestone 13) to begin from.
    */
   runs: Readonly<Record<string, Readonly<Record<string, DawgRunInfo>>>>;
+  /** Milestone 13: the Activity view: which runs were listed, the one shown, transcripts. */
+  activity: ActivityState;
 }
 
 export const NO_DAWGS: DawgsState = {
@@ -389,6 +395,15 @@ export const NO_DAWGS: DawgsState = {
   servers: null,
   groups: NO_GROUPS,
   runs: {},
+  // As dawg-activity.ts's `NO_ACTIVITY`, which this module cannot import: it reads the reducer.
+  activity: {
+    listed: {},
+    open: {},
+    transcripts: {},
+    pauseAll: null,
+    settingsProblem: null,
+    defaults: null,
+  },
 };
 
 function byRunId(list: readonly DawgRunInfo[]): Record<string, DawgRunInfo> {
@@ -443,6 +458,11 @@ function forget(state: DawgsState, id: string): DawgsState {
     forGood: state.forGood === id ? null : state.forGood,
     memory: withoutDawg(state.memory, id),
     runs: without(state.runs, id),
+    activity: {
+      ...state.activity,
+      listed: without(state.activity.listed, id),
+      open: without(state.activity.open, id),
+    },
   };
 }
 

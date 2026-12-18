@@ -355,6 +355,9 @@ export const GRANTS = {
     "That is not a host name. Give a name like example.com, or *.example.com for every name under it.",
   hostPrivate:
     "That is this Mac or a name on a private network, which a dawg is never granted. Give a name like example.com.",
+  /** Milestone 13 (second look): a wildcard over a suffix many owners share. */
+  hostShared:
+    "That wildcard covers a suffix many owners share, so it would open every site under it. Give a site's own name, like *.example.co.uk.",
   noSuchServer: (server: string) =>
     `You have no MCP server called ${visibleLine(server, 80)} in ~/.dawg/mcp.json. A dawg can use only a server you set up for yourself there.`,
   // What a grant means, said when it is given.
@@ -619,14 +622,16 @@ export const RUNS = {
   noOutcome: "Its turn ended, and dawg-code could not tell how.",
   stoppedPaused:
     "It was paused while it waited on you, and nobody answered in time, so it stopped there.",
+  /** Milestone 13: "Pause all" stops a run at work (the approved design, 2026-12-16). */
+  stoppedPausedAll: "You paused all dawgs, so it stopped where it was.",
   couldNotStart: (why: string) => `It could not run: ${why}`,
   noAnswer: "It ended with an error and no answer.",
   formUnanswered: "fill in a form",
   hooksNotRun: (files: string) =>
-    `Hooks in ${files} were not run: they wait for your approval. Open a chat with the dawg to review them.`,
+    `Hooks in ${files} were not run: they wait for your approval, in a chat with this dawg.`,
   /** Review: a skill's commands, a helper or a workflow its home defines, held for approval. */
   codeNotRun: (file: string) =>
-    `Code in ${file} was not run: it waits for your approval. Open a chat with the dawg to review it.`,
+    `Code in ${file} was not run: it waits for your approval, in a chat with this dawg.`,
   /** Review: a home with more in it than a walk measures counts as over its limit. */
   unmeasured: (entries: number) =>
     `Its home holds more than ${entries.toLocaleString("en-US")} files and folders, more than dawg-code measures, so it counts as over its limit. No run starts until it holds fewer.`,
@@ -675,6 +680,16 @@ export const RUNS = {
         return "It stopped at its limit of requests to the model in a run.";
     }
   },
+} as const;
+
+/**
+ * Milestone 13: a resting dawg's line on the roster while a report of its waits to be read. Never
+ * the report's own words, which are a model's.
+ */
+export const REPORTS = {
+  toRead: "A report to read",
+  atALimit: "Stopped at a limit",
+  couldNotFinish: "A run could not finish",
 } as const;
 
 /** Milestone 12: `dawg dawgs send`. */

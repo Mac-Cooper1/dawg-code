@@ -56,6 +56,8 @@ export function harness(
     scenarios?: readonly LoadedScenario[];
     startPlayback?: EngineOptions["startPlayback"];
     clock?: ManualClock;
+    /** Phase 6: a team to start with (dawg-team.ts). */
+    dawgs?: EngineOptions["dawgs"];
   } = {},
 ): Harness {
   const clock = options.clock ?? createManualClock();
@@ -65,6 +67,7 @@ export function harness(
     clock,
     scenarios: options.scenarios ?? BUILT_IN_SCENARIOS,
     ...(options.startPlayback === undefined ? {} : { startPlayback: options.startPlayback }),
+    ...(options.dawgs === undefined ? {} : { dawgs: options.dawgs }),
   });
   return {
     clock,

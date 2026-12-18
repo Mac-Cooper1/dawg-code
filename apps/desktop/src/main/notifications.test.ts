@@ -281,3 +281,67 @@ describe("the Dock badge", () => {
     expect(badges).toEqual(["1", "3", "1", ""]);
   });
 });
+
+describe("a dawg's notifications, from the engine host (Phase 6, milestone 13)", () => {
+  const notice = (dawgId = "d-rex00000") => ({
+    dawgId,
+    runId: "r-000000000001",
+    reason: "finished" as const,
+    title: "Rex finished: a message sent from elsewhere",
+    body: "Its report is in Activity.",
+  });
+
+  it("shows one with no window open, and a click opens the dawg at its run", async () => {
+    const openDawg = vi.fn();
+    const { service, made } = setup({}, { openDawg });
+    expect(await service.showDawg(notice())).toBe(true);
+    expect(made).toHaveLength(1);
+    expect(made[0]?.options).toEqual({
+      title: "Rex finished: a message sent from elsewhere",
+      body: "Its report is in Activity.",
+      silent: false,
+    });
+    expect(made[0]?.shown).toBe(true);
+    made[0]?.click();
+    expect(openDawg).toHaveBeenCalledWith("d-rex00000", "r-000000000001");
+    expect(service.showing()).toEqual([]);
+  });
+
+  it("keeps one for each dawg: a newer one replaces the older", async () => {
+    const { service, made } = setup();
+    await service.showDawg(notice());
+    await service.showDawg({ ...notice(), reason: "needs-you", title: "Rex needs you" });
+    await service.showDawg(notice("d-scout000"));
+    expect(made[0]?.closed).toBe(true);
+    expect(service.showing()).toEqual(["dawg:d-rex00000", "dawg:d-scout000"]);
+    service.closeAll();
+    expect(made.every((one) => one.closed)).toBe(true);
+  });
+
+  it("shows nothing for a muted dawg, with notifications off, or while a window has focus", async () => {
+    const { service, made, change, focus } = setup({ mutedDawgs: ["d-rex00000"] });
+    expect(await service.showDawg(notice())).toBe(false);
+    expect(await service.showDawg(notice("d-scout000"))).toBe(true);
+    change({ notifications: false });
+    expect(await service.showDawg(notice("d-scout000"))).toBe(false);
+    change({ notifications: true, mutedDawgs: [] });
+    focus.any = true;
+    expect(await service.showDawg(notice())).toBe(false);
+    expect(made).toHaveLength(1);
+  });
+
+  it("adds the dawgs that need the person to the badge, with no window counting", async () => {
+    const { service, badges, change } = setup();
+    service.setDawgCount(2);
+    await vi.waitFor(() => expect(badges.at(-1)).toBe("2"));
+    await service.setBadge(WINDOW, 3);
+    expect(badges.at(-1)).toBe("5");
+    service.windowClosed(WINDOW.key);
+    expect(badges.at(-1)).toBe("2");
+    change({ dockBadge: false });
+    expect(badges.at(-1)).toBe("");
+    change({ dockBadge: true });
+    service.setDawgCount(0);
+    await vi.waitFor(() => expect(badges.at(-1)).toBe(""));
+  });
+});

@@ -12,6 +12,7 @@ import { ROSTER_SEARCH_ID } from "./ids.ts";
 import { NewMenu } from "./NewMenu.tsx";
 import styles from "./Roster.module.css";
 import { ROW_ATTRIBUTE, RosterRow } from "./RosterRow.tsx";
+import { REPORT_WORDS } from "./report-words.ts";
 import { SideSwitch } from "./SideSwitch.tsx";
 import {
   entryName,
@@ -51,6 +52,9 @@ export function Roster() {
   const ready = useAppStore((state) => state.dawgs.phase === "ready");
   const footer = useAppStore(selectModelFooter);
   const width = useAppStore((state) => state.layout.sidebarWidth);
+  // Milestone 13: "Pause all" is on; review: or the Dawgs settings cannot be read, and nothing runs.
+  const pausedAll = useAppStore((state) => state.dawgs.activity.pauseAll === true);
+  const settingsProblem = useAppStore((state) => state.dawgs.activity.settingsProblem);
   const actions = useActions();
   const headingId = useId();
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -120,6 +124,35 @@ export function Roster() {
         </div>
       </div>
       <div className={frame.list}>
+        {settingsProblem !== null && (
+          <div className={styles.pausedAll} role="status" title={settingsProblem}>
+            <Icon name="alert" size={14} />
+            <span className={styles.pausedAllText}>{REPORT_WORDS.settingsProblemShort}</span>
+            <button
+              type="button"
+              className={styles.resumeAll}
+              onClick={() => {
+                actions.setSettingsPage("dawgs");
+                actions.setView("settings");
+              }}
+            >
+              {REPORT_WORDS.dawgsSettings}
+            </button>
+          </div>
+        )}
+        {pausedAll && settingsProblem === null && (
+          <div className={styles.pausedAll} role="status">
+            <Icon name="pause" size={14} />
+            <span className={styles.pausedAllText}>{REPORT_WORDS.allPaused}</span>
+            <button
+              type="button"
+              className={styles.resumeAll}
+              onClick={() => run(actions.setPauseAll(false))}
+            >
+              {WORDS.resume}
+            </button>
+          </div>
+        )}
         <button
           type="button"
           className={styles.all}

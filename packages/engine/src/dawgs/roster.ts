@@ -58,6 +58,15 @@ export interface RosterGroups {
   list(): Promise<DawgGroupListResult>;
 }
 
+/**
+ * Milestone 13: what a resting dawg shows while a report of its waits to be read (./reads.ts).
+ * Looked at with the dawgs, each time; it reads again only what changed.
+ */
+export interface RosterReports {
+  shown(dawgId: string): Shown | null;
+  look(dawgIds: readonly string[]): Promise<boolean>;
+}
+
 /** The list as the protocol gives it. */
 export function listResult({ dawgs, unreadable }: DawgListing): DawgListResult {
   return { dawgs: dawgs.map(toDawg), unreadable };
@@ -95,6 +104,8 @@ export class DawgRoster {
   #groups: RosterGroups | null = null;
   #groupList: DawgGroupListResult | null = null;
   readonly #groupSeen = new Map<string, string>();
+  /** Milestone 13: the reports waiting to be read. */
+  #reports: RosterReports | null = null;
 
   constructor(options: DawgRosterOptions) {
     this.store = options.store;
@@ -105,6 +116,11 @@ export class DawgRoster {
   /** Milestone 7: from now on the group chats are told to the watchers too. */
   followGroups(groups: RosterGroups): void {
     this.#groups = groups;
+  }
+
+  /** Milestone 13: from now on a resting dawg says when a report of its waits to be read. */
+  followReports(reports: RosterReports): void {
+    this.#reports = reports;
   }
 
   /** Milestone 2: from now on a dawg's state comes from its chats too. */
@@ -121,13 +137,17 @@ export class DawgRoster {
 
   /** A dawg as the protocol gives it, with what it is doing now. */
   show(stored: StoredDawg): Dawg {
-    return { ...toDawg(stored), ...this.#work?.shown(stored.record.id) };
+    const { id, paused } = stored.record;
+    // Milestone 13: work, a wait or a pause says more than a report waiting to be read.
+    const shown = this.#work?.shown(id) ?? (paused ? null : this.#reports?.shown(id));
+    return { ...toDawg(stored), ...shown };
   }
 
   /** Every dawg, as `dawg.list` answers. */
   async list(): Promise<DawgListResult> {
     const { dawgs, unreadable } = await this.store.list();
     await this.#work?.look(dawgs.map(({ record }) => record.id));
+    await this.#reports?.look(dawgs.map(({ record }) => record.id));
     return { dawgs: dawgs.map((dawg) => this.show(dawg)), unreadable };
   }
 
@@ -233,7 +253,10 @@ export class DawgRoster {
     const worked = this.#stale;
     this.#stale = false;
     const found = (await this.#work?.look([...stamps.keys()])) === true;
-    if (known !== null && !worked && !found && sameStamps(known.stamps, stamps)) return known;
+    const reported = (await this.#reports?.look([...stamps.keys()])) === true;
+    if (known !== null && !worked && !found && !reported && sameStamps(known.stamps, stamps)) {
+      return known;
+    }
     const list = await this.list().catch((error: unknown) => {
       this.#stale = worked;
       throw error;

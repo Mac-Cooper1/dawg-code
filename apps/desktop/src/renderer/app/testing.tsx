@@ -87,6 +87,10 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     setToolCallDisplay: vi.fn(async (toolCalls) => settings({ toolCalls })),
     setNotifications: vi.fn(async (notifications) => settings({ notifications })),
     setDockBadge: vi.fn(async (dockBadge) => settings({ dockBadge })),
+    setDawgMuted: vi.fn(async (dawgId, muted) => {
+      const others = get().settings.mutedDawgs.filter((id) => id !== dawgId);
+      settings({ mutedDawgs: muted ? [...others, dawgId] : others });
+    }),
     setNewSessionWorktree: vi.fn(async (newSessionWorktree) => settings({ newSessionWorktree })),
     setPreviewSettings: vi.fn(async (patch) => settings(patch)),
     setResolvedTheme: vi.fn((resolvedTheme: ResolvedTheme) => set({ resolvedTheme })),
@@ -277,6 +281,11 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
       settings: { order: [], hopsPerChain: hops },
       problem: null,
     })),
+    // Phase 6, milestone 13: the default limits on runs.
+    setDawgDefaults: vi.fn(async (budgets) => ({
+      settings: { order: [], hopsPerChain: 1, budgets },
+      problem: null,
+    })),
     // Phase 6, milestone 6: About's "May hand work to".
     readHandoffGrant: vi.fn(async () => ({ dawgs: [] })),
     setHandoffGrant: vi.fn(async (_dawgId: string, to: string, on: boolean) => ({
@@ -296,6 +305,18 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     saveMemory: vi.fn(done),
     readDawgMemory: vi.fn(done),
     undoDawgMemory: vi.fn(async () => null),
+    // Phase 6, milestone 13: the Activity view.
+    openRun: vi.fn(),
+    stopRun: vi.fn(done),
+    answerRun: vi.fn(done),
+    answerRunForm: vi.fn(done),
+    readDawgRuns: vi.fn(done),
+    setPauseAll: vi.fn(async () => null),
+    setDawgBudgets: vi.fn(async () => null),
+    grantFromReport: vi.fn(async () => null),
+    continueRunInChat: vi.fn(),
+    readDawgDetails: vi.fn(),
+    attachQuote: vi.fn(),
     // Phase 6, milestone 8: group chats.
     openGroup: vi.fn(),
     newGroup: vi.fn(),

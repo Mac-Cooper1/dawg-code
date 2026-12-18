@@ -16,6 +16,7 @@ import {
   ConfigFilePathSchema,
   ConnectServerInputSchema,
   CreateWorktreeInputSchema,
+  DawgTargetSchema,
   type DesktopSettings,
   DesktopSettingsPatchSchema,
   type DirEntry,
@@ -320,6 +321,12 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
         "badge count",
       ),
       onOpenSession: (listener) => subscribe<string>(IPC.notificationsOpenSession, listener),
+      // Phase 6, milestone 13: checked here, as everything main sends the page is.
+      onOpenDawg: (listener) =>
+        subscribe<unknown>(IPC.notificationsOpenDawg, (value) => {
+          const parsed = DawgTargetSchema.safeParse(value);
+          if (parsed.success) listener(parsed.data);
+        }),
     },
     permissions: {
       read: invokeWith<typeof PermissionsProjectSchema, PermissionSettingsState>(
