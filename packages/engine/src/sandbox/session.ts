@@ -122,6 +122,8 @@ const PROTECTED_FILES = [
  * (./git-places.ts).
  */
 const GIT_POINTERS = [".git/commondir", ".git/config.worktree"];
+/** The same day: folders of hooks kept in the project itself, which husky has git run. */
+const HOOK_DIRS = [".husky"];
 /**
  * Phase 6, milestone 3 (review): a repository's own git files, which a dawg's commands write in its
  * home (`git init`, `git clone`): nothing outside its sandbox runs git there.
@@ -129,8 +131,8 @@ const GIT_POINTERS = [".git/commondir", ".git/config.worktree"];
 const GIT_INSIDE: ReadonlySet<string> = new Set([
   ".git/config",
   ".git/hooks",
-  ".husky",
   ...GIT_POINTERS,
+  ...HOOK_DIRS,
 ]);
 
 /** Folders that hold configuration that runs code, kept read-only in every working directory. */
@@ -138,8 +140,6 @@ const PROTECTED_DIRS = [
   ".vscode",
   ".idea",
   ".git/hooks",
-  // Sandbox review (2026-12-17): the hooks husky has git run, kept in the project itself.
-  ".husky",
   ".claude/commands",
   ".claude/agents",
   ".claude/skills",
@@ -166,7 +166,7 @@ export function protectedWriteEntries(
     out.push({ path: path.join(dir, name), literal: true });
     out.push(path.join(dir, "**", name));
   }
-  for (const name of PROTECTED_DIRS) {
+  for (const name of [...PROTECTED_DIRS, ...HOOK_DIRS]) {
     if (except.has(name)) continue;
     out.push({ path: path.join(dir, name), literal: true });
     out.push(path.join(dir, "**", name, "**"));
