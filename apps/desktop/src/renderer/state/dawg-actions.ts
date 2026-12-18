@@ -161,6 +161,17 @@ export interface DawgActions
   ): Promise<Refusal | null>;
 }
 
+/** What changes a dawg's record or grants: a read asked for before its answer may not have it. */
+const CHANGES_DETAILS: ReadonlySet<MethodName> = new Set<MethodName>([
+  "dawg.update",
+  "dawg.setInstructions",
+  "dawg.setPicture",
+  "dawg.grant",
+  "dawg.revoke",
+  // Milestone 17: making a copy grants its repository for reading.
+  "dawg.clone.make",
+]);
+
 type Request = <M extends MethodName>(
   method: M,
   params: MethodParams<M>,
@@ -215,12 +226,25 @@ export interface DawgRuntime {
 }
 
 export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
-  const { get, set, request, sentence } = deps;
+  const { get, set, sentence } = deps;
   /** Events that came while the list they follow was on its way. Null once it is in. */
   let early: RosterEvent[] | null = [];
-  /** Chats being opened, and dawgs being read, so nothing is asked for twice. */
+  /** Chats being opened, so nothing is asked for twice. */
   const opening = new Set<string>();
-  const reading = new Set<string>();
+  /**
+   * Dawgs being read. `again`: something moved since that read was asked for, so once it is in it
+   * is asked for once more. `stale`: a change made here landed meanwhile, so what that read says may
+   * be from before it: it is not shown, and the next one has it.
+   */
+  const reading = new Map<string, { again: boolean; stale: boolean }>();
+  const request: Request = async (method, params, options) => {
+    const answer = await deps.request(method, params, options);
+    if (CHANGES_DETAILS.has(method)) {
+      const under = reading.get((params as unknown as { dawgId: string }).dawgId);
+      if (under !== undefined) under.stale = true;
+    }
+    return answer;
+  };
   const picturing = new Set<string>();
   /** Pictures that could not be read since the engine was last reached. */
   const unread = new Set<string>();
@@ -412,10 +436,16 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
   }
 
   async function readDetails(dawgId: string): Promise<void> {
-    if (reading.has(dawgId)) return;
-    reading.add(dawgId);
+    const under = reading.get(dawgId);
+    if (under !== undefined) {
+      under.again = true;
+      return;
+    }
+    const mine = { again: false, stale: false };
+    reading.set(dawgId, mine);
     try {
       const answer = await request("dawg.get", { dawgId });
+      if (mine.stale) return;
       const { dawg, instructions, instructionsProblem } = answer;
       change((state) => {
         if (!(dawgId in state.dawgs)) return state;
@@ -432,6 +462,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
         };
       });
     } catch (error) {
+      if (mine.stale) return;
       change((state) => {
         // Gone meanwhile, or read before: nothing to say.
         if (!(dawgId in state.dawgs) || dawgId in state.details) return state;
@@ -440,6 +471,7 @@ export function createDawgRuntime(deps: DawgRuntimeDeps): DawgRuntime {
       });
     } finally {
       reading.delete(dawgId);
+      if (mine.again || mine.stale) void readDetails(dawgId);
     }
   }
 
