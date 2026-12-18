@@ -9,12 +9,16 @@ import { DawgStore, SandboxHost } from "@dawg/engine";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Harness, startHarness } from "./__fixtures__/harness.ts";
+import { closeTerminals, terminal } from "./__fixtures__/terminal.ts";
 import { EXIT } from "./exit-codes.ts";
 
 const sandboxRuns = new SandboxHost().availability().available;
 
 let h: Harness;
-afterEach(() => h?.close());
+afterEach(async () => {
+  await closeTerminals();
+  await h?.close();
+});
 
 const REX = { name: "Rex", role: "Researcher", description: "Finds and reads sources." };
 /** Titles have a lane of their own. */
@@ -138,14 +142,26 @@ describe("dawg dawgs chat", () => {
       handle: "pepper",
       grants: [{ kind: "host", host: "tally.example", why: "Where the download page is" }],
     };
-    const { id, chat } = await start(
+    const { id } = await start(
       toolCall("DawgCreate", pepper),
       text("Pepper is ready."),
       toolCall("DawgEdit", { role: "Lead" }),
       text("Then I stay a researcher."),
     );
-    const made = await chat(["rex"], "Make a tester\ny\nBe the lead\nn Not yet\n");
-    expect(made.code).toBe(EXIT.ok);
+    // At a terminal: only the person answers, never a line from a pipe (below).
+    const t = terminal(h, ["dawgs", "chat", "rex"]);
+    await t.waitFor("Type /help");
+    t.type("Make a tester\r");
+    await t.waitFor("Make Pep\\u{200b}per? y = yes");
+    t.type("y\r");
+    await t.waitFor("Pepper is ready.");
+    t.type("Be the lead\r");
+    await t.waitFor("Change Rex? y = yes");
+    t.type("n Not yet\r");
+    await t.waitFor("Then I stay a researcher.");
+    t.end();
+    expect(await t.exited).toBe(EXIT.ok);
+    const made = { stdout: t.plain().replaceAll("\r\n", "\n") };
     for (const part of [
       "Rex suggests a new dawg. Nothing is made unless you say yes.",
       "Name: Pep\\u{200b}per",
@@ -216,5 +232,23 @@ describe("a card only the person answers, with input from a pipe (Phase 6)", () 
     expect(result.stdout).toContain("only the person answers this card");
     const { record } = await new DawgStore({ dataRoot: h.dawgHome }).get(id);
     expect(record.grants.dawgs).toEqual([]);
+  });
+
+  it("is refused for a dawg it suggests too: a line from a pipe makes none", async () => {
+    const { chat } = await start(
+      toolCall("DawgCreate", {
+        name: "Pepper",
+        role: "Tester",
+        description: "Tries each build.",
+        instructions: "You try things out.",
+      }),
+      text("Not made."),
+      text("Noted."),
+    );
+    const result = await chat(["rex"], "Make a tester\ny\n");
+    expect(result.code).toBe(EXIT.ok);
+    expect(result.stdout).toContain("only the person answers this card");
+    const { dawgs } = await new DawgStore({ dataRoot: h.dawgHome }).list();
+    expect(dawgs.map(({ record }) => record.name)).toEqual(["Rex"]);
   });
 });
