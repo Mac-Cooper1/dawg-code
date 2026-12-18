@@ -1,0 +1,172 @@
+{
+  "started": "2026-12-18T02:29:42.881Z",
+  "main": 3000,
+  "side": 300,
+  "rows": [
+    {
+      "name": "dawg settings, slots chosen by id",
+      "sessionAfterSideRequest": [
+        {
+          "ms": 57896,
+          "read": 3400,
+          "cached": 0,
+          "slot": 0,
+          "log": [
+            "1.01.769.188 I slot get_availabl: id  0 | task -1 | selected slot by id (0)",
+            "1.01.769.234 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "1.01.812.342 I srv        update:  - cache state: 2 prompts, 1266.401 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "1.01.812.421 I slot   operator(): id  0 | task 14 | cached n_tokens = 0, memory_seq_rm [0, end)",
+            "1.27.398.839 I slot   operator(): id  0 | task 14 | cached n_tokens = 2048, memory_seq_rm [2048, end)",
+            "1.44.671.625 I slot   operator(): id  0 | task 14 | cached n_tokens = 2884, memory_seq_rm [2884, end)",
+            "1.50.672.343 I slot   operator(): id  0 | task 14 | cached n_tokens = 3396, memory_seq_rm [3396, end)",
+            "1.59.636.826 I srv  update_slots: all slots are idle"
+          ]
+        },
+        {
+          "ms": 60997,
+          "read": 3600,
+          "cached": 0,
+          "slot": 0,
+          "log": [
+            "2.05.782.235 I slot get_availabl: id  0 | task -1 | selected slot by id (0)",
+            "2.05.782.273 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "2.05.821.764 I srv        update:  - cache state: 3 prompts, 1297.851 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "2.05.821.828 I slot   operator(): id  0 | task 25 | cached n_tokens = 0, memory_seq_rm [0, end)",
+            "2.31.420.012 I slot   operator(): id  0 | task 25 | cached n_tokens = 2048, memory_seq_rm [2048, end)",
+            "2.57.424.970 I slot   operator(): id  0 | task 25 | cached n_tokens = 3084, memory_seq_rm [3084, end)",
+            "2.57.800.135 I slot   operator(): id  0 | task 25 | cached n_tokens = 3596, memory_seq_rm [3596, end)",
+            "3.06.751.816 I srv  update_slots: all slots are idle"
+          ]
+        },
+        {
+          "ms": 64115,
+          "read": 3800,
+          "cached": 0,
+          "slot": 0,
+          "log": [
+            "3.13.131.091 I slot get_availabl: id  0 | task -1 | selected slot by id (0)",
+            "3.13.131.118 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "3.13.141.796 I srv        update:  - cache state: 4 prompts, 1628.552 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "3.13.141.843 I slot   operator(): id  0 | task 36 | cached n_tokens = 0, memory_seq_rm [0, end)",
+            "3.38.461.927 I slot   operator(): id  0 | task 36 | cached n_tokens = 2048, memory_seq_rm [2048, end)",
+            "4.04.183.260 I slot   operator(): id  0 | task 36 | cached n_tokens = 3284, memory_seq_rm [3284, end)",
+            "4.08.457.889 I slot   operator(): id  0 | task 36 | cached n_tokens = 3796, memory_seq_rm [3796, end)",
+            "4.17.243.684 I srv  update_slots: all slots are idle"
+          ]
+        }
+      ],
+      "control": {
+        "ms": 4082,
+        "read": 200,
+        "cached": 3000
+      }
+    },
+    {
+      "name": "dawg settings, slots chosen by the server",
+      "sessionAfterSideRequest": [
+        {
+          "ms": 4076,
+          "read": 200,
+          "cached": 3200,
+          "slot": 0,
+          "log": [
+            "1.01.020.811 I slot get_availabl: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 693144075927",
+            "1.01.020.811 I srv  get_availabl: updating prompt cache",
+            "1.01.070.938 I srv        update:  - cache state: 0 prompts, 0.000 MiB (limits: 4096.000 MiB, 40960 tokens, 4294967296 est)",
+            "1.01.070.942 I srv  get_availabl: prompt cache update took 50.13 ms",
+            "1.01.070.983 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "1.01.115.329 I srv        update:  - cache state: 1 prompts, 318.197 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "1.01.115.386 I slot   operator(): id  0 | task 14 | cached n_tokens = 3200, memory_seq_rm [3200, end)",
+            "1.01.224.626 I slot   operator(): id  0 | task 14 | cached n_tokens = 3396, memory_seq_rm [3396, end)",
+            "1.05.095.698 I srv  update_slots: all slots are idle"
+          ]
+        },
+        {
+          "ms": 4717,
+          "read": 200,
+          "cached": 3400,
+          "slot": 0,
+          "log": [
+            "1.10.906.640 I slot get_availabl: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 693154041601",
+            "1.10.906.640 I srv  get_availabl: updating prompt cache",
+            "1.10.958.528 I srv        update:  - cache state: 1 prompts, 318.197 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "1.10.958.533 I srv  get_availabl: prompt cache update took 51.89 ms",
+            "1.10.958.566 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "1.11.056.478 I srv        update:  - cache state: 2 prompts, 636.394 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "1.11.056.549 I slot   operator(): id  0 | task 23 | cached n_tokens = 3400, memory_seq_rm [3400, end)",
+            "1.11.111.916 I slot   operator(): id  0 | task 23 | cached n_tokens = 3596, memory_seq_rm [3596, end)",
+            "1.15.622.612 I srv  update_slots: all slots are idle"
+          ]
+        },
+        {
+          "ms": 5407,
+          "read": 200,
+          "cached": 3600,
+          "slot": 0,
+          "log": [
+            "1.21.327.151 I slot get_availabl: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 693164568512",
+            "1.21.327.151 I srv  get_availabl: updating prompt cache",
+            "1.21.381.916 I srv        update:  - cache state: 2 prompts, 636.394 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "1.21.381.922 I srv  get_availabl: prompt cache update took 54.77 ms",
+            "1.21.381.956 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "1.21.434.446 I srv        update:  - cache state: 3 prompts, 954.591 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "1.21.435.078 I slot   operator(): id  0 | task 32 | cached n_tokens = 3600, memory_seq_rm [3600, end)",
+            "1.22.559.888 I slot   operator(): id  0 | task 32 | cached n_tokens = 3796, memory_seq_rm [3796, end)",
+            "1.26.731.315 I srv  update_slots: all slots are idle"
+          ]
+        }
+      ],
+      "control": {
+        "ms": 3956,
+        "read": 200,
+        "cached": 3000
+      }
+    },
+    {
+      "name": "dawg settings + --no-cache-idle-slots, slots chosen by id",
+      "sessionAfterSideRequest": [
+        {
+          "ms": 4116,
+          "read": 200,
+          "cached": 3200,
+          "slot": 0,
+          "log": [
+            "1.01.462.163 I slot get_availabl: id  0 | task -1 | selected slot by id (0)",
+            "1.01.462.259 I slot   operator(): id  0 | task 14 | cached n_tokens = 3200, memory_seq_rm [3200, end)",
+            "1.01.546.445 I slot   operator(): id  0 | task 14 | cached n_tokens = 3396, memory_seq_rm [3396, end)",
+            "1.05.573.749 I srv  update_slots: all slots are idle"
+          ]
+        },
+        {
+          "ms": 4589,
+          "read": 200,
+          "cached": 3400,
+          "slot": 0,
+          "log": [
+            "1.11.425.093 I slot get_availabl: id  0 | task -1 | selected slot by id (0)",
+            "1.11.425.207 I slot   operator(): id  0 | task 23 | cached n_tokens = 3400, memory_seq_rm [3400, end)",
+            "1.11.465.151 I slot   operator(): id  0 | task 23 | cached n_tokens = 3596, memory_seq_rm [3596, end)",
+            "1.15.903.109 I srv  update_slots: all slots are idle"
+          ]
+        },
+        {
+          "ms": 5783,
+          "read": 200,
+          "cached": 3600,
+          "slot": 0,
+          "log": [
+            "1.22.487.247 I slot get_availabl: id  0 | task -1 | selected slot by id (0)",
+            "1.22.487.489 I slot   operator(): id  0 | task 32 | cached n_tokens = 3600, memory_seq_rm [3600, end)",
+            "1.23.221.643 I slot   operator(): id  0 | task 32 | cached n_tokens = 3796, memory_seq_rm [3796, end)",
+            "1.28.267.583 I srv  update_slots: all slots are idle"
+          ]
+        }
+      ],
+      "control": {
+        "ms": 3993,
+        "read": 200,
+        "cached": 3000
+      }
+    }
+  ]
+}
