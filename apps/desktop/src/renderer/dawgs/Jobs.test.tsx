@@ -59,7 +59,7 @@ describe.each(THEMES)("a dawg's jobs (%s)", (theme) => {
       "true",
     );
     expect(main()).toHaveTextContent(
-      "Each one runs on its schedule while dawg-code is open, even with no window. To make one, ask Rex in a chat: you approve each job, and see all it will do.",
+      "Each one runs on its schedule, or when what it waits for happens, while dawg-code is open, even with no window. To make one, ask Rex in a chat: you approve each job, and see all it will do.",
     );
     const cards = await within(main()).findAllByRole("article", undefined, WAIT);
     expect(cards.map((one) => one.querySelector("h3")?.textContent)).toEqual([
@@ -259,7 +259,7 @@ describe.each(THEMES)("a dawg's jobs (%s)", (theme) => {
     await openJobs(window, SCOUT, "Scout");
     expect(
       await within(main()).findByText(
-        "No jobs yet. Ask Scout in a chat for something it should do on a schedule.",
+        "No jobs yet. Ask Scout in a chat for something it should do on a schedule, or when something happens.",
         undefined,
         WAIT,
       ),

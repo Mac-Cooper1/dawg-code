@@ -8,6 +8,9 @@
  * - "Change the schedule" changes only when: a day of the week (or every day) and a time, or the
  *   five fields of a cron that is not one day at one time. A refusal stands under the field.
  * - A job's name and prompt are a dawg's words the person approved: shown written out.
+ * - Milestone 18: a job that starts on an event has its event where the schedule is, with the whole
+ *   command when it keeps one running; whether it is watching, and why not; and when it last started a
+ *   run by itself. There is no editor for the event: asking again in a chat changes it.
  */
 import {
   type Dawg,
@@ -25,6 +28,7 @@ import { Button, ConfirmDialog, Icon } from "../ui/index.ts";
 import activity from "./Activity.module.css";
 import { markOf } from "./ActivityView.tsx";
 import styles from "./Jobs.module.css";
+import { jobIcon } from "./job-event.tsx";
 import {
   atPhrase,
   capitalised,
@@ -99,6 +103,14 @@ function nextWords(job: DawgJob, dawg: Dawg, pauseAll: boolean, now: number): st
   if (pauseAll) return JOB_WORDS.onceAllResumed(when);
   if (dawg.paused) return JOB_WORDS.onceResumed(when, dawg.name);
   return when;
+}
+
+/** Milestone 18: whether one that starts on an event watches for it now. */
+function watchingWords(job: DawgJob, dawg: Dawg, pauseAll: boolean): string {
+  if (job.paused) return JOB_WORDS.notWhilePaused;
+  if (pauseAll) return JOB_WORDS.onlyAllResumed;
+  if (dawg.paused) return JOB_WORDS.onlyResumed(dawg.name);
+  return job.trigger?.watching === true ? JOB_WORDS.watches : JOB_WORDS.watchesNot;
 }
 
 /** How its last run went, as Last says it. */
@@ -180,6 +192,8 @@ function JobCard(props: { dawg: Dawg; job: DawgJob; pauseAll: boolean; headingId
           : JOB_WORDS.inAChat;
   const day = onDay(job.createdAt, now);
   const made = chat === null ? JOB_WORDS.approvedNoChat(day) : JOB_WORDS.approved(day, chat);
+  const { trigger } = job;
+  const off = job.paused || pauseAll || dawg.paused;
 
   return (
     <article
@@ -189,7 +203,7 @@ function JobCard(props: { dawg: Dawg; job: DawgJob; pauseAll: boolean; headingId
     >
       <div className={styles.top}>
         <span className={styles.icon} aria-hidden="true">
-          <Icon name="clock" size={16} />
+          <Icon name={jobIcon(trigger?.event)} size={16} />
         </span>
         <div className={styles.what}>
           <h3 className={styles.name}>
@@ -198,7 +212,7 @@ function JobCard(props: { dawg: Dawg; job: DawgJob; pauseAll: boolean; headingId
           </h3>
           <p className={styles.when}>
             {capitalised(visibleText(job.schedule))}
-            <span className={styles.cron}>{visibleText(job.cron)}</span>
+            {job.cron !== "" && <span className={styles.cron}>{visibleText(job.cron)}</span>}
           </p>
         </div>
         <div className={styles.buttons}>
@@ -218,26 +232,53 @@ function JobCard(props: { dawg: Dawg; job: DawgJob; pauseAll: boolean; headingId
           >
             {job.paused ? JOB_WORDS.resume : JOB_WORDS.pause}
           </Button>
-          <Button
-            ref={editButton}
-            size="sm"
-            aria-expanded={editing}
-            onClick={() => (editing ? closeEditor() : setEditing(true))}
-          >
-            {JOB_WORDS.changeSchedule}
-          </Button>
+          {trigger === undefined && (
+            <Button
+              ref={editButton}
+              size="sm"
+              aria-expanded={editing}
+              onClick={() => (editing ? closeEditor() : setEditing(true))}
+            >
+              {JOB_WORDS.changeSchedule}
+            </Button>
+          )}
           <Button size="sm" variant="danger" onClick={() => setDeleting(true)}>
             {JOB_WORDS.delete}
           </Button>
         </div>
       </div>
       {editing && <ScheduleEditor dawg={dawg} job={job} onDone={closeEditor} />}
-      <Prompt prompt={visibleText(job.prompt)} />
+      {trigger?.event.kind === "command" && (
+        <Prompt
+          prompt={visibleText(trigger.event.command)}
+          more={JOB_WORDS.showCommand}
+          label={JOB_WORDS.eventIs.command}
+          code
+        />
+      )}
+      <Prompt prompt={visibleText(job.prompt)} more={JOB_WORDS.showPrompt} />
       <dl className={styles.facts}>
-        <div className={styles.fact}>
-          <dt>{JOB_WORDS.next}</dt>
-          <dd>{nextWords(job, dawg, pauseAll, now)}</dd>
-        </div>
+        {trigger === undefined ? (
+          <div className={styles.fact}>
+            <dt>{JOB_WORDS.next}</dt>
+            <dd>{nextWords(job, dawg, pauseAll, now)}</dd>
+          </div>
+        ) : (
+          <>
+            <div className={styles.fact}>
+              <dt>{JOB_WORDS.watching}</dt>
+              <dd>{watchingWords(job, dawg, pauseAll)}</dd>
+            </div>
+            <div className={styles.fact}>
+              <dt>{JOB_WORDS.lastEvent}</dt>
+              <dd>
+                {trigger.lastFiredAt === null
+                  ? JOB_WORDS.noEventYet
+                  : whenText(trigger.lastFiredAt, now)}
+              </dd>
+            </div>
+          </>
+        )}
         <div className={styles.fact}>
           <dt>{JOB_WORDS.last}</dt>
           <dd>
@@ -271,7 +312,27 @@ function JobCard(props: { dawg: Dawg; job: DawgJob; pauseAll: boolean; headingId
           <span>{JOB_WORDS.caughtUp(job.caughtUp.missed, atPhrase(job.caughtUp.at, now))}</span>
         </p>
       )}
-      <p className={styles.made}>{made}</p>
+      {!off && trigger != null && trigger.why !== null && (
+        <p className={trigger.watching ? styles.caught : styles.trouble}>
+          <Icon name="alert" size={14} className={styles.caughtIcon ?? ""} />
+          <span>{visibleText(trigger.why)}</span>
+        </p>
+      )}
+      {trigger != null && trigger.held !== null && (
+        <p className={styles.caught}>
+          <Icon name="clock" size={14} className={styles.caughtIcon ?? ""} />
+          <span>{JOB_WORDS.held(visibleText(trigger.held))}</span>
+        </p>
+      )}
+      <p className={styles.made}>
+        {trigger === undefined
+          ? made
+          : [
+              made,
+              JOB_WORDS.changeEvent(dawg.name),
+              ...(trigger.event.kind === "folder" ? [JOB_WORDS.notSeenClosed] : []),
+            ].join(" ")}
+      </p>
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}
@@ -286,9 +347,12 @@ function JobCard(props: { dawg: Dawg; job: DawgJob; pauseAll: boolean; headingId
   );
 }
 
-/** The prompt, two lines of it until the person asks for the rest. */
-function Prompt(props: { prompt: string }) {
-  const { prompt } = props;
+/**
+ * The prompt, two lines of it until the person asks for the rest. Milestone 18: or a watch command,
+ * the same way, as code.
+ */
+function Prompt(props: { prompt: string; more: string; label?: string; code?: boolean }) {
+  const { prompt, label } = props;
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(() => prompt.length > 180 || prompt.split("\n").length > 2);
   const text = useRef<HTMLParagraphElement>(null);
@@ -301,7 +365,14 @@ function Prompt(props: { prompt: string }) {
   }, [open]);
   return (
     <div className={styles.prompt}>
-      <p id={textId} ref={text} className={styles.promptText} data-open={open ? "true" : undefined}>
+      {label !== undefined && <span className="vh">{`${label}: `}</span>}
+      <p
+        id={textId}
+        ref={text}
+        className={styles.promptText}
+        data-open={open ? "true" : undefined}
+        data-code={props.code === true ? "true" : undefined}
+      >
         {prompt}
       </p>
       {(long || open) && (
@@ -313,7 +384,7 @@ function Prompt(props: { prompt: string }) {
           onClick={() => setOpen(!open)}
         >
           <Icon name="chevron-right" size={12} className={styles.chevron ?? ""} />
-          {open ? JOB_WORDS.showLess : JOB_WORDS.showPrompt}
+          {open ? JOB_WORDS.showLess : props.more}
         </button>
       )}
     </div>

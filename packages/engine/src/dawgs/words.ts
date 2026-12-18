@@ -20,6 +20,7 @@ import {
   type DawgRunLimit,
   type DawgStartingRole,
   type DawgState,
+  type DawgTrigger,
   visibleLine,
   visibleText,
 } from "@dawg/protocol";
@@ -1260,7 +1261,13 @@ export const TERMINAL = {
     `${by} asks to change the job ${job}. Nothing changes unless you say yes.`,
   jobCard: (job: DawgJobAsk): string[] => [
     `Name: ${visibleLine(job.name)}`,
-    `Schedule: ${job.schedule} (${visibleLine(job.cron)})`,
+    // Milestone 18: or what starts it, written out in full, and what a yes to it means.
+    ...(job.trigger === undefined
+      ? [`Schedule: ${job.schedule} (${visibleLine(job.cron)})`]
+      : [
+          `Runs: ${visibleLine(job.schedule)}`,
+          ...eventCard(job.trigger, visibleLine(job.by.name, 64)),
+        ]),
     // Review: the mode its runs work in, and what it was when a change makes it stricter.
     job.replaces !== null && job.replaces.mode !== job.mode
       ? `Mode: ${job.mode} (now ${job.replaces.mode}: this makes it stricter)`
@@ -1280,6 +1287,26 @@ export const TERMINAL = {
     "Nothing it asked for was given from here. You can give it in the app, on the dawg's About page.",
 } as const;
 
+/**
+ * Milestone 18: what starts a job that starts on an event, whole, as the terminal's card shows it,
+ * with what the app's card says of it (`TRIGGERS.reason`).
+ */
+function eventCard(event: DawgTrigger, name: string): string[] {
+  const reason = TRIGGERS.reason[event.kind](name);
+  switch (event.kind) {
+    case "folder":
+      return [`Folder: ${visibleLine(event.path)}`, reason];
+    case "command":
+      return ["Command:", "", ...visibleText(event.command).split("\n"), "", reason];
+    case "pull-request":
+      return [
+        `Repository: ${visibleLine(`${event.host}/${event.owner}/${event.name}`)}`,
+        `Pull request: ${event.number}`,
+        reason,
+      ];
+  }
+}
+
 /** The fields of a dawg as a card names them. */
 const FIELD_NAMES = {
   name: "Name",
@@ -1292,6 +1319,8 @@ const FIELD_NAMES = {
   picture: "Picture",
   /** Milestone 15 (review): a job's card, when the dawg's jobs file cannot be read. */
   jobs: "Jobs file",
+  /** Milestone 18: a job that starts on an event there is no room for. */
+  trigger: "What starts it",
 } as const;
 
 // ---------------------------------------------------------------------------------------------

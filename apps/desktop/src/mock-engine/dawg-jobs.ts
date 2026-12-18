@@ -17,6 +17,10 @@
  *
  * Jobs do not fire on their schedules here: "Run now" stands in. No Node APIs (the mock runs in a
  * browser tab too).
+ *
+ * Milestone 18: a message that names an event ("when something changes in ~/notes", "when a build
+ * fails", "when the checks on pull request 12 change") asks for a job that starts on it, on the same
+ * card, and Biscuit starts with one of each kind (./dawg-triggers.ts).
  */
 import {
   checkDawgLine,
@@ -36,6 +40,7 @@ import {
   visibleDawgText,
   visibleText,
 } from "@dawg/protocol";
+import { askedEvent, eventReason, seededEvents, watchedNow } from "./dawg-triggers.ts";
 import { IDLE, WORKING } from "./generate.ts";
 import { type Step, scaledDelay } from "./player.ts";
 import type { MockSession } from "./session.ts";
@@ -167,6 +172,10 @@ function dayAt(time: number): string {
 const UNREAD =
   "dawg-code's file of this dawg's jobs (jobs.json) is not used: it does not hold what dawg-code writes there. It may be a newer dawg-code's, so it is left as it is. No job can be made until you mend the file or remove it.";
 
+/** Milestone 18: why no more commands are kept running for a dawg, in the engine's words. */
+const noRoom = (name: string) =>
+  `${name} has 5 jobs that keep a command running, the most a dawg may have. Delete one in Jobs first.`;
+
 const refused = (message: string, field?: "name" | "cron"): never => {
   throw new RpcError(
     ErrorCodes.InvalidParams,
@@ -201,7 +210,12 @@ export interface MockJobsHost {
   /** When the dawg's first job that is not paused is due, for its line on the roster. */
   nextAt(dawgId: string, at: number | undefined): void;
   /** Leaves a run of the job in the dawg's inbox, through the mock's runner. */
-  queue(dawgId: string, prompt: string, job: NonNullable<DawgRunInfo["run"]["job"]>): DawgRunInfo;
+  queue(
+    dawgId: string,
+    prompt: string,
+    job: NonNullable<DawgRunInfo["run"]["job"]>,
+    cause?: "job" | "trigger",
+  ): DawgRunInfo;
   /** A run as it is now, or null. */
   run(dawgId: string, runId: string): DawgRunInfo | null;
   /** Takes a run that waits out of the inbox, stopped before it started. */
@@ -250,6 +264,12 @@ export class MockDawgJobs {
     job: DawgJob;
   } {
     const kept = this.#find(dawgId, jobId);
+    if (cron !== undefined && kept.trigger !== undefined) {
+      refused(
+        `“${kept.name}” starts on an event, so it has no schedule to change. Ask in a chat to change what starts it.`,
+        "cron",
+      );
+    }
     if (cron !== undefined) {
       const parsed = parseMockCron(cron);
       if (parsed === null) {
@@ -267,7 +287,13 @@ export class MockDawgJobs {
     if (paused !== undefined && paused !== kept.paused) {
       kept.paused = paused;
       // Resumed, its next time is planned from now.
-      if (!paused) kept.nextAt = this.#nextAt(kept.cron) ?? kept.nextAt;
+      if (!paused && kept.trigger === undefined) {
+        kept.nextAt = this.#nextAt(kept.cron) ?? kept.nextAt;
+      }
+      // Milestone 18: paused it watches nothing; resumed it starts afresh.
+      if (kept.trigger !== undefined) {
+        kept.trigger = { ...kept.trigger, watching: !paused, why: null };
+      }
     }
     this.#changed(dawgId);
     return { job: this.#shown(kept) };
@@ -293,11 +319,12 @@ export class MockDawgJobs {
     const kept = this.#find(dawgId, jobId);
     const last = this.#lastRun(kept);
     if (last?.status === "queued") return { run: last };
-    const run = this.#host.queue(dawgId, kept.prompt, {
-      id: kept.id,
-      name: kept.name,
-      schedule: kept.schedule,
-    });
+    const run = this.#host.queue(
+      dawgId,
+      kept.prompt,
+      { id: kept.id, name: kept.name, schedule: kept.schedule },
+      kept.trigger === undefined ? "job" : "trigger",
+    );
     kept.lastRunId = run.runId;
     this.#changed(dawgId);
     return { run };
@@ -312,7 +339,9 @@ export class MockDawgJobs {
 
   /** Whether a message in a dawg's chat asks for a job. */
   asks(session: MockSession, text: string): boolean {
-    return session.settings.dawg !== undefined && JOB_WORDS.test(text);
+    return (
+      session.settings.dawg !== undefined && (JOB_WORDS.test(text) || askedEvent(text) !== null)
+    );
   }
 
   /** The turn: a few words, then the card. */
@@ -322,13 +351,20 @@ export class MockDawgJobs {
     const replaced = /\bchange the job\b/i.test(text)
       ? (this.#jobs.get(dawgId)?.[0] ?? null)
       : null;
-    const given = /\b(two|2) hours\b/i.test(text) ? EVERY_TWO_HOURS : ASKED;
+    // Milestone 18: an event in place of a schedule.
+    const event = askedEvent(text);
+    const given: { name: string; cron: string; prompt: string } =
+      event !== null
+        ? { name: event.name, cron: "", prompt: event.prompt }
+        : /\b(two|2) hours\b/i.test(text)
+          ? EVERY_TWO_HOURS
+          : ASKED;
     // Asked for "hidden": a character that hides text in its name, which the card writes out.
     const name = /\bhidden\b/i.test(text)
       ? `${given.name.slice(0, 5)}\u200b${given.name.slice(5)}`
       : given.name;
     const shownName = visibleDawgText(name, { oneLine: true });
-    const schedule = mockSchedule(given.cron);
+    const schedule = event?.schedule ?? mockSchedule(given.cron);
     const prompt =
       replaced === null ? given.prompt : `${given.prompt} Say also what changed since last week.`;
     const ask: DawgJobAsk = {
@@ -337,7 +373,7 @@ export class MockDawgJobs {
       cron: given.cron,
       schedule,
       recurring: true,
-      firstAt: this.#nextAt(given.cron) ?? this.#host.now(),
+      firstAt: event !== null ? 0 : (this.#nextAt(given.cron) ?? this.#host.now()),
       prompt: visibleText(prompt),
       // As the engine: the chat's mode, or for a change the stricter of the job's and the chat's.
       mode:
@@ -354,9 +390,15 @@ export class MockDawgJobs {
               schedule: replaced.schedule,
               prompt: replaced.prompt,
               mode: replaced.mode,
+              ...(replaced.trigger === undefined ? {} : { trigger: replaced.trigger.event }),
             },
+      ...(event === null ? {} : { trigger: event.event }),
       // Asked for with "unread": as when the dawg's jobs file cannot be read.
-      problems: /\bunread\b/i.test(text) ? { jobs: UNREAD } : {},
+      // Milestone 18: with "no room", as when the dawg has as many watch commands as it may.
+      problems: {
+        ...(/\bunread\b/i.test(text) ? { jobs: UNREAD } : {}),
+        ...(event !== null && /\bno room\b/i.test(text) ? { trigger: noRoom(by.name) } : {}),
+      },
     };
     session.emit("session.status", { ...WORKING, message: "Working" });
     const turnId = session.ids.fresh("turn");
@@ -369,10 +411,15 @@ export class MockDawgJobs {
     const toolCallId = session.ids.fresh("call");
     const requestId = session.ids.fresh("request");
     const said =
-      replaced === null
-        ? "I can do that as a job. It runs with nobody watching, so here is exactly what I would run, and when."
-        : "I can change it. Here is what it would run from now on.";
-    const input = { cron: given.cron, prompt, recurring: true, durable: true, name };
+      event !== null && replaced === null
+        ? event.said
+        : replaced === null
+          ? "I can do that as a job. It runs with nobody watching, so here is exactly what I would run, and when."
+          : "I can change it. Here is what it would run from now on.";
+    const input =
+      event === null
+        ? { cron: given.cron, prompt, recurring: true, durable: true, name }
+        : { ...event.input, prompt, name };
     const request: PermissionRequest = {
       requestId,
       toolCallId,
@@ -382,7 +429,10 @@ export class MockDawgJobs {
         replaced === null
           ? `${by.name} wants to run this ${schedule}`
           : `${by.name} wants to change the job ${replaced.name}`,
-      reason: `It runs as ${by.name}, in its own folder and under its own limits, with nobody watching, while dawg-code is open. Its report comes to Activity. You can pause, change or delete it in Jobs.`,
+      reason:
+        event !== null
+          ? eventReason(event.event, by.name)
+          : `It runs as ${by.name}, in its own folder and under its own limits, with nobody watching, while dawg-code is open. Its report comes to Activity. You can pause, change or delete it in Jobs.`,
       suggestions: [],
       onceOnly: true,
       dawgJob: ask,
@@ -448,6 +498,9 @@ export class MockDawgJobs {
       if (ask.problems.jobs !== undefined) {
         throw new RpcError(ErrorCodes.InvalidState, ask.problems.jobs);
       }
+      if (ask.problems.trigger !== undefined) {
+        throw new RpcError(ErrorCodes.InvalidState, ask.problems.trigger);
+      }
       made = this.#make(session, ask, name);
     }
     session.emit("request.resolved", {
@@ -465,13 +518,14 @@ export class MockDawgJobs {
 
   /** The approved mockup's jobs: Rex's three, one of them paused, and Moose's one. */
   seed(
-    ids: { rex: string; moose: string },
+    ids: { rex: string; moose: string; biscuit: string },
     ended: (
       dawgId: string,
       prompt: string,
       job: NonNullable<DawgRunInfo["run"]["job"]>,
       at: number,
       report: Partial<DawgRunReport> & Pick<DawgRunReport, "outcome">,
+      cause?: "job" | "trigger",
     ) => DawgRunInfo,
   ): void {
     const now = this.#host.now();
@@ -572,6 +626,24 @@ export class MockDawgJobs {
       },
       null,
     );
+    // Milestone 18: Biscuit's start on events, one of each kind.
+    for (const one of seededEvents(now)) {
+      const kept = this.#kept(ids.biscuit, one.name, "", one.prompt, "default", null, {
+        schedule: one.schedule,
+        trigger: one.trigger,
+      });
+      kept.createdAt = now - one.madeDaysAgo * day;
+      if (one.answer === null || one.trigger.lastFiredAt === null) continue;
+      const run = ended(
+        ids.biscuit,
+        one.prompt,
+        { id: kept.id, name: kept.name, schedule: kept.schedule },
+        one.trigger.lastFiredAt,
+        { outcome: "finished", answer: one.answer, tokens: 41_000 },
+        "trigger",
+      );
+      kept.lastRunId = run.runId;
+    }
     for (const dawgId of [ids.rex, ids.moose]) this.#host.nextAt(dawgId, this.#firstDue(dawgId));
   }
 
@@ -589,6 +661,8 @@ export class MockDawgJobs {
     prompt: string,
     mode: PermissionMode,
     madeIn: DawgJob["madeIn"],
+    /** Milestone 18: what starts it, in place of `cron`. */
+    event?: Pick<DawgJob, "schedule" | "trigger">,
   ): Kept {
     this.#made += 1;
     const now = this.#host.now();
@@ -597,16 +671,17 @@ export class MockDawgJobs {
       dawgId,
       name,
       cron,
-      schedule: mockSchedule(cron),
+      schedule: event?.schedule ?? mockSchedule(cron),
       recurring: true,
       prompt,
       paused: false,
-      nextAt: this.#nextAt(cron) ?? now,
+      nextAt: event !== undefined ? 0 : (this.#nextAt(cron) ?? now),
       mode,
       createdAt: now,
       madeIn,
       caughtUp: null,
       lastRunId: null,
+      ...(event?.trigger === undefined ? {} : { trigger: event.trigger }),
     };
     this.#jobs.set(dawgId, [...(this.#jobs.get(dawgId) ?? []), kept]);
     return kept;
@@ -630,6 +705,7 @@ export class MockDawgJobs {
         prompt: ask.prompt,
         mode: stricterMode(ask.mode, session.settings.mode),
         nextAt: this.#nextAt(ask.cron) ?? replaced.nextAt,
+        ...(ask.trigger === undefined ? {} : { trigger: watchedNow(ask.trigger) }),
       });
       kept = replaced;
     } else {
@@ -640,7 +716,11 @@ export class MockDawgJobs {
         );
       }
       const mode = stricterMode(ask.mode, session.settings.mode);
-      kept = this.#kept(dawgId, name, ask.cron, ask.prompt, mode, madeIn);
+      const event =
+        ask.trigger === undefined
+          ? undefined
+          : { schedule: ask.schedule, trigger: watchedNow(ask.trigger) };
+      kept = this.#kept(dawgId, name, ask.cron, ask.prompt, mode, madeIn, event);
     }
     this.#changed(dawgId);
     return kept;
@@ -651,7 +731,9 @@ export class MockDawgJobs {
     const text =
       made === null
         ? "Then I will do it when you ask me in a chat."
-        : `It is in my Jobs. The first one runs on ${dayAt(made.nextAt)}, and its report comes to Activity.`;
+        : made.trigger !== undefined
+          ? `It is in my Jobs. It runs ${made.schedule}, and its report comes to Activity.`
+          : `It is in my Jobs. The first one runs on ${dayAt(made.nextAt)}, and its report comes to Activity.`;
     const messageId = session.ids.fresh("message");
     const speed = this.#host.speed();
     return [
@@ -732,7 +814,7 @@ export class MockDawgJobs {
 
   #firstDue(dawgId: string): number | undefined {
     const due = (this.#jobs.get(dawgId) ?? [])
-      .filter((one) => !one.paused)
+      .filter((one) => !one.paused && one.trigger === undefined)
       .map((one) => one.nextAt)
       .sort((a, b) => a - b);
     return due[0];

@@ -34,6 +34,16 @@ export const SentMessage = memo(function SentMessage({ item }: { item: UserMessa
             : JOB_WORDS.fromJob(jobName(job.name), visibleText(job.schedule))}
         </span>
       </p>
+      {item.happened !== undefined && (
+        // Milestone 18: what started it, as it came: names and lines, nobody's words.
+        <section className={styles.happened} aria-label={JOB_WORDS.happened}>
+          <h4 className={styles.happenedHead}>{JOB_WORDS.happened}</h4>
+          {item.happened.more !== null && (
+            <p className={styles.happenedMore}>{JOB_WORDS.happenedMore(item.happened.more)}</p>
+          )}
+          {item.happened.lines !== "" && <pre>{visibleText(item.happened.lines)}</pre>}
+        </section>
+      )}
       {item.text !== "" && <p className={styles.text}>{withInlineCode(visibleText(item.text))}</p>}
     </article>
   );

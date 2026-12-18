@@ -92,6 +92,7 @@ import type {
   WorkspaceInfo,
 } from "../../shared/bridge.ts";
 import type { KeybindingsState } from "../../shared/keybindings.ts";
+import type { Happened } from "../dawgs/happened.ts";
 import type { AutoModeRuleActions } from "./auto-mode-rules.ts";
 import type { DawgActions } from "./dawg-actions.ts";
 import type { DawgSettingsActions } from "./dawg-settings.ts";
@@ -166,6 +167,11 @@ export interface UserMessageItem extends ItemBase {
   sentFrom?: DawgRun["cause"];
   /** Phase 6, milestone 15: the job whose prompt it is, for a job's run. */
   sentJob?: { name: string; schedule: string };
+  /**
+   * Phase 6, milestone 18: what started a run by itself (files that changed, a command's lines,
+   * checks), which came before the job's prompt as data. Never part of `text`.
+   */
+  happened?: Happened;
   /**
    * Phase 6, milestone 8: in a group chat, a turn the person started with Continue after a pause:
    * drawn as a quiet line, not as words they typed.

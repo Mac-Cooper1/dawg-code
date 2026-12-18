@@ -318,6 +318,48 @@ describe("a job a dawg asks for (milestone 15)", () => {
     expect(proposalAnswer("y", unread)).toBeNull();
   });
 
+  it.each([
+    [
+      "a folder",
+      { kind: "folder", path: "/Users/me/notes", own: false } as const,
+      "when something changes in ~/notes",
+      ["Folder: /Users/me/notes"],
+      "while dawg-code is closed is not seen",
+    ],
+    [
+      "a command",
+      { kind: "command", command: "tail -F a.log |\n  grep FAIL" } as const,
+      "when a line comes from a command",
+      ["Command:", "tail -F a.log |", "  grep FAIL"],
+      "Your yes keeps this command running, in Rex's sandbox",
+    ],
+    [
+      "a pull request",
+      { kind: "pull-request", host: "github.com", owner: "me", name: "tally", number: 12 } as const,
+      "when the checks change on me/tally #12",
+      ["Repository: github.com/me/tally", "Pull request: 12"],
+      "at no other repository or pull request",
+    ],
+  ])(
+    "that starts on %s is shown with it written out (milestone 18)",
+    (_w, trigger, schedule, shown, why) => {
+      const ask = job.dawgJob as NonNullable<PermissionRequest["dawgJob"]>;
+      const dawgJob = { ...ask, cron: "", firstAt: 0, schedule, trigger };
+      const lines = proposalLines(request({ ...job, dawgJob })) ?? [];
+      expect(lines).toContain(`Runs: ${schedule}`);
+      for (const line of shown) expect(lines).toContain(line);
+      expect(lines.some((line) => line.includes(why))).toBe(true);
+      expect(lines.some((line) => line.startsWith("Schedule:"))).toBe(false);
+      // No room for another: only no is taken.
+      const full = request({
+        ...job,
+        dawgJob: { ...dawgJob, problems: { trigger: "Rex has 5." } },
+      });
+      expect(proposalLines(full)).toContain("  What starts it: Rex has 5.");
+      expect(proposalAnswer("y", full)).toBeNull();
+    },
+  );
+
   it("cannot be made as it stands with a name dawg-code refuses", () => {
     const blocked = request({
       ...job,

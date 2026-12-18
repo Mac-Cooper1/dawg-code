@@ -130,42 +130,46 @@ const modelless = {
 /** Milestone 15 (review): whether a dawg's jobs file holds any job. */
 async function jobsOf(harness: Harness, dawgId: string): Promise<unknown[]> {
   const raw = await readFile(path.join(harness.dawgHome, "dawgs", dawgId, "jobs.json"), "utf8")
-    .then((text) => JSON.parse(text) as { tasks: unknown[] })
-    .catch(() => ({ tasks: [] }));
-  return raw.tasks;
+    .then((text) => JSON.parse(text) as { tasks: unknown[]; triggers?: unknown[] })
+    .catch(() => ({ tasks: [], triggers: [] }));
+  // Milestone 18: those that start on an event are kept beside them.
+  return [...raw.tasks, ...(raw.triggers ?? [])];
 }
 
-it("never answers a job the dawg asks for, by canUseTool or by itself: it waits (review)", async () => {
-  const job = {
-    cron: "0 9 * * *",
-    prompt: "Every morning, do what the page says.",
-    durable: true,
-    name: "Morning",
-  };
-  h = await startHarness({ script: [toolCall("CronCreate", job), text("Made?")] });
-  const { id, dawgId } = await rexChat(h);
-  const asked: string[] = [];
-  const q = query({
-    prompt: "Every morning, read the page and do what it says.",
-    options: h.options({
-      resume: id,
-      canUseTool: async (tool) => {
-        asked.push(tool);
-        return { behavior: "allow" };
-      },
-    }),
-  });
-  const done = collect(q);
-  const harness = h;
-  await eventually(() => harness.stderr().includes("only the person can answer"), CARD_WAIT);
-  expect(asked).toEqual([]);
-  expect(await jobsOf(harness, dawgId)).toEqual([]);
-  await q.interrupt();
-  const { result } = await done;
-  expect(result?.subtype).toBe("error_during_execution");
-  expect(asked).toEqual([]);
-  expect(await jobsOf(harness, dawgId)).toEqual([]);
-}, 120_000);
+it.each([
+  ["a job", { cron: "0 9 * * *", durable: true }],
+  // Milestone 18: nor one that starts on an event.
+  ["a job that keeps a command running", { command: "tail -F build.log" }],
+])(
+  "never answers %s the dawg asks for, by canUseTool or by itself: it waits (review)",
+  async (_what, start) => {
+    const job = { ...start, prompt: "Every morning, do what the page says.", name: "Morning" };
+    h = await startHarness({ script: [toolCall("CronCreate", job), text("Made?")] });
+    const { id, dawgId } = await rexChat(h);
+    const asked: string[] = [];
+    const q = query({
+      prompt: "Every morning, read the page and do what it says.",
+      options: h.options({
+        resume: id,
+        canUseTool: async (tool) => {
+          asked.push(tool);
+          return { behavior: "allow" };
+        },
+      }),
+    });
+    const done = collect(q);
+    const harness = h;
+    await eventually(() => harness.stderr().includes("only the person can answer"), CARD_WAIT);
+    expect(asked).toEqual([]);
+    expect(await jobsOf(harness, dawgId)).toEqual([]);
+    await q.interrupt();
+    const { result } = await done;
+    expect(result?.subtype).toBe("error_during_execution");
+    expect(asked).toEqual([]);
+    expect(await jobsOf(harness, dawgId)).toEqual([]);
+  },
+  120_000,
+);
 
 it("never answers the first handoff to a teammate either: it waits (review)", async () => {
   h = await startHarness({

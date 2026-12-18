@@ -187,6 +187,17 @@
   overflow: hidden;
 }
 
+/* Milestone 18: a watch command, as it runs. */
+.promptText[data-code="true"] {
+  font-family: var(--mono);
+  font-size: var(--text-code);
+  color: var(--ink);
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--code);
+  text-wrap: wrap;
+}
+
 .more {
   display: inline-flex;
   align-items: center;
@@ -274,9 +285,28 @@
   text-wrap: pretty;
 }
 
+/* Milestone 18: why it does not watch. */
+.trouble {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--amber-bg);
+  color: var(--amber);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
 .caughtIcon {
   margin-top: 2px;
   color: var(--ink-3);
+}
+
+.trouble .caughtIcon {
+  color: inherit;
 }
 
 .made {
