@@ -3,16 +3,18 @@
  * answers, Settings → Dawgs's "Working while you are away", and the offer made once at the first
  * job. Their words are the design's; a dawg is never a bot or an agent in them.
  */
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QuitAsk } from "../../shared/away.ts";
 import { AWAY_WORDS, namesInWords } from "../../shared/away-words.ts";
 import { createTestStore, renderWithStore } from "../app/testing.tsx";
+import { setBridgeForTests } from "../bridge/index.ts";
+import { createMemoryBridge } from "../bridge/memory.ts";
 import { BackgroundWork } from "../settings/BackgroundWork.tsx";
 import { renderInTheme, THEMES } from "../test/render.tsx";
 import { BackgroundOfferContainer } from "./BackgroundOffer.tsx";
-import { QuitQuestion } from "./QuitQuestion.tsx";
+import { QuitQuestion, QuitQuestionContainer } from "./QuitQuestion.tsx";
 
 const ASK: QuitAsk = {
   completely: false,
@@ -86,6 +88,46 @@ describe.each(THEMES)("the Quit question (%s)", (theme) => {
       "Quit",
       "Cancel",
     ]);
+  });
+});
+
+describe("the Quit question as main asks it", () => {
+  const bridgeWith = (waiting: QuitAsk | null) => {
+    const bridge = createMemoryBridge({ storage: null });
+    const heard: { ask?: (ask: QuitAsk) => void } = {};
+    const away = {
+      onQuitAsk: (listener: (ask: QuitAsk) => void) => {
+        heard.ask = listener;
+        return () => {};
+      },
+      answerQuit: vi.fn(async () => {}),
+      quitShown: vi.fn(async () => {}),
+      pendingQuit: async () => waiting,
+    };
+    setBridgeForTests({ ...bridge, away });
+    return { heard, away };
+  };
+  afterEach(() => setBridgeForTests(null));
+
+  it("shows when main sends it, says so, and goes once answered", async () => {
+    const { heard, away } = bridgeWith(null);
+    renderWithStore(<QuitQuestionContainer />, { theme: "dark", store: createTestStore().store });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(away.quitShown).not.toHaveBeenCalled();
+    act(() => heard.ask?.(ASK));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(away.quitShown).toHaveBeenCalled();
+    expect(away.answerQuit).toHaveBeenCalledWith("cancel");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("shows in a window opened to ask it, which was not listening yet", async () => {
+    const { away } = bridgeWith({ ...ASK, completely: true, canKeep: false });
+    renderWithStore(<QuitQuestionContainer />, { theme: "dark", store: createTestStore().store });
+    expect(
+      await screen.findByRole("alertdialog", { name: "Quit dawg-code completely?" }),
+    ).toBeInTheDocument();
+    expect(away.quitShown).toHaveBeenCalled();
   });
 });
 

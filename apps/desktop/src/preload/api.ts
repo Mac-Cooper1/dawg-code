@@ -341,6 +341,9 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
         QuitAnswerSchema,
         "answer",
       ),
+      quitShown: async () => {
+        await ipc.invoke(IPC.awayQuitShown);
+      },
       pendingQuit: async () => {
         const parsed = QuitAskSchema.nullable().safeParse(await ipc.invoke(IPC.awayQuitPending));
         return parsed.success ? parsed.data : null;

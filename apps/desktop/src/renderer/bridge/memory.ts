@@ -283,6 +283,7 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
     away: {
       onQuitAsk: () => () => {},
       answerQuit: async () => {},
+      quitShown: async () => {},
       pendingQuit: async () => null,
     },
     permissions: fakePermissions.api,

@@ -14,6 +14,7 @@ export function createAwayInvokeHandlers<Sender>(
     [IPC.awayQuitAnswer]: async (_sender, [answer]): Promise<void> => {
       await away()?.answer(validateInput(QuitAnswerSchema, answer, "answer"));
     },
+    [IPC.awayQuitShown]: async (): Promise<void> => away()?.shown(),
     [IPC.awayQuitPending]: async (): Promise<QuitAsk | null> => away()?.pending() ?? null,
   };
 }

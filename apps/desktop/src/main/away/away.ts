@@ -8,7 +8,9 @@
  *   the menu bar item's menu, quits.
  * - **Quit, with it off,** while a run works or a message waits in an inbox: a window asks first,
  *   naming what stops: Quit, Cancel, or "Keep them working in the menu bar", which turns the setting
- *   on and goes to the menu bar. "Quit completely" asks the same, "Quit dawg-code completely?",
+ *   on and goes to the menu bar. A window that has not shown it within ten seconds (a page that
+ *   hangs) does not hold dawg-code open: macOS's own dialog asks instead. "Quit completely" asks
+ *   the same, "Quit dawg-code completely?",
  *   without the third. With nothing at work, quitting does not ask. Neither does the Mac shutting
  *   down or logging out, nor an update being installed.
  * - **The menu bar item** shows while "Keep dawgs working" is on, while any run works, and while
@@ -59,12 +61,17 @@ export interface AwayDeps {
     /** Asks the Quit question in the main window, opened when there is none. */
     ask(question: QuitAsk): void;
   };
+  /** Asks the question in a dialog of macOS's own, for a page that does not show it. */
+  askPlainly?(question: QuitAsk): Promise<QuitAnswer>;
   dock: { hide(): void; show(): void };
   /** Quits the app (`app.quit`); `beforeQuit` lets it through once it is confirmed. */
   quit(): void;
   log(message: string): void;
   now?(): number;
 }
+
+/** How long a window has to show the question. */
+const SHOW_MS = 10_000;
 
 /**
  * How long after the Mac says it shuts down a quit is let through unasked. Longer, and it was
@@ -90,6 +97,8 @@ export interface Away {
   beforeQuit(event: { preventDefault(): void }): boolean;
   /** The Quit question asked and not answered yet, or null. */
   pending(): QuitAsk | null;
+  /** The window says the question is on screen (IPC). */
+  shown(): void;
   /** The person's answer to the Quit question (IPC). Ignored when none was asked. */
   answer(answer: QuitAnswer): Promise<void>;
   /** The window the question was in closed unanswered: as Cancel. */
@@ -113,6 +122,7 @@ export function createAway(deps: AwayDeps): Away {
   let completely = false;
   /** The question asked and not answered yet. */
   let asked: QuitAsk | null = null;
+  let unseen: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
   const keep = () => settings?.keepDawgsWorking === true;
@@ -170,6 +180,28 @@ export function createAway(deps: AwayDeps): Away {
     followTray();
   };
 
+  const seen = () => {
+    if (unseen !== null) clearTimeout(unseen);
+    unseen = null;
+  };
+
+  /** Asks in a window; in macOS's own dialog when the window does not show it. */
+  const ask = (question: QuitAsk) => {
+    seen();
+    asked = question;
+    deps.windows.ask(question);
+    unseen = setTimeout(() => {
+      unseen = null;
+      if (asked !== question || deps.askPlainly === undefined) return;
+      deps.log("The window did not show the Quit question, so a plain dialog asks it.");
+      void deps
+        .askPlainly(question)
+        .then((answer) => (asked === question ? away.answer(answer) : undefined))
+        .catch(() => {});
+    }, SHOW_MS);
+    unseen.unref?.();
+  };
+
   const letGo = () => {
     confirmed = true;
     asked = null;
@@ -187,8 +219,7 @@ export function createAway(deps: AwayDeps): Away {
       letGo();
       return;
     }
-    asked = quitAsk(state, byTray, keepDawgsWorking);
-    deps.windows.ask(asked);
+    ask(quitAsk(state, byTray, keepDawgsWorking));
   };
 
   system.power.onChange(() => followBattery());
@@ -198,7 +229,7 @@ export function createAway(deps: AwayDeps): Away {
     shutDownAt = now();
   });
 
-  return {
+  const away: Away = {
     async start() {
       settings = await deps.settings.get();
       // Taken out in System Settings meanwhile: the switch says so, and nothing puts it back.
@@ -242,7 +273,7 @@ export function createAway(deps: AwayDeps): Away {
       event.preventDefault();
       if (asked !== null) {
         // Asked already: the question is brought forward again.
-        deps.windows.ask(asked);
+        ask(asked);
         return true;
       }
       const byTray = completely;
@@ -256,9 +287,11 @@ export function createAway(deps: AwayDeps): Away {
       return true;
     },
     pending: () => asked,
+    shown: seen,
     async answer(given) {
       const question = asked;
       if (question === null) return;
+      seen();
       if (given === "quit") {
         letGo();
         return;
@@ -272,7 +305,9 @@ export function createAway(deps: AwayDeps): Away {
       }
     },
     windowClosed() {
-      if (deps.windows.count() === 0) asked = null;
+      if (deps.windows.count() > 0) return;
+      asked = null;
+      seen();
     },
     windowOpening() {
       if (!hidden) return;
@@ -285,9 +320,11 @@ export function createAway(deps: AwayDeps): Away {
     },
     dispose() {
       disposed = true;
+      seen();
       followBlocker();
       tray?.destroy();
       tray = null;
     },
   };
+  return away;
 }

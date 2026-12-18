@@ -158,7 +158,7 @@ export function electronSystem(parts: ElectronParts): AwaySystem {
       openedAtLogin: () => parts.isPackaged && parts.loginItem().wasOpenedAtLogin,
     },
     sleepBlocker: {
-      // On macOS this holds idle system sleep off and lets the display sleep; the display's
+      // Keeps the system active and lets the screen turn off (Electron's documentation); the display's
       // blocker ("prevent-display-sleep") is never used.
       start: () => parts.blocker.start("prevent-app-suspension"),
       stop: (id) => {

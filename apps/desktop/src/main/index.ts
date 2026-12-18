@@ -32,7 +32,8 @@ import {
   Tray,
   type WebContents,
 } from "electron";
-import type { AwayState } from "../shared/away.ts";
+import type { AwayState, QuitAnswer, QuitAsk } from "../shared/away.ts";
+import { AWAY_WORDS } from "../shared/away-words.ts";
 import {
   type DesktopSettings,
   type EngineRestartInfo,
@@ -460,8 +461,9 @@ async function start(): Promise<void> {
     supervisor?.post(message);
   });
 
+  const system = awaySystem();
   away = createAway({
-    system: awaySystem(),
+    system,
     settings: {
       get: () => settings.get(),
       update: async (patch) => {
@@ -492,6 +494,8 @@ async function start(): Promise<void> {
         sendWhenLoaded(window.webContents, IPC.awayQuitAsk, question);
       },
     },
+    // Not in a test, where nobody could answer it.
+    ...(system.stubbed ? {} : { askPlainly: askQuitPlainly }),
     dock: {
       hide: () => app.dock?.hide(),
       show: () => void app.dock?.show(),
@@ -615,6 +619,24 @@ function awaySystem(): AwaySystem {
     },
     log: (message) => log(`[away] ${message}`),
   });
+}
+
+/** Phase 6, milestone 16: the Quit question without a page to show it. */
+async function askQuitPlainly(question: QuitAsk): Promise<QuitAnswer> {
+  const answers: { label: string; answer: QuitAnswer }[] = [
+    { label: AWAY_WORDS.quit, answer: "quit" },
+    ...(question.canKeep ? [{ label: AWAY_WORDS.keepWorking, answer: "keep" as const }] : []),
+    { label: AWAY_WORDS.cancel, answer: "cancel" },
+  ];
+  const { response } = await dialog.showMessageBox({
+    type: "warning",
+    message: question.completely ? AWAY_WORDS.quitCompletelyTitle : AWAY_WORDS.quitTitle,
+    detail: AWAY_WORDS.quitText(question),
+    buttons: answers.map(({ label }) => label),
+    defaultId: answers.length - 1,
+    cancelId: answers.length - 1,
+  });
+  return answers[response]?.answer ?? "cancel";
 }
 
 /** Phase 6, milestone 16: questions to the engine host about the work, by request id. */

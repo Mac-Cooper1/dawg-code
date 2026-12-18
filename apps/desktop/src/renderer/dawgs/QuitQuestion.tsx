@@ -9,6 +9,7 @@ import { AlertDialog } from "radix-ui";
 import { useEffect, useState } from "react";
 import type { QuitAnswer, QuitAsk } from "../../shared/away.ts";
 import { AWAY_WORDS } from "../../shared/away-words.ts";
+import type { DawgBridge } from "../../shared/bridge.ts";
 import { getBridge } from "../bridge/index.ts";
 import { Button } from "../ui/index.ts";
 import ui from "../ui/ui.module.css";
@@ -66,8 +67,8 @@ export function QuitQuestion({ ask, onAnswer }: QuitQuestionProps) {
 export function QuitQuestionContainer() {
   const [ask, setAsk] = useState<QuitAsk | null>(null);
   useEffect(() => {
-    // A preload left over from an older build has none: such a window is never asked.
-    const away = getBridge().away;
+    const away = getBridge().away as DawgBridge["away"] | undefined;
+    // A preload left over from an older build has none: the window still works without it.
     if (!away) return;
     let live = true;
     const stop = away.onQuitAsk((asked) => setAsk(asked));
@@ -82,6 +83,13 @@ export function QuitQuestionContainer() {
       stop();
     };
   }, []);
+  // Main waits for this word: a page that cannot show the question must not keep dawg-code open.
+  useEffect(() => {
+    if (ask === null) return;
+    void getBridge()
+      .away.quitShown()
+      .catch(() => {});
+  }, [ask]);
   if (ask === null) return null;
   return (
     <QuitQuestion
@@ -89,7 +97,7 @@ export function QuitQuestionContainer() {
       onAnswer={(answer) => {
         setAsk(null);
         void getBridge()
-          .away?.answerQuit(answer)
+          .away.answerQuit(answer)
           .catch(() => {});
       }}
     />

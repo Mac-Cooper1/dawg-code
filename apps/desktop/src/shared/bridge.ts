@@ -1360,13 +1360,14 @@ export interface DawgBridge {
 
   /**
    * Phase 6, milestone 16: the Quit question, asked in a window while dawgs work (shared/away.ts).
-   * Absent from a preload left over from an older build.
    */
-  readonly away?: {
+  readonly away: {
     /** Main asks the question: show it. */
     onQuitAsk(listener: (ask: QuitAsk) => void): Unsubscribe;
     /** The person's answer: quit, keep the dawgs working in the menu bar, or cancel. */
     answerQuit(answer: QuitAnswer): Promise<void>;
+    /** The question is on screen: without this word, main asks it in a dialog of macOS's own. */
+    quitShown(): Promise<void>;
     /** The question main asked and nobody answered yet, for a window that just opened. */
     pendingQuit(): Promise<QuitAsk | null>;
   };
@@ -1589,6 +1590,7 @@ export const IPC = {
   awayQuitAsk: "dawg:away:quit-ask",
   awayQuitAnswer: "dawg:away:quit-answer",
   awayQuitPending: "dawg:away:quit-pending",
+  awayQuitShown: "dawg:away:quit-shown",
   permissionsRead: "dawg:permissions:read",
   permissionsWrite: "dawg:permissions:write",
   permissionsCheckRule: "dawg:permissions:check-rule",

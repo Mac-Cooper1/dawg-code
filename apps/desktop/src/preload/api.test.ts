@@ -301,7 +301,7 @@ describe("the Quit question (Phase 6, milestone 16)", () => {
     const { ipc, invoked, emit } = fakeIpc();
     const api = createPreloadApi(ipc, platform);
     const heard: unknown[] = [];
-    const stop = api.away?.onQuitAsk((ask) => heard.push(ask));
+    const stop = api.away.onQuitAsk((ask) => heard.push(ask));
     emit(IPC.awayQuitAsk, { completely: false, canKeep: true, working: [], waiting: ["Scout"] });
     const ask = {
       completely: false,
@@ -312,11 +312,11 @@ describe("the Quit question (Phase 6, milestone 16)", () => {
     };
     emit(IPC.awayQuitAsk, ask);
     expect(heard).toEqual([ask]);
-    stop?.();
+    stop();
     // @ts-expect-error: not an answer
-    await expect(api.away?.answerQuit("later")).rejects.toThrow(/^Invalid /);
-    await api.away?.answerQuit("keep");
+    await expect(api.away.answerQuit("later")).rejects.toThrow(/^Invalid /);
+    await api.away.answerQuit("keep");
     expect(invoked).toEqual([{ channel: IPC.awayQuitAnswer, args: ["keep"] }]);
-    expect(await api.away?.pendingQuit()).toBeNull();
+    expect(await api.away.pendingQuit()).toBeNull();
   });
 });

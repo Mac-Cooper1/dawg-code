@@ -525,6 +525,13 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
       onOpenSession: (listener) => subscribe(openSessionListeners, listener),
       onOpenDawg: (listener) => subscribe(openDawgListeners, listener),
     },
+    // Milestone 16: main's Quit question, which no state watches (dawgs/QuitQuestion.tsx).
+    away: {
+      onQuitAsk: () => () => {},
+      answerQuit: async () => {},
+      quitShown: async () => {},
+      pendingQuit: async () => null,
+    },
     permissions: fakePermissions.api,
     web: fakeWeb.api,
     diagnostics: fakeDiagnostics.api,

@@ -5,7 +5,7 @@
  * battery's hold.
  */
 import { describe, expect, it, vi } from "vitest";
-import { type AwayState, NO_AWAY_STATE, type QuitAsk } from "../../shared/away.ts";
+import { type AwayState, NO_AWAY_STATE, type QuitAnswer, type QuitAsk } from "../../shared/away.ts";
 import { DEFAULT_SETTINGS, type DesktopSettings } from "../../shared/bridge.ts";
 import type { MainToHost } from "../../shared/engine-host-messages.ts";
 import { type Away, createAway } from "./away.ts";
@@ -48,6 +48,7 @@ function harness(
     openDawg: vi.fn(),
     hide: vi.fn(),
     show: vi.fn(),
+    askPlainly: vi.fn(async (): Promise<QuitAnswer> => "quit"),
   };
   const away: Away = createAway({
     system,
@@ -70,6 +71,7 @@ function harness(
     },
     dock: { hide: calls.hide, show: calls.show },
     quit: calls.quit,
+    askPlainly: calls.askPlainly,
     log: () => {},
     now: () => time,
   });
@@ -231,6 +233,30 @@ describe("Quit, with Keep dawgs working off", () => {
     expect(h.away.pending()).toBeNull();
     await h.away.answer("quit");
     expect(h.calls.quit).not.toHaveBeenCalled();
+  });
+
+  it("asks in macOS's own dialog when the window never shows the question", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness({ work: AT_WORK });
+      await h.away.start();
+      h.quit();
+      await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+      // Shown in time: the window's to answer.
+      h.away.shown();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.calls.askPlainly).not.toHaveBeenCalled();
+      // Asked again, and the page hangs.
+      h.quit();
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(h.calls.askPlainly).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(h.calls.askPlainly).toHaveBeenCalledWith(h.asked[0]);
+      expect(h.calls.quit).toHaveBeenCalledTimes(1);
+      expect(h.quit()).toEqual({ took: false, prevented: false });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("lets an update's quit through without asking", async () => {
