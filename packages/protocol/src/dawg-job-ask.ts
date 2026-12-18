@@ -18,10 +18,14 @@
  *   prompt.
  * - Changing a job's prompt asks the same way (`replaces`): the job keeps its id, and takes the new
  *   schedule, prompt and name, and the mode of the chat it was asked in.
+ * - Milestone 18: a job that starts on an event (`trigger`, dawg-triggers.ts) is asked for on the
+ *   same card, its event where the schedule is. Changing its event asks as changing its prompt does.
  *
- * This file imports nothing of the protocol, since common.ts reads it.
+ * This file imports nothing of the protocol but dawg-triggers.ts, which imports nothing of it
+ * either, since common.ts reads it.
  */
 import { z } from "zod";
+import { DawgTriggerSchema } from "./dawg-triggers.ts";
 
 /** What a job holds, and how many one dawg may have. */
 export const DAWG_JOB_LIMITS = {
@@ -57,6 +61,8 @@ const ReplacedJobSchema = z.object({
   prompt: z.string(),
   /** Review: the mode its runs work in now. */
   mode: DawgJobModeSchema,
+  /** Added (milestone 18): what starts it now, when it starts on an event. */
+  trigger: DawgTriggerSchema.optional(),
 });
 
 /** `PermissionRequest.dawgJob`: a job a dawg asks to make, whole, as the card shows it. */
@@ -86,11 +92,23 @@ export const DawgJobAskSchema = z.object({
   /** The job it would change, as it is now; null for a new one. */
   replaces: ReplacedJobSchema.nullable(),
   /**
+   * Added (milestone 18): it starts on this event in place of a schedule, written out in full: the
+   * folder, the whole command, or the repository and pull request. That is what is kept. `schedule`
+   * is then the event in words, `cron` is empty, `recurring` true and `firstAt` 0.
+   */
+  trigger: DawgTriggerSchema.optional(),
+  /**
    * What the engine would refuse as it stands, in its words for the person: the name, at its field;
    * review: `jobs`, why no job can be made at all now (the dawg's jobs file cannot be read). A yes
    * is refused (`InvalidState`) and the request stays open until the person has mended the file.
+   * Milestone 18: `trigger`, why this trigger cannot be made now (the dawg, or all dawgs together,
+   * have as many watch commands as they may). A yes is refused the same way until there is room.
    */
-  problems: z.object({ name: z.string().optional(), jobs: z.string().optional() }),
+  problems: z.object({
+    name: z.string().optional(),
+    jobs: z.string().optional(),
+    trigger: z.string().optional(),
+  }),
 });
 export type DawgJobAsk = z.infer<typeof DawgJobAskSchema>;
 

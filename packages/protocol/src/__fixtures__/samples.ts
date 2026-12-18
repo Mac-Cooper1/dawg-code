@@ -872,6 +872,24 @@ const jobRequest: PermissionRequest = {
   onceOnly: true,
   dawgJob: jobAsk,
 };
+/** Phase 6, milestone 18: a dawg asks for a job that starts when a command prints a line. */
+const triggerAsk: DawgJobAsk = {
+  ...jobAsk,
+  name: "Failing builds",
+  cron: "",
+  schedule: "when a line comes from a command",
+  firstAt: 0,
+  prompt: "Say what failed, and why.",
+  trigger: { kind: "command", command: "tail -n 0 -F logs/build.log | grep --line-buffered FAIL" },
+};
+const triggerRequest: PermissionRequest = {
+  ...jobRequest,
+  requestId: "p6",
+  toolCallId: "c6",
+  input: { command: "tail -n 0 -F logs/build.log", prompt: triggerAsk.prompt, durable: true },
+  title: "Rex wants to run this when a line comes from a command",
+  dawgJob: triggerAsk,
+};
 // Milestone 3: what a dawg may touch beside its own folder.
 const dawgGrants = {
   folders: [
@@ -946,6 +964,31 @@ const job: DawgJob = {
   madeIn: { sessionId: "s1", title: "Weekly checks" },
   lastRun: jobRun,
   caughtUp: { missed: 3, at: 1_700_000_001_000 },
+};
+/** Phase 6, milestone 18: a job that starts when something changes in a folder. */
+const triggerJob: DawgJob = {
+  ...job,
+  id: "8c9d0e1f",
+  name: "New notes",
+  cron: "",
+  schedule: "when something changes in ~/notes",
+  nextAt: 0,
+  lastRun: {
+    ...queuedRun,
+    run: {
+      cause: "trigger",
+      from: null,
+      job: { id: "8c9d0e1f", name: "New notes", schedule: "when something changes in ~/notes" },
+    },
+  },
+  caughtUp: null,
+  trigger: {
+    event: { kind: "folder", path: "/Users/me/notes", own: false },
+    watching: true,
+    why: null,
+    held: "At today's limit of 48 runs: its messages wait until tomorrow",
+    lastFiredAt: 1_700_000_000_000,
+  },
 };
 /** Phase 6, milestone 2: a chat's summary: a session's, with its dawg. */
 const chat: SessionSummary = {
@@ -1114,6 +1157,8 @@ const dawgSamples = {
         { kind: "permission" as const, turnId: "t1", request: editRequest },
         // Milestone 15: and a job it asks to make.
         { kind: "permission" as const, turnId: "t1", request: jobRequest },
+        // Milestone 18: and one that starts on an event.
+        { kind: "permission" as const, turnId: "t1", request: triggerRequest },
       ],
     },
     badParams: { dawgId: dawg.id, chat: { kind: "saved" } },
@@ -1170,7 +1215,10 @@ const dawgSamples = {
   // Milestone 15: a dawg's jobs (dawg-jobs.ts).
   "dawg.jobs": {
     params: { dawgId: dawg.id },
-    result: { jobs: [job, { ...job, id: "4e5f6a7b", paused: true, lastRun: null, caughtUp: null }], problem: null },
+    result: {
+      jobs: [job, { ...job, id: "4e5f6a7b", paused: true, lastRun: null, caughtUp: null }, triggerJob],
+      problem: null,
+    },
     badParams: { dawgId: "rex" },
     badResult: { jobs: [{ ...job, id: "job-1" }], problem: null },
   },
