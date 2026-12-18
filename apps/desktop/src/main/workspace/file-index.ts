@@ -20,7 +20,7 @@ import { spawn } from "node:child_process";
 import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { READ_GIT_ENV, readGit } from "@dawg/engine/own-git";
+import { READ_GIT_ENV, withReadGit } from "@dawg/engine/own-git";
 import type { FileMatch, FindFilesResult } from "../../shared/bridge.ts";
 import { FuzzyIndex, type FuzzyTarget, normalizeQuery, prepareTarget } from "../../shared/fuzzy.ts";
 import { gitEnv, runGit, splitNul } from "./git.ts";
@@ -226,8 +226,9 @@ async function listWithGit(dir: string, hardLimit: number): Promise<Listing> {
   const files: Listed[] = [];
   let count = 0;
   // Tracked files with their modes: 160000 is a submodule, listed as a folder.
-  const cached = await readGit(["ls-files", "-z", "--cached", "--stage"]);
-  const cachedStopped = await streamFields(cached.file, cached.args, options, (field) => {
+  const list = (args: readonly string[], onField: (field: string) => boolean) =>
+    withReadGit(args, dir, (git) => streamFields(git.file, git.args, options, onField));
+  const cachedStopped = await list(["ls-files", "-z", "--cached", "--stage"], (field) => {
     const tab = field.indexOf("\t");
     if (tab === -1) return true;
     const relative = field.slice(tab + 1);
@@ -238,8 +239,8 @@ async function listWithGit(dir: string, hardLimit: number): Promise<Listing> {
   });
   let othersStopped = false;
   if (!cachedStopped) {
-    const others = await readGit(["ls-files", "-z", "--others", "--exclude-standard"]);
-    othersStopped = await streamFields(others.file, others.args, options, (relative) => {
+    const others = ["ls-files", "-z", "--others", "--exclude-standard"];
+    othersStopped = await list(others, (relative) => {
       // Other sessions' worktrees live in `.dawg/worktrees`, normally ignored; never list them.
       if (relative === "" || isNoise(relative)) return true;
       files.push({ relative, directory: false });

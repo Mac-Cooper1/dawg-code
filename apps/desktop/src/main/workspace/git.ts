@@ -10,7 +10,7 @@
  * back) runs as their own git would, its hooks and filters included.
  */
 import { execFile } from "node:child_process";
-import { changeGit, READ_GIT_ENV, readGit } from "@dawg/engine/own-git";
+import { changeGit, type GitCommand, READ_GIT_ENV, withReadGit } from "@dawg/engine/own-git";
 
 /** Variables a parent git (a hook, `git rebase -x`) sets, which would redirect our git. */
 const INHERITED_GIT_VARIABLES = [
@@ -68,16 +68,28 @@ const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024;
 
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
+  if (options.changes !== true) {
+    return withReadGit(args, options.cwd, (command) =>
+      runCommand(command, args, options, { ...gitEnv(), ...READ_GIT_ENV }),
+    );
+  }
+  return runCommand(await changeGit(args, null), args, options, gitEnv());
+}
+
+function runCommand(
+  command: GitCommand,
+  args: readonly string[],
+  options: GitOptions,
+  env: NodeJS.ProcessEnv,
+): Promise<GitResult> {
   const okCodes = options.okCodes ?? [0];
-  const changes = options.changes === true;
-  const command = changes ? await changeGit(args, null) : await readGit(args);
   return new Promise((resolve, reject) => {
     const child = execFile(
       command.file,
       command.args,
       {
         cwd: options.cwd,
-        env: changes ? gitEnv() : { ...gitEnv(), ...READ_GIT_ENV },
+        env,
         encoding: "buffer",
         maxBuffer: options.maxBuffer ?? DEFAULT_MAX_BUFFER,
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -98,7 +110,8 @@ export async function runGit(args: readonly string[], options: GitOptions): Prom
         if (!okCodes.includes(exitCode)) {
           reject(
             new GitError(
-              `git ${args[0] ?? ""} failed: ${firstLine(stderr) || `exit code ${exitCode}`}`,
+              notDownloaded(args, stderr) ??
+                `git ${args[0] ?? ""} failed: ${firstLine(stderr) || `exit code ${exitCode}`}`,
               exitCode,
               stderr,
             ),
@@ -112,6 +125,18 @@ export async function runGit(args: readonly string[], options: GitOptions): Prom
     child.stdin?.on("error", () => {});
     child.stdin?.end(options.input ?? "");
   });
+}
+
+/**
+ * What to say when a partial clone (`git clone --filter`) lacks a file's old contents: git would
+ * fetch them, as the repository's settings say, and a question main asks by itself must not
+ * (@dawg/engine/own-git). Null for any other failure.
+ */
+function notDownloaded(args: readonly string[], stderr: string): string | null {
+  if (!/lazy fetching disabled|from promisor remote/.test(stderr)) return null;
+  const from = args.find((arg) => /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(arg));
+  const command = args[0] === "cat-file" ? "git cat-file -e" : "git diff --stat";
+  return `This repository is a partial clone, and older contents needed here are not downloaded yet. dawg-code downloads nothing by itself. Run ${command}${from === undefined ? "" : ` ${from}`} in a terminal to have git fetch them, then try again.`;
 }
 
 /** Stdout as text, with the trailing newline removed. */

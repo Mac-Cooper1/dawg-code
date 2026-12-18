@@ -23,12 +23,16 @@
  * dawg-code's own sandbox for git (../sandbox/own-git.ts), and so does making and removing the
  * worktree while the session's commands are sandboxed (`confined`): the repository's hooks and
  * filters then run, but reach no network and write only the repository's folder and the worktree.
+ * One that needs more (git-lfs with a file to download) fails there: nothing is left of the worktree,
+ * and the error is a `WorktreeHeldError`, for which the manager asks the person to let it be made
+ * outside.
  */
 import { execFile } from "node:child_process";
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { hookWorktreePath, type WorktreeGuard, type WorktreeHooks } from "../hooks/worktree.ts";
-import { changeGit, type GitCommand, READ_GIT_ENV, readGit } from "../sandbox/own-git.ts";
+import { changeGit, type GitCommand, READ_GIT_ENV, withReadGit } from "../sandbox/own-git.ts";
+import { keepOutOfGit } from "./worktree-exclude.ts";
 
 export interface AgentWorktree {
   /** The worktree's root (absolute). */
@@ -71,7 +75,7 @@ function run({ file, args }: GitCommand, cwd: string, env: object): Promise<stri
 
 /** A question to git. */
 async function git(args: string[], cwd: string): Promise<string> {
-  return run(await readGit(args), cwd, READ_GIT_ENV);
+  return withReadGit(args, cwd, (command) => run(command, cwd, READ_GIT_ENV));
 }
 
 /**
@@ -90,31 +94,41 @@ async function change(
         commonDir: path.resolve(top, (await git(["rev-parse", "--git-common-dir"], top)).trim()),
       }
     : null;
-  return run(await changeGit(args, within), top, {});
+  const command = await changeGit(args, within);
+  return run(command, top, {}).finally(command.done);
 }
 
-async function excludeWorktrees(top: string): Promise<void> {
-  const file = path.resolve(
-    top,
-    (await git(["rev-parse", "--git-path", "info/exclude"], top)).trim(),
+/**
+ * The worktree could not be made in the sandbox; outside it, it might be. The message says why, for
+ * the person and for the model. Nothing of it is left.
+ */
+export class WorktreeHeldError extends Error {
+  override name = "WorktreeHeldError";
+}
+
+function heldBySandbox(said: string): WorktreeHeldError {
+  return new WorktreeHeldError(
+    `Git could not finish the agent's worktree in the sandbox, so nothing of it was kept. A filter or hook of this repository probably needs what the sandbox keeps from it, such as the network: git-lfs does, for files that are not downloaded yet. Git said: ${said.replace(/([^.!?])$/, "$1.")}`,
   );
-  const pattern = "/.dawg/worktrees/";
-  let current = "";
-  try {
-    current = await readFile(file, "utf8");
-  } catch {
-    // No exclude file yet.
-  }
-  if (current.split(/\r?\n/).some((line) => line.trim() === pattern)) return;
-  await mkdir(path.dirname(file), { recursive: true });
-  const separator = current === "" || current.endsWith("\n") ? "" : "\n";
-  await appendFile(file, `${separator}# Worktrees dawg made for sessions\n${pattern}\n`, "utf8");
+}
+
+/** Takes away what a failed `git worktree add` left: the folder, git's record of it, the branch. */
+async function undo(top: string, root: string, branch: string, confined: boolean): Promise<void> {
+  const quietly = (args: string[]) => change(args, top, root, confined).catch(() => "");
+  const remove = ["worktree", "remove", "--force", root];
+  await quietly(remove);
+  await rm(root, { recursive: true, force: true }).catch(() => {});
+  // Git may refuse a folder that was half made, and takes its record away once it is gone. Not
+  // `git worktree prune`: that forgets the person's own on a disk that is not plugged in, too.
+  await quietly(remove);
+  await quietly(["branch", "-D", branch]);
 }
 
 /**
  * Makes a worktree named `name` for an agent whose parent works in `cwd`. Throws an error with a
- * sentence for the model when `cwd` is not in a git repository or git refuses. With `hooks`, the
- * parent session's WorktreeCreate hooks make it instead when there are any.
+ * sentence for the model when `cwd` is not in a git repository or git refuses, a `WorktreeHeldError`
+ * when the sandbox may be why; then nothing is left of it. With `hooks`, the parent session's
+ * WorktreeCreate hooks make it instead when there are any.
  */
 export async function createAgentWorktree(
   cwd: string,
@@ -149,11 +163,23 @@ export async function createAgentWorktree(
     );
   }
   const base = (await git(["rev-parse", "HEAD"], top)).trim();
-  await excludeWorktrees(top);
-  const root = path.join(top, ".dawg", "worktrees", name);
   const branch = `dawg/${name}`;
-  await mkdir(path.dirname(root), { recursive: true });
-  await change(["worktree", "add", "--quiet", "-b", branch, root, base], top, root, confined);
+  const taken = await git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], top).then(
+    () => true,
+    () => false,
+  );
+  if (taken) throw new Error(`a branch named ${branch} already exists.`);
+  const common = (await git(["rev-parse", "--git-common-dir"], top)).trim();
+  const root = path.join(await keepOutOfGit(top, path.resolve(top, common)), name);
+  // Not ours to clear away below.
+  if (await lstat(root).catch(() => null)) throw new Error(`${root} already exists.`);
+  try {
+    await change(["worktree", "add", "--quiet", "-b", branch, root, base], top, root, confined);
+  } catch (error) {
+    await undo(top, root, branch, confined);
+    if (confined) throw heldBySandbox((error as Error).message);
+    throw error;
+  }
   const inner = path.relative(top, cwd);
   const agentCwd = inner === "" || inner.startsWith("..") ? root : path.join(root, inner);
   await mkdir(agentCwd, { recursive: true });

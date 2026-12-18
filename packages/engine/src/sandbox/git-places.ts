@@ -22,7 +22,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { diskFolded } from "../permissions/fold.ts";
 import { isWithin } from "../permissions/paths.ts";
-import { READ_GIT_ENV, readGit } from "./own-git.ts";
+import { READ_GIT_ENV, withReadGit } from "./own-git.ts";
 
 /** Folders looked into for submodules, and linked worktrees whose own are looked for. */
 const MAX_FOLDERS = 4_000;
@@ -178,20 +178,20 @@ interface Setting {
 
 /** What `git config --list` says in `dir`, or nothing when git cannot say. Its paths are from `top`. */
 async function listed(dir: string, top: string, ...from: string[]): Promise<Setting[]> {
-  const { file, args } = await readGit(["config", ...from, "--list", "--show-origin", "-z"]);
-  const said = await new Promise<string>((resolve) => {
-    execFile(
-      file,
-      args,
-      {
-        cwd: dir,
-        timeout: GIT_TIMEOUT_MS,
-        maxBuffer: 4 * 1024 * 1024,
-        env: { ...process.env, ...READ_GIT_ENV },
-      },
-      (error, stdout) => resolve(error === null ? stdout : ""),
-    );
-  });
+  const options = {
+    cwd: dir,
+    timeout: GIT_TIMEOUT_MS,
+    maxBuffer: 4 * 1024 * 1024,
+    env: { ...process.env, ...READ_GIT_ENV },
+  };
+  const said = await withReadGit(
+    ["config", ...from, "--list", "--show-origin", "-z"],
+    dir,
+    ({ file, args }) =>
+      new Promise<string>((resolve) => {
+        execFile(file, args, options, (error, stdout) => resolve(error === null ? stdout : ""));
+      }),
+  );
   const out: Setting[] = [];
   // "<origin>\0<key>\n<value>\0", for each.
   const fields = said.split("\0");

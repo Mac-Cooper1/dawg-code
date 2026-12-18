@@ -21,7 +21,7 @@ import { execFile } from "node:child_process";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { READ_GIT_ENV, readGit } from "../sandbox/own-git.ts";
+import { READ_GIT_ENV, withReadGit } from "../sandbox/own-git.ts";
 import type { SessionHooks } from "./session-hooks.ts";
 
 export type WorktreeHooks = Pick<SessionHooks, "worktreeCreate">;
@@ -73,15 +73,19 @@ async function refusal(
 }
 
 /** The repository's top folder for `cwd`, or null when it is not in a git repository. */
-async function repositoryTop(cwd: string): Promise<string | null> {
-  const { file, args } = await readGit(["rev-parse", "--show-toplevel"]);
+function repositoryTop(cwd: string): Promise<string | null> {
   const env = { ...process.env, ...READ_GIT_ENV };
-  return new Promise((resolve) => {
-    execFile(file, args, { cwd, env, timeout: 30_000 }, (error, out) => {
-      const top = String(out ?? "").trim();
-      resolve(error || top === "" ? null : top);
-    });
-  });
+  return withReadGit(
+    ["rev-parse", "--show-toplevel"],
+    cwd,
+    ({ file, args }) =>
+      new Promise((resolve) => {
+        execFile(file, args, { cwd, env, timeout: 30_000 }, (error, out) => {
+          const top = String(out ?? "").trim();
+          resolve(error || top === "" ? null : top);
+        });
+      }),
+  );
 }
 
 /** `raw` as the worktree's absolute path; throws with a sentence naming what was refused. */

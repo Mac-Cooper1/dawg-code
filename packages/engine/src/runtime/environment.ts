@@ -8,7 +8,7 @@
 import { execFile } from "node:child_process";
 import { release, type } from "node:os";
 import type { SessionEnvironment } from "../contracts/prompt.ts";
-import { READ_GIT_ENV, readGit } from "../sandbox/own-git.ts";
+import { READ_GIT_ENV, withReadGit } from "../sandbox/own-git.ts";
 import { localDate } from "./known.ts";
 
 export interface EnvironmentInput {
@@ -27,7 +27,13 @@ const GIT_TIMEOUT_MS = 5_000;
 const MAX_STATUS_CHARS = 2_000;
 const RECENT_COMMITS = 5;
 
-function run(command: string, args: string[], cwd: string): Promise<string | null> {
+interface Ran {
+  /** Null when it failed or took too long. */
+  out: string | null;
+  said: string;
+}
+
+function run(command: string, args: string[], cwd: string): Promise<Ran> {
   return new Promise((resolve) => {
     execFile(
       command,
@@ -39,37 +45,40 @@ function run(command: string, args: string[], cwd: string): Promise<string | nul
         env: { ...process.env, ...READ_GIT_ENV, LC_ALL: "C" },
         windowsHide: true,
       },
-      (error, stdout) => resolve(error ? null : stdout),
+      (error, stdout, stderr) => resolve({ out: error ? null : stdout, said: stderr }),
     );
   });
 }
 
 async function osVersion(): Promise<string> {
   if (process.platform === "darwin") {
-    const version = (await run("sw_vers", ["-productVersion"], "/"))?.trim();
+    const version = (await run("sw_vers", ["-productVersion"], "/")).out?.trim();
     if (version) return `macOS ${version}`;
   }
   return `${type()} ${release()}`;
 }
 
-async function git(args: string[], cwd: string): Promise<string | null> {
-  const command = await readGit(args);
-  return run(command.file, command.args, cwd);
+function git(args: string[], cwd: string): Promise<Ran> {
+  return withReadGit(args, cwd, (command) => run(command.file, command.args, cwd));
 }
 
 async function gitFacts(cwd: string): Promise<SessionEnvironment["git"]> {
-  const inside = (await git(["rev-parse", "--is-inside-work-tree"], cwd))?.trim();
+  const inside = (await git(["rev-parse", "--is-inside-work-tree"], cwd)).out?.trim();
   if (inside !== "true") return null;
-  const [branchOut, statusOut, logOut] = await Promise.all([
+  const [branchOut, status, logOut] = await Promise.all([
     git(["rev-parse", "--abbrev-ref", "HEAD"], cwd),
     git(["status", "--porcelain=v1", "--untracked-files=normal"], cwd),
     git(["log", "--oneline", "--no-decorate", "-n", String(RECENT_COMMITS)], cwd),
   ]);
-  const branch = branchOut?.trim() ?? "";
+  const branch = branchOut.out?.trim() ?? "";
+  // A filter that could not do its work here leaves git to compare the file as it is.
+  const statusProblem =
+    status.out === null ? "failed" : /\bexternal filter\b/.test(status.said) ? "filter" : null;
   return {
     branch: branch === "" || branch === "HEAD" ? null : branch,
-    status: capLines(statusOut?.replace(/\s+$/, "") ?? "", MAX_STATUS_CHARS),
-    recentCommits: logOut?.replace(/\s+$/, "") ?? "",
+    status: capLines(status.out?.replace(/\s+$/, "") ?? "", MAX_STATUS_CHARS),
+    ...(statusProblem === null ? {} : { statusProblem }),
+    recentCommits: logOut.out?.replace(/\s+$/, "") ?? "",
   };
 }
 

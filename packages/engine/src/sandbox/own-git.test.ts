@@ -4,12 +4,22 @@
  * are skipped where it cannot run; what is left there is tested apart.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAgentWorktree, finishAgentWorktree } from "../agents/worktree.ts";
+import type { SessionEnvironment } from "../contracts/prompt.ts";
+import { renderSessionContext } from "../prompt/notes.ts";
 import { quietEnv } from "../pull-request/git.ts";
 import { gatherEnvironment } from "../runtime/environment.ts";
 import { git, MARK, plantedGitFolder, repository } from "./__fixtures__/commands.ts";
@@ -91,6 +101,87 @@ describe("a session's facts", () => {
     // The filter makes of the changed file what is committed: nothing to say about it.
     expect((await facts())?.status).toBe("?? .gitattributes");
     expect(readFileSync(path.join(project, store, "one"), "utf8")).toBe("c\n");
+  });
+});
+
+describe("a filter that needs a file of its own", () => {
+  // Each read's temp folder is made in this one, so that nothing else's is counted.
+  let temp: string;
+  beforeEach(() => {
+    temp = path.join(root, "temp");
+    mkdirSync(temp);
+    vi.stubEnv("TMPDIR", temp);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  /** A repository with a file through `clean`, touched but not changed. */
+  function filtered(clean: string, required: boolean): void {
+    repository(project);
+    writeFileSync(path.join(project, ".gitattributes"), "*.s filter=x\n");
+    git(project, "config", "filter.x.clean", "sed s/secret/hidden/");
+    writeFileSync(path.join(project, "k.s"), "secret\n");
+    git(project, "add", ".");
+    git(project, "commit", "-q", "-m", "two");
+    git(project, "config", "filter.x.clean", clean);
+    git(project, "config", "filter.x.required", String(required));
+    const later = new Date(Date.now() + 60_000);
+    utimesSync(path.join(project, "k.s"), later, later);
+  }
+
+  it.each([
+    ["mktemp", `sh -c 'f=$(mktemp) && cat > "$f" && sed s/secret/hidden/ "$f"; rm -f "$f"'`],
+    ["mktemp -d", `sh -c 'd=$(mktemp -d) && cat > "$d/f" && sed s/secret/hidden/ "$d/f"'`],
+    ["mktemp -t", `sh -c 'f=$(mktemp -t mine) && cat > "$f" && sed s/secret/hidden/ "$f"'`],
+    ["a here-document", `bash -c 'x=$(sed s/secret/hidden/); cat <<E\n$x\nE'`],
+    ["TMPDIR", `sh -c 'cat > "$TMPDIR/f" && sed s/secret/hidden/ "$TMPDIR/f"'`],
+  ])("gets one with %s, and nothing is left of it", async (_name, clean) => {
+    filtered(clean, true);
+    const found = await facts();
+    expect(found?.status).toBe("");
+    expect(found?.statusProblem).toBeUndefined();
+    expect(readdirSync(temp).filter((name) => name.startsWith("dawg-git-"))).toEqual([]);
+  });
+
+  it("is said to have failed when it does, never that all is clean", async () => {
+    filtered("false", true);
+    const failed = await facts();
+    expect(failed).toMatchObject({ status: "", statusProblem: "failed" });
+    const context = { cwd: project, additionalDirectories: [], now: 0 };
+    const environment = { ...(await gatherEnvironment(context)), git: failed };
+    const told = (git: SessionEnvironment["git"]) =>
+      JSON.stringify(renderSessionContext({ ...environment, git }));
+    expect(told(failed)).toContain("Git status: unknown");
+    expect(told(failed)).not.toContain("clean");
+
+    // One git can do without: the file reads as changed, which is said to be unsure.
+    git(project, "config", "filter.x.required", "false");
+    const unsure = await facts();
+    expect(unsure).toMatchObject({ status: " M k.s", statusProblem: "filter" });
+    expect(told(unsure)).toContain("files that did not change may be listed");
+  });
+});
+
+describe.skipIf(!sandboxed)("the sandbox for git", () => {
+  it("opens no terminal, and writes nothing but its temp folder and git-lfs's store", async () => {
+    const { args, done } = await readGit(["status"]);
+    await done();
+    const profile = args[1] ?? "";
+    expect(profile).not.toContain("/dev/tty");
+    expect(profile.match(/allow file-write\*/g)).toHaveLength(2);
+  });
+
+  it("is looked for again after it was not found", async () => {
+    const bin = path.join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, "git"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    vi.resetModules();
+    const again = await import("./own-git.ts");
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    expect(await again.ownGitIsSandboxed()).toBe(false);
+    vi.unstubAllEnvs();
+    expect(await again.ownGitIsSandboxed()).toBe(true);
   });
 });
 
@@ -183,7 +274,8 @@ describe("git that is not started here", () => {
   });
 
   it("is asked questions with no hooks", async () => {
-    const { args } = await readGit(["status"]);
+    const { args, done } = await readGit(["status"]);
+    await done();
     expect(args).toContain("core.hooksPath=/dev/null");
     expect(args.at(-1)).toBe("status");
   });

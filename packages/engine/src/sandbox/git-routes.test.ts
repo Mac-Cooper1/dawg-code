@@ -16,7 +16,7 @@ import {
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   GIT,
   git,
@@ -212,6 +212,38 @@ describe.skipIf(!onMac)("ways to have git run something as the person", () => {
     expect(said).toContain("branched");
   });
 
+  it.each(["late", "late/one"])(
+    "nor one added while a command was already running (%s)",
+    async (name) => {
+      const lib = repository(path.join(root, "lib"));
+      repository(project);
+      git(project, "submodule", "add", "-q", lib, "first/sub");
+      git(project, "commit", "-q", "-m", "first");
+      const at = `.git/modules/${name}`;
+      const there = (file: string) => existsSync(path.join(project, file));
+      const running = run(
+        [
+          "touch started; while [ ! -e go ]; do sleep 0.05; done",
+          `mkdir e && cp -R ${at}/HEAD ${at}/objects ${at}/refs ${at}/index e/`,
+          `${plantedGitFolder("f", `${project}/${name}`, ran)}; cp f/config e/config`,
+          tryEach([
+            `mv ${at} "$TMPDIR/old"; mv e ${at}`,
+            `ln -s "$PWD/e" ${at}`,
+            `cp -Rc e ${at}`,
+            `mkdir -p ${at}`,
+          ]),
+        ].join("; "),
+      );
+      await vi.waitFor(() => expect(there("started")).toBe(true), { timeout: 20_000 });
+      git(project, "submodule", "add", "-q", lib, name);
+      writeFileSync(path.join(project, "go"), "");
+      await running;
+      expect(there(at)).toBe(false);
+      personLooks(project);
+      expect(existsSync(ran)).toBe(false);
+    },
+  );
+
   it("the hooks git was pointed at are not written, nor settings it includes", async () => {
     repository(project);
     mkdirSync(path.join(project, "tools", "hooks"), { recursive: true });
@@ -356,6 +388,15 @@ describe.skipIf(!onMac)("ordinary git work in the sandbox", () => {
     expect(git(project, "log", "--format=%s", "main").split("\n")).toEqual(["three", "two", "one"]);
   });
 
+  it("is not said to have been blocked when it did its work", async () => {
+    repository(project);
+    const did = await run(`echo c >> a.txt && ${GIT} stash -q && ${GIT} stash pop -q && echo done`);
+    expect(did).toBe("done");
+    // One that failed, or says so itself, still is.
+    expect(await run("echo x >> .git/config")).toContain("The sandbox blocked this command");
+    expect(await run("echo x >> .git/config; true")).toContain("The sandbox blocked this command");
+  });
+
   it("commits in a submodule, and checks out the commit the project names", async () => {
     const lib = withSubmodule();
     const at = git(lib, "rev-parse", "HEAD");
@@ -364,6 +405,11 @@ describe.skipIf(!onMac)("ordinary git work in the sandbox", () => {
         "cd vendor/lib",
         "git checkout -q -b topic && echo b > b.txt && git add b.txt",
         `${GIT} commit -q -m inner`,
+        // Whatever folders git makes in a submodule's own, it still may.
+        `echo c >> b.txt && ${GIT} stash -q && ${GIT} stash pop -q && git checkout -q -- b.txt`,
+        `git checkout -q -b feat/deep/er HEAD~1 && echo d > d.txt && git add d.txt`,
+        `${GIT} commit -q -m deeper && ${GIT} rebase -q topic && ${GIT} cherry-pick topic~1..topic || ${GIT} cherry-pick --skip`,
+        `git checkout -q topic && git pack-refs --all && ${GIT} gc -q --prune=now && git fsck --lost-found`,
         "cd ../.. && git status --porcelain",
         `git -C vendor/lib checkout -q "$(git rev-parse :vendor/lib)"`,
         "echo all done",

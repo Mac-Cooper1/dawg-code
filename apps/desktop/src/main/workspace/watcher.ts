@@ -31,12 +31,19 @@ export const watchRecursive: WatchFactory = (dir, onEvent, onError) => {
 /** Folders whose changes the panes never show. */
 const NOISE_SEGMENTS = new Set([".git", "node_modules", ".DS_Store"]);
 
+/**
+ * What a Mac's bash keeps a here-document in for a moment when it may write nowhere else, as in the
+ * sandbox dawg-code's own git runs its filters in (@dawg/engine/own-git). Looking at the changes can
+ * make one, so it is no reason to look again.
+ */
+const HERE_DOCUMENT = /^sh-thd-\d+$/;
+
 /** True for changes inside `.git`, `node_modules`, Finder's files and other sessions' worktrees. */
 export function isNoise(relative: string): boolean {
   const segments = relative.split(path.sep);
   for (let i = 0; i < segments.length; i++) {
     const segment = segments[i] ?? "";
-    if (NOISE_SEGMENTS.has(segment)) return true;
+    if (NOISE_SEGMENTS.has(segment) || HERE_DOCUMENT.test(segment)) return true;
     if (segment === ".dawg" && segments[i + 1] === "worktrees" && segments.length > i + 2) {
       return true;
     }

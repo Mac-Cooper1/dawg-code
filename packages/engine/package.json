@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./own-git": "./src/sandbox/own-git.ts"
+    "./own-git": "./src/sandbox/own-git.ts",
+    "./worktree-exclude": "./src/agents/worktree-exclude.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

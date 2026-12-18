@@ -644,8 +644,13 @@ export class SessionSandbox {
     const s = this.settings();
     const hosts = this.#hostsFor.get(input.commandId) ?? { allowed: [], pending: [] };
     this.#hostsFor.delete(input.commandId);
+    const refused = /operation not permitted|permission denied|read-only file system/i.test(
+      input.output,
+    );
+    const lines = this.#options.host.violations(input.commandId);
     let blocked = describeViolations(
-      this.#options.host.violations(input.commandId),
+      // `git stash` tries to remove `.git` on its way, and goes on when it cannot: not news.
+      refused ? lines : lines.filter((line) => !/ file-write-unlink \/.*\/\.git$/.test(line)),
       input.commandText,
       s.ignoreViolations,
     );
@@ -654,10 +659,13 @@ export class SessionSandbox {
     if (blocked.length === 0) blocked = refusedInOutput(input.output);
     const display: CommandSandbox = { placement: "inside", reason: null, blocked };
     const notes: string[] = [];
-    const permissionError = /operation not permitted|permission denied|read-only file system/i;
-    if (blocked.length === 0 && !(input.failed && permissionError.test(input.output))) {
-      return { display, notes };
-    }
+    // The card lists what was refused; the model is told when it can matter: the command failed, its
+    // output says that something was refused, or a host was (a page that says so is no failure to
+    // curl). (Sandbox review: one that did its work was said to have been blocked.)
+    const unreached = blocked.some((line) => line.startsWith("Connecting to "));
+    const matters =
+      blocked.length === 0 ? input.failed && refused : input.failed || refused || unreached;
+    if (!matters) return { display, notes };
     const domains = hosts.allowed;
     let limits = `Sandboxed commands may write only in the working directories and $TMPDIR, apart from files that can make code run there (git's settings and hooks, a new .git, tool settings), and reach only ${
       domains.length === 0 ? "no hosts at all" : `these hosts: ${domains.join(", ")}`

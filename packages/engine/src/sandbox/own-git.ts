@@ -5,12 +5,13 @@
  * `core.fsmonitor` and clean filters on a plain `git status`, hooks on a checkout. A sandboxed
  * command that got such settings in front of git would have them run as the person.
  *
- * - **Reading** (`readGit`) runs in a sandbox of its own on macOS, whether or not the command
- *   sandbox is on: everything is refused but reading files, starting programs and git-lfs's own
- *   storage. No writing, no network, no system service to ask for either. So a clean filter the
- *   person set up (git-lfs) still works, and one that was planted can do nothing. It is a profile of
- *   dawg's own, not the command sandbox: that one lets its programs write the project, needs its
- *   proxy running, and the app's main process has none.
+ * - **Reading** (`withReadGit`) runs in a sandbox of its own on macOS, whether or not the command
+ *   sandbox is on: everything is refused but reading files, starting programs, git-lfs's own
+ *   storage and a temp folder made for that one read. No other writing, no network, no system
+ *   service to ask for either. So a clean filter the person set up (git-lfs, a script) still works,
+ *   and one that was planted can do nothing. It is a profile of dawg's own, not the command sandbox:
+ *   that one lets its programs write the project, needs its proxy running, and the app's main
+ *   process has none.
  * - **Changing** (`changeGit`): a worktree made or removed. With `within`, the same sandbox with
  *   those folders open to writing and the repository's settings and hooks closed: for what starts by
  *   itself while the command sandbox is on (an agent's worktree). Without it, git runs as the
@@ -26,6 +27,8 @@
  */
 import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
@@ -59,7 +62,7 @@ const READ_PROFILE = [
   "(allow process-info* (target same-sandbox))",
   "(allow signal (target same-sandbox))",
   "(allow file-read* sysctl-read)",
-  '(allow file-write-data file-ioctl (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
+  '(allow file-write-data file-ioctl (literal "/dev/null") (literal "/dev/dtracehelper"))',
   // git-lfs's clean filter keeps the file it read in its own store, which holds nothing that runs.
   String.raw`(allow file-write* (regex "/\\.git/(modules/.+/)?lfs(/.*)?$"))`,
 ].join("\n");
@@ -104,8 +107,13 @@ function answer(file: string, args: readonly string[]): Promise<string | null> {
   });
 }
 
+/** The search going on, or the one that found git. One that did not is not kept: see `find`. */
 let found: Promise<string | null> | null = null;
 
+/**
+ * The git to run inside the sandbox, or null when it did not run there: for good where there is no
+ * sandbox, for now when this process is in one already or the machine was too busy to answer.
+ */
 async function find(): Promise<string | null> {
   if (process.platform !== "darwin" || !existsSync(SANDBOX_EXEC)) return null;
   const folder = (await answer("git", ["--exec-path"]))?.trim() ?? "";
@@ -116,20 +124,18 @@ async function find(): Promise<string | null> {
 }
 
 /**
- * The git to run inside the sandbox, or null where it cannot run. On a Mac `/usr/bin/git` only
- * looks up the developer tools' git, and complains in a sandbox that it cannot note where it was;
- * the one in git's own program folder is asked for once and run directly. Tried once, too: an
- * already sandboxed process cannot start a sandbox.
+ * `find`, asked once while it finds git. On a Mac `/usr/bin/git` only looks up the developer tools'
+ * git, and complains in a sandbox that it cannot note where it was; the one in git's own program
+ * folder is asked for and run directly.
  */
 async function sandboxedGit(): Promise<string | null> {
   found ??= find();
-  const git = await found;
+  const asked = found;
+  const git = await asked;
   // An upgrade (Homebrew's) puts git in another folder while the app is open.
-  if (git?.startsWith("/") === true && !existsSync(git)) {
-    found = find();
-    return found;
-  }
-  return git;
+  const gone = git?.startsWith("/") === true && !existsSync(git);
+  if ((git === null || gone) && found === asked) found = null;
+  return gone ? sandboxedGit() : git;
 }
 
 /** Whether dawg-code's own git runs in its sandbox here (for tests, and the docs' claim). */
@@ -137,11 +143,89 @@ export async function ownGitIsSandboxed(): Promise<boolean> {
   return (await sandboxedGit()) !== null;
 }
 
-/** Git asked a question: `args` as they would follow `git`. Use with `READ_GIT_ENV`. */
-export async function readGit(args: readonly string[]): Promise<GitCommand> {
+/** A git command, with what to call once it has ended: its temp folder goes then. */
+export interface RunOnce extends GitCommand {
+  done(): Promise<void>;
+}
+
+/**
+ * Without a name to make one from, a Mac's `mktemp` takes the person's temp folder whatever TMPDIR
+ * says, and that folder holds other programs' files. This one, first on a read's PATH, takes TMPDIR.
+ */
+const MKTEMP = `#!/bin/sh
+flags= prefix=tmp
+while getopts dqut:p: o; do
+  case $o in
+    t) prefix=$OPTARG ;;
+    p) exec /usr/bin/mktemp "$@" ;;
+    *) flags="$flags -$o" ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ $# -gt 0 ] && exec /usr/bin/mktemp $flags "$@"
+exec /usr/bin/mktemp $flags "$TMPDIR/$prefix.XXXXXXXXXX"
+`;
+
+const nothing = async () => {};
+
+/** `git` in the sandbox `profile` describes, with a temp folder of this one command's own. */
+async function inSandbox(git: string, profile: string, args: readonly string[]): Promise<RunOnce> {
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), "dawg-git-")));
+  const bin = path.join(dir, "bin");
+  await mkdir(bin);
+  await writeFile(path.join(bin, "mktemp"), MKTEMP, { mode: 0o755 });
+  const temp = path.join(dir, "tmp");
+  await mkdir(temp);
+  const env = [`TMPDIR=${temp}`, `TMPPREFIX=${temp}/zsh`, `PATH=${bin}:${process.env.PATH ?? ""}`];
+  const open = `${profile}\n(allow file-write* (subpath ${quoted(temp)}))`;
+  return {
+    file: SANDBOX_EXEC,
+    args: ["-p", open, "/usr/bin/env", ...env, git, ...args],
+    // What a filter left running may still be writing there.
+    done: () => rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {}),
+  };
+}
+
+/**
+ * Where git starts the filters of the repository `cwd` is in, for one thing they may write there: a
+ * Mac's bash (3.2) keeps a here-document in `/var/tmp`, whatever TMPDIR says, or, when it may not,
+ * in the folder it runs in, for the moment it takes to open it. `/var/tmp` holds other programs'
+ * here-documents, which a planted filter could write into; a project is the commands' to write
+ * anyway. (The app's file watcher leaves these names out.)
+ */
+function hereDocumentsIn(cwd: string): string {
+  let top = real(cwd);
+  while (!existsSync(path.join(top, ".git"))) {
+    if (path.dirname(top) === top) return "";
+    top = path.dirname(top);
+  }
+  const at = top.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return `\n(allow file-write* (regex ${quoted(`^${at}/sh-thd-[0-9]+$`)}))`;
+}
+
+/**
+ * Git asked a question in `cwd`: `args` as they would follow `git`. Run with `READ_GIT_ENV`, then
+ * `done()`: `withReadGit` does that.
+ */
+export async function readGit(args: readonly string[], cwd?: string): Promise<RunOnce> {
   const git = await sandboxedGit();
-  if (git === null) return { file: "git", args: [...READING, ...args] };
-  return { file: SANDBOX_EXEC, args: ["-p", READ_PROFILE, git, ...READING, ...args] };
+  if (git === null) return { file: "git", args: [...READING, ...args], done: nothing };
+  const profile = READ_PROFILE + (cwd === undefined ? "" : hereDocumentsIn(cwd));
+  return inSandbox(git, profile, [...READING, ...args]);
+}
+
+/** Asks git a question in `cwd` by way of `run`, and clears up after it. */
+export async function withReadGit<T>(
+  args: readonly string[],
+  cwd: string,
+  run: (command: GitCommand) => Promise<T>,
+): Promise<T> {
+  const command = await readGit(args, cwd);
+  try {
+    return await run(command);
+  } finally {
+    await command.done();
+  }
 }
 
 export interface ChangeWithin {
@@ -151,16 +235,18 @@ export interface ChangeWithin {
   commonDir: string;
 }
 
-/** Git asked to change something: see above for what `within` is for. */
+/** Git asked to change something: see above for what `within` is for. Call `done()` after. */
 export async function changeGit(
   args: readonly string[],
   within: ChangeWithin | null,
-): Promise<GitCommand> {
-  if (within === null) return { file: "git", args: [...ALWAYS, ...args] };
+): Promise<RunOnce> {
+  if (within === null) return { file: "git", args: [...ALWAYS, ...args], done: nothing };
   const git = await sandboxedGit();
   // Nobody asked for this one, and it cannot be held: no hook runs.
-  if (git === null) return { file: "git", args: [...ALWAYS, ...NO_HOOKS, ...args] };
-  return { file: SANDBOX_EXEC, args: ["-p", changeProfile(within), git, ...ALWAYS, ...args] };
+  if (git === null) {
+    return { file: "git", args: [...ALWAYS, ...NO_HOOKS, ...args], done: nothing };
+  }
+  return inSandbox(git, changeProfile(within), [...ALWAYS, ...args]);
 }
 
 /**

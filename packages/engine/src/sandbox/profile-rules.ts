@@ -23,9 +23,9 @@
  *   is judged as a deletion too. `.git/refs` and `.git/objects` can.)
  * - **Submodules' folders** (`.git/modules/<name>`, with any slashes in the name): no new folder is
  *   made beside them, so none is swapped for another or made ready for a later `git submodule update
- *   --init`, and their settings and hooks are not made or written. A branch has the same names in
- *   `refs` and `logs`, so what is below one of those is left out; the settings of a submodule with
- *   such a name are ordinary entries (git-places.ts).
+ *   --init`, nor one added while the command runs, and their settings and hooks are not made or
+ *   written. A branch has the same names in `refs` and `logs`, so what is below one of those is left
+ *   out; the settings of a submodule with such a name are ordinary entries (git-places.ts).
  * - **Worktrees' folders** (`.git/worktrees/<name>`) are not made. In the ones there, `commondir` and
  *   `config.worktree` say where git finds settings and hooks, and without a `commondir` the folder's
  *   own `config` and `hooks` would count: none of the four is made or written. All can be deleted, as
@@ -73,6 +73,29 @@ const all = (...filters: string[]) =>
 /** What sends git somewhere, in a submodule's or a worktree's folder. */
 const SETTINGS = "(config|config\\.worktree|commondir|hooks)";
 
+/**
+ * The folders git and its tools make in a git folder. A submodule added while a command runs has its
+ * folder where the command's profile knows of none, and one with a slash in its name is not right in
+ * `modules`: no folder, and no link, is made below a first one under any other name than these.
+ */
+const GIT_FOLDERS = [
+  "objects",
+  "refs",
+  "logs",
+  "info",
+  "branches",
+  "lfs",
+  "annex",
+  "reftable",
+  "rr-cache",
+  "rebase-merge",
+  "rebase-apply",
+  "sequencer",
+  "lost-found",
+  "NOTES_MERGE_WORKTREE",
+  "filter-repo",
+].join("|");
+
 /** The longest pattern: the runtime keeps its own well under what sandbox-exec takes (1,025 bytes). */
 const MAX_PATTERN_BYTES = 900;
 
@@ -85,6 +108,12 @@ function belowGit(git: string, elsewhere: readonly string[]): string[] {
     all(regex(`${git}/worktrees/[^/]+/(${SETTINGS}|modules)$`), ...elsewhere),
     all(regex(`${modules}/(.+/)?${SETTINGS}(/.*)?$`), notRefs, ...elsewhere),
     all(regex(`${modules}/.+/modules$`), notRefs, ...elsewhere),
+    all(
+      regex(`${modules}/[^/]+/.+$`),
+      not("(vnode-type REGULAR-FILE)"),
+      not(regex(`${modules}/[^/]+/(.*/)?(${GIT_FOLDERS})(/.*)?$`)),
+      ...elsewhere,
+    ),
   ];
 }
 

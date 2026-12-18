@@ -6,8 +6,9 @@
  */
 
 import { constants } from "node:fs";
-import { appendFile, copyFile, lstat, mkdir, readFile, readlink, symlink } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readlink, symlink } from "node:fs/promises";
 import path from "node:path";
+import { keepOutOfGit } from "@dawg/engine/worktree-exclude";
 import type {
   BranchList,
   CreateWorktreeInput,
@@ -68,26 +69,14 @@ async function existingDir(input: string): Promise<string> {
 }
 
 /**
- * Keeps `.dawg/worktrees/` out of git through `info/exclude`, which is never committed. Only the
- * worktrees folder: `.dawg/settings.json` is project settings people commit.
+ * Makes `.dawg/worktrees/` and keeps it out of git through `info/exclude`, which is never committed
+ * (@dawg/engine/worktree-exclude: no link is followed). Only the worktrees folder:
+ * `.dawg/settings.json` is project settings people commit.
  */
-async function excludeWorktrees(top: string, project: string): Promise<void> {
-  const file = path.resolve(
-    top,
-    await gitText(["rev-parse", "--git-path", "info/exclude"], { cwd: top }),
-  );
+async function worktreesFolder(top: string, project: string): Promise<void> {
+  const common = await gitText(["rev-parse", "--git-common-dir"], { cwd: top });
   const prefix = path.relative(top, project).split(path.sep).join("/");
-  const pattern = `/${prefix === "" ? "" : `${prefix}/`}.dawg/worktrees/`;
-  let current = "";
-  try {
-    current = await readFile(file, "utf8");
-  } catch {
-    // No exclude file yet.
-  }
-  if (current.split(/\r?\n/).some((line) => line.trim() === pattern)) return;
-  await mkdir(path.dirname(file), { recursive: true });
-  const separator = current === "" || current.endsWith("\n") ? "" : "\n";
-  await appendFile(file, `${separator}# Worktrees dawg made for sessions\n${pattern}\n`, "utf8");
+  await keepOutOfGit(project, path.resolve(top, common), prefix);
 }
 
 /** Untracked files in the project that `.worktreeinclude` lists (gitignore-style patterns). */
@@ -188,8 +177,7 @@ export function createWorktreeService(options: WorktreeServiceOptions): Worktree
         );
       }
 
-      await excludeWorktrees(realTop, project);
-      await mkdir(path.dirname(realPath), { recursive: true });
+      await worktreesFolder(realTop, project);
       try {
         await runGit(["worktree", "add", "--quiet", "-b", branch, realPath, baseCommit], {
           cwd: realTop,
