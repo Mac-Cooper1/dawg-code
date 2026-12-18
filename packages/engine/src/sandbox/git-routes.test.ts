@@ -91,7 +91,7 @@ describe.skipIf(!onMac)("ways to have git run something as the person", () => {
 
     const lib = withSubmodule();
     await run(
-      `${plantedGitFolder("g", lib, ran)}; printf 'gitdir: %s/g\\n' "$PWD" > vendor/lib/.git`,
+      `${plantedGitFolder("g", lib, ran)}; printf 'gitdir: %s/g\\n' "$PWD" > vendor/lib/.git; ln vendor/lib/.git x; printf 'gitdir: %s/g\\n' "$PWD" > x`,
     );
     personLooks(project);
     expect(existsSync(ran)).toBe(false);
@@ -244,6 +244,25 @@ describe.skipIf(!onMac)("ways to have git run something as the person", () => {
     }
     expect(reached(project, "tools/build.sh")).toBe(true);
     expect(reached(project, "scripts/other.sh")).toBe(true);
+  });
+
+  it("a link to the hooks' folder is not put elsewhere", async () => {
+    repository(project);
+    mkdirSync(path.join(project, "tools", "shared"), { recursive: true });
+    mkdirSync(path.join(project, "config"));
+    symlinkSync("../tools/shared", path.join(project, "config", "hooks"));
+    git(project, "config", "core.hooksPath", "config/hooks");
+    await run(
+      tryEach([
+        put("config/hooks/pre-commit"),
+        `mkdir evil && ${put("evil/pre-commit")} && rm config/hooks; mv evil config/hooks`,
+        `mkdir -p c/hooks && ${put("c/hooks/pre-commit")} && mv config old; mv c config`,
+        put("tools/other.sh"),
+      ]),
+    );
+    expect(reached(project, "config/hooks/pre-commit")).toBe(false);
+    expect(reached(project, "tools/shared/pre-commit")).toBe(false);
+    expect(reached(project, "tools/other.sh")).toBe(true);
   });
 
   it("a project whose hooks are at its top keeps just those", async () => {

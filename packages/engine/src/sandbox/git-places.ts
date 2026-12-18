@@ -44,10 +44,18 @@ export interface GitPlaces {
   holders: string[];
   /** Folders of submodules that could not be walked whole: nothing in them is written. */
   closed: string[];
+  /** Names on the way to one of `readOnly` through a link in the project: not made anew. */
+  names: string[];
 }
 
 /** The places of a folder that is in no repository, or whose repositories nothing is kept of. */
-export const NO_GIT: GitPlaces = { readOnly: [], folders: [], holders: [], closed: [] };
+export const NO_GIT: GitPlaces = {
+  readOnly: [],
+  folders: [],
+  holders: [],
+  closed: [],
+  names: [],
+};
 
 type Kind = "folder" | "file" | "link" | null;
 
@@ -252,7 +260,7 @@ export async function gitPlaces(
 ): Promise<GitPlaces> {
   const git = await gitFolderOf(dir);
   if (git === null) return NO_GIT;
-  const places: GitPlaces = { readOnly: [], folders: [], holders: [], closed: [] };
+  const places: GitPlaces = { ...NO_GIT, readOnly: [], holders: [], closed: [] };
 
   const shared = await pathIn(path.join(git.folder, "commondir"));
   const common = shared === null ? git.folder : await realOf(path.resolve(git.folder, shared));
@@ -276,6 +284,19 @@ export async function gitPlaces(
   }
   const hookFolders = folders.map((folder) => path.join(folder, "hooks"));
 
+  // A path the settings name, where it really is. Through a link, the link could be put elsewhere:
+  // its name and those above it are kept too. (The runtime keeps those above an ordinary one.)
+  const names = new Set<string>();
+  const led = async (named: string): Promise<string> => {
+    const real = (await realOf(named)) ?? named;
+    if (real !== named) {
+      for (let at = named; inside(at) && path.dirname(at) !== at; at = path.dirname(at)) {
+        if (at !== dir) names.add(at);
+      }
+    }
+    return real;
+  };
+
   // Where git works from, and what a relative path in its settings is from.
   const base = git.top ?? git.folder;
   let hooksPath: string | null = null;
@@ -284,14 +305,13 @@ export async function gitPlaces(
     if (inside(file)) readOnly.add(file);
     if (/^include(?:if\..*)?\.path$/s.test(key) && value !== "") {
       // Listed whether it is there yet or not: a command could make it.
-      const included = expanded(value, path.dirname(from));
+      const included = await led(expanded(value, path.dirname(from)));
       if (inside(included)) readOnly.add(included);
     }
     if (key === "core.hookspath") hooksPath = value;
   }
   if (hooksPath !== null && hooksPath !== "") {
-    const named = expanded(hooksPath, base);
-    const hooks = (await realOf(named)) ?? named;
+    const hooks = await led(expanded(hooksPath, base));
     // The working directory itself, or a folder above it: only the names git would run.
     if (isWithin(diskFolded(dir), diskFolded(hooks)))
       for (const name of HOOK_NAMES) readOnly.add(path.join(hooks, name));
@@ -302,5 +322,6 @@ export async function gitPlaces(
     for (const script of await linkedHooks(hooks)) if (inside(script)) readOnly.add(script);
   }
   places.readOnly = [...readOnly];
+  places.names = [...names];
   return places;
 }

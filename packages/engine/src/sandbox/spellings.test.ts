@@ -230,6 +230,20 @@ describe.skipIf(!onMac)("protected names on this Mac", () => {
     expect(reached(home, `work/.da${ZWNJ}wg/settings.json`)).toBe(false);
     expect(reached(home, "work/repo/.git/hooks/pre-commit")).toBe(true);
     expect(reached(home, "work/repo/.git/modules/m/config")).toBe(true);
+    // Whole repositories too: made, cloned (into its temp folder as well), with a worktree.
+    const said = await run(
+      [
+        "cd work && git init -q made && cd made",
+        `${GIT} commit -q --allow-empty -m one`,
+        "git config core.hooksPath hooks && git worktree add -q ../tree",
+        `cd .. && ${GIT} clone -q made copy && ${GIT} clone -q made "$TMPDIR/copy"`,
+        `mv "$TMPDIR/copy" moved && rm -rf copy && git -C moved log --format=%s`,
+        "echo all done",
+      ].join(" && "),
+      home,
+      options,
+    );
+    expect(said).toContain("one\nall done");
   });
 });
 

@@ -659,7 +659,7 @@ export class SessionSandbox {
       return { display, notes };
     }
     const domains = hosts.allowed;
-    let limits = `Sandboxed commands may write only in the working directories and $TMPDIR, and reach only ${
+    let limits = `Sandboxed commands may write only in the working directories and $TMPDIR, apart from files that can make code run there (git's settings and hooks, a new .git, tool settings), and reach only ${
       domains.length === 0 ? "no hosts at all" : `these hosts: ${domains.join(", ")}`
     }.`;
     if (hosts.pending.length > 0) {

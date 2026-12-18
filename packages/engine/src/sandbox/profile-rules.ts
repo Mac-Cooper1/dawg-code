@@ -149,7 +149,7 @@ export function protectedProfileRules(places: ProtectedPlaces, message: string):
       // A git folder by another name: a submodule's, or `git init --separate-git-dir`'s.
       if (path.basename(folder) !== ".git") put.push(...belowGit(`^${escapeRegex(folder)}`, []));
     }
-    put.push(...rightInside(git.holders), ...git.closed.map(subpath));
+    put.push(...rightInside(git.holders), ...git.closed.map(subpath), ...git.names.map(literal));
     if (!works) continue;
     const root = `^${escapeRegex(dir.replace(/\/+$/, ""))}/(.*/)?`;
     invisible.push(regex(`${root}${ONE_IGNORED}+\\.`));
