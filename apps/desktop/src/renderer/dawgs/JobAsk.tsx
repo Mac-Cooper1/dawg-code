@@ -196,7 +196,11 @@ function PendingJobAsk(props: JobAskCardProps & { ask: DawgJobAsk }) {
       : touched
         ? null
         : (ask.problems.name ?? null);
-  const general = refusal !== null && refusal.field !== "name" ? refusal.message : null;
+  // Review: why no job can be made now, until an answer says otherwise. The button stays, since
+  // the person may mend it and answer again.
+  const unread = ask.problems.jobs === undefined ? null : visibleText(ask.problems.jobs);
+  const general =
+    refusal === null ? unread : refusal.field === "name" ? null : visibleText(refusal.message);
   const nameNote = [
     ask.writtenOut.includes("name") ? WORDS.writtenOutHere : null,
     JOB_WORDS.nameNote,

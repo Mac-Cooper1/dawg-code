@@ -85,8 +85,12 @@ export const DawgJobAskSchema = z.object({
   writtenOut: z.array(z.enum(["name", "prompt"])),
   /** The job it would change, as it is now; null for a new one. */
   replaces: ReplacedJobSchema.nullable(),
-  /** What the engine would refuse as it stands, by field, in its words for the person. */
-  problems: z.object({ name: z.string().optional() }),
+  /**
+   * What the engine would refuse as it stands, in its words for the person: the name, at its field;
+   * review: `jobs`, why no job can be made at all now (the dawg's jobs file cannot be read). A yes
+   * is refused (`InvalidState`) and the request stays open until the person has mended the file.
+   */
+  problems: z.object({ name: z.string().optional(), jobs: z.string().optional() }),
 });
 export type DawgJobAsk = z.infer<typeof DawgJobAskSchema>;
 

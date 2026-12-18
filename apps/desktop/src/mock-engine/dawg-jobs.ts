@@ -163,6 +163,10 @@ function dayAt(time: number): string {
   return `${date.replace(",", "")} at ${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
+/** Why no job can be made while a dawg's jobs file cannot be read, in the engine's words. */
+const UNREAD =
+  "dawg-code's file of this dawg's jobs (jobs.json) is not used: it does not hold what dawg-code writes there. It may be a newer dawg-code's, so it is left as it is. No job can be made until you mend the file or remove it.";
+
 const refused = (message: string, field?: "name" | "cron"): never => {
   throw new RpcError(
     ErrorCodes.InvalidParams,
@@ -351,7 +355,8 @@ export class MockDawgJobs {
               prompt: replaced.prompt,
               mode: replaced.mode,
             },
-      problems: {},
+      // Asked for with "unread": as when the dawg's jobs file cannot be read.
+      problems: /\bunread\b/i.test(text) ? { jobs: UNREAD } : {},
     };
     session.emit("session.status", { ...WORKING, message: "Working" });
     const turnId = session.ids.fresh("turn");
@@ -440,6 +445,9 @@ export class MockDawgJobs {
       const name = answer.name.trim();
       const problem = nameProblem(name);
       if (problem !== null) refused(problem, "name");
+      if (ask.problems.jobs !== undefined) {
+        throw new RpcError(ErrorCodes.InvalidState, ask.problems.jobs);
+      }
       made = this.#make(session, ask, name);
     }
     session.emit("request.resolved", {

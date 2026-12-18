@@ -571,23 +571,14 @@ export class DawgJobs {
         }
       }
       const { next, last } = claimedRun(stored, now, this.#zone);
-      // Review: a time no run was left for is no firing: only its next time moves on.
-      const counted = left || failed !== null;
-      const moved: JobRecord = counted
-        ? {
-            ...next,
-            job: {
-              ...stored.job,
-              lastRunId: runId,
-              caughtUp: left && missed >= 2 ? { missed, at: now } : null,
-            },
-          }
-        : {
-            ...next,
-            fireCount: stored.fireCount,
-            lastFiredAt: stored.lastFiredAt,
-            job: stored.job,
-          };
+      // Review: a time no run was left for is no firing: only its next time moves on. One that
+      // could not be left is still the job's last, by the failed line the activity gets for it.
+      const caughtUp = left && missed >= 2 ? { missed, at: now } : null;
+      const moved: JobRecord = {
+        ...next,
+        ...(left ? {} : { fireCount: stored.fireCount, lastFiredAt: stored.lastFiredAt }),
+        job: left || failed !== null ? { ...stored.job, lastRunId: runId, caughtUp } : stored.job,
+      };
       const kept = last
         ? jobs.filter((one) => one.id !== stored.id)
         : jobs.map((one) => (one.id === stored.id ? moved : one));

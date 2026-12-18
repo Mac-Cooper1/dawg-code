@@ -1282,6 +1282,8 @@ const FIELD_NAMES = {
   tools: "Tools",
   skills: "Skills",
   picture: "Picture",
+  /** Milestone 15 (review): a job's card, when the dawg's jobs file cannot be read. */
+  jobs: "Jobs file",
 } as const;
 
 // ---------------------------------------------------------------------------------------------
@@ -1535,8 +1537,12 @@ export const JOBS = {
   /** Review: a new job never sets aside a jobs file that cannot be read. */
   jobsUnread: (name: string) =>
     `${name}'s jobs file cannot be read, so no job is made: it may be a newer dawg-code's. Its jobs are not run meanwhile. Mend the file, or remove it, first.`,
+  /** On the card, for the person: why no job can be made now, and what to do. */
+  unreadOnCard: (problem: string) =>
+    `${problem} It may be a newer dawg-code's, so it is left as it is. No job can be made until you mend the file or remove it.`,
+  /** To the dawg, which asked to change a job that cannot be looked up. */
   notWhileUnread: (problem: string) =>
-    `No job can be asked for while your jobs file cannot be read: ${problem} Tell the person: they mend or remove the file, then you can ask.`,
+    `Your jobs cannot be changed while your jobs file cannot be read: ${problem} Tell the person: they mend or remove the file, then you can ask.`,
   jobsFolder: (name: string) =>
     `${name}'s folder is a link, or not a folder of its own, so its jobs are not read or written.`,
 

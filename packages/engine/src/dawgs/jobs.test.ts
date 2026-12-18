@@ -6,7 +6,7 @@
  */
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { text, toolCall } from "@dawg/mock-model";
-import type { PermissionRequest } from "@dawg/protocol";
+import { DAWG_RUN_LIMITS, type PermissionRequest } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { type GateClock, realGateClock } from "../model/gate.ts";
 import type { LoggedEvent } from "../runtime/event-log.ts";
@@ -14,6 +14,7 @@ import type { SessionRuntime } from "../runtime/session.ts";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { MAIN, say } from "./__fixtures__/chats.ts";
 import { activityOf, reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
+import { checkJobAnswer } from "./job-tool.ts";
 import { jobRun, jobRunId, type NewJob } from "./jobs.ts";
 import { JOBS, RUNS } from "./words.ts";
 
@@ -361,6 +362,30 @@ describe.each([
     });
   });
 
+  it("counts no firing for a run the inbox had no room for, and says so (review)", async () => {
+    h = await startRuns({ sandbox });
+    await h.engine.runner.close();
+    const rex = await h.make();
+    const made = await h.engine.runner.jobs.make(rex, job({ cron: "0 * * * *" }));
+    for (let i = 0; i < DAWG_RUN_LIMITS.inboxMessages; i += 1) {
+      await h.engine.runner.inbox.leave(rex, "Wait here.", { cause: "send", from: null });
+    }
+    h.advanceClock(2 * HOUR);
+    await h.engine.runner.jobs.tick();
+    const [line] = await activityOf(h, rex);
+    expect(line).toMatchObject({
+      runId: jobRunId(rex, made),
+      report: { outcome: "failed", why: expect.stringContaining("could not be left") },
+    });
+    const [kept] = (await h.engine.runner.jobs.read(rex)).jobs;
+    expect(kept).toMatchObject({
+      fireCount: 0,
+      lastFiredAt: null,
+      job: { lastRunId: line?.runId, caughtUp: null },
+    });
+    expect(kept?.nextFireAt).toBeGreaterThan(h.engine.runner.jobs.now());
+  });
+
   describe("a jobs file dawg-code cannot read (review)", () => {
     it("is never set aside for a new job, nor fires, nor empties", async () => {
       h = await startRuns({ sandbox });
@@ -374,8 +399,22 @@ describe.each([
         text("I could not."),
       );
       const chat = await h.engine.chats.open(rex, MAIN);
-      await chat.run(say("Check them every Monday."));
-      expect(resultOf(chat.id, "CronCreate")).toContain("No job can be asked for while");
+      const turn = chat.run(say("Check them every Monday."));
+      // The card says why to the person; a yes is refused before it reaches the chat, and stays so
+      // until the file is mended or removed.
+      const request = await requestOf(chat);
+      expect(request.dawgJob?.problems.jobs).toContain("No job can be made until you mend");
+      const { jobs } = h.engine.runner;
+      const yes = { behavior: "allow", scope: "once" } as const;
+      await expect(checkJobAnswer(chat, request.requestId, yes, jobs)).rejects.toMatchObject({
+        code: "InvalidState",
+        message: expect.stringContaining("No job can be made until you mend"),
+      });
+      expect(chat.status).toBe("waiting");
+      // One that comes all the same makes nothing.
+      chat.respondPermission(request.requestId, yes);
+      await turn;
+      expect(resultOf(chat.id, "CronCreate")).toContain("The job was not made");
       await expect(h.engine.runner.jobs.make(rex, job())).rejects.toMatchObject({
         code: "InvalidState",
       });

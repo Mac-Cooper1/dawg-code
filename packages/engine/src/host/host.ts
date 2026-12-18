@@ -825,7 +825,7 @@ export function createEngineHost(
         checkGrant: (grant) => engine.chats.checkGrant(grant),
       });
       // Milestone 15: and a yes to a job, whose name is checked as a dawg's is.
-      checkJobAnswer(runtime, params.requestId, params.response);
+      await checkJobAnswer(runtime, params.requestId, params.response, engine.runner.jobs);
       runtime.respondPermission(params.requestId, params.response);
       return {};
     },

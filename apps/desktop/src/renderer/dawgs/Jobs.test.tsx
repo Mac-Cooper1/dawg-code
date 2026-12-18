@@ -381,6 +381,25 @@ describe.each(THEMES)("the card on which a job is made (%s)", (theme) => {
     expect(within(main()).queryByRole("button", { name: "Open Jobs" })).toBeNull();
   });
 
+  it("says why no job can be made while the jobs file cannot be read (review)", SLOW, async () => {
+    const window = await dawgsWindow(theme, "alone");
+    const { user, store } = window;
+    await say(window, MOOSE, "Moose", "Every Monday morning, check the unread dependencies.");
+    const asked = await card();
+    expect(within(asked).getByRole("alert")).toHaveTextContent(
+      "No job can be made until you mend the file or remove it.",
+    );
+    // A yes is refused and the card stays, so it can be answered once the file is mended.
+    const make = within(asked).getByRole("button", { name: /^Make the job/ });
+    await user.click(make);
+    await waitFor(() => expect(make).toBeEnabled());
+    expect(within(asked).getByRole("alert")).toHaveTextContent("No job can be made until");
+    await act(async () => store.getState().actions.readDawgJobs(MOOSE));
+    expect(store.getState().dawgs.jobs.dawgs[MOOSE]?.jobs.map((one) => one.name)).toEqual([
+      "Docs site links",
+    ]);
+  });
+
   it("keeps the card open with the engine's refusal under the name", SLOW, async () => {
     const window = await dawgsWindow(theme, "alone");
     const { user } = window;

@@ -1114,8 +1114,8 @@ What it settled:
   - An SDK program answered the card through `canUseTool`. `onlyThePersonCard` (protocol, beside `PermissionRequestSchema`) is true for `dawg`, `dawgEdit`, `dawgGrant` and `dawgJob`; the SDK and `dawg acp` leave every such card waiting for the person. `-p` answers no request, hooks are never asked about the card, and there is no permission-prompt tool.
   - A waiting turn brought back after a restart counted as typed: it keeps its `turn.started` origin, wake and command, and replays them, so a scheduled prompt's turn still cannot ask for a job (or a durable task) once carried on.
   - The card shows the mode its runs work in (`DawgJobAsk.mode`, in the app and the terminal); a change keeps the stricter of the job's mode and the chat's, and says so when it tightens it.
-  - A run is left before its claim, under an id made from the dawg, the job and its time, all under the file's lock: a crash between the two loses no run and leaves none twice. Run now's look for a waiting run is under the same lock. A time a waiting run stands for counts no firing.
-  - A jobs file dawg-code cannot read is never set aside for a new job (the dawg is told why), and the store never writes over a file it set aside before. `update`, `remove` and `runNow` check the folder is the dawg's own; a catch-up counts the whole 7 days.
+  - A run is left before its claim, under an id made from the dawg, the job and its time, all under the file's lock: a crash between the two loses no run and leaves none twice. Run now's look for a waiting run is under the same lock. A time a waiting run stands for, or one whose run could not be left, counts no firing.
+  - A jobs file dawg-code cannot read is never set aside for a new job: the card tells the person why none can be made (`problems.jobs`), and a yes is refused, the card staying, until they mend or remove the file. The store never writes over a file it set aside before. `update`, `remove` and `runNow` check the folder is the dawg's own; a catch-up counts the whole 7 days.
 
 Left:
 

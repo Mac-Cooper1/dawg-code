@@ -311,6 +311,13 @@ describe("a job a dawg asks for (milestone 15)", () => {
     expect(lines).toContain("Mode: default (now acceptEdits: this makes it stricter)");
   });
 
+  it("says why none can be made while the jobs file cannot be read (review)", () => {
+    const ask = job.dawgJob as NonNullable<PermissionRequest["dawgJob"]>;
+    const unread = request({ ...job, dawgJob: { ...ask, problems: { jobs: "It is not used." } } });
+    expect(proposalLines(unread)).toContain("  Jobs file: It is not used.");
+    expect(proposalAnswer("y", unread)).toBeNull();
+  });
+
   it("cannot be made as it stands with a name dawg-code refuses", () => {
     const blocked = request({
       ...job,

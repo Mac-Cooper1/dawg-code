@@ -211,7 +211,8 @@ for in a chat (`CronCreate` with `durable: true`), or a change to what one of it
 `firstAt`, the whole `prompt` written out (what each run is given), `mode` (what its runs work in
 at most: the chat's for a new job; for a change, the stricter of the job's and the chat's, so a change
 never loosens it), `writtenOut`, `replaces` (the job as it is now, its `mode` included, or null) and
-`problems` (`name`). Only the person answers it, once (`onceOnly`): no
+`problems` (`name`; `jobs`, why no job can be made while the dawg's jobs file cannot be read: a yes is
+then refused with `InvalidState`, and the request stays open). Only the person answers it, once (`onceOnly`): no
 rule, hook, mode or check does, and where nobody can answer it waits. "allow" with `updatedInput`
 `{name}` (`DawgJobAnswer`) gives the name as the person left it; one refused is `InvalidParams` with
 `data.field` "name", and the request stays open.

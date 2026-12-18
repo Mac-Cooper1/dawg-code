@@ -235,10 +235,11 @@ async function jobAsk(
     throw error;
   }
   const { jobs: kept, problem } = await jobs.read(place.dawgId);
-  // Review: while its jobs file cannot be read, no job is asked for: one would set it aside.
-  if (problem !== null) return { refused: JOBS.notWhileUnread(problem) };
   let replaces: DawgJobAsk["replaces"] = null;
   if (input.job !== undefined) {
+    // Review: a job that cannot be looked up cannot be changed. A new one is asked for all the
+    // same, its card telling the person why it cannot be made yet.
+    if (problem !== null) return { refused: JOBS.notWhileUnread(problem) };
     const found = kept.find((job) => job.id === input.job?.trim());
     if (found === undefined) return { refused: JOBS.noSuchJob(input.job) };
     replaces = {
@@ -280,7 +281,10 @@ async function jobAsk(
     mode: replaces === null ? chatMode : stricterMode(replaces.mode, chatMode),
     writtenOut,
     replaces,
-    problems: checked.ok ? {} : { name: JOBS.nameProblem(checked.problem) },
+    problems: {
+      ...(checked.ok ? {} : { name: JOBS.nameProblem(checked.problem) }),
+      ...(problem === null ? {} : { jobs: JOBS.unreadOnCard(problem) }),
+    },
   };
 }
 
@@ -300,19 +304,23 @@ function answeredName(shown: DawgJobAsk, response: PermissionResponse): string {
 
 /**
  * From the host, before a yes reaches the chat: a name it would refuse is refused here, at its
- * field, and the card stays open for another answer.
+ * field, and the card stays open for another answer. Review: so is any yes while the dawg's jobs
+ * file cannot be read, saying why.
  */
-export function checkJobAnswer(
+export async function checkJobAnswer(
   runtime: SessionRuntime,
   requestId: string,
   response: PermissionResponse,
-): void {
+  jobs: DawgJobs,
+): Promise<void> {
   if (response.behavior !== "allow") return;
   const ask = runtime
     .pending()
     .find((pending) => pending.kind === "permission" && pending.request.requestId === requestId);
   if (ask?.kind !== "permission" || ask.request.dawgJob === undefined) return;
   answeredName(ask.request.dawgJob, response);
+  const { problem } = await jobs.read(ask.request.dawgJob.by.dawgId);
+  if (problem !== null) throw new DawgError("InvalidState", JOBS.unreadOnCard(problem));
 }
 
 /** The dawg's CronList: this chat's scheduled prompts, then its jobs. */
