@@ -219,6 +219,9 @@ for await (const message of query({
 Phase 6: a chat with a dawg is never picked by `continue`. Resumed by its id it is that dawg's,
 with the dawg's instructions in place of `systemPrompt` (a line on `stderr` says so); `tools` and
 `skills` can leave some of the dawg's out, and `mcpServers`, `agents` and `outputFormat` are refused.
+It works in its own home: `additionalDirectories` is left out, with a line on `stderr`, since a dawg
+gets a folder only as a grant. A query that would start a session in a dawg's folder, or name one in
+`additionalDirectories`, throws: git there would run what the dawg wrote, as you.
 
 ## Structured output
 

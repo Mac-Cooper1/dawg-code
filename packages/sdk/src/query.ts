@@ -802,6 +802,9 @@ class DawgQuery implements Query {
 
     const extra = this.#querySettings;
     const model = options.model ?? extra?.model ?? undefined;
+    const folders = [...(options.additionalDirectories ?? []), ...(extra?.directories ?? [])].map(
+      (d) => path.resolve(cwd, d),
+    );
     const create = () => {
       const params: MethodParams<"session.create"> = { cwd, ...shared, promptFollows: true };
       const mode = options.permissionMode ?? extra?.mode ?? undefined;
@@ -810,10 +813,7 @@ class DawgQuery implements Query {
       // The caller's systemPrompt is for the main conversation: an `agent` named by settings
       // would take its place, so the session runs as no agent (subagents are unchanged).
       if (options.systemPrompt !== undefined) params.agent = null;
-      const dirs = [...(options.additionalDirectories ?? []), ...(extra?.directories ?? [])].map(
-        (d) => path.resolve(cwd, d),
-      );
-      if (dirs.length > 0) params.additionalDirectories = [...new Set(dirs)];
+      if (folders.length > 0) params.additionalDirectories = [...new Set(folders)];
       return client.request("session.create", params);
     };
     const resume = (sessionId: string) =>
@@ -841,6 +841,7 @@ class DawgQuery implements Query {
     this.#adopt(snapshot);
     const id = snapshot.session.id;
     if (approve && options.resume !== undefined) await this.#approve(snapshot.session.projectDir);
+    const ownFolders = snapshot.session.dawg !== undefined;
     if (resumed) {
       if (model !== undefined && model !== snapshot.session.model) {
         const switched = await client.request("session.setModel", { sessionId: id, model });
@@ -879,11 +880,16 @@ class DawgQuery implements Query {
           `The resumed session runs as the agent ${snapshot.session.agent}, whose instructions take the place of systemPrompt.`,
         );
       }
+      // Phase 6: nor does it get a folder but by the person's grant. It opens without these.
+      if (ownFolders && folders.length > 0) {
+        this.#log(
+          "The resumed session is a chat with a dawg, which gets a folder only as a grant from you: additionalDirectories is left out.",
+        );
+      }
       // Round 9 review: a folder the session already has is sent too. /add-dir makes it the
       // person's, which a folder only a project's settings named is not: auto mode trusts it.
       const have = new Set([snapshot.session.cwd]);
-      for (const dir of [...(options.additionalDirectories ?? []), ...(extra?.directories ?? [])]) {
-        const absolute = path.resolve(cwd, dir);
+      for (const absolute of ownFolders ? [] : folders) {
         if (have.has(absolute)) continue;
         have.add(absolute);
         await client.request("session.command", {
@@ -898,9 +904,7 @@ class DawgQuery implements Query {
       snapshot.session.cwd,
       snapshot.session.projectDir,
       ...snapshot.additionalDirectories,
-      ...[...(options.additionalDirectories ?? []), ...(extra?.directories ?? [])].map((d) =>
-        path.resolve(cwd, d),
-      ),
+      ...(ownFolders ? [] : folders),
     ]);
     return snapshot;
   }
