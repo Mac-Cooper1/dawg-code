@@ -138,8 +138,10 @@ describe("a filter that needs a file of its own", () => {
     ["TMPDIR", `sh -c 'cat > "$TMPDIR/f" && sed s/secret/hidden/ "$TMPDIR/f"'`],
   ])("gets one with %s, and nothing is left of it", async (_name, clean) => {
     filtered(clean, true);
+    // Something to say, so that a status that failed is told from a clean one.
+    writeFileSync(path.join(project, "new.txt"), "new\n");
     const found = await facts();
-    expect(found?.status).toBe("");
+    expect(found?.status).toBe("?? new.txt");
     expect(found?.statusProblem).toBeUndefined();
     expect(readdirSync(temp).filter((name) => name.startsWith("dawg-git-"))).toEqual([]);
   });
