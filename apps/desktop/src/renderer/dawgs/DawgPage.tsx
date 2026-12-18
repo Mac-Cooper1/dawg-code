@@ -21,12 +21,14 @@ import { MemoryView } from "./MemoryView.tsx";
 import { ModeMenu } from "./ModeMenu.tsx";
 import { REPORT_WORDS } from "./report-words.ts";
 import { nextJobAt, stateLine, toneOf } from "./select.ts";
+import { WorkspaceView } from "./WorkspaceView.tsx";
 import { STATE_NAMES, WORDS } from "./words.ts";
 
 const PAGE_NAMES: Readonly<Record<Page, string>> = {
   chat: WORDS.chat,
   activity: REPORT_WORDS.activity,
   jobs: JOB_WORDS.jobs,
+  workspace: WORDS.workspace,
   memory: WORDS.memory,
   about: WORDS.about,
 };
@@ -141,6 +143,9 @@ export function DawgPage(props: { dawg: Dawg; page: Page; chatId: string | null 
       </Tabs.Content>
       <Tabs.Content value="jobs" className={styles.view} tabIndex={-1}>
         <JobsView key={id} dawg={dawg} />
+      </Tabs.Content>
+      <Tabs.Content value="workspace" className={styles.view} tabIndex={-1}>
+        <WorkspaceView key={id} dawg={dawg} />
       </Tabs.Content>
       <Tabs.Content value="memory" className={styles.view} tabIndex={-1}>
         <MemoryView key={id} dawg={dawg} />

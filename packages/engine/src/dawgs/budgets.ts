@@ -202,6 +202,17 @@ export interface HomeMeasure {
   files: Map<string, string>;
   /** False when the walk stopped at a limit: `bytes` is then at least this, and `files` partial. */
   complete: boolean;
+  /**
+   * Milestone 17: each entry at the top of the home, with what it and all it holds take on disk,
+   * for the Workspace view. Together they are `bytes`.
+   */
+  tops?: Map<string, TopEntry>;
+}
+
+/** One entry at the top of a home, as a walk found it. */
+export interface TopEntry {
+  kind: "file" | "folder" | "link" | "other";
+  bytes: number;
 }
 
 /** How far a walk of a home goes. */
@@ -216,6 +227,7 @@ export async function measureHome(
   limits: { entries: number; ms: number } = HOME_WALK,
 ): Promise<HomeMeasure> {
   const files = new Map<string, string>();
+  const tops = new Map<string, TopEntry>();
   const started = Date.now();
   let bytes = 0;
   let entries = 0;
@@ -223,9 +235,9 @@ export async function measureHome(
   const folders = [""];
   try {
     const top = await lstat(home);
-    if (!top.isDirectory()) return { bytes: 0, files, complete: true };
+    if (!top.isDirectory()) return { bytes: 0, files, complete: true, tops };
   } catch {
-    return { bytes: 0, files, complete: true };
+    return { bytes: 0, files, complete: true, tops };
   }
   while (folders.length > 0) {
     if (entries >= limits.entries || Date.now() - started > limits.ms) {
@@ -250,11 +262,24 @@ export async function measureHome(
       const info = await lstat(path.join(home, inside)).catch(() => null);
       if (info === null) continue;
       bytes += info.blocks * 512;
+      if (relative === "") {
+        const kind = info.isDirectory()
+          ? "folder"
+          : info.isFile()
+            ? "file"
+            : info.isSymbolicLink()
+              ? "link"
+              : "other";
+        tops.set(name, { kind, bytes: info.blocks * 512 });
+      } else {
+        const entry = tops.get(inside.split(path.sep)[0] as string);
+        if (entry !== undefined) entry.bytes += info.blocks * 512;
+      }
       if (info.isDirectory()) folders.push(inside);
       else files.set(inside, `${info.ino}:${info.size}:${info.mtimeMs}`);
     }
   }
-  return { bytes, files, complete };
+  return { bytes, files, complete, tops };
 }
 
 /** The files a run added, changed or removed in its home, by name; null when either walk stopped. */

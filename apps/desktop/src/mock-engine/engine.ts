@@ -52,6 +52,7 @@ import { rememberTurn, toRemember } from "./dawg-memory.ts";
 import { asksForProposal, checkedMockAnswer, proposalTurn } from "./dawg-proposals.ts";
 import { MockDawgRuns } from "./dawg-runs.ts";
 import { ALONE_IDS, mockTeamGrants } from "./dawg-team.ts";
+import { MockDawgWorkspace } from "./dawg-workspace.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "./dawgs.ts";
 import { asksForElicitation, elicitationTurn } from "./elicitation.ts";
 import { type LoadedScenario, pickBranch } from "./format.ts";
@@ -156,6 +157,8 @@ class Engine implements MockEngine {
   readonly #dawgGrants = new MockDawgGrants();
   /** Phase 6, milestone 12: messages sent to dawgs (dawg-runs.ts). */
   readonly #dawgRuns: MockDawgRuns;
+  /** Phase 6, milestone 17: their homes and copies of repositories (dawg-workspace.ts). */
+  readonly #dawgWorkspace: MockDawgWorkspace;
   /** Phase 6, milestone 15: dawgs' jobs (dawg-jobs.ts). */
   readonly #dawgJobs: MockDawgJobs;
   readonly #plugins: MockPlugins;
@@ -226,8 +229,17 @@ class Engine implements MockEngine {
       this.#sessions
         .get(sessionId)
         ?.emit("memory.changed", { turnId: null, toolCallId: null, dawgId, change });
+    this.#dawgWorkspace = new MockDawgWorkspace({
+      now: () => this.#clock.now(),
+      homeDir: options.homeDir,
+      dawg: (dawgId) => this.#dawgs.get(dawgId).dawg,
+      grants: (dawgId) => this.#dawgGrants.of(dawgId),
+      grantToRead: (dawgId, folder) =>
+        this.#dawgGrants.grant({ dawgId, grant: { kind: "folder", path: folder } }),
+    });
     if (options.dawgs !== undefined && options.dawgs !== null) {
       this.#dawgGrants.seed(mockTeamGrants(options.homeDir));
+      this.#dawgWorkspace.seedTeam();
     }
     this.#dawgChats = new MockDawgChats({
       dawgs: this.#dawgs,
@@ -809,6 +821,12 @@ class Engine implements MockEngine {
       "dawg.stop": (params) => this.#dawgRuns.stop(params),
       // Milestone 13: reports the person has read.
       "dawg.markRead": (params) => this.#dawgRuns.markRead(params),
+      // Milestone 17: a dawg's workspace and its copies, from memory (dawg-workspace.ts).
+      "dawg.workspace": (params) => this.#dawgWorkspace.view(params),
+      "dawg.clone.make": (params) => this.#dawgWorkspace.make(params),
+      "dawg.clone.branch": (params) => this.#dawgWorkspace.branch(params),
+      "dawg.clone.diff": (params) => this.#dawgWorkspace.diff(params),
+      "dawg.clone.bring": (params) => this.#dawgWorkspace.bring(params),
       // Milestone 15: a dawg's jobs, from the person's own client (dawg-jobs.ts).
       "dawg.jobs": (params) => this.#dawgJobs.list(params),
       "dawg.job.update": (params) => this.#dawgJobs.update(params),

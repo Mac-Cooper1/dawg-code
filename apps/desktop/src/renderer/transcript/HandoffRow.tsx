@@ -13,7 +13,7 @@ import type { DawgState } from "@dawg/protocol";
 import { type CSSProperties, memo, useId } from "react";
 import { useSpeaker } from "../app/speaker.tsx";
 import { DawgPicture } from "../dawgs/DawgPicture.tsx";
-import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
+import { HANDOFF_WORDS, NO_WAIT_WORDS } from "../dawgs/handoff-words.ts";
 import { useRosterDawg } from "../dawgs/roster-dawg.ts";
 import { listed } from "../dawgs/words.ts";
 import { agentColorValue } from "../lib/agents.ts";
@@ -27,7 +27,9 @@ import {
   askedOf,
   type HandoffPhase,
   type HandoffPlace,
+  handedWithoutWaiting,
   handoffPhase,
+  inInbox,
   isLongAnswer,
   teammateName,
 } from "./handoffInfo.ts";
@@ -68,6 +70,21 @@ function Body({
   const answerId = useId();
   const agent = item.agent;
   const steps = item.steps ?? [];
+  // Milestone 14: one that did not wait and is still in the teammate's inbox has no run to show.
+  if (inInbox(item)) {
+    return (
+      <div className={styles.body}>
+        <ul className={styles.steps} aria-label={HANDOFF_WORDS.stepsOf(name)}>
+          <li className={`${styles.step} ${styles.now}`}>
+            <span className={styles.stepMark}>
+              <Icon name="inbox" size={12} />
+            </span>
+            {NO_WAIT_WORDS.inboxLine(name, agent?.dawg?.ahead ?? 0)}
+          </li>
+        </ul>
+      </div>
+    );
+  }
   const showWork = agent !== undefined && env.openSubagent !== null && (
     <button
       type="button"
@@ -179,7 +196,10 @@ export const HandoffRow = memo(function HandoffRow({ item, place, open, env }: H
   const agent = item.agent;
   const label = agent?.dawg;
   const phase = handoffPhase(agent);
-  const working = phase === "starting" || phase === "waiting" || phase === "working";
+  // Milestone 14: handed over without waiting; still in the teammate's inbox.
+  const noWait = handedWithoutWaiting(item);
+  const inbox = inInbox(item);
+  const working = (phase === "starting" || phase === "waiting" || phase === "working") && !inbox;
   const now = useNow(working);
   const teammate = useRosterDawg(label?.id ?? null, teammateName(item));
   const from = useRosterDawg(place.from?.id ?? null, place.from?.name ?? speaker);
@@ -189,13 +209,18 @@ export const HandoffRow = memo(function HandoffRow({ item, place, open, env }: H
   const time =
     agent === undefined
       ? null
-      : phase === "done"
-        ? HANDOFF_WORDS.doneIn(formatDuration((agent.endedAt ?? now) - agent.startedAt))
-        : working
-          ? formatDuration(Math.max(0, now - agent.startedAt))
-          : null;
-  const state =
-    phase === "done"
+      : inbox
+        ? NO_WAIT_WORDS.sentAt(agent.startedAt)
+        : phase === "done"
+          ? noWait
+            ? NO_WAIT_WORDS.reportAt(agent.endedAt ?? now)
+            : HANDOFF_WORDS.doneIn(formatDuration((agent.endedAt ?? now) - agent.startedAt))
+          : working
+            ? formatDuration(Math.max(0, now - agent.startedAt))
+            : null;
+  const state = inbox
+    ? NO_WAIT_WORDS.inInbox
+    : phase === "done"
       ? (time ?? HANDOFF_WORDS.done)
       : phase === "failed"
         ? HANDOFF_WORDS.failed(agent?.error?.message ?? "")
@@ -208,7 +233,8 @@ export const HandoffRow = memo(function HandoffRow({ item, place, open, env }: H
     <div
       className={styles.block}
       data-handoff={label?.id ?? "starting"}
-      data-phase={phase}
+      data-phase={inbox ? "inbox" : phase}
+      data-no-wait={noWait ? "true" : undefined}
       style={{ "--c": agentColorValue(color) } as CSSProperties}
     >
       {place.first && (
@@ -216,13 +242,20 @@ export const HandoffRow = memo(function HandoffRow({ item, place, open, env }: H
           {from !== null && <DawgPicture picture={from.picture} size={24} dawgId={from.id} />}
           <span>
             <b>{fromName}</b> {HANDOFF_WORDS.handedWorkTo} <b>{listed(place.names)}</b>
+            {place.noWait === true && NO_WAIT_WORDS.withoutWaiting}
           </span>
         </p>
       )}
       <div className={styles.row} data-last={place.last ? "true" : undefined}>
         {!place.last && <span className={styles.line} aria-hidden="true" />}
         <svg
-          className={working ? `${styles.elbow} ${styles.moving}` : styles.elbow}
+          className={
+            working
+              ? `${styles.elbow} ${styles.moving}`
+              : inbox
+                ? `${styles.elbow} ${styles.dotted}`
+                : styles.elbow
+          }
           viewBox="0 0 24 34"
           aria-hidden="true"
           focusable="false"

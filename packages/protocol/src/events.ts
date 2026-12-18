@@ -172,6 +172,12 @@ export const TurnStartedEventSchema = EventBaseSchema.extend({
    */
   dawgRun: handoffs.DawgRunSchema.optional(),
   /**
+   * Added (Phase 6, milestone 14): with `wake`, the teammate whose report woke the turn: a dawg's
+   * handoff that did not wait has ended, and its report is the note before the prompt. The prompt
+   * is dawg-code's words, never the person's.
+   */
+  dawgWake: handoffs.DawgLabelSchema.optional(),
+  /**
    * Added (Phase 6, milestone 7): in a member session, its turn in a group chat, whose prompt is
    * dawg-code's labelled lines; in the group chat, a turn the person started with Continue
    * (dawg-group-fields.ts). Never read as the person's words but for the person's own lines.

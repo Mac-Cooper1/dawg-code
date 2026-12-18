@@ -40,4 +40,9 @@ export interface TranscriptEnv {
   undoMemory:
     | ((dawgId: string, changeId: string, undone: boolean) => Promise<string | null>)
     | null;
+  /**
+   * Phase 6, milestone 14: opens a dawg on the Dawgs side, from what a coding session sent it.
+   * Absent or null where it cannot; the link is hidden then.
+   */
+  openDawg?: ((dawgId: string) => void) | null;
 }

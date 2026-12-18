@@ -9,7 +9,8 @@
  * end of input quit too.
  *
  * Phase 6, milestone 15 (review): a card only the person answers (`onlyThePersonCard`: a dawg
- * proposed or changed, a job, a first handoff) is answered only when standard input is a terminal.
+ * proposed or changed, a job, a first handoff, a workflow's step to a dawg) is answered only when
+ * standard input is a terminal.
  * Otherwise it is shown and left waiting, and the chat ends there.
  *
  * Round 6: a turn the engine starts by itself between turns (a scheduled prompt, a loop's next

@@ -73,6 +73,13 @@ const ICONS = {
   ),
   "chevron-right": <path d="M6 4l4 4-4 4" />,
   "chevron-down": <path d="M4 6l4 4 4-4" />,
+  // Phase 6, milestone 14: a dawg's inbox, where work handed over without waiting waits.
+  inbox: (
+    <>
+      <path d="M2 9l1.8-5.2a1 1 0 0 1 .9-.8h6.6a1 1 0 0 1 .9.8L14 9v3.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />
+      <path d="M2 9h3.4l1 1.6h3.2l1-1.6H14" />
+    </>
+  ),
   read: (
     <path d="M2 3.5h4A2 2 0 0 1 8 5.5V13a1.5 1.5 0 0 0-1.5-1.5H2zM14 3.5h-4A2 2 0 0 0 8 5.5V13a1.5 1.5 0 0 1 1.5-1.5H14z" />
   ),

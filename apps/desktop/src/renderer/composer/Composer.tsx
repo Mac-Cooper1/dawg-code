@@ -106,6 +106,11 @@ export interface ComposerProps {
   /** Phase 6: a dawg's mode is its own, and set in its header. ⇧Tab still cycles it. */
   modeElsewhere?: boolean;
   /**
+   * Phase 6, milestone 14: other ways to send the words, drawn just before Send while nothing
+   * runs: "Send to a dawg…" in a coding session.
+   */
+  sendElsewhere?: ReactNode;
+  /**
    * Phase 6, milestone 8: a group chat's composer. `@` offers these (its members, `@all`) in place
    * of files, with a note at the menu's foot; and nothing that is a model's (images, the model,
    * effort, the context), since a group chat calls none: each member speaks with its own.
@@ -504,6 +509,8 @@ export function Composer(props: ComposerProps) {
         {/* biome-ignore lint/a11y/noStaticElementInteractions: see above */}
         <div
           className={styles.box}
+          // Phase 6, milestone 14: what "Send to a dawg…" stands over, edge to edge.
+          data-composer-box=""
           data-disabled={props.disabled ? "true" : undefined}
           data-dropping={dragging ? (view.canAttachImages ? "yes" : "no") : undefined}
           onDragEnter={(event) => {
@@ -640,20 +647,27 @@ export function Composer(props: ComposerProps) {
                 <Icon name="stop" size={14} />
               </button>
             ) : (
-              // Always drawn in the accent, as approved; only a failed connection disables it.
-              // A click with nothing to send puts the person in the message box instead.
-              <button
-                type="button"
-                className={styles.send}
-                aria-label="Send"
-                aria-keyshortcuts="Enter"
-                disabled={props.disabled}
-                onClick={() => {
-                  if (!send()) textarea.current?.focus();
-                }}
-              >
-                <Icon name="send" />
-              </button>
+              <>
+                {props.sendElsewhere}
+                {/* Always drawn in the accent, as approved; only a failed connection disables it.
+                  A click with nothing to send puts the person in the message box instead. */}
+                <button
+                  type="button"
+                  className={
+                    props.sendElsewhere === undefined
+                      ? styles.send
+                      : `${styles.send} ${styles.sendAfter}`
+                  }
+                  aria-label="Send"
+                  aria-keyshortcuts="Enter"
+                  disabled={props.disabled}
+                  onClick={() => {
+                    if (!send()) textarea.current?.focus();
+                  }}
+                >
+                  <Icon name="send" />
+                </button>
+              </>
             )}
           </div>
         </div>

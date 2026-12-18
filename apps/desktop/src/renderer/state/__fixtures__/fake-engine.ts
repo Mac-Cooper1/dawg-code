@@ -31,6 +31,7 @@ import {
 } from "@dawg/protocol";
 import { type MockTeamName, mockTeamGrants } from "../../../mock-engine/dawg-team.ts";
 import { MockDawgGrants } from "../../../mock-engine/dawg-grants.ts";
+import { MockDawgWorkspace } from "../../../mock-engine/dawg-workspace.ts";
 import { MOCK_STARTING_ROLES, MockDawgs } from "../../../mock-engine/dawgs.ts";
 import { HOME, makeEvent, makeSnapshot, makeSummary, T0 } from "./streams.ts";
 
@@ -151,8 +152,12 @@ export class FakeEngine {
   dawgs = new MockDawgs(() => this.time);
   /** Phase 6: what each dawg may touch beside its own folder, as the mock engine keeps it. */
   dawgGrants = new MockDawgGrants();
+  /** Phase 6, milestone 14: the messages "Send to a dawg…" left, by dawg, oldest first. */
+  readonly sentToDawgs = new Map<string, DawgRunInfo[]>();
   /** Phase 6, milestone 8: group chats, each a fake session of its own (`addGroup`). */
   readonly groups = new Map<string, DawgGroup>();
+  /** Phase 6, milestone 17: their homes and copies, as the mock engine keeps them. */
+  dawgWorkspace = this.#workspace();
   /** Round 8: the files `workflow.save` wrote, by path. */
   readonly savedWorkflows = new Set<string>();
 
@@ -209,8 +214,49 @@ export class FakeEngine {
   /** Phase 6: starts over with one of the mock engine's teams of dawgs. */
   startWithTeam(team: MockTeamName): void {
     this.dawgs = new MockDawgs(() => this.time, team);
+    this.sentToDawgs.clear();
     this.dawgGrants = new MockDawgGrants();
     this.dawgGrants.seed(mockTeamGrants(HOME));
+    this.dawgWorkspace = this.#workspace();
+    this.dawgWorkspace.seedTeam();
+  }
+
+  #workspace(): MockDawgWorkspace {
+    return new MockDawgWorkspace({
+      now: () => this.time,
+      homeDir: HOME,
+      dawg: (dawgId) => this.dawgs.get(dawgId).dawg,
+      grants: (dawgId) => this.dawgGrants.of(dawgId),
+      grantToRead: (dawgId, folder) =>
+        this.dawgGrants.grant({ dawgId, grant: { kind: "folder", path: folder } }),
+    });
+  }
+
+  /**
+   * Phase 6, milestone 14: "Send to a dawg…" leaves a message, queued in the dawg's inbox, and the
+   * roster hears of it, as the engine does. It stays queued here.
+   */
+  #send(dawgId: string, message: string): { run: DawgRunInfo } {
+    this.dawgs.get(dawgId);
+    const text = message.trim();
+    if (text === "") {
+      throw new RpcError(ErrorCodes.InvalidParams, "Say what the dawg should do: the message is empty.");
+    }
+    const run: DawgRunInfo = {
+      runId: `r-${String(this.sentToDawgs.get(dawgId)?.length ?? 0).padStart(12, "0")}`,
+      dawgId,
+      sessionId: null,
+      run: { cause: "send", from: null },
+      asked: text.slice(0, 300),
+      status: "queued",
+      sentAt: this.time,
+      startedAt: null,
+      endedAt: null,
+      report: null,
+    };
+    this.sentToDawgs.set(dawgId, [...(this.sentToDawgs.get(dawgId) ?? []), run]);
+    this.dawgs.tellRun(dawgId, run);
+    return { run };
   }
 
   session(id: string): EngineSession {
@@ -1137,6 +1183,8 @@ export class FakeEngine {
       "dawg.memory.undo": (params) => this.dawgs.memory.undo(params),
       "dawg.about": () => this.dawgs.memory.about(),
       "dawg.setAbout": (params) => this.dawgs.memory.setAbout(params),
+      // Phase 6, milestone 14: "Send to a dawg…" leaves a message, as the mock engine does.
+      "dawg.send": (params) => this.#send(params.dawgId, params.message),
       // Phase 6, milestone 13: a dawg's runs: a report to read, and a message in its inbox.
       "dawg.runs": (params) => ({ runs: fakeRuns(params.dawgId, this.time) }),
       "dawg.stop": () => ({ stopped: true }),
@@ -1157,6 +1205,12 @@ export class FakeEngine {
         const named = { id: job.id, name: job.name, schedule: job.schedule };
         return { run: { ...(queued as DawgRunInfo), run: { cause: "job", from: null, job: named } } };
       },
+      // Phase 6, milestone 17: a dawg's workspace and copies, as the mock engine has them.
+      "dawg.workspace": (params) => this.dawgWorkspace.view(params),
+      "dawg.clone.make": (params) => this.dawgWorkspace.make(params),
+      "dawg.clone.branch": (params) => this.dawgWorkspace.branch(params),
+      "dawg.clone.diff": (params) => this.dawgWorkspace.diff(params),
+      "dawg.clone.bring": (params) => this.dawgWorkspace.bring(params),
       // Round 5: no WorktreeCreate or WorktreeRemove hooks: git makes and removes worktrees.
       "worktreeHooks.create": () => ({ path: null, waitingForApproval: false }),
       "worktreeHooks.remove": () => ({ handled: false, removed: false, reason: null }),

@@ -56,7 +56,7 @@ describe.each(THEMES)("the Memory view (%s)", (theme) => {
       within(main())
         .getAllByRole("tab")
         .map((tab) => tab.textContent),
-    ).toEqual(["Chat", "Activity", "Jobs", "Memory", "About"]);
+    ).toEqual(["Chat", "Activity", "Jobs", "Workspace", "Memory", "About"]);
     expect(screen.getByText("Rex reads this page before every chat.")).toBeInTheDocument();
     const pages = within(notes())
       .getAllByRole("button")

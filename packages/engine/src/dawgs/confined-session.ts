@@ -81,6 +81,14 @@ export class ConfinedSession {
     }
   }
 
+  /**
+   * Milestone 14 (review): text from outside reached the turn as a note: a teammate's report, a
+   * background subagent's or a workflow's result.
+   */
+  heard(): void {
+    this.#outsideText = true;
+  }
+
   /** Output of the dawg's commands reached the model (a call, a monitor's lines). */
   commandOutput(): void {
     if (this.now.hosts.length > 0) this.#outsideText = true;

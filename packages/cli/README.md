@@ -205,8 +205,7 @@ line with its outcome, and edits show a compact diff. Permission requests ask
 names the mode that follows), `e` (approve and accept edits) or `n [feedback]`. Ctrl+C interrupts a running turn; a second Ctrl+C, or one at the
 prompt, quits. Plain text only: no colours or cursor movement, so it works through pipes, where the
 answers to prompts are simply the next lines of input. The end of input quits after the running
-turn, answering anything still asked with "no". In a chat with a dawg, what only the person may
-answer is never answered by a pipe (see `dawg dawgs chat`).
+turn, answering anything still asked with "no".
 
 Scheduled prompts, loops (`/loop`) and monitors start turns by themselves between your prompts,
 each under a line that says where it came from. `/tasks` lists them and `/tasks cancel <id>`
@@ -220,6 +219,10 @@ itself while the prompt line holds text, and a line typed before a question appe
 as its answer. Through a pipe, a turn dawg started takes no answers from input: its permission
 requests are denied and its questions dismissed, each with a line saying why, and the next line
 is your next prompt.
+A card only the person answers (a dawg it suggests or a change to itself, a first handoff, a job, a
+workflow's step to a dawg) is never answered by a line from a pipe, in any turn: it is shown, left
+waiting, and dawg ends there with exit code 1 (see `dawg dawgs chat`). At a terminal it is asked as
+ever.
 
 `/rewind` lists the points the conversation can go back to, newest first (each message, its time
 and the files its turn changed), and asks which one, then what to do: restore files and
@@ -266,6 +269,10 @@ messages only; diagnostics go to standard error.
 - The editor shows the reply as it streams, each tool call with its diff, the plan, the mode,
   dawg's slash commands, and the permission requests and plans to answer. Cancel interrupts the
   turn.
+- A card only the person answers (a workflow's step to a dawg, a job a dawg asks for) is not put to the editor: it is
+  refused at once, and the editor and the model are told where you can answer it, the dawg-code app
+  or `dawg` at a terminal. A dawg's other asks are allowed once, with no "Always allow": its rules are
+  yours to change.
 - Questions (AskUserQuestion) and MCP servers' requests for input go to an editor that shows ACP
   forms (`elicitation`), labelled with the server that asks; a page an MCP server asks you to open
   goes only to an editor that opens pages. When the server waits until you are done on that page,

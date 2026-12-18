@@ -388,6 +388,22 @@ describe("sessions", () => {
     expect(await actions(harness).newSession({ projectDir: PROJECT })).not.toBeNull();
   });
 
+  it("says why a dawg's folder does not open as a project, and starts nothing (milestone 17)", async () => {
+    const harness = await started(setup(new FakeEngine()));
+    // As main refuses it: the picker's answer for a coding session in a dawg's folder.
+    harness.bridge.dialogs.chooseFolder = async (options) => {
+      expect(options?.project).toBe(true);
+      throw new Error(
+        "Error invoking remote method 'dawg:dialogs:choose-folder': Error: That folder is a dawg's, so it does not open as a project: a coding session there would run its git settings as you.",
+      );
+    };
+    expect(await actions(harness).newSession()).toBeNull();
+    expect(harness.engine.callsOf("session.create")).toEqual([]);
+    expect(state(harness).notices.map((notice) => notice.text)).toContain(
+      "That folder is a dawg's, so it does not open as a project: a coding session there would run its git settings as you.",
+    );
+  });
+
   it("marks a session unread by hand until it is selected", async () => {
     const engine = new FakeEngine();
     withHistory(engine, "a");

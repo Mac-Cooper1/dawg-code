@@ -291,6 +291,9 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     setHandoffGrant: vi.fn(async (_dawgId: string, to: string, on: boolean) => ({
       dawgs: on ? [to] : [],
     })),
+    // Phase 6, milestone 14: "Send to a dawg…".
+    openSendToDawg: vi.fn(),
+    sendToDawg: vi.fn(async () => null),
     // Phase 6, milestone 9.
     importDawg: vi.fn(done),
     makeImportedDawg: vi.fn(done),
@@ -328,6 +331,17 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     changeGroup: vi.fn(done),
     deleteGroup: vi.fn(async () => true),
     continueGroup: vi.fn(done),
+    // Milestone 17: the Workspace view.
+    readDawgWorkspace: vi.fn(done),
+    pickDawgBranch: vi.fn(done),
+    toggleDawgChange: vi.fn(done),
+    chooseDawgRepository: vi.fn(done),
+    makeDawgCopy: vi.fn(done),
+    cancelDawgCopy: vi.fn(),
+    askBringDawgBranch: vi.fn(),
+    bringDawgBranch: vi.fn(done),
+    cancelBringDawgBranch: vi.fn(),
+    revealDawgHome: vi.fn(done),
     // Phase 6, milestone 15: the Jobs view.
     readDawgJobs: vi.fn(done),
     runJob: vi.fn(done),

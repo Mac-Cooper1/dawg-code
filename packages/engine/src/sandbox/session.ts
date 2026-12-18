@@ -92,8 +92,11 @@ export interface SandboxHosts {
 /** Where a command runs, or why it does not run at all. Null from `plan` when the sandbox is off. */
 export type SandboxPlan = CommandSandboxPlan | { run: "refused"; why: string };
 
-/** File names that can make code run later, kept read-only in every working directory. */
-const PROTECTED_FILES = [
+/**
+ * File names that can make code run later, kept read-only in every working directory. Phase 6,
+ * milestone 17: and left out of a dawg's copy of a repository (../dawgs/clone-git.ts).
+ */
+export const PROTECTED_FILES = [
   ".bashrc",
   ".bash_profile",
   ".bash_login",
@@ -119,7 +122,7 @@ const PROTECTED_FILES = [
 const GIT_INSIDE: ReadonlySet<string> = new Set([".git/config", ".git/hooks"]);
 
 /** Folders that hold configuration that runs code, kept read-only in every working directory. */
-const PROTECTED_DIRS = [
+export const PROTECTED_DIRS = [
   ".vscode",
   ".idea",
   ".git/hooks",

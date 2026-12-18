@@ -7,7 +7,7 @@
 import { z } from "zod";
 import { AutoModeCheckSchema } from "./auto-mode.ts";
 import { SessionGroupSchema } from "./dawg-group-fields.ts";
-import { DawgHandoffAskSchema, DawgLabelSchema } from "./dawg-handoffs.ts";
+import { DawgHandoffAskSchema, DawgLabelSchema, DawgStepAskSchema } from "./dawg-handoffs.ts";
 import { DawgJobAskSchema } from "./dawg-job-ask.ts";
 import { DawgEditProposalSchema, DawgProposalSchema } from "./dawg-proposals.ts";
 import {
@@ -326,7 +326,8 @@ export const PermissionRequestSchema = z.object({
   /**
    * Added (Phase 6, milestone 6): set when a teammate's run asks (dawg-handoffs.ts): the dawg
    * whose call it is, never a dawg proposed (that is `dawg`). It is raised in the chat that
-   * started the chain, and only the person answers.
+   * started the chain, and answered there. Only the person's answer may be "always", which is kept
+   * in that dawg's record: a program (an SDK's `canUseTool`, an ACP editor) allows it once.
    */
   askedBy: DawgLabelSchema.optional(),
   /**
@@ -334,6 +335,11 @@ export const PermissionRequestSchema = z.object({
    * Only the person answers it; "always" keeps the grant in the sender's record.
    */
   dawgGrant: DawgHandoffAskSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 14, review): a Workflow of a coding session hands a step to a dawg
+   * for the first time in the session (dawg-handoffs.ts).
+   */
+  dawgStep: DawgStepAskSchema.optional(),
   /**
    * Added (Phase 6, milestone 15): a dawg asks to make a job, or to change what one does, shown
    * whole (dawg-job-ask.ts). Only the person answers it; a yes may carry the name they gave it.
@@ -343,18 +349,30 @@ export const PermissionRequestSchema = z.object({
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 
 /**
- * Phase 6: a card only the person answers: a dawg proposed or changed (`dawg`, `dawgEdit`), the
- * first handoff between two dawgs (`dawgGrant`), a job a dawg asks for (`dawgJob`). No program,
- * callback, hook, editor or piped line answers one: a client that is not the person at the app's
- * window or a terminal leaves it waiting for them.
+ * Added (Phase 6): whether a request is a card only the person answers: a dawg suggested or a
+ * change a dawg suggests to itself (milestone 9), a first handoff (milestone 6), a coding
+ * session's Workflow step to a dawg (milestone 14), a job a dawg asks for (milestone 15). No
+ * program answers one for them: not an SDK program's `canUseTool` or hooks, piped input, an ACP
+ * client, a rule, a hook or a mode. A client whose engine nobody else can reach refuses it at once,
+ * `unasked`, with `personOnlyRefusal`; `dawg` with no terminal ends, with the card left waiting.
  */
 export function onlyThePersonCard(request: PermissionRequest): boolean {
   return (
     request.dawg !== undefined ||
     request.dawgEdit !== undefined ||
     request.dawgGrant !== undefined ||
+    request.dawgStep !== undefined ||
     request.dawgJob !== undefined
   );
+}
+
+/**
+ * Added (Phase 6): what a client that cannot show the person such a card refuses it with: where
+ * they can answer it. A dawg's card is answered in its chat, a coding session's in that session.
+ */
+export function personOnlyRefusal(request: PermissionRequest): string {
+  const terminal = request.dawgStep === undefined ? "dawg dawgs chat" : "dawg";
+  return `Only the person can answer this, in the dawg-code app or with \`${terminal}\` at a terminal.`;
 }
 
 export const PermissionResponseSchema = z.discriminatedUnion("behavior", [
@@ -375,6 +393,11 @@ export const PermissionResponseSchema = z.discriminatedUnion("behavior", [
     behavior: z.literal("deny"),
     /** Passed to the model as the reason for the denial. */
     message: z.string().optional(),
+    /**
+     * Added (Phase 6): refused by a client where the person cannot answer such a card
+     * (`onlyThePersonCard`), without asking them: `message` is then no word of theirs.
+     */
+    unasked: z.boolean().optional(),
   }),
 ]);
 export type PermissionResponse = z.infer<typeof PermissionResponseSchema>;

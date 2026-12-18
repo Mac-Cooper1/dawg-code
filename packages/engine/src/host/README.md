@@ -98,6 +98,11 @@ jobs (`../dawgs/job-handlers.ts`, `../dawgs/jobs.ts`); the roster's watchers hea
 (`checkJobAnswer`: a name refused stands at `data.field` "name", and the card stays open), then
 reaches the chat's `CronCreate`, which makes it.
 
+Milestone 17: `dawg.workspace` and `dawg.clone.make`, `.branch`, `.diff` and `.bring` are the
+engine's workspace (`../dawgs/workspace-handlers.ts`, `../dawgs/workspace.ts`). Making a copy and
+bringing a branch in are the person's acts: only a client calls them, no tool does. A refusal is
+`InvalidParams`, its message the reason for the person.
+
 `dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
 (`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their
 next call. `dawg.get` answers with the grants, a folder that is gone or became a link marked
