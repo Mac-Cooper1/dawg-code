@@ -1,11 +1,14 @@
 /**
  * The facts written once into a session's context message: where it runs and the state of the
  * repository. Git is asked only read-only questions, with optional locks off so that asking never
- * takes the index lock from a git command the person is running.
+ * takes the index lock from a git command the person is running. It asks before the person has said
+ * anything, so it runs in a sandbox of its own (../sandbox/own-git.ts): what a command planted in
+ * the folder for git to run gets nothing from it.
  */
 import { execFile } from "node:child_process";
 import { release, type } from "node:os";
 import type { SessionEnvironment } from "../contracts/prompt.ts";
+import { READ_GIT_ENV, readGit } from "../sandbox/own-git.ts";
 import { localDate } from "./known.ts";
 
 export interface EnvironmentInput {
@@ -33,7 +36,7 @@ function run(command: string, args: string[], cwd: string): Promise<string | nul
         cwd,
         timeout: GIT_TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
-        env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+        env: { ...process.env, ...READ_GIT_ENV, LC_ALL: "C" },
         windowsHide: true,
       },
       (error, stdout) => resolve(error ? null : stdout),
@@ -49,13 +52,18 @@ async function osVersion(): Promise<string> {
   return `${type()} ${release()}`;
 }
 
+async function git(args: string[], cwd: string): Promise<string | null> {
+  const command = await readGit(args);
+  return run(command.file, command.args, cwd);
+}
+
 async function gitFacts(cwd: string): Promise<SessionEnvironment["git"]> {
-  const inside = (await run("git", ["rev-parse", "--is-inside-work-tree"], cwd))?.trim();
+  const inside = (await git(["rev-parse", "--is-inside-work-tree"], cwd))?.trim();
   if (inside !== "true") return null;
   const [branchOut, statusOut, logOut] = await Promise.all([
-    run("git", ["rev-parse", "--abbrev-ref", "HEAD"], cwd),
-    run("git", ["status", "--porcelain=v1", "--untracked-files=normal"], cwd),
-    run("git", ["log", "--oneline", "--no-decorate", "-n", String(RECENT_COMMITS)], cwd),
+    git(["rev-parse", "--abbrev-ref", "HEAD"], cwd),
+    git(["status", "--porcelain=v1", "--untracked-files=normal"], cwd),
+    git(["log", "--oneline", "--no-decorate", "-n", String(RECENT_COMMITS)], cwd),
   ]);
   const branch = branchOut?.trim() ?? "";
   return {

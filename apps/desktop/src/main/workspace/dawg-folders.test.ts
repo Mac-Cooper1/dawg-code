@@ -34,7 +34,7 @@ async function plantedHome() {
       () => true,
       () => false,
     );
-  return { dataRoot, home, hasRun };
+  return { dataRoot, home, hasRun, git: repo.git };
 }
 
 function service(dataRoot: string, guarded: boolean) {
@@ -59,12 +59,21 @@ async function showPanes(workspace: ReturnType<typeof service>, home: string) {
 }
 
 describe("a dawg's folder", () => {
-  it("runs the repository's command when nothing guards it: the trap is real", async () => {
+  it("runs the repository's command for the person's own git: the trap is real", async () => {
+    const { hasRun, git } = await plantedHome();
+    git("status", "--porcelain");
+    expect(await hasRun()).toBe(true);
+  });
+
+  it("would run nothing even unguarded: the app's git keeps to its sandbox (review)", async () => {
     const { dataRoot, home, hasRun } = await plantedHome();
     const workspace = service(dataRoot, false);
-    await showPanes(workspace, home);
+    const { changes } = await showPanes(workspace, home);
     workspace.dispose();
-    expect(await hasRun()).toBe(true);
+    expect(await hasRun()).toBe(false);
+    // It still answers.
+    expect(changes).not.toBeInstanceOf(Error);
+    expect((changes as Exclude<typeof changes, Error>).files).toHaveLength(2);
   });
 
   it("is listed without git, has no changes yet, and runs nothing", async () => {

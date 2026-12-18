@@ -2,8 +2,15 @@
  * Runs git for the workspace and worktree services: always through `execFile` (never a shell),
  * with paths after `--` or as literal pathspecs, and without the variables a git hook sets, so a
  * command never lands in another repository.
+ *
+ * Sandbox review (2026-12-17): main asks git about a project unasked (the Changes pane, the file
+ * list, the branches), and git runs what a repository's settings name. So a question runs in
+ * dawg-code's own read-only sandbox (@dawg/engine/own-git). What the person asked for with a click
+ * and changes the repository (`changes: true`: a session's worktree made or removed, a file put
+ * back) runs as their own git would, its hooks and filters included.
  */
 import { execFile } from "node:child_process";
+import { changeGit, READ_GIT_ENV, readGit } from "@dawg/engine/own-git";
 
 /** Variables a parent git (a hook, `git rebase -x`) sets, which would redirect our git. */
 const INHERITED_GIT_VARIABLES = [
@@ -43,6 +50,8 @@ export interface GitOptions {
   cwd: string;
   /** Written to git's standard input. */
   input?: string;
+  /** It changes the repository, because the person asked (see above). Otherwise it only reads. */
+  changes?: boolean;
   /** Exit codes that are answers, not failures (`check-ignore` exits 1 when nothing matched). */
   okCodes?: readonly number[];
   timeoutMs?: number;
@@ -58,15 +67,17 @@ export interface GitResult {
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024;
 
-export function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
+export async function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
   const okCodes = options.okCodes ?? [0];
+  const changes = options.changes === true;
+  const command = changes ? await changeGit(args, null) : await readGit(args);
   return new Promise((resolve, reject) => {
     const child = execFile(
-      "git",
-      args,
+      command.file,
+      command.args,
       {
         cwd: options.cwd,
-        env: gitEnv(),
+        env: changes ? gitEnv() : { ...gitEnv(), ...READ_GIT_ENV },
         encoding: "buffer",
         maxBuffer: options.maxBuffer ?? DEFAULT_MAX_BUFFER,
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,

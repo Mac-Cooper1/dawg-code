@@ -192,6 +192,11 @@ export interface AgentHost {
    * folders git must not run in outside its sandbox), or null. Absent: they may.
    */
   worktreesOff?(): string | null;
+  /**
+   * Added (sandbox review, 2026-12-17): whether the session's commands are sandboxed, so that git
+   * makes and removes its agents' worktrees in a sandbox too (./worktree.ts). Absent: they are not.
+   */
+  commandsSandboxed?(): boolean;
   /** Added (round 7): whether one definition, by its hash, has the person's consent. */
   allowsDefinition?(source: CompatSource, id: string): Promise<boolean>;
   /** Added (round 7): why the settings turn workflows off (`disableWorkflows`), or null. */
@@ -664,6 +669,7 @@ export class SubagentManager {
           `agent-${shortId(childId)}`,
           host.hooks,
           this.#worktreeGuard(),
+          host.commandsSandboxed?.(),
         );
         agent.cwd = agent.worktree.cwd;
         agent.info.worktree = { path: agent.worktree.path, branch: agent.worktree.branch };
@@ -692,7 +698,7 @@ export class SubagentManager {
       });
     } catch (error) {
       this.#agents.delete(agentId);
-      if (agent.worktree !== null) await finishAgentWorktree(agent.worktree).catch(() => {});
+      if (agent.worktree !== null) await this.#finishWorktree(agent.worktree).catch(() => {});
       return text(
         `Could not start the agent: ${error instanceof Error ? error.message : String(error)}`,
         true,
@@ -719,6 +725,10 @@ export class SubagentManager {
     let found: Agent | undefined;
     for (const agent of this.#agents.values()) if (agent.info.name === name) found = agent;
     return found;
+  }
+
+  #finishWorktree(worktree: AgentWorktree) {
+    return finishAgentWorktree(worktree, this.#host?.commandsSandboxed?.());
   }
 
   /** The variables of ./env.ts in force now; none set without a host that reads them. */
@@ -928,6 +938,7 @@ export class SubagentManager {
           path.basename(agent.info.worktree.path),
           host.hooks,
           this.#worktreeGuard(),
+          host.commandsSandboxed?.(),
         );
         agent.cwd = agent.worktree.cwd;
       } catch {
@@ -1223,6 +1234,7 @@ export class SubagentManager {
           `agent-${shortId(childId)}`,
           host.hooks,
           this.#worktreeGuard(),
+          host.commandsSandboxed?.(),
         );
         agent.cwd = agent.worktree.cwd;
         agent.info.worktree = { path: agent.worktree.path, branch: agent.worktree.branch };
@@ -1249,7 +1261,7 @@ export class SubagentManager {
       });
     } catch (error) {
       this.#agents.delete(agentId);
-      if (agent.worktree !== null) await finishAgentWorktree(agent.worktree).catch(() => {});
+      if (agent.worktree !== null) await this.#finishWorktree(agent.worktree).catch(() => {});
       return {
         kind: "failed",
         message: `Could not start the agent: ${error instanceof Error ? error.message : String(error)}`,
@@ -1516,7 +1528,7 @@ export class SubagentManager {
     await runtime?.close().catch(() => {});
     let worktreeNote = "";
     if (agent.worktree !== null) {
-      const finished = await finishAgentWorktree(agent.worktree);
+      const finished = await this.#finishWorktree(agent.worktree);
       if (!finished.kept) agent.worktree = null;
       worktreeNote = finished.kept
         ? `Its worktree ${agent.info.worktree?.path}${agent.info.worktree?.branch ? ` (branch ${agent.info.worktree.branch})` : ""} holds ${finished.summary}.`

@@ -20,6 +20,7 @@ import { spawn } from "node:child_process";
 import type { Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { READ_GIT_ENV, readGit } from "@dawg/engine/own-git";
 import type { FileMatch, FindFilesResult } from "../../shared/bridge.ts";
 import { FuzzyIndex, type FuzzyTarget, normalizeQuery, prepareTarget } from "../../shared/fuzzy.ts";
 import { gitEnv, runGit, splitNul } from "./git.ts";
@@ -214,7 +215,8 @@ async function gitPrefixOf(dir: string): Promise<string | null> {
 }
 
 async function listWithGit(dir: string, hardLimit: number): Promise<Listing> {
-  const options = { cwd: dir, env: gitEnv(), timeoutMs: 30_000, okCodes: [0] };
+  const env = { ...gitEnv(), ...READ_GIT_ENV };
+  const options = { cwd: dir, env, timeoutMs: 30_000, okCodes: [0] };
   // Deleted files are still in the index; leave them out.
   const deletedRun = runGit(["ls-files", "-z", "--deleted"], { cwd: dir })
     .then(({ stdout }) => new Set(splitNul(stdout)))
@@ -224,33 +226,25 @@ async function listWithGit(dir: string, hardLimit: number): Promise<Listing> {
   const files: Listed[] = [];
   let count = 0;
   // Tracked files with their modes: 160000 is a submodule, listed as a folder.
-  const cachedStopped = await streamFields(
-    "git",
-    ["ls-files", "-z", "--cached", "--stage"],
-    options,
-    (field) => {
-      const tab = field.indexOf("\t");
-      if (tab === -1) return true;
-      const relative = field.slice(tab + 1);
-      if (seen.has(relative)) return true; // a conflicted file has up to three stages
-      seen.add(relative);
-      files.push({ relative, directory: field.startsWith("160000 ") });
-      return ++count < hardLimit;
-    },
-  );
+  const cached = await readGit(["ls-files", "-z", "--cached", "--stage"]);
+  const cachedStopped = await streamFields(cached.file, cached.args, options, (field) => {
+    const tab = field.indexOf("\t");
+    if (tab === -1) return true;
+    const relative = field.slice(tab + 1);
+    if (seen.has(relative)) return true; // a conflicted file has up to three stages
+    seen.add(relative);
+    files.push({ relative, directory: field.startsWith("160000 ") });
+    return ++count < hardLimit;
+  });
   let othersStopped = false;
   if (!cachedStopped) {
-    othersStopped = await streamFields(
-      "git",
-      ["ls-files", "-z", "--others", "--exclude-standard"],
-      options,
-      (relative) => {
-        // Other sessions' worktrees live in `.dawg/worktrees`, normally ignored; never list them.
-        if (relative === "" || isNoise(relative)) return true;
-        files.push({ relative, directory: false });
-        return ++count < hardLimit;
-      },
-    );
+    const others = await readGit(["ls-files", "-z", "--others", "--exclude-standard"]);
+    othersStopped = await streamFields(others.file, others.args, options, (relative) => {
+      // Other sessions' worktrees live in `.dawg/worktrees`, normally ignored; never list them.
+      if (relative === "" || isNoise(relative)) return true;
+      files.push({ relative, directory: false });
+      return ++count < hardLimit;
+    });
   }
   const deleted = await deletedRun;
   return {

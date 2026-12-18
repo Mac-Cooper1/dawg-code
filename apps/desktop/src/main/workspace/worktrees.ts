@@ -194,6 +194,7 @@ export function createWorktreeService(options: WorktreeServiceOptions): Worktree
         await runGit(["worktree", "add", "--quiet", "-b", branch, realPath, baseCommit], {
           cwd: realTop,
           timeoutMs: ADD_TIMEOUT_MS,
+          changes: true,
         });
       } catch (error) {
         const why = error instanceof GitError ? firstLine(error.stderr) : "";
@@ -291,14 +292,14 @@ export function createWorktreeService(options: WorktreeServiceOptions): Worktree
       }
 
       try {
-        await runGit(["worktree", "remove", realPath], { cwd: realTop });
+        await runGit(["worktree", "remove", realPath], { cwd: realTop, changes: true });
       } catch (error) {
         const why = error instanceof GitError ? firstLine(error.stderr) : String(error);
         return { removed: false, reason: `Git could not remove it: ${why}` };
       }
       try {
         // Merged, checked above: `-D` because `-d` asks about the main checkout's branch instead.
-        await runGit(["branch", "-D", branch], { cwd: realTop });
+        await runGit(["branch", "-D", branch], { cwd: realTop, changes: true });
       } catch (error) {
         log(`Removed ${realPath} but not its branch ${branch}: ${(error as Error).message}`);
       }
