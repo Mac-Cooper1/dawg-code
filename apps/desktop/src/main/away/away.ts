@@ -233,10 +233,17 @@ export function createAway(deps: AwayDeps): Away {
     async start() {
       settings = await deps.settings.get();
       // Taken out in System Settings meanwhile: the switch says so, and nothing puts it back.
-      const item = system.loginItem.isSet();
-      if (item !== null && item !== settings.openAtLogin) {
-        settings = { ...settings, openAtLogin: item };
-        await deps.settings.update({ openAtLogin: item });
+      try {
+        const item = system.loginItem.isSet();
+        if (item !== null && item !== settings.openAtLogin) {
+          settings = { ...settings, openAtLogin: item };
+          await deps.settings.update({ openAtLogin: item });
+        }
+      } catch (error) {
+        // dawg-code opens all the same.
+        deps.log(
+          `The login item could not be looked at: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
       if (system.loginItem.openedAtLogin()) {
         deps.dock.hide();

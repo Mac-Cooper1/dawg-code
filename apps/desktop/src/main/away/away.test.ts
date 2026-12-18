@@ -342,6 +342,15 @@ describe("opening at login", () => {
     expect(h.stubs.loginItem.sets).toEqual([]);
   });
 
+  it("never keeps dawg-code from opening, whatever macOS answers", async () => {
+    const h = harness({ settings: { keepDawgsWorking: true } });
+    h.system.loginItem.isSet = () => {
+      throw new Error("not now");
+    };
+    expect(await h.away.start()).toBe(true);
+    expect(h.stubs.tray.shown).toBe(true);
+  });
+
   it("opens hidden, in the menu bar with no window, when the login item opened it", async () => {
     const h = harness({ openedAtLogin: true, settings: { openAtLogin: true } });
     expect(await h.away.start()).toBe(false);

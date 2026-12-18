@@ -533,7 +533,11 @@ async function start(): Promise<void> {
       return { engineEnd: port1, clientEnd: port2 };
     },
     log: (message) => log(`[supervisor] ${message}`),
-    onGaveUp: (reason) => void showEngineFailure(reason),
+    onGaveUp: (reason) => {
+      // Phase 6, milestone 16: no run is at work without an engine, so nothing keeps the Mac awake.
+      away?.hostMessage({ type: "dawg-working", runs: 0 });
+      void showEngineFailure(reason);
+    },
     onMessage: (message, reply) => {
       void answerHostMessage(models, message, (line) => log(`[models] ${line}`)).then((answer) => {
         if (answer) reply(answer);
@@ -1077,7 +1081,8 @@ if (!app.requestSingleInstanceLock()) {
   // Phase 6, milestone 16: from the menu bar, with no window, one is opened.
   app.on("second-instance", () => {
     if (mainWindow) focusMainWindow();
-    else if (app.isReady()) createMainWindow();
+    // Not while the app still starts: that opens its own.
+    else if (supervisor) createMainWindow();
   });
   void app.whenReady().then(start);
 }
