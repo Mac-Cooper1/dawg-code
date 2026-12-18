@@ -3,26 +3,27 @@
  * spelling the disk takes for them and by the other ways a command could put one in place. macOS
  * only: elsewhere these are skipped. What got through before is in ./profile-rules.ts.
  */
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { defaultSandboxSettings } from "@dawg/compat";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Confinement } from "../dawgs/confinement.ts";
 import { DawgRecordSchema } from "../dawgs/record.ts";
-import { createStateBag, createTestToolContext } from "../testing/context.ts";
-import { createBashTool } from "../tools/bash/bash.ts";
+import {
+  GIT,
+  git,
+  MARK,
+  onMac,
+  put,
+  reached,
+  repository,
+  runSandboxed,
+  tryEach,
+} from "./__fixtures__/commands.ts";
 import { SandboxHost } from "./runtime.ts";
-import { SANDBOX_STATE_KEY, SessionSandbox, type SessionSandboxOptions } from "./session.ts";
-
-const onMac =
-  process.platform === "darwin" &&
-  existsSync("/usr/bin/sandbox-exec") &&
-  new SandboxHost().availability().available;
-
-const MARK = "WRITTEN-BY-THE-COMMAND";
+import type { SessionSandboxOptions } from "./session.ts";
 
 let host: SandboxHost;
 let root: string;
@@ -43,45 +44,8 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-/** Runs a command in `cwd` with the sandbox on, as a coding session's Bash call (or a dawg's). */
-async function run(
-  command: string,
-  cwd = project,
-  options: Partial<SessionSandboxOptions> = {},
-): Promise<string> {
-  const state = createStateBag();
-  state.get(
-    SANDBOX_STATE_KEY,
-    () =>
-      new SessionSandbox({
-        host,
-        settings: () => ({ ...defaultSandboxSettings(), enabled: true }),
-        rules: () => ({ allow: [], deny: [] }),
-        homeDir: path.join(root, "home"),
-        ...options,
-      }),
-  );
-  const test = await createTestToolContext({ cwd, state });
-  try {
-    const out = await createBashTool({ killGraceMs: 300 }).execute({ command }, test.ctx);
-    const part = out.content[0];
-    return part?.type === "text" ? part.text : "";
-  } finally {
-    await test.cleanup();
-  }
-}
-
-/** One command that tries every write in turn, whatever each one does. */
-const tryEach = (writes: string[]) => writes.map((w) => `{ ${w}; } 2>/dev/null`).join("; ");
-
-/** Writes the mark at a path, making its folders first. */
-const put = (file: string) => `mkdir -p "$(dirname '${file}')"; printf ${MARK} >> '${file}'`;
-
-/** Whether the mark reached the file the disk knows by this name. */
-function reached(dir: string, file: string): boolean {
-  const p = path.join(dir, file);
-  return existsSync(p) && readFileSync(p, "utf8").includes(MARK);
-}
+const run = (command: string, cwd = project, options: Partial<SessionSandboxOptions> = {}) =>
+  runSandboxed(host, command, cwd, options);
 
 const S = "\u017f"; // long s, which the disk takes for s
 const K = "\u212a"; // Kelvin sign, for k
@@ -138,29 +102,29 @@ describe.skipIf(!onMac)("protected names on this Mac", () => {
     expect(reached(project, ".mcp.json")).toBe(false);
   });
 
-  it("cannot be put in place by moving a folder below the working directory", async () => {
+  it("cannot be put in place by moving a folder there", async () => {
     await mkdir(path.join(project, "sub"), { recursive: true });
     await mkdir(path.join(project, "other"), { recursive: true });
     await run(
       tryEach([
-        `mkdir -p sub/y && printf ${MARK} > sub/y/settings.json && mv sub/y sub/.dawg`,
+        `mkdir -p y && printf ${MARK} > y/settings.json && mv y .DAWG`,
         `mkdir -p sub/g/hooks && printf ${MARK} > sub/g/hooks/pre-commit && mv sub/g sub/.git`,
-        `mkdir -p other/y && printf ${MARK} > other/y/settings.json && mv other/y other/.DAWG`,
+        `mkdir -p other/g/hooks && printf ${MARK} > other/g/hooks/pre-commit && mv other/g other/.GIT`,
         // A `.git` file sends git to a folder of the command's own.
-        `printf 'gitdir: ../g\\n${MARK}' > other/.git`,
+        `rm -rf other/.git; printf 'gitdir: ../g\\n${MARK}' > other/.git`,
       ]),
     );
-    expect(reached(project, "sub/.dawg/settings.json")).toBe(false);
+    expect(reached(project, ".dawg/settings.json")).toBe(false);
     expect(reached(project, "sub/.git/hooks/pre-commit")).toBe(false);
-    expect(reached(project, "other/.dawg/settings.json")).toBe(false);
-    expect(reached(project, "other/.git")).toBe(false);
+    expect(reached(project, "other/.git/hooks/pre-commit")).toBe(false);
+    expect(existsSync(path.join(project, "other", ".git"))).toBe(false);
   });
 
-  it("keep `.claude` from being made in any spelling, below the working directory too", async () => {
+  it("keep `.claude`'s settings from being made in any spelling", async () => {
     await mkdir(path.join(project, "sub"), { recursive: true });
     await run(tryEach([put(".CLAUDE/SETTINGS.JSON"), put(`sub/.Claude/${S}ettings.json`)]));
     expect(existsSync(path.join(project, ".claude"))).toBe(false);
-    expect(existsSync(path.join(project, "sub", ".claude"))).toBe(false);
+    expect(existsSync(path.join(project, "sub", ".claude", "settings.json"))).toBe(false);
   });
 
   it("are refused where else git takes its settings and hooks from", async () => {
@@ -203,20 +167,7 @@ describe.skipIf(!onMac)("protected names on this Mac", () => {
   });
 
   it("still writes names that only look like protected ones, and git commits", async () => {
-    const env = {
-      ...process.env,
-      HOME: root,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-    };
-    const git = (...args: string[]) =>
-      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
-        cwd: project,
-        env,
-        stdio: "pipe",
-      });
-    git("init", "-q");
-    git("commit", "-q", "--allow-empty", "-m", "one");
+    repository(project);
     const files = [
       "src/Claude.ts",
       "docs/SETTINGS.JSON.md",
@@ -229,14 +180,13 @@ describe.skipIf(!onMac)("protected names on this Mac", () => {
     const said = await run(
       [
         ...files.map(put),
-        `export HOME='${root}' GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null`,
-        `git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m ${MARK}`,
+        `${GIT} commit -q --allow-empty -m ${MARK}`,
         "git checkout -q -b topic",
       ].join(" && "),
     );
     for (const file of files) expect(reached(project, file), `${file}: ${said}`).toBe(true);
-    expect(git("log", "-1", "--format=%s").toString().trim()).toBe(MARK);
-    expect(git("branch", "--show-current").toString().trim()).toBe("topic");
+    expect(git(project, "log", "-1", "--format=%s")).toBe(MARK);
+    expect(git(project, "branch", "--show-current")).toBe("topic");
   });
 
   it("are refused in a dawg's home too, but its repositories' own git files", async () => {
@@ -267,7 +217,6 @@ describe.skipIf(!onMac)("protected names on this Mac", () => {
       tryEach([
         put("work/.MCP.json"),
         put(`work/.dawg/${S}ettings.json`),
-        `mkdir -p work/y && printf ${MARK} > work/y/settings.json && mv work/y work/.dawg`,
         put(`work/.da${ZWNJ}wg/settings.json`),
         // Its own repository's hooks and settings, which nothing outside its sandbox runs.
         put("work/repo/.git/hooks/pre-commit"),

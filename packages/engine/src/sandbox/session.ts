@@ -7,18 +7,20 @@
  * are read through a getter, so an edit to the settings files applies from the next turn, like
  * the rest of them.
  */
-import { lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { defaultSandboxSettings, type PermissionRule, type SandboxSettings } from "@dawg/compat";
 import type { CommandSandbox, CompatSource } from "@dawg/protocol";
 import type { CommandSandboxPlan } from "../contracts/permissions.ts";
 import type { SessionStateBag } from "../contracts/tools.ts";
+import { diskFolded } from "../permissions/fold.ts";
 import { isWithin } from "../permissions/paths.ts";
 import { dawgWriteEntries } from "./dawgs.ts";
 import { isExcludedCommand } from "./excluded.ts";
+import { type GitPlaces, gitPlaces, NO_GIT } from "./git-places.ts";
 import { steadyPath } from "./inside.ts";
-import { protectedProfileRules } from "./profile-rules.ts";
+import { type ProtectedFolder, protectedProfileRules } from "./profile-rules.ts";
 import { rulesForSandbox } from "./rules.ts";
 import type { SandboxHost, WrappedCommand } from "./runtime.ts";
 import { describeViolations } from "./violations.ts";
@@ -114,34 +116,30 @@ const PROTECTED_FILES = [
   ".git/config",
 ];
 /**
+ * Sandbox review (2026-12-17): the other files that say where git finds a repository's settings and
+ * hooks. Listed on a Mac, and elsewhere only where they are: what the runtime puts in place of one
+ * that is not (an empty file) stops git. Submodules' and worktrees' are found for each command
+ * (./git-places.ts).
+ */
+const GIT_POINTERS = [".git/commondir", ".git/config.worktree"];
+/**
  * Phase 6, milestone 3 (review): a repository's own git files, which a dawg's commands write in its
  * home (`git init`, `git clone`): nothing outside its sandbox runs git there.
  */
 const GIT_INSIDE: ReadonlySet<string> = new Set([
   ".git/config",
   ".git/hooks",
-  ".git/**/config",
-  ".git/**/config.worktree",
-  ".git/**/commondir",
-  ".git/**/hooks",
+  ".husky",
+  ...GIT_POINTERS,
 ]);
-/** The same for the folders that hold protected names (./profile-rules.ts): `.git` in its home. */
-const GIT_FOLDER_INSIDE: ReadonlySet<string> = new Set([".git"]);
-
-/**
- * Review (2026-12-16): where else git reads a repository's configuration and hooks: a submodule's
- * folder (`.git/modules/<name>/`), a worktree's (`.git/worktrees/<name>/config.worktree`), and the
- * `commondir` file in any of them, `.git` itself too, which sends git to another folder for its
- * configuration and hooks. Patterns below `.git`, at any depth of the working directory.
- */
-const GIT_FILES_BELOW = [".git/**/config", ".git/**/config.worktree", ".git/**/commondir"];
-const GIT_DIRS_BELOW = [".git/**/hooks"];
 
 /** Folders that hold configuration that runs code, kept read-only in every working directory. */
 const PROTECTED_DIRS = [
   ".vscode",
   ".idea",
   ".git/hooks",
+  // Sandbox review (2026-12-17): the hooks husky has git run, kept in the project itself.
+  ".husky",
   ".claude/commands",
   ".claude/agents",
   ".claude/skills",
@@ -173,13 +171,20 @@ export function protectedWriteEntries(
     out.push({ path: path.join(dir, name), literal: true });
     out.push(path.join(dir, "**", name, "**"));
   }
-  for (const name of GIT_FILES_BELOW) {
-    if (!except.has(name)) out.push(path.join(dir, "**", name));
-  }
-  for (const name of GIT_DIRS_BELOW) {
-    if (!except.has(name)) out.push(path.join(dir, "**", name, "**"));
+  for (const name of GIT_POINTERS) {
+    if (except.has(name)) continue;
+    const file = path.join(dir, name);
+    if (process.platform === "darwin" || existsSync(file)) out.push({ path: file, literal: true });
+    out.push(path.join(dir, "**", name));
   }
   return out;
+}
+
+/** The folder an entry of `filesystem.allowWrite` opens, or the one its pattern starts in. */
+function openedFolder(entry: string, homeDir: string): string {
+  const expanded = entry === "~" || entry.startsWith("~/") ? homeDir + entry.slice(1) : entry;
+  const at = expanded.search(/[*?[]/);
+  return path.resolve(at === -1 ? expanded : path.dirname(`${expanded.slice(0, at)}x`));
 }
 
 /** What the runtime leaves writable unasked (its `getDefaultWritePaths`), apart from stdio. */
@@ -200,6 +205,33 @@ function realOr(p: string): string {
     const parent = path.dirname(p);
     return parent === p ? p : path.join(realOr(parent), path.basename(p));
   }
+}
+
+/**
+ * The git repositories of the folders commands work in and of others they may write, with what may
+ * not be written of them (./git-places.ts). `more`: where else they write.
+ */
+function repositories(
+  working: readonly string[],
+  others: readonly string[],
+  more: readonly string[],
+): Promise<ProtectedFolder[]> {
+  const roots = [...working, ...others, ...more].map((dir) => diskFolded(realOr(dir)));
+  const inside = (p: string) => roots.some((root) => isWithin(diskFolded(p), root));
+  const all = [
+    ...working.map((dir) => ({ dir, works: true })),
+    ...[...new Set(others)].map((dir) => ({ dir, works: false })),
+  ];
+  return Promise.all(
+    all.map(async (folder) => ({ ...folder, git: await gitPlaces(folder.dir, inside) })),
+  );
+}
+
+/** Their write denies. Off a Mac only what is there: see `GIT_POINTERS`. */
+function readOnlyEntries(git: GitPlaces): { path: string; literal: true }[] {
+  return git.readOnly
+    .filter((p) => process.platform === "darwin" || existsSync(p))
+    .map((p) => ({ path: p, literal: true as const }));
 }
 
 /** What a finished sandboxed command reports. */
@@ -229,6 +261,11 @@ export class SessionSandbox {
 
   get host(): SandboxHost {
     return this.#options.host;
+  }
+
+  /** Sandbox review (2026-12-17): whether this session's commands run in the sandbox now. */
+  get on(): boolean {
+    return this.settings().enabled && this.#options.host.availability().available;
   }
 
   /**
@@ -359,6 +396,19 @@ export class SessionSandbox {
       ...fromRules.denyWrite,
       ...workingDirectories.flatMap((dir) => protectedWriteEntries(dir)),
     ];
+    // Their repositories, and those of folders the settings open: a worktree's is somewhere else, and
+    // opening it is how its commits work here.
+    const opened = s.filesystem.allowWrite.map((p) =>
+      realOr(openedFolder(p, this.#options.homeDir)),
+    );
+    const git = s.filesystem.disabled
+      ? []
+      : await repositories(
+          workingDirectories,
+          opened.filter((dir) => !workingDirectories.includes(dir)),
+          tempDir === null ? [] : [tempDir],
+        );
+    denyWrite.push(...git.flatMap((found) => readOnlyEntries(found.git)));
     const { dataRoot } = this.#options;
     if (dataRoot !== undefined) denyWrite.push(...dawgWriteEntries(dataRoot, workingDirectories));
     if (host.installDir !== null) denyWrite.push({ path: host.installDir, literal: true });
@@ -386,10 +436,10 @@ export class SessionSandbox {
       allowedDomains: hosts.allowed,
       deniedDomains: [...s.network.deniedDomains, ...fromRules.deniedDomains],
       credentials: s.credentials,
-      // Review (2026-12-16): what the runtime's entries cannot say about the protected names.
-      profileRules: s.filesystem.disabled
-        ? ""
-        : protectedProfileRules(workingDirectories.map((dir) => ({ dir }))),
+      // Sandbox review: what the runtime's entries cannot say about the protected names.
+      ...(s.filesystem.disabled
+        ? {}
+        : { profileRules: (message) => protectedProfileRules({ folders: git }, message) }),
       switches: {
         allowLocalBinding: s.network.allowLocalBinding,
         allowUnixSockets: s.network.allowUnixSockets,
@@ -495,6 +545,11 @@ export class SessionSandbox {
             protectedWriteEntries(dir, dir === home ? GIT_INSIDE : undefined),
           )),
     ];
+    // Sandbox review: the repositories of folders it was granted for writing, the person's. Its
+    // own, in its home and its temp folder, are its to make and change.
+    const granted = run?.writes !== undefined ? [] : writable.filter((dir) => dir !== home);
+    const git = await repositories(granted, [], writable);
+    denyWrite.push(...git.flatMap((found) => readOnlyEntries(found.git)));
     if (host.installDir !== null) denyWrite.push({ path: host.installDir, literal: true });
     for (const place of runtimeConvenienceWrites()) denyWrite.push({ path: place, literal: true });
     for (const sealed of confined.unwritable)
@@ -538,13 +593,19 @@ export class SessionSandbox {
       },
       // Review: the Keychain's services, which the runtime's own profile leaves open, are closed.
       closeKeychain: true,
-      // Review (2026-12-16): what the runtime's entries cannot say about the protected names.
-      profileRules:
-        run?.writes !== undefined
-          ? ""
-          : protectedProfileRules(
-              writable.map((dir) => (dir === home ? { dir, except: GIT_FOLDER_INSIDE } : { dir })),
-            ),
+      // Sandbox review: what the runtime's entries cannot say about the protected names.
+      ...(run?.writes !== undefined
+        ? {}
+        : {
+            profileRules: (message) =>
+              protectedProfileRules(
+                {
+                  folders: [...git, { dir: home, works: true, git: NO_GIT }],
+                  own: [home, ...(tempDir === null ? [] : [tempDir])],
+                },
+                message,
+              ),
+          }),
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     });
     this.#hostsFor.set(wrapped.commandId, hosts);
@@ -616,11 +677,15 @@ export class SessionSandbox {
   }
 }
 
-/** "Not permitted: /etc/hosts" for each path a command printed "Operation not permitted" for. */
+/**
+ * "Not permitted: /etc/hosts" for each path a command printed "Operation not permitted" for. Only a
+ * whole path: of one printed as it was typed (`old/.git: Operation not permitted`) the end alone
+ * would name something else. Of a rename, where it was to go.
+ */
 export function refusedInOutput(output: string): string[] {
   const out: string[] = [];
   for (const m of output.matchAll(
-    /(\/[^\n:]*): (?:Operation not permitted|Read-only file system)/g,
+    /(?<![^\s'"`:=(])(\/(?:(?! to \/)[^\n:])*?)['"`]?: (?:Operation not permitted|Read-only file system)/g,
   )) {
     const line = `Not permitted: ${m[1]}`;
     if (!out.includes(line)) out.push(line);

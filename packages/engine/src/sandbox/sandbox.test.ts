@@ -433,6 +433,12 @@ describe("violations as people read them", () => {
       ),
     ).toEqual(["Not permitted: /etc/hosts", "Not permitted: /x/y"]);
     expect(refusedInOutput("all fine")).toEqual([]);
+    // Only whole paths: the end of one printed as it was typed names nothing.
+    expect(
+      refusedInOutput(
+        "rm: old/.git: Operation not permitted\nmv: rename /a/b to /c/d: Operation not permitted\nfatal: Unable to create '/p/.git/index.lock': Operation not permitted",
+      ),
+    ).toEqual(["Not permitted: /c/d", "Not permitted: /p/.git/index.lock"]);
   });
 
   it("honours ignoreViolations", () => {

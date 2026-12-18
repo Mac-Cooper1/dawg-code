@@ -2,30 +2,41 @@
  * Rules dawg adds at the end of a sandboxed command's Seatbelt profile (macOS), for ways around the
  * protected names (session.ts) that the runtime's entries cannot close. The runtime turns an entry
  * into a deny of a path and all below it, a literal or a glob; it has no deny of a folder's own
- * name alone, and its globs' sets are of bytes, not characters. A rule later in a profile wins over
- * an earlier one for the same operations.
+ * name alone, none for one kind of writing, and its globs' sets are of bytes, not characters. A rule
+ * later in a profile wins over an earlier one for the same operations.
  *
- * Checked on a Mac running macOS 15.7 (2026-12-16): Seatbelt compares names the way the default
- * disk (APFS) does, case and accents aside and with the letters it takes for others (`ſ` for `s`,
- * `ﬁ` for `fi`), so every such spelling of a protected name is refused already, on any volume.
- * What got through:
+ * Checked on a Mac running macOS 15.7 (2026-12-16 and 17): Seatbelt compares names the way the
+ * default disk (APFS) does, case and accents aside and with the letters it takes for others (`ſ` for
+ * `s`, `ﬁ` for `fi`), so every such spelling of a name below is refused too. A rename is judged by
+ * the two names alone, never by what is in the folder that moves: making the new name
+ * (`file-write-create`) and unmaking the old one (`file-write-unlink`), and an exchange of two by
+ * both of both. So a name is kept from being put in place by refusing to make it, wherever the
+ * folder was prepared, and it can still be deleted.
  *
- * - **A folder moved into place.** The runtime keeps a protected name's folder from being made or
- *   moved only in the working directory itself (`.git`, `.dawg`), not below it. A command could make
- *   `sub/g/hooks/pre-commit` and `sub/g/config` and rename `sub/g` to `sub/.git`, bring a
- *   `settings.json` into `sub/.dawg` the same way, or write a `sub/.git` file that points git at a
- *   folder of its own; or swap a submodule's or a worktree's folder in `.git` for one of its own.
- *   Those folders are kept from being made, moved or removed, at any depth.
+ * - **`.git`** is not made or written over anywhere a command may write, its temp folder too: a
+ *   folder with hooks and settings of the command's own could be made elsewhere and moved in, or a
+ *   worktree's or submodule's `.git` file pointed at one. `git status` at the top of a project looks
+ *   into every folder its index calls a submodule, and runs what it is told there.
+ * - **A working directory is not made into a git folder itself:** one that holds `HEAD`, `objects`
+ *   and `refs` is, to git, when it finds no `.git`. No file called `HEAD` is made at its top.
+ *   (`.git/HEAD` cannot be kept from being deleted: git puts a new one in its place by a rename, which
+ *   is judged as a deletion too. `.git/refs` and `.git/objects` can.)
+ * - **Submodules' folders** (`.git/modules`) are closed but for the ones found there (git-places.ts),
+ *   so none is made ready for a later `git submodule update --init`. The ones found are ordinary
+ *   entries: read-only settings and hooks, which the runtime keeps from moving.
+ * - **Worktrees' folders** (`.git/worktrees/<name>`) are not made. In the ones there, `commondir` and
+ *   `config.worktree` say where git finds settings and hooks, and without a `commondir` the folder's
+ *   own `config` and `hooks` would count: none of the four is made or written. All can be deleted, as
+ *   `git gc` does once a worktree is gone.
  * - **Mac OS Extended (HFS+)** ignores some invisible characters in a name (`.da<U+200C>wg` is
- *   `.dawg` there), and Seatbelt does not. A project on such a volume could be written past every
- *   protected name. Names that hold one of them are kept from being written where protected names
+ *   `.dawg` there), and Seatbelt does not. Names that hold one are refused where protected names
  *   are: names that start with a dot, names right inside those, and names in a submodule's or a
- *   worktree's folder in `.git`. APFS does not ignore the characters, so there it only refuses
- *   names that hold invisible characters in those places.
+ *   worktree's folder. APFS does not ignore the characters, so there it only refuses names that
+ *   hold invisible characters in those places.
  */
-
-/** Folders whose own name holds protected names: made, moved or removed, they swap them all. */
-export const HOLDING_FOLDERS = [".git", ".dawg", ".claude"] as const;
+import path from "node:path";
+import { isWithin } from "../permissions/paths.ts";
+import type { GitPlaces } from "./git-places.ts";
 
 /** What Mac OS Extended ignores in a name: U+200C to U+200F, U+202A to U+202E, U+206A to U+206F, U+FEFF. */
 const IGNORED: readonly number[] = [
@@ -45,47 +56,88 @@ function range(from: number, to: number): number[] {
  */
 const ONE_IGNORED = `(${IGNORED.map((c) => String.fromCodePoint(c)).join("|")})`;
 
-/** A submodule's or a worktree's own folder in `.git`, and the folder that holds them. */
-const GIT_FOLDERS = "\\.git/(.*/)?(modules|worktrees)";
-
 function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** A regular expression filter, written as the runtime writes its own. */
-function regex(pattern: string): string {
-  return `(regex ${JSON.stringify(pattern)})`;
-}
+// Filters, written as the runtime writes its own.
+const regex = (pattern: string) => `(regex ${JSON.stringify(pattern)})`;
+const literal = (p: string) => `(literal ${JSON.stringify(p)})`;
+const subpath = (p: string) => `(subpath ${JSON.stringify(p)})`;
+const not = (filter: string) => `(require-not ${filter})`;
+const all = (...filters: string[]) =>
+  filters.length === 1 ? (filters[0] as string) : `(require-all ${filters.join(" ")})`;
 
+/** Below a worktree's folder, what is not made or written. */
+const WORKTREE_SETTINGS = "(config|config\\.worktree|commondir|hooks)";
+
+/** Making a file or folder (by a rename or a link too), or writing into a file that is there. */
+const PUT = "file-write-create file-write-data";
+
+/** A folder commands may write, as a real path, with its repository's places. */
 export interface ProtectedFolder {
-  /** A folder commands write in, as a real path. */
   dir: string;
-  /** The holding folders left out there (a dawg's home keeps its repositories' `.git`). */
-  except?: ReadonlySet<string>;
+  /** Whether commands work in it, rather than only being let to write there. */
+  works: boolean;
+  git: GitPlaces;
 }
 
-/** The rules for these folders: an SBPL fragment, empty when there are none. */
-export function protectedProfileRules(folders: readonly ProtectedFolder[]): string {
-  const pins: string[] = [];
+export interface ProtectedPlaces {
+  folders: readonly ProtectedFolder[];
+  /** Folders whose repositories are the commands' own: a dawg's home and its temp folder. */
+  own?: readonly string[];
+}
+
+/**
+ * The rules for these folders, as an SBPL fragment. `message` is what the runtime files the
+ * command's refusals under, so the result names what these refused too.
+ */
+export function protectedProfileRules(places: ProtectedPlaces, message: string): string {
+  const own = places.own ?? [];
+  const elsewhere = own.map((dir) => not(subpath(dir)));
+  const put: string[] = [
+    all(regex("/\\.git$"), ...elsewhere),
+    all(regex("/\\.git/(modules|worktrees)(/[^/]+)?$"), ...elsewhere),
+    all(regex(`/\\.git/worktrees/[^/]+/${WORKTREE_SETTINGS}$`), ...elsewhere),
+  ];
+  const keep = new Set<string>();
   const invisible: string[] = [];
-  for (const { dir, except } of folders) {
+  for (const { dir, works, git } of places.folders) {
+    // A bare repository that was opened as a project is a git folder already, and a dawg may make
+    // one of its home.
+    const taken = [...own, ...git.folders].some((folder) => isWithin(dir, folder));
+    if (works && !taken) {
+      put.push(all(literal(path.join(dir, "HEAD")), not("(vnode-type DIRECTORY)")));
+    }
+    for (const folder of git.folders) {
+      keep.add(literal(path.join(folder, "refs")));
+      keep.add(literal(path.join(folder, "objects")));
+      // The same as above for a git folder by another name (`git init --separate-git-dir`).
+      if (path.basename(folder) !== ".git") {
+        const worktrees = `^${escapeRegex(path.join(folder, "worktrees"))}`;
+        put.push(regex(`${worktrees}(/[^/]+)?$`));
+        put.push(regex(`${worktrees}/[^/]+/${WORKTREE_SETTINGS}$`));
+      }
+    }
+    for (const modules of git.modules) {
+      put.push(all(subpath(modules.dir), ...modules.found.map((found) => not(subpath(found)))));
+    }
+    if (!works) continue;
     const root = `^${escapeRegex(dir.replace(/\/+$/, ""))}/(.*/)?`;
-    const names = HOLDING_FOLDERS.filter((name) => !except?.has(name)).map(escapeRegex);
-    if (names.length > 0) pins.push(regex(`${root}(${names.join("|")})$`));
-    if (!except?.has(".git")) pins.push(regex(`${root}${GIT_FOLDERS}(/[^/]+)?$`));
-    // A name that starts with a dot once the ignored characters are gone and holds one of them; one
-    // that holds one right inside a name that starts with a dot; one in a submodule's folder.
     invisible.push(regex(`${root}${ONE_IGNORED}+\\.`));
     invisible.push(regex(`${root}\\.[^/]*${ONE_IGNORED}`));
     invisible.push(regex(`${root}\\.[^/]*/[^/]*${ONE_IGNORED}`));
-    invisible.push(regex(`${root}${GIT_FOLDERS}/(.*/)?[^/]*${ONE_IGNORED}`));
+    invisible.push(regex(`${root}\\.git/(modules|worktrees)/(.*/)?[^/]*${ONE_IGNORED}`));
   }
-  const rules: string[] = [];
-  if (pins.length > 0) rules.push(`(deny file-write-create file-write-unlink ${pins.join(" ")})`);
-  // The profile allows making and removing in the folders by name, and a rule naming an operation
-  // outweighs one for all of them, wherever it is: those two are named again here.
-  if (invisible.length > 0) {
-    rules.push(`(deny file-write* file-write-create file-write-unlink ${invisible.join(" ")})`);
-  }
-  return rules.length === 0 ? "" : `\n${rules.join("\n")}`;
+  const rule = (operations: string, filters: readonly string[]) =>
+    filters.length === 0
+      ? ""
+      : `\n(deny ${operations}\n  ${filters.join("\n  ")}\n  (with message ${JSON.stringify(message)}))`;
+  return [
+    rule(PUT, put),
+    rule("file-write-unlink", [...keep]),
+    // The profile allows making and removing in the folders by name, and a rule naming an operation
+    // outweighs one for all of them, wherever it is: those two are named again here.
+    rule("file-write* file-write-create file-write-unlink", invisible),
+  ].join("");
 }
