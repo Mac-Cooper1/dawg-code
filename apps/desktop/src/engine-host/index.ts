@@ -15,6 +15,8 @@
  *   transcript items, for the performance tests (`src/mock-engine/long-session.ts`).
  * - DAWG_MOCK_DAWGS: with the mock engine, starts with a team of dawgs: "five", "twenty" or
  *   "unreadable" (`src/mock-engine/dawg-team.ts`).
+ * - DAWG_MOCK_TICKS: with the mock engine, "1" writes a tick a second to the log, for the App Nap
+ *   measurement (`e2e/app-nap.spec.ts`).
  *
  * Main stops the host with SIGTERM: the engine closes its sessions (a running turn is
  * interrupted, transcripts are flushed, locks released) before the process exits, within
@@ -27,7 +29,9 @@ import { homedir } from "node:os";
 import { resolveDawgHome, setOutputCheckWorker, setWorkflowWorkerEntry } from "@dawg/engine";
 import { parseMockTeam } from "../mock-engine/dawg-team.ts";
 import { parseLongSession } from "../mock-engine/long-session.ts";
+import { MainToHostSchema } from "../shared/engine-host-messages.ts";
 import { watchDawgs } from "./dawg-attention.ts";
+import { watchAway } from "./dawg-away.ts";
 import { createHostedEngine, type EngineConfig, parseEngineKind, parseSpeed } from "./engine.ts";
 import { startEngineHost } from "./host.ts";
 import { appWorkflowWorker, bundledRipgrepPath, outputCheckWorkerPath } from "./real-engine.ts";
@@ -113,6 +117,21 @@ const attention =
         log,
       });
 
+// Phase 6, milestone 16: the work that goes on while the person is away, for the menu bar item,
+// the Quit question and the sleep blocker; main's questions about it come here.
+const away =
+  engine === null
+    ? null
+    : watchAway({
+        connect: (transport) => engine.connect(transport),
+        send: (message) => parentPort.postMessage(message),
+        log,
+      });
+parentPort.on("message", (event: { data: unknown }) => {
+  const parsed = MainToHostSchema.safeParse(event.data);
+  if (parsed.success) away?.receive(parsed.data);
+});
+
 // Phase 6, milestone 16: the App Nap measurement (e2e/app-nap.spec.ts) reads a tick a second from
 // this process's own clock in main's log. The mock engine only, which a packaged app never runs.
 if (env.DAWG_ENGINE === "mock" && env.DAWG_MOCK_TICKS === "1") {
@@ -129,6 +148,7 @@ async function stop(signal: string): Promise<void> {
     process.exit(0);
   }, STOP_DEADLINE_MS);
   attention?.close();
+  away?.close();
   try {
     await engine?.dispose();
   } catch (error) {

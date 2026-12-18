@@ -104,8 +104,11 @@ export function createRealEngine(config: RealEngineConfig): RealHostedEngine {
     // MCP sign-ins: the Keychain on macOS, shared with the command line through the data root's
     // service name (DAWG_CREDENTIAL_STORE=file or memory chooses otherwise; tests set file).
     mcp: { credentials: createCredentialStore({ dataRoot: config.dataRoot }) },
+    // Phase 6, milestone 16: the app says it is the app in `dawgs/host.lock`.
+    dawgRuns: { host: "app" },
   });
   // Phase 6, milestone 12: the app runs the dawgs' inboxes, with or without a window open.
+  // Milestone 16: once it holds the dawgs' host lock, or takes it over from a terminal.
   engine.runner.start();
   let disposed: Promise<void> | null = null;
   return {
@@ -123,7 +126,9 @@ export function createRealEngine(config: RealEngineConfig): RealHostedEngine {
       });
     },
     receive: (message) => {
-      if (message.type === "web-config") applySearch(message.search);
+      // Phase 6, milestone 16: the Mac on battery with "Pause on battery" on holds new runs.
+      if (message.type === "dawg-hold") engine.runner.holdForBattery(message.battery);
+      else if (message.type === "web-config") applySearch(message.search);
       else if (message.type === "dawg-trashed") dawgTrash.receive(message);
       else models.receive(message);
     },

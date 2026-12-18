@@ -6,6 +6,7 @@
  * input rejects with an Error and never reaches main.
  */
 import type { z } from "zod";
+import { QuitAnswerSchema, QuitAskSchema } from "../shared/away.ts";
 import {
   type AddedModelFile,
   BadgeCountSchema,
@@ -327,6 +328,23 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
           const parsed = DawgTargetSchema.safeParse(value);
           if (parsed.success) listener(parsed.data);
         }),
+    },
+    // Phase 6, milestone 16: the Quit question, checked here as everything main sends is.
+    away: {
+      onQuitAsk: (listener) =>
+        subscribe<unknown>(IPC.awayQuitAsk, (value) => {
+          const parsed = QuitAskSchema.safeParse(value);
+          if (parsed.success) listener(parsed.data);
+        }),
+      answerQuit: invokeWith<typeof QuitAnswerSchema, void>(
+        IPC.awayQuitAnswer,
+        QuitAnswerSchema,
+        "answer",
+      ),
+      pendingQuit: async () => {
+        const parsed = QuitAskSchema.nullable().safeParse(await ipc.invoke(IPC.awayQuitPending));
+        return parsed.success ? parsed.data : null;
+      },
     },
     permissions: {
       read: invokeWith<typeof PermissionsProjectSchema, PermissionSettingsState>(

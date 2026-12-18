@@ -297,6 +297,12 @@ class Engine implements MockEngine {
     return { close: () => transport.close(), closed };
   }
 
+  /** Milestone 16: the battery's hold on runs that start by themselves (api.ts). */
+  holdForBattery(on: boolean): void {
+    this.#dawgs.holdForBattery(on);
+    this.#dawgRuns.holdChanged();
+  }
+
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;

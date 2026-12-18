@@ -295,3 +295,28 @@ describe("preload API: keybindings changes", () => {
     expect(invoked).toEqual([{ channel: IPC.keybindingsWrite, args: [{ edits }] }]);
   });
 });
+
+describe("the Quit question (Phase 6, milestone 16)", () => {
+  it("passes on only a question that checks, and sends only an answer it offers", async () => {
+    const { ipc, invoked, emit } = fakeIpc();
+    const api = createPreloadApi(ipc, platform);
+    const heard: unknown[] = [];
+    const stop = api.away?.onQuitAsk((ask) => heard.push(ask));
+    emit(IPC.awayQuitAsk, { completely: false, canKeep: true, working: [], waiting: ["Scout"] });
+    const ask = {
+      completely: false,
+      canKeep: true,
+      working: ["Rex"],
+      waiting: ["Scout"],
+      messages: 2,
+    };
+    emit(IPC.awayQuitAsk, ask);
+    expect(heard).toEqual([ask]);
+    stop?.();
+    // @ts-expect-error: not an answer
+    await expect(api.away?.answerQuit("later")).rejects.toThrow(/^Invalid /);
+    await api.away?.answerQuit("keep");
+    expect(invoked).toEqual([{ channel: IPC.awayQuitAnswer, args: ["keep"] }]);
+    expect(await api.away?.pendingQuit()).toBeNull();
+  });
+});

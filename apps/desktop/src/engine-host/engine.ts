@@ -72,6 +72,10 @@ export function createHostedEngine(
     connect: (transport) => {
       engine.connect(transport);
     },
+    // Phase 6, milestone 16: the battery's hold, as the real engine's runner takes it.
+    receive: (message) => {
+      if (message.type === "dawg-hold") engine.holdForBattery?.(message.battery);
+    },
     dispose: () => engine.dispose(),
   };
 }

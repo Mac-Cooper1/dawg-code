@@ -140,6 +140,8 @@ export class MockDawgs {
   #hops = 1;
   /** Milestone 12: "Pause all", the default limits on runs, and each dawg's own. */
   #pauseAll = false;
+  /** Milestone 16: on battery with "Pause on battery" on: no run starts by itself. */
+  #onBattery = false;
   #budgets: DawgRunBudgets = {};
   readonly #ownBudgets = new Map<string, DawgRunBudgets>();
   #made = 0;
@@ -189,7 +191,14 @@ export class MockDawgs {
         budgets: { ...this.#budgets },
       },
       problem: null,
+      // Milestone 16: the mock runs its dawgs' work itself; there is no other process.
+      host: { here: true, holder: null, onBattery: this.#onBattery },
     };
+  }
+
+  /** Milestone 16: the battery's hold on runs that start by themselves. */
+  holdForBattery(on: boolean): void {
+    this.#onBattery = on;
   }
 
   setSettings({
@@ -387,7 +396,7 @@ export class MockDawgs {
   /** Milestone 13: whether a run of this dawg may start: it is there and unpaused, as are all. */
   mayRun(dawgId: string): boolean {
     const found = this.#dawgs.get(dawgId);
-    return found !== undefined && !found.dawg.paused && !this.#pauseAll;
+    return found !== undefined && !found.dawg.paused && !this.#pauseAll && !this.#onBattery;
   }
 
   /** Milestone 13: whether the dawg itself is paused. */

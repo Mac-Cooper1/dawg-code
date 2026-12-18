@@ -13,6 +13,7 @@
  * deliberately.
  */
 import { z } from "zod";
+import { AwayStateSchema } from "./away.ts";
 import { DawgNoticeSchema } from "./dawg-notices.ts";
 
 /** Where a model is served and what it can do: the shape of `Endpoint` in @dawg/models. */
@@ -141,6 +142,20 @@ export const HostToMainSchema = z.discriminatedUnion("type", [
     type: z.literal("dawg-attention"),
     count: z.number().int().min(0).max(9999),
   }),
+  /**
+   * Phase 6, milestone 16: how many runs are at work now, for the menu bar item (shown while any
+   * is) and the sleep blocker. Sent when it changes, and once the engine host watches.
+   */
+  z.object({
+    type: z.literal("dawg-working"),
+    runs: z.number().int().min(0).max(9999),
+  }),
+  /** Phase 6, milestone 16: the answer to `away-ask`, with the same `requestId`. */
+  z.object({
+    type: z.literal("away-state"),
+    requestId: z.string().min(1),
+    state: AwayStateSchema,
+  }),
 ]);
 export type HostToMain = z.infer<typeof HostToMainSchema>;
 
@@ -185,6 +200,28 @@ export const MainToHostSchema = z.discriminatedUnion("type", [
     type: z.literal("dawg-trashed"),
     requestId: z.string().min(1),
     ok: z.boolean(),
+  }),
+  z.object({
+    /**
+     * Phase 6, milestone 16: what unattended work there is now (runs at work, dawgs that need the
+     * person, messages waiting, "Pause all"), for the Quit question and the menu bar item's menu.
+     * Answered with `away-state`.
+     */
+    type: z.literal("away-ask"),
+    requestId: z.string().min(1),
+  }),
+  z.object({
+    /** Phase 6, milestone 16: the menu bar item's "Pause all dawgs" or "Resume all dawgs". */
+    type: z.literal("dawg-pause-all"),
+    on: z.boolean(),
+  }),
+  z.object({
+    /**
+     * Phase 6, milestone 16: the Mac runs on battery and "Pause on battery" is on: no run starts
+     * by itself until this says false. Sent as the engine host starts and on every change.
+     */
+    type: z.literal("dawg-hold"),
+    battery: z.boolean(),
   }),
 ]);
 export type MainToHost = z.infer<typeof MainToHostSchema>;

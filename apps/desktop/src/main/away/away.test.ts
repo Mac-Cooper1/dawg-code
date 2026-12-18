@@ -1,0 +1,360 @@
+/**
+ * Phase 6, milestone 16: what dawg-code does while the person is away, on the stand-in system a
+ * test gets (./system.ts): Quit with "Keep dawgs working" on and off, the question and its three
+ * answers, "Quit completely", the menu bar item, opening at login, the sleep blocker and the
+ * battery's hold.
+ */
+import { describe, expect, it, vi } from "vitest";
+import { type AwayState, NO_AWAY_STATE, type QuitAsk } from "../../shared/away.ts";
+import { DEFAULT_SETTINGS, type DesktopSettings } from "../../shared/bridge.ts";
+import type { MainToHost } from "../../shared/engine-host-messages.ts";
+import { type Away, createAway } from "./away.ts";
+import { stubSystem } from "./system.ts";
+
+const REX = { dawgId: "d-rex00000", name: "Rex" };
+const SCOUT = { dawgId: "d-scout000", name: "Scout" };
+const AT_WORK: AwayState = {
+  working: [{ ...REX, line: "Reading notes.md", runId: "r-rexrexrexrex" }],
+  needs: [{ ...SCOUT, line: "open a new site", runId: "r-scoutscouts1" }],
+  running: [REX],
+  waiting: [{ ...SCOUT, count: 2 }],
+  pauseAll: false,
+};
+
+function harness(
+  options: {
+    settings?: Partial<DesktopSettings>;
+    work?: AwayState;
+    openedAtLogin?: boolean;
+    loginItem?: boolean;
+  } = {},
+) {
+  let time = 1_000_000;
+  const system = stubSystem({
+    openedAtLogin: options.openedAtLogin ?? false,
+    ...(options.loginItem === undefined ? {} : { loginItem: options.loginItem }),
+  });
+  let settings: DesktopSettings = { ...DEFAULT_SETTINGS, ...options.settings };
+  const posted: MainToHost[] = [];
+  const asked: QuitAsk[] = [];
+  let windows = 1;
+  let work = options.work ?? NO_AWAY_STATE;
+  const calls = {
+    quit: vi.fn(),
+    closeAll: vi.fn(() => {
+      windows = 0;
+    }),
+    open: vi.fn(),
+    openDawg: vi.fn(),
+    hide: vi.fn(),
+    show: vi.fn(),
+  };
+  const away: Away = createAway({
+    system,
+    settings: {
+      get: async () => settings,
+      update: async (patch) => {
+        settings = { ...settings, ...patch } as DesktopSettings;
+        away.settingsChanged(settings);
+        return settings;
+      },
+    },
+    askHost: async () => work,
+    postHost: (message) => posted.push(message),
+    windows: {
+      count: () => windows,
+      closeAll: calls.closeAll,
+      open: calls.open,
+      openDawg: calls.openDawg,
+      ask: (question) => asked.push(question),
+    },
+    dock: { hide: calls.hide, show: calls.show },
+    quit: calls.quit,
+    log: () => {},
+    now: () => time,
+  });
+  const quit = () => {
+    const event = { prevented: false, preventDefault: () => (event.prevented = true) };
+    const took = away.beforeQuit(event);
+    return { took, prevented: event.prevented };
+  };
+  return {
+    away,
+    system,
+    stubs: system.stubs,
+    calls,
+    posted,
+    asked,
+    quit,
+    pass: (ms: number) => {
+      time += ms;
+    },
+    settings: () => settings,
+    change: (patch: Partial<DesktopSettings>) => {
+      settings = { ...settings, ...patch };
+      away.settingsChanged(settings);
+    },
+    setWork: (next: AwayState) => {
+      work = next;
+    },
+    setWindows: (count: number) => {
+      windows = count;
+    },
+  };
+}
+
+describe("Quit, with Keep dawgs working on", () => {
+  it("closes the windows and hides the Dock icon, leaving dawg-code in the menu bar", async () => {
+    const h = harness({ settings: { keepDawgsWorking: true }, work: AT_WORK });
+    await h.away.start();
+    expect(h.stubs.tray.shown).toBe(true);
+    expect(h.quit()).toEqual({ took: true, prevented: true });
+    await vi.waitFor(() => expect(h.calls.closeAll).toHaveBeenCalled());
+    expect(h.calls.hide).toHaveBeenCalled();
+    expect(h.calls.quit).not.toHaveBeenCalled();
+    expect(h.asked).toEqual([]);
+    // A window opened again brings the Dock icon back.
+    h.away.windowOpening();
+    expect(h.calls.show).toHaveBeenCalled();
+  });
+
+  it("quits from the menu bar item's Quit completely, asking first while dawgs work", async () => {
+    const h = harness({ settings: { keepDawgsWorking: true }, work: AT_WORK });
+    await h.away.start();
+    expect(await h.stubs.tray.click()).toEqual([
+      "Working",
+      "Rex",
+      "Needs you",
+      "Scout",
+      "-",
+      "Pause all dawgs",
+      "Open dawg-code",
+      "-",
+      "Quit completely",
+    ]);
+    expect(h.stubs.tray.choose("Quit completely")).toBe(true);
+    expect(h.calls.quit).toHaveBeenCalledTimes(1);
+    expect(h.quit().took).toBe(true);
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.asked[0]).toEqual({
+      completely: true,
+      canKeep: false,
+      working: ["Rex"],
+      waiting: ["Scout"],
+      messages: 2,
+    });
+    // "keep" is not offered here, and is not taken.
+    await h.away.answer("keep");
+    expect(h.away.pending()).not.toBeNull();
+    await h.away.answer("quit");
+    expect(h.calls.quit).toHaveBeenCalledTimes(2);
+    expect(h.quit()).toEqual({ took: false, prevented: false });
+  });
+
+  it("quits completely at once when nothing works", async () => {
+    const h = harness({ settings: { keepDawgsWorking: true } });
+    await h.away.start();
+    await h.stubs.tray.click();
+    h.stubs.tray.choose("Quit completely");
+    h.quit();
+    await vi.waitFor(() => expect(h.calls.quit).toHaveBeenCalledTimes(2));
+    expect(h.asked).toEqual([]);
+  });
+});
+
+describe("Quit, with Keep dawgs working off", () => {
+  it("asks while a run works or a message waits, naming what stops", async () => {
+    const h = harness({ work: AT_WORK });
+    await h.away.start();
+    expect(h.quit().took).toBe(true);
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.asked[0]).toEqual({
+      completely: false,
+      canKeep: true,
+      working: ["Rex"],
+      waiting: ["Scout"],
+      messages: 2,
+    });
+    expect(h.away.pending()).toEqual(h.asked[0]);
+    // Quitting again meanwhile only brings the question forward.
+    expect(h.quit().took).toBe(true);
+    expect(h.asked).toHaveLength(2);
+  });
+
+  it("Cancel stays; Keep them working turns the setting on and goes to the menu bar", async () => {
+    const h = harness({ work: AT_WORK });
+    await h.away.start();
+    h.quit();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    await h.away.answer("cancel");
+    expect(h.away.pending()).toBeNull();
+    expect(h.calls.quit).not.toHaveBeenCalled();
+    expect(h.calls.closeAll).not.toHaveBeenCalled();
+
+    h.quit();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(2));
+    await h.away.answer("keep");
+    expect(h.settings().keepDawgsWorking).toBe(true);
+    expect(h.calls.closeAll).toHaveBeenCalled();
+    expect(h.calls.hide).toHaveBeenCalled();
+    expect(h.stubs.tray.shown).toBe(true);
+    expect(h.calls.quit).not.toHaveBeenCalled();
+  });
+
+  it("Quit quits, and the quit that follows is let through", async () => {
+    const h = harness({ work: AT_WORK });
+    await h.away.start();
+    h.quit();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    await h.away.answer("quit");
+    expect(h.calls.quit).toHaveBeenCalledTimes(1);
+    expect(h.quit()).toEqual({ took: false, prevented: false });
+  });
+
+  it("quits without asking when nothing works or waits", async () => {
+    const h = harness();
+    await h.away.start();
+    h.quit();
+    await vi.waitFor(() => expect(h.calls.quit).toHaveBeenCalledTimes(1));
+    expect(h.asked).toEqual([]);
+  });
+
+  it("closing the window the question is in is Cancel; an answer nobody was asked is ignored", async () => {
+    const h = harness({ work: AT_WORK });
+    await h.away.start();
+    await h.away.answer("quit");
+    expect(h.calls.quit).not.toHaveBeenCalled();
+    h.quit();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    h.setWindows(0);
+    h.away.windowClosed();
+    expect(h.away.pending()).toBeNull();
+    await h.away.answer("quit");
+    expect(h.calls.quit).not.toHaveBeenCalled();
+  });
+
+  it("lets an update's quit through without asking", async () => {
+    const h = harness({ work: AT_WORK });
+    await h.away.start();
+    h.away.letQuit();
+    expect(h.quit()).toEqual({ took: false, prevented: false });
+    expect(h.asked).toEqual([]);
+  });
+
+  it("never holds up the Mac shutting down, and asks again once that was called off", async () => {
+    const h = harness({ settings: { keepDawgsWorking: true }, work: AT_WORK });
+    await h.away.start();
+    h.system.shutDown();
+    expect(h.quit()).toEqual({ took: false, prevented: false });
+    expect(h.calls.closeAll).not.toHaveBeenCalled();
+    h.pass(61_000);
+    expect(h.quit()).toEqual({ took: true, prevented: true });
+  });
+
+  it("does not ask for work another process runs, which quitting does not stop", async () => {
+    const h = harness({ work: { ...AT_WORK, running: [], waiting: [] } });
+    await h.away.start();
+    h.quit();
+    await vi.waitFor(() => expect(h.calls.quit).toHaveBeenCalledTimes(1));
+    expect(h.asked).toEqual([]);
+  });
+});
+
+describe("the menu bar item", () => {
+  it("shows while a run works, with a dot, and goes when none does", async () => {
+    const h = harness();
+    await h.away.start();
+    expect(h.stubs.tray.shown).toBe(false);
+    h.away.hostMessage({ type: "dawg-working", runs: 2 });
+    expect(h.stubs.tray).toMatchObject({ shown: true, busy: true });
+    h.away.hostMessage({ type: "dawg-working", runs: 0 });
+    expect(h.stubs.tray.shown).toBe(false);
+  });
+
+  it("shows while Keep dawgs working is on, without a dot while nothing works", async () => {
+    const h = harness();
+    await h.away.start();
+    h.change({ keepDawgsWorking: true });
+    expect(h.stubs.tray).toMatchObject({ shown: true, busy: false });
+    h.change({ keepDawgsWorking: false });
+    expect(h.stubs.tray.shown).toBe(false);
+  });
+
+  it("opens a dawg, pauses and resumes all, and opens dawg-code", async () => {
+    const h = harness({ settings: { keepDawgsWorking: true }, work: AT_WORK });
+    await h.away.start();
+    await h.stubs.tray.click();
+    h.stubs.tray.choose("Scout");
+    expect(h.calls.openDawg).toHaveBeenCalledWith(SCOUT.dawgId, "r-scoutscouts1");
+    h.stubs.tray.choose("Pause all dawgs");
+    expect(h.posted).toContainEqual({ type: "dawg-pause-all", on: true });
+    h.setWork({ ...AT_WORK, pauseAll: true });
+    expect(await h.stubs.tray.click()).toContain("Resume all dawgs");
+    h.stubs.tray.choose("Resume all dawgs");
+    expect(h.posted).toContainEqual({ type: "dawg-pause-all", on: false });
+    h.stubs.tray.choose("Open dawg-code");
+    expect(h.calls.open).toHaveBeenCalled();
+    // A heading is not a choice.
+    expect(h.stubs.tray.choose("Working")).toBe(false);
+  });
+});
+
+describe("opening at login", () => {
+  it("is set and unset as the setting changes", async () => {
+    const h = harness();
+    await h.away.start();
+    h.change({ openAtLogin: true });
+    h.change({ openAtLogin: true });
+    h.change({ openAtLogin: false });
+    expect(h.stubs.loginItem.sets).toEqual([true, false]);
+  });
+
+  it("is off in Settings once the person took it out in System Settings, and not put back", async () => {
+    const h = harness({ settings: { openAtLogin: true }, loginItem: false });
+    await h.away.start();
+    expect(h.settings().openAtLogin).toBe(false);
+    expect(h.stubs.loginItem.sets).toEqual([]);
+  });
+
+  it("opens hidden, in the menu bar with no window, when the login item opened it", async () => {
+    const h = harness({ openedAtLogin: true, settings: { openAtLogin: true } });
+    expect(await h.away.start()).toBe(false);
+    expect(h.calls.hide).toHaveBeenCalled();
+    expect(h.stubs.tray.shown).toBe(true);
+  });
+});
+
+describe("keeping the Mac awake", () => {
+  it("holds idle sleep only while a run works and the person asked", async () => {
+    const h = harness();
+    await h.away.start();
+    h.away.hostMessage({ type: "dawg-working", runs: 1 });
+    expect(h.stubs.sleepBlocker.starts).toBe(0);
+    h.change({ keepAwakeForRuns: true });
+    expect(h.stubs.sleepBlocker).toMatchObject({ held: true, starts: 1 });
+    h.away.hostMessage({ type: "dawg-working", runs: 2 });
+    expect(h.stubs.sleepBlocker.starts).toBe(1);
+    h.away.hostMessage({ type: "dawg-working", runs: 0 });
+    expect(h.stubs.sleepBlocker).toMatchObject({ held: false, stops: 1 });
+    h.away.hostMessage({ type: "dawg-working", runs: 1 });
+    h.away.dispose();
+    expect(h.stubs.sleepBlocker.held).toBe(false);
+  });
+});
+
+describe("pausing on battery", () => {
+  it("tells the engine host to start nothing while on battery, and to go on once plugged in", async () => {
+    const h = harness();
+    h.stubs.power.onBattery = true;
+    await h.away.start();
+    // What a newly started engine host hears first.
+    expect(h.away.holdMessage()).toEqual({ type: "dawg-hold", battery: true });
+    h.stubs.power.set(false);
+    expect(h.posted.at(-1)).toEqual({ type: "dawg-hold", battery: false });
+    h.stubs.power.set(true);
+    expect(h.posted.at(-1)).toEqual({ type: "dawg-hold", battery: true });
+    // The person turned it off: nothing is held.
+    h.change({ pauseOnBattery: false });
+    expect(h.posted.at(-1)).toEqual({ type: "dawg-hold", battery: false });
+  });
+});

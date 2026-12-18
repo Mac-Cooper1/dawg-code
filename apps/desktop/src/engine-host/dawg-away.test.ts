@@ -1,0 +1,189 @@
+/**
+ * Phase 6, milestone 16: the engine host tells main of the work that goes on while the person is
+ * away, on the mock engine's team "alone": how many runs are at work (Rex's), what work there is
+ * when main asks (who works, who needs the person, whose messages wait), and "Pause all" from the
+ * menu bar item; and the battery's hold, which starts nothing until the Mac is plugged in.
+ */
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
+import path from "node:path";
+import { createClient, createMemoryTransportPair, type DawgRunInfo } from "@dawg/protocol";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ALONE_IDS } from "../mock-engine/dawg-team.ts";
+import { createMockEngine, type MockEngine } from "../mock-engine/index.ts";
+import type { AwayState } from "../shared/away.ts";
+import type { HostToMain } from "../shared/engine-host-messages.ts";
+import { type DawgAway, watchAway } from "./dawg-away.ts";
+import { createRealEngine } from "./real-engine.ts";
+
+let mock: MockEngine | null = null;
+let away: DawgAway | null = null;
+
+afterEach(() => {
+  away?.close();
+  away = null;
+  mock?.dispose();
+  mock = null;
+});
+
+function start(): { engine: MockEngine; sent: HostToMain[] } {
+  mock = createMockEngine({
+    homeDir: "/Users/tester",
+    speed: Number.POSITIVE_INFINITY,
+    dawgs: "alone",
+  });
+  const engine = mock;
+  const sent: HostToMain[] = [];
+  away = watchAway({
+    connect: (transport) => engine.connect(transport),
+    send: (message) => sent.push(message),
+    log: () => {},
+  });
+  return { engine, sent };
+}
+
+async function ask(sent: HostToMain[], requestId: string): Promise<AwayState> {
+  away?.receive({ type: "away-ask", requestId });
+  let found: AwayState | undefined;
+  await vi.waitFor(() => {
+    const answer = sent.find((m) => m.type === "away-state" && m.requestId === requestId);
+    expect(answer).toBeDefined();
+    if (answer?.type === "away-state") found = answer.state;
+  });
+  return found as AwayState;
+}
+
+async function window(engine: MockEngine) {
+  const [clientEnd, engineEnd] = createMemoryTransportPair();
+  engine.connect(engineEnd);
+  const client = createClient(clientEnd, { timeoutMs: 0 });
+  await client.initialize({ client: { name: "window", version: "0" }, capabilities: {} });
+  return client;
+}
+
+describe("the work while the person is away, on the team alone", () => {
+  it("counts the runs at work, and says what work there is when asked", async () => {
+    const { sent } = start();
+    await away?.ready;
+    // Rex's run is at work.
+    await vi.waitFor(() =>
+      expect(sent.filter((m) => m.type === "dawg-working").at(-1)).toEqual({
+        type: "dawg-working",
+        runs: 1,
+      }),
+    );
+    const state = await ask(sent, "a1");
+    expect(state.running).toEqual([{ dawgId: ALONE_IDS.rex, name: "Rex" }]);
+    expect(state.working).toMatchObject([{ dawgId: ALONE_IDS.rex, name: "Rex" }]);
+    expect(state.working[0]?.runId).toMatch(/^r-/);
+    // Scout's run waits on the person; its message stays in the inbox until its report.
+    expect(state.needs).toMatchObject([{ dawgId: ALONE_IDS.scout, line: "open a new site" }]);
+    expect(state.needs[0]?.runId).toMatch(/^r-/);
+    expect(state.waiting.map(({ dawgId }) => dawgId)).toContain(ALONE_IDS.scout);
+    expect(state.pauseAll).toBe(false);
+  });
+
+  it("pauses and resumes all dawgs from the menu bar item, stopping the run at work", async () => {
+    const { engine, sent } = start();
+    await away?.ready;
+    away?.receive({ type: "dawg-pause-all", on: true });
+    const client = await window(engine);
+    await vi.waitFor(async () =>
+      expect((await client.request("dawg.settings", {})).settings.pauseAll).toBe(true),
+    );
+    await vi.waitFor(() =>
+      expect(sent.filter((m) => m.type === "dawg-working").at(-1)).toEqual({
+        type: "dawg-working",
+        runs: 0,
+      }),
+    );
+    expect((await ask(sent, "a2")).pauseAll).toBe(true);
+    away?.receive({ type: "dawg-pause-all", on: false });
+    await vi.waitFor(async () =>
+      expect((await client.request("dawg.settings", {})).settings.pauseAll).toBe(false),
+    );
+  });
+});
+
+describe("while another process runs the dawgs' work, on the real engine", () => {
+  it("names none of it as stopped by quitting here, until this process hosts", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "dawg-away-host-"));
+    const dataRoot = path.join(root, "data");
+    const dawgs = path.join(dataRoot, "dawgs");
+    // A terminal's `dawg dawgs host`, as its lock shows it: this test's own parent lives.
+    await mkdir(dawgs, { recursive: true });
+    const lock = path.join(dawgs, "host.lock");
+    await writeFile(
+      lock,
+      JSON.stringify({
+        pid: process.ppid,
+        hostname: hostname(),
+        since: "2026-12-16T09:00:00.000Z",
+        token: "held-elsewhere",
+        by: "terminal",
+      }),
+    );
+    const hosted = createRealEngine({
+      dataRoot,
+      homeDir: path.join(root, "home"),
+      ripgrepPath: null,
+      send: () => {},
+      log: () => {},
+    });
+    try {
+      const { dawg } = await hosted.engine.dawgs.store
+        .create({ name: "Rex", role: "Researcher", description: "Finds things." })
+        .then(({ record }) => ({ dawg: record }));
+      // On battery, so the message still waits once this process hosts.
+      hosted.engine.runner.holdForBattery(true);
+      await hosted.engine.runner.send(dawg.id, "Read the notes.");
+      const sent: HostToMain[] = [];
+      away = watchAway({
+        connect: (transport) => hosted.connect(transport),
+        send: (message) => sent.push(message),
+        log: () => {},
+      });
+      const elsewhere = await ask(sent, "h1");
+      expect(elsewhere).toMatchObject({ running: [], waiting: [] });
+      // The terminal's process is gone: this one takes the lock, and the message is its to run.
+      await rm(lock);
+      await vi.waitFor(
+        async () => expect((await hosted.engine.runner.hostInfo()).here).toBe(true),
+        { timeout: 15_000 },
+      );
+      expect((await ask(sent, "h2")).waiting).toEqual([{ dawgId: dawg.id, name: "Rex", count: 1 }]);
+    } finally {
+      away?.close();
+      away = null;
+      await hosted.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the battery's hold, in the mock engine", () => {
+  it("starts nothing by itself until the Mac is plugged in, and says so", async () => {
+    const { engine } = start();
+    const client = await window(engine);
+    engine.holdForBattery?.(true);
+    expect((await client.request("dawg.settings", {})).host).toEqual({
+      here: true,
+      holder: null,
+      onBattery: true,
+    });
+    // Moose is neither paused nor at work: its message waits on the battery alone.
+    const sent = await client.request("dawg.send", {
+      dawgId: ALONE_IDS.moose,
+      message: "Look at the open issues.",
+    });
+    const status = async (dawgId: string, runId: string) =>
+      (await client.request("dawg.runs", { dawgId })).runs.find(
+        (one: DawgRunInfo) => one.runId === runId,
+      )?.status;
+    expect(await status(ALONE_IDS.moose, sent.run.runId)).toBe("queued");
+    engine.holdForBattery?.(false);
+    await vi.waitFor(async () =>
+      expect(await status(ALONE_IDS.moose, sent.run.runId)).not.toBe("queued"),
+    );
+  });
+});
