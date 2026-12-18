@@ -168,6 +168,8 @@ const CHANGES_DETAILS: ReadonlySet<MethodName> = new Set<MethodName>([
   "dawg.setPicture",
   "dawg.grant",
   "dawg.revoke",
+  // Milestone 17: making a copy grants its repository for reading.
+  "dawg.clone.make",
 ]);
 
 type Request = <M extends MethodName>(
