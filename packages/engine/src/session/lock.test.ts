@@ -1,11 +1,13 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { readFile, stat, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
+import { hostname, uptime } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type TempStore, tempStore } from "./__fixtures__/script.ts";
-import { acquireLock } from "./lock.ts";
+import { bootId } from "./boot.ts";
+import type { SessionStoreError } from "./errors.ts";
+import { acquireLock, isLocked } from "./lock.ts";
 import { SessionStore } from "./store.ts";
 
 const holdLockScript = path.join(
@@ -157,6 +159,70 @@ describe("one writer per session", () => {
       code: "locked",
       holder: { hostname: "some-other-host" },
     });
+  });
+
+  // Milestone 16's review: process ids begin again when the computer does.
+  describe("after the computer started again", () => {
+    const left = (lockFile: string, lock: object) =>
+      writeFile(lockFile, JSON.stringify({ hostname: hostname(), token: "left", ...lock }));
+    const booted = () => Date.now() - uptime() * 1000;
+
+    it("takes a lock over whose process id another program has now", async () => {
+      const lockFile = path.join(t.root, "boot.lock");
+      // A live process, this test's parent, under a lock of another boot.
+      const boot = "00000000-0000-4000-8000-000000000000";
+      await left(lockFile, { pid: process.ppid, since: new Date().toISOString(), boot });
+      expect(await isLocked(lockFile)).toBe(false);
+      await (await acquireLock(lockFile, "x")).release();
+      // One an older version wrote says only when: before this boot.
+      const since = new Date(booted() - 3_600_000).toISOString();
+      await left(lockFile, { pid: process.ppid, since });
+      expect(await isLocked(lockFile)).toBe(false);
+      await (await acquireLock(lockFile, "x")).release();
+    });
+
+    it("never takes a live holder's of this boot, an older version's neither", async () => {
+      const lockFile = path.join(t.root, "live.lock");
+      // Taken since this boot, with no boot named.
+      await left(lockFile, { pid: process.ppid, since: new Date().toISOString() });
+      expect(await isLocked(lockFile)).toBe(true);
+      await expect(acquireLock(lockFile, "x")).rejects.toMatchObject({ code: "locked" });
+      // Of this boot, though the clock was put forward since: the boot's id decides, not its time.
+      const since = new Date(booted() - 86_400_000).toISOString();
+      await left(lockFile, { pid: process.ppid, since, boot: bootId() ?? undefined });
+      expect(await isLocked(lockFile)).toBe(bootId() !== null);
+      // Nor another Mac's, whatever boot it names.
+      await left(lockFile, { pid: 1, hostname: "elsewhere", since, boot: "0".repeat(32) });
+      expect(await isLocked(lockFile)).toBe(true);
+    });
+
+    it("keeps the boot in the lock it takes, and tells nobody of it", async () => {
+      const lockFile = path.join(t.root, "mine.lock");
+      const lock = await acquireLock(lockFile, "x");
+      const written = JSON.parse(await readFile(lockFile, "utf8")) as Record<string, unknown>;
+      expect(written.boot ?? null).toBe(bootId());
+      const error = await acquireLock(lockFile, "x").catch((e: unknown) => e);
+      expect(error).toMatchObject({ code: "locked", holder: { pid: process.pid } });
+      expect(Object.keys((error as SessionStoreError).holder ?? {}).sort()).toEqual([
+        "hostname",
+        "pid",
+        "since",
+      ]);
+      await lock.release();
+    });
+  });
+
+  it("takes over a lock under its own process id that nothing here holds", async () => {
+    const lockFile = path.join(t.root, "self.lock");
+    const since = new Date().toISOString();
+    await writeFile(
+      lockFile,
+      JSON.stringify({ pid: process.pid, hostname: hostname(), since, token: "someone-before" }),
+    );
+    const lock = await acquireLock(lockFile, "x");
+    expect(await isLocked(lockFile)).toBe(true);
+    await lock.release();
+    expect(await isLocked(lockFile)).toBe(false);
   });
 
   it("does not remove a lock it no longer owns", async () => {

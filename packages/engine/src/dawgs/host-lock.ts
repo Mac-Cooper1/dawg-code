@@ -12,7 +12,8 @@
  *   the holder died without letting go, at the next look at it, every `checkMs` (5 seconds).
  *   Nothing loops busily meanwhile.
  * - **Still ours** (`stillHeld`). The runner asks before each look: a lock someone removed, or took
- *   over, is no longer this process's, and it starts nothing more until it holds it again.
+ *   over, is no longer this process's. A removed one it takes again; with another's in its place,
+ *   it stops what it runs, and starts nothing more until it holds the lock again.
  * - `host.lock` is a protected path in every session (../permissions/dawgs.ts) and closed to
  *   sandboxed commands (../sandbox/dawgs.ts): no model makes its process the host, or drops it.
  */
@@ -144,8 +145,9 @@ export class DawgHostLock {
 
   /**
    * Whether the lock is still this process's: a lock someone removed, or another process took
-   * over meanwhile, is not. One that is not is let go, so `follow` can take it again. Told by the
-   * lock's token, never by the Mac's name, which changes with the network.
+   * over meanwhile, is not. One that is not is let go, so it can be taken again. Told by the lock's
+   * token, never by the Mac's name, which changes with the network. Review: a file that cannot be
+   * read just now is no sign of either, and it stays this process's.
    */
   async stillHeld(): Promise<boolean> {
     const handle = this.#handle;

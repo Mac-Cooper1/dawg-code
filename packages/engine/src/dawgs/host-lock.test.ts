@@ -1,10 +1,11 @@
 /**
  * Phase 6, milestone 16: `dawgs/host.lock`, the one host. Taken by one process at a time, with what
- * kind of process it is; taken over at once when its holder lets go (the folder is watched, so no
+ * kind of process it is; taken over at once when its holder lets go (the lock file is watched, so no
  * look on a timer is needed), and at the next look when its holder died without letting go.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,7 +115,7 @@ describe("the host lock", () => {
 
   it("is taken over as soon as its holder lets go, with no look on a timer", async () => {
     const child = await holdElsewhere();
-    // A minute between looks: only the watched folder can notice in time.
+    // A minute between looks: only the watched lock file can notice in time.
     const app = lockFor("app", 60_000);
     expect((await app.take()).taken).toBe(false);
     const now = taken(app);
@@ -162,6 +163,42 @@ describe("the host lock", () => {
     // Another process's lock in its place is not.
     await writeFile(app.file, JSON.stringify({ ...written, token: "someone-else" }));
     expect(await app.stillHeld()).toBe(false);
+  });
+
+  it("stays this process's through a read that fails, and is let go at the end all the same", async () => {
+    const app = lockFor("app");
+    expect((await app.take()).taken).toBe(true);
+    await chmod(app.file, 0);
+    expect(await app.stillHeld()).toBe(true);
+    await chmod(app.file, 0o600);
+    expect(await app.stillHeld()).toBe(true);
+    await app.release();
+    expect(existsSync(app.file)).toBe(false);
+  });
+
+  it("is free after a crash, though other programs have the old process ids now", async () => {
+    await mkdir(dir, { recursive: true });
+    const left = (pid: number) =>
+      writeFile(
+        path.join(dir, "host.lock"),
+        JSON.stringify({
+          pid,
+          hostname: hostname(),
+          since: new Date().toISOString(),
+          token: "left-by-a-crash",
+          by: "app",
+          boot: "00000000-0000-4000-8000-000000000000",
+        }),
+      );
+    // Its parent lives, and the lock is another boot's.
+    await left(process.ppid);
+    const app = lockFor("app");
+    expect(await app.holder()).toBeNull();
+    expect(await app.take()).toEqual({ taken: true });
+    await app.release();
+    // And one whose process id is this very process's now.
+    await left(process.pid);
+    expect(await lockFor("app").take()).toEqual({ taken: true });
   });
 
   it("says when what is in its place is not a lock, and takes nothing", async () => {
