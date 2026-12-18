@@ -19,6 +19,8 @@
  * - `job` changes what one of the dawg's jobs does (its prompt, schedule and name), on the same
  *   card. Pausing, a new schedule alone and deleting are the person's, in their own client:
  *   `CronDelete` refuses a job's id in words.
+ * - Milestone 18: in place of `cron`, an event (`folder`, `command`, `pull_request`): a job that
+ *   starts on it, asked for on the same card under the same rules (./trigger-tool.ts).
  */
 import {
   checkDawgLine,
@@ -50,14 +52,19 @@ import {
   cronDeleteTool,
   cronListTool,
 } from "../tools/schedule/index.ts";
+import { nameFrom } from "./job-name.ts";
 import type { DawgJobs } from "./jobs.ts";
 import { checkedJobName, type JobRecord, shownJob } from "./jobs.ts";
 import { DawgError } from "./store.ts";
-import { JOBS } from "./words.ts";
+import { askedOf, type EventInput, triggerAsk } from "./trigger-tool.ts";
+import { type DawgTriggers, storedEvent } from "./triggers.ts";
+import { JOBS, TRIGGERS } from "./words.ts";
 
 /** What a dawg's chat lends its job tools (./chats.ts). */
 export interface JobHost {
   jobs: DawgJobs;
+  /** Milestone 18: those that start on an event. */
+  triggers: DawgTriggers;
   /**
    * Cards of a dawg waiting on the person in this engine's open chats (its proposals and its jobs),
    * but the one of this call (`except`), which a restart may have brought back.
@@ -90,23 +97,14 @@ function text(value: string, isError = false): ToolOutput {
 
 const NONE: PermissionSubject = { kind: "none" };
 
-/** The dawg's CronCreate: the coding one's input, a job's name, and the job it changes. */
-export interface JobCreateInput extends CronCreateInput {
+/**
+ * The dawg's CronCreate: the coding one's input, a job's name, and the job it changes. Milestone 18:
+ * or an event in place of `cron`.
+ */
+export interface JobCreateInput extends Omit<CronCreateInput, "cron">, EventInput {
+  cron?: string;
   name?: string;
   job?: string;
-}
-
-/** A name for a job the dawg gave none: the prompt's first words. */
-function nameFrom(prompt: string): string {
-  const first = prompt.trim().split(/\r?\n/, 1)[0] ?? "";
-  const words = first.split(/\s+/).filter((word) => word !== "");
-  let name = "";
-  for (const word of words) {
-    const next = name === "" ? word : `${name} ${word}`;
-    if (next.length > 48) break;
-    name = next;
-  }
-  return name === "" ? first.slice(0, 48) : name;
 }
 
 /** Why a job cannot be asked for in this turn of this session; null when it can. */
@@ -123,18 +121,27 @@ function notAsked(ctx: ToolContext): string | null {
 
 export const jobCreateTool: ToolDefinition<JobCreateInput> = {
   name: "CronCreate",
-  description: JOBS.createTool,
+  description: `${JOBS.createTool}\n${TRIGGERS.createTool}`,
   inputSchema: {
     type: "object",
     properties: {
-      cron: { type: "string" },
+      cron: { type: "string", description: TRIGGERS.createCron },
       prompt: { type: "string" },
       recurring: { type: "boolean" },
       durable: { type: "boolean" },
       name: { type: "string", description: JOBS.createName },
       job: { type: "string", description: JOBS.createJob },
+      folder: { type: "string", description: TRIGGERS.createFolder },
+      command: { type: "string", description: TRIGGERS.createCommand },
+      pull_request: {
+        type: "integer",
+        minimum: 1,
+        maximum: 1_000_000_000,
+        description: TRIGGERS.createPullRequest,
+      },
+      repository: { type: "string", description: TRIGGERS.createRepository },
     },
-    required: ["cron", "prompt"],
+    required: ["prompt"],
     additionalProperties: false,
   },
   readOnly: false,
@@ -142,9 +149,19 @@ export const jobCreateTool: ToolDefinition<JobCreateInput> = {
   // raises is the person's alone.
   permission: () => NONE,
   async execute(input, ctx) {
-    if (input.durable !== true) {
-      const { name: _name, job: _job, ...task } = input;
-      return cronCreateTool.execute(task, ctx);
+    const what = askedOf(input);
+    if ("refused" in what) return text(what.refused, true);
+    if (what.kind === "schedule" && input.durable !== true) {
+      const { cron = "", prompt, recurring, durable } = input;
+      return cronCreateTool.execute(
+        {
+          cron,
+          prompt,
+          ...(recurring === undefined ? {} : { recurring }),
+          ...(durable === undefined ? {} : { durable }),
+        },
+        ctx,
+      );
     }
     const refused = notAsked(ctx);
     if (refused !== null) return text(refused, true);
@@ -155,9 +172,19 @@ export const jobCreateTool: ToolDefinition<JobCreateInput> = {
     const except = { sessionId: ctx.sessionId, toolCallId: ctx.toolCallId };
     const asked = await ask(
       async () => {
-        const prepared = await jobAsk(place, input, ctx.session.getMode());
+        const mode = ctx.session.getMode();
+        const prepared =
+          what.kind === "schedule"
+            ? await jobAsk(place, { ...input, cron: input.cron ?? "" }, mode)
+            : await triggerAsk(
+                place.triggers,
+                place.dawgId,
+                { ...input, event: what.event },
+                mode,
+                await place.jobs.read(place.dawgId),
+              );
         if ("refused" in prepared) return prepared;
-        const { by, replaces, schedule } = prepared;
+        const { by, replaces, schedule, trigger } = prepared;
         return {
           toolName: "CronCreate",
           input: { ...input },
@@ -165,7 +192,8 @@ export const jobCreateTool: ToolDefinition<JobCreateInput> = {
             replaces === null
               ? JOBS.title(by.name, schedule)
               : JOBS.changeTitle(by.name, replaces.name),
-          reason: JOBS.reason(by.name),
+          reason:
+            trigger === undefined ? JOBS.reason(by.name) : TRIGGERS.reason[trigger.kind](by.name),
           dawgJob: prepared,
         };
       },
@@ -180,6 +208,19 @@ export const jobCreateTool: ToolDefinition<JobCreateInput> = {
     }
     try {
       const name = answeredName(shown, response);
+      if (shown.trigger !== undefined) {
+        const { confinement } = await place.triggers.place(place.dawgId);
+        const made = await place.triggers.make(place.dawgId, {
+          name,
+          event: storedEvent(shown.trigger, confinement.home),
+          prompt: shown.prompt,
+          mode: stricterMode(shown.mode, ctx.session.getMode()),
+          sessionId: ctx.sessionId,
+          replaces: shown.replaces,
+        });
+        const said = shown.replaces === null ? TRIGGERS.made : TRIGGERS.changed;
+        return text(said(made.job.name, made.id, place.triggers.words(made.event)));
+      }
       const made = await place.jobs.make(place.dawgId, {
         name,
         cron: shown.cron,
@@ -213,7 +254,7 @@ function madeText(made: JobRecord, shown: DawgJobAsk, place: JobPlace): string {
 /** The job as the card shows it, or why none is asked for. */
 async function jobAsk(
   place: JobPlace,
-  input: JobCreateInput,
+  input: JobCreateInput & { cron: string },
   chatMode: PermissionMode,
 ): Promise<DawgJobAsk | { refused: string }> {
   let cron: ReturnType<typeof parseCron>;
@@ -238,16 +279,18 @@ async function jobAsk(
     if (error instanceof DawgError) return { refused: error.message };
     throw error;
   }
-  const { jobs: kept, problem } = await jobs.read(place.dawgId);
+  const { jobs: kept, triggers: onEvents, problem } = await jobs.read(place.dawgId);
   let replaces: DawgJobAsk["replaces"] = null;
   if (input.job !== undefined) {
     // Review: a job that cannot be looked up cannot be changed. A new one is asked for all the
     // same, its card telling the person why it cannot be made yet.
     if (problem !== null) return { refused: JOBS.notWhileUnread(problem) };
     const found = kept.find((job) => job.id === input.job?.trim());
+    const onEvent = onEvents.find((job) => job.id === input.job?.trim());
+    if (onEvent !== undefined) return { refused: TRIGGERS.kindStays(onEvent.job.name) };
     if (found === undefined) return { refused: JOBS.noSuchJob(input.job) };
     replaces = shownJob(found);
-  } else if (kept.length >= DAWG_JOB_LIMITS.jobs) {
+  } else if (kept.length + onEvents.length >= DAWG_JOB_LIMITS.jobs) {
     return { refused: JOBS.full(dawgName, DAWG_JOB_LIMITS.jobs) };
   }
   const recurring = input.recurring !== false;
@@ -310,15 +353,23 @@ export async function checkJobAnswer(
   requestId: string,
   response: PermissionResponse,
   jobs: DawgJobs,
+  triggers?: DawgTriggers,
 ): Promise<void> {
   if (response.behavior !== "allow") return;
   const ask = runtime
     .pending()
     .find((pending) => pending.kind === "permission" && pending.request.requestId === requestId);
   if (ask?.kind !== "permission" || ask.request.dawgJob === undefined) return;
+  const { by, trigger, replaces } = ask.request.dawgJob;
   answeredName(ask.request.dawgJob, response);
-  const { problem } = await jobs.read(ask.request.dawgJob.by.dawgId);
+  const { problem } = await jobs.read(by.dawgId);
   if (problem !== null) throw new DawgError("InvalidState", JOBS.unreadOnCard(problem));
+  // Milestone 18: nor is a trigger made there is no room for, or that the dawg may not watch now.
+  if (trigger === undefined || triggers === undefined) return;
+  const { confinement } = await triggers.place(by.dawgId);
+  const event = storedEvent(trigger, confinement.home);
+  const refused = await triggers.refusal(by.dawgId, event, replaces?.jobId ?? null);
+  if (refused !== null) throw new DawgError("InvalidState", refused);
 }
 
 /** The dawg's CronList: this chat's scheduled prompts, then its jobs. */
@@ -329,10 +380,10 @@ export const jobListTool: ToolDefinition<Record<string, never>> = {
     const listed = await cronListTool.execute(input, ctx);
     const place = jobPlaceOf(ctx.state);
     if (place === null || listed.isError === true) return listed;
-    const { jobs, problem } = await place.jobs.read(place.dawgId);
+    const { jobs, triggers, problem } = await place.jobs.read(place.dawgId);
     const own = listed.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
     if (problem !== null) return text(`${own}\n${JOBS.jobsProblem(problem)}`);
-    if (jobs.length === 0) return text(`${own}\n${JOBS.noJobs}`);
+    if (jobs.length + triggers.length === 0) return text(`${own}\n${JOBS.noJobs}`);
     const lines = jobs.map((job) =>
       JOBS.listedLine(
         job.id,
@@ -344,6 +395,19 @@ export const jobListTool: ToolDefinition<Record<string, never>> = {
         visibleLine(job.prompt, 200),
       ),
     );
+    for (const one of triggers) {
+      const command =
+        one.event.kind === "command" ? ` (${visibleLine(one.event.command, 200)})` : "";
+      lines.push(
+        JOBS.listedLine(
+          one.id,
+          one.job.name,
+          `${place.triggers.words(one.event)}${command}`,
+          one.job.paused ? JOBS.pausedLine : TRIGGERS.onEvent,
+          visibleLine(one.prompt, 200),
+        ),
+      );
+    }
     return text(`${own}\n${JOBS.listed(lines)}`);
   },
 };
@@ -356,8 +420,8 @@ export const jobDeleteTool: ToolDefinition<CronDeleteInput> = {
     const place = jobPlaceOf(ctx.state);
     const id = typeof input.id === "string" ? input.id.trim() : "";
     if (place !== null) {
-      const { jobs } = await place.jobs.read(place.dawgId);
-      if (jobs.some((job) => job.id === id)) return text(JOBS.notYours(id), true);
+      const { jobs, triggers } = await place.jobs.read(place.dawgId);
+      if ([...jobs, ...triggers].some((job) => job.id === id)) return text(JOBS.notYours(id), true);
     }
     return cronDeleteTool.execute(input, ctx);
   },

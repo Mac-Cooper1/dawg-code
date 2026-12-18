@@ -284,6 +284,8 @@ export class Engine {
         dataRoot: options.storeRoot,
         now: clock,
         askWaitMs: this.#ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS,
+        // Phase 6, milestone 18: what its dawgs' triggers watch with.
+        engine: this.#ctx,
       },
       options.dawgRuns,
     );

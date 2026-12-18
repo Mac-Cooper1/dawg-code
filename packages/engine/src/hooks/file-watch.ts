@@ -60,10 +60,23 @@ function watchPoint(folder: string): string | null {
 }
 
 /** Node's watcher on one folder. A folder that cannot be watched (gone) is not watched. */
-export const watchFolder: WatchFolder = (folder, listener) => {
+export const watchFolder: WatchFolder = (folder, listener) => watched(folder, listener, false);
+
+/**
+ * Phase 6, milestone 18: the same on a folder and everything under it, for a dawg's trigger
+ * (../dawgs/trigger-folder.ts). Names are paths from `folder`. On a Mac it is one stream of the
+ * system's (FSEvents) however many files there are.
+ */
+export const watchTree: WatchFolder = (folder, listener) => watched(folder, listener, true);
+
+function watched(
+  folder: string,
+  listener: (name: string | null) => void,
+  recursive: boolean,
+): { close(): void } {
   let watcher: FSWatcher;
   try {
-    watcher = fsWatch(folder, { persistent: false }, (_type, name) => {
+    watcher = fsWatch(folder, { persistent: false, recursive }, (_type, name) => {
       listener(name === null ? null : String(name));
     });
   } catch {
@@ -72,7 +85,7 @@ export const watchFolder: WatchFolder = (folder, listener) => {
   // A folder that goes away ends its watcher with an error; nothing more will come from it.
   watcher.on("error", () => {});
   return { close: () => watcher.close() };
-};
+}
 
 async function exists(file: string): Promise<boolean> {
   try {

@@ -28,6 +28,7 @@ import {
   askedText,
   DAWG_RUN_ID_PATTERN,
   DAWG_RUN_LIMITS,
+  DAWG_TRIGGER_LIMITS,
   type DawgRun,
   type DawgRunInfo,
   DawgRunSchema,
@@ -35,6 +36,7 @@ import {
   PermissionModeSchema,
 } from "@dawg/protocol";
 import { z } from "zod";
+import { type Happened, HappenedSchema } from "../schedule/durable-trigger.ts";
 import { SessionStoreError } from "../session/errors.ts";
 import { acquireLock, isHolderLive, type LockHandle, readLockFile } from "../session/lock.ts";
 import { readSmallFile, replaceFile, utf8 } from "./files.ts";
@@ -46,7 +48,11 @@ export const INBOX_DIR = "inbox";
 const RUN_LOCK = "run.lock";
 const VERSION = 1;
 /** A message: its text at four bytes a character at most, escaped, and the rest. */
-const MAX_MESSAGE_BYTES = DAWG_RUN_LIMITS.messageCharacters * 12 + 16 * 1024;
+const MAX_MESSAGE_BYTES =
+  DAWG_RUN_LIMITS.messageCharacters * 12 +
+  // Milestone 18: what happened, beside a trigger's prompt.
+  DAWG_TRIGGER_LIMITS.lines * DAWG_TRIGGER_LIMITS.lineCharacters * 12 +
+  16 * 1024;
 const MAX_STARTED_BYTES = 16 * 1024;
 /** More files than the inbox ever holds are not all looked at. */
 const MAX_NAMES = DAWG_RUN_LIMITS.inboxMessages * 4;
@@ -67,6 +73,11 @@ const MessageSchema = z.object({
    * is stricter. Absent for any other message.
    */
   mode: PermissionModeSchema.optional(),
+  /**
+   * Milestone 18: what started a trigger's run, as data beside its prompt; null when the person
+   * started it by hand and nothing happened. Absent for any other message.
+   */
+  happened: HappenedSchema.nullable().optional(),
 });
 
 const StartedSchema = z.object({
@@ -119,7 +130,8 @@ export class DawgInbox {
     message: string,
     run: DawgRun,
     // Milestone 15: a job's run has its id chosen before it is left, and the job's mode.
-    options: { id?: string; mode?: PermissionMode } = {},
+    // Milestone 18: and a trigger's, what happened.
+    options: { id?: string; mode?: PermissionMode; happened?: Happened | null } = {},
   ): Promise<InboxMessage> {
     const { record } = await this.#store.get(dawgId);
     const text = message.trim();
@@ -141,6 +153,7 @@ export class DawgInbox {
       message: text,
       sentAt: this.#now(),
       ...(options.mode === undefined ? {} : { mode: options.mode }),
+      ...(options.happened === undefined ? {} : { happened: options.happened }),
     };
     const name = `${String(left.sentAt).padStart(15, "0")}-${left.id}.json`;
     await replaceFile(path.join(folder, name), `${JSON.stringify(left)}\n`);
