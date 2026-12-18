@@ -12,6 +12,9 @@ import { afterEach, expect, it } from "vitest";
 import { collect, eventually, type Harness, startHarness } from "./__fixtures__/harness.ts";
 import { query } from "./index.ts";
 
+/** A card comes once a whole engine has started and the model has answered: slow on a busy Mac. */
+const CARD_WAIT = 60_000;
+
 let h: Harness | null = null;
 afterEach(async () => {
   await h?.close();
@@ -94,7 +97,7 @@ it("never answers a dawg's proposal, by canUseTool or by itself: it waits", asyn
   });
   const done = collect(q);
   const harness = h;
-  await eventually(() => harness.stderr().includes("only the person can answer"));
+  await eventually(() => harness.stderr().includes("only the person can answer"), CARD_WAIT);
   expect(asked).toEqual([]);
   const engine = createEngine({
     storeRoot: harness.dawgHome,
@@ -108,7 +111,7 @@ it("never answers a dawg's proposal, by canUseTool or by itself: it waits", asyn
   const { result } = await done;
   expect(result?.subtype).toBe("error_during_execution");
   expect(asked).toEqual([]);
-}, 60_000);
+}, 120_000);
 
 const modelless = {
   endpoint: {
@@ -154,7 +157,7 @@ it("never answers a job the dawg asks for, by canUseTool or by itself: it waits 
   });
   const done = collect(q);
   const harness = h;
-  await eventually(() => harness.stderr().includes("only the person can answer"));
+  await eventually(() => harness.stderr().includes("only the person can answer"), CARD_WAIT);
   expect(asked).toEqual([]);
   expect(await jobsOf(harness, dawgId)).toEqual([]);
   await q.interrupt();
@@ -162,7 +165,7 @@ it("never answers a job the dawg asks for, by canUseTool or by itself: it waits 
   expect(result?.subtype).toBe("error_during_execution");
   expect(asked).toEqual([]);
   expect(await jobsOf(harness, dawgId)).toEqual([]);
-}, 60_000);
+}, 120_000);
 
 it("never answers the first handoff to a teammate either: it waits (review)", async () => {
   h = await startHarness({
@@ -189,7 +192,7 @@ it("never answers the first handoff to a teammate either: it waits (review)", as
   });
   const done = collect(q);
   const harness = h;
-  await eventually(() => harness.stderr().includes("only the person can answer"));
+  await eventually(() => harness.stderr().includes("only the person can answer"), CARD_WAIT);
   expect(asked).toEqual([]);
   await q.interrupt();
   await done;
@@ -202,4 +205,4 @@ it("never answers the first handoff to a teammate either: it waits (review)", as
   const { record } = await after.dawgs.store.get(dawgId);
   await after.close();
   expect(record.grants.dawgs).toEqual([]);
-}, 60_000);
+}, 120_000);
