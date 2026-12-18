@@ -68,6 +68,11 @@ export interface WrapRequest {
    * runtime's own profile leaves open: no item's name, and no prompt shown to the person.
    */
   closeKeychain?: boolean;
+  /**
+   * Added (sandbox review): rules for the end of the command's Seatbelt profile, on macOS, where
+   * they win (./profile-rules.ts), given what the runtime files this command's refusals under.
+   */
+  profileRules?(message: string): string;
   signal?: AbortSignal;
 }
 
@@ -401,6 +406,14 @@ class SharedSandboxRuntime {
         if (closed === null)
           throw new Error("The sandbox's profile could not be closed to the Keychain.");
         wrapped = closed;
+      }
+      if (request.profileRules !== undefined && process.platform === "darwin") {
+        const message = /\(with message "([A-Za-z0-9+/=_-]+)"\)/.exec(wrapped)?.[1];
+        const ruled =
+          message === undefined ? null : withProfileRule(wrapped, request.profileRules(message));
+        // A command whose protected names could not be closed does not run.
+        if (ruled === null) throw new Error("The sandbox's profile could not be completed.");
+        wrapped = ruled;
       }
       this.#running.set(commandId, denied);
       if (allowed.length > 0) {

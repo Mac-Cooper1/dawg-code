@@ -440,7 +440,7 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
           "--",
           target,
         ],
-        { cwd: git.root.real },
+        { cwd: git.root.real, changes: true },
       );
     };
     const inBase =

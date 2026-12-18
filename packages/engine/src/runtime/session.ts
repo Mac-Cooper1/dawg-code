@@ -5947,6 +5947,12 @@ export class SessionRuntime {
       worktreesOff: () => this.#confined?.worktreesOff() ?? null,
       // Phase 6, milestone 14: a workflow's step handed to a dawg.
       dawgStep: (request) => this.#dawgStep(request),
+      // Sandbox review (2026-12-17): git for their worktrees is held as their commands are.
+      commandSandbox: () => {
+        const sandbox = getSessionSandbox(this.#bag);
+        if (sandbox?.on !== true) return null;
+        return { mayLeave: sandbox.settings().allowUnsandboxedCommands };
+      },
       allowsDefinition: (source, id) =>
         this.#heard(
           source,

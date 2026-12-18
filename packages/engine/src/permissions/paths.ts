@@ -7,6 +7,7 @@
  */
 import { lstatSync, readlinkSync } from "node:fs";
 import path from "node:path";
+import { diskFolded } from "./fold.ts";
 
 /** The read-only file system calls the engine makes. Injectable for tests. */
 export interface FsProbe {
@@ -183,10 +184,11 @@ const SETTINGS_FILES = new Set([
 
 /**
  * A file name as the file system compares it: case folded (macOS and Windows ignore case by
- * default) and without the invisible characters some file systems ignore.
+ * default) and without the invisible characters some file systems ignore. The letters the Mac's
+ * disk takes for others (`.mcp.j\u017fon` is `.mcp.json`) fold with them (./fold.ts).
  */
 export function comparable(name: string): string {
-  return name.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "").toLowerCase();
+  return diskFolded(name);
 }
 
 /**
