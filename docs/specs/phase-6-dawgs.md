@@ -517,10 +517,10 @@ Run transcripts are kept for the last 200 runs or 90 days, whichever is more; ac
 Three levels, each a step further from the person.
 
 1. **The window is closed, the app is running.** This is macOS's own behaviour, and works once the runner holds its sessions: jobs fire, runs work, notifications come from main.
-2. **After Quit.** A setting, "Keep dawgs working after dawg-code quits", off at first. On: Quit closes the windows and leaves the app in the menu bar with no Dock icon; "Quit completely" is in that menu. The first time a job is approved, the app asks whether to turn this on, and whether to open at login (`app.setLoginItemSettings`, hidden). Off: quitting while a run works or a job exists asks first, saying what stops until the app is opened again.
+2. **After Quit.** A setting, "Keep dawgs working after dawg-code quits", off at first. On: Quit closes the windows and leaves the app in the menu bar with no Dock icon; "Quit completely" is in that menu. The first time a job is approved, the app asks whether to turn this on, and whether to open at login (`app.setLoginItemSettings`, hidden). Off: quitting while a run works, a message waits in an inbox or a job exists asks first, saying what stops until the app is opened again.
 3. **The Mac is asleep.** Nothing runs. Missed jobs follow the catch-up rule. A setting keeps the Mac from idle sleep while a run works (`powerSaveBlocker`, never the display), off at first. Another pauses unattended work on battery, on at first.
 
-**The menu bar item** (Electron `Tray`, a template image): shown while the setting is on or any run works. Its menu lists dawgs that are working or need the person, "Pause all dawgs", "Open dawg-code" and "Quit completely".
+**The menu bar item** (Electron `Tray`, a template image): shown while the setting is on, while any run works, or while the app has no Dock icon (opened at login). Its menu lists dawgs that are working or need the person, "Pause all dawgs", "Open dawg-code" and "Quit completely".
 
 **One host.** Only one process runs unattended work: the one holding `dawgs/host.lock`, a lock like a session's (process id, host name, taken over when its holder is dead). The app takes it at launch. Any process may still open a chat, since each chat has its own lock, and any process may leave a message in an inbox.
 
@@ -604,7 +604,7 @@ The pane dock works on a chat, a group chat or an open run as it does on a sessi
 | Methods | `dawg.watch`, `dawg.list`, `dawg.get`, `dawg.create`, `dawg.update`, `dawg.setInstructions`, `dawg.setPicture`, `dawg.delete`, `dawg.startingRoles`, `dawg.chats`, `dawg.openChat`, `dawg.runs`, `dawg.send`, `dawg.stop`, `dawg.jobs`, `dawg.job.update`, `dawg.job.remove`, `dawg.job.run`, `dawg.export`, `dawg.importPreview`, `dawg.settings`, `dawg.setSettings` (the defaults, the roster's order and "Pause all"), `dawg.memory`, `dawg.memory.read`, `dawg.memory.write`, `dawg.memory.undo`, `dawg.about`, `dawg.setAbout` |
 | Methods | For group chats: `dawg.group.list`, `dawg.group.create`, `dawg.group.update`, `dawg.group.delete`, `dawg.group.open`, `dawg.group.continue`                                                                                                                                                                                                                                                                                              |
 | Events  | `dawg.updated`, `dawg.removed`, `dawg.memoryChanged`, `dawg.run.updated`, `dawg.group.updated`, `dawg.group.removed`; the session event `memory.changed`                                                                                                                                                                                                                                                                                                                                           |
-| Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `turn.finished.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?` and `.member?`, `PermissionRequest.dawg?`, `.dawgEdit?`, `.askedBy?` and `.dawgGrant?`, `askedBy?` on a question and a plan, `DawgMemoryChange.group?`, the group chats in `dawg.watch`'s answer, `DawgGroup.asking?` |
+| Fields  | `SessionSummary.dawg?` and `.group?`, `turn.started.dawgRun?` and `.group?`, `turn.finished.group?`, `message.started.dawg?` (the member speaking), `SubagentInfo.dawg?` and `.member?`, `PermissionRequest.dawg?`, `.dawgEdit?`, `.askedBy?` and `.dawgGrant?`, `askedBy?` on a question and a plan, `DawgMemoryChange.group?`, the group chats in `dawg.watch`'s answer, `DawgGroup.asking?`, `host?` in `dawg.settings`'s answer |
 
 - The roster's events are the protocol's first that belong to no session. They carry the dawg's or the group chat's id and its own `seq`, and go only to a connection that called `dawg.watch`. The tests' rule that every event has a `sessionId` is narrowed to session events. An older client never asks, so it never gets one.
 - A chat, a run or a group chat is watched by opening it, like any session. Its events are the existing ones. `dawg.group.open` returns a session snapshot, as `dawg.openChat` does, and `session.prompt` sends the person's message.
@@ -665,7 +665,7 @@ Commands with no engine use the store from the engine package directly, as `plug
 - **Nothing existing moves.** There is no data to migrate. An older dawg-code never looks in `dawgs/`, and since chats are not under `projects/`, it does not list them: going back a version is safe.
 - A file with a newer `v` is not read: the dawg is listed as made by a newer dawg-code and does not run, as a session record of a newer format is refused.
 - The repository has no migration code today, and version 1 needs none. The record's `v` is checked in one place (engine `dawgs/record.ts`), where the next version's change goes. A new optional field needs no new version: a field a version does not know is kept when it rewrites a record.
-- Desktop settings gain keys under `desktop.dawgs`, each with a default, read with `parseWithFieldDefaults`.
+- Desktop settings gain keys under `desktop` (`mutedDawgs`, `keepDawgsWorking`, `openAtLogin`, `keepAwakeForRuns`, `pauseOnBattery`, `awayOfferMade`), each with a default, read with `parseWithFieldDefaults`.
 - Tokens stay in the Keychain through `McpCredentialStore`. Nothing under `dawgs/` holds a secret, and the diagnostics export lists dawgs by count only.
 - Nothing is written under `.claude/` or `~/.claude/`.
 
@@ -1045,7 +1045,7 @@ Built 2026-12-15. Engine `dawgs/runner.ts` (`DawgRunner`, `engine.runner`), `inb
 What it settled:
 
 - **The inbox** is `<id>/inbox/`, one file per message (`<sent>-<run id>.json`, the id `r-` and 12 characters), at most 100 waiting and 20,000 characters each. A process runs a dawg's messages only while it holds `inbox/run.lock`, the session store's lock, taken over from a dead holder: that one lock is the claim (tested with a second process: every message runs once) and one run per dawg from its inbox. `<run id>.started.json` names the run's session and its work so far, so whoever takes the lock over carries the run on, or ends it. `inbox/` and `activity.jsonl` join the protected paths in every session and are closed to sandboxed commands: no model leaves a dawg work that runs unwatched, nor rewrites a report.
-- **Who runs it.** The runner works only once started: the app's engine host starts it at launch, window or none. A terminal's `dawg` runs nothing by itself; `dawg dawgs send` writes the file with no engine. Runs at once across dawgs are `EngineOptions.dawgRuns.slots` (1 until milestone 11 sizes the background room). The oldest message of any dawg goes first.
+- **Who runs it.** The runner works only once started: the app's engine host starts it at launch, window or none (milestone 16: and only in the process that holds `dawgs/host.lock`). A terminal's `dawg` runs nothing by itself; `dawg dawgs send` writes the file with no engine. Runs at once across dawgs are `EngineOptions.dawgRuns.slots` (1 until milestone 11 sizes the background room). The oldest message of any dawg goes first.
 - **The day's budgets and the disk are checked before a run starts.** Over one, the message stays in the inbox (review, the lead's decision: a message is never dropped): for the day's limits until tomorrow, for the disk until there is room or the person raises the limit. The roster says "At today's limit of 48 runs: its messages wait until tomorrow", or "Needs you: no room in its home (12 GB of its 10 GB); its messages wait". The backlog is bounded by the 100 messages an inbox holds. A paused dawg, "Pause all" and a full model keep messages waiting too; the roster says "All dawgs are paused" or "Waiting for the model". Settings that cannot be used (a broken or newer `dawgs/settings.json`, or a "Pause all" or a limit that is not what dawg-code writes) start no run nobody watches, and the roster says which file to mend and that removing its `pauseAll` and `budgets` brings back the defaults: they fail closed. A handoff the person watches takes dawg-code's own limits meanwhile (second look). The day's limits and the home are looked at before a run is let start, the home walked on its own, holding no room on the model, never twice at once, and not while there is no room for its run (last check); a walk serves until a run starts, and for three minutes; after a walk that could not measure the whole home, the next waits two minutes, doubling to an hour, and the roster's reason stays put meanwhile.
 - **A run's session** is opened with `RuntimeInit.unattended`, which makes it the first of its own chain (`ownRunLink`), so milestone 6's machinery serves it unchanged. Its asks (permission requests, MCP servers' requests for input, the first-handoff card, and its teammates' asks when it hands work on, one hop) are raised in its own transcript and wait; questions and plans are not raised, as in a teammate's run. They are answered by the run's session id from any connection (`permission.respond`, `elicitation.respond`), and `session.replay` reads the run. After a restart each wait counts from when its ask was raised.
 - **Outcomes** are `finished`, `needs-you` (it finished, but an ask went unanswered, a hook waited for approval, or its home ended over its limit), `failed`, `limit` (naming `minutesPerRun`, `tokensPerRun`, `minutesPerDay`, `runsPerDay`, `homeBytes` or `requestsPerRun`) and `stopped` (by the person, or dawg-code closing while it worked): one more than this spec named, all fixed now. `turn.started.dawgRun` sends `send`, with `from` null.
@@ -1093,8 +1093,48 @@ Left:
 - The figures of a run stand against the dawg's limits as they are now, not as they were when it ran; a run at work shows its limit, not its minutes so far.
 - A command or a folder that nobody answered is offered no grant: it is the person's to judge in a chat.
 - Two processes marking reports read at once may lose a mark; the report then shows unread again.
-- The background-work settings (milestone 16) are not on Settings → Dawgs yet.
+- The background-work settings on Settings → Dawgs: built in milestone 16.
 
+#### Milestone 16: no window
+
+Built 2026-12-17, from the approved design. Engine `dawgs/host-lock.ts`, the runner's host and battery hold, `host-settings.ts`; protocol `dawg-host.ts` (`host` in `dawg.settings`'s answer); desktop `main/away/`, `engine-host/dawg-away.ts`, `shared/away.ts`, `shared/away-words.ts`, `renderer/dawgs/QuitQuestion.tsx`, `BackgroundOffer.tsx`, `settings/BackgroundWork.tsx`; `dawg dawgs host`; `e2e/dawgs-away.spec.ts`, `e2e/dawgs-away-real.spec.ts`.
+
+**App Nap**, measured first (`e2e/app-nap.spec.ts`, the dev app, no window, no Dock icon, a timer a second in each place). How late each was at the end, and its longest gap:
+
+| Run                           | Main            | Engine host     | Control: the test's own process |
+| ----------------------------- | --------------- | --------------- | ------------------------------- |
+| 5 minutes, a busy Mac         | 329 ms, 1.009 s | 345 ms, 1.009 s | 282 ms, 1.010 s                 |
+| 6 minutes, on battery         | 390 ms, 1.037 s | 387 ms, 1.009 s | 318 ms, 1.009 s                 |
+
+About a millisecond a tick, as in the control: nothing naps, so nothing holds App Nap off. Left to check in a packaged build: the same measurement for an hour with the display asleep. The test's app has a debugger attached and Electron's own bundle, either of which could matter. If a packaged app does nap, `NSAppSleepDisabled` through `extendInfo` is the way that blocks no sleep.
+
+What it settled:
+
+- **One host.** `dawgs/host.lock` is the session store's lock, which also says `by` (`app`, `terminal`). A started runner walks the inboxes only while its process holds it. One that does not takes it over at once when the holder lets go (the lock file is watched; macOS's folder events miss it) and within five seconds when the holder died. A holder tells the lock by its token, never by the Mac's name, which follows the network. A holder nobody can see to have died is named in Settings and by `dawg dawgs host`, with the file to delete. The lock was a protected path already, and closed to sandboxed commands, which now has a test.
+- **The battery** is a hold of the runner's own (`holdForBattery`), never "Pause all": no run starts by itself, one at work goes on, and one that waited on the person before a restart is brought back. The roster says "On battery: its messages wait until the Mac is plugged in", Settings why nothing starts. `dawg dawgs host` reads the app's setting from the data root's `settings.json`, and the power from `/usr/bin/pmset -g ps`, every 30 seconds and before its first run.
+- **What quitting stops** is a run at work in this process and every message in an inbox, a run's that waits on the person included. While another process hosts, quitting stops nothing, and does not ask. An update being installed and the Mac shutting down never ask.
+- **The question is asked in a window,** as the design draws it; with none open, one opens to ask it. Closing that window, or Escape, is Cancel.
+- **A run stopped by "Quit completely"** ends `stopped` ("dawg-code closed while it worked, so it stopped."), and its message is not put back: what was asked is kept in its report and its transcript, as after Pause all. Running it again by itself would repeat what it had done. Messages that had not started stay in the inbox. Its report is unread, so the person sees it at the next launch.
+- **The menu bar item's menu is macOS's own**, not a window drawn like it: the keyboard and VoiceOver work in it, and no page runs for it. So the design's pictures are not in it; a dawg's line is the roster's, under its name. It is read afresh at each click. A dawg opens at its run, when it has one.
+- **Opening at login** is `setLoginItemSettings` alone: Electron 45 took "open as hidden" out, so the app looks at `wasOpenedAtLogin` and opens no window. An item the person took out in System Settings turns the switch off at the next launch. A copy that is not packaged sets none.
+- **Keeping the Mac awake** is Electron's `prevent-app-suspension`, which its documentation says keeps the system active and lets the screen turn off. The display's blocker is never used. The documentation says nothing of macOS in particular, so what it holds there is to be read from `pmset -g assertions` in a packaged build.
+- **The settings** are flat keys beside `mutedDawgs`, not under `desktop.dawgs`.
+- **In a test** the menu bar item, login item, sleep blocker and power are stand-ins that record (`main/away/system.ts`), by the rule updates have. A test that ends with a dawg at work calls its `letQuit`, or the question holds its teardown.
+
+Where milestone 15's jobs join:
+
+- the question: `jobs` in `AwayState` and `workStops` (`shared/away.ts`), counted in `state()` (`engine-host/dawg-away.ts`), worded in `quitText` (`shared/away-words.ts`, "no job runs until…");
+- the offer: the approval of a job calls `actions.offerBackgroundWork(dawgId)`, which shows it once (`awayOfferMade`). It stands above the dawg's chat (`DawgPage.tsx`) until milestone 15 places `BackgroundOfferContainer` under its card, as the design has it;
+- firing: behind `#hosts()` and `#onBattery` in the runner's look;
+- Settings' note on sleep: the design's sentence on a job that missed its time.
+
+Left:
+
+- In a packaged build: App Nap, what the sleep blocker holds (and that closing the lid still sleeps the Mac), the menu bar item as drawn, and the login item, which Electron says may fail without a word in a copy that is not signed and notarized (`wasOpenedAtLogin` after a real login, an item macOS waits to approve). None may be shown, held or set in a test.
+- A group chat that needs the person is not in the menu bar item's menu.
+- "Pause all" from the menu bar item reaches an open window at its next look, within five seconds.
+- Opened at login, the Dock icon may show for a moment before it is hidden.
+- A run of `dawg dawgs host` that asks waits, though no window can answer it: after its limit it is refused, or Ctrl-C leaves it for the next host.
 
 ## Testing
 
@@ -1184,7 +1224,7 @@ For the build:
 - A search over a dawg's past chats, beyond the log. It waits for a use.
 - Whether "everyone" in a group chat should answer side by side where there are slots.
 - Whether llama-server can give slots of different sizes from one unified cache, and what a parked cache costs to save and restore at 100K tokens. Measured on the pinned build before milestone 11.
-- Whether timers in a windowless, Dock-less app fire on time under App Nap. Checked in a packaged build before milestone 16.
+- Whether timers in a windowless, Dock-less app fire on time under App Nap. In the dev app they do (milestone 16, As built); a packaged build is still to be checked.
 - A per-dawg disk image (a sparse bundle) as a hard disk limit in place of measuring.
 - Running a home's own MCP servers inside the sandbox once approved.
 - A local socket so `dawg dawgs chat` uses the app's engine and model in place of refusing.
