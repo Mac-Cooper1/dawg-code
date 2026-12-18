@@ -1595,7 +1595,8 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     // Phase 6, milestone 16: working while the person is away.
     setAwaySettings: (patch) => updateSettings(patch),
     offerBackgroundWork: (dawgId) => {
-      if (get().settings.awayOfferMade) return false;
+      const { awayOfferMade, keepDawgsWorking, openAtLogin } = get().settings;
+      if (awayOfferMade || (keepDawgsWorking && openAtLogin)) return false;
       store.setState({ awayOffer: dawgId });
       // Made once: never again, whether or not the person answers it.
       void updateSettings({ awayOfferMade: true });

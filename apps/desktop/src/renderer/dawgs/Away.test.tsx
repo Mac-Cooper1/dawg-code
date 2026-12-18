@@ -200,7 +200,7 @@ describe.each(THEMES)("the offer at the first job (%s)", (theme) => {
 
     expect(store.getState().actions.offerBackgroundWork("d-moose000")).toBe(true);
     const offer = await screen.findByRole("region", { name: "Your first job" });
-    expect(offer).toHaveTextContent(AWAY_WORDS.offerText);
+    expect(offer).toHaveTextContent("Two things you may want with them, both off now:");
     expect(store.getState().settings.awayOfferMade).toBe(true);
     const keep = screen.getByRole("switch", { name: "Keep dawgs working after dawg-code quits" });
     const login = screen.getByRole("switch", { name: "Open dawg-code when you log in" });
@@ -209,6 +209,7 @@ describe.each(THEMES)("the offer at the first job (%s)", (theme) => {
     fireEvent.click(login);
     expect(actions.setAwaySettings).toHaveBeenCalledWith({ openAtLogin: true });
     await waitFor(() => expect(login).toBeChecked());
+    expect(offer).toHaveTextContent("both off now:");
     expect(screen.getByText(AWAY_WORDS.offerHint)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("region", { name: "Your first job" })).toBeNull();

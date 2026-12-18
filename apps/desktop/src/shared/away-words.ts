@@ -96,8 +96,9 @@ export const AWAY_WORDS = {
   // The offer, the first time a job is approved. ------------------------------------------------
   offerLabel: "Your first job",
   offerTitle: "Your first job.",
-  offerText:
-    "Jobs run while dawg-code is open, even with no window. Two things you may want with them, both off now:",
+  /** `off` when neither is on yet. */
+  offerText: (off: boolean) =>
+    `Jobs run while dawg-code is open, even with no window. Two things you may want with them${off ? ", both off now" : ""}:`,
   offerKeepText: "dawg-code stays in the menu bar, with no window and no Dock icon.",
   offerLoginText: "Hidden, in the menu bar, so the job runs even if you have not opened it.",
   offerDone: "Done",

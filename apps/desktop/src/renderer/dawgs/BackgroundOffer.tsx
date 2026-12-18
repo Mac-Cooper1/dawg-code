@@ -2,11 +2,13 @@
  * Phase 6, milestone 16, the approved design's `jobask` state: the first time a job is approved, an
  * offer to turn on "Keep dawgs working after dawg-code quits" and "Open dawg-code when you log in",
  * both off until then. Made once: `offerBackgroundWork` shows it only while the desktop setting
- * `awayOfferMade` is false, and sets it as it does. Both switches are in Settings → Dawgs too.
+ * `awayOfferMade` is false, and sets it as it does. With both on already there is nothing to
+ * offer. Both switches are in Settings → Dawgs too.
  *
  * Milestone 15's approval of a job calls `actions.offerBackgroundWork(dawgId)` when the two meet;
  * until then the offer shows above that dawg's chat.
  */
+import { useState } from "react";
 import { AWAY_WORDS } from "../../shared/away-words.ts";
 import { run } from "../app/run.ts";
 import page from "../settings/GeneralPage.module.css";
@@ -24,10 +26,12 @@ export interface BackgroundOfferProps {
 }
 
 export function BackgroundOffer(props: BackgroundOfferProps) {
+  // As they were when it was made: turning one on here does not change what it says.
+  const [off] = useState(!props.keepWorking && !props.openAtLogin);
   return (
     <section className={styles.offer} aria-label={AWAY_WORDS.offerLabel}>
       <p>
-        <b>{AWAY_WORDS.offerTitle}</b> {AWAY_WORDS.offerText}
+        <b>{AWAY_WORDS.offerTitle}</b> {AWAY_WORDS.offerText(off)}
       </p>
       <div className={page.switches}>
         <AwaySwitch
