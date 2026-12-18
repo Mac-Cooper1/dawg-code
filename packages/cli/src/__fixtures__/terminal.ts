@@ -27,7 +27,8 @@ export async function closeTerminals(): Promise<void> {
   vi.unstubAllEnvs();
 }
 
-export function terminal(harness: Harness) {
+/** `command`: what `dawg` is run with beside the endpoint; interactive mode when absent. */
+export function terminal(harness: Harness, command: readonly string[] = []) {
   // Everything that reads the environment sees the harness's temporary folders.
   for (const [name, value] of Object.entries(harness.env)) vi.stubEnv(name, value);
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => {} });
@@ -54,7 +55,7 @@ export function terminal(harness: Harness) {
       throw new Error(`exitNow(${code})`);
     },
   };
-  const exited = main(["--endpoint", harness.mock.baseUrl], io);
+  const exited = main([...command, "--endpoint", harness.mock.baseUrl], io);
   const end = () => {
     if (!stdin.writableEnded) stdin.end();
   };

@@ -2,12 +2,15 @@
  * `dawg -p`: one turn with nobody to answer, then exit. Permission requests are denied unless a
  * rule or the mode allows them; questions and plans get the "nobody can answer" result. Standard
  * output holds the result in the chosen format and nothing else; diagnostics go to standard error.
+ * A card only the person answers (`onlyThePersonCard`, in a dawg's chat) ends the run, unanswered:
+ * it waits for them in the chat.
  */
 import path from "node:path";
-import { compileOutputSchema, parseSlashCommand } from "@dawg/engine";
+import { compileOutputSchema, parseSlashCommand, TERMINAL } from "@dawg/engine";
 import {
   type EventPayload,
   isSessionEvent,
+  onlyThePersonCard,
   type SessionEvent,
   type SessionStatus,
   type Usage,
@@ -159,6 +162,7 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
     let latest: TurnFinished | null = null;
     let turnsStarted = 0;
     const working = new Set<string>();
+    let personsCard = false;
     let wake = () => {};
     const started = new Map<string, { toolName: string; input: Record<string, unknown> }>();
     const workflows = new Map<string, WorkflowRun>();
@@ -219,6 +223,12 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
           wake();
           break;
         }
+        // Phase 6, milestone 15 (review): a dawg's chat asks something only the person answers. The
+        // run ends with the question waiting in the chat, for them to answer there.
+        case "permission.requested":
+          personsCard ||= onlyThePersonCard(event.payload.request);
+          wake();
+          break;
         case "error":
           log(`Error: ${event.payload.error.message}`);
           break;
@@ -253,7 +263,11 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
     };
     for (const event of early.splice(0)) handle(event);
     const until = async (done: () => boolean) => {
-      while (!done()) await new Promise<void>((resolve) => (wake = resolve));
+      while (!done()) {
+        // Milestone 15 (review): nobody is here to answer it, and it is the person's alone.
+        if (personsCard) throw new RunError(EXIT.error, TERMINAL.onlyYouCanAnswer);
+        await new Promise<void>((resolve) => (wake = resolve));
+      }
     };
 
     // A known slash command at the start of the prompt runs as a command, as typed in a session.

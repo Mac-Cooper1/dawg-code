@@ -329,6 +329,10 @@ last time. What it learns there, it knows in its other chats.
 
 In a chat, /resume lists the others, /memory shows what the dawg remembers, /clear starts a new
 conversation and /help lists every command.
+
+Lines piped in are messages and answers, as in dawg. But a new dawg, a change to one, a job and a
+first handoff are only yours to answer, at a terminal or in the app: with piped input the chat
+stops there, and the question waits for you.
 `;
 
 // ---------------------------------------------------------------------------------------------
@@ -1245,6 +1249,10 @@ export const TERMINAL = {
   // In a chat with a dawg (packages/cli/src/dawg-proposals.ts).
   askProposal: (name: string) => `Make ${name}? y = yes, n = not now (n <reason> to say why): `,
   askChange: (name: string) => `Change ${name}? y = yes, n = not now (n <reason> to say why): `,
+  // Milestone 15 (review): a card only the person answers, where input is not a terminal.
+  onlyYouCanAnswer:
+    "Only you can answer this, so it was not answered here. It waits for you in this chat: open it at a terminal (dawg dawgs chat), or in the app.",
+  restNotSent: "What was left of the input was not sent.",
   // Milestone 15: a job a dawg asks for, in a terminal chat.
   jobAsked: (by: string) =>
     `${by} asks to make a job. Nothing is made unless you say yes, and every run follows this prompt.`,

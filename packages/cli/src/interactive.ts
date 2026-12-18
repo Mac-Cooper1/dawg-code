@@ -8,6 +8,10 @@
  * Ctrl+C interrupts a running turn; a second one, or one at the prompt, quits. `/exit` and the
  * end of input quit too.
  *
+ * Phase 6, milestone 15 (review): a card only the person answers (`onlyThePersonCard`: a dawg
+ * proposed or changed, a job, a first handoff) is answered only when standard input is a terminal.
+ * Otherwise it is shown and left waiting, and the chat ends there.
+ *
  * Round 6: a turn the engine starts by itself between turns (a scheduled prompt, a loop's next
  * run, a monitor's lines) is followed like a typed one, under a line that says where it came
  * from. While a self-paced loop waits for its next run, Ctrl+C or Esc at an empty prompt cancels
@@ -15,12 +19,13 @@
  */
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { CHAT, type Engine, parseSlashCommand } from "@dawg/engine";
+import { CHAT, type Engine, parseSlashCommand, TERMINAL } from "@dawg/engine";
 import {
   type Client,
   type EngineEvent,
   type EventPayload,
   isSessionEvent,
+  onlyThePersonCard,
   type PendingRequest,
   type PermissionRequest,
   type PermissionResponse,
@@ -96,6 +101,11 @@ class LineQueue {
     const waiter = this.#waiters.shift();
     if (waiter !== undefined) waiter(line, this.#count);
     else this.#lines.push({ line, n: this.#count });
+  }
+
+  /** Whether a line has come that nothing has taken yet. */
+  get waiting(): boolean {
+    return this.#lines.length > 0;
   }
 
   /** How many lines have come so far. */
@@ -217,6 +227,8 @@ export async function runInteractive(
   let active: { sessionId: string; turnId: string } | null = null;
   let interrupting = false;
   let quitting = false;
+  /** Milestone 15 (review): it ended at a card only the person answers, which waits for them. */
+  let leftWaiting = false;
   /** A message to put back on the input line (after `/rewind`). */
   let refill: string | null = null;
   /** Round 6: the session's scheduled prompts and loops, as last sent. */
@@ -498,6 +510,25 @@ export async function runInteractive(
       wake();
     });
 
+    /**
+     * Phase 6, milestone 15 (review): a card only the person answers, while input is not a
+     * terminal: lines from a pipe are a program's. It is shown and left unanswered, and the chat
+     * ends there with its turn waiting: this process holds the chat, so nobody could answer it
+     * while it stayed. Opened again, at a terminal or in the app, the chat brings the card back.
+     */
+    const leaveToThePerson = (request: RequestEvent): boolean => {
+      if (io.stdin.isTTY === true || request.event !== "permission.requested") return false;
+      const card = request.payload.request;
+      if (!onlyThePersonCard(card)) return false;
+      view.endLine();
+      for (const l of proposalLines(card) ?? permissionLines(card, view.cwd())) view.line(l);
+      err(TERMINAL.onlyYouCanAnswer);
+      if (lines.waiting) err(TERMINAL.restNotSent);
+      leftWaiting = true;
+      quitting = true;
+      return true;
+    };
+
     /** `engineStarted`: a turn a scheduled prompt or a monitor started (round 6). */
     const follow = async (sessionId: string, turnId: string, engineStarted = false) => {
       active = { sessionId, turnId };
@@ -506,6 +537,10 @@ export async function runInteractive(
       while (!finished.has(key)) {
         const request = requests.shift();
         if (request !== undefined) {
+          if (leaveToThePerson(request)) {
+            active = null;
+            return;
+          }
           // Round 6 review: lines from a pipe were written for the person's own turns.
           if (engineStarted && !tty) {
             await refuseForPipe(client, request, view, err);
@@ -672,7 +707,9 @@ export async function runInteractive(
       }
       await follow(opened.session.id, opened.activeTurnId);
     }
-    if (options.prompt !== null && options.prompt.trim() !== "") await send(options.prompt);
+    if (leftWaiting) {
+      // The card it was opened with waits for the person: nothing more is sent.
+    } else if (options.prompt !== null && options.prompt.trim() !== "") await send(options.prompt);
     else {
       // Round 5: with no prompt given, a new agent session's initialPrompt is its first turn,
       // which the engine starts itself: follow it as if it had been typed.
@@ -689,8 +726,9 @@ export async function runInteractive(
         await follow(started.sessionId, started.turnId, true);
         continue;
       }
-      // Between turns, a background agent's request for input is asked here.
       const asking = requests[0];
+      if (active === null && asking !== undefined && leaveToThePerson(asking)) break;
+      // Between turns, a background agent's request for input is asked here.
       if (active === null && asking?.event === "elicitation.requested") {
         requests.shift();
         const closer = closers.get(requestIdOf(asking)) ?? new AbortController();
@@ -761,7 +799,7 @@ export async function runInteractive(
       if (line.trim() === "") continue;
       await send(line);
     }
-    return EXIT.ok;
+    return leftWaiting ? EXIT.error : EXIT.ok;
   } catch (error) {
     const failure = runErrorFrom(error);
     err(`Error: ${failure.message}`);

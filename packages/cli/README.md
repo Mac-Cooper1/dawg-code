@@ -179,7 +179,7 @@ the output, as the protocol reads objects.
 | Code | Meaning |
 | --- | --- |
 | 0 | The turn completed (or the command answered) |
-| 1 | A model or engine error: endpoint unreachable, the model failed, the turn ended in error |
+| 1 | A model or engine error: endpoint unreachable, the model failed, the turn ended in error; or a dawg's chat stopped at a question only the person may answer |
 | 2 | Bad usage: unknown or conflicting flags, no prompt, no model configured, unknown session, a refused mode |
 | 3 | The turn stopped at the `--max-turns` limit |
 | 129 | The terminal closed (SIGHUP) |
@@ -205,7 +205,8 @@ line with its outcome, and edits show a compact diff. Permission requests ask
 names the mode that follows), `e` (approve and accept edits) or `n [feedback]`. Ctrl+C interrupts a running turn; a second Ctrl+C, or one at the
 prompt, quits. Plain text only: no colours or cursor movement, so it works through pipes, where the
 answers to prompts are simply the next lines of input. The end of input quits after the running
-turn, answering anything still asked with "no".
+turn, answering anything still asked with "no". In a chat with a dawg, what only the person may
+answer is never answered by a pipe (see `dawg dawgs chat`).
 
 Scheduled prompts, loops (`/loop`) and monitors start turns by themselves between your prompts,
 each under a line that says where it came from. `/tasks` lists them and `/tasks cancel <id>`
@@ -425,6 +426,12 @@ Milestone 15: so is a job a dawg asks for (`CronCreate` with `durable: true`): i
 schedule in words and in cron, and its whole prompt. `y` makes it under the name shown; its name is
 changed in the app. Jobs are listed and managed in the app's Jobs view (`dawg dawgs jobs` comes
 later).
+
+A suggested dawg, a change to one, a job and a first handoff are answered only at a terminal
+(standard input is a TTY) or in the app. With piped or redirected input the chat shows the card, says
+so and ends there with exit code 1: the card waits in that chat for the person, and what was left of
+the input is not sent. Messages and other answers are piped as before. A `-p` run in a dawg's chat
+(`--resume`) ends the same way.
 
 ## `dawg dawgs grant` and `revoke`
 

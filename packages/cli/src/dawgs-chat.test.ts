@@ -5,16 +5,20 @@
  */
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { DawgStore, SandboxHost } from "@dawg/engine";
+import { DawgStore, SandboxHost, TERMINAL } from "@dawg/engine";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Harness, startHarness } from "./__fixtures__/harness.ts";
+import { closeTerminals, terminal } from "./__fixtures__/terminal.ts";
 import { EXIT } from "./exit-codes.ts";
 
 const sandboxRuns = new SandboxHost().availability().available;
 
 let h: Harness;
-afterEach(() => h?.close());
+afterEach(async () => {
+  await closeTerminals();
+  await h?.close();
+});
 
 const REX = { name: "Rex", role: "Researcher", description: "Finds and reads sources." };
 /** Titles have a lane of their own. */
@@ -130,7 +134,7 @@ describe("dawg dawgs chat", () => {
     expect((await h.run(bypass)).stderr).toContain("never works in bypassPermissions mode");
   });
 
-  it("shows a dawg it suggests, whole, and makes it only on a yes (milestone 9)", async () => {
+  it("shows a dawg it suggests, whole, and makes it only on a yes typed at a terminal (milestone 9)", async () => {
     const pepper = {
       name: "Pep\u200bper",
       role: "Tester",
@@ -139,32 +143,38 @@ describe("dawg dawgs chat", () => {
       handle: "pepper",
       grants: [{ kind: "host", host: "tally.example", why: "Where the download page is" }],
     };
-    const { id, chat } = await start(
+    const { id } = await start(
       toolCall("DawgCreate", pepper),
       text("Pepper is ready."),
       toolCall("DawgEdit", { role: "Lead" }),
       text("Then I stay a researcher."),
     );
-    const made = await chat(["rex"], "Make a tester\ny\nBe the lead\nn Not yet\n");
-    expect(made.code).toBe(EXIT.ok);
-    for (const part of [
+    const card = [
       "Rex suggests a new dawg. Nothing is made unless you say yes.",
       "Name: Pep\\u{200b}per",
       "Handle: @pepper",
       "Open the site tally.example. Where the download page is",
       "Instructions:\n\nYou try things out.\nSay where you got stuck.",
-      "Make Pep\\u{200b}per? y = yes, n = not now",
-      "Nothing it asked for was given from here.",
-      "Rex suggests a change to itself.",
-      "Role:\n  Now: Researcher\n  Suggested: Lead",
-      "Change Rex? y = yes, n = not now",
-    ]) {
-      expect(made.stdout).toContain(part);
+    ];
+    const t = terminal(h, ["dawgs", "chat", "rex", "Make a tester"]);
+    await t.waitFor("Make Pep\\u{200b}per? y = yes, n = not now");
+    for (const part of card) expect(t.plain().replaceAll("\r\n", "\n")).toContain(part);
+    t.type("y\r");
+    await t.waitFor("Pepper is ready.");
+    t.type("Be the lead\r");
+    await t.waitFor("Change Rex? y = yes, n = not now");
+    for (const part of ["Rex suggests a change to itself.", "Now: Researcher", "Suggested: Lead"]) {
+      expect(t.plain()).toContain(part);
     }
+    t.type("n Not yet\r");
+    await t.waitFor("Then I stay a researcher.");
+    t.end();
+    expect(await t.exited).toBe(EXIT.ok);
+    expect(t.plain()).toContain("Nothing it asked for was given from here.");
     // Nothing hidden reaches the terminal, the line about the call included.
-    expect(made.stdout).not.toContain("\u200b");
-    expect(made.stdout).toContain("DawgCreate Pep\\u{200b}per, Tester");
-    expect(made.stdout).not.toMatch(/a = always/);
+    expect(t.plain()).not.toContain("\u200b");
+    expect(t.plain()).toContain("DawgCreate Pep\\u{200b}per, Tester");
+    expect(t.plain()).not.toMatch(/a = always/);
     const store = new DawgStore({ dataRoot: h.dawgHome });
     const found = await store.find("pepper");
     if (found.kind !== "ok") throw new Error("Pepper was not made.");
@@ -175,6 +185,129 @@ describe("dawg dawgs chat", () => {
       grants: { folders: [], hosts: [], dawgs: [] },
     });
     expect((await store.get(id)).record.role).toBe("Researcher");
+  }, 90_000);
+
+  describe("a card only the person answers, with no terminal (milestone 15, review)", () => {
+    const job = { cron: "0 9 * * *", prompt: "Read the page.", durable: true, name: "Morning" };
+    const jobs = async (folder: string) =>
+      JSON.parse(await readFile(path.join(folder, "jobs.json"), "utf8").catch(() => '{"tasks":[]}'))
+        .tasks as { job: { name: string } }[];
+
+    it("shows a suggested dawg and makes none on a piped yes", async () => {
+      const { chat } = await start(
+        toolCall("DawgCreate", {
+          name: "Pepper",
+          role: "Tester",
+          description: "Uses each build.",
+          instructions: "You try things out.",
+        }),
+        text("Pepper is ready."),
+      );
+      const piped = await chat(["rex"], "Make a tester\ny\nThen this\n");
+      expect(piped.code).toBe(EXIT.error);
+      expect(piped.stdout).toContain(
+        "Rex suggests a new dawg. Nothing is made unless you say yes.",
+      );
+      expect(piped.stdout).toContain("Instructions:\n\nYou try things out.");
+      expect(piped.stdout).not.toContain("y = yes");
+      expect(piped.stderr).toContain(TERMINAL.onlyYouCanAnswer);
+      expect(piped.stderr).toContain(TERMINAL.restNotSent);
+      const { dawgs } = await new DawgStore({ dataRoot: h.dawgHome }).list();
+      expect(dawgs.map(({ record }) => record.name)).toEqual(["Rex"]);
+      expect(main()).toHaveLength(1);
+    }, 60_000);
+
+    it("makes no job on a piped yes, then or when the chat is opened again with one", async () => {
+      const { folder, chat } = await start(
+        text("Hello."),
+        toolCall("CronCreate", job),
+        text("It is in my Jobs."),
+      );
+      const piped = await chat(["rex"], "Hi\nEvery morning, read the page\ny\n");
+      // What came before it was sent and answered, as any piped message.
+      expect(piped.stdout).toContain("Hello.");
+      expect(piped.stdout).toContain("Schedule: every day at 09:00 (0 9 * * *)");
+      expect(piped.stderr).toContain(TERMINAL.onlyYouCanAnswer);
+      expect(piped.code).toBe(EXIT.error);
+      expect(await jobs(folder)).toEqual([]);
+
+      // It still waits: no piped line answers it, nor is one sent in its place.
+      const again = await chat(["rex", "Go on"], "y\ny\n");
+      expect(again.stdout).toContain("Schedule: every day at 09:00 (0 9 * * *)");
+      expect(again.code).toBe(EXIT.error);
+      expect(await jobs(folder)).toEqual([]);
+      expect(main()).toHaveLength(2);
+
+      const t = terminal(h, ["dawgs", "chat", "rex"]);
+      await t.waitFor("Make the job Morning? y = yes");
+      t.type("y\r");
+      await t.waitFor("It is in my Jobs.");
+      t.end();
+      expect(await t.exited).toBe(EXIT.ok);
+      expect((await jobs(folder)).map((one) => one.job.name)).toEqual(["Morning"]);
+    }, 90_000);
+
+    it("does not wait on a pipe that stays open", async () => {
+      const { folder } = await start(toolCall("CronCreate", job), text("Made?"));
+      const child = h.spawn(["dawgs", "chat", "rex", "--endpoint", h.mock.baseUrl]);
+      child.process.stdin?.write("Every morning, read the page\n");
+      const ended = await child.exited;
+      expect(ended.code).toBe(EXIT.error);
+      expect(ended.stderr).toContain(TERMINAL.onlyYouCanAnswer);
+      expect(await jobs(folder)).toEqual([]);
+    }, 60_000);
+
+    it("lets no piped yes hand work on for the first time", async () => {
+      const { id, chat } = await start(
+        toolCall("DawgSend", { to: "scout", message: "Find the changes." }),
+        text("Sent?"),
+      );
+      const store = new DawgStore({ dataRoot: h.dawgHome });
+      await store.create({ name: "Scout", role: "Researcher", description: "Finds things." });
+      const piped = await chat(["rex"], "Have Scout find them\na\n");
+      expect(piped.stderr).toContain(TERMINAL.onlyYouCanAnswer);
+      expect(piped.code).toBe(EXIT.error);
+      expect((await store.get(id)).record.grants.dawgs).toEqual([]);
+      expect(main()).toHaveLength(1);
+    }, 60_000);
+
+    it.each(["text", "stream-json"])(
+      "ends a -p run in words, with the card left waiting (%s)",
+      async (format) => {
+        const { folder, chat, chats } = await start(
+          text("Hello."),
+          toolCall("CronCreate", job),
+          text("It is in my Jobs."),
+        );
+        await chat(["rex"], "Hi\n");
+        const [file = ""] = await chats();
+        const ran = await h.run(
+          ["-p", "Every morning, read the page", "--resume", file.replace(".jsonl", "")].concat([
+            "--output-format",
+            format,
+            "--endpoint",
+            h.mock.baseUrl,
+          ]),
+        );
+        expect(ran.code).toBe(EXIT.error);
+        expect(ran.stderr).toContain(TERMINAL.onlyYouCanAnswer);
+        if (format === "stream-json") {
+          expect(JSON.parse(ran.stdout.trim().split("\n").at(-1) ?? "{}")).toMatchObject({
+            type: "result",
+            is_error: true,
+          });
+        }
+        expect(await jobs(folder)).toEqual([]);
+        const t = terminal(h, ["dawgs", "chat", "rex"]);
+        await t.waitFor("Make the job Morning? y = yes");
+        t.type("n Not now\r");
+        await t.waitFor("It is in my Jobs.");
+        t.end();
+        await t.exited;
+        expect(await jobs(folder)).toEqual([]);
+      },
+      90_000,
+    );
   });
 
   it("says at once what it cannot do, before any model starts", async () => {
