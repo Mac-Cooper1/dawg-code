@@ -25,8 +25,12 @@
  *   waits on with what is left of its limit. A run at work then ends as stopped.
  * - **One host** (milestone 16, ./host-lock.ts). A runner walks the inboxes only while its process
  *   holds `dawgs/host.lock`, taken when it starts and, while another process holds it, taken over
- *   when that one lets go or dies. With the Mac on battery and "Pause on battery" on
- *   (`holdForBattery`), no run starts by itself; one at work goes on.
+ *   when that one lets go or dies. Review: one that finds the lock another's stops what it runs, at
+ *   its next look: two processes never both work for a dawg. With the Mac on battery and "Pause on
+ *   battery" on (`holdForBattery`), no run starts by itself; one at work goes on.
+ * - **On the way out** (milestone 16, review). Whoever takes the model away stops the runs first and
+ *   waits (`stopRuns`): a runner left going would fail every message that waits, one after another.
+ *   A message whose run had not begun its turn stays in the inbox.
  */
 import path from "node:path";
 import {
@@ -146,9 +150,10 @@ interface Held {
   meter: RunMeter | null;
   /**
    * Why the runner ends it: the person stopped it, the engine closes, or (review) its dawg is
-   * paused and the wait it was in ran out; milestone 13: "Pause all" was turned on while it worked.
+   * paused and the wait it was in ran out; milestone 13: "Pause all" was turned on while it worked;
+   * milestone 16: another process took the dawgs' host lock.
    */
-  stopping: "person" | "closing" | "paused" | "pausedAll" | null;
+  stopping: "person" | "closing" | "paused" | "pausedAll" | "lost" | null;
   /** Review: its dawg is paused, or "Pause all" is on, as the last look found. */
   paused: boolean;
   /** Milestone 13: "Pause all" was on at the last look, so turning it on is told from its being on. */
@@ -196,6 +201,10 @@ export class DawgRunner {
   #hosting: Promise<unknown> | null = null;
   /** Milestone 16: on battery with "Pause on battery" on: nothing starts by itself. */
   #onBattery = false;
+  /** Milestone 16 (review): whether the last look found this process the host. */
+  #hosted = false;
+  /** Milestone 16 (review): the runs are stopped because dawg-code is on its way out. */
+  #leaving = false;
   #started = false;
   #closed = false;
   #looking: Promise<void> | null = null;
@@ -531,20 +540,45 @@ export class DawgRunner {
     return undefined;
   }
 
+  /**
+   * Milestone 16 (review): stops every run here and starts no other, for a process about to take
+   * the model away: resolves once their reports are written. What waits in an inbox stays there.
+   * The host lock is kept until `close`.
+   */
+  async stopRuns(): Promise<void> {
+    this.#leaving = true;
+    const stopped = this.#letGo("closing");
+    // A look under way may have begun one more.
+    await this.#looking?.catch(() => {});
+    await Promise.all([stopped, this.#letGo("closing")]);
+  }
+
+  /**
+   * Lets go of every run held here: one waiting on the person as it is, for the next host to bring
+   * back; one at work ends, stopped. Resolves once each has ended.
+   */
+  async #letGo(why: "closing" | "lost"): Promise<void> {
+    const held = [...this.#held.values()];
+    for (const run of held) {
+      if (run.parked) continue;
+      if (run.session !== null && run.info.status === "waiting") {
+        run.parked = true;
+        void run.session.close().catch(() => {});
+      } else {
+        run.stopping ??= why;
+        run.session?.interrupt();
+      }
+    }
+    await Promise.all(held.map((run) => run.done.catch(() => {})));
+  }
+
   /** Stops looking. A run waiting on the person is let go as it is; one at work ends, stopped. */
   async close(): Promise<void> {
     this.#closed = true;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     await this.#looking?.catch(() => {});
-    const held = [...this.#held.values()];
-    for (const run of held) {
-      if (run.session !== null && run.info.status === "waiting") run.parked = true;
-      else run.stopping ??= "closing";
-      if (run.parked) void run.session?.close().catch(() => {});
-      else run.session?.interrupt();
-    }
-    await Promise.all(held.map((run) => run.done.catch(() => {})));
+    await this.#letGo("closing");
     // Milestone 16: another process may host from now on.
     await this.#hostLock.release();
   }
@@ -553,7 +587,7 @@ export class DawgRunner {
 
   /** One look at every inbox: starts what may start. Looks never overlap. */
   look(): Promise<void> {
-    if (!this.#started || this.#closed) return Promise.resolve();
+    if (!this.#started || this.#closed || this.#leaving) return Promise.resolve();
     if (this.#looking !== null) {
       this.#again = true;
       return this.#looking;
@@ -614,7 +648,7 @@ export class DawgRunner {
     }
     candidates.sort((a, b) => a.first.sentAt - b.first.sentAt);
     for (const { dawgId, first } of candidates) {
-      if (this.#closed) return;
+      if (this.#closed || this.#leaving) return;
       let measured: HomeMeasure | null = null;
       // Review: settings that cannot be read hold every run back, and say why.
       if (problem !== null) {
@@ -676,7 +710,7 @@ export class DawgRunner {
       }
       // Under the hold: the first message as it is now. Another process may have run it.
       const [message] = await this.#inbox.waiting(dawgId);
-      if (message === undefined || this.#held.has(dawgId) || this.#closed) {
+      if (message === undefined || this.#held.has(dawgId) || this.#closed || this.#leaving) {
         await hold.release();
         continue;
       }
@@ -686,12 +720,22 @@ export class DawgRunner {
 
   /**
    * Milestone 16: whether this process is the host now. One that is not, or no longer is, takes the
-   * lock over when it is free (`follow`), and looks again then.
+   * lock over when it is free (`follow`), and looks again then. Review: one whose lock went takes it
+   * again at once when nobody else has it, and goes on; when another process has, what it runs
+   * stops here.
    */
   async #hosts(): Promise<boolean> {
     await this.#hosting;
-    if (await this.#hostLock.stillHeld()) return true;
+    if (
+      (await this.#hostLock.stillHeld()) ||
+      (this.#hosted && (await this.#hostLock.take()).taken)
+    ) {
+      this.#hosted = true;
+      return true;
+    }
+    this.#hosted = false;
     this.#hostLock.follow(() => void this.look());
+    void this.#letGo("lost");
     return false;
   }
 
@@ -905,7 +949,11 @@ export class DawgRunner {
     held.session = session;
     // Milestone 13 (review): paused while its session opened, before its turn: nothing starts.
     // The session goes, and its message stays in the inbox for when the person resumes.
-    if (started === null && held.stopping === null && (await this.#pausedNow(dawgId))) {
+    // Review (milestone 16): nor when dawg-code is on its way out, or no longer the host.
+    if (
+      started === null &&
+      (this.#unbegun(held) || (held.stopping === null && (await this.#pausedNow(dawgId))))
+    ) {
       held.session = null;
       await session.close().catch(() => {});
       await chats.dropRun(dawgId, session.id).catch(() => {});
@@ -917,6 +965,13 @@ export class DawgRunner {
         startedAt,
         workMs: 0,
       });
+      if (this.#unbegun(held)) {
+        await this.#inbox.notStarted(dawgId, message.id);
+        held.session = null;
+        await session.close().catch(() => {});
+        await chats.dropRun(dawgId, session.id).catch(() => {});
+        return;
+      }
     }
     const meter = new RunMeter(session, {
       now,
@@ -1009,6 +1064,14 @@ export class DawgRunner {
       report,
     });
     await this.#prune(dawgId);
+  }
+
+  /**
+   * Milestone 16 (review): a run stopped by dawg-code itself, its turn not begun: it did nothing
+   * yet, so its message waits for the next host rather than ending as stopped.
+   */
+  #unbegun(held: Held): boolean {
+    return held.stopping === "closing" || held.stopping === "lost";
   }
 
   /** The day's limit a new run would pass, or null. */
@@ -1113,6 +1176,7 @@ export class DawgRunner {
     }
     if (held.stopping === "person") return ended("stopped", null, RUNS.stoppedByPerson);
     if (held.stopping === "closing") return ended("stopped", null, RUNS.stoppedByClosing);
+    if (held.stopping === "lost") return ended("stopped", null, RUNS.stoppedLost);
     if (held.stopping === "paused") return ended("stopped", null, RUNS.stoppedPaused);
     if (held.stopping === "pausedAll") return ended("stopped", null, RUNS.stoppedPausedAll);
     if (failed !== null) return ended("failed", null, RUNS.couldNotStart(failed));

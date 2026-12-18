@@ -3,13 +3,20 @@
  * "Pause on battery" on, no run starts by itself, and the roster says why; a run already at work
  * goes on to its report. Plugged in, the messages that waited run. And `dawg.settings` says which
  * process runs the dawgs' work, and whether the battery holds it.
+ *
+ * Review: before the model goes, the run at work is stopped and nothing else is started; and a
+ * host whose lock another process took stops what it runs.
  */
+import { existsSync } from "node:fs";
+import { rename, unlink, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
+import path from "node:path";
 import { text } from "@dawg/mock-model";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setup } from "../host/__fixtures__/setup.ts";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
-import { reportOf, runBecomes, startRuns, stateOf } from "./__fixtures__/runs.ts";
-import { HOSTING } from "./words.ts";
+import { activityOf, reportOf, runBecomes, startRuns, stateOf } from "./__fixtures__/runs.ts";
+import { HOSTING, RUNS } from "./words.ts";
 
 let harness: ChatHarness | null = null;
 afterEach(async () => {
@@ -60,6 +67,108 @@ describe("Pause on battery", () => {
     expect((await reportOf(h, scout, held.runId)).report).toMatchObject({
       outcome: "finished",
       answer: "Scout found it.",
+    });
+  });
+});
+
+/** Rex at work on a reply that takes a while to begin, and three messages waiting for Scout. */
+async function oneAtWork(options: Parameters<typeof startRuns>[0] = {}) {
+  const h = await started(options);
+  const rex = await h.make();
+  const scout = await h.make({ name: "Scout", role: "Scout", description: "Finds things." });
+  h.mock.addReplies({ ...text("Rex is done."), pacing: { firstEventDelayMs: 3000 } });
+  const sent = await h.engine.runner.send(rex, "Read the notes.");
+  await runBecomes(h.engine, rex, sent.runId, (run) => run.status === "working");
+  await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), { timeout: 10_000 });
+  for (const n of [1, 2, 3]) await h.engine.runner.send(scout, `Message ${n}.`);
+  return { h, rex, scout, sent };
+}
+
+describe("on the way out, before the model goes (review)", () => {
+  it("stops the run at work and starts no other, so nothing that waits is failed", async () => {
+    const { h, rex, scout, sent } = await oneAtWork();
+    await h.engine.runner.stopRuns();
+    // Written by the time it resolves: whoever waits for it may take the model away.
+    expect((await activityOf(h, rex)).map((line) => [line.runId, line.report.outcome])).toEqual([
+      [sent.runId, "stopped"],
+    ]);
+    expect((await activityOf(h, rex))[0]?.report.why).toBe(RUNS.stoppedByClosing);
+    await h.engine.runner.look();
+    expect(await h.engine.runner.inbox.waiting(scout)).toHaveLength(3);
+    expect(await activityOf(h, scout)).toEqual([]);
+    expect(h.mock.chatRequests).toHaveLength(1);
+    // Still the host until the engine closes: no other process starts on them meanwhile.
+    expect((await h.engine.runner.hostInfo()).here).toBe(true);
+  });
+
+  it("puts back a message whose run had not begun its turn", async () => {
+    const h = await started({});
+    const rex = await h.make();
+    let opened = () => {};
+    const opening = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    const open = h.engine.chats.openUnattended.bind(h.engine.chats);
+    h.engine.chats.openUnattended = async (...args) => {
+      const session = await open(...args);
+      opened();
+      await gate;
+      return session;
+    };
+    await h.engine.runner.send(rex, "Read the notes.");
+    await opening;
+    const stopped = h.engine.runner.stopRuns();
+    go();
+    await stopped;
+    expect(await h.engine.runner.inbox.waiting(rex)).toHaveLength(1);
+    expect(await activityOf(h, rex)).toEqual([]);
+    expect(h.mock.chatRequests).toEqual([]);
+  });
+});
+
+describe("a host that loses its lock (review)", () => {
+  /** Another process's lock in place of this one's, in one step: this test's parent, which lives. */
+  async function takenOver(h: ChatHarness): Promise<void> {
+    const { file } = h.engine.runner.hostLock;
+    const since = new Date().toISOString();
+    const lock = { pid: process.ppid, hostname: hostname(), since, token: "other", by: "terminal" };
+    await writeFile(`${file}.new`, JSON.stringify(lock));
+    await rename(`${file}.new`, file);
+  }
+
+  it("stops what it runs once another process has it, and starts nothing more", async () => {
+    const { h, rex, scout, sent } = await oneAtWork({ hostCheckMs: 60_000 });
+    await takenOver(h);
+    expect((await reportOf(h, rex, sent.runId)).report).toMatchObject({
+      outcome: "stopped",
+      why: RUNS.stoppedLost,
+    });
+    expect(await h.engine.runner.hostInfo()).toMatchObject({
+      here: false,
+      holder: { pid: process.ppid, by: "terminal" },
+    });
+    expect(await h.engine.runner.inbox.waiting(scout)).toHaveLength(3);
+    expect(h.mock.chatRequests).toHaveLength(1);
+    await unlink(h.engine.runner.hostLock.file);
+    // Free again: this one hosts, and what waited runs.
+    h.mock.addReplies(text("One."), text("Two."), text("Three."));
+    await vi.waitFor(async () => expect(await activityOf(h, scout)).toHaveLength(3), {
+      timeout: 20_000,
+    });
+  });
+
+  it("takes a lock that was only removed again, and goes on", async () => {
+    const { h, rex, sent } = await oneAtWork();
+    await unlink(h.engine.runner.hostLock.file);
+    await vi.waitFor(() => expect(existsSync(h.engine.runner.hostLock.file)).toBe(true));
+    h.mock.addReplies(text("One."), text("Two."), text("Three."));
+    expect((await reportOf(h, rex, sent.runId)).report).toMatchObject({
+      outcome: "finished",
+      answer: "Rex is done.",
     });
   });
 });

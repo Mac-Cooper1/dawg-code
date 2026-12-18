@@ -617,6 +617,8 @@ export const RUNS = {
   stoppedBeforeStart: "The person stopped it before it started.",
   stoppedByPerson: "The person stopped it.",
   stoppedByClosing: "dawg-code closed while it worked, so it stopped.",
+  /** Milestone 16: another process took the dawgs' host lock over. */
+  stoppedLost: "Another process runs the dawgs' work now, so it stopped where it was.",
   // Review: each way a turn ends without a word from it is said as it is.
   interrupted: "Its turn was interrupted before it finished.",
   noOutcome: "Its turn ended, and dawg-code could not tell how.",
