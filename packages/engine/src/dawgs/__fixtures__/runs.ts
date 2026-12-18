@@ -1,7 +1,9 @@
 /** What the tests of runs share (Phase 6, milestone 12): a started runner and its reports. */
 import { readFile } from "node:fs/promises";
 import type { DawgRunInfo } from "@dawg/protocol";
+import type { WatchFolder } from "../../hooks/file-watch.ts";
 import type { GateClock } from "../../model/gate.ts";
+import type { PullRequestOptions } from "../../pull-request/tracker.ts";
 import type { Engine } from "../../runtime/engine.ts";
 import type { LoggedEvent } from "../../runtime/event-log.ts";
 import type { ActivityLine } from "../activity.ts";
@@ -26,6 +28,9 @@ export async function startRuns(
      * test whose chat turn is followed by a run once the engine's clock is moved on.
      */
     gateClock?: GateClock;
+    /** Milestone 18: how triggers watch a folder, and the gh and glab their lookups run. */
+    watchFolder?: WatchFolder;
+    pullRequests?: PullRequestOptions;
   } = {},
 ): Promise<ChatHarness> {
   const h = await startChats([], {
@@ -43,7 +48,11 @@ export async function startRuns(
         ...(options.walkWaitMs === undefined ? {} : { walkWaitMs: options.walkWaitMs }),
         walkFreshMs: options.walkFreshMs ?? 50,
         ...(options.measure === undefined ? {} : { measure: options.measure }),
+        ...(options.watchFolder === undefined
+          ? {}
+          : { triggers: { watchFolder: options.watchFolder } }),
       },
+      ...(options.pullRequests === undefined ? {} : { pullRequests: options.pullRequests }),
       ...(options.gateClock === undefined ? {} : { backgroundWork: { clock: options.gateClock } }),
       ...(options.sandbox === false
         ? {
