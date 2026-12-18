@@ -345,7 +345,12 @@ export class DawgRunner {
       ...runOfLine(dawgId, line),
       read: read.has(line.runId),
     }));
-    const unended = [...queued.reverse(), ...working].map((run) => ({ ...run, read: false }));
+    // One whose report is written has ended, though its message is still to leave the inbox (or was
+    // left there by a crash in between): listed once, with its report.
+    const over = new Set(ended.map(({ runId }) => runId));
+    const unended = [...queued.reverse(), ...working]
+      .filter(({ runId }) => !over.has(runId))
+      .map((run) => ({ ...run, read: false }));
     return [...unended, ...ended].slice(0, limit);
   }
 
