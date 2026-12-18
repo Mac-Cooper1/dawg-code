@@ -51,6 +51,8 @@ export class DawgHostLock {
   readonly #checkMs: number;
   #handle: LockHandle | null = null;
   #taking: Promise<HostTake> | null = null;
+  /** Why the last take could not use what is in the lock's place. */
+  #problem: string | null = null;
   #watcher: FSWatcher | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
   #onTaken: (() => void) | null = null;
@@ -73,9 +75,14 @@ export class DawgHostLock {
   take(): Promise<HostTake> {
     if (this.#handle !== null) return Promise.resolve({ taken: true });
     if (this.#closed) return Promise.resolve({ taken: false, holder: null, problem: null });
-    this.#taking ??= this.#take().finally(() => {
-      this.#taking = null;
-    });
+    this.#taking ??= this.#take()
+      .then((took) => {
+        this.#problem = took.taken ? null : took.problem;
+        return took;
+      })
+      .finally(() => {
+        this.#taking = null;
+      });
     return this.#taking;
   }
 
@@ -155,7 +162,8 @@ export class DawgHostLock {
     if ((await this.#handle?.stillOurs()) === true) return null;
     const { pid, hostname: host, since, by } = read.info;
     return {
-      pid,
+      // Someone else may have written the file: a client reads no number that is no process's.
+      pid: Number.isSafeInteger(pid) && pid >= 0 ? pid : 0,
       host: host.slice(0, 256),
       since: since.slice(0, 64),
       by: by === "app" || by === "terminal" ? by : "other",
@@ -166,7 +174,8 @@ export class DawgHostLock {
   /** What `dawg.settings` says of it (`onBattery` is the runner's). */
   async describe(onBattery: boolean): Promise<DawgHost> {
     const here = await this.stillHeld();
-    return { here, holder: here ? null : await this.holder(), onBattery };
+    const problem = here ? null : this.#problem;
+    return { here, holder: here ? null : await this.holder(), problem, onBattery };
   }
 
   /** Lets go of it, and stops following. Safe to call more than once. */

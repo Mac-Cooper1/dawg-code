@@ -36,6 +36,11 @@ export const DawgHostSchema = z.object({
   here: z.boolean(),
   /** The live process that does, when another does; null when none does, or this one. */
   holder: DawgHostHolderSchema.nullable(),
+  /**
+   * For a person: why no process can hold the lock, when something other than a lock is in its
+   * place; no run starts by itself meanwhile. Null otherwise.
+   */
+  problem: z.string().max(5000).nullable(),
   /** The Mac runs on battery and "Pause on battery" is on: no run starts by itself. */
   onBattery: z.boolean(),
 });

@@ -169,6 +169,7 @@ describe("the battery's hold, in the mock engine", () => {
     expect((await client.request("dawg.settings", {})).host).toEqual({
       here: true,
       holder: null,
+      problem: null,
       onBattery: true,
     });
     // Moose is neither paused nor at work: its message waits on the battery alone.

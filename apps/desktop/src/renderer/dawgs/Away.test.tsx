@@ -137,7 +137,7 @@ describe.each(THEMES)("Settings → Dawgs, working while you are away (%s)", (th
     openAtLogin: false,
     keepAwakeForRuns: false,
     pauseOnBattery: true,
-    host: { here: true, holder: null, onBattery: false },
+    host: { here: true, holder: null, problem: null, onBattery: false },
   };
 
   it("has the design's four switches, three off and Pause on battery on", () => {
@@ -176,6 +176,7 @@ describe.each(THEMES)("Settings → Dawgs, working while you are away (%s)", (th
             by: "terminal",
             lock: "/Users/me/.dawg/dawgs/host.lock",
           },
+          problem: null,
           onBattery: true,
         }}
         onChange={vi.fn()}
@@ -189,6 +190,19 @@ describe.each(THEMES)("Settings → Dawgs, working while you are away (%s)", (th
     );
     expect(said[1]).toContain("If no such process runs, delete /Users/me/.dawg/dawgs/host.lock");
     expect(said[1]).not.toContain("‮");
+  });
+
+  it("says when nothing can hold the host lock, so no dawg works by itself", () => {
+    const problem = "/d/dawgs/host.lock is not a regular file, so no process runs the dawgs' work.";
+    renderInTheme(
+      <BackgroundWork
+        {...props}
+        host={{ here: false, holder: null, problem, onBattery: false }}
+        onChange={vi.fn()}
+      />,
+      theme,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(problem);
   });
 });
 

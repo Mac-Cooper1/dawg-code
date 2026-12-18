@@ -20,18 +20,24 @@ describe("the host in dawg.settings", () => {
         by: "app",
         lock: "/d/dawgs/host.lock",
       },
+      problem: null,
       onBattery: true,
     };
     expect(result.parse({ settings: { order: [] }, problem: null, host }).host).toEqual(host);
-    expect(DawgHostSchema.parse({ here: true, holder: null, onBattery: false }).here).toBe(true);
+    expect(
+      DawgHostSchema.parse({ here: true, holder: null, problem: null, onBattery: false }).here,
+    ).toBe(true);
   });
 
   it("refuses a holder it cannot name", () => {
     const holder = { pid: -1, host: "x", since: "now", by: "app", lock: "/l" };
-    expect(DawgHostSchema.safeParse({ here: false, holder, onBattery: false }).success).toBe(false);
+    expect(
+      DawgHostSchema.safeParse({ here: false, holder, problem: null, onBattery: false }).success,
+    ).toBe(false);
     const by = { pid: 1, host: "x", since: "now", by: "launchd", lock: "/l" };
-    expect(DawgHostSchema.safeParse({ here: false, holder: by, onBattery: false }).success).toBe(
-      false,
-    );
+    expect(
+      DawgHostSchema.safeParse({ here: false, holder: by, problem: null, onBattery: false })
+        .success,
+    ).toBe(false);
   });
 });

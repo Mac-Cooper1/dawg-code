@@ -70,6 +70,7 @@ describe("which process runs the dawgs' work", () => {
     expect(await h.engine.runner.hostInfo()).toEqual({
       here: false,
       holder: null,
+      problem: null,
       onBattery: false,
     });
     h.engine.runner.start();
@@ -78,6 +79,7 @@ describe("which process runs the dawgs' work", () => {
       expect(await h.engine.runner.hostInfo()).toEqual({
         here: true,
         holder: null,
+        problem: null,
         onBattery: true,
       }),
     );
@@ -95,6 +97,7 @@ describe("over the protocol", () => {
       expect((await client.request("dawg.settings", {})).host).toEqual({
         here: false,
         holder: null,
+        problem: null,
         onBattery: false,
       });
       s.engine.runner.start();
@@ -103,6 +106,7 @@ describe("over the protocol", () => {
         expect((await client.request("dawg.settings", {})).host).toEqual({
           here: true,
           holder: null,
+          problem: null,
           onBattery: true,
         }),
       );

@@ -3,8 +3,8 @@
  * switches, kept where the app keeps its own settings, so they survive a restart. Off at first:
  * keeping dawgs working after Quit, opening at login, keeping the Mac awake. On: pausing on battery.
  *
- * Below them, why nothing starts by itself when that is so: the Mac runs on battery, or another
- * process (a terminal's `dawg dawgs host`, another dawg-code) runs the dawgs' work, named and
+ * Below them, why nothing starts by itself when that is so: the Mac runs on battery, something
+ * that is no lock is in the host lock's place, or another process (a terminal's `dawg dawgs host`, another dawg-code) runs the dawgs' work, named and
  * written out. Read from `dawg.settings` (`host`), again every five seconds while it shows.
  */
 import type { DawgHost } from "@dawg/protocol";
@@ -81,6 +81,11 @@ export function BackgroundWork(props: BackgroundWorkProps) {
       {host?.onBattery === true && (
         <p className={styles.note} role="status">
           {AWAY_WORDS.onBattery}
+        </p>
+      )}
+      {host?.problem != null && (
+        <p className={styles.note} role="alert">
+          {visibleLine(host.problem, 5000)}
         </p>
       )}
       {holder !== null && (

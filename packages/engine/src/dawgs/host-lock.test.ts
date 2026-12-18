@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promise
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { DawgHostSchema } from "@dawg/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DawgHostLock } from "./host-lock.ts";
 
@@ -79,7 +80,12 @@ describe("the host lock", () => {
     expect(await app.take()).toEqual({ taken: true });
     expect(app.held).toBe(true);
     expect(await app.stillHeld()).toBe(true);
-    expect(await app.describe(false)).toEqual({ here: true, holder: null, onBattery: false });
+    expect(await app.describe(false)).toEqual({
+      here: true,
+      holder: null,
+      problem: null,
+      onBattery: false,
+    });
 
     const child = await (async () => {
       await app.release();
@@ -147,7 +153,12 @@ describe("the host lock", () => {
     const written = JSON.parse(await readFile(app.file, "utf8")) as Record<string, unknown>;
     await writeFile(app.file, JSON.stringify({ ...written, hostname: "renamed.local" }));
     expect(await app.stillHeld()).toBe(true);
-    expect(await app.describe(false)).toEqual({ here: true, holder: null, onBattery: false });
+    expect(await app.describe(false)).toEqual({
+      here: true,
+      holder: null,
+      problem: null,
+      onBattery: false,
+    });
     // Another process's lock in its place is not.
     await writeFile(app.file, JSON.stringify({ ...written, token: "someone-else" }));
     expect(await app.stillHeld()).toBe(false);
@@ -159,6 +170,20 @@ describe("the host lock", () => {
     const took = await app.take();
     expect(took).toMatchObject({ taken: false, holder: null });
     expect(took.taken === false && took.problem).toContain("is not a regular file");
+    // And `dawg.settings` says so, for Settings: nothing else would tell why no run starts.
+    const said = await app.describe(false);
+    expect(said).toMatchObject({ here: false, holder: null });
+    expect(said.problem).toContain("is not a regular file");
+  });
+
+  it("gives a client a process id it can read, whatever the file holds", async () => {
+    await mkdir(dir, { recursive: true });
+    // A lock of another Mac's, which is never taken for dead.
+    const body = { pid: -1.5, hostname: "elsewhere", since: "now", token: "x" };
+    await writeFile(path.join(dir, "host.lock"), JSON.stringify(body));
+    const app = lockFor("app");
+    await app.take();
+    expect(DawgHostSchema.parse(await app.describe(false)).holder).toMatchObject({ pid: 0 });
   });
 
   it("names any other kind of holder as another process", async () => {

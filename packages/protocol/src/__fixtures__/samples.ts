@@ -1029,6 +1029,7 @@ const dawgSamples = {
           by: "terminal" as const,
           lock: "/Users/me/.dawg/dawgs/host.lock",
         },
+        problem: null,
         onBattery: false,
       },
     },

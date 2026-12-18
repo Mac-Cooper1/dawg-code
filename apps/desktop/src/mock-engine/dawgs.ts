@@ -192,7 +192,7 @@ export class MockDawgs {
       },
       problem: null,
       // Milestone 16: the mock runs its dawgs' work itself; there is no other process.
-      host: { here: true, holder: null, onBattery: this.#onBattery },
+      host: { here: true, holder: null, problem: null, onBattery: this.#onBattery },
     };
   }
 
