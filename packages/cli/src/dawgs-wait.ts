@@ -185,6 +185,8 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
   /** And was, when the run ended here. */
   let workedHere = false;
   let signalled: "SIGINT" | "SIGTERM" | null = null;
+  /** The message is being written to the inbox: a signal waits for that, then takes it back. */
+  let leaving = false;
   let printed = false;
 
   /** The one value of `json`, and the last of `stream-json`, when there is no report to print. */
@@ -226,9 +228,10 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
   const stopSignals = io.onSignal((signal) => {
     const code = signal === "SIGTERM" ? EXIT.terminated : EXIT.interrupted;
     // Before the message is left there is nothing to stop; a second signal never waits.
-    if (signalled !== null || last === null) {
+    if (signalled !== null || (last === null && !leaving)) {
       signalled ??= signal;
-      value(last === null ? "not-sent" : "left", SENDING.interrupted);
+      if (last === null) value("not-sent", SENDING.interrupted);
+      else value("left", SENDING.atOnce);
       io.exitNow(code);
     }
     signalled = signal;
@@ -252,6 +255,7 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
         return refuse(error.message, error.exitCode);
       }
     }
+    leaving = true;
     const message = await desk.inbox.leave(record.id, input.message, { cause: "send", from: null });
     const runId = message.id;
     last = queuedRun(record.id, message);

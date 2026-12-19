@@ -963,6 +963,8 @@ export const SENDING = {
   leftInInbox: (name: string, runId: string) =>
     `Stopped waiting. The message is in ${name}'s inbox, where another process is at work. Its report, if it runs: dawg dawgs log ${runId}`,
   interrupted: "Nothing was sent: it was stopped first.",
+  /** A second Ctrl-C ends the command before it can tell how the run ended. */
+  atOnce: "It was stopped at once, before the run's end could be told.",
   /** Review: work a run here left for a teammate, with nothing running to take it. */
   handedOn: (teammate: string, name: string) =>
     `${teammate} has work from ${name} waiting in its inbox. It runs when dawg-code or dawg dawgs host next runs the dawgs' work.`,
