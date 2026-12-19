@@ -193,19 +193,20 @@ function run(argv) {
     }
     let none = 0;
     let last = "unsure";
-    // Those known to be another's: asked once, as none of them can come to be the command's.
-    let known = new Set();
-    // Those that were gone when they were asked.
+    // Those known to be another's, with their numbers: asked once, as none of them can come to be
+    // the command's.
+    let known = new Map();
+    // The numbers of those that were gone when they were asked.
     let ended = new Set();
     while (none < 2) {
       if (Date.now() > end) return last;
       const pids = list();
-      const others = new Set([stand, me]);
+      const others = new Map([[stand, stands], [me, mine]]);
       const went = new Set();
       const unknown = [];
       for (const pid of pids) {
-        if (pid <= 1 || known.has(pid)) others.add(pid);
-        else if (!others.has(pid)) unknown.push(pid);
+        if (known.has(pid)) others.set(pid, known.get(pid));
+        else if (pid > 1 && !others.has(pid)) unknown.push(pid);
       }
       const numbers = numbersOf(unknown);
       let found = false;
@@ -214,11 +215,11 @@ function run(argv) {
         const number = numbers[i];
         // One that was there before the command is not even asked.
         const is = number === 0 ? "gone" : number <= since ? "other" : ask(pid, number);
-        if (is === "other") others.add(pid);
+        if (is === "other") others.set(pid, number);
         if (is === "gone") {
           // Still named after it was gone once, it has long left whatever it did leave.
-          if (ended.has(pid)) others.add(pid);
-          else went.add(pid);
+          if (number > 0 && ended.has(number)) others.set(pid, number);
+          else went.add(number);
         }
         if (is !== "marked") continue;
         found = true;
@@ -227,7 +228,7 @@ function run(argv) {
         if (!marked(pid) || !same(pid, number)) continue;
         if (!may) {
           refused.add(pid);
-          others.add(pid);
+          others.set(pid, number);
           continue;
         }
         $.kill(pid, 9);
@@ -242,6 +243,17 @@ function run(argv) {
       } else {
         // Were the list not whole, or the answers not to be trusted, these two would show it.
         if (!pids.includes(stand) || !pids.includes(me) || !sees()) return "unsure";
+        // A pid is given again once all have been used, and would hide who has it now. A number
+        // never is: those known must still have theirs, or have just ended.
+        const now = numbersOf(pids);
+        const other = pids.filter(
+          (pid, i) => pid > 1 && now[i] > 0 && now[i] !== known.get(pid),
+        );
+        for (const pid of other) known.delete(pid);
+        if (other.length > 0) {
+          last = "unsure";
+          continue;
+        }
         none += 1;
       }
     }

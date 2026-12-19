@@ -152,6 +152,44 @@ describe.skipIf(!onMac)("a process that puts a sandbox on while it is asked", ()
   }, 120_000);
 });
 
+describe.skipIf(!onMac)("a process that has the pid of one known to be another's", () => {
+  it("is found all the same, by its number", async () => {
+    const marked = spawn(
+      "/usr/bin/sandbox-exec",
+      ["-p", `${PROFILE}${markRule([MARK])}`, "/bin/sleep", "30"],
+      { stdio: "ignore", cwd: root },
+    );
+    const pid = marked.pid as number;
+    try {
+      // The first time it is asked for its number, it gives one of long ago, as if its pid were
+      // then another process's, there before the command.
+      const script = changed(
+        NOTES(),
+        "const numbersOf = (pids) => {",
+        `let first = true;
+  const numbersOf = (pids) => {
+    const numbers = plainly(pids);
+    const i = pids.indexOf(${pid});
+    if (i < 0 || !first) return numbers;
+    first = false;
+    numbers[i] = 1;
+    return numbers;
+  };
+  const plainly = (pids) => {`,
+      );
+      const { last } = await stopMarked([sandboxMark("before", String(pid))], "now", {
+        script: NOTES(),
+        within: "",
+      });
+      expect(last).toBeGreaterThan(1);
+      const found = await stopMarked([MARK], 1, { script, within: "" });
+      expect(found).toMatchObject({ clear: false, refused: [pid] });
+    } finally {
+      marked.kill("SIGKILL");
+    }
+  });
+});
+
 describe.skipIf(!onMac)("what starts itself anew all the time", () => {
   it("is never said to be gone while it goes on, though it can never be asked", async () => {
     // Nothing but fork and exit, for a few seconds: each is ending when it is asked, and has left
