@@ -151,6 +151,15 @@ const WALK_FRESH_MS = 3 * 60_000;
 /** How a run ended, for its line in the activity. */
 type Ended = Pick<ActivityLine, "sessionId" | "startedAt" | "endedAt" | "report">;
 
+/**
+ * Milestone 19: how a message run by itself here (`runOne`) went: it ended, with its report; another
+ * process runs it, or ran it; or it did not start, and waits in the inbox, in words that say why.
+ */
+export type RanHere =
+  | { kind: "ended"; run: DawgRunInfo }
+  | { kind: "elsewhere" }
+  | { kind: "waits"; why: string };
+
 /** A dawg's inbox this runner holds, and the run it is at. */
 interface Held {
   dawgId: string;
@@ -171,6 +180,8 @@ interface Held {
   /** Second look: its home as measured when it was let start; null for one brought back. */
   measured: HomeMeasure | null;
   limit: DawgRunLimit | null;
+  /** Milestone 19: run in a terminal with nobody to ask: its asks are refused at once. */
+  nobody: boolean;
   /** Let go waiting, to be brought back by the next runner. */
   parked: boolean;
   /**
@@ -588,6 +599,58 @@ export class DawgRunner {
     };
   }
 
+  /**
+   * Milestone 19: runs one message of a dawg's inbox here, whether or not this runner has started,
+   * for a terminal that waits for its report with no dawg-code to run it (`dawg dawgs send --wait`).
+   * Nothing else in any inbox is looked at, and no job fires. The inbox's lock is its claim, as ever,
+   * so no other process runs it too. It starts under the same limits as any run. Nobody can answer
+   * what it asks, here or elsewhere, so each ask is refused at once and its report says which.
+   */
+  async runOne(dawgId: string, runId: string): Promise<RanHere> {
+    if (this.#closed || this.#held.has(dawgId)) return { kind: "elsewhere" };
+    const { record } = await this.#host.store.get(dawgId);
+    const { settings, problem } = await this.#host.store.settings();
+    if (problem !== null) return { kind: "waits", why: problem };
+    if (record.paused) return { kind: "waits", why: RUNS.isPaused(record.name) };
+    if (settings.pauseAll === true) return { kind: "waits", why: RUNS.allPaused };
+    const budgets = budgetsOf(record, settings, this.#host.askWaitMs);
+    const today = await this.#activity.since(dawgId, startOfDay(this.#host.now()));
+    const over = this.#refused(budgets, today);
+    if (over !== null) return { kind: "waits", why: RUNS.atDayLimit(over, budgets) };
+    const home = `${this.#host.store.folder(dawgId)}/${HOME_DIR}`;
+    const measured = await this.#measure(home, this.#homeWalk);
+    if (this.#full(measured, budgets)) {
+      const why = measured.complete
+        ? RUNS.noRoom(measured.bytes, budgets.homeBytes)
+        : RUNS.tooBig(this.#homeWalk.entries);
+      return { kind: "waits", why };
+    }
+    const hold = await this.#inbox.hold(dawgId);
+    if (hold === null) return { kind: "elsewhere" };
+    const message = (await this.#inbox.waiting(dawgId)).find(({ id }) => id === runId);
+    if (message === undefined || this.#closed || this.#held.has(dawgId)) {
+      await hold.release();
+      return { kind: "elsewhere" };
+    }
+    const running = this.#begin(dawgId, hold, message, measured, true);
+    const held = this.#held.get(dawgId);
+    // "Pause all" stops it where it is, as a runner that has started does at each look.
+    const looking = setInterval(() => {
+      void this.#host.store.settings().then(
+        (now) => {
+          if (now.settings.pauseAll === true && held !== undefined) this.#stopForPauseAll(held);
+        },
+        () => {},
+      );
+    }, this.#lookMs);
+    await running.finally(() => clearInterval(looking));
+    const lines = await this.#activity.back(dawgId, { limit: DAWG_RUN_LIMITS.listed });
+    const line = lines.find((kept) => kept.runId === runId);
+    if (line !== undefined) return { kind: "ended", run: runOfLine(dawgId, line) };
+    // Paused while it was being let start: nothing ran, and its message waits.
+    return { kind: "waits", why: RUNS.didNotStart };
+  }
+
   /** A run's session held here, by its id: its asks are answered through it. */
   session(sessionId: string): SessionRuntime | undefined {
     for (const held of this.#held.values()) {
@@ -738,7 +801,7 @@ export class DawgRunner {
         await hold.release();
         continue;
       }
-      this.#begin(dawgId, hold, message, measured);
+      void this.#begin(dawgId, hold, message, measured);
     }
   }
 
@@ -858,7 +921,8 @@ export class DawgRunner {
     hold: InboxHold,
     message: InboxMessage,
     measured: HomeMeasure | null,
-  ): void {
+    nobody = false,
+  ): Promise<void> {
     const held: Held = {
       dawgId,
       hold,
@@ -870,6 +934,7 @@ export class DawgRunner {
       paused: false,
       pausedAll: false,
       limit: null,
+      nobody,
       parked: false,
       live: null,
       chain: null,
@@ -889,6 +954,7 @@ export class DawgRunner {
         await hold.release().catch(() => {});
         void this.look();
       });
+    return held.done;
   }
 
   // A run ------------------------------------------------------------------------------------------
@@ -905,6 +971,7 @@ export class DawgRunner {
     // Milestone 13: paused while it was being let start: nothing starts, and its message waits.
     if (started === null && held.paused) return;
     const budgets = budgetsOf(record, settings, this.#host.askWaitMs);
+    const askWaitMs = waitLimit(held.nobody ? 0 : budgets.askWaitMs);
     const today = await this.#activity.since(dawgId, startOfDay(now()));
     const home = `${store.folder(dawgId)}/${HOME_DIR}`;
     // Measured as it was admitted (`#admitted`); none for one brought back.
@@ -937,7 +1004,7 @@ export class DawgRunner {
       ...(message.mode === undefined ? {} : { mode: message.mode }),
       label: { id: record.id, name: record.name, handle: record.handle },
       asked: askedText(message.message),
-      waitMs: waitLimit(budgets.askWaitMs),
+      waitMs: askWaitMs,
       hops:
         handoff?.hops ??
         Math.min(
@@ -1083,11 +1150,7 @@ export class DawgRunner {
       return;
     }
     // Closed at once: nothing it scheduled or started in the background works on unmeasured.
-    const { lines: unanswered, offers } = unansweredIn(
-      session,
-      waitLimit(budgets.askWaitMs),
-      dawgId,
-    );
+    const { lines: unanswered, offers } = unansweredIn(session, askWaitMs, dawgId);
     // Review: project code its home defines that waited for approval, beside its hooks.
     for (const file of session.heldBack()) {
       if (held.notRun.length < DAWG_RUN_LIMITS.lines) held.notRun.push(RUNS.codeNotRun(file));
@@ -1433,7 +1496,7 @@ export class DawgRunner {
   }
 }
 
-function emptyReport(
+export function emptyReport(
   outcome: DawgRunOutcome,
   limit: DawgRunLimit | null,
   why: string | null,

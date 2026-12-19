@@ -1317,8 +1317,12 @@ export class DawgChats implements HandoffTeam {
         personDirectories: old.personDirectories,
       };
       const options = { capabilities: old.capabilities };
+      const own = old.ownMode;
       await old.close("clear");
-      return this.#create(dawg.id, { main: dawg.main, options, after });
+      const chat = await this.#create(dawg.id, { main: dawg.main, options, after });
+      // Milestone 19: the mode a program gave the chat before holds in the one it goes on in.
+      if (own !== null) chat.takeOwnMode(own);
+      return chat;
     });
   }
 

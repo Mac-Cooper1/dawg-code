@@ -1597,7 +1597,7 @@ export const methodSamples: MethodSamples = {
     badResult: { interrupted: "yes" },
   },
   "session.setMode": {
-    params: { sessionId: "s1", mode: "acceptEdits" },
+    params: { sessionId: "s1", mode: "acceptEdits", forSession: true },
     result: { mode: "acceptEdits" },
     badParams: { sessionId: "s1", mode: "yolo" },
     badResult: { mode: "yolo" },

@@ -1,3 +1,4 @@
+export { budgetsOf, type RunBudgets } from "./budgets.ts";
 export { type ChatPlace, DawgChats } from "./chats.ts";
 export { isDawgFolder } from "./coding-refused.ts";
 export {
@@ -7,6 +8,7 @@ export {
   TOOLCHAIN_SECRETS,
 } from "./confinement.ts";
 export { DAWG_CORE } from "./core.ts";
+export { DawgDesk, type GroupMessage, type StartsWhen } from "./desk.ts";
 export { CREDENTIAL_FOLDERS, giveGrant, takeGrant } from "./grants.ts";
 export { DawgInbox, queuedRun } from "./inbox.ts";
 export {
@@ -44,11 +46,15 @@ export {
   CHAT,
   CHAT_HELP,
   DAWGS_HELP,
+  DESK,
   GRANT_HELP,
   GRANTS,
+  GROUPS_HELP,
   HANDOFFS,
+  JOBS_HELP,
   PROPOSALS,
   RUNS,
+  RUNS_HELP,
   SEND_HELP,
   SENDING,
   STARTING_ROLES,
