@@ -10,7 +10,8 @@
  *
  * Phase 6, milestone 16 (review): it is stale too when it was taken before the computer last
  * started (./boot.ts), whatever runs under its pid now, and when its pid is this process's own but
- * no lock held here has its token: the process that took it had the same pid and is gone.
+ * it was taken before this process began: the one that took it had the same pid and is gone. On
+ * macOS a lock taken since the Mac started is this host's whatever host it names.
  *
  * Known limit: if the owner died and its pid has since been reused by an unrelated process, with
  * no restart between, the lock looks live. The error names the lock file so a person can remove it.
@@ -145,10 +146,34 @@ function processAlive(pid: number): boolean {
 }
 
 export function isHolderLive(holder: LockHolder & { token?: string; boot?: string }): boolean {
-  if (holder.hostname !== hostname()) return true;
+  if (holder.hostname !== hostname() && !takenInThisBoot(holder)) return true;
   if (fromAnotherBoot(holder)) return false;
-  if (holder.pid === process.pid && holder.token !== undefined) return own.has(holder.token);
+  if (holder.pid === process.pid && holder.token !== undefined && !own.has(holder.token)) {
+    return !takenBeforeThisProcess(holder.since);
+  }
   return processAlive(holder.pid);
+}
+
+/**
+ * Review (milestone 16, second look): whether a lock was taken in this very boot of this Mac, so
+ * that its process can be looked for here whatever name it gives: a Mac's name may follow the
+ * network. macOS only: on Linux, containers on one computer share its boot id, each with process
+ * ids of its own.
+ */
+function takenInThisBoot(holder: { boot?: string }): boolean {
+  if (process.platform !== "darwin" || holder.boot === undefined) return false;
+  return holder.boot.toLowerCase() === bootId();
+}
+
+/**
+ * Whether a lock is older than this process. Review (milestone 16, second look): one under this
+ * process's id that is not may be another thread's, whose tokens are not seen from here. When the
+ * process began is the same in every thread; the earlier of its two accounts, since the uptime
+ * leaves out the time asleep on some systems.
+ */
+function takenBeforeThisProcess(since: string): boolean {
+  const began = Math.min(Date.now() - process.uptime() * 1000, performance.timeOrigin);
+  return Date.parse(since) < began;
 }
 
 /** Whether a live process holds this lock file right now. */

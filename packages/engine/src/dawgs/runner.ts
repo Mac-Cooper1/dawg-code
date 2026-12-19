@@ -163,6 +163,8 @@ interface Held {
   limit: DawgRunLimit | null;
   /** Let go waiting, to be brought back by the next runner. */
   parked: boolean;
+  /** Milestone 16 (second look): its turn has ended: nothing stops it any more. */
+  over: boolean;
   notRun: string[];
   done: Promise<void>;
 }
@@ -349,11 +351,12 @@ export class DawgRunner {
   async stop(dawgId: string, runId: string): Promise<boolean> {
     const held = this.#held.get(dawgId);
     if (held?.message.id === runId) {
-      if (held.stopping !== null || held.info.status === "ended") return false;
+      if (held.stopping !== null || held.over || held.info.status === "ended") return false;
       held.stopping = "person";
       held.session?.interrupt();
       await held.done;
-      return true;
+      // Second look (milestone 16): false when its turn finished before the stop could reach it.
+      return held.stopping === "person";
     }
     if (this.#stopping.has(dawgId)) return false;
     this.#stopping.add(dawgId);
@@ -555,12 +558,14 @@ export class DawgRunner {
 
   /**
    * Lets go of every run held here: one waiting on the person as it is, for the next host to bring
-   * back; one at work ends, stopped. Resolves once each has ended.
+   * back; one at work ends, stopped. Second look: one whose turn has ended goes on to its report,
+   * and one being brought back is let go once it is known to wait (`#run`). Resolves once each has
+   * ended.
    */
   async #letGo(why: "closing" | "lost"): Promise<void> {
     const held = [...this.#held.values()];
     for (const run of held) {
-      if (run.parked) continue;
+      if (run.parked || run.over) continue;
       if (run.session !== null && run.info.status === "waiting") {
         run.parked = true;
         void run.session.close().catch(() => {});
@@ -814,7 +819,7 @@ export class DawgRunner {
    * for one whose session is not at work yet, to be looked at again.
    */
   #stopForPauseAll(held: Held): boolean {
-    if (held.stopping !== null || held.info.status === "waiting") return true;
+    if (held.stopping !== null || held.over || held.info.status === "waiting") return true;
     if (held.session === null || held.info.status !== "working") return false;
     held.stopping = "pausedAll";
     held.session.interrupt();
@@ -868,6 +873,7 @@ export class DawgRunner {
       pausedAll: false,
       limit: null,
       parked: false,
+      over: false,
       notRun: [],
       measured,
       done: Promise.resolve(),
@@ -938,6 +944,8 @@ export class DawgRunner {
           ? await chats.openUnattended(dawgId, unattended, RUNS.runTitle(unattended.asked))
           : await chats.reopenUnattended(dawgId, started.sessionId, unattended);
     } catch (error) {
+      // Second look (milestone 16): on the way out, or no longer the host: it waits for the next.
+      if (this.#lettingGo(held)) return;
       await end({
         sessionId: started?.sessionId ?? null,
         startedAt,
@@ -952,7 +960,7 @@ export class DawgRunner {
     // Review (milestone 16): nor when dawg-code is on its way out, or no longer the host.
     if (
       started === null &&
-      (this.#unbegun(held) || (held.stopping === null && (await this.#pausedNow(dawgId))))
+      (this.#lettingGo(held) || (held.stopping === null && (await this.#pausedNow(dawgId))))
     ) {
       held.session = null;
       await session.close().catch(() => {});
@@ -965,13 +973,19 @@ export class DawgRunner {
         startedAt,
         workMs: 0,
       });
-      if (this.#unbegun(held)) {
+      if (this.#lettingGo(held)) {
         await this.#inbox.notStarted(dawgId, message.id);
         held.session = null;
         await session.close().catch(() => {});
         await chats.dropRun(dawgId, session.id).catch(() => {});
         return;
       }
+    } else if (this.#lettingGo(held) && session.status === "waiting") {
+      // Second look (milestone 16): let go while it was being brought back, and it waits on the
+      // person: it waits on, as it was, for the next host.
+      held.parked = true;
+      await session.close().catch(() => {});
+      return;
     }
     const meter = new RunMeter(session, {
       now,
@@ -1032,6 +1046,13 @@ export class DawgRunner {
       stopFollowing();
       meter.stop();
     }
+    // Second look (milestone 16): the report is of the turn as it ended, whatever stop comes while
+    // the home is measured. One that came as the turn ended, too late to cut it short, stopped
+    // nothing.
+    held.over = true;
+    if (outcome?.stopReason === "completed" || outcome?.stopReason === "turn_limit") {
+      held.stopping = null;
+    }
     if (held.parked) {
       // Let go waiting: what it worked so far is kept for whoever brings it back.
       await keep();
@@ -1067,10 +1088,11 @@ export class DawgRunner {
   }
 
   /**
-   * Milestone 16 (review): a run stopped by dawg-code itself, its turn not begun: it did nothing
-   * yet, so its message waits for the next host rather than ending as stopped.
+   * Milestone 16 (review): whether dawg-code itself lets go of it: it closes, or is the host no
+   * longer. A run whose turn has not begun did nothing yet, so its message waits for the next host
+   * rather than ending as stopped. Second look: so does one brought back that waits on the person.
    */
-  #unbegun(held: Held): boolean {
+  #lettingGo(held: Held): boolean {
     return held.stopping === "closing" || held.stopping === "lost";
   }
 

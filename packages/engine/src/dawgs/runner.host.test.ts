@@ -5,14 +5,17 @@
  * process runs the dawgs' work, and whether the battery holds it.
  *
  * Review: before the model goes, the run at work is stopped and nothing else is started; and a
- * host whose lock another process took stops what it runs.
+ * host whose lock another process took stops what it runs. Second look: a run that waits on the
+ * person is never ended by either, however soon after it was brought back; nor is one that finished.
  */
 import { existsSync } from "node:fs";
 import { rename, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { text } from "@dawg/mock-model";
+import path from "node:path";
+import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setup } from "../host/__fixtures__/setup.ts";
+import type { Engine } from "../runtime/engine.ts";
 import type { ChatHarness } from "./__fixtures__/chats.ts";
 import { activityOf, reportOf, runBecomes, startRuns, stateOf } from "./__fixtures__/runs.ts";
 import { HOSTING, RUNS } from "./words.ts";
@@ -83,7 +86,110 @@ async function oneAtWork(options: Parameters<typeof startRuns>[0] = {}) {
   return { h, rex, scout, sent };
 }
 
+/**
+ * Rex's run waits on the person, and dawg-code was started again: the next engine is bringing the
+ * run back, its session open, and goes on with it once `go` is called.
+ */
+async function beingBroughtBack() {
+  const h = await started({ hostCheckMs: 60_000 });
+  const rex = await h.make();
+  h.mock.addReplies(
+    toolCall("Write", { file_path: path.join(h.project, "out.md"), content: "x\n" }),
+    text("Went on."),
+  );
+  const sent = await h.engine.runner.send(rex, "Write out.md in the project.");
+  const run = await runBecomes(h.engine, rex, sent.runId, (r) => r.status === "waiting");
+  await h.engine.close();
+  const next = h.newEngine();
+  let go = () => {};
+  const gate = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  const opening = new Promise<void>((resolve) => {
+    const reopen = next.chats.reopenUnattended.bind(next.chats);
+    next.chats.reopenUnattended = async (...args) => {
+      const session = await reopen(...args);
+      resolve();
+      await gate;
+      return session;
+    };
+  });
+  next.runner.start();
+  await opening;
+  /** Nothing was reported, and this engine brings the same session back, its ask still open. */
+  const waitsStill = async (engine: Engine) => {
+    const back = await runBecomes(engine, rex, sent.runId, (r) => r.status === "waiting");
+    expect(back.sessionId).toBe(run.sessionId);
+    expect(engine.runner.session(run.sessionId as string)?.pending()).toHaveLength(1);
+    expect(await activityOf(h, rex)).toEqual([]);
+  };
+  return { h, rex, next, go, waitsStill };
+}
+
 describe("on the way out, before the model goes (review)", () => {
+  it("keeps a run that waits on the person, still being brought back (second look)", async () => {
+    const { h, rex, next, go, waitsStill } = await beingBroughtBack();
+    const stopped = next.runner.stopRuns();
+    go();
+    await stopped;
+    expect(await activityOf(h, rex)).toEqual([]);
+    await next.close();
+    const last = h.newEngine();
+    last.runner.start();
+    await waitsStill(last);
+  });
+
+  it("keeps the outcome of a run that finished before the stop (second look)", async () => {
+    const h = await started({});
+    const rex = await h.make();
+    h.mock.addReplies({ ...text("Rex is done."), pacing: { firstEventDelayMs: 1500 } });
+    const sent = await h.engine.runner.send(rex, "Read the notes.");
+    const run = await runBecomes(h.engine, rex, sent.runId, (r) => r.status === "working");
+    const session = h.engine.runner.session(run.sessionId as string);
+    if (session === undefined) throw new Error("the run's session is not held here");
+    // Its turn over, its session closes before its home is measured: the test holds that up.
+    let go = () => {};
+    const gate = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    const over = new Promise<void>((resolve) => {
+      const close = session.close.bind(session);
+      session.close = async (...args) => {
+        resolve();
+        await gate;
+        return close(...args);
+      };
+    });
+    await over;
+    const pressed = h.engine.runner.stop(rex, sent.runId);
+    const stopped = h.engine.runner.stopRuns();
+    go();
+    await stopped;
+    // Nor does the person's Stop say that it stopped what had ended.
+    expect(await pressed).toBe(false);
+    expect((await activityOf(h, rex)).map((line) => line.report)).toMatchObject([
+      { outcome: "finished", answer: "Rex is done.", why: null },
+    ]);
+  });
+
+  it("keeps it too when the stop comes as the turn ends (second look)", async () => {
+    const h = await started({});
+    const rex = await h.make();
+    h.mock.addReplies({ ...text("Rex is done."), pacing: { firstEventDelayMs: 1500 } });
+    const sent = await h.engine.runner.send(rex, "Read the notes.");
+    const run = await runBecomes(h.engine, rex, sent.runId, (r) => r.status === "working");
+    let stopped: Promise<boolean> | null = null;
+    h.engine.runner.session(run.sessionId as string)?.subscribe((event) => {
+      if (event.event === "turn.finished") stopped ??= h.engine.runner.stop(rex, sent.runId);
+    });
+    const line = await reportOf(h, rex, sent.runId);
+    expect(line.report).toMatchObject({ outcome: "finished", answer: "Rex is done.", why: null });
+    expect(await stopped).toBe(false);
+    // Unread, as any report the person has not seen.
+    const [shown] = await h.engine.runner.runs(rex);
+    expect(shown?.read).not.toBe(true);
+  });
+
   it("stops the run at work and starts no other, so nothing that waits is failed", async () => {
     const { h, rex, scout, sent } = await oneAtWork();
     await h.engine.runner.stopRuns();
@@ -131,8 +237,8 @@ describe("on the way out, before the model goes (review)", () => {
 
 describe("a host that loses its lock (review)", () => {
   /** Another process's lock in place of this one's, in one step: this test's parent, which lives. */
-  async function takenOver(h: ChatHarness): Promise<void> {
-    const { file } = h.engine.runner.hostLock;
+  async function takenOver(h: ChatHarness, engine: Engine = h.engine): Promise<void> {
+    const { file } = engine.runner.hostLock;
     const since = new Date().toISOString();
     const lock = { pid: process.ppid, hostname: hostname(), since, token: "other", by: "terminal" };
     await writeFile(`${file}.new`, JSON.stringify(lock));
@@ -158,6 +264,22 @@ describe("a host that loses its lock (review)", () => {
     await vi.waitFor(async () => expect(await activityOf(h, scout)).toHaveLength(3), {
       timeout: 20_000,
     });
+  });
+
+  it("leaves a run it was bringing back, which waits on the person, as it was (second look)", async () => {
+    const { h, rex, next, go, waitsStill } = await beingBroughtBack();
+    await takenOver(h, next);
+    // A look that began before may have found the lock in place.
+    await next.runner.look();
+    await next.runner.look();
+    expect((await next.runner.hostInfo()).here).toBe(false);
+    go();
+    // Let go: its inbox is free again.
+    await vi.waitFor(() => expect(existsSync(h.of(rex, "inbox", "run.lock"))).toBe(false), {
+      timeout: 10_000,
+    });
+    await unlink(next.runner.hostLock.file);
+    await waitsStill(next);
   });
 
   it("takes a lock that was only removed again, and goes on", async () => {
