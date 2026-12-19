@@ -28,6 +28,14 @@ describe("dawg dawgs grant and revoke", () => {
     const { grants } = await start();
     await mkdir(path.join(h.project, "papers"));
     const papers = await realpath(path.join(h.project, "papers"));
+    // Milestone 19: a folder's name is written out, wherever it is listed.
+    const odd = "odd\u001b[31m \u202Ename";
+    await mkdir(path.join(h.project, odd));
+    const given = await h.run(["dawgs", "grant", "rex", "--folder", odd]);
+    expect(given.code, given.stderr).toBe(EXIT.ok);
+    expect(given.stdout).toContain("odd\\u{1b}[31m \\u{202e}name");
+    const asJson = await h.run(["dawgs", "revoke", "rex", "--folder", odd, "--json"]);
+    expect(given.stdout + asJson.stdout).not.toMatch(/\p{Cf}|(?!\n)\p{Cc}/u);
     // A path is taken from the folder the command runs in.
     const read = await h.run(["dawgs", "grant", "rex", "--folder", "papers"]);
     expect(read.code, read.stderr).toBe(EXIT.ok);

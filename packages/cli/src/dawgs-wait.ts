@@ -18,10 +18,18 @@
  *   report goes to standard error with `text`. All of it is a model's words: written out, or in JSON
  *   as escapes.
  */
-import { type DawgDesk, DawgError, type DawgRecord, type Engine, SENDING } from "@dawg/engine";
+import {
+  type DawgDesk,
+  DawgError,
+  type DawgRecord,
+  type Engine,
+  SENDING,
+  type StoredEvent,
+} from "@dawg/engine";
 import {
   type DawgRunInfo,
   type EventPayload,
+  events as schemas,
   type Usage,
   visibleLine,
   visibleText,
@@ -301,23 +309,35 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
   }
 }
 
-/** Keeps of a run's events what its result has beside the report. */
-function note(
-  facts: Facts,
-  { event, payload }: { event: string; payload: Record<string, unknown> },
-) {
-  const text = (value: unknown) => (typeof value === "string" ? value : "");
-  if (event === "turn.finished") facts.end = payload as unknown as TurnFinished;
-  else if (event === "usage.updated") facts.usage = (payload as { usage: Usage }).usage ?? null;
-  else if (event === "tool.started") {
-    facts.inputs.set(text(payload.toolCallId), (payload.input ?? {}) as Record<string, unknown>);
-  } else if (event === "tool.finished" && payload.outcome === "denied") {
-    const id = text(payload.toolCallId);
-    facts.denials.push({
-      tool_name: text(payload.toolName),
-      tool_use_id: id,
-      tool_input: facts.inputs.get(id) ?? {},
-    });
+/**
+ * Keeps of a run's events what its result has beside the report. The log is a file like any other:
+ * an event that is not as the protocol has it counts for nothing.
+ */
+function note(facts: Facts, { event, payload }: StoredEvent): void {
+  switch (event) {
+    case "turn.finished": {
+      const read = schemas["turn.finished"].safeParse(payload);
+      if (read.success) facts.end = read.data;
+      break;
+    }
+    case "usage.updated": {
+      const read = schemas["usage.updated"].safeParse(payload);
+      if (read.success) facts.usage = read.data.usage;
+      break;
+    }
+    case "tool.started": {
+      const read = schemas["tool.started"].safeParse(payload);
+      if (read.success) facts.inputs.set(read.data.toolCallId, read.data.input);
+      break;
+    }
+    case "tool.finished": {
+      const read = schemas["tool.finished"].safeParse(payload);
+      if (!read.success || read.data.outcome !== "denied") break;
+      const { toolCallId, toolName } = read.data;
+      const input = facts.inputs.get(toolCallId) ?? {};
+      facts.denials.push({ tool_name: toolName, tool_use_id: toolCallId, tool_input: input });
+      break;
+    }
   }
 }
 
