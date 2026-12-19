@@ -25,6 +25,11 @@ import type { Io } from "./io.ts";
 const LOCK_MODULE = fileURLToPath(new URL("../../engine/src/session/lock.ts", import.meta.url));
 const MESSAGE = "Look at the open issues and say which matter (kw-secret-words).";
 
+// Each test starts several whole `dawg` processes, one after another: a busy machine takes longer
+// than the default over each.
+vi.setConfig({ testTimeout: 120_000 });
+const SLOW = 60_000;
+
 let h: Harness;
 const holders: ChildProcess[] = [];
 afterEach(async () => {
@@ -72,11 +77,11 @@ describe("dawg dawgs host", () => {
   it("runs a message left in an inbox, says when it starts and ends, and stops at Ctrl-C", async () => {
     await start(text("Two of them matter."));
     const host = h.spawn(["dawgs", "host", "--endpoint", h.mock.baseUrl]);
-    await host.waitForStdout(HOSTING.started);
+    await host.waitForStdout(HOSTING.started, SLOW);
     const sent = await h.run(["dawgs", "send", "rex", MESSAGE]);
     expect(sent.code).toBe(EXIT.ok);
-    await host.waitForStdout(/\d\d:\d\d {2}Rex: started, a message sent from elsewhere/);
-    await host.waitForStdout(/\d\d:\d\d {2}Rex: finished, a message sent from elsewhere/);
+    await host.waitForStdout(/\d\d:\d\d {2}Rex: started, a message sent from elsewhere/, SLOW);
+    await host.waitForStdout(/\d\d:\d\d {2}Rex: finished, a message sent from elsewhere/, SLOW);
     // Never the message, nor the report's words.
     expect(host.stdout()).not.toContain("kw-secret-words");
     expect(host.stdout()).not.toContain("Two of them matter");
@@ -98,13 +103,13 @@ describe("dawg dawgs host", () => {
   it("closes whole at a second Ctrl-C, leaving no lock behind and the run's report written", async () => {
     const rex = await start({ ...text("Done."), pacing: { firstEventDelayMs: 60_000 } });
     const host = h.spawn(["dawgs", "host", "--endpoint", h.mock.baseUrl]);
-    await host.waitForStdout(HOSTING.started);
+    await host.waitForStdout(HOSTING.started, SLOW);
     expect((await h.run(["dawgs", "send", "rex", MESSAGE])).code).toBe(EXIT.ok);
-    await host.waitForStdout(/Rex: started/);
-    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), { timeout: 15_000 });
+    await host.waitForStdout(/Rex: started/, SLOW);
+    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), { timeout: SLOW });
     host.process.kill("SIGINT");
     // Heard, so the next one comes while it closes.
-    await host.waitForStdout(HOSTING.stopping);
+    await host.waitForStdout(HOSTING.stopping, SLOW);
     host.process.kill("SIGINT");
     host.process.kill("SIGINT");
     const ended = await host.exited;
@@ -210,7 +215,7 @@ describe("Pause on battery, in dawg dawgs host", () => {
       onBattery: async () => battery,
       powerLookMs: 50,
     });
-    await vi.waitFor(() => expect(out()).toContain(HOSTING.onBatteryNow), { timeout: 15_000 });
+    await vi.waitFor(() => expect(out()).toContain(HOSTING.onBatteryNow), { timeout: SLOW });
     // Nothing starts. A check that something does not happen: it spans two of the runner's looks
     // (one a second), and the run would have started at the first.
     await new Promise((resolve) => setTimeout(resolve, 2500));
@@ -219,9 +224,9 @@ describe("Pause on battery, in dawg dawgs host", () => {
     expect(await inbox.waiting(rex)).toHaveLength(1);
 
     battery = false;
-    await vi.waitFor(() => expect(out()).toContain(HOSTING.pluggedIn), { timeout: 15_000 });
+    await vi.waitFor(() => expect(out()).toContain(HOSTING.pluggedIn), { timeout: SLOW });
     await vi.waitFor(() => expect(out()).toMatch(/Rex: finished, a message sent from elsewhere/), {
-      timeout: 15_000,
+      timeout: SLOW,
     });
     interrupt();
     expect(await ran).toBe(EXIT.interrupted);
