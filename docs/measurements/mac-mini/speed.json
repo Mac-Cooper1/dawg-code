@@ -1,0 +1,234 @@
+{
+  "started": "2026-12-18T06:16:34.153Z",
+  "window": 32768,
+  "cacheSettings": {
+    "cacheRamMiB": 4096,
+    "ctxCheckpoints": 8,
+    "checkpointMinStep": 256
+  },
+  "generated": 64,
+  "rows": [
+    {
+      "size": 2000,
+      "runs": [
+        {
+          "wallMs": 40592,
+          "promptMs": 32838,
+          "promptN": 2000,
+          "cacheN": 0,
+          "promptPerS": 60.9,
+          "genN": 64,
+          "genPerS": 8.13,
+          "memory": {
+            "footprintMiB": 3343,
+            "peakMiB": 3347,
+            "swapUsedMiB": 1506.69,
+            "freePct": 18
+          }
+        },
+        {
+          "wallMs": 41297,
+          "promptMs": 33522,
+          "promptN": 2000,
+          "cacheN": 0,
+          "promptPerS": 59.7,
+          "genN": 64,
+          "genPerS": 8.12,
+          "memory": {
+            "footprintMiB": 3925,
+            "peakMiB": 3938,
+            "swapUsedMiB": 1506.69,
+            "freePct": 12
+          }
+        },
+        {
+          "wallMs": 41504,
+          "promptMs": 33692,
+          "promptN": 2000,
+          "cacheN": 0,
+          "promptPerS": 59.4,
+          "genN": 64,
+          "genPerS": 8.13,
+          "memory": {
+            "footprintMiB": 4523,
+            "peakMiB": 4538,
+            "swapUsedMiB": 1490.69,
+            "freePct": 8
+          }
+        }
+      ],
+      "median": {
+        "promptPerS": 59.7,
+        "genPerS": 8.13
+      }
+    },
+    {
+      "size": 8000,
+      "runs": [
+        {
+          "wallMs": 145562,
+          "promptMs": 137436,
+          "promptN": 8000,
+          "cacheN": 0,
+          "promptPerS": 58.2,
+          "genN": 64,
+          "genPerS": 7.83,
+          "memory": {
+            "footprintMiB": 5116,
+            "peakMiB": 5133,
+            "swapUsedMiB": 2040.81,
+            "freePct": 9
+          }
+        },
+        {
+          "wallMs": 145705,
+          "promptMs": 137448,
+          "promptN": 8000,
+          "cacheN": 0,
+          "promptPerS": 58.2,
+          "genN": 64,
+          "genPerS": 7.81,
+          "memory": {
+            "footprintMiB": 6070,
+            "peakMiB": 6077,
+            "swapUsedMiB": 2964.38,
+            "freePct": 8
+          }
+        },
+        {
+          "wallMs": 145690,
+          "promptMs": 137436,
+          "promptN": 8000,
+          "cacheN": 0,
+          "promptPerS": 58.2,
+          "genN": 64,
+          "genPerS": 7.8,
+          "memory": {
+            "footprintMiB": 7023,
+            "peakMiB": 7023,
+            "swapUsedMiB": 4144,
+            "freePct": 9
+          }
+        }
+      ],
+      "median": {
+        "promptPerS": 58.2,
+        "genPerS": 7.81
+      }
+    },
+    {
+      "size": 16000,
+      "runs": [
+        {
+          "wallMs": 294720,
+          "promptMs": 286110,
+          "promptN": 16000,
+          "cacheN": 0,
+          "promptPerS": 55.9,
+          "genN": 64,
+          "genPerS": 7.46,
+          "memory": {
+            "footprintMiB": 7409,
+            "peakMiB": 7698,
+            "swapUsedMiB": 5017.75,
+            "freePct": 8
+          }
+        },
+        {
+          "wallMs": 294291,
+          "promptMs": 285566,
+          "promptN": 16000,
+          "cacheN": 0,
+          "promptPerS": 56,
+          "genN": 64,
+          "genPerS": 7.47,
+          "memory": {
+            "footprintMiB": 6752,
+            "peakMiB": 8568,
+            "swapUsedMiB": 3548.38,
+            "freePct": 9
+          }
+        },
+        {
+          "wallMs": 293937,
+          "promptMs": 285174,
+          "promptN": 16000,
+          "cacheN": 0,
+          "promptPerS": 56.1,
+          "genN": 64,
+          "genPerS": 7.45,
+          "memory": {
+            "footprintMiB": 7253,
+            "peakMiB": 8568,
+            "swapUsedMiB": 5074.88,
+            "freePct": 8
+          }
+        }
+      ],
+      "median": {
+        "promptPerS": 56,
+        "genPerS": 7.46
+      }
+    },
+    {
+      "size": 32000,
+      "runs": [
+        {
+          "wallMs": 633288,
+          "promptMs": 619240,
+          "promptN": 32000,
+          "cacheN": 0,
+          "promptPerS": 51.7,
+          "genN": 64,
+          "genPerS": 6.77,
+          "memory": {
+            "footprintMiB": 6333,
+            "peakMiB": 8568,
+            "swapUsedMiB": 4030.94,
+            "freePct": 7
+          }
+        },
+        {
+          "wallMs": 629184,
+          "promptMs": 618950,
+          "promptN": 32000,
+          "cacheN": 0,
+          "promptPerS": 51.7,
+          "genN": 64,
+          "genPerS": 6.77,
+          "memory": {
+            "footprintMiB": 7334,
+            "peakMiB": 8568,
+            "swapUsedMiB": 4301.69,
+            "freePct": 8
+          }
+        },
+        {
+          "wallMs": 640835,
+          "promptMs": 618298,
+          "promptN": 32000,
+          "cacheN": 0,
+          "promptPerS": 51.8,
+          "genN": 64,
+          "genPerS": 6.79,
+          "memory": {
+            "footprintMiB": 5880,
+            "peakMiB": 8568,
+            "swapUsedMiB": 4045.12,
+            "freePct": 13
+          }
+        }
+      ],
+      "median": {
+        "promptPerS": 51.7,
+        "genPerS": 6.77
+      }
+    }
+  ],
+  "memoryLoaded": {
+    "footprintMiB": 3015,
+    "peakMiB": 3015,
+    "swapUsedMiB": 1546.69,
+    "freePct": 18
+  }
+}
