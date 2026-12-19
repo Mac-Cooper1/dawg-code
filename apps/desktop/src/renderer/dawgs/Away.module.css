@@ -80,6 +80,11 @@
   text-wrap: pretty;
 }
 
+/* The switches fill the card: elsewhere they keep to a settings page's measure. */
+.offer > div {
+  max-width: none;
+}
+
 .offer > p b {
   font-weight: 600;
   color: var(--ink);

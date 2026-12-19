@@ -22,6 +22,7 @@ import {
   test,
 } from "@playwright/test";
 import type { PreloadApi, ResolvedTheme } from "../src/shared/bridge.ts";
+import { closeUnasked } from "./quit.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const shotDir =
@@ -80,10 +81,7 @@ async function launch(theme: ResolvedTheme): Promise<void> {
 
 async function quit(): Promise<void> {
   // Milestone 16: quitting while Rex works asks first; a test's teardown goes unasked.
-  await app?.evaluate(() =>
-    (globalThis as unknown as { __dawgAway: { letQuit(): void } }).__dawgAway.letQuit(),
-  );
-  await app?.close();
+  await closeUnasked(app);
   app = null;
   await rm(dawgHome, { recursive: true, force: true });
 }
