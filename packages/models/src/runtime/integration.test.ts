@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { chatOnce } from "../endpoint/chat.ts";
+import { type ChatMessage, chatOnce } from "../endpoint/chat.ts";
 import type { CatalogEntry, Endpoint } from "../types.ts";
 import { isAlive, waitFor } from "./__fixtures__/fake.ts";
 import { twoSlotLayout } from "./args.ts";
@@ -199,6 +199,110 @@ describe.skipIf(!enabled)("runtime integration (real llama-server)", () => {
       .filter((line) => line.includes(binary) || line.includes(work));
     expect(running).toEqual([]);
   }, 60_000);
+});
+
+/**
+ * The layout every main model runs with (`twoSlotLayout`), with its slots named as the engine
+ * names them (`id_slot`): what one slot does must not cost the other its cache. The tiny test
+ * model is enough: which slots b12359 keeps or clears does not depend on the model.
+ */
+describe.skipIf(!enabled)("the two-slot layout keeps each slot's cache (real llama-server)", () => {
+  const WINDOW = 2048;
+  const RESERVE = 1024;
+  let work: string;
+  let sup: RuntimeSupervisor;
+  let endpoint: Endpoint;
+
+  /** Filler with a subject of its own, so two prompts share nothing past the template. */
+  const lines = (subject: string, count: number) =>
+    Array.from({ length: count }, (_, i) => `${subject} note ${i + 1}: nothing new.`).join("\n");
+
+  const ask = async (slot: number, messages: ChatMessage[]) => {
+    const reply = await chatOnce(endpoint, {
+      messages,
+      maxTokens: 4,
+      temperature: 0,
+      timeoutMs: 240_000,
+      extra: { id_slot: slot, cache_prompt: true },
+    });
+    const timings = (reply.raw as { timings?: { cache_n?: number } }).timings;
+    return {
+      content: reply.content,
+      promptTokens: reply.usage?.promptTokens ?? 0,
+      cachedTokens: timings?.cache_n ?? 0,
+    };
+  };
+
+  beforeAll(async () => {
+    const lock = await readRuntimeLock();
+    const { binary } = await resolveRuntimeBinary();
+    const model = await ensureTestModel({ pin: lock.testModel });
+    work = await mkdtemp(join(tmpdir(), "dawg-slots-it-"));
+    const layout = twoSlotLayout(WINDOW, RESERVE);
+    sup = new RuntimeSupervisor({
+      binary,
+      model: { path: model, sha256: lock.testModel.sha256 },
+      contextSize: layout.contextSize,
+      slots: layout.slots,
+      settings: { cacheRamMiB: 256, ctxCheckpoints: 4, checkpointMinStep: 256, ...layout.settings },
+      paths: {
+        slotSaveDir: join(work, "slots"),
+        logDir: process.env.DAWG_RUNTIME_TEST_LOG_DIR ?? join(work, "logs"),
+        keyDir: join(work, "keys"),
+      },
+      timing: { loadTimeoutMs: 180_000, healthIntervalMs: 100, restartBaseDelayMs: 500 },
+    });
+    endpoint = await sup.start();
+  }, 600_000);
+
+  afterAll(async () => {
+    await sup?.stop();
+    if (work) await rm(work, { recursive: true, force: true });
+  });
+
+  test("a side request on slot 1 leaves the conversation on slot 0 cached", async () => {
+    const first: ChatMessage[] = [
+      { role: "system", content: lines("Session", 40) },
+      { role: "user", content: "Say hello." },
+    ];
+    const opening = await ask(0, first);
+    expect(opening.promptTokens).toBeGreaterThan(300);
+
+    // A title, a page summary or auto mode's check, where no helper model takes it.
+    await ask(1, [{ role: "user", content: `Write a title.\n${lines("Title", 10)}` }]);
+
+    const next = await ask(0, [
+      ...first,
+      { role: "assistant", content: opening.content },
+      { role: "user", content: "Now say goodbye." },
+    ]);
+    console.log(
+      `[slots integration] next step: ${next.promptTokens} prompt tokens, ${next.cachedTokens} cached`,
+    );
+    // All of the first prompt but what the template puts where the reply begins.
+    expect(next.cachedTokens).toBeGreaterThanOrEqual(opening.promptTokens - 8);
+  }, 300_000);
+
+  test("conversations that take turns on one slot still come back from the RAM cache", async () => {
+    const one: ChatMessage[] = [{ role: "user", content: lines("Alice", 40) }];
+    const other: ChatMessage[] = [{ role: "user", content: lines("Bob", 40) }];
+    const first = await ask(0, one);
+    await ask(0, other);
+    const back = await ask(0, one);
+    expect(back.cachedTokens).toBeGreaterThanOrEqual(first.promptTokens - 8);
+  }, 300_000);
+
+  test("a side request too big for the room beside a long conversation is still answered", async () => {
+    // Idle slots now stay in the shared cache, so the two can ask for more than it holds. The
+    // server then clears the idle one to make room, and nothing fails.
+    const conversation = await ask(0, [{ role: "user", content: lines("Session", 150) }]);
+    const page = await ask(1, [{ role: "user", content: lines("Page", 150) }]);
+    expect(conversation.promptTokens + page.promptTokens).toBeGreaterThan(WINDOW + RESERVE);
+    expect(page.content.length).toBeGreaterThan(0);
+    expect(
+      (await ask(0, [{ role: "user", content: "Say hello." }])).content.length,
+    ).toBeGreaterThan(0);
+  }, 300_000);
 });
 
 /** Resident memory of a process in bytes, from `ps`. */
