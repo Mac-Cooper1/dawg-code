@@ -902,6 +902,35 @@ Phase 6, milestone 15 (docs/specs/phase-6-dawgs.md, "Jobs"); the code is `../daw
 - **The roster** (`followJobs`) looks at each dawg's file with its other files: `dawg.jobsChanged`
   when its stamp changed, and `Dawg.nextJobAt`.
 
+## Triggers
+
+Phase 6, milestone 18 (docs/specs/phase-6-dawgs.md, "Triggers"); the code is `../dawgs/triggers.ts`
+(`engine.runner.triggers`) and the `trigger-*.ts` beside it. A trigger is a job that starts on an
+event; what is said under Jobs holds for it but for its schedule.
+
+- **Asked for** by the same `CronCreate` (`trigger-tool.ts`): `folder`, `command`, or `pull_request`
+  with `repository`. The card carries the event whole (`DawgJobAsk.trigger`), and that is what is
+  kept. `checkJobAnswer` refuses a yes there is no room for (`DAWG_TRIGGER_LIMITS`), the card staying.
+- **Kept** in the `triggers` list of `<id>/jobs.json` (`../schedule/durable-trigger.ts`), under the
+  same lock, checked strictly: the event, the prompt, the mode, `seen` (how a pull request's checks
+  stood) and `pending` (what happened and started no run yet).
+- **Watched** by the runner's looks (`triggers.tick()`, after `jobs.tick()`), only where the runner is
+  started. One that is on has a `FolderWatch`, a `CommandWatch` or a `ChecksWatch`; each gathers what
+  happens, bounded, and says when it has settled. Paused (itself, its dawg, all), or when what it needs
+  is gone, its watch is closed.
+- **`TriggerPlace`** is what a dawg may watch and run with no session of it open: its `Confinement`,
+  its settings as a session reads them, a `SessionSandbox` from the two, and the permission engine's
+  judgement of a Monitor call. It is made again every 5 seconds, and when the record changes.
+- **Fired** under the file's lock: the run is left first (`triggerRunId`, from how often it fired),
+  with cause `trigger`, `run.job` and `happened`, then claimed. Nothing is left while a run of it waits
+  or works.
+- **Its run** is told `TRIGGERS.fromEvent`, then gets one message: what happened (`happenedText`, in a
+  monitor's fence) as an attached part, then the prompt.
+- **Its own changes:** `triggers.follow` gets every run of a dawg's opened here (the runner's, a
+  handoff's). While one works, and 3 seconds after, a folder the dawg may write tells nothing, and is
+  then walked afresh.
+- **Stopped** first when the engine closes: `close()` waits for every command to end.
+
 ## Not here
 
 Slash commands (`session.command`) and their registry; filing worktree sessions under a separate

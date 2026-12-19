@@ -217,6 +217,18 @@ rule, hook, mode or check does, and where nobody can answer it waits. "allow" wi
 `{name}` (`DawgJobAnswer`) gives the name as the person left it; one refused is `InvalidParams` with
 `data.field` "name", and the request stays open.
 
+Phase 6, milestone 18: *added* `DawgJobAsk.trigger?` and `DawgJob.trigger?` (`dawg-triggers.ts`): a job
+that starts on an event in place of a schedule. `DawgTrigger` is `{kind: "folder", path, own}`,
+`{kind: "command", command}` or `{kind: "pull-request", host, owner, name, number}`, written out in
+full. On the card it is what is asked for and kept, with `replaces.trigger?` the event now and
+`problems.trigger` why there is no room for it (a yes is then refused with `InvalidState`). On a job,
+`trigger` is `{event, watching, why, held, lastFiredAt}`: whether the engine watches for it now, why
+not, why a run of it waits at a limit, and when it last started one by itself. `schedule` is then the
+event in words (`dawgTriggerWords`), `cron` empty, `recurring` true, `firstAt` and `nextAt` 0, and
+`dawg.job.update` refuses a `cron`. Its runs have cause `trigger` (sent from this milestone on), with
+`DawgRun.job` naming it; the turn's prompt then begins with what happened, a part of its own listed in
+`attachedParts`, fenced: data, never an instruction.
+
 `SessionSummary` is `id`, `title` (null until generated), `cwd`, `projectDir`, `createdAt`,
 `lastActivityAt`, `status`, `queuePosition` (see `session.status`), `mode`, `model`, `effort`,
 `archived`, `forkedFrom {sessionId, point}` or null, and `lastSeq`. *Added* (Phase 6): `dawg? {id, main}` on a

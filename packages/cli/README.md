@@ -425,7 +425,8 @@ answered not now. The app's card can change it.
 Milestone 15: so is a job a dawg asks for (`CronCreate` with `durable: true`): its name, its
 schedule in words and in cron, and its whole prompt. `y` makes it under the name shown; its name is
 changed in the app. Jobs are listed and managed in the app's Jobs view (`dawg dawgs jobs` comes
-later).
+later). Milestone 18: one that starts on an event shows the event in place of the schedule: the
+folder, the whole command, or the repository and pull request, with what a yes to it means.
 
 A suggested dawg, a change to one, a job and a first handoff are answered only at a terminal
 (standard input is a TTY) or in the app. With piped or redirected input the chat shows the card, says

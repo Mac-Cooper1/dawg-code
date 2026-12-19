@@ -140,6 +140,9 @@ for (const theme of ["dark", "light"] as const) {
         "gh is not signed in to github.com.",
       );
       await shot("triggers-jobs", theme);
+      await job("Checks before the release").scrollIntoViewIfNeeded();
+      await main().getByText("You approved it").last().scrollIntoViewIfNeeded();
+      await shot("triggers-jobs-checks", theme);
     });
 
     for (const card of CARDS) {
