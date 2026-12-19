@@ -19,6 +19,7 @@ import {
   ChooseFolderOptionsSchema,
   ConfigFilePathSchema,
   type DawgBridge,
+  DawgIdInputSchema,
   DEFAULT_SETTINGS,
   DEFAULT_WINDOW_STATE,
   type DesktopSettings,
@@ -306,6 +307,10 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
       // A plain browser has no editor to hand a file to: the path is checked and kept.
       openConfigFile: async (file) => {
         openedConfigFiles.push(validate(ConfigFilePathSchema, file, "file"));
+      },
+      // Phase 6, milestone 17: a plain browser has no Finder; the dawg's id is checked.
+      revealDawgHome: async (dawgId) => {
+        validate(DawgIdInputSchema, dawgId, "dawg");
       },
     },
     menu: {

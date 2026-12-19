@@ -19,6 +19,7 @@ import type { DawgGroup } from "../dawg-groups.ts";
 import type { DawgEditProposal, DawgProposal } from "../dawg-proposals.ts";
 import type { DawgMemoryChange } from "../dawg-memory.ts";
 import type { DawgRunInfo } from "../dawg-runs.ts";
+import type { DawgClone, DawgWorkspace } from "../dawg-workspace.ts";
 import type { Dawg, DawgStartingRole, UnreadableDawg } from "../dawgs.ts";
 import type { EventName, EventPayloadInput } from "../events.ts";
 import type { McpServerInfo } from "../mcp.ts";
@@ -763,6 +764,55 @@ const pluginSamples = {
   },
 };
 
+/** Phase 6, milestone 17: a copy of the person's repository in a dawg's home (dawg-workspace.ts). */
+const COMMIT_A = "a".repeat(40);
+const COMMIT_B = "b".repeat(40);
+export const dawgClone: DawgClone = {
+  name: "tally",
+  folder: "/Users/me/.dawg/dawgs/d-7k2m9x4q/home/tally",
+  source: "/Users/me/code/tally",
+  sourceBranch: "main",
+  base: COMMIT_A,
+  madeAt: 1_700_000_000_000,
+  problem: null,
+  current: "csv-date-order",
+  branches: [
+    {
+      name: "csv-date-order",
+      commit: COMMIT_B,
+      commits: 2,
+      current: true,
+      bringAs: "dawg/rex/csv-date-order",
+      why: null,
+      brought: null,
+    },
+    {
+      name: "main",
+      commit: COMMIT_A,
+      commits: 0,
+      current: false,
+      bringAs: "dawg/rex/main",
+      why: null,
+      brought: null,
+    },
+  ],
+  uncommitted: 0,
+  leftOut: [{ path: ".mcp.json", kind: "mcp" }],
+  leftOutMore: 0,
+};
+export const dawgWorkspace: DawgWorkspace = {
+  home: "/Users/me/.dawg/dawgs/d-7k2m9x4q/home",
+  disk: { bytes: 2_400_000_000, limit: 10_000_000_000, complete: true, measuredAt: 1_700_000_000_000 },
+  files: [
+    { name: "tally", kind: "folder", bytes: 2_300_000_000 },
+    { name: "check-links.py", kind: "file", bytes: 3_000 },
+  ],
+  more: 0,
+  folders: [{ path: "/Users/me/code/tally", access: "read", broken: null }],
+  clones: [dawgClone],
+  clonesProblem: null,
+};
+
 /** Phase 6, milestone 1: dawgs (dawgs.ts). */
 export const dawg: Dawg = {
   id: "d-7k2m9x4q",
@@ -1117,6 +1167,95 @@ const dawgSamples = {
     result: { stopped: true },
     badParams: { dawgId: dawg.id },
     badResult: {},
+  },
+  // Milestone 17: the workspace and copies of repositories (dawg-workspace.ts).
+  "dawg.workspace": {
+    params: { dawgId: dawg.id },
+    result: dawgWorkspace,
+    badParams: { dawgId: "rex" },
+    badResult: { ...dawgWorkspace, disk: { ...dawgWorkspace.disk, limit: 0 } },
+  },
+  "dawg.clone.make": {
+    params: { dawgId: dawg.id, source: "/Users/me/code/tally" },
+    result: { clone: dawgClone },
+    badParams: { dawgId: dawg.id, source: "" },
+    badResult: { clone: { ...dawgClone, base: "main" } },
+  },
+  "dawg.clone.branch": {
+    params: { dawgId: dawg.id, clone: "tally", branch: "csv-date-order" },
+    result: {
+      branch: dawgClone.branches[0] as DawgClone["branches"][number],
+      commits: [{ commit: COMMIT_B, subject: "Read day-first dates", at: 1_700_000_000_000 }],
+      changes: [
+        {
+          path: "src/tally/import/csv.py",
+          status: "changed" as const,
+          added: 18,
+          removed: 6,
+          code: null,
+        },
+        {
+          path: ".vscode/tasks.json",
+          status: "added" as const,
+          added: null,
+          removed: null,
+          code: "editor" as const,
+        },
+      ],
+      more: 0,
+    },
+    badParams: { dawgId: dawg.id, clone: "../tally", branch: "main" },
+    badResult: {
+      branch: dawgClone.branches[0],
+      commits: [],
+      changes: [{ path: "a.py", status: "renamed", added: 1, removed: 0 }],
+      more: 0,
+    },
+  },
+  "dawg.clone.diff": {
+    params: {
+      dawgId: dawg.id,
+      clone: "tally",
+      commit: COMMIT_B,
+      path: "src/tally/import/csv.py",
+    },
+    result: {
+      lines: [
+        { kind: "hunk" as const, text: "@@ -1,3 +1,4 @@ def read_date(text, order=None):" },
+        { kind: "removed" as const, text: '    return datetime.strptime(text, "%m/%d/%Y").date()' },
+        { kind: "added" as const, text: "    if order is None:" },
+      ],
+      cut: false,
+    },
+    badParams: { dawgId: dawg.id, clone: "tally", commit: "main", path: "a.py" },
+    badResult: { lines: [{ kind: "moved", text: "x" }], cut: false },
+  },
+  "dawg.clone.bring": {
+    params: {
+      dawgId: dawg.id,
+      clone: "tally",
+      branch: "csv-date-order",
+      commit: COMMIT_B,
+      as: "dawg/rex/csv-date-order",
+    },
+    result: {
+      brought: {
+        branch: "csv-date-order",
+        as: "dawg/rex/csv-date-order",
+        commit: COMMIT_B,
+        at: 1_700_000_000_000,
+        repository: "/Users/me/code/tally",
+        commits: 2,
+      },
+    },
+    badParams: {
+      dawgId: dawg.id,
+      clone: "tally",
+      branch: "--upload-pack=touch",
+      commit: COMMIT_B,
+      as: "dawg/rex/x",
+    },
+    badResult: { brought: { branch: "main", as: "dawg/rex/main", commit: "main", at: 1 } },
   },
   // Milestone 13: reports the person has read (dawg-activity.ts).
   "dawg.markRead": {

@@ -53,7 +53,8 @@ import { createAwayInvokeHandlers } from "./away/ipc.ts";
 import { createLeaving, RUNS_STOP_MS } from "./away/leave.ts";
 import { type AwaySystem, electronSystem, startedByTest, stubSystem } from "./away/system.ts";
 import { checkConfigFile } from "./config-files.ts";
-import { dawgFolderTest } from "./dawg-folders.ts";
+import { dawgFolderTest, NO_PROJECT_IN_A_DAWG_FOLDER } from "./dawg-folders.ts";
+import { createRevealDawgHome } from "./dawg-home.ts";
 import { dawgsForNotice, tellOfDawgs } from "./dawg-notices.ts";
 import { createDawgTrash } from "./dawg-trash.ts";
 import { compatReportSource } from "./diagnostics/compat-report.ts";
@@ -928,7 +929,12 @@ function registerIpc(): void {
       const result = owner
         ? await dialog.showOpenDialog(owner, dialogOptions)
         : await dialog.showOpenDialog(dialogOptions);
-      return result.canceled ? null : (result.filePaths[0] ?? null);
+      const chosen = result.canceled ? null : (result.filePaths[0] ?? null);
+      // Phase 6, milestone 17 (review): no project in a dawg's folder.
+      if (chosen !== null && options?.project === true && isDawgFolder(chosen)) {
+        throw new Error(NO_PROJECT_IN_A_DAWG_FOLDER);
+      }
+      return chosen;
     },
     chooseModelFile: async (sender) => {
       const owner = BrowserWindow.fromWebContents(sender);
@@ -948,6 +954,13 @@ function registerIpc(): void {
       const failure = await shell.openPath(await checkConfigFile(file));
       if (failure !== "") throw new Error(failure);
     },
+    // Phase 6, milestone 17: a dawg's home, by its id (dawg-home.ts).
+    revealDawgHome: createRevealDawgHome({
+      dataRoot,
+      env: process.env,
+      showItem: (folder) => shell.showItemInFolder(folder),
+      log,
+    }),
   });
 
   for (const [channel, handler] of Object.entries({

@@ -1,4 +1,5 @@
 export { type ChatPlace, DawgChats } from "./chats.ts";
+export { isDawgFolder } from "./coding-refused.ts";
 export {
   Confinement,
   type ConfinementPlaces,

@@ -96,6 +96,11 @@ Milestone 16: `dawg.settings` and `dawg.setSettings` also answer with `host`
 (`../dawgs/host-settings.ts`): whether this process runs the dawgs' work, the one that does when it
 is another, and whether the battery holds new runs back.
 
+Milestone 17: `dawg.workspace` and `dawg.clone.make`, `.branch`, `.diff` and `.bring` are the
+engine's workspace (`../dawgs/workspace-handlers.ts`, `../dawgs/workspace.ts`). Making a copy and
+bringing a branch in are the person's acts: only a client calls them, no tool does. A refusal is
+`InvalidParams`, its message the reason for the person.
+
 `dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
 (`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their
 next call. `dawg.get` answers with the grants, a folder that is gone or became a link marked

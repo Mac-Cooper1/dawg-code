@@ -3,6 +3,7 @@
  * dawg's folders. A dawg may write `.git` in its home, and git runs what a repository's config names
  * (here `core.fsmonitor`) as whoever runs git: the person, were it the app.
  */
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -94,6 +95,23 @@ describe("a dawg's folder", () => {
     expect(test(path.join(dataRoot, "projects"))).toBe(false);
     expect(test(dataRoot)).toBe(false);
   });
+
+  it.skipIf(process.platform !== "darwin" || !existsSync("/System/Volumes/Data"))(
+    "is a dawg's by any name the Mac gives it: the data volume's, another case (milestone 17)",
+    async () => {
+      const { dataRoot, home } = await plantedHome();
+      const test = dawgFolderTest(dataRoot);
+      const real = realpathSync.native(home);
+      for (const name of [
+        path.join("/System/Volumes/Data", real),
+        real.replace("/dawgs/", "/DAWGS/"),
+        path.join("/System/Volumes/Data", real.toUpperCase(), "not-made-yet"),
+      ]) {
+        expect(test(name), name).toBe(true);
+      }
+      expect(test(path.join("/System/Volumes/Data", realpathSync.native(dataRoot)))).toBe(false);
+    },
+  );
 
   it("gets no worktree, and git is never asked about its branches", async () => {
     const { dataRoot, home, hasRun } = await plantedHome();

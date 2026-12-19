@@ -17,6 +17,7 @@ import {
   ConfigFilePathSchema,
   ConnectServerInputSchema,
   CreateWorktreeInputSchema,
+  DawgIdInputSchema,
   DawgTargetSchema,
   type DesktopSettings,
   DesktopSettingsPatchSchema,
@@ -537,6 +538,10 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
       openConfigFile: async (path) => {
         const valid = validate(ConfigFilePathSchema, path, "file");
         await ipc.invoke(IPC.openConfigFile, valid);
+      },
+      revealDawgHome: async (dawgId) => {
+        const valid = validate(DawgIdInputSchema, dawgId, "dawg");
+        await ipc.invoke(IPC.revealDawgHome, valid);
       },
     },
     menu: {

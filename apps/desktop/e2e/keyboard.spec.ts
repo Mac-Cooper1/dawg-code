@@ -493,7 +493,18 @@ test("the Dawgs side: the switch, a new dawg from a role, and the roster", async
   await press("Shift+F6");
   await expect(dawg("Moose")).toBeFocused();
   await pressUntilFocused(page.getByRole("tab", { name: "Chat" }), "Tab", 20);
-  // Chat, Memory and About, in that order: each arrow moves one along once the last has landed.
+  // Chat, Activity, Workspace, Memory and About, in that order: each arrow moves one along once the
+  // last has landed.
+  await press("ArrowRight");
+  await expect(page.getByRole("tab", { name: /^Activity/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Workspace" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await press("ArrowRight");
   await expect(page.getByRole("tab", { name: "Memory" })).toHaveAttribute("aria-selected", "true");
   await press("ArrowRight");

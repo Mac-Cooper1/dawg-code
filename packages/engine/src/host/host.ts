@@ -37,6 +37,7 @@ import { hostSettingsHandlers } from "../dawgs/host-settings.ts";
 import { checkProposalAnswer } from "../dawgs/proposals.ts";
 import { runHandlers } from "../dawgs/run-handlers.ts";
 import { GROUPS } from "../dawgs/words.ts";
+import { workspaceHandlers } from "../dawgs/workspace-handlers.ts";
 import { listHooks, setHookEnabled } from "../hooks/list.ts";
 import { lspHandlers } from "../lsp/host-handlers.ts";
 import { withLanguageServers } from "../lsp/report.ts";
@@ -784,6 +785,8 @@ export function createEngineHost(
     ...runHandlers(engine.runner),
     // Phase 6, milestone 16: and which process runs them (../dawgs/host-settings.ts).
     ...hostSettingsHandlers(engine.dawgs.store, engine.runner),
+    // Phase 6, milestone 17: a dawg's workspace and copies (../dawgs/workspace-handlers.ts).
+    ...workspaceHandlers(engine.workspace),
     "dawg.chats": async ({ dawgId, includeArchived }) => ({
       chats: await engine.chats.list(dawgId, includeArchived === true),
     }),

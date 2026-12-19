@@ -134,20 +134,19 @@ describe("opening a chat", () => {
     const chat = await h.engine.chats.open(id, MAIN);
     await chat.run(say("Batteries"));
     const session = await h.engine.createSession({ cwd: h.project });
-    // Even a coding session in the dawg's own home sees none.
-    const inHome = await h.engine.createSession({ cwd: chat.cwd });
-    expect(inHome.dawg).toBeNull();
+    // Milestone 17 (second review): no coding session works in the dawg's home at all.
+    await expect(h.engine.createSession({ cwd: chat.cwd })).rejects.toThrow(/is a dawg's folder/);
     for (const open of [true, false]) {
       if (!open) await chat.close();
       const listed = async (options: object) =>
         (await h.engine.listSessions({ includeArchived: true, ...options })).sessions.map(
           (s) => s.id,
         );
-      expect((await listed({})).sort()).toEqual([session.id, inHome.id].sort());
-      expect(await listed({ projectDir: chat.cwd })).toEqual([inHome.id]);
+      expect(await listed({})).toEqual([session.id]);
+      expect(await listed({ projectDir: chat.cwd })).toEqual([]);
       expect(await listed({ query: "batteries" })).toEqual([]);
     }
-    const resume = await run(inHome, "resume");
+    const resume = await run(session, "resume");
     expect(JSON.stringify(resume)).not.toContain(chat.id);
   });
 
@@ -583,10 +582,10 @@ describe("a dawg's home", () => {
     const kept = sandboxRuns ? ["notes.md"] : [];
     const sub = () => readdir(path.join(chat.cwd, "sub")).catch(() => []);
     expect(await sub()).toEqual(kept);
-    // A coding session there, in the same mode, has to ask.
-    const coding = await engine.createSession({ cwd: chat.cwd, mode: "acceptEdits" });
-    await coding.run(say("Write the instructions"));
-    expect(h.ofType(coding.id, "tool.finished")[0]?.payload.outcome).toBe("denied");
+    // Milestone 17 (second review): a coding session is not opened there at all.
+    await expect(engine.createSession({ cwd: chat.cwd, mode: "acceptEdits" })).rejects.toThrow(
+      /is a dawg's folder/,
+    );
     expect(await sub()).toEqual(kept);
   });
 });
