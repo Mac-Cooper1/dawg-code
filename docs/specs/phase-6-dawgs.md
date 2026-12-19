@@ -1187,6 +1187,13 @@ What it settled:
   - A one-off whose run was left, then taken out before it started (a crash before the claim, then a pause), has not run: its report says it was stopped with no start, so it gets a run under another id. The same holds when the person stopped that run by hand in that gap: the two cannot be told apart.
   - `update`, `remove` and `runNow` on a jobs file that cannot be read give that reason, not "no such job".
   - A look takes the time before it reads the pauses, so a job that comes due just after the person paused never fires on that look.
+- **With milestones 14 and 17 (2026-12-19),** kept in `dawgs/jobs.together.test.ts` and the app's `dawg-attention.test.ts`:
+  - A job's run hands work on without waiting as a chat may: under the dawg's grants, or after the card, raised in the run; in a chain of its own, so one hop by default. The report wakes nobody, a run being over: it is in the teammate's Activity.
+  - A turn a teammate's report woke asks for no job: nobody typed it.
+  - A dawg whose inbox holds a job's run and a teammate's work runs each as what it is, one after the other: only the job's carries the job's mode, note and name. "Pause all" holds both and stops a chain at work; each then runs once.
+  - What a job does in a copy of a repository is on its branch in the Workspace, and reaches the person's repository only when they bring it in. A home that is itself a repository stops no job: an isolated agent is refused at once, and dawg-code runs no git there.
+  - The badge counts a job's run that waits; its end is told by the job's name, its teammate's as "work from Rex".
+  - A dawg's page has six views: Chat, Activity, Jobs, Workspace, Memory, About. They take a row of their own sooner, so the name is never cut beside the dock.
 
 Left:
 
