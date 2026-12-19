@@ -360,7 +360,8 @@ describe("a dawg's rules and mode, in a program", () => {
       }),
     );
     expect(asked).toEqual(["ExitPlanMode"]);
-    expect((await recordOf(h, dawgId)).mode).toBe("default");
+    // Milestone 19: the plan is over for this session; the dawg's own mode is still the person's.
+    expect((await recordOf(h, dawgId)).mode).toBe("plan");
     expect(h.stderr()).toContain(SAVED_NOTHING);
   }, 60_000);
 

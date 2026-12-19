@@ -400,6 +400,8 @@ export const GRANTS = {
   homeSetting: (file: string, keys: readonly string[]) => `${keys.join(", ")} in ${file}`,
   yourSandbox: (keys: readonly string[]) => `${keys.join(", ")} in your sandbox settings`,
   yourFolders: "the extra folders in your settings",
+  /** Milestone 19: `--allowedTools`, a program's `allowedTools` or the allow rules it sets. */
+  toolsAllowed: "the tools allowed for this session alone (allowedTools)",
   addDir: (handle: string) =>
     `A dawg gets a folder only as a grant, which you give with: dawg dawgs grant ${handle} --folder <path> [--write]`,
   stoppedForGrant:
