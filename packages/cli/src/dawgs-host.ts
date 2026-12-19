@@ -214,6 +214,7 @@ export async function runDawgsHost(
     return closing;
   };
   const offHangup = io.onHangup?.(close);
+  let offSignal = () => {};
   try {
     const took = await engine.runner.hostLock.take();
     if (!took.taken) {
@@ -273,16 +274,21 @@ export async function runDawgsHost(
     }, deps.powerLookMs ?? POWER_LOOK_MS);
 
     const signal = await new Promise<"SIGINT" | "SIGTERM">((resolve) => {
-      const off = io.onSignal((received) => {
-        off();
-        resolve(received);
+      // Review: heard until everything has closed. With nobody to hear it, another Ctrl-C would end
+      // the process there, its locks left behind and the run's report not written.
+      let first = true;
+      offSignal = io.onSignal((received) => {
+        if (first) resolve(received);
+        else line(HOSTING.stillStopping);
+        first = false;
       });
     });
     line(HOSTING.stopping);
     await close();
     return signal === "SIGTERM" ? EXIT.terminated : EXIT.interrupted;
   } finally {
-    offHangup?.();
     await close();
+    offHangup?.();
+    offSignal();
   }
 }

@@ -10,7 +10,7 @@
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -93,6 +93,30 @@ describe("dawg dawgs host", () => {
     expect(ended.code).toBe(EXIT.interrupted);
     expect(ended.stdout).toContain(HOSTING.stopping);
     expect(existsSync(path.join(h.dawgHome, "dawgs", "host.lock"))).toBe(false);
+  });
+
+  it("closes whole at a second Ctrl-C, leaving no lock behind and the run's report written", async () => {
+    const rex = await start({ ...text("Done."), pacing: { firstEventDelayMs: 60_000 } });
+    const host = h.spawn(["dawgs", "host", "--endpoint", h.mock.baseUrl]);
+    await host.waitForStdout(HOSTING.started);
+    expect((await h.run(["dawgs", "send", "rex", MESSAGE])).code).toBe(EXIT.ok);
+    await host.waitForStdout(/Rex: started/);
+    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), { timeout: 15_000 });
+    host.process.kill("SIGINT");
+    // Heard, so the next one comes while it closes.
+    await host.waitForStdout(HOSTING.stopping);
+    host.process.kill("SIGINT");
+    host.process.kill("SIGINT");
+    const ended = await host.exited;
+    expect(ended.code).toBe(EXIT.interrupted);
+    const folder = path.join(h.dawgHome, "dawgs", rex);
+    expect(existsSync(path.join(h.dawgHome, "dawgs", "host.lock"))).toBe(false);
+    expect(await readdir(path.join(folder, "inbox"))).toEqual([]);
+    const reports = (await readFile(path.join(folder, "activity.jsonl"), "utf8"))
+      .split("\n")
+      .filter(Boolean)
+      .map((written) => (JSON.parse(written) as { report: { outcome: string } }).report.outcome);
+    expect(reports).toEqual(["stopped"]);
   });
 
   it("refuses while dawg-code holds the host lock, naming it", async () => {

@@ -718,6 +718,7 @@ export const HOSTING = {
   onBatteryNow: "On battery: nothing starts by itself until the Mac is plugged in.",
   pluggedIn: "Plugged in: runs start again.",
   stopping: "Stopping. A run at work stops where it is; messages waiting stay in their inboxes.",
+  stillStopping: "Still stopping: a run's report is being written.",
   runStarted: (time: string, name: string, what: string) => `${time}  ${name}: started, ${what}`,
   runEnded: (time: string, name: string, outcome: string, what: string) =>
     `${time}  ${name}: ${outcome}, ${what}`,

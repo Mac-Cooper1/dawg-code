@@ -417,7 +417,8 @@ Mac's name, when, and whether it is the app or a terminal). It refuses, with exi
 sentence naming the holder, while dawg-code or another terminal holds it; the app, opened while it
 runs, takes the lock over as soon as it stops. Ctrl-C stops it as quitting dawg-code completely
 does: the engine closes, a run at work ends stopped, one waiting on you is left waiting for the
-next host, and messages stay in their inboxes. It exits 130 (143 for SIGTERM).
+next host, and messages stay in their inboxes. A second Ctrl-C meanwhile only says that it still
+stops. It exits 130 (143 for SIGTERM).
 
 "Pause all" holds here as in the app. So does the app's "Pause on battery" (`desktop.pauseOnBattery`
 in `$DAWG_HOME/settings.json`, on unless it says false, read again each time): with no Electron to
