@@ -17,8 +17,13 @@
  *   left unread, so it waits too.
  * - Stopped with everything it started: SIGINT, then SIGKILL. First its sandbox reaches no host any
  *   more, as when a grant is taken back.
+ * - **Nothing it started outlives it,** whatever group or session that made for itself: its sandbox
+ *   has a mark (../sandbox/marks.ts), and all that carries it is stopped when the command ends, when
+ *   it is stopped, and once more before it is started. Until it is certain that nothing is left, it
+ *   is not started again, and says so.
  */
 
+import { holdMark } from "../sandbox/marks.ts";
 import type { WrappedCommand } from "../sandbox/runtime.ts";
 import type { Happened } from "../schedule/durable-trigger.ts";
 import { KILL_GRACE_MS } from "../tools/bash/bash.ts";
@@ -34,6 +39,8 @@ import { TRIGGERS } from "./words.ts";
 export const WAITS_MS = [5_000, 15_000, 60_000, 5 * 60_000, 15 * 60_000] as const;
 /** A command that ran this long first starts over with the shortest wait. */
 export const RAN_A_WHILE_MS = 10 * 60_000;
+/** How long until what it may have left running is looked for again. */
+const LEFT_MS = 60_000;
 /** From this many ends in a row it is said to keep ending. */
 const KEEPS_ENDING = 3;
 /** What is read of its output between two looks. */
@@ -46,6 +53,12 @@ export interface CommandWatchOptions {
   command: string;
   place: TriggerPlace;
   now(): number;
+  /** What its sandbox is marked with, so that all it starts is found again. */
+  mark: string;
+  /** And with this, as every watch command of the data root is. */
+  rootMark: string;
+  /** Stops whatever of it still runs; false when it is not certain that nothing does. */
+  stopLeft(): Promise<boolean>;
 }
 
 export class CommandWatch {
@@ -66,6 +79,8 @@ export class CommandWatch {
   #said = "";
   #read = 0;
   #closed = false;
+  #clear = true;
+  #going: Promise<void> | null = null;
 
   constructor(options: CommandWatchOptions) {
     this.#o = options;
@@ -73,6 +88,11 @@ export class CommandWatch {
 
   get running(): boolean {
     return this.#process !== null;
+  }
+
+  /** Nothing it started runs any more, for certain. To be asked once it is closed. */
+  get clear(): boolean {
+    return this.#clear;
   }
 
   /** Why it does not run now, or that it keeps ending, for the person; null when there is nothing. */
@@ -113,6 +133,13 @@ export class CommandWatch {
       this.#nextAt = now() + WAITS_MS[0];
       return;
     }
+    this.#clear = await this.#o.stopLeft();
+    if (this.#closed) return;
+    if (!this.#clear) {
+      this.#refused = TRIGGERS.leftRunning;
+      this.#nextAt = now() + LEFT_MS;
+      return;
+    }
     this.#refused = null;
     const env = buildShellEnv(process.env, {}, home);
     const shell = findBash(env.PATH);
@@ -123,6 +150,7 @@ export class CommandWatch {
       cwd: home,
       workingDirectories: [home],
       env,
+      marks: [this.#o.mark, this.#o.rootMark],
     });
     if (this.#closed) {
       wrapped.release();
@@ -149,6 +177,7 @@ export class CommandWatch {
         else lines.push(clean);
       },
     });
+    holdMark(this.#o.mark);
     this.#process = started;
     this.#wrapped = wrapped;
     void started.exited.then(async (exit) => {
@@ -175,12 +204,22 @@ export class CommandWatch {
     this.#ends += 1;
     this.#how = how;
     const wait = WAITS_MS[Math.min(this.#ends, WAITS_MS.length) - 1] as number;
-    this.#nextAt = now + wait;
+    this.#nextAt = now + (this.#clear ? wait : Math.max(wait, LEFT_MS));
   }
 
   /** Whatever the command left running goes with it. */
-  async #letGo(started: ProcessHandle): Promise<void> {
-    await started.terminate(KILL_GRACE_MS).catch(() => {});
+  #letGo(started: ProcessHandle, graceMs = KILL_GRACE_MS): Promise<void> {
+    this.#going ??= this.#goes(started, graceMs).finally(() => {
+      this.#going = null;
+    });
+    return this.#going;
+  }
+
+  async #goes(started: ProcessHandle, graceMs: number): Promise<void> {
+    await started.terminate(graceMs).catch(() => {});
+    // What made a session of its own is no one's child any more: found by its sandbox.
+    this.#clear = await this.#o.stopLeft();
+    if (!this.#clear) this.#refused = TRIGGERS.leftRunning;
     // It runs until then, so whoever asks never sees it neither running nor ended.
     if (this.#process !== started) return;
     this.#process = null;
@@ -189,8 +228,11 @@ export class CommandWatch {
     this.#wrapped = null;
   }
 
-  /** Stops the command for good. What it printed and no run was given stays to be taken. */
-  async close(): Promise<void> {
+  /**
+   * Stops the command for good. What it printed and no run was given stays to be taken. `graceMs`:
+   * how long it may take to end by itself.
+   */
+  async close(graceMs = KILL_GRACE_MS): Promise<void> {
     this.#closed = true;
     await this.#starting?.catch(() => {});
     const running = this.#process;
@@ -198,7 +240,7 @@ export class CommandWatch {
     if (this.#wrapped !== null) {
       this.#o.place.sandbox.host.dropHosts(this.#wrapped.commandId);
     }
-    await this.#letGo(running);
+    await this.#letGo(running, graceMs);
   }
 
   settled(now: number): boolean {

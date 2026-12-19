@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
-import type { PermissionRequest } from "@dawg/protocol";
+import type { DawgJob, PermissionRequest } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { SandboxHost } from "../sandbox/runtime.ts";
 import { type ChatHarness, MAIN, say } from "./__fixtures__/chats.ts";
@@ -280,6 +280,144 @@ describe.skipIf(!sandboxRuns)("in the dawg's sandbox", () => {
       (await read(path.join(home, "said"))) === "yes\nno\n" ? true : undefined,
     );
   });
+
+  /**
+   * A command that leaves a child in a session of its own, with no parent, no output and an empty
+   * environment, then goes on with `rest`. Each start names itself in `starts`, and its child writes
+   * its process id in `left-<n>`.
+   */
+  const LEAVES = (rest: string) =>
+    `echo x >> starts; perl -MPOSIX -e '$n = shift; fork and exit; setsid; fork and exit; close STDIN; close STDOUT; close STDERR; %ENV = (); open F, ">", "left-$n.part"; print F $$; close F; rename "left-$n.part", "left-$n"; sleep 300' $(wc -l < starts | tr -d ' '); while [ ! -e left-$(wc -l < starts | tr -d ' ') ]; do sleep 0.02; done; ${rest}`;
+  const left = (home: string, n: number, step = 0) =>
+    moving(async () => {
+      const pid = await read(path.join(home, `left-${n}`));
+      return pid === "" ? undefined : Number(pid);
+    }, step);
+  const gone = (pid: number) =>
+    until(() => (alive(pid) ? undefined : true), "what it left to stop");
+
+  it("takes a child that left its group along when it ends, before it starts again", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const home = await homeOf(h, rex);
+    await h.engine.runner.triggers.make(rex, command(LEAVES("exit 1")));
+    const pids: number[] = [];
+    for (let n = 1; n <= 3; n += 1) {
+      pids.push(await left(home, n, 5_000));
+      // None of the starts before it has left anything.
+      for (const pid of pids.slice(0, -1)) expect(alive(pid)).toBe(false);
+    }
+    await gone(pids.at(-1) as number);
+  }, 60_000);
+
+  it("leaves none behind when it is paused, all are, its grant goes, it is deleted, or dawg-code quits", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const home = await homeOf(h, rex);
+    const shared = path.join(h.home, "shared");
+    await mkdir(shared, { recursive: true });
+    await h.engine.chats.grant(rex, { kind: "folder", path: shared, write: true });
+    const { triggers } = h.engine.runner;
+    const made = await triggers.make(rex, command(LEAVES("sleep 600")));
+    let n = 0;
+    const next = () => {
+      n += 1;
+      return left(home, n);
+    };
+    const first = await next();
+    await triggers.update(rex, made.id, { paused: true });
+    await gone(first);
+    await triggers.update(rex, made.id, { paused: false });
+
+    const second = await next();
+    await h.engine.dawgs.store.setSettings({ pauseAll: true });
+    await gone(second);
+    await h.engine.dawgs.store.setSettings({ pauseAll: false });
+
+    const third = await next();
+    await h.engine.chats.revoke(rex, { kind: "folder", path: shared });
+    await gone(third);
+
+    const fourth = await next();
+    await h.engine.close();
+    expect(alive(fourth)).toBe(false);
+
+    const again = h.newEngine({ dawgRuns: { lookMs: 20, tickMs: 20 } });
+    again.runner.start();
+    const fifth = await next();
+    await again.runner.triggers.remove(rex, made.id);
+    await gone(fifth);
+  }, 60_000);
+
+  it("what a dawg-code that was killed left running is stopped by the next, paused or not", async () => {
+    h = await startRuns();
+    await h.engine.runner.close();
+    const rex = await h.make();
+    const home = await homeOf(h, rex);
+    // One whose looks the test makes itself: after these it never looks again, as if it were killed.
+    const { triggers } = h.newEngine().runner;
+    const made = await triggers.make(rex, command(LEAVES("echo $$ > main; sleep 600")));
+    await until(async () => {
+      await triggers.tick();
+      return existsSync(path.join(home, "main")) ? true : undefined;
+    });
+    const child = await left(home, 1);
+    const main = Number(await read(path.join(home, "main")));
+    expect([alive(child), alive(main)]).toEqual([true, true]);
+
+    const next = h.newEngine({ dawgRuns: { lookMs: 20, tickMs: 20 } });
+    await next.runner.triggers.update(rex, made.id, { paused: true });
+    next.runner.start();
+    await gone(child);
+    await gone(main);
+    expect(await lines(path.join(home, "starts"))).toBe(1);
+    await next.runner.triggers.update(rex, made.id, { paused: false });
+    const second = await left(home, 2);
+    expect(alive(second)).toBe(true);
+  }, 60_000);
+
+  it("is not started again until it is certain that nothing is left, and says so", async () => {
+    let certain = false;
+    const looked: string[][] = [];
+    h = await startRuns({
+      stopLeft: async (marks) => {
+        looked.push([...marks]);
+        return certain;
+      },
+    });
+    const rex = await h.make();
+    const home = await homeOf(h, rex);
+    const { triggers } = h.engine.runner;
+    const made = await triggers.make(rex, command("echo x >> starts; exit 1"));
+    const starts = () => lines(path.join(home, "starts"));
+    const says = (job: DawgJob) => job.trigger?.why === TRIGGERS.leftRunning;
+    // At the first look after a launch: what ran before may still.
+    expect((await watched(h, rex, says)).trigger?.watching).toBe(false);
+    expect(await starts()).toBe(0);
+    // It is looked for again a minute later, not at every look.
+    const times = looked.length;
+    for (let i = 0; i < 5; i += 1) await h.engine.runner.look();
+    expect(looked).toHaveLength(times);
+    certain = true;
+    h.advanceClock(60_000);
+    await until(async () => ((await starts()) === 1 ? true : undefined), "the first start");
+
+    await watched(h, rex, (job) => job.trigger?.why?.includes("exit code 1") === true);
+    certain = false;
+    h.advanceClock(WAITS_MS[0]);
+    await watched(h, rex, says);
+    h.advanceClock(60_000);
+    await h.engine.runner.look();
+    await watched(h, rex, says);
+    expect(await starts()).toBe(1);
+    // Paused, it still says so, until it is certain.
+    await triggers.update(rex, made.id, { paused: true });
+    await watched(h, rex, (job) => job.paused && says(job));
+    certain = true;
+    h.advanceClock(60_000);
+    await watched(h, rex, (job) => job.paused && job.trigger?.why === null);
+    expect(await starts()).toBe(1);
+  }, 60_000);
 
   it("one that never stops printing makes one run at a time, and is read only so fast", async () => {
     h = await startRuns();

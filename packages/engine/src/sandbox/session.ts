@@ -316,6 +316,8 @@ export class SessionSandbox {
      * so that `~` in the person's settings never names a file the dawg wrote.
      */
     home?: string;
+    /** Phase 6, milestone 18: what all it starts is found by afterwards (./marks.ts). */
+    marks?: readonly string[];
   }): Promise<WrappedCommand> {
     const host = this.#options.host;
     await host.start();
@@ -371,6 +373,7 @@ export class SessionSandbox {
         allowAppleEvents: s.allowAppleEvents,
         allowNestedUserNamespaces: s.allowNestedUserNamespaces,
       },
+      ...(input.marks === undefined ? {} : { marks: input.marks }),
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     });
     // Read by `outcome` when the command ends; background commands never are, so few are kept.
@@ -509,6 +512,7 @@ export class SessionSandbox {
       },
       // Review: the Keychain's services, which the runtime's own profile leaves open, are closed.
       closeKeychain: true,
+      ...(input.marks === undefined ? {} : { marks: input.marks }),
       ...(input.signal === undefined ? {} : { signal: input.signal }),
     });
     this.#hostsFor.set(wrapped.commandId, hosts);

@@ -33,6 +33,7 @@ import {
   SandboxManager,
   type SandboxRuntimeConfig,
 } from "@anthropic-ai/sandbox-runtime";
+import { markRule } from "./marks.ts";
 
 /** Whether the sandbox can run here, and why not when it cannot. */
 export interface SandboxAvailability {
@@ -68,6 +69,8 @@ export interface WrapRequest {
    * runtime's own profile leaves open: no item's name, and no prompt shown to the person.
    */
   closeKeychain?: boolean;
+  /** Added (Phase 6, milestone 18): what all it starts is found by afterwards (./marks.ts). */
+  marks?: readonly string[];
   signal?: AbortSignal;
 }
 
@@ -401,6 +404,11 @@ class SharedSandboxRuntime {
         if (closed === null)
           throw new Error("The sandbox's profile could not be closed to the Keychain.");
         wrapped = closed;
+      }
+      if (request.marks !== undefined && process.platform === "darwin") {
+        const marked = withProfileRule(wrapped, markRule(request.marks));
+        if (marked === null) throw new Error("The sandbox's profile could not be marked.");
+        wrapped = marked;
       }
       this.#running.set(commandId, denied);
       if (allowed.length > 0) {

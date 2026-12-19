@@ -30,6 +30,8 @@ export async function startRuns(
     gateClock?: GateClock;
     /** Milestone 18: how triggers watch a folder, and the gh and glab their lookups run. */
     watchFolder?: WatchFolder;
+    /** And how what their commands left running is stopped. */
+    stopLeft?: (marks: readonly string[]) => Promise<boolean>;
     pullRequests?: PullRequestOptions;
   } = {},
 ): Promise<ChatHarness> {
@@ -48,9 +50,10 @@ export async function startRuns(
         ...(options.walkWaitMs === undefined ? {} : { walkWaitMs: options.walkWaitMs }),
         walkFreshMs: options.walkFreshMs ?? 50,
         ...(options.measure === undefined ? {} : { measure: options.measure }),
-        ...(options.watchFolder === undefined
-          ? {}
-          : { triggers: { watchFolder: options.watchFolder } }),
+        triggers: {
+          ...(options.watchFolder === undefined ? {} : { watchFolder: options.watchFolder }),
+          ...(options.stopLeft === undefined ? {} : { stopLeft: options.stopLeft }),
+        },
       },
       ...(options.pullRequests === undefined ? {} : { pullRequests: options.pullRequests }),
       ...(options.gateClock === undefined ? {} : { backgroundWork: { clock: options.gateClock } }),

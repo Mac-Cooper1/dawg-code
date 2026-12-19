@@ -1728,6 +1728,8 @@ export const TRIGGERS = {
     `Its command runs only in the sandbox, which cannot run here now. ${reason}`.trim(),
   tooManyRunning: (most: number) =>
     `${most} commands are kept running already, the most there may be in all.`,
+  leftRunning:
+    "Something this command started may still be running, and this Mac could not say for certain. It is looked for again in a minute, and the command is not started until then.",
   couldNotStart: (why: string) => `it could not start (${visibleLine(why, 200)})`,
   exitCode: (code: number) => `it ended with exit code ${code}`,
   endedBy: (signal: string) => `it was ended by ${signal}`,
