@@ -73,6 +73,8 @@ const BOOL_FLAGS = new Set([
   "--no-reasoning-preserve",
   "--kv-unified",
   "--no-kv-unified",
+  "--cache-idle-slots",
+  "--no-cache-idle-slots",
   "--jinja",
 ]);
 
