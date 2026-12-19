@@ -22,8 +22,12 @@ const ASK: QuitAsk = {
   working: ["Rex"],
   waiting: ["Scout", "Moose"],
   messages: 3,
+  scheduled: [],
+  jobs: 0,
   unsure: false,
 };
+/** Nothing at work and no message waiting. */
+const NOTHING = { ...ASK, working: [], waiting: [], messages: 0 };
 
 describe("the Quit question's words", () => {
   it("name what stops, as the design words it", () => {
@@ -41,13 +45,37 @@ describe("the Quit question's words", () => {
     );
   });
 
+  it("count the jobs set, and say for whom, as the design words it (milestone 15)", () => {
+    const set = { scheduled: ["Rex", "Moose"], jobs: 3 };
+    expect(AWAY_WORDS.quitText({ ...NOTHING, ...set })).toBe(
+      "No job runs until you open dawg-code again: three are set, for Rex and Moose.",
+    );
+    expect(AWAY_WORDS.quitText({ ...NOTHING, ...set, working: ["Rex"] })).toBe(
+      "Rex is working on a run. If you quit, it stops where it is, and no job runs until you open dawg-code again: three are set, for Rex and Moose.",
+    );
+    expect(AWAY_WORDS.quitText({ ...NOTHING, ...set, working: ["Rex"], completely: true })).toBe(
+      "Rex is working on a run. It stops where it is, and no job runs until you open dawg-code again: three are set, for Rex and Moose.",
+    );
+    expect(AWAY_WORDS.quitText({ ...NOTHING, scheduled: ["Rex"], jobs: 1 })).toBe(
+      "No job runs until you open dawg-code again: one is set, for Rex.",
+    );
+    // With messages waiting too.
+    const waits = { waiting: ["Scout"], messages: 1 };
+    expect(AWAY_WORDS.quitText({ ...NOTHING, ...set, ...waits, working: ["Rex"] })).toBe(
+      "Rex is working on a run. If you quit, it stops where it is, and no job or waiting message runs until you open dawg-code again: three jobs are set, for Rex and Moose, and one message waits, for Scout.",
+    );
+    expect(AWAY_WORDS.quitText({ ...NOTHING, ...waits, scheduled: ["Rex"], jobs: 1 })).toBe(
+      "No job or waiting message runs until you open dawg-code again: one job is set, for Rex, and one message waits, for Scout.",
+    );
+  });
+
   it("name no one when the engine host could not say who works", () => {
-    const unsure = { ...ASK, working: [], waiting: [], messages: 0, unsure: true };
+    const unsure = { ...NOTHING, unsure: true };
     expect(AWAY_WORDS.quitText(unsure)).toBe(
-      "Dawgs are working. If you quit, they stop where they are, and no message waiting in an inbox runs until you open dawg-code again.",
+      "Dawgs are working. If you quit, they stop where they are, and no job or waiting message runs until you open dawg-code again.",
     );
     expect(AWAY_WORDS.quitText({ ...unsure, completely: true })).toBe(
-      "Dawgs are working. They stop where they are, and no message waiting in an inbox runs until you open dawg-code again.",
+      "Dawgs are working. They stop where they are, and no job or waiting message runs until you open dawg-code again.",
     );
   });
 
@@ -235,10 +263,10 @@ describe.each(THEMES)("Settings → Dawgs, working while you are away (%s)", (th
 describe.each(THEMES)("the offer at the first job (%s)", (theme) => {
   it("is made once, with both switches off, and goes at Done", async () => {
     const { store, actions } = createTestStore();
-    renderWithStore(<BackgroundOfferContainer dawgId="d-moose000" />, { theme, store });
+    renderWithStore(<BackgroundOfferContainer requestId="p-1" />, { theme, store });
     expect(screen.queryByRole("region", { name: "Your first job" })).toBeNull();
 
-    expect(store.getState().actions.offerBackgroundWork("d-moose000")).toBe(true);
+    expect(store.getState().actions.offerBackgroundWork("p-1")).toBe(true);
     const offer = await screen.findByRole("region", { name: "Your first job" });
     expect(offer).toHaveTextContent("Two things you may want with them, both off now:");
     expect(store.getState().settings.awayOfferMade).toBe(true);
@@ -255,7 +283,7 @@ describe.each(THEMES)("the offer at the first job (%s)", (theme) => {
     expect(screen.queryByRole("region", { name: "Your first job" })).toBeNull();
 
     // Asked once: never again.
-    expect(store.getState().actions.offerBackgroundWork("d-moose000")).toBe(false);
+    expect(store.getState().actions.offerBackgroundWork("p-1")).toBe(false);
     expect(screen.queryByRole("region", { name: "Your first job" })).toBeNull();
   });
 });

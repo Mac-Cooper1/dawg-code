@@ -597,7 +597,11 @@ function engineHostEnv(): Record<string, string> {
  */
 function awaySystem(): AwaySystem {
   if (startedByTest({ env: launchEnv, hasSwitch: (name) => app.commandLine.hasSwitch(name) })) {
-    const stand = stubSystem({ letQuit: () => away?.letQuit() });
+    const stand = stubSystem({
+      // A test may have this launch count as the login item's.
+      openedAtLogin: launchEnv.DAWG_TEST_OPENED_AT_LOGIN === "1",
+      letQuit: () => away?.letQuit(),
+    });
     // For the end-to-end tests to read and drive: never there outside a test.
     (globalThis as unknown as { __dawgAway?: unknown }).__dawgAway = stand.stubs;
     return stand;

@@ -10,8 +10,9 @@
  *   marked as a wake: auto mode's check and the mentions read nothing of it as the person's, and
  *   hooks are told whose it is (`dawg_wake`). That turn starts a new chain, as every turn does.
  * - **A busy session** takes the note at its next safe point. A run or a member session is never
- *   woken: nobody started it to be. Nor is a chat of a paused dawg, or under "Pause all": the
- *   note waits for the person's next message there.
+ *   woken: nobody started it to be. Nor is a chat of a paused dawg, or under "Pause all", or
+ *   (milestone 16) while dawg-code is on its way out: the note waits for the person's next message
+ *   there.
  * - **A session closed here** finds the note at its next turn in this engine (milestone 6's note
  *   at a turn's start). Kept in memory, at most `KEPT_SESSIONS` sessions and `KEPT_NOTES` notes
  *   each: after a restart only the teammate's activity and its work log have the report.
@@ -43,7 +44,7 @@ export interface DawgWake {
 export interface WakeHost {
   /** The session open in this engine by that id: a chat, a run or a member session. */
   find(sessionId: string): SessionRuntime | undefined;
-  /** Whether a dawg starts nothing by itself now: paused, or under "Pause all". */
+  /** Whether a dawg starts nothing by itself now: paused, under "Pause all", or on the way out. */
   paused(dawgId: string): Promise<boolean>;
 }
 

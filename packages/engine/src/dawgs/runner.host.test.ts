@@ -16,7 +16,8 @@ import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setup } from "../host/__fixtures__/setup.ts";
 import type { Engine } from "../runtime/engine.ts";
-import type { ChatHarness } from "./__fixtures__/chats.ts";
+import { type ChatHarness, MAIN, say } from "./__fixtures__/chats.ts";
+import { grantHandoffs, laneFor, makeTeam } from "./__fixtures__/handoffs.ts";
 import { activityOf, reportOf, runBecomes, startRuns, stateOf } from "./__fixtures__/runs.ts";
 import { HOSTING, RUNS } from "./words.ts";
 
@@ -137,6 +138,35 @@ describe("on the way out, before the model goes (review)", () => {
     const last = h.newEngine();
     last.runner.start();
     await waitsStill(last);
+  });
+
+  // With milestone 14: work handed over without waiting, whose run is stopped as dawg-code quits.
+  it("wakes no chat with the report of a run it stops: its model is about to go", async () => {
+    const h = await started({ share: true });
+    const { rex, scout } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout);
+    laneFor(h, "scout", "scout", {
+      ...text("Never said."),
+      pacing: { firstEventDelayMs: 60_000 },
+    });
+    const handOver = { to: "scout", message: "Find every change.", wait: false };
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      toolCall("DawgSend", handOver),
+      text("Handed it over."),
+      text("Woken."),
+    );
+    const chat = await h.engine.chats.open(rex, MAIN);
+    expect((await chat.run(say("Get the changes."))).finalText).toBe("Handed it over.");
+    await vi.waitFor(() => expect(h.mock.chatRequests.some((r) => r.lane === "scout")).toBe(true), {
+      timeout: 15_000,
+    });
+    await h.engine.runner.stopRuns();
+    expect((await activityOf(h, scout)).map((line) => line.report.outcome)).toEqual(["stopped"]);
+    expect(chat.busy).toBe(false);
+    expect(h.ofType(chat.id, "turn.started")).toHaveLength(1);
   });
 
   it("keeps the outcome of a run that finished before the stop (second look)", async () => {

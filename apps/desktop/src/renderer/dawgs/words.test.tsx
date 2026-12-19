@@ -77,6 +77,8 @@ describe("the words of the Dawgs tab", () => {
           working: ["Rex"],
           waiting: ["Scout", "Moose"],
           messages: 2,
+          scheduled: ["Rex"],
+          jobs: 2,
           unsure: false,
         }),
       }),

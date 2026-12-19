@@ -707,8 +707,9 @@ export const HOSTING = {
     `${file} is not a regular file, so no process runs the dawgs' work with nobody there. If no dawg-code made it, delete it.`,
   cannotTake: (file: string, reason: string) =>
     `${file} could not be taken (${reason}), so no run starts here with nobody watching.`,
-  /** On the roster, for a dawg whose messages wait. */
+  /** On the roster, for a dawg whose messages wait, and for one with a job that is due. */
   onBattery: "On battery: its messages wait until the Mac is plugged in",
+  jobOnBattery: "On battery: its job waits until the Mac is plugged in",
 
   // `dawg dawgs host`. ------------------------------------------------------------------------------
   /** Who holds the lock, as the refusal names it. */
@@ -743,7 +744,8 @@ export const HOSTING = {
   /** What started a run, by where it came from: never what it was asked. */
   sent: "a message sent from elsewhere",
   handedOver: (from: string) => `work from ${from}`,
-  job: "a job",
+  /** Its name is as the person approved it; never its prompt. */
+  job: (name: string) => `its job ${name}`,
   trigger: "a trigger",
   notHere: (given: readonly string[]) =>
     `dawg dawgs host takes the model's options only, not ${given.join(", ")}. Run dawg dawgs host --help.`,
@@ -754,13 +756,14 @@ export const HOSTING = {
 export const HOST_HELP = `Usage: dawg dawgs host [model options]
 
 Runs the dawgs' work with nobody there from this terminal, for a Mac with no dawg-code open:
-each message left in a dawg's inbox becomes a run, in the dawg's own folder, under its own
-limits. A line is printed as each run starts and ends: the dawg, what started it, and how it
-ended. Never what it was asked, nor its report, which are in the dawg's activity.
+each message left in a dawg's inbox, and each job as it comes due, becomes a run, in the
+dawg's own folder, under its own limits. A line is printed as each run starts and ends: the
+dawg, what started it (a job by its name), and how it ended. Never what it was asked, nor its
+report, which are in the dawg's activity.
 
 Only one process does this work: it refuses while dawg-code or another terminal does. Ctrl-C
-stops it as quitting dawg-code completely does: a run at work stops where it is, and messages
-waiting stay in their inboxes for next time.
+stops it as quitting dawg-code completely does: a run at work stops where it is, messages
+waiting stay in their inboxes for next time, and a job that comes due meanwhile runs once then.
 
 "Pause all" and "Pause on battery" in dawg-code's Settings → Dawgs hold here too.
 
@@ -1818,5 +1821,5 @@ export const JOBS = {
   /** A run that could not be left in the inbox, or a one-off job missed for too long. */
   notLeft: (name: string, why: string) => `It could not be left in ${name}'s inbox: ${why}`,
   missedLong: (days: number) =>
-    `It was due over ${days} days ago, while dawg-code was closed or the dawgs were paused, so it did not run.`,
+    `It was due over ${days} days ago, while dawg-code was closed, the Mac ran on battery or the dawgs were paused, so it did not run.`,
 } as const;

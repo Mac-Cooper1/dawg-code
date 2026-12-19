@@ -3,8 +3,8 @@
  * command against the scripted model: a message left in an inbox becomes a run, with a line as it
  * starts and ends that never holds its words; Ctrl-C stops it and lets go of the host lock. It
  * refuses while another process holds the lock, naming it, and so does a chat with a model file of
- * its own. In this process, with the power given: "Pause on battery" holds new runs until the Mac
- * is plugged in.
+ * its own. A job that was due runs too, named by its name (milestone 15). In this process, with the
+ * power given: "Pause on battery" holds new runs until the Mac is plugged in.
  *
  * The spawned hosts are told "Pause on battery" is off, so the Mac's own power is never read.
  */
@@ -98,6 +98,40 @@ describe("dawg dawgs host", () => {
     expect(ended.code).toBe(EXIT.interrupted);
     expect(ended.stdout).toContain(HOSTING.stopping);
     expect(existsSync(path.join(h.dawgHome, "dawgs", "host.lock"))).toBe(false);
+  });
+
+  it("runs a job that came due, and says which by its name, never its prompt", async () => {
+    const rex = await start(text("Two of them matter."));
+    // Due an hour ago, with nobody there to run it; daily, so it goes on to tomorrow.
+    const due = new Date(Date.now() - 60 * 60_000);
+    due.setSeconds(0, 0);
+    const file = path.join(h.dawgHome, "dawgs", rex, "jobs.json");
+    const job = {
+      id: "0a1b2c3d",
+      cron: `${due.getMinutes()} ${due.getHours()} * * *`,
+      prompt: MESSAGE,
+      recurring: true,
+      createdAt: due.getTime() - 24 * 60 * 60_000,
+      sessionId: "s-approved",
+      slot: due.getTime(),
+      nextFireAt: due.getTime(),
+      lastFiredAt: null,
+      fireCount: 0,
+      humanSchedule: "every day",
+      expiresAt: null,
+      mode: "default",
+      job: { name: "Issue check", paused: false, lastRunId: null, caughtUp: null },
+    };
+    await writeFile(file, JSON.stringify({ version: 1, folder: rex, tasks: [job] }));
+    const host = h.spawn(["dawgs", "host", "--endpoint", h.mock.baseUrl]);
+    await host.waitForStdout(/\d\d:\d\d {2}Rex: started, its job Issue check/, SLOW);
+    await host.waitForStdout(/\d\d:\d\d {2}Rex: finished, its job Issue check/, SLOW);
+    expect(host.stdout()).not.toContain("kw-secret-words");
+    expect(host.stdout()).not.toContain("Two of them matter");
+    const [kept] = JSON.parse(await readFile(file, "utf8")).tasks;
+    expect(kept.nextFireAt).toBeGreaterThan(Date.now());
+    host.process.kill("SIGINT");
+    expect((await host.exited).code).toBe(EXIT.interrupted);
   });
 
   it("closes whole at a second Ctrl-C, leaving no lock behind and the run's report written", async () => {

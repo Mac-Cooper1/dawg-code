@@ -28,6 +28,23 @@ function capital(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** What waits until dawg-code is opened again: jobs, messages, or both. Null for nothing. */
+function waitsInWords(ask: {
+  waiting: readonly string[];
+  messages: number;
+  scheduled: readonly string[];
+  jobs: number;
+}): string | null {
+  const until = "runs until you open dawg-code again:";
+  const waits = `${count(ask.messages)} ${ask.messages === 1 ? "message waits" : "messages wait"}, for ${namesInWords(ask.waiting)}.`;
+  if (ask.scheduled.length === 0) {
+    return ask.waiting.length === 0 ? null : `no message waiting in an inbox ${until} ${waits}`;
+  }
+  const set = `${ask.jobs === 1 ? "is" : "are"} set, for ${namesInWords(ask.scheduled)}`;
+  if (ask.waiting.length === 0) return `no job ${until} ${count(ask.jobs)} ${set}.`;
+  return `no job or waiting message ${until} ${count(ask.jobs)} ${ask.jobs === 1 ? "job" : "jobs"} ${set}, and ${waits}`;
+}
+
 export const AWAY_WORDS = {
   // The menu bar item. ---------------------------------------------------------------------------
   trayName: "dawg-code",
@@ -43,28 +60,27 @@ export const AWAY_WORDS = {
   quitTitle: "Quit dawg-code?",
   quitCompletelyTitle: "Quit dawg-code completely?",
   /**
-   * What stops, by name: runs at work stop where they are, and messages waiting in an inbox wait
-   * until dawg-code is opened again. Milestone 15's jobs join here ("no job runs until…").
+   * What stops, by name: runs at work stop where they are, and neither a job (milestone 15) nor a
+   * message waiting in an inbox runs until dawg-code is opened again.
    */
   quitText: (ask: {
     completely: boolean;
     working: readonly string[];
     waiting: readonly string[];
     messages: number;
+    scheduled: readonly string[];
+    jobs: number;
     unsure: boolean;
   }): string => {
     // Review: the engine host is too busy to say who; that something stops is still true.
     if (ask.unsure) {
-      return `Dawgs are working. ${ask.completely ? "They stop" : "If you quit, they stop"} where they are, and no message waiting in an inbox runs until you open dawg-code again.`;
+      return `Dawgs are working. ${ask.completely ? "They stop" : "If you quit, they stop"} where they are, and no job or waiting message runs until you open dawg-code again.`;
     }
-    const waits =
-      ask.waiting.length === 0
-        ? null
-        : `no message waiting in an inbox runs until you open dawg-code again: ${count(ask.messages)} ${ask.messages === 1 ? "message waits" : "messages wait"}, for ${namesInWords(ask.waiting)}.`;
+    const waits = waitsInWords(ask);
     if (ask.working.length === 0) return waits === null ? "" : capital(waits);
-    const one = ask.working.length === 1;
-    const who = `${namesInWords(ask.working)} ${one ? "is working on a run." : "are working on runs."}`;
-    const stops = one ? "it stops where it is" : "they stop where they are";
+    const alone = ask.working.length === 1;
+    const who = `${namesInWords(ask.working)} ${alone ? "is working on a run." : "are working on runs."}`;
+    const stops = alone ? "it stops where it is" : "they stop where they are";
     const then = ask.completely ? capital(stops) : `If you quit, ${stops}`;
     return `${who} ${then}${waits === null ? "." : `, and ${waits}`}`;
   },
@@ -89,7 +105,8 @@ export const AWAY_WORDS = {
   batteryTitle: "Pause on battery",
   batteryText:
     "Nothing starts by itself while the Mac runs on battery. It goes on when you plug in.",
-  sleepNote: "Nothing runs while the Mac sleeps.",
+  sleepNote:
+    "Nothing runs while the Mac sleeps. A job that missed its time runs once when the Mac wakes, not once for each time it missed.",
   onBattery: "On battery: nothing starts by itself until the Mac is plugged in.",
   /** Which process runs the dawgs' work when dawg-code does not. */
   hostElsewhere: (who: string, pid: number, host: string, since: string, lock: string) =>

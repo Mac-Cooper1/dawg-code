@@ -5,8 +5,9 @@
  * while dawg-code or another terminal does. Ctrl-C stops it as quitting dawg-code completely does:
  * the engine closes, a run at work stops where it is, and messages waiting stay for next time.
  *
- * - It prints a line as each run starts and ends: the dawg, what started it, how it ended. Never
- *   the message or the report's text, which may come from what a model read.
+ * - It prints a line as each run starts and ends: the dawg, what started it (a job by the name the
+ *   person gave it), how it ended. Never the message or the report's text, which may come from what
+ *   a model read.
  * - "Pause all" holds here as in the app (the engine reads it). "Pause on battery" is the app's
  *   setting (`desktop.pauseOnBattery` in the data root's `settings.json`, on unless it says false),
  *   read again at each look at the power. With no Electron to ask, the power is read from
@@ -137,10 +138,10 @@ export function powerSource(output: string): boolean | null {
   return null;
 }
 
-/** What started a run, by where it came from: never what it was asked. */
+/** What started a run, by where it came from, a job by its name: never what it was asked. */
 function startedBy(run: DawgRunInfo["run"]): string {
   if (run.from !== null) return HOSTING.handedOver(visibleLine(run.from.name, 80));
-  if (run.cause === "job") return HOSTING.job;
+  if (run.job !== undefined) return HOSTING.job(visibleLine(run.job.name, 80));
   if (run.cause === "trigger") return HOSTING.trigger;
   return HOSTING.sent;
 }

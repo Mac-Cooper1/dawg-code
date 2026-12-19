@@ -115,6 +115,8 @@ export interface RunKeeper {
   meterTurn(dawgId: string, session: SessionRuntime, onLimit: () => void): Promise<TurnMeter>;
   /** Milestone 15: the dawgs' jobs, which a chat asks for. */
   readonly jobs?: DawgJobs;
+  /** Milestone 16: dawg-code is on its way out, its model about to go: no chat is woken. */
+  readonly leaving?: boolean;
 }
 
 /** Milestone 12: one turn measured against its dawg's minutes and tokens. */
@@ -239,6 +241,7 @@ export class DawgChats implements HandoffTeam {
     find: (sessionId) =>
       this.#host.get(sessionId) ?? this.runOf(sessionId) ?? this.memberOf(sessionId),
     paused: async (dawgId) => {
+      if (this.#runner?.leaving === true) return true;
       const { store } = this.#roster;
       const { record } = await store.get(dawgId);
       const { settings, problem } = await store.settings();

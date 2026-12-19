@@ -5,10 +5,11 @@
  * - How many runs are at work (`dawg-working`), whenever that changes: main shows the menu bar item
  *   while any is, and holds the Mac awake for them when the person asked it to.
  * - What unattended work there is now (`away-state`, answering `away-ask`): the dawgs at work, those
- *   that need the person, what quitting would stop (runs at work here, messages waiting), and
- *   "Pause all". Main asks when the person quits (the Quit question names what stops) and when the
+ *   that need the person, what quitting would stop (runs at work here, messages waiting, jobs set),
+ *   and "Pause all". Main asks when the person quits (the Quit question names what stops) and when the
  *   menu bar item is clicked. A run counts as this process's by having been told of here, whoever
- *   holds the host lock (review); a message that waits, by the lock: another host goes on with it.
+ *   holds the host lock (review); a message that waits and a job, by the lock: another host goes on
+ *   with them.
  * - The menu bar item's "Pause all dawgs" and "Resume all dawgs" (`dawg-pause-all`).
  *
  * It watches as a window does, on a protocol connection of its own (`dawg.watch`, `dawg.runs`,
@@ -116,11 +117,30 @@ export function watchAway(options: DawgAwayOptions): DawgAway {
     return { pauseAll: answer?.settings.pauseAll === true, here: answer?.host?.here !== false };
   };
 
+  /**
+   * Milestone 15: how many jobs each dawg has that would run while dawg-code is open, read afresh: a
+   * paused job runs neither way, nor does one of a paused dawg's.
+   */
+  const jobsSet = async (): Promise<Map<string, number>> => {
+    const set = new Map<string, number>();
+    const list = await client.request("dawg.list", {}).catch(() => null);
+    const due = (list?.dawgs ?? []).filter((dawg) => !dawg.paused && dawg.nextJobAt !== undefined);
+    await Promise.all(
+      due.map(async ({ id }) => {
+        const answer = await client.request("dawg.jobs", { dawgId: id }).catch(() => null);
+        const count = (answer?.jobs ?? []).filter((job) => !job.paused).length;
+        if (count > 0) set.set(id, count);
+      }),
+    );
+    return set;
+  };
+
   /** The work there is now, read afresh. */
   const state = async (): Promise<AwayState> => {
     if (!started) return NO_AWAY_STATE;
     const { pauseAll, here } = await work();
-    const now: AwayState = { working: [], needs: [], running: [], waiting: [], pauseAll };
+    const now: AwayState = { working: [], needs: [], running: [], waiting: [], jobs: [], pauseAll };
+    const set = here && !pauseAll ? await jobsSet() : null;
     for (const dawg of [...dawgs.values()].slice(0, 100)) {
       const listed = await runsOf(dawg.id);
       const atWork = listed.find(({ status }) => status === "working");
@@ -141,6 +161,8 @@ export function watchAway(options: DawgAwayOptions): DawgAway {
         ({ status }) => status === "queued" || status === "waiting",
       ).length;
       if (count > 0) now.waiting.push({ ...named, count: Math.min(count, 1000) });
+      const jobs = set?.get(dawg.id) ?? 0;
+      if (jobs > 0) now.jobs.push({ ...named, count: jobs });
     }
     return now;
   };

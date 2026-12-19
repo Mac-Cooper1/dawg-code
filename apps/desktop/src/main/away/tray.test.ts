@@ -32,6 +32,7 @@ describe("the menu bar item's menu", () => {
       needs: [{ dawgId: "d-scout000", name: "Scout", line: "open a new site", runId: null }],
       running: [],
       waiting: [],
+      jobs: [],
       pauseAll: false,
     };
     const items = trayMenu(state, noop);
@@ -59,7 +60,7 @@ describe("the menu bar item's menu", () => {
 
   it("says nobody is working, and Resume all dawgs while paused", () => {
     const labels = trayMenu(
-      { working: [], needs: [], running: [], waiting: [], pauseAll: true },
+      { working: [], needs: [], running: [], waiting: [], jobs: [], pauseAll: true },
       noop,
     ).map(({ label }) => label);
     expect(labels).toEqual([
@@ -87,6 +88,7 @@ describe("the menu bar item's menu", () => {
         needs: [],
         running: [],
         waiting: [],
+        jobs: [],
         pauseAll: false,
       },
       noop,

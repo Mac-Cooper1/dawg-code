@@ -35,8 +35,8 @@
  *   was handed over in. Its run is the teammate's, in that chain, as deep and as limited as one
  *   that waited; it starts only while the sender's grant still holds, unless the person said yes
  *   to it on its card; and when it ends, the sender hears of its report (./wakes.ts).
- * - **Jobs** (milestone 15, ./jobs.ts): each look first fires the dawgs' jobs that are due, each
- *   into its dawg's inbox. A job's run is told it is that job, by its name, before its prompt, works
+ * - **Jobs** (milestone 15, ./jobs.ts): each look of the one host (milestone 16) first fires the
+ *   dawgs' jobs that are due, each into its dawg's inbox; on battery they wait, as messages do. A job's run is told it is that job, by its name, before its prompt, works
  *   in the mode the job was approved in or a stricter one, and its report names the job.
  */
 import path from "node:path";
@@ -258,6 +258,7 @@ export class DawgRunner {
       inbox: this.#inbox,
       dataRoot: host.dataRoot,
       now: () => host.now(),
+      onBattery: () => this.#onBattery,
       look: () => void this.look(),
       stop: (dawgId, runId) => this.stop(dawgId, runId),
       notRun: (dawgId, line) => this.#notRun(dawgId, line),
@@ -299,6 +300,11 @@ export class DawgRunner {
   /** Milestone 13: which reports the person has read, for the roster too. */
   get reads(): DawgReads {
     return this.#reads;
+  }
+
+  /** Milestone 16: nothing more starts here: dawg-code is on its way out (`stopRuns`, `close`). */
+  get leaving(): boolean {
+    return this.#leaving || this.#closed;
   }
 
   /** Milestone 15: the dawgs' jobs, for the chats that ask for them, the host and the roster. */
@@ -736,7 +742,8 @@ export class DawgRunner {
   async #look(): Promise<void> {
     const { store, chats } = this.#host;
     // Milestone 15: what is due fires first, so its message is looked at in this same look.
-    await this.#jobs.tick();
+    // Milestone 16: only by the one host, so two copies of dawg-code never run a job twice.
+    if (await this.#hosts()) await this.#jobs.tick();
     const { settings, problem } = await store.settings();
     const paused = (record: { paused: boolean } | null) =>
       record === null || record.paused || settings.pauseAll === true || problem !== null;
@@ -762,7 +769,17 @@ export class DawgRunner {
       if (this.#held.has(dawgId) || this.#stopping.has(dawgId)) continue;
       if (!(await this.#inbox.any(dawgId))) {
         this.#blocked.delete(dawgId);
-        chats.queued(dawgId, null);
+        // Milestone 16: a job that is due waits on battery, and the roster says why.
+        const due =
+          this.#onBattery &&
+          (this.#jobs.next(dawgId) ?? Number.POSITIVE_INFINITY) <= this.#host.now() &&
+          !paused(
+            await store.get(dawgId).then(
+              ({ record: r }) => r,
+              () => null,
+            ),
+          );
+        chats.queued(dawgId, due ? { state: "resting", stateDetail: HOSTING.jobOnBattery } : null);
         continue;
       }
       const [first] = await this.#inbox.waiting(dawgId);

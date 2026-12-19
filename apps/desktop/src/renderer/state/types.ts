@@ -993,8 +993,8 @@ export interface AppState {
   /** Phase 6: the roster, and the Dawgs tab's forms (dawgs.ts). */
   dawgs: DawgsState;
   /**
-   * Phase 6, milestone 16: the dawg whose first job was just approved, above whose chat the offer
-   * to keep dawgs working and open at login shows until Done (dawgs/BackgroundOffer.tsx).
+   * Phase 6, milestone 16: the request of the first job the person approved, under whose card the
+   * offer to keep dawgs working and open at login shows until Done (dawgs/BackgroundOffer.tsx).
    */
   awayOffer: string | null;
 }
@@ -1297,11 +1297,10 @@ export interface AppActions
     >,
   ): Promise<void>;
   /**
-   * Phase 6, milestone 16: the offer made the first time a job is approved, above that dawg's
-   * chat. Made once: false, and nothing shows, when it was made before. Milestone 15's approval
-   * calls it.
+   * Phase 6, milestone 16: the offer made the first time the person approves a job, under that
+   * job's card, by its request. Made once: false, and nothing shows, when it was made before.
    */
-  offerBackgroundWork(dawgId: string): boolean;
+  offerBackgroundWork(requestId: string): boolean;
   /** Milestone 16: the offer's Done. */
   endBackgroundOffer(): void;
   /** Round 9: the Preview pane's ⋯ menu: keep site data after quitting, and auto-verify. */

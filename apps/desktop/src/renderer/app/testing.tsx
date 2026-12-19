@@ -93,10 +93,10 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     }),
     setNewSessionWorktree: vi.fn(async (newSessionWorktree) => settings({ newSessionWorktree })),
     setAwaySettings: vi.fn(async (patch) => settings(patch)),
-    offerBackgroundWork: vi.fn((dawgId: string) => {
+    offerBackgroundWork: vi.fn((requestId: string) => {
       const { awayOfferMade, keepDawgsWorking, openAtLogin } = get().settings;
       if (awayOfferMade || (keepDawgsWorking && openAtLogin)) return false;
-      set({ awayOffer: dawgId });
+      set({ awayOffer: requestId });
       settings({ awayOfferMade: true });
       return true;
     }),

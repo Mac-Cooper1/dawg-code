@@ -5,8 +5,8 @@
  * `awayOfferMade` is false, and sets it as it does. With both on already there is nothing to
  * offer. Both switches are in Settings → Dawgs too.
  *
- * Milestone 15's approval of a job calls `actions.offerBackgroundWork(dawgId)` when the two meet;
- * until then the offer shows above that dawg's chat.
+ * It stands under the job's card in the chat (./JobAsk.tsx), whose yes makes it: for a new job, not
+ * for a change to one.
  */
 import { useState } from "react";
 import { AWAY_WORDS } from "../../shared/away-words.ts";
@@ -57,9 +57,9 @@ export function BackgroundOffer(props: BackgroundOfferProps) {
   );
 }
 
-/** The offer, where the dawg whose job was approved is shown, until Done. */
-export function BackgroundOfferContainer(props: { dawgId: string }) {
-  const offered = useAppStore((state) => state.awayOffer === props.dawgId);
+/** The offer, under the card of the job whose approval made it, until Done. */
+export function BackgroundOfferContainer(props: { requestId: string }) {
+  const offered = useAppStore((state) => state.awayOffer === props.requestId);
   const keepWorking = useAppStore((state) => state.settings.keepDawgsWorking);
   const openAtLogin = useAppStore((state) => state.settings.openAtLogin);
   const actions = useActions();

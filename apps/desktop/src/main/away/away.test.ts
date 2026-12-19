@@ -18,8 +18,11 @@ const AT_WORK: AwayState = {
   needs: [{ ...SCOUT, line: "open a new site", runId: "r-scoutscouts1" }],
   running: [REX],
   waiting: [{ ...SCOUT, count: 2 }],
+  jobs: [{ ...REX, count: 2 }],
   pauseAll: false,
 };
+/** Nothing at work and nothing waiting: only jobs, which run while dawg-code is open. */
+const JOBS_SET: AwayState = { ...NO_AWAY_STATE, jobs: [{ ...REX, count: 3 }] };
 
 function harness(
   options: {
@@ -150,6 +153,8 @@ describe("Quit, with Keep dawgs working on", () => {
       working: ["Rex"],
       waiting: ["Scout"],
       messages: 2,
+      scheduled: ["Rex"],
+      jobs: 2,
       unsure: false,
     });
     // "keep" is not offered here, and is not taken.
@@ -214,12 +219,42 @@ describe("Quit, with Keep dawgs working off", () => {
       working: ["Rex"],
       waiting: ["Scout"],
       messages: 2,
+      scheduled: ["Rex"],
+      jobs: 2,
       unsure: false,
     });
     expect(h.away.pending()).toEqual(h.asked[0]);
     // Quitting again meanwhile only brings the question forward.
     expect(h.quit().took).toBe(true);
     expect(h.asked).toHaveLength(2);
+  });
+
+  // Milestone 15: nothing works and nothing waits, and quitting still stops something.
+  it("asks for jobs alone, and goes to the menu bar unasked once dawgs are kept working", async () => {
+    const h = harness({ work: JOBS_SET });
+    await h.away.start();
+    expect(h.quit().took).toBe(true);
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.asked[0]).toEqual({
+      completely: false,
+      canKeep: true,
+      working: [],
+      waiting: [],
+      messages: 0,
+      scheduled: ["Rex"],
+      jobs: 3,
+      unsure: false,
+    });
+    await h.away.answer("keep");
+    expect(h.calls.closeAll).toHaveBeenCalledTimes(1);
+    h.quit();
+    await vi.waitFor(() => expect(h.calls.closeAll).toHaveBeenCalledTimes(2));
+    // From the menu bar item, quitting completely asks about them too.
+    await h.stubs.tray.click();
+    h.stubs.tray.choose("Quit completely");
+    h.quit();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(2));
+    expect(h.asked[1]).toMatchObject({ completely: true, canKeep: false, jobs: 3 });
   });
 
   it("Cancel stays; Keep them working turns the setting on and goes to the menu bar", async () => {
@@ -382,6 +417,8 @@ describe("Quit, with Keep dawgs working off", () => {
       working: [],
       waiting: [],
       messages: 0,
+      scheduled: [],
+      jobs: 0,
       unsure: true,
     });
     await h.away.answer("cancel");
@@ -412,7 +449,7 @@ describe("Quit, with Keep dawgs working off", () => {
   });
 
   it("does not ask for work another process runs, which quitting does not stop", async () => {
-    const h = harness({ work: { ...AT_WORK, running: [], waiting: [] } });
+    const h = harness({ work: { ...AT_WORK, running: [], waiting: [], jobs: [] } });
     await h.away.start();
     h.quit();
     await vi.waitFor(() => expect(h.calls.quit).toHaveBeenCalledTimes(1));

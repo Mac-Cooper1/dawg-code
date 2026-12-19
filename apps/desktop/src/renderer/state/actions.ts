@@ -1622,10 +1622,10 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     setNewSessionWorktree: (newSessionWorktree) => updateSettings({ newSessionWorktree }),
     // Phase 6, milestone 16: working while the person is away.
     setAwaySettings: (patch) => updateSettings(patch),
-    offerBackgroundWork: (dawgId) => {
+    offerBackgroundWork: (requestId) => {
       const { awayOfferMade, keepDawgsWorking, openAtLogin } = get().settings;
       if (awayOfferMade || (keepDawgsWorking && openAtLogin)) return false;
-      store.setState({ awayOffer: dawgId });
+      store.setState({ awayOffer: requestId });
       // Made once: never again, whether or not the person answers it.
       void updateSettings({ awayOfferMade: true });
       return true;

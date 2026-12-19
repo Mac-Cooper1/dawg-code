@@ -1,8 +1,8 @@
 /**
  * Phase 6, milestone 16: the engine host tells main of the work that goes on while the person is
  * away, on the mock engine's team "alone": how many runs are at work (Rex's), what work there is
- * when main asks (who works, who needs the person, whose messages wait), and "Pause all" from the
- * menu bar item; and the battery's hold, which starts nothing until the Mac is plugged in.
+ * when main asks (who works, who needs the person, whose messages wait, whose jobs are set), and
+ * "Pause all" from the menu bar item; and the battery's hold, which starts nothing until the Mac is plugged in.
  */
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
@@ -84,6 +84,29 @@ describe("the work while the person is away, on the team alone", () => {
     expect(state.pauseAll).toBe(false);
   });
 
+  it("counts the jobs that run while dawg-code is open, never a paused one (milestone 15)", async () => {
+    const { engine, sent } = start();
+    await away?.ready;
+    const rex = { dawgId: ALONE_IDS.rex, name: "Rex" };
+    const moose = { dawgId: ALONE_IDS.moose, name: "Moose" };
+    // Of Rex's three, one is paused.
+    expect((await ask(sent, "j1")).jobs).toEqual([
+      { ...rex, count: 2 },
+      { ...moose, count: 1 },
+    ]);
+    const client = await window(engine);
+    const { jobs } = await client.request("dawg.jobs", { dawgId: moose.dawgId });
+    const jobId = jobs[0]?.id as string;
+    await client.request("dawg.job.update", { dawgId: moose.dawgId, jobId, paused: true });
+    expect((await ask(sent, "j2")).jobs).toEqual([{ ...rex, count: 2 }]);
+    // A paused dawg's run neither way, nor any under "Pause all".
+    await client.request("dawg.job.update", { dawgId: moose.dawgId, jobId, paused: false });
+    await client.request("dawg.update", { dawgId: rex.dawgId, paused: true });
+    expect((await ask(sent, "j3")).jobs).toEqual([{ ...moose, count: 1 }]);
+    await client.request("dawg.setSettings", { pauseAll: true });
+    expect((await ask(sent, "j4")).jobs).toEqual([]);
+  });
+
   it("pauses and resumes all dawgs from the menu bar item, stopping the run at work", async () => {
     const { engine, sent } = start();
     await away?.ready;
@@ -138,6 +161,15 @@ describe("while another process runs the dawgs' work, on the real engine", () =>
       // On battery, so the message still waits once this process hosts.
       hosted.engine.runner.holdForBattery(true);
       await hosted.engine.runner.send(dawg.id, "Read the notes.");
+      await hosted.engine.runner.jobs.make(dawg.id, {
+        name: "Weekly check",
+        cron: "0 9 * * 1",
+        prompt: "Check the notes.",
+        recurring: true,
+        mode: "default",
+        sessionId: "s-approved",
+        replaces: null,
+      });
       const sent: HostToMain[] = [];
       away = watchAway({
         connect: (transport) => hosted.connect(transport),
@@ -145,14 +177,15 @@ describe("while another process runs the dawgs' work, on the real engine", () =>
         log: () => {},
       });
       const elsewhere = await ask(sent, "h1");
-      expect(elsewhere).toMatchObject({ running: [], waiting: [] });
+      expect(elsewhere).toMatchObject({ running: [], waiting: [], jobs: [] });
       // The terminal's process is gone: this one takes the lock, and the message is its to run.
       await rm(lock);
       await vi.waitFor(
         async () => expect((await hosted.engine.runner.hostInfo()).here).toBe(true),
         { timeout: 15_000 },
       );
-      expect((await ask(sent, "h2")).waiting).toEqual([{ dawgId: dawg.id, name: "Rex", count: 1 }]);
+      const one = [{ dawgId: dawg.id, name: "Rex", count: 1 }];
+      expect(await ask(sent, "h2")).toMatchObject({ waiting: one, jobs: one });
     } finally {
       away?.close();
       away = null;

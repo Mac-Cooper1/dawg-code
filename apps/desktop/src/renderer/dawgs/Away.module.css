@@ -65,10 +65,7 @@
   flex-direction: column;
   gap: 10px;
   flex: none;
-  /* In the conversation's column, above it. */
-  width: calc(100% - 32px);
-  max-width: var(--transcript-max-width);
-  margin: 12px auto 8px;
+  margin-top: 4px;
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;

@@ -418,8 +418,9 @@ report, is milestone 19's. Exit codes as `dawg dawgs`.
 
 `dawg dawgs host [model options]` runs the dawgs' work with nobody there from this terminal, for a
 Mac with no dawg-code open (Phase 6, milestone 16). It is the app's runner in this process: each
-message left in a dawg's inbox becomes a run, and a line is printed as each run starts and ends
-(the time, the dawg, what started it, how it ended), never what it was asked nor its report.
+message left in a dawg's inbox, and each job as it comes due, becomes a run, and a line is printed as
+each run starts and ends (the time, the dawg, what started it, a job by its name, how it ended),
+never what it was asked nor its report.
 
 Only one process runs this work: the one holding `$DAWG_HOME/dawgs/host.lock` (the process id, the
 Mac's name, when, and whether it is the app or a terminal). It refuses, with exit code 1 and a
@@ -432,7 +433,7 @@ stops. It exits 130 (143 for SIGTERM).
 "Pause all" holds here as in the app. So does the app's "Pause on battery" (`desktop.pauseOnBattery`
 in `$DAWG_HOME/settings.json`, on unless it says false, read again each time): with no Electron to
 ask, the power is read from `/usr/bin/pmset -g ps` every 30 seconds, and while the Mac runs on
-battery no run starts by itself. A run at work goes on.
+battery no run starts by itself, and a job that is due waits. A run at work goes on.
 
 The model options are `dawg`'s; anything else is refused. `--model-file` is refused while another
 process holds the host lock, and so is `dawg dawgs chat --model-file`: a second copy of the model

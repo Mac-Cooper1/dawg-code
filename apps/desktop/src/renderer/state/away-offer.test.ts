@@ -25,29 +25,30 @@ async function setup(settings: Partial<DesktopSettings>) {
   return { bridge, store, actions: store.getState().actions };
 }
 
-const MOOSE = "d-moose000";
+/** The request whose card made the first job. */
+const FIRST = "p-first";
 
 describe("the offer at the first job", () => {
   it("shows once, is kept as made at once, and never shows again", async () => {
     const { bridge, store, actions } = await setup({});
     expect(store.getState().awayOffer).toBeNull();
-    expect(actions.offerBackgroundWork(MOOSE)).toBe(true);
-    expect(store.getState().awayOffer).toBe(MOOSE);
+    expect(actions.offerBackgroundWork(FIRST)).toBe(true);
+    expect(store.getState().awayOffer).toBe(FIRST);
     await vi.waitFor(() => expect(bridge.settingsUpdates).toEqual([{ awayOfferMade: true }]));
     actions.endBackgroundOffer();
     expect(store.getState().awayOffer).toBeNull();
-    expect(actions.offerBackgroundWork("d-rex00000")).toBe(false);
+    expect(actions.offerBackgroundWork("p-second")).toBe(false);
     expect(store.getState().awayOffer).toBeNull();
   });
 
   it("is not made after a restart, nor with both on already", async () => {
     const made = await setup({ awayOfferMade: true });
-    expect(made.actions.offerBackgroundWork(MOOSE)).toBe(false);
+    expect(made.actions.offerBackgroundWork(FIRST)).toBe(false);
     const both = await setup({ keepDawgsWorking: true, openAtLogin: true });
-    expect(both.actions.offerBackgroundWork(MOOSE)).toBe(false);
+    expect(both.actions.offerBackgroundWork(FIRST)).toBe(false);
     expect(both.bridge.settingsUpdates).toEqual([]);
     const one = await setup({ openAtLogin: true });
-    expect(one.actions.offerBackgroundWork(MOOSE)).toBe(true);
+    expect(one.actions.offerBackgroundWork(FIRST)).toBe(true);
   });
 });
 
