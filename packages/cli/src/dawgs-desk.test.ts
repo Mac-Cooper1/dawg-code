@@ -336,7 +336,9 @@ describe("group chats", () => {
       `${group.id}  Release (@rex leads, @scout, @biscuit), resting\n`,
     );
     const shown = await good("groups", "show", "RELEASE");
-    expect(shown.startsWith(`Release (${group.id})\nMembers: Rex (@rex), the lead, `)).toBe(true);
+    expect(
+      shown.startsWith(`Release (${group.id})\nMembers: Rex (@rex, the lead), Scout (@scout), `),
+    ).toBe(true);
     expect(shown).toContain("When nobody is named: the lead answers\nPauses after: 3 rounds");
     const headings = shown.split("\n").filter((line) => /^\S.*, \d{4}-.*:$/.test(line));
     expect(headings.map((line) => line.split(", ")[0])).toEqual([

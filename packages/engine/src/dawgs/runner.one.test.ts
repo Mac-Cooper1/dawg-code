@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 /** An engine as a terminal's: its runner never started, with limits to look at often. */
-async function start(): Promise<{
+async function start(engine: { clock?: () => number } = {}): Promise<{
   rex: string;
   desk: DawgDesk;
   leave: (t: string) => Promise<string>;
@@ -26,6 +26,7 @@ async function start(): Promise<{
       capabilities: { permissionPrompts: true },
       limits: { handoffWaitMs: 60 * 60_000 },
       dawgRuns: { lookMs: 20, tickMs: 20 },
+      ...engine,
     },
   });
   const rex = await h.make();
@@ -58,7 +59,8 @@ describe("one message run here", () => {
   });
 
   it("has what it asks refused at once, and its report says what", async () => {
-    const { rex, leave } = await start();
+    // Within one millisecond of the engine's clock: no wait tells such an ask from any other.
+    const { rex, leave } = await start({ clock: () => Date.UTC(2026, 10, 20, 12) });
     const scout = await h.make({ name: "Scout" });
     const id = await leave("Have Scout look.");
     h.mock.addReplies(

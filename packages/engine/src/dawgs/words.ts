@@ -838,7 +838,7 @@ limit, 4 it finished but something needs you, 130 it was stopped, or you stopped
 export const SENDING = {
   nameBoth: "Name the dawg and give the message: dawg dawgs send <handle> <message>.",
   left: (name: string, handle: string, runId: string) =>
-    `Left a message for ${name} (@${handle}), as ${runId}. It runs while dawg-code is open; its report is in ${name}'s activity.`,
+    `Left a message for ${name} (@${handle}), as ${runId}. It runs while dawg-code is open; its report is in ${name}'s activity: dawg dawgs log ${runId}`,
   paused: (name: string) => `${name} is paused: it runs once you resume it.`,
   allPaused: "All dawgs are paused: it runs once you resume them.",
   unknownOption: (shown: string) => `There is no option ${shown}. Run dawg dawgs send --help.`,
@@ -1774,7 +1774,7 @@ export const DESK = {
   groupTitle: (name: string, id: string) => `${name} (${id})`,
   members: (lines: string) => `Members: ${lines}`,
   memberOf: (name: string, handle: string, lead: boolean) =>
-    `${name} (@${handle})${lead ? ", the lead" : ""}`,
+    `${name} (@${handle}${lead ? ", the lead" : ""})`,
   whoAnswers: (everyone: boolean) =>
     everyone ? "When nobody is named: everyone answers" : "When nobody is named: the lead answers",
   groupLimits: (rounds: number, turns: number) =>

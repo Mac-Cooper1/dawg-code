@@ -245,6 +245,21 @@ describe("Ctrl-C while waiting", () => {
     );
   });
 
+  it("stops a run here, in a process of its own, which then ends", async () => {
+    await start();
+    h.mock.addReplies(text("Never said.", LONG));
+    const child = h.spawn(["dawgs", "send", "rex", "Work.", "--wait", "--json"]);
+    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 60_000);
+    child.process.kill("SIGINT");
+    const ended = await child.exited;
+    expect(ended, ended.stderr).toMatchObject({ code: EXIT.interrupted, signal: null });
+    expect(JSON.parse(ended.stdout)).toMatchObject({ outcome: "stopped", isError: true });
+    // Nothing of it holds the inbox any more: the next message runs, and that process ends too.
+    h.mock.addReplies(text("Done."));
+    const next = await h.run(["dawgs", "send", "rex", "Work again.", "--wait"]);
+    expect(next).toMatchObject({ code: EXIT.ok, stdout: "Done.\n" });
+  });
+
   it("stops a run here for SIGTERM too, with its own exit code", async () => {
     await start();
     h.mock.addReplies(text("Never said.", LONG));

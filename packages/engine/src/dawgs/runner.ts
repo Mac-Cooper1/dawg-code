@@ -74,6 +74,7 @@ import {
   plainWhy,
   type RunAccount,
   releaseRun,
+  waitedMinutes,
   waitLimit,
 } from "./handoffs.ts";
 import {
@@ -1530,6 +1531,8 @@ function unansweredIn(
   const asked = new Map<string, { time: number; line: string; offer: Offered | null }>();
   const lines: string[] = [];
   const offers: DawgRunOffer[] = [];
+  // Milestone 19: with nobody to ask, it may be refused within the millisecond it was raised in.
+  const least = waitedMinutes(waitMs) === null ? 0 : waitMs * 0.95;
   let after = 0;
   for (;;) {
     const page = session.eventsAfter(after, 500);
@@ -1549,7 +1552,7 @@ function unansweredIn(
       } else if (event.event === "request.resolved" && payload.outcome === "cancelled") {
         const ask = asked.get(String(payload.requestId));
         // A little early is still its wait: timers are not exact to the millisecond.
-        if (ask !== undefined && payload.time - ask.time >= waitMs * 0.95) {
+        if (ask !== undefined && payload.time - ask.time >= least) {
           if (ask.offer !== null && lines.length < DAWG_RUN_LIMITS.lines) {
             offers.push({ line: lines.length, ...ask.offer });
           }
