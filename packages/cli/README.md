@@ -437,20 +437,26 @@ now, and waits in the inbox); `left` (you stopped waiting, and it goes on or sta
 stopped waiting, and nobody had started it); `gone`; `failed`. Without a report `outcome` is null, `run`
 is the run as it stands, and `why` (in `errors` with `stream-json`) says why in words.
 
-Who works on it: while a dawg-code that runs the dawgs' work is open (it holds
-`$DAWG_HOME/dawgs/host.lock`), the run is that one's, and no model starts here. With none, the command
-runs that one message itself, with the model `dawg -p` would use (`--endpoint`, `--model`,
-`--model-file`, `--context-size`, `DAWG_ENDPOINT`); other messages in the inbox stay there. If the
-dawg-code that had it closes before the run ends, the command takes it on after 5 seconds. The inbox's
-lock makes sure one process alone runs it: a second terminal says that it waits for the first. In a run
-here nobody can answer an ask, so each is refused at once and listed in the report; in the app's, the
-command says when the dawg needs you and where to answer. Work a run here hands to a teammate without
-waiting stays in the teammate's inbox, and the command says so.
+Who works on it: while the app, or `dawg dawgs host` in another terminal, runs the dawgs' work (it holds
+`$DAWG_HOME/dawgs/host.lock`), the run is that one's, and no model starts here. With neither, the
+command runs that one message itself, with the model `dawg -p` would use (`--endpoint`, `--model`,
+`--model-file`, `--context-size`, `DAWG_ENDPOINT`); other messages in the inbox stay there. If the one
+that had it quits before the run has begun, or leaves it waiting on you, the command takes it on after 5
+seconds; a run that quitting stopped is over, and its report says so. The inbox's lock makes sure one
+process alone runs it: a second terminal says that it waits for the first, and an app opened while this
+terminal works leaves the run to it. In a run here nobody can answer an ask, so each is refused at once
+and listed in the report; in another's, the command says when the dawg needs you and where to answer.
+Work a run here hands to a teammate without waiting stays in the teammate's inbox, and the command says
+so.
 
-Ctrl-C leaves another dawg-code's run going (exit code 130) and stops one working here, whose report
-is printed. A message nobody has started on is taken back, and the command says which it was. A paused dawg, "Pause all" or a day's limit leaves nothing: the command says why and exits
-1. Exit codes with `--wait`: 0 it finished, 1 it failed or nothing ran, 2 bad usage or no model, 3 it
-stopped at a limit, 4 it finished and something needs you, 130 it was stopped, 143 SIGTERM.
+Ctrl-C leaves another's run going (exit code 130) and stops one working here, whose report is printed. A
+message in the inbox of whoever runs the dawgs' work stays there; one that nobody runs is taken back. The
+command says which it was. A paused dawg, "Pause all" or a day's limit leaves nothing: the command says
+why and exits 1. On battery, with the app's "Pause on battery" on, whoever hosts starts nothing by
+itself: the command says so and waits. A run here starts all the same, since you asked for it.
+
+Exit codes with `--wait`: 0 it finished, 1 it failed or nothing ran, 2 bad usage or no model, 3 it stopped at a
+limit, 4 it finished and something needs you, 130 it was stopped or you stopped waiting, 143 SIGTERM.
 
 ## `dawg dawgs runs`, `log`, `jobs` and `groups`
 

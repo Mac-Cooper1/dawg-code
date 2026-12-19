@@ -4,6 +4,7 @@
  * process of its own) and without one.
  */
 import { type ChildProcess, spawn } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DawgDesk, type DawgRecord } from "@dawg/engine";
@@ -20,8 +21,12 @@ vi.setConfig({ testTimeout: 180_000, hookTimeout: 60_000 });
 
 const HOST = fileURLToPath(new URL("./__fixtures__/dawg-host.ts", import.meta.url));
 
-/** Waits with an engine of the test's own making, in this process. */
-function startWait(more: Pick<WaitInput, "start" | "options">) {
+/** The app's "Pause on battery", as its settings file has it. */
+const pauseOnBattery = (on: boolean) =>
+  writeFile(path.join(h.dawgHome, "settings.json"), `{"desktop":{"pauseOnBattery":${on}}}`);
+
+/** Waits with what a test gives it in place of the real thing, in this process. */
+function startWait(more: Pick<WaitInput, "start" | "options" | "onBattery">) {
   return startInProcess(h, [], "", (io) =>
     sendAndWait({ desk, record: rex, message: "Work.", format: "text", ...more }, io),
   );
@@ -50,13 +55,16 @@ async function start(): Promise<void> {
   h = await startHarness();
   h.env.DAWG_ENDPOINT = h.mock.baseUrl;
   desk = new DawgDesk({ dataRoot: h.dawgHome });
+  // "Pause on battery" off, so no test reads the Mac's own power.
+  await mkdir(h.dawgHome, { recursive: true });
+  await pauseOnBattery(false);
   const input = { name: "Rex", role: "Researcher", description: "Finds." };
   rex = (await desk.store.create(input)).record;
 }
 
 /** Starts a dawg-code that runs the dawgs' work, an ask in a run waiting a few seconds. */
-async function openHost(): Promise<void> {
-  const child = spawn(process.execPath, [HOST, h.mock.baseUrl, "4000"], {
+async function openHost(...more: string[]): Promise<void> {
+  const child = spawn(process.execPath, [HOST, h.mock.baseUrl, "4000", ...more], {
     cwd: h.project,
     env: h.env,
     stdio: ["ignore", "pipe", "inherit"],
@@ -524,7 +532,7 @@ it("runs the message here when the dawg-code that would have run it closes first
   await closeHost("SIGKILL");
   expect(await run.done, run.stderr()).toBe(EXIT.ok);
   expect(run.stdout()).toBe("Done here.\n");
-  expect(run.stderr()).toContain("The dawg-code that ran it has closed.");
+  expect(run.stderr()).toContain("dawg-code has closed.");
 });
 
 it("prints what a model wrote as text: no escape code, direction or hidden character", async () => {
@@ -543,4 +551,104 @@ it("prints what a model wrote as text: no escape code, direction or hidden chara
       expect((JSON.parse(last) as { result: string }).result).toBe(nasty);
     }
   }
+});
+
+describe("with dawg dawgs host in another terminal (milestone 16)", () => {
+  /** The real command, at work for the dawgs. */
+  async function realHost() {
+    const child = h.spawn(["dawgs", "host", "--endpoint", h.mock.baseUrl]);
+    await child.waitForStdout("Running the dawgs' work", 60_000);
+    return child;
+  }
+
+  it("waits for its run, and names who runs it", async () => {
+    await start();
+    const other = await realHost();
+    h.mock.addReplies(text("Done there."));
+    const out = await runInProcess(h, ["dawgs", "send", "rex", "Work.", "--wait"]);
+    expect(out).toMatchObject({ code: EXIT.ok, stdout: "Done there.\n" });
+    expect(out.stderr).toMatch(/dawg dawgs host runs it \(process \d+\)/);
+    expect(out.stderr).not.toContain("works on it here");
+    await other.waitForStdout("Rex: finished, a message sent from elsewhere");
+  });
+
+  it("has the report of a run that Ctrl-C there stopped", async () => {
+    await start();
+    const other = await realHost();
+    h.mock.addReplies(text("Never said.", LONG));
+    const run = startInProcess(h, ["dawgs", "send", "rex", "Work.", "--wait", "--json"]);
+    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 30_000);
+    other.process.kill("SIGINT");
+    expect(await run.done, run.stderr()).toBe(EXIT.interrupted);
+    expect(JSON.parse(run.stdout())).toMatchObject({
+      outcome: "stopped",
+      wait: "report",
+      why: "dawg-code closed while it worked, so it stopped.",
+    });
+    expect((await other.exited).code).toBe(EXIT.interrupted);
+    expect(h.mock.chatRequests).toHaveLength(1);
+  });
+
+  it("takes on what it left waiting on the person, and says where to answer meanwhile", async () => {
+    await start();
+    const other = await realHost();
+    h.mock.addReplies(
+      toolCall("Write", { file_path: path.join(h.project, "out.md"), content: "x" }),
+      text("Not written."),
+    );
+    const run = startInProcess(h, ["dawgs", "send", "rex", "Work.", "--wait"]);
+    await vi.waitFor(
+      () => expect(run.stderr()).toContain("dawg dawgs host cannot take your answer"),
+      30_000,
+    );
+    other.process.kill("SIGINT");
+    await other.exited;
+    expect(await run.done, run.stderr()).toBe(EXIT.needsYou);
+    expect(run.stderr()).toContain("dawg dawgs host has stopped.");
+    expect(run.stdout()).toBe("Not written.\n");
+  });
+});
+
+describe("with the app open too (milestone 16)", () => {
+  it("goes on with a run here when the app opens and closes meanwhile, and nothing runs twice", async () => {
+    await start();
+    h.mock.addReplies(text("Done here.", { pacing: { firstEventDelayMs: 6000 } }));
+    const run = startInProcess(h, ["dawgs", "send", "rex", "Work.", "--wait"]);
+    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 30_000);
+    await openHost();
+    // The app sees it as another process's, which is how its question about quitting leaves it out.
+    const [seen] = await new DawgDesk({ dataRoot: h.dawgHome }).runs(rex.id);
+    expect(seen?.status).not.toBe("ended");
+    await closeHost();
+    expect(await run.done, run.stderr()).toBe(EXIT.ok);
+    expect(run.stdout()).toBe("Done here.\n");
+    expect(h.mock.chatRequests).toHaveLength(1);
+    expect(await desk.runs(rex.id)).toHaveLength(1);
+  });
+
+  it("says that the battery holds it back, and leaves it in the inbox at Ctrl-C", async () => {
+    await start();
+    await pauseOnBattery(true);
+    await openHost("battery");
+    const run = startWait({ options: parsedOptions(), onBattery: async () => true });
+    const held = "it starts once the Mac is plugged in";
+    await vi.waitFor(() => expect(run.stderr()).toContain(held), 30_000);
+    // Once, however long it waits.
+    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(0));
+    expect(run.stderr().split(held)).toHaveLength(2);
+    run.signal("SIGINT");
+    expect(await run.done).toBe(EXIT.interrupted);
+    expect(run.stderr()).toContain("still in Rex's inbox, and dawg-code runs it when it can");
+    expect(run.stderr()).not.toContain("The run goes on");
+    expect(await desk.inbox.waiting(rex.id)).toHaveLength(1);
+  });
+
+  it("works here on battery all the same: that run is the person's own doing", async () => {
+    await start();
+    await pauseOnBattery(true);
+    h.mock.addReplies(text("Done."));
+    const run = startWait({ options: parsedOptions(), onBattery: async () => true });
+    expect(await run.done, run.stderr()).toBe(EXIT.ok);
+    expect(run.stdout()).toBe("Done.\n");
+  });
 });

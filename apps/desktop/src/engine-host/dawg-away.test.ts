@@ -195,6 +195,61 @@ describe("while another process runs the dawgs' work, on the real engine", () =>
   });
 });
 
+describe("a run a terminal works on itself, on the real engine (milestone 19)", () => {
+  it("is not what quitting stops, nor counted as at work here, though this process hosts", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "dawg-away-wait-"));
+    const dataRoot = path.join(root, "data");
+    const hosted = createRealEngine({
+      dataRoot,
+      homeDir: path.join(root, "home"),
+      ripgrepPath: null,
+      send: () => {},
+      log: () => {},
+    });
+    try {
+      const { dawgs, runner } = hosted.engine;
+      const { record } = await dawgs.store.create({
+        name: "Rex",
+        role: "Researcher",
+        description: "Finds things.",
+      });
+      // Held back here, so this process starts nothing while the test arranges the terminal's run.
+      runner.holdForBattery(true);
+      const left = await runner.send(record.id, "Read the notes.");
+      const inbox = path.join(dataRoot, "dawgs", record.id, "inbox");
+      // `dawg dawgs send --wait` at work on it: it holds the inbox, and says the run has begun.
+      const since = new Date().toISOString();
+      const held = { pid: process.ppid, hostname: hostname(), since, token: "a-terminal" };
+      await writeFile(path.join(inbox, "run.lock"), JSON.stringify(held));
+      const started = { v: 1, sessionId: "s-terminal", startedAt: Date.now(), workMs: 0 };
+      await writeFile(path.join(inbox, `${left.runId}.started.json`), JSON.stringify(started));
+      await vi.waitFor(async () => expect((await runner.hostInfo()).here).toBe(true), {
+        timeout: 15_000,
+      });
+      const sent: HostToMain[] = [];
+      away = watchAway({
+        connect: (transport) => hosted.connect(transport),
+        send: (message) => sent.push(message),
+        log: () => {},
+      });
+      await away.ready;
+      const state = await ask(sent, "w1");
+      expect(state).toMatchObject({ running: [], waiting: [], jobs: [] });
+      // The menu still says that it works.
+      expect(state.working).toMatchObject([{ dawgId: record.id, runId: left.runId }]);
+      expect(sent.filter((m) => m.type === "dawg-working").at(-1)).toMatchObject({ runs: 0 });
+      // Let go of by a process that died, it is this one's to carry on.
+      await rm(path.join(inbox, "run.lock"));
+      expect((await runner.runs(record.id))[0]?.elsewhere).toBeUndefined();
+    } finally {
+      away?.close();
+      away = null;
+      await hosted.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("a run at work here, on the real engine (review)", () => {
   it("is what quitting stops, though another process has the host lock now", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "dawg-away-lost-"));

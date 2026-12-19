@@ -1230,7 +1230,9 @@ const dawgSamples = {
   },
   "dawg.runs": {
     params: { dawgId: dawg.id, limit: 20 },
-    result: { runs: [queuedRun, endedRun] },
+    result: {
+      runs: [queuedRun, { ...queuedRun, status: "working" as const, elsewhere: true }, endedRun],
+    },
     badParams: { dawgId: dawg.id, limit: 0 },
     badResult: { runs: [{ ...endedRun, report: { ...endedRun.report, outcome: "done" } }] },
   },

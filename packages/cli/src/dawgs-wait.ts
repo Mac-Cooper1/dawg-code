@@ -3,8 +3,8 @@
  * to end, and prints its report in `dawg -p`'s output formats, with an exit code that says how it
  * ended.
  *
- * - **Whose run it is.** While a dawg-code that runs the dawgs' work is open (it holds
- *   `dawgs/host.lock`), the run is its: this process reads what that one leaves on disk, and starts
+ * - **Whose run it is.** While the app, or `dawg dawgs host` in another terminal, runs the dawgs'
+ *   work (it holds `dawgs/host.lock`, milestone 16), the run is its: this process reads what that one leaves on disk, and starts
  *   no model. With none, this process runs that one message itself (the engine's `runner.runOne`),
  *   with the model `dawg -p` would use. The inbox's lock settles it either way: whoever holds it runs
  *   the message, once, and the other waits for the report.
@@ -21,13 +21,16 @@
 import {
   type DawgDesk,
   type DawgRecord,
+  DESK,
   type Engine,
+  HOSTING,
   queuedRun,
   type RanHere,
   SENDING,
   type StoredEvent,
 } from "@dawg/engine";
 import {
+  type DawgHostKind,
   type DawgRunInfo,
   type EventPayload,
   events as schemas,
@@ -38,6 +41,7 @@ import {
 import type { CliOptions, OutputFormat } from "./args.ts";
 import { jsonText } from "./dawgs.ts";
 import { printer } from "./dawgs-common.ts";
+import { heldOnBattery } from "./dawgs-host.ts";
 import { startsText } from "./dawgs-jobs.ts";
 import { reportLines } from "./dawgs-runs.ts";
 import { buildEngine } from "./engine.ts";
@@ -56,6 +60,7 @@ const LOOK_MS = 250;
 /** A dawg-code that closed may be opening again (an update): this long before the run is taken on. */
 const HOST_GONE_MS = 5000;
 /** How often a message still in the inbox is looked at for why, and when its home is measured. */
+const FIRST_WHY_MS = 1000;
 const WHY_MS = 5000;
 const ROOM_MS = 15_000;
 /** Between two tries at an inbox another process is at work on. */
@@ -75,6 +80,7 @@ export interface WaitInput {
   /** For tests. */
   hostGoneMs?: number;
   start?: (options: CliOptions, io: Io) => Promise<Here>;
+  onBattery?: () => Promise<boolean | null>;
 }
 
 /** What the run's own events add to its report. */
@@ -296,11 +302,13 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
 
     const started = Date.now();
     let hostSeen = when.kind === "host" ? started : null;
+    /** Who hosted last, for when it is gone. */
+    let hostBy: DawgHostKind = when.kind === "host" ? when.by : "app";
     /** The host it was said to wait for, and whether another terminal was. */
     let saidHost: number | null = null;
     let saidOther = false;
     let retryAt = 0;
-    let whyAt = started + WHY_MS;
+    let whyAt = started + FIRST_WHY_MS;
     let roomLooked = false;
     let said = "";
     let needed: string | null = null;
@@ -343,11 +351,12 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
       // A run here holds its own inbox, which the files alone do not tell from nobody.
       const mine = startedHere && now.run.sessionId !== null && now.run.status === "queued";
       await follow(mine ? { ...now.run, status: "working" } : now.run);
+      const host = await desk.host();
       if (!startedHere && now.needs !== null && now.needs !== needed) {
-        log(SENDING.needsYou(name, now.needs));
+        const { needsYou, needsYouInApp } = SENDING;
+        log((host?.by === "terminal" ? needsYouInApp : needsYou)(name, now.needs));
       }
       needed = now.needs;
-      const host = await desk.host();
 
       if (signalled !== null) {
         if (startedHere) {
@@ -356,7 +365,11 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
           continue;
         }
         if (host !== null) {
-          return finish("left", SENDING.leftWaiting(name, runId), EXIT.interrupted);
+          const why =
+            now.run.status === "queued"
+              ? SENDING.leftQueued(name, HOSTING.whoIs(host.by), runId)
+              : SENDING.leftWaiting(name, runId);
+          return finish("left", why, EXIT.interrupted);
         }
         const back = await desk.inbox.takeBack(record.id, runId);
         if (back === "taken") {
@@ -376,7 +389,10 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
 
       if (host !== null) {
         hostSeen = Date.now();
-        if (saidHost !== host.pid) log(SENDING.waitsForHost(name, host.pid));
+        hostBy = host.by;
+        if (saidHost !== host.pid) {
+          log(SENDING.waitsForHost(name, HOSTING.whoIs(host.by), host.pid));
+        }
         saidHost = host.pid;
       }
       const gone =
@@ -384,7 +400,7 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
         (hostSeen === null || Date.now() - hostSeen > (input.hostGoneMs ?? HOST_GONE_MS));
       if (gone && Date.now() >= retryAt) {
         if (here === null) {
-          log(SENDING.hostGone);
+          log(SENDING.hostGone[hostBy]);
           try {
             here = await start(options, io);
           } catch (error) {
@@ -404,12 +420,17 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
         const stored = await desk.store.get(record.id).catch(() => null);
         const why = stored === null ? null : await desk.startsWhen(stored.record);
         let words = why === null || why.kind.endsWith("host") ? "" : startsText(name, why);
+        // Milestone 16: whoever hosts starts nothing by itself on battery. A run here is the person's
+        // own doing, and starts all the same.
+        if (why?.kind === "host" && (await heldOnBattery(desk.dataRoot, input.onBattery))) {
+          words = DESK.starts.onBattery;
+        }
         if (words === "" && !roomLooked && Date.now() - started > ROOM_MS && stored !== null) {
           roomLooked = true;
           words = (await desk.noRoom(stored.record)) ?? "";
         }
         if (words !== "" && words !== said) log(SENDING.stillWaits(name, words));
-        if (words !== "") said = words;
+        said = words;
       }
     }
   } catch (error) {

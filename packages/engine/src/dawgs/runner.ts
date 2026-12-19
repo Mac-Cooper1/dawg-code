@@ -435,6 +435,9 @@ export class DawgRunner {
     const waiting = await this.#inbox.waiting(dawgId);
     const queued: DawgRunInfo[] = [];
     const working: DawgRunInfo[] = [];
+    // Milestone 19: whether a live process other than this one is at work on this inbox.
+    const elsewhere =
+      held === undefined && waiting.length > 0 && (await this.#inbox.holder(dawgId)) !== null;
     for (const message of waiting) {
       if (held?.message.id === message.id) continue;
       const started = await this.#inbox.started(dawgId, message.id);
@@ -446,6 +449,7 @@ export class DawgRunner {
           sessionId: started.sessionId,
           status: "working",
           startedAt: started.startedAt,
+          ...(elsewhere ? { elsewhere } : {}),
         });
       }
     }
@@ -678,10 +682,12 @@ export class DawgRunner {
    * Nothing else in any inbox is looked at, and no job fires. The inbox's lock is its claim, as ever,
    * so no other process runs it too. It starts under the same limits as any run. Nobody can answer
    * what it asks, here or elsewhere, so each ask is refused at once and its report says which.
-   * `started` is called once the inbox is this process's and the message is being run.
+   * `started` is called once the inbox is this process's and the message is being run. It takes no
+   * host lock (milestone 16): the run is the work of a person who waits for it, on battery too, and
+   * the app may open and host meanwhile.
    */
   async runOne(dawgId: string, runId: string, started: () => void = () => {}): Promise<RanHere> {
-    if (this.#closed || this.#held.has(dawgId)) return { kind: "elsewhere" };
+    if (this.leaving || this.#held.has(dawgId)) return { kind: "elsewhere" };
     // Review: no home is walked for an inbox another process is at work on.
     if ((await this.#inbox.holder(dawgId)) !== null) return { kind: "elsewhere" };
     const { record } = await this.#host.store.get(dawgId);
@@ -704,7 +710,7 @@ export class DawgRunner {
     const hold = await this.#inbox.hold(dawgId);
     if (hold === null) return { kind: "elsewhere" };
     const message = (await this.#inbox.waiting(dawgId)).find(({ id }) => id === runId);
-    if (message === undefined || this.#closed || this.#held.has(dawgId)) {
+    if (message === undefined || this.leaving || this.#held.has(dawgId)) {
       await hold.release();
       return { kind: "elsewhere" };
     }

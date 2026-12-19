@@ -8,6 +8,7 @@ import {
   type DawgDesk,
   type DawgRecord,
   DESK,
+  HOSTING,
   JOBS_HELP,
   type StartsWhen,
   TERMINAL,
@@ -15,6 +16,7 @@ import {
 import { type DawgJob, visibleLine } from "@dawg/protocol";
 import { type Ask, jsonText, terminalAsk, UsageError } from "./dawgs.ts";
 import { deskOf, failed, printer, timeText, wordsOf } from "./dawgs-common.ts";
+import { heldOnBattery } from "./dawgs-host.ts";
 import { EXIT } from "./exit-codes.ts";
 import type { Io } from "./io.ts";
 
@@ -25,7 +27,7 @@ export function startsText(name: string, when: StartsWhen): string {
   const { starts } = DESK;
   switch (when.kind) {
     case "host":
-      return starts.host(name);
+      return starts.host(name, HOSTING.whoIs(when.by));
     case "no-host":
       return starts.noHost;
     case "paused":
@@ -73,7 +75,7 @@ async function list(desk: DawgDesk, record: DawgRecord, io: Io, json: boolean): 
 export async function runDawgsJobs(
   argv: readonly string[],
   io: Io,
-  deps: { ask?: Ask | null } = {},
+  deps: { ask?: Ask | null; onBattery?: () => Promise<boolean | null> } = {},
 ): Promise<number> {
   const out = printer(io.stdout);
   const raw = (text: string) => void io.stdout.write(`${text}\n`);
@@ -117,7 +119,9 @@ export async function runDawgsJobs(
         if (json) raw(jsonText({ run }));
         else {
           out(DESK.jobLeft(name, run.runId));
-          out(startsText(dawgName, await desk.startsWhen(record)));
+          const when = await desk.startsWhen(record);
+          const held = when.kind === "host" && (await heldOnBattery(desk.dataRoot, deps.onBattery));
+          out(held ? DESK.starts.onBattery : startsText(dawgName, when));
         }
         return EXIT.ok;
       }

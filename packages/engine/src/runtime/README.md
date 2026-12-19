@@ -921,7 +921,9 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
 - **One message by itself** (milestone 19, `runOne`): for a terminal that waits for a report with no
   dawg-code to run it. Started or not, the runner runs that one message under its inbox's lock and the
   usual limits, looks at no other, and fires no job. Its asks are refused at once (`NO_WAIT_MS`), since
-  no connection reaches that engine. It answers with the run as it ended, `elsewhere` when another
+  no connection reaches that engine. It takes no host lock (milestone 16) and minds no battery: the run
+  is the work of a person who waits for it. A host that opens meanwhile leaves it alone, and its
+  `dawg.runs` gives the run as `elsewhere`, so the app's question about quitting leaves it out. It answers with the run as it ended, `elsewhere` when another
   process has the inbox or ran it, or `waits` with why it may not start: the message stays.
 - **With no engine** (milestone 19, `../dawgs/desk.ts`): `DawgDesk` is the dawgs' state, runs, jobs and
   group chats read and changed from the same files, for `dawg dawgs` and `@dawg/sdk`'s `listDawgs()`.

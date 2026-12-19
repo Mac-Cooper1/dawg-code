@@ -3,7 +3,9 @@
  * milestone 19's tests): an engine with its runner started, in a process of its own, on the data
  * root and the model its environment names, holding `dawgs/host.lock` as the app.
  *
- *   node dawg-host.ts <endpoint> <how long an ask waits, in ms>
+ *   node dawg-host.ts <endpoint> <how long an ask waits, in ms> [battery]
+ *
+ * With "battery" it holds back what would start by itself, as the app does on battery.
  *
  * It prints "hosting" once it looks at the inboxes. SIGTERM closes it as quitting the app does.
  */
@@ -13,7 +15,7 @@ import { resolvePaths } from "../engine.ts";
 import type { Io } from "../io.ts";
 import { startModels } from "../start.ts";
 
-const [, , endpoint = "", askMs = "60000"] = process.argv;
+const [, , endpoint = "", askMs = "60000", battery] = process.argv;
 const { homeDir, dawgHome } = resolvePaths(process.env);
 const parsed = parseArgs(["--endpoint", endpoint]);
 if (parsed.kind !== "options") throw new Error("No endpoint.");
@@ -29,6 +31,7 @@ const engine = createEngine({
   limits: { handoffWaitMs: Number(askMs) },
   dawgRuns: { lookMs: 50, host: "app" },
 });
+engine.runner.holdForBattery(battery === "battery");
 engine.runner.start();
 const took = await engine.runner.hostLock.take();
 if (!took.taken) throw new Error("Another process hosts.");

@@ -21,6 +21,7 @@ import {
   type DawgGroup,
   type DawgGroupListResult,
   type DawgHostHolder,
+  type DawgHostKind,
   type DawgJob,
   type DawgListResult,
   type DawgRunInfo,
@@ -81,8 +82,8 @@ export type StartsWhen =
   | { kind: "paused" }
   | { kind: "all-paused" }
   | { kind: "day-limit"; why: string }
-  /** A dawg-code that runs the dawgs' work is open. */
-  | { kind: "host" }
+  /** A dawg-code, or `dawg dawgs host`, runs the dawgs' work now. */
+  | { kind: "host"; by: DawgHostKind }
   | { kind: "no-host" };
 
 export interface DawgDeskOptions {
@@ -194,7 +195,8 @@ export class DawgDesk {
       const on = await storedWait(path.join(this.store.folder(dawgId), RUNS_DIR), sessionId);
       // One whose process is gone waits in the inbox, with its session, to be carried on.
       const status = on !== null ? "waiting" : held ? "working" : "queued";
-      runs.push({ run: { ...run, sessionId, startedAt, status }, on });
+      const elsewhere = held ? { elsewhere: true } : {};
+      runs.push({ run: { ...run, sessionId, startedAt, status, ...elsewhere }, on });
     }
     return runs.reverse();
   }
@@ -325,7 +327,8 @@ export class DawgDesk {
           ? "minutesPerDay"
           : null;
     if (over !== null) return { kind: "day-limit", why: RUNS.atDayLimit(over, budgets) };
-    return { kind: (await this.host()) === null ? "no-host" : "host" };
+    const host = await this.host();
+    return host === null ? { kind: "no-host" } : { kind: "host", by: host.by };
   }
 
   /** Why no run of a dawg starts for want of room in its home, or null. Walks the home once. */

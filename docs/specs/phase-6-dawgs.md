@@ -1271,12 +1271,13 @@ What it settled:
 - **A program's mode** is its session's alone and the stricter of the two holds, also when the person changes the dawg's while it runs; where neither is stricter (acceptEdits and auto) it is default. `/clear` carries it on. A program's yes to a plan ended the dawg's plan mode for every chat until now: it ends the plan in that session, and where the dawg's own mode is plan, for that turn. What it goes on in is bounded by the dawg's record as it is at the yes (review): the mode from before the plan was looser when the person had tightened the dawg meanwhile. The same bound holds a person's yes that names no mode, and the mode the plan's card shows.
 - **Also left out of a program's chat with a dawg** (its confinement and rules are the person's): allow rules (`allowedTools`, and `settings`'s), which skipped its asks until now, and `dawg.approveProjectCode`, which approved code in the dawg's home that the dawg may have written. Each is said on standard error. Rules from flags are set aside in every chat of a dawg (`loadDawgSettings`), so also under `dawg --resume <chat> --allowedTools`.
 - **`options.dawg.handle`** names the dawg; `resume`, `continue` and `forkSession` then mean its chats; `continue` passes archived ones by (review). `mcpServers`, `strictMcpConfig`, `agents` and `outputFormat` are refused as the query is made.
+- **With no window (milestone 16, 2026-12-19),** kept in `cli/dawgs-wait.test.ts` and `engine-host/dawg-away.test.ts`: the host is told by its lock, and named (dawg-code, or `dawg dawgs host`, where nobody can answer an ask, which the command says). A host that quits stops a run at work, whose report the terminal prints; a message it had not begun, or a run it left waiting on the person, the terminal takes on. "Pause on battery" holds a host back, and `--wait` and `jobs run` say so; a run in the terminal itself is the person's own doing, and starts. The app may open and host while a terminal works: it leaves that run alone (`DawgRunInfo.elsewhere`, for a run another live process is at work on), and its question about quitting does not count it, nor its tally of runs at work.
 - **A model's `dawg dawgs`** asks the person for every command but `list` and `show`, the new reading ones too: they print what dawgs did and said.
 
 Left:
 
 - `dawg dawgs` cannot stop a run at work, turn on "Pause all" or mark a report read: the app does.
-- While a host runs the message, the command knows what the files tell: a host that holds runs back for battery is just waited for.
+- A terminal's run with `--model-file` starts a model beside one an app opened later may start: only a host that is there already is seen.
 - `log` leaves out a model's thinking, and a handoff's teammate's run is its own `log`.
 - The roster in another process does not hear of a run `send --wait` works on until its report.
 

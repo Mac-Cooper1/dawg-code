@@ -3,7 +3,7 @@
  * the real command, on a data root an engine filled: a run with a transcript, a message waiting, jobs
  * and a group chat where three dawgs spoke. What only reads leaves every byte as it was.
  */
-import { lstat, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { createEngine, DawgDesk, DESK, GROUPS_HELP, JOBS_HELP, RUNS_HELP } from "@dawg/engine";
@@ -11,8 +11,9 @@ import { text, toolCall } from "@dawg/mock-model";
 import type { DawgGroup, DawgJob, DawgRunInfo } from "@dawg/protocol";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Harness, startHarness } from "./__fixtures__/harness.ts";
-import { runInProcess } from "./__fixtures__/in-process.ts";
+import { runInProcess, startInProcess } from "./__fixtures__/in-process.ts";
 import { parseArgs } from "./args.ts";
+import { runDawgsJobs } from "./dawgs-jobs.ts";
 import { resolvePaths } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
 import type { Io } from "./io.ts";
@@ -68,6 +69,9 @@ beforeAll(async () => {
   h = await startHarness();
   h.env.DAWG_ENDPOINT = h.mock.baseUrl;
   desk = new DawgDesk({ dataRoot: h.dawgHome });
+  // "Pause on battery" off, so no command reads the Mac's own power.
+  await mkdir(h.dawgHome, { recursive: true });
+  await writeFile(path.join(h.dawgHome, "settings.json"), '{"desktop":{"pauseOnBattery":false}}');
   for (const name of ["Rex", "Scout", "Biscuit"] as const) {
     const made = await desk.store.create({ name, role: "Researcher", description: "Finds." });
     ids[name.toLowerCase() as keyof typeof ids] = made.record.id;
@@ -280,6 +284,16 @@ describe("jobs", () => {
     const held = { pid: process.ppid, hostname: hostname(), since, token: "b".repeat(24) };
     await writeFile(lock, JSON.stringify(held));
     expect(await good("jobs", "rex", "run", morning.id)).toContain("as soon as Rex is free");
+    // On battery, with "Pause on battery" on, it waits for the Mac to be plugged in.
+    const app = path.join(h.dawgHome, "settings.json");
+    const kept = await readFile(app, "utf8");
+    await writeFile(app, "{}");
+    const onBattery = startInProcess(h, [], "", (io) =>
+      runDawgsJobs(["rex", "run", morning.id], io, { onBattery: async () => true }),
+    );
+    expect(await onBattery.done).toBe(EXIT.ok);
+    expect(onBattery.stdout()).toContain("it starts once the Mac is plugged in");
+    await writeFile(app, kept);
     await rm(lock);
     await desk.store.update(ids.rex, { paused: true });
     expect(await good("jobs", "rex", "run", morning.id)).toContain("once you resume it");

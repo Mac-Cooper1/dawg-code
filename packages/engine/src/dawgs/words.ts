@@ -724,6 +724,10 @@ export const HOSTING = {
   onBattery: "On battery: its messages wait until the Mac is plugged in",
   jobOnBattery: "On battery: its job waits until the Mac is plugged in",
 
+  /** Who it is, in the middle of a sentence (milestone 19). */
+  whoIs: (by: "app" | "terminal" | "other") =>
+    by === "app" ? "dawg-code" : by === "terminal" ? "dawg dawgs host" : "another process",
+
   // `dawg dawgs host`. ------------------------------------------------------------------------------
   /** Who holds the lock, as the refusal names it. */
   who: (by: "app" | "terminal" | "other") =>
@@ -928,17 +932,27 @@ export const SENDING = {
   badFormat: (shown: string) => `--output-format is text, json or stream-json, not ${shown}.`,
   /** Why it is not left at all: it would wait for longer than anyone waits at a terminal. */
   notSent: (why: string) => `Nothing was sent. ${why}`,
-  waitsForHost: (name: string, pid: number) =>
-    `Left for ${name}. Waiting for its report: dawg-code runs it (process ${pid}). Ctrl-C stops waiting, and the run goes on.`,
+  waitsForHost: (name: string, who: string, pid: number) =>
+    `Left for ${name}. Waiting for its report: ${who} runs it (process ${pid}). Ctrl-C stops waiting, and leaves it to run.`,
   worksHere: (name: string) => `${name} works on it here. Ctrl-C stops it.`,
   /** Review: another terminal is at work for this dawg; its message comes after. */
   waitsForOther: (name: string) =>
     `${name} is at work on something else in another terminal. This waits for that to end. Ctrl-C takes the message back.`,
   needsYou: (name: string, what: string) =>
     `${name} needs you: ${what}. Answer it in dawg-code, under ${name}'s Activity.`,
-  hostGone: "The dawg-code that ran it has closed.",
+  /** Milestone 16: nobody can answer a run that `dawg dawgs host` works on. */
+  needsYouInApp: (name: string, what: string) =>
+    `${name} needs you: ${what}. dawg dawgs host cannot take your answer: stop it and open dawg-code, which asks you under ${name}'s Activity. Left alone, it is refused in the end, and the run goes on.`,
+  hostGone: {
+    app: "dawg-code has closed.",
+    terminal: "dawg dawgs host has stopped.",
+    other: "The process that ran it has ended.",
+  },
   leftWaiting: (name: string, runId: string) =>
     `Stopped waiting. The run goes on, and its report will be in ${name}'s activity: dawg dawgs log ${runId}`,
+  /** It is in the inbox of whoever runs the dawgs' work, and has not started. */
+  leftQueued: (name: string, who: string, runId: string) =>
+    `Stopped waiting. It is still in ${name}'s inbox, and ${who} runs it when it can. Its report will be in ${name}'s activity: dawg dawgs log ${runId}`,
   /** Review: nobody had started it, so it goes no further. */
   takenBack: (name: string) =>
     `Stopped waiting, and took the message back: ${name} had not started on it.`,
@@ -1843,8 +1857,11 @@ export const DESK = {
 
   // When a run left now starts. ----------------------------------------------------------------------
   starts: {
-    host: (name: string) =>
-      `It starts as soon as ${name} is free: dawg-code is running the dawgs' work.`,
+    host: (name: string, who: string) =>
+      `It starts as soon as ${name} is free: ${who} runs the dawgs' work now.`,
+    /** Milestone 16: "Pause on battery" holds back what would start by itself. */
+    onBattery:
+      'The Mac runs on battery, and "Pause on battery" is on in dawg-code: it starts once the Mac is plugged in.',
     noHost: "It starts while dawg-code is open, even with no window.",
     paused: (name: string) => `${name} is paused: it starts once you resume it.`,
     allPaused: "All dawgs are paused: it starts once you resume them.",

@@ -152,7 +152,12 @@ export function watchAway(options: DawgAwayOptions): DawgAway {
       } else if (dawg.state === "needs-you") {
         now.needs.push({ ...named, line, runId: asks?.runId ?? null });
       }
-      const ours = atWork !== undefined && (here || runs.get(atWork.runId)?.status === "working");
+      // Milestone 19: a run a terminal works on itself (`dawg dawgs send --wait`) goes on when this
+      // process quits, whoever hosts.
+      const ours =
+        atWork !== undefined &&
+        atWork.elsewhere !== true &&
+        (here || runs.get(atWork.runId)?.status === "working");
       if (ours) now.running.push(named);
       // What waits while another process hosts is that one's to run: it goes on when this one quits.
       if (!here) continue;
@@ -180,7 +185,9 @@ export function watchAway(options: DawgAwayOptions): DawgAway {
     // one's to count, and no event would ever say it ended.
     if ((await work()).here) {
       for (const dawg of list.dawgs) {
-        for (const run of await runsOf(dawg.id)) if (!runs.has(run.runId)) keep(run);
+        for (const run of await runsOf(dawg.id)) {
+          if (!runs.has(run.runId) && run.elsewhere !== true) keep(run);
+        }
       }
     }
     started = true;
