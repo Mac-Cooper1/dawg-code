@@ -8,6 +8,7 @@ import type { Engine } from "../../runtime/engine.ts";
 import type { LoggedEvent } from "../../runtime/event-log.ts";
 import type { ActivityLine } from "../activity.ts";
 import type { HomeMeasure } from "../budgets.ts";
+import type { Search } from "../trigger-command.ts";
 import { type ChatHarness, startChats } from "./chats.ts";
 
 /**
@@ -31,7 +32,7 @@ export async function startRuns(
     /** Milestone 18: how triggers watch a folder, and the gh and glab their lookups run. */
     watchFolder?: WatchFolder;
     /** And how what their commands left running is stopped. */
-    stopLeft?: (marks: readonly string[]) => Promise<boolean>;
+    search?: Search;
     pullRequests?: PullRequestOptions;
   } = {},
 ): Promise<ChatHarness> {
@@ -52,7 +53,7 @@ export async function startRuns(
         ...(options.measure === undefined ? {} : { measure: options.measure }),
         triggers: {
           ...(options.watchFolder === undefined ? {} : { watchFolder: options.watchFolder }),
-          ...(options.stopLeft === undefined ? {} : { stopLeft: options.stopLeft }),
+          ...(options.search === undefined ? {} : { search: options.search }),
         },
       },
       ...(options.pullRequests === undefined ? {} : { pullRequests: options.pullRequests }),

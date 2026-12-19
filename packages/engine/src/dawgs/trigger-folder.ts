@@ -50,6 +50,8 @@ const MAX_UNASKED = 2 * MAX_FILES;
 /** Quiet this long, what changed makes a run; or this long after the first change, quiet or not. */
 export const FOLDER_QUIET_MS = 5_000;
 export const FOLDER_MOST_MS = 60_000;
+/** And once more changed than are named, so that one very large change is one run: for the rest. */
+export const FOLDER_LONGEST_MS = 15 * 60_000;
 /** How long after the dawg's own run changes there still count as its own. */
 export const OWN_WORK_MS = 3_000;
 
@@ -319,10 +321,16 @@ export class FolderWatch {
 
   /** Whether what changed has settled, so it may make a run. */
   settled(now: number): boolean {
-    if (this.empty || !this.#idle || this.#touched.size > 0 || this.#unasked.size > 0) {
-      return !this.empty && now - this.#firstAt >= FOLDER_MOST_MS;
+    if (this.empty) return false;
+    const since = now - this.#firstAt;
+    // With all that are named known, only the count is wanting: the run waits for it, or the same
+    // change would start another for what was not asked about yet.
+    if (this.#unasked.size > 0 && this.#changes.size >= MAX_CHANGES) {
+      return since >= FOLDER_LONGEST_MS;
     }
-    return now - this.#lastAt >= FOLDER_QUIET_MS || now - this.#firstAt >= FOLDER_MOST_MS;
+    if (since >= FOLDER_MOST_MS) return true;
+    if (!this.#idle || this.#touched.size > 0 || this.#unasked.size > 0) return false;
+    return now - this.#lastAt >= FOLDER_QUIET_MS;
   }
 
   /** What changed since the last time, the newest last; null when nothing did. */

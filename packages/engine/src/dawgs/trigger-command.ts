@@ -18,12 +18,14 @@
  * - Stopped with everything it started: SIGINT, then SIGKILL. First its sandbox reaches no host any
  *   more, as when a grant is taken back.
  * - **Nothing it started outlives it,** whatever group or session that made for itself: its sandbox
- *   has a mark (../sandbox/marks.ts), and all that carries it is stopped when the command ends, when
- *   it is stopped, and once more before it is started. Until it is certain that nothing is left, it
- *   is not started again, and says so.
+ *   has a mark (../sandbox/marks.ts), another at each start, and all that carries it is stopped when
+ *   the command ends and when it is stopped. Until it is certain that nothing is left, it is not
+ *   started again, and says so; nor is it ever where this Mac cannot be asked. The mark is written
+ *   down before it starts (./trigger-running.ts), for a dawg-code that is killed.
  */
 
-import { holdMark } from "../sandbox/marks.ts";
+import { randomUUID } from "node:crypto";
+import { holdMark, type Searched, sandboxMark } from "../sandbox/marks.ts";
 import type { WrappedCommand } from "../sandbox/runtime.ts";
 import type { Happened } from "../schedule/durable-trigger.ts";
 import { KILL_GRACE_MS } from "../tools/bash/bash.ts";
@@ -33,6 +35,7 @@ import { EscapeStripper } from "../tools/exec/terminal.ts";
 import { LineCutter } from "../tools/monitor/hub.ts";
 import { Gathering, writtenLine } from "./trigger-happened.ts";
 import type { TriggerPlace } from "./trigger-place.ts";
+import type { RunningCommand, RunningCommands } from "./trigger-running.ts";
 import { TRIGGERS } from "./words.ts";
 
 /** How long a command that ended waits before it is started again, the longest for ever after. */
@@ -49,16 +52,22 @@ export const BYTES_PER_LOOK = 256 * 1024;
 export const COMMAND_QUIET_MS = 2_000;
 export const COMMAND_MOST_MS = 30_000;
 
+/** How what carries some marks is found and stopped: `stopMarked`, or a test's. */
+export type Search = (
+  marks: readonly string[],
+  since: number | "now",
+) => Promise<Pick<Searched, "clear" | "last">>;
+
 export interface CommandWatchOptions {
   command: string;
   place: TriggerPlace;
   now(): number;
-  /** What its sandbox is marked with, so that all it starts is found again. */
-  mark: string;
-  /** And with this, as every watch command of the data root is. */
+  /** What its sandbox is marked with beside its own mark, as every one of the data root's is. */
   rootMark: string;
-  /** Stops whatever of it still runs; false when it is not certain that nothing does. */
-  stopLeft(): Promise<boolean>;
+  /** Where its mark is written down while anything of it may run. */
+  running: Pick<RunningCommands, "add" | "remove">;
+  /** Stops whatever carries these marks (../sandbox/marks.ts, `stopMarked`). */
+  search: Search;
 }
 
 export class CommandWatch {
@@ -79,7 +88,8 @@ export class CommandWatch {
   #said = "";
   #read = 0;
   #closed = false;
-  #clear = true;
+  /** The last start's mark, until it is certain that nothing of it is left. */
+  #left: RunningCommand | null = null;
   #going: Promise<void> | null = null;
 
   constructor(options: CommandWatchOptions) {
@@ -90,9 +100,9 @@ export class CommandWatch {
     return this.#process !== null;
   }
 
-  /** Nothing it started runs any more, for certain. To be asked once it is closed. */
-  get clear(): boolean {
-    return this.#clear;
+  /** What it started that may still run; null when nothing does. To be asked once it is closed. */
+  get left(): RunningCommand | null {
+    return this.#left;
   }
 
   /** Why it does not run now, or that it keeps ending, for the person; null when there is nothing. */
@@ -133,10 +143,14 @@ export class CommandWatch {
       this.#nextAt = now() + WAITS_MS[0];
       return;
     }
-    this.#clear = await this.#o.stopLeft();
+    const mark = sandboxMark("command", randomUUID());
+    const gone = await this.#stopLeft();
+    // Nothing has this mark yet: this says whether what it will start can be found again, and the
+    // number that all of it will be above.
+    const { clear, last } = gone ? await this.#o.search([mark], "now") : { clear: false, last: 0 };
     if (this.#closed) return;
-    if (!this.#clear) {
-      this.#refused = TRIGGERS.leftRunning;
+    if (!clear) {
+      this.#refused = gone ? TRIGGERS.cannotFind : TRIGGERS.leftRunning;
       this.#nextAt = now() + LEFT_MS;
       return;
     }
@@ -150,10 +164,19 @@ export class CommandWatch {
       cwd: home,
       workingDirectories: [home],
       env,
-      marks: [this.#o.mark, this.#o.rootMark],
+      marks: [mark, this.#o.rootMark],
     });
+    // Where the sandbox ends with all in it (Linux), there is nothing to write down.
+    const left = last > 0 ? { mark, since: last } : null;
+    try {
+      if (left !== null && !this.#closed) await this.#o.running.add(left);
+    } catch (error) {
+      wrapped.release();
+      throw error;
+    }
     if (this.#closed) {
       wrapped.release();
+      if (left !== null) await this.#o.running.remove([mark]).catch(() => {});
       return;
     }
     this.#said = "";
@@ -177,7 +200,8 @@ export class CommandWatch {
         else lines.push(clean);
       },
     });
-    holdMark(this.#o.mark);
+    this.#left = left;
+    if (left !== null) holdMark(left.mark, left.since);
     this.#process = started;
     this.#wrapped = wrapped;
     void started.exited.then(async (exit) => {
@@ -204,7 +228,7 @@ export class CommandWatch {
     this.#ends += 1;
     this.#how = how;
     const wait = WAITS_MS[Math.min(this.#ends, WAITS_MS.length) - 1] as number;
-    this.#nextAt = now + (this.#clear ? wait : Math.max(wait, LEFT_MS));
+    this.#nextAt = now + (this.#left === null ? wait : Math.max(wait, LEFT_MS));
   }
 
   /** Whatever the command left running goes with it. */
@@ -218,14 +242,25 @@ export class CommandWatch {
   async #goes(started: ProcessHandle, graceMs: number): Promise<void> {
     await started.terminate(graceMs).catch(() => {});
     // What made a session of its own is no one's child any more: found by its sandbox.
-    this.#clear = await this.#o.stopLeft();
-    if (!this.#clear) this.#refused = TRIGGERS.leftRunning;
+    if (!(await this.#stopLeft())) this.#refused = TRIGGERS.leftRunning;
     // It runs until then, so whoever asks never sees it neither running nor ended.
     if (this.#process !== started) return;
     this.#process = null;
     started.detachOutput();
     this.#wrapped?.release();
     this.#wrapped = null;
+  }
+
+  /** Stops what the last start left running; false while it is not certain that nothing is. */
+  async #stopLeft(): Promise<boolean> {
+    const left = this.#left;
+    if (left === null) return true;
+    const { clear } = await this.#o.search([left.mark], left.since);
+    if (!clear) return false;
+    this.#left = null;
+    // Still written down, it is looked for once more at the next launch, and not found.
+    await this.#o.running.remove([left.mark]).catch(() => {});
+    return true;
   }
 
   /**

@@ -1730,6 +1730,8 @@ export const TRIGGERS = {
     `${most} commands are kept running already, the most there may be in all.`,
   leftRunning:
     "Something this command started may still be running, and this Mac could not say for certain. It is looked for again in a minute, and the command is not started until then.",
+  cannotFind:
+    "This Mac could not say which running programs a command started, so what this one leaves running could not be stopped. It is tried again in a minute, and the command is not started until then.",
   couldNotStart: (why: string) => `it could not start (${visibleLine(why, 200)})`,
   exitCode: (code: number) => `it ended with exit code ${code}`,
   endedBy: (signal: string) => `it was ended by ${signal}`,

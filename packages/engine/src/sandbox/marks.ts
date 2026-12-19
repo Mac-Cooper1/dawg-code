@@ -7,30 +7,43 @@
  * What such a child cannot leave is its **sandbox**. macOS gives it to every descendant, for life,
  * and refuses to change it. So the command's profile gets one rule more, which allows a made-up
  * service by a name of its own (its mark): no such service exists, so it opens nothing, and the
- * kernel says of any process whether its sandbox allows it. Those that do, and only those, are the
- * command and whatever it started.
+ * kernel says of any process whether its sandbox allows it.
  *
  * - **Why not the environment:** `ps` does not show that of macOS's own programs (`/bin/sh`, `sleep`,
  *   `perl`), and any program can change its own. **Why not following its children** while it runs:
  *   one that starts and leaves between two looks is never seen.
  * - **Asked through osascript,** which can call the C function the system has for it
- *   (`sandbox_check`) with nothing to build. It lists every process, asks, and stops those marked,
- *   until none is found three times over.
+ *   (`sandbox_check`) with nothing to build.
+ * - **What proves that a process is the command's** (`marked`), since it is then killed: its sandbox
+ *   refuses a service nobody allows, and *after that* allows the mark. The order is what counts. A
+ *   process with no sandbox is allowed everything, and may put one on at any moment: asked for the
+ *   mark first, it would seem to have it. A sandbox once on is never widened or taken off, so one
+ *   that refused the first and then allows the mark has the mark in it. Both are asked again right
+ *   before the kill, and it must still be the process that was listed, by the system's own number
+ *   for it, which no other ever gets.
+ * - **Who is asked at all:** processes of this user that began after the command did. One that was
+ *   there before cannot be of it. The order is that of the same numbers, which only ever grow, so a
+ *   clock set back changes nothing.
+ * - **What proves that nothing is left:** one list of the processes, taken in one piece, of which
+ *   every one was still there when it was asked, and none is the command's. Whatever the command
+ *   left has at every moment at least one process. One that keeps starting itself anew and leaving
+ *   is gone each time it is asked, so then nothing is certain, and that is the answer.
  * - **Never trusted blindly.** Beside it runs a process that carries the marks, which must be found
- *   each time, and it is itself not marked and must not be. If either is otherwise (a later macOS
- *   answers differently, osascript may not run here) nothing is stopped, and the answer is that it is
- *   not certain. Whoever asked then starts nothing more.
+ *   each time, and the script is itself not marked and must not be. If either is otherwise (a later
+ *   macOS answers differently, osascript may not run here) nothing is stopped, and the answer is that
+ *   it is not certain. Whoever asked then starts nothing more.
  * - **On Linux** the sandbox has processes of its own (`bwrap --unshare-pid --die-with-parent`): they
  *   end with it, and nothing is left to find.
  * - **If the engine ends in the middle,** what still carries a mark is stopped by a helper that
- *   outlives it. If it is killed outright, the next one asks at its start (../dawgs/triggers.ts).
+ *   outlives it. If it is killed outright, the next one looks at its start, for the marks that were
+ *   written down (../dawgs/trigger-running.ts).
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 
-/** How long the helper looks, and how long it is waited for. */
+/** How long the script looks, and when nobody waits for it any more (it ends itself after 8 s). */
 const LOOK_MS = 4_000;
-const WAIT_MS = 8_000;
+const WAIT_MS = 10_000;
 
 /** A command's name for its sandbox: the same for the same parts, and no other's. */
 export function sandboxMark(...parts: readonly string[]): string {
@@ -47,162 +60,293 @@ export function markRule(marks: readonly string[]): string {
 }
 
 /**
- * The helper's script: its arguments are the process that stands for the marked ones, then the
- * marks. `sandbox_check(pid, operation, filter, ...)` takes the service's name as an extra argument,
- * which Intel Macs read from the fourth register and Apple silicon from the stack: so it is given in
- * both places, with what fills the registers between. 2 is a service by its name, and 0x40000000
- * keeps the question out of the sandbox's log, which is read for what commands were refused.
+ * The script. Its arguments are the process that stands for the marked ones, then the marks, with
+ * `--since=` the number the command's processes are above ("now": only those begun with the script)
+ * and `--within=` the folder a process must work in to be stopped (tests; "" for anywhere).
+ *
+ * `sandbox_check(pid, operation, filter, ...)` takes the service's name as an extra argument, which
+ * Intel Macs read from the fourth register and Apple silicon from the stack: so it is given in both
+ * places, with what fills the registers between. 2 is a service by its name, and 0x40000000 keeps
+ * the question out of the sandbox's log, which is read for what commands were refused. A process that
+ * is not there is refused everything. `proc_listpids` with 4 lists a user's processes in one piece;
+ * `proc_pidinfo` with 17 gives the number of a process, with 13 its state (5: it ended, and is only
+ * still named), with 9 the folder it works in.
+ *
+ * It answers "none" (certain), "left" (something is, and could not be stopped) or "unsure"; then its
+ * own number, which all begun later are above; then the marked ones it may not stop.
  */
-const SCRIPT = `
+export const SCRIPT = `
 function run(argv) {
   ObjC.import("Foundation");
   ObjC.bindFunction("sandbox_check", ["int", ["int", "char *", "int", "char *", "int", "int", "int", "int", "char *"]]);
-  ObjC.bindFunction("proc_listallpids", ["int", ["void *", "int"]]);
+  ObjC.bindFunction("proc_listpids", ["int", ["unsigned int", "unsigned int", "void *", "int"]]);
+  ObjC.bindFunction("proc_pidinfo", ["int", ["int", "int", "unsigned long long", "void *", "int"]]);
+  ObjC.bindFunction("getuid", ["unsigned int", []]);
   ObjC.bindFunction("kill", ["int", ["int", "int"]]);
-  const stand = Number(argv[0]);
-  const marks = argv.slice(1);
+  const option = (name) => {
+    const found = argv.find((arg) => arg.startsWith("--" + name + "="));
+    return found === undefined ? "" : found.slice(name.length + 3);
+  };
+  const given = argv.filter((arg) => !arg.startsWith("--"));
+  const stand = Number(given[0]);
+  const marks = given.slice(1);
+  const within = option("within");
   const me = $.NSProcessInfo.processInfo.processIdentifier;
-  const most = 50000;
-  const allows = (pid, name) =>
-    $.sandbox_check(pid, "mach-lookup", 2 | 0x40000000, name, 0, 0, 0, 0, name) === 0;
-  // One with no sandbox, or a wider one, allows the second name as well.
-  const marked = (pid) =>
-    marks.some((mark) => allows(pid, mark)) && !allows(pid, marks[0] + ".not");
-  const sees = () =>
-    marks.every((mark) => allows(stand, mark)) && marked(stand) && !marked(me) && !marked(1);
   const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  const all = () => {
-    const room = $.NSMutableData.dataWithLength(4 * most);
-    const count = $.proc_listallpids(room.mutableBytes, 4 * most);
-    if (count <= 0 || count >= most) return [];
-    const text = room.subdataWithRange($.NSMakeRange(0, 4 * count)).base64EncodedStringWithOptions(0).js;
+  const values = {};
+  for (let i = 0; i < 64; i += 1) values[letters[i]] = i;
+  const bytesOf = (data, from, length) => {
+    const text = data.subdataWithRange($.NSMakeRange(from, length)).base64EncodedStringWithOptions(0).js;
     const bytes = [];
-    let bits = 0;
-    let held = 0;
-    for (const letter of text) {
-      const value = letters.indexOf(letter);
-      if (value < 0) break;
-      bits = (bits << 6) | value;
-      held += 6;
-      if (held >= 8) {
-        held -= 8;
-        bytes.push((bits >> held) & 255);
-        bits &= (1 << held) - 1;
-      }
+    for (let i = 0; i + 3 < text.length; i += 4) {
+      const held =
+        (values[text[i]] << 18) | (values[text[i + 1]] << 12) |
+        ((values[text[i + 2]] || 0) << 6) | (values[text[i + 3]] || 0);
+      bytes.push((held >> 16) & 255, (held >> 8) & 255, held & 255);
     }
+    return bytes;
+  };
+  const numberAt = (bytes, at) =>
+    bytes[at] + bytes[at + 1] * 256 + bytes[at + 2] * 65536 + bytes[at + 3] * 16777216;
+  const most = 50000;
+  const room = $.NSMutableData.dataWithLength(4 * most);
+  const serial = $.NSMutableData.dataWithLength(56);
+  const state = $.NSMutableData.dataWithLength(64);
+  const place = $.NSMutableData.dataWithLength(2352);
+  // This user's processes, the newest first, as they all were at one moment.
+  const list = () => {
+    const size = $.proc_listpids(4, $.getuid(), room.mutableBytes, 4 * most);
+    if (size <= 0 || size >= 4 * most) return [];
+    const bytes = bytesOf(room, 0, size);
     const pids = [];
-    for (let i = 0; i + 3 < bytes.length; i += 4) {
-      pids.push(bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24));
-    }
+    for (let at = 0; at + 3 < size; at += 4) pids.push(numberAt(bytes, at));
     return pids;
   };
+  // The numbers of several processes, 0 for one that is gone: read together, as reading is slow.
+  const serials = (pids) => {
+    const gathered = $.NSMutableData.data;
+    const none = $.NSMutableData.dataWithLength(56);
+    for (const pid of pids) {
+      const size = $.proc_pidinfo(pid, 17, 1, serial.mutableBytes, 56);
+      gathered.appendData(size === 56 ? serial : none);
+    }
+    const bytes = pids.length === 0 ? [] : bytesOf(gathered, 0, 56 * pids.length);
+    return pids.map((pid, i) =>
+      numberAt(bytes, 56 * i + 16) + numberAt(bytes, 56 * i + 20) * 4294967296);
+  };
+  const runs = (pid) =>
+    $.proc_pidinfo(pid, 13, 1, state.mutableBytes, 64) === 64 &&
+    numberAt(bytesOf(state, 12, 6), 0) !== 5;
+  const worksIn = (pid) => {
+    if ($.proc_pidinfo(pid, 9, 0, place.mutableBytes, 2352) <= 152) return "";
+    const bytes = bytesOf(place, 152, 1024);
+    const end = bytes.indexOf(0);
+    return String.fromCharCode(...bytes.slice(0, end < 0 ? 0 : end));
+  };
+  const mayStop = (pid) => within === "" || (worksIn(pid) + "/").startsWith(within + "/");
+  const allows = (pid, name) =>
+    $.sandbox_check(pid, "mach-lookup", 2 | 0x40000000, name, 0, 0, 0, 0, name) === 0;
+  // Refused first, and then allowed: see the top of the file. Never the other way round.
+  const refuses = (pid) => !allows(pid, "dawg-code.mark.nobody");
+  const marked = (pid) => refuses(pid) && marks.some((mark) => allows(pid, mark));
+  const same = (pid, number) => serials([pid])[0] === number;
+  // "gone" when it ended before it could answer: it may have left another.
+  const ask = (pid, number) => {
+    if (!refuses(pid)) return "other";
+    if (!marks.some((mark) => allows(pid, mark))) return runs(pid) ? "other" : "gone";
+    // Another search's stand-in has the marks too, and this besides.
+    if (pid !== stand && allows(pid, "dawg-code.mark.stands")) return "other";
+    return same(pid, number) ? "marked" : "gone";
+  };
+  const mine = serials([me])[0];
+  const stands = serials([stand])[0];
+  const told = option("since") === "now" ? stands - 1 : Number(option("since") || 0);
+  // Lower than that, and the Mac was started again since: the numbers began anew, so all are asked.
+  const since = stands > told ? told : 0;
+  const sees = () =>
+    mine > 0 && stands > 0 && ask(stand, stands) === "marked" && ask(me, mine) === "other" &&
+    marks.every((mark) => allows(stand, mark));
+  const refused = new Set();
   const end = Date.now() + ${LOOK_MS};
-  try {
+  const look = () => {
     while (!sees()) {
       if (Date.now() > end) return "unsure";
       delay(0.02);
     }
     let none = 0;
-    // Those asked about since one was last found, which are not asked again until the whole look.
-    const asked = new Set();
-    while (none < 3) {
-      if (Date.now() > end) return "left";
-      const whole = asked.size === 0;
-      const pids = all();
-      if (!pids.includes(stand) || !sees()) return "unsure";
-      let found = false;
+    let last = "unsure";
+    // Those known to be another's: asked once, as none of them can come to be the command's.
+    let known = new Set();
+    // Those that were gone when they were asked.
+    let ended = new Set();
+    while (none < 2) {
+      if (Date.now() > end) return last;
+      const pids = list();
+      if (!pids.includes(stand) || !pids.includes(me) || !sees()) return "unsure";
+      const others = new Set([stand, me]);
+      const went = new Set();
+      const unknown = [];
       for (const pid of pids) {
-        if (pid <= 1 || pid === stand || pid === me || asked.has(pid)) continue;
-        asked.add(pid);
-        if (!marked(pid)) continue;
-        // At once: one that keeps starting itself anew has left another a moment later.
-        $.kill(pid, 9);
-        found = true;
+        if (known.has(pid) || pid <= 1) others.add(pid);
+        else if (!others.has(pid)) unknown.push(pid);
       }
+      const numbers = serials(unknown);
+      let found = false;
+      for (let i = 0; i < unknown.length; i += 1) {
+        const pid = unknown[i];
+        const number = numbers[i];
+        const is = number === 0 ? "gone" : number <= since ? "other" : ask(pid, number);
+        if (is === "other") others.add(pid);
+        if (is === "gone") {
+          // Still named after it was gone once, it has long left whatever it did leave.
+          if (ended.has(pid)) others.add(pid);
+          else went.add(pid);
+        }
+        if (is !== "marked") continue;
+        found = true;
+        if (!mayStop(pid)) {
+          refused.add(pid);
+          others.add(pid);
+          continue;
+        }
+        // Asked once more, in the same order, right before.
+        if (!marked(pid) || !same(pid, number)) continue;
+        $.kill(pid, 9);
+      }
+      known = others;
+      ended = went;
       if (found) {
         none = 0;
-        continue;
+        last = "left";
+      } else if (went.size > 0) {
+        last = "unsure";
+      } else {
+        none += 1;
       }
-      asked.clear();
-      if (!whole) continue;
-      none += 1;
-      delay(0.02);
     }
     return "none";
-  } finally {
-    $.kill(stand, 9);
-  }
+  };
+  const answer = look();
+  if (ask(stand, stands) === "marked") $.kill(stand, 9);
+  return [refused.size > 0 ? "left" : answer, mine, [...refused].join(",")].join(" ");
 }
 `;
 
-/** Starts the one that stands for the marked ones, then asks; its sleep ends it whatever happens. */
+/**
+ * Starts the one that stands for the marked ones, whose sleep ends it whatever happens, then the
+ * script, which is ended should it hang: the engine may be gone by then.
+ */
 const LINE = `/usr/bin/sandbox-exec -p "$1" /bin/sleep 20 </dev/null >/dev/null 2>&1 &
 stand=$!
 script=$2
 shift 2
-exec /usr/bin/osascript -l JavaScript -e "$script" "$stand" "$@"`;
+/usr/bin/osascript -l JavaScript -e "$script" "$stand" "$@" &
+ask=$!
+(trap 'kill $!; exit' TERM; /bin/sleep 8 & wait $!; kill -9 "$ask") </dev/null >/dev/null 2>&1 &
+limit=$!
+wait "$ask"
+kill "$limit"`;
 
 /** What the stand-in may do: run, and nothing else. */
 const STAND_IN =
-  "(version 1)(deny default)(allow process-exec)(allow file-read*)(allow sysctl-read)";
+  '(version 1)(deny default)(allow process-exec)(allow file-read*)(allow sysctl-read)(allow mach-lookup (global-name "dawg-code.mark.stands"))';
 
-function helper(marks: readonly string[], outlives: boolean) {
-  return spawn("/bin/sh", ["-c", LINE, "sh", `${STAND_IN}${markRule(marks)}`, SCRIPT, ...marks], {
+/**
+ * Set by the tests alone: what does not work in this folder is never stopped, whatever its sandbox
+ * says. It can only make a search stop less.
+ */
+export const STOP_WITHIN = "DAWG_TEST_STOP_WITHIN";
+
+function start(
+  marks: readonly string[],
+  since: number | "now",
+  options: { script?: string; within?: string; outlives?: boolean } = {},
+) {
+  const { script = SCRIPT, within = process.env[STOP_WITHIN] ?? "", outlives = false } = options;
+  const args = [...marks, `--since=${since}`, `--within=${within}`];
+  return spawn("/bin/sh", ["-c", LINE, "sh", `${STAND_IN}${markRule(marks)}`, script, ...args], {
     cwd: "/",
     // Nothing of the engine's, and no home: the person's own settings and scripts change nothing.
     env: { PATH: "/usr/bin:/bin", HOME: "/var/empty", CFFIXED_USER_HOME: "/var/empty" },
     stdio: outlives ? "ignore" : ["ignore", "pipe", "ignore"],
-    detached: outlives,
+    detached: true,
   });
 }
 
-/** Marks of commands started here and not yet known to have left nothing. */
-const held = new Set<string>();
+/** Marks of commands started here and not yet known to have left nothing, with their numbers. */
+const held = new Map<string, number>();
 let exitHookInstalled = false;
 
-/** A command with this mark starts: should the engine end before it is stopped, a helper stops it. */
-export function holdMark(mark: string): void {
-  held.add(mark);
+/**
+ * A command with this mark starts, its processes above `since`: should the engine end before it is
+ * stopped, a helper stops it.
+ */
+export function holdMark(mark: string, since: number): void {
+  held.set(mark, since);
   if (exitHookInstalled || process.platform !== "darwin") return;
   exitHookInstalled = true;
   process.on("exit", () => {
     if (held.size === 0) return;
     try {
-      helper([...held], true).unref();
+      start([...held.keys()], Math.min(...held.values()), { outlives: true }).unref();
     } catch {
-      // The next start asks again.
+      // The next start looks for what was written down.
     }
   });
 }
 
+/** What a search found. */
+export interface Searched {
+  /** It is certain that nothing with the marks is left. */
+  clear: boolean;
+  /** Every process begun after this search has a higher number; 0 when it could not be told. */
+  last: number;
+  /** Marked processes that were not stopped, as they work outside the tests' folder. */
+  refused: number[];
+}
+
+const ANSWER = /^(none|left|unsure) (\d{1,15})(?: ([\d,]+))?$/;
+
 /**
- * Stops every process whose sandbox has one of these marks. True once it is certain that none is
- * left; false when that cannot be said. Never throws.
+ * Stops every process whose sandbox has one of these marks and whose number is above `since`.
+ * `"now"` with a mark nobody has yet: only whether such a search works here. Never throws.
  */
-export async function stopMarked(marks: readonly string[]): Promise<boolean> {
-  if (marks.length === 0) return true;
-  if (process.platform !== "darwin") {
+export async function stopMarked(
+  marks: readonly string[],
+  since: number | "now",
+  options: { script?: string; within?: string } = {},
+): Promise<Searched> {
+  if (marks.length === 0 || process.platform !== "darwin") {
     for (const mark of marks) held.delete(mark);
-    return true;
+    return { clear: true, last: 0, refused: [] };
   }
-  const answer = await new Promise<string>((resolve) => {
-    let said = "";
+  const said = await new Promise<string>((resolve) => {
+    let heard = "";
     try {
-      const child = helper(marks, false);
-      const timer = setTimeout(() => child.kill("SIGKILL"), WAIT_MS);
-      child.stdout?.on("data", (chunk: Buffer) => {
-        if (said.length < 100) said += chunk.toString("latin1");
-      });
-      child.once("error", () => resolve(""));
-      child.once("close", () => {
+      const child = start(marks, since, options);
+      const done = () => {
         clearTimeout(timer);
-        resolve(said.trim());
+        resolve(heard);
+      };
+      // It ends itself before this (`LINE`); should it not, nobody waits for it.
+      const timer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.unref();
+        resolve("");
+      }, WAIT_MS);
+      child.stdout?.on("data", (chunk: Buffer) => {
+        if (heard.length < 10_000) heard += chunk.toString("latin1");
       });
+      child.once("error", done);
+      child.once("close", done);
     } catch {
       resolve("");
     }
   });
-  if (answer !== "none") return false;
-  for (const mark of marks) held.delete(mark);
-  return true;
+  const answer = ANSWER.exec(said.trim());
+  if (answer === null) return { clear: false, last: 0, refused: [] };
+  const refused = (answer[3] ?? "").split(",").flatMap((pid) => (pid === "" ? [] : [Number(pid)]));
+  const clear = answer[1] === "none";
+  if (clear) for (const mark of marks) held.delete(mark);
+  return { clear, last: Number(answer[2]), refused };
 }

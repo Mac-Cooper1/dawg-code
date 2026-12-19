@@ -21,10 +21,11 @@
  * - **What happened and started no run yet** is kept in the file when the watching stops (`pending`),
  *   so a pause of the dawg, or dawg-code closing while a run works, loses none of it. Pausing the
  *   trigger itself drops it: resumed, it starts from how things are then.
- * - **What a watch command left running** is stopped before it starts again and when it stops
- *   (./trigger-command.ts). When dawg-code itself ended without stopping one (it was killed, the Mac
- *   lost power), the next one stops what is left at its first look, before any command starts.
- *   Until that is certain, none does, and Jobs says so.
+ * - **What a watch command left running** is stopped when it ends and when it stops
+ *   (./trigger-command.ts). When dawg-code itself ended without stopping one (it was killed), the
+ *   next one stops what is left at its first look, before any command starts, by what was written
+ *   down (./trigger-running.ts) and whatever the jobs files say. Until that is certain, none starts,
+ *   and Jobs says so.
  * - **What the file could not be given** (the disk is full, its lock is held) stays in memory
  *   (`#owed`) until a write takes it, tried again a minute later, and a pull request's checks count
  *   as seen only then.
@@ -66,11 +67,12 @@ import { checkedJobName, type DawgJobs } from "./jobs.ts";
 import type { DawgRecord } from "./record.ts";
 import { DawgError, type DawgStore } from "./store.ts";
 import { ChecksWatch } from "./trigger-checks.ts";
-import { CommandWatch } from "./trigger-command.ts";
+import { CommandWatch, type Search } from "./trigger-command.ts";
 import { FolderWatch } from "./trigger-folder.ts";
 import { Gate } from "./trigger-gate.ts";
 import { together } from "./trigger-happened.ts";
 import { realOrNull, type TriggerEngine, TriggerPlace } from "./trigger-place.ts";
+import { type RunningCommand, RunningCommands } from "./trigger-running.ts";
 import { JOBS, TRIGGERS } from "./words.ts";
 
 /** How long what a dawg may watch and run serves before it is asked again. */
@@ -108,7 +110,7 @@ export interface TriggersOptions {
   /** For tests: how a folder is watched. */
   watchFolder?: WatchFolder;
   /** For tests: how what watch commands left running is stopped (../sandbox/marks.ts). */
-  stopLeft?: (marks: readonly string[]) => Promise<boolean>;
+  search?: Search;
 }
 
 /** What `make` is given: the trigger as the card showed it, the name the person left, and where. */
@@ -213,15 +215,16 @@ export class DawgTriggers {
   readonly #walks = new Gate(AT_ONCE);
   readonly #lookups = new Gate(AT_ONCE);
   readonly #searches = new Gate(AT_ONCE);
-  readonly #stopLeft: (marks: readonly string[]) => Promise<boolean>;
+  readonly #search: Search;
+  readonly #running: RunningCommands;
   /**
    * What watch commands of a dawg-code that ended without stopping them left running: looked for at
-   * the first look that finds such a trigger, and again (`until`) while that is not certain.
+   * the first look, and again (`until`) while it is not certain that nothing is.
    */
   readonly #before = { clear: false, unsure: false, until: 0 };
   #lookingBefore: Promise<void> | null = null;
   /** Commands stopped here that may have left something running, and when it is looked for again. */
-  readonly #left = new Map<string, number>();
+  readonly #left = new Map<string, { command: RunningCommand; until: number }>();
   #making: Promise<unknown> = Promise.resolve();
   #settingsProblem: string | null = null;
   #closed = false;
@@ -229,8 +232,9 @@ export class DawgTriggers {
   constructor(host: TriggersHost, options: TriggersOptions = {}) {
     this.#host = host;
     this.#watchFolder = options.watchFolder;
-    const stopLeft = options.stopLeft ?? stopMarked;
-    this.#stopLeft = (marks) => this.#searches.run(() => stopLeft(marks));
+    const search = options.search ?? stopMarked;
+    this.#search = (marks, since) => this.#searches.run(() => search(marks, since));
+    this.#running = new RunningCommands(host.store.dir);
   }
 
   // The person's own client ---------------------------------------------------------------------
@@ -588,7 +592,7 @@ export class DawgTriggers {
     for (const [key, live] of this.#live) if (!on.has(key)) this.#stop(key, live);
     for (const key of this.#trouble.keys()) if (!on.has(key)) this.#trouble.delete(key);
     await this.#payOwed(now);
-    this.#search(seen, now);
+    this.#findLeft(now);
     this.#tell(seen);
   }
 
@@ -619,8 +623,8 @@ export class DawgTriggers {
     }
     if (live === undefined) {
       if (this.#closing.has(key)) return;
-      // What ran before dawg-code last ended goes first (`#search`); `#watching` says if it may not.
-      if (trigger.event.kind === "command" && !this.#before.clear) {
+      // What may still run goes first (`#findLeft`); `#watching` says when that is not certain.
+      if (trigger.event.kind === "command" && (!this.#before.clear || this.#left.has(key))) {
         this.#trouble.delete(key);
         return;
       }
@@ -644,8 +648,6 @@ export class DawgTriggers {
       };
       this.#live.set(key, live);
       this.#trouble.delete(key);
-      // A command looks for what it left itself, before it starts.
-      this.#left.delete(key);
       const { watch } = live;
       if (watch instanceof FolderWatch) {
         for (const [session, dawgId] of this.#runs) {
@@ -667,49 +669,59 @@ export class DawgTriggers {
     await live.firing;
   }
 
-  /** A watch command's mark, or (nothing given) the one all of this data root's have. */
-  #mark(dawgId?: string, id?: string): string {
+  /** What every watch command of this data root is marked with. */
+  #rootMark(): string {
     const root = this.#host.store.dir;
-    return dawgId === undefined || id === undefined
-      ? sandboxMark("watch", realOrNull(root) ?? root)
-      : sandboxMark("watch", realOrNull(root) ?? root, dawgId, id);
+    return sandboxMark("watch", realOrNull(root) ?? root);
   }
 
   /** What commands may have left running is looked for, in the background, until it is gone. */
-  #search(seen: ReadonlyMap<string, readonly TriggerRecord[]>, now: number): void {
+  #findLeft(now: number): void {
     const before = this.#before;
-    if (
-      !before.clear &&
-      this.#lookingBefore === null &&
-      now >= before.until &&
-      [...seen.values()].some((all) => all.some(({ event }) => event.kind === "command"))
-    ) {
-      // Deleted or paused since, it carries the same mark. None of this one's runs yet.
-      this.#lookingBefore = this.#stopLeft([this.#mark()])
+    if (!before.clear && this.#lookingBefore === null && now >= before.until) {
+      this.#lookingBefore = this.#findBefore()
+        .catch(() => false)
         .then((clear) => {
           before.clear = clear;
           before.unsure = !clear;
           before.until = this.#host.now() + AGAIN_MS;
-          this.#host.look();
-        })
-        .finally(() => {
           this.#lookingBefore = null;
+          if (clear) this.#host.look();
         });
     }
-    for (const [key, until] of this.#left) {
-      if (now < until || this.#live.has(key) || this.#closing.has(key)) continue;
-      const [dawgId = "", id = ""] = key.split("/");
-      const looked = this.#stopLeft([this.#mark(dawgId, id)])
-        .then((clear) => {
-          if (clear) this.#left.delete(key);
-          else this.#left.set(key, this.#host.now() + AGAIN_MS);
+    for (const [key, { command, until }] of this.#left) {
+      if (now < until || this.#closing.has(key)) continue;
+      const looked = this.#search([command.mark], command.since)
+        .then(async ({ clear }) => {
+          if (!clear) {
+            this.#left.set(key, { command, until: this.#host.now() + AGAIN_MS });
+            return;
+          }
+          this.#left.delete(key);
+          await this.#running.remove([command.mark]);
         })
+        .catch(() => {})
         .finally(() => {
           if (this.#closing.get(key) === looked) this.#closing.delete(key);
         });
-      // It starts again only after this, or it would be stopped with what it left.
       this.#closing.set(key, looked);
     }
+  }
+
+  /** What ran when dawg-code last ended, stopped; false while it is not certain that nothing does. */
+  async #findBefore(): Promise<boolean> {
+    const commands = await this.#running.read();
+    if (commands?.length === 0) return true;
+    // None of this one's runs yet. Where the file cannot be read, what all of them carry is looked for.
+    const { clear } =
+      commands === null
+        ? await this.#search([this.#rootMark()], 0)
+        : await this.#search(
+            commands.map(({ mark }) => mark),
+            Math.min(...commands.map(({ since }) => since)),
+          );
+    if (clear) await this.#running.clear().catch(() => {});
+    return clear;
   }
 
   #commands(): number {
@@ -757,9 +769,9 @@ export class DawgTriggers {
           command: event.command,
           place,
           now: () => this.#host.now(),
-          mark: this.#mark(dawgId, trigger.id),
-          rootMark: this.#mark(),
-          stopLeft: () => this.#stopLeft([this.#mark(dawgId, trigger.id)]),
+          rootMark: this.#rootMark(),
+          running: this.#running,
+          search: this.#search,
         });
       case "pull-request":
         return new ChecksWatch({
@@ -982,7 +994,10 @@ export class DawgTriggers {
     const stopped = (async () => {
       if (watch instanceof CommandWatch) {
         await watch.close(this.#closed ? CLOSING_GRACE_MS : undefined);
-        if (!watch.clear) this.#left.set(key, this.#host.now() + AGAIN_MS);
+        const command = watch.left;
+        if (command !== null) {
+          this.#left.set(key, { command, until: this.#host.now() + AGAIN_MS });
+        }
       } else await watch.close();
       // What its last look was doing ends first: it may give back what it could not write. Not
       // waited for without end, so that quitting never hangs on a disk that answers nothing.
