@@ -5,7 +5,7 @@
  * trigger, the dawg, everything, and dawg-code. Where no sandbox can run, it never runs, and says why.
  */
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { DawgJob, PermissionRequest } from "@dawg/protocol";
@@ -349,74 +349,154 @@ describe.skipIf(!sandboxRuns)("in the dawg's sandbox", () => {
     await gone(fifth);
   }, 60_000);
 
-  it("what a dawg-code that was killed left running is stopped by the next, paused or not", async () => {
+  /**
+   * Rex's watch command and the child it left, both running, of a dawg-code that was killed: one
+   * whose looks the test makes itself, and which never looks again.
+   */
+  async function killed() {
     h = await startRuns();
     await h.engine.runner.close();
     const rex = await h.make();
     const home = await homeOf(h, rex);
-    // One whose looks the test makes itself: after these it never looks again, as if it were killed.
     const { triggers } = h.newEngine().runner;
     const made = await triggers.make(rex, command(LEAVES("echo $$ > main; sleep 600")));
     await until(async () => {
       await triggers.tick();
       return existsSync(path.join(home, "main")) ? true : undefined;
     });
-    const child = await left(home, 1);
-    const main = Number(await read(path.join(home, "main")));
-    expect([alive(child), alive(main)]).toEqual([true, true]);
-
+    const pids = [await left(home, 1), Number(await read(path.join(home, "main")))];
+    expect(pids.map(alive)).toEqual([true, true]);
     const next = h.newEngine({ dawgRuns: { lookMs: 20, tickMs: 20 } });
+    return { rex, home, made, pids, next };
+  }
+  const watching = () => path.join(h.storeRoot, "dawgs", "watching.json");
+  const marksNow = async () =>
+    (
+      (
+        JSON.parse((await read(watching())) || '{"commands":[]}') as {
+          commands: { mark: string }[];
+        }
+      ).commands ?? []
+    ).map(({ mark }) => mark);
+
+  it("what a dawg-code that was killed left running is stopped by the next, paused or not", async () => {
+    const { rex, home, made, pids, next } = await killed();
+    const [mark] = await marksNow();
     await next.runner.triggers.update(rex, made.id, { paused: true });
     next.runner.start();
-    await gone(child);
-    await gone(main);
+    for (const pid of pids) await gone(pid);
+    await until(() => (existsSync(watching()) ? undefined : true), "nothing to be written down");
     expect(await lines(path.join(home, "starts"))).toBe(1);
     await next.runner.triggers.update(rex, made.id, { paused: false });
     const second = await left(home, 2);
     expect(alive(second)).toBe(true);
+    // Another mark than the last start's, so whoever still looks for that one finds none of this.
+    const marks = await marksNow();
+    expect(marks).toHaveLength(1);
+    expect(marks).not.toContain(mark);
   }, 60_000);
 
-  it("is not started again until it is certain that nothing is left, and says so", async () => {
+  it.each([
+    {
+      what: "its jobs file is damaged",
+      damage: (rex: string) => writeFile(h.of(rex, "jobs.json"), "{"),
+    },
+    {
+      what: "its dawg is gone",
+      damage: (rex: string) => rm(h.of(rex, "dawg.json")),
+    },
+    {
+      what: "what was written down is damaged too",
+      damage: async (rex: string) => {
+        await writeFile(h.of(rex, "jobs.json"), "{");
+        await writeFile(watching(), '{ "version": 1, "commands": [');
+      },
+    },
+  ])(
+    "and so it is when $what",
+    async ({ damage }) => {
+      const { rex, pids, next } = await killed();
+      await damage(rex);
+      next.runner.start();
+      for (const pid of pids) await gone(pid);
+      await until(() => (existsSync(watching()) ? undefined : true), "nothing to be written down");
+    },
+    60_000,
+  );
+
+  it("is not started until it is certain that nothing is left, and says so", async () => {
     let certain = false;
-    const looked: string[][] = [];
+    const looked: (readonly string[])[] = [];
     h = await startRuns({
-      stopLeft: async (marks) => {
-        looked.push([...marks]);
-        return certain;
+      search: async (marks) => {
+        looked.push(marks);
+        return { clear: certain, last: certain ? 1 : 0 };
       },
     });
     const rex = await h.make();
     const home = await homeOf(h, rex);
     const { triggers } = h.engine.runner;
-    const made = await triggers.make(rex, command("echo x >> starts; exit 1"));
+    const made = await triggers.make(
+      rex,
+      command("echo x >> starts; while [ ! -e end ]; do sleep 0.02; done; exit 1"),
+    );
     const starts = () => lines(path.join(home, "starts"));
-    const says = (job: DawgJob) => job.trigger?.why === TRIGGERS.leftRunning;
-    // At the first look after a launch: what ran before may still.
-    expect((await watched(h, rex, says)).trigger?.watching).toBe(false);
-    expect(await starts()).toBe(0);
-    // It is looked for again a minute later, not at every look.
+    const says = (why: string) => (job: DawgJob) => job.trigger?.why === why;
+    // Where this Mac cannot say what a command started, none is.
+    const first = await watched(h, rex, says(TRIGGERS.cannotFind));
+    expect(first.trigger?.watching).toBe(false);
+    // It is asked again a minute later, not at every look.
     const times = looked.length;
     for (let i = 0; i < 5; i += 1) await h.engine.runner.look();
     expect(looked).toHaveLength(times);
+    expect(await starts()).toBe(0);
     certain = true;
     h.advanceClock(60_000);
     await until(async () => ((await starts()) === 1 ? true : undefined), "the first start");
+    const [mark] = await marksNow();
+    expect(mark).toBeDefined();
 
-    await watched(h, rex, (job) => job.trigger?.why?.includes("exit code 1") === true);
+    // It ends, and something of it may still run.
     certain = false;
-    h.advanceClock(WAITS_MS[0]);
-    await watched(h, rex, says);
+    await writeFile(path.join(home, "end"), "");
+    await watched(h, rex, says(TRIGGERS.leftRunning));
     h.advanceClock(60_000);
-    await h.engine.runner.look();
-    await watched(h, rex, says);
-    expect(await starts()).toBe(1);
-    // Paused, it still says so, until it is certain.
+    const again = looked.length;
+    await until(() => (looked.length > again ? true : undefined), "another search");
+    expect(looked.at(-1)).toEqual([mark]);
+    await watched(h, rex, says(TRIGGERS.leftRunning));
+    // Paused, it still says so, and it stays written down, until it is certain.
     await triggers.update(rex, made.id, { paused: true });
-    await watched(h, rex, (job) => job.paused && says(job));
+    await watched(h, rex, (job) => job.paused && says(TRIGGERS.leftRunning)(job));
+    expect(await marksNow()).toEqual([mark]);
     certain = true;
     h.advanceClock(60_000);
     await watched(h, rex, (job) => job.paused && job.trigger?.why === null);
+    await until(() => (existsSync(watching()) ? undefined : true), "nothing to be written down");
     expect(await starts()).toBe(1);
+  }, 60_000);
+
+  it("does not start when its mark cannot be written down", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    const home = await homeOf(h, rex);
+    // A folder in its place, which no file replaces; made once the first look found nothing there.
+    await h.engine.runner.look();
+    await until(async () => {
+      await h.engine.runner.look();
+      return mkdir(watching()).then(
+        () => true,
+        () => undefined,
+      );
+    });
+    await h.engine.runner.triggers.make(rex, command("echo x >> starts; sleep 600"));
+    const job = await watched(
+      h,
+      rex,
+      (one) => one.trigger?.why?.includes("could not start") === true,
+    );
+    expect(job.trigger?.why).toContain("watching.json");
+    expect(await lines(path.join(home, "starts"))).toBe(0);
   }, 60_000);
 
   it("one that never stops printing makes one run at a time, and is read only so fast", async () => {

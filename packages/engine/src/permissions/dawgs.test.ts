@@ -24,6 +24,8 @@ const RECORDS = [
   `${REX}/jobs.json.lock`,
   `${DAWGS}/ABOUT.md`,
   `${DAWGS}/host.lock`,
+  // Milestone 18: which watch commands run.
+  `${DAWGS}/watching.json`,
   `${DAWGS}/groups/g-7k2m9x4q/group.json`,
 ];
 /** The folders that hold them, as entries: one moved into place is a whole dawg. */

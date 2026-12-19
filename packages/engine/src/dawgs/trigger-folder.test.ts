@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   ASKED_PER_LOOK,
+  FOLDER_LONGEST_MS,
   FOLDER_MOST_MS,
   FOLDER_QUIET_MS,
   FolderWatch,
@@ -120,6 +121,62 @@ describe("a watched folder", () => {
     watch.look(now);
     await watch.ready();
     expect(watch.take()?.lines).toEqual(["added: theirs.md"]);
+  });
+});
+
+describe("one very large change", () => {
+  /** A folder that many files came into at once, named by the test's own watcher. */
+  async function flooded(files: number) {
+    const dir = await folder();
+    let say: (name: string | null) => void = () => {};
+    const at = new FolderWatch({
+      folder: dir,
+      hides: () => false,
+      ownWrites: false,
+      watch: (_folder, listener) => {
+        say = listener;
+        return { close: () => {} };
+      },
+    });
+    watch = at;
+    await at.ready();
+    for (let i = 0; i < files; i += 100) {
+      await Promise.all(
+        Array.from({ length: Math.min(100, files - i) }, (_, n) =>
+          writeFile(path.join(dir, `${i + n}.md`), "x"),
+        ),
+      );
+    }
+    say(null);
+    return at;
+  }
+
+  it("is one run, told of all of it, though it takes long to ask about each", async () => {
+    const at = await flooded(3_000);
+    let now = 1_000_000;
+    const runs: { lines: number; more: number }[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      now += 10_000;
+      at.look(now);
+      await at.ready();
+      const happened = at.settled(now) ? at.take() : null;
+      if (happened !== null) runs.push({ lines: happened.lines.length, more: happened.more });
+    }
+    expect(runs).toEqual([{ lines: 40, more: 2_960 }]);
+  });
+
+  it("does not wait for ever", async () => {
+    const at = await flooded(3_000);
+    const began = 1_000_000;
+    let now = began;
+    at.look(now);
+    await at.ready();
+    now += FOLDER_MOST_MS;
+    at.look(now);
+    await at.ready();
+    expect(at.settled(now)).toBe(false);
+    now = began + FOLDER_LONGEST_MS;
+    expect(at.settled(now)).toBe(true);
   });
 });
 

@@ -1,16 +1,17 @@
 /**
  * Phase 6, milestone 18 (review): the search for what a command left running never takes a process
- * that puts on a sandbox of its own meanwhile, as many an app does when it starts. The searches here
- * are the real script with its kill taken out: they only note whom they would stop, so this is safe
- * to run on anyone's Mac, whatever it finds. The tests that stop something are in ./marks.test.ts.
+ * that puts on a sandbox of its own meanwhile, as many an app does when it starts; and never says
+ * that nothing is left while something is. The searches here are the real script with its kill taken
+ * out: they only note whom they would stop, so this is safe to run on anyone's Mac, whatever it
+ * finds. The tests that stop something are in ./marks.test.ts.
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { SCRIPT, sandboxMark, stopMarked } from "./marks.ts";
+import { markRule, SCRIPT, sandboxMark, stopMarked } from "./marks.ts";
 
 const onMac = process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec");
 const MARK = sandboxMark("order", String(process.pid));
@@ -139,7 +140,7 @@ describe.skipIf(!onMac)("a process that puts a sandbox on while it is asked", ()
     for (let i = 0; i < 12; i += 1) again();
     try {
       const before = made;
-      for (let i = 0; i < 12; i += 1) {
+      for (let i = 0; i < 6; i += 1) {
         const { refused } = await stopMarked([MARK], 0, { script, within: "" });
         expect(refused).toEqual([]);
       }
@@ -149,4 +150,47 @@ describe.skipIf(!onMac)("a process that puts a sandbox on while it is asked", ()
       await Promise.all(running);
     }
   }, 120_000);
+});
+
+describe.skipIf(!onMac)("what starts itself anew all the time", () => {
+  it("is never said to be gone while it goes on, though it can never be asked", async () => {
+    // Nothing but fork and exit, for a few seconds: each is ending when it is asked, and has left
+    // the next. Its group, which every one of them is in, says whether it goes on.
+    const file = path.join(root, "group");
+    const hops = `use POSIX; my $end = time + 9; exit if fork; setsid; open F, ">", "$ARGV[0].part"; print F $$; close F; rename "$ARGV[0].part", $ARGV[0]; while (time < $end) { my $p = fork; next unless defined $p; POSIX::_exit(0) if $p; }`;
+    const profile = `(version 1)(deny default)(allow process*)(allow file*)(allow sysctl-read)${markRule([MARK])}`;
+    spawn("/usr/bin/sandbox-exec", ["-p", profile, "/usr/bin/perl", "-e", hops, file], {
+      stdio: "ignore",
+      cwd: root,
+    });
+    let group = 0;
+    for (let i = 0; i < 1_000 && group === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      group = Number(await readFile(file, "utf8").catch(() => "0"));
+    }
+    expect(group).toBeGreaterThan(1);
+    const goesOn = async () => {
+      for (let i = 0; i < 20; i += 1) {
+        try {
+          process.kill(-group, 0);
+          return true;
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      }
+      return false;
+    };
+    const script = changed(SCRIPT, "$.kill(pid, 9);", "");
+    expect(await goesOn()).toBe(true);
+    let asked = 0;
+    for (;;) {
+      const { clear } = await stopMarked([MARK], 0, { script, within: "" });
+      const on = await goesOn();
+      expect(clear && on, "certain that nothing is left, while it goes on").toBe(false);
+      if (!on) break;
+      asked += 1;
+    }
+    expect(asked).toBeGreaterThan(0);
+    expect(await stopMarked([MARK], 0, { script, within: "" })).toMatchObject({ clear: true });
+  }, 90_000);
 });

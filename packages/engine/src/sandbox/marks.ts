@@ -19,13 +19,14 @@
  *   process with no sandbox is allowed everything, and may put one on at any moment: asked for the
  *   mark first, it would seem to have it. A sandbox once on is never widened or taken off, so one
  *   that refused the first and then allows the mark has the mark in it. Both are asked again right
- *   before the kill, and it must still be the process that was listed, by the system's own number
- *   for it, which no other ever gets.
+ *   before the kill: a process that is just ending has lost its sandbox, and refuses nothing the
+ *   second time. And it must still be the process that was listed, by the system's own number for
+ *   it, which no other ever gets.
  * - **Who is asked at all:** processes of this user that began after the command did. One that was
  *   there before cannot be of it. The order is that of the same numbers, which only ever grow, so a
  *   clock set back changes nothing.
  * - **What proves that nothing is left:** one list of the processes, taken in one piece, of which
- *   every one was still there when it was asked, and none is the command's. Whatever the command
+ *   every one still ran after it was asked, and none is the command's. Whatever the command
  *   left has at every moment at least one process. One that keeps starting itself anew and leaving
  *   is gone each time it is asked, so then nothing is certain, and that is the answer.
  * - **Never trusted blindly.** Beside it runs a process that carries the marks, which must be found
@@ -70,7 +71,7 @@ export function markRule(marks: readonly string[]): string {
  * the question out of the sandbox's log, which is read for what commands were refused. A process that
  * is not there is refused everything. `proc_listpids` with 4 lists a user's processes in one piece;
  * `proc_pidinfo` with 17 gives the number of a process, with 13 its state (5: it ended, and is only
- * still named), with 9 the folder it works in.
+ * still named) and its flags (4: it is ending), with 9 the folder it works in.
  *
  * It answers "none" (certain), "left" (something is, and could not be stopped) or "unsure"; then its
  * own number, which all begun later are above; then the marked ones it may not stop.
@@ -79,8 +80,9 @@ export const SCRIPT = `
 function run(argv) {
   ObjC.import("Foundation");
   ObjC.bindFunction("sandbox_check", ["int", ["int", "char *", "int", "char *", "int", "int", "int", "int", "char *"]]);
-  ObjC.bindFunction("proc_listpids", ["int", ["unsigned int", "unsigned int", "void *", "int"]]);
-  ObjC.bindFunction("proc_pidinfo", ["int", ["int", "int", "unsigned long long", "void *", "int"]]);
+  ObjC.bindFunction("proc_listpids", ["int", ["unsigned int", "unsigned int", "unsigned long long", "int"]]);
+  ObjC.bindFunction("proc_pidinfo", ["int", ["int", "int", "unsigned long long", "unsigned long long", "int"]]);
+  ObjC.bindFunction("memmove", ["unsigned long long", ["void *", "void *", "unsigned long"]]);
   ObjC.bindFunction("getuid", ["unsigned int", []]);
   ObjC.bindFunction("kill", ["int", ["int", "int"]]);
   const option = (name) => {
@@ -109,37 +111,53 @@ function run(argv) {
   const numberAt = (bytes, at) =>
     bytes[at] + bytes[at + 1] * 256 + bytes[at + 2] * 65536 + bytes[at + 3] * 16777216;
   const most = 50000;
-  const room = $.NSMutableData.dataWithLength(4 * most);
-  const serial = $.NSMutableData.dataWithLength(56);
-  const state = $.NSMutableData.dataWithLength(64);
-  const place = $.NSMutableData.dataWithLength(2352);
+  // Room to be written to, with its address as a number: memmove of nothing gives it.
+  const space = (size) => {
+    const data = $.NSMutableData.dataWithLength(size);
+    return { data, at: Number($.memmove(data.mutableBytes, data.mutableBytes, 0)) };
+  };
+  const room = space(4 * most);
+  const several = 1000;
+  const serials = space(56 * several);
+  const state = space(64);
+  const place = space(2352);
+  const user = $.getuid();
   // This user's processes, the newest first, as they all were at one moment.
   const list = () => {
-    const size = $.proc_listpids(4, $.getuid(), room.mutableBytes, 4 * most);
+    const size = $.proc_listpids(4, user, room.at, 4 * most);
     if (size <= 0 || size >= 4 * most) return [];
-    const bytes = bytesOf(room, 0, size);
+    const bytes = bytesOf(room.data, 0, size);
     const pids = [];
     for (let at = 0; at + 3 < size; at += 4) pids.push(numberAt(bytes, at));
     return pids;
   };
-  // The numbers of several processes, 0 for one that is gone: read together, as reading is slow.
-  const serials = (pids) => {
-    const gathered = $.NSMutableData.data;
-    const none = $.NSMutableData.dataWithLength(56);
-    for (const pid of pids) {
-      const size = $.proc_pidinfo(pid, 17, 1, serial.mutableBytes, 56);
-      gathered.appendData(size === 56 ? serial : none);
+  // The numbers of several processes, which no other ever gets; 0 for one that is gone. Read from
+  // the room all together, since that is what takes long.
+  const numbersOf = (pids) => {
+    const numbers = [];
+    for (let from = 0; from < pids.length; from += several) {
+      const some = pids.slice(from, from + several);
+      const there = some.map(
+        (pid, i) => $.proc_pidinfo(pid, 17, 1, serials.at + 56 * i, 56) === 56,
+      );
+      const bytes = bytesOf(serials.data, 0, 56 * some.length);
+      some.forEach((pid, i) => {
+        const at = 56 * i + 16;
+        numbers.push(there[i] ? numberAt(bytes, at) + numberAt(bytes, at + 4) * 4294967296 : 0);
+      });
     }
-    const bytes = pids.length === 0 ? [] : bytesOf(gathered, 0, 56 * pids.length);
-    return pids.map((pid, i) =>
-      numberAt(bytes, 56 * i + 16) + numberAt(bytes, 56 * i + 20) * 4294967296);
+    return numbers;
   };
-  const runs = (pid) =>
-    $.proc_pidinfo(pid, 13, 1, state.mutableBytes, 64) === 64 &&
-    numberAt(bytesOf(state, 12, 6), 0) !== 5;
+  const numberOf = (pid) => numbersOf([pid])[0];
+  // There, and neither ended nor about to: one that is ending has lost its sandbox already.
+  const runs = (pid) => {
+    if ($.proc_pidinfo(pid, 13, 1, state.at, 64) !== 64) return false;
+    const bytes = bytesOf(state.data, 12, 24);
+    return numberAt(bytes, 0) !== 5 && (bytes[20] & 4) === 0;
+  };
   const worksIn = (pid) => {
-    if ($.proc_pidinfo(pid, 9, 0, place.mutableBytes, 2352) <= 152) return "";
-    const bytes = bytesOf(place, 152, 1024);
+    if ($.proc_pidinfo(pid, 9, 0, place.at, 2352) <= 152) return "";
+    const bytes = bytesOf(place.data, 152, 1024);
     const end = bytes.indexOf(0);
     return String.fromCharCode(...bytes.slice(0, end < 0 ? 0 : end));
   };
@@ -149,17 +167,17 @@ function run(argv) {
   // Refused first, and then allowed: see the top of the file. Never the other way round.
   const refuses = (pid) => !allows(pid, "dawg-code.mark.nobody");
   const marked = (pid) => refuses(pid) && marks.some((mark) => allows(pid, mark));
-  const same = (pid, number) => serials([pid])[0] === number;
-  // "gone" when it ended before it could answer: it may have left another.
+  const same = (pid, number) => numberOf(pid) === number;
+  // "gone" when it ended, or was ending, before its answer was known: it may have left another, and
+  // what it answered then says nothing. So whether it runs is looked at after it was asked.
   const ask = (pid, number) => {
-    if (!refuses(pid)) return "other";
-    if (!marks.some((mark) => allows(pid, mark))) return runs(pid) ? "other" : "gone";
+    if (!marked(pid)) return runs(pid) ? "other" : "gone";
     // Another search's stand-in has the marks too, and this besides.
     if (pid !== stand && allows(pid, "dawg-code.mark.stands")) return "other";
     return same(pid, number) ? "marked" : "gone";
   };
-  const mine = serials([me])[0];
-  const stands = serials([stand])[0];
+  const mine = numberOf(me);
+  const stands = numberOf(stand);
   const told = option("since") === "now" ? stands - 1 : Number(option("since") || 0);
   // Lower than that, and the Mac was started again since: the numbers began anew, so all are asked.
   const since = stands > told ? told : 0;
@@ -182,19 +200,19 @@ function run(argv) {
     while (none < 2) {
       if (Date.now() > end) return last;
       const pids = list();
-      if (!pids.includes(stand) || !pids.includes(me) || !sees()) return "unsure";
       const others = new Set([stand, me]);
       const went = new Set();
       const unknown = [];
       for (const pid of pids) {
-        if (known.has(pid) || pid <= 1) others.add(pid);
+        if (pid <= 1 || known.has(pid)) others.add(pid);
         else if (!others.has(pid)) unknown.push(pid);
       }
-      const numbers = serials(unknown);
+      const numbers = numbersOf(unknown);
       let found = false;
       for (let i = 0; i < unknown.length; i += 1) {
         const pid = unknown[i];
         const number = numbers[i];
+        // One that was there before the command is not even asked.
         const is = number === 0 ? "gone" : number <= since ? "other" : ask(pid, number);
         if (is === "other") others.add(pid);
         if (is === "gone") {
@@ -204,13 +222,14 @@ function run(argv) {
         }
         if (is !== "marked") continue;
         found = true;
-        if (!mayStop(pid)) {
+        const may = mayStop(pid);
+        // Asked once more, in the same order, right before.
+        if (!marked(pid) || !same(pid, number)) continue;
+        if (!may) {
           refused.add(pid);
           others.add(pid);
           continue;
         }
-        // Asked once more, in the same order, right before.
-        if (!marked(pid) || !same(pid, number)) continue;
         $.kill(pid, 9);
       }
       known = others;
@@ -221,6 +240,8 @@ function run(argv) {
       } else if (went.size > 0) {
         last = "unsure";
       } else {
+        // Were the list not whole, or the answers not to be trusted, these two would show it.
+        if (!pids.includes(stand) || !pids.includes(me) || !sees()) return "unsure";
         none += 1;
       }
     }
