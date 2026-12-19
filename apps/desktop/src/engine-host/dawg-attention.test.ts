@@ -162,45 +162,55 @@ describe("what a run's end says", () => {
   });
 });
 
+/** The real engine as the app has it, main granting a model whose replies `answer` gives. */
+function realEngine(
+  folder: string,
+  sent: HostToMain[],
+  answer: (messages: string) => ModelReply,
+): RealHostedEngine {
+  const made = createRealEngine({
+    dataRoot: path.join(folder, "data"),
+    homeDir: folder,
+    ripgrepPath: null,
+    send: (message) => {
+      sent.push(message);
+      if (message.type !== "model-request") return;
+      // Main grants a model, as it does in the app.
+      queueMicrotask(() =>
+        made.receive({
+          type: "model-grant",
+          requestId: message.requestId,
+          grant: {
+            modelId: "remote:1f3a9c/served-name",
+            endpoint: {
+              kind: "remote",
+              baseUrl: "http://127.0.0.1:9/v1",
+              model: "served-name",
+              contextWindow: 32_768,
+              capabilities: { tools: true, vision: false, reasoning: false, cacheControl: false },
+            },
+            generation: 1,
+          },
+        }),
+      );
+    },
+    log: () => {},
+    createClient: (endpoint): ModelClient => ({
+      endpoint,
+      async *stream(request) {
+        yield { type: "finished", reply: answer(JSON.stringify(request.messages)) };
+      },
+      countTokens: async () => null,
+    }),
+  });
+  return made;
+}
+
 describe("with no window, on the real engine", () => {
   it("tells main a run finished, naming the dawg and nothing the model wrote", async () => {
     root = await mkdtemp(path.join(tmpdir(), "dawg-attention-"));
     const sent: HostToMain[] = [];
-    hosted = createRealEngine({
-      dataRoot: path.join(root, "data"),
-      homeDir: root,
-      ripgrepPath: null,
-      send: (message) => {
-        sent.push(message);
-        if (message.type !== "model-request") return;
-        // Main grants a model, as it does in the app.
-        queueMicrotask(() =>
-          hosted?.receive({
-            type: "model-grant",
-            requestId: message.requestId,
-            grant: {
-              modelId: "remote:1f3a9c/served-name",
-              endpoint: {
-                kind: "remote",
-                baseUrl: "http://127.0.0.1:9/v1",
-                model: "served-name",
-                contextWindow: 32_768,
-                capabilities: { tools: true, vision: false, reasoning: false, cacheControl: false },
-              },
-              generation: 1,
-            },
-          }),
-        );
-      },
-      log: () => {},
-      createClient: (endpoint): ModelClient => ({
-        endpoint,
-        async *stream() {
-          yield { type: "finished", reply: reply(SECRET_ANSWER) };
-        },
-        countTokens: async () => null,
-      }),
-    });
+    hosted = realEngine(root, sent, () => reply(SECRET_ANSWER));
     const engine = hosted.engine;
     const { record } = await engine.dawgs.store.create({
       name: "Rex",
@@ -234,6 +244,67 @@ describe("with no window, on the real engine", () => {
     // The run did answer: its report has the model's words, which stayed out of the notice.
     const [line] = await engine.runner.runs(record.id);
     expect(line?.report?.answer).toBe(SECRET_ANSWER);
+  });
+});
+
+describe("a job's run that hands work on (milestones 14 and 15), on the real engine", () => {
+  it("counts while its first handoff waits, and each run's end is told by what it was", async () => {
+    root = await mkdtemp(path.join(tmpdir(), "dawg-attention-"));
+    const sent: HostToMain[] = [];
+    const handoff = { to: "scout", message: SECRET_PROMPT, wait: false };
+    let handed = false;
+    hosted = realEngine(root, sent, (messages) => {
+      if (handed || !messages.includes("You are Rex (@rex)")) return reply(SECRET_ANSWER);
+      handed = true;
+      return {
+        ...reply(""),
+        toolCalls: [{ id: "call-1", name: "DawgSend", arguments: JSON.stringify(handoff) }],
+        finishReason: "tool_calls",
+      };
+    });
+    const { engine } = hosted;
+    const { store } = engine.dawgs;
+    const rex = (await store.create({ name: "Rex", role: "Lead", description: "Splits." })).record;
+    const scout = (await store.create({ name: "Scout", role: "Scout", description: "Finds." }))
+      .record;
+    attention = watchDawgs({
+      connect: (transport) => hosted?.connect(transport),
+      send: (message) => sent.push(message),
+      log: () => {},
+    });
+    await attention.ready;
+    const job = await engine.runner.jobs.make(rex.id, {
+      name: "Release watch",
+      cron: "0 9 * * *",
+      prompt: SECRET_PROMPT,
+      recurring: true,
+      mode: "default",
+      sessionId: "s-chat",
+      replaces: null,
+    });
+    const run = await engine.runner.jobs.runNow(rex.id, job.id);
+    const counted = () => sent.filter((m) => m.type === "dawg-attention").at(-1)?.count;
+    const titles = () =>
+      sent.flatMap((m) => (m.type === "dawg-notice" ? [[m.dawgId, m.reason, m.title]] : []));
+    // The job's run asks to hand work to Scout for the first time: the badge has it, with a notice.
+    await vi.waitFor(() => expect(counted()).toBe(1), { timeout: 20_000 });
+    await vi.waitFor(() => expect(titles()).toEqual([[rex.id, "needs-you", "Rex needs you"]]));
+    const waiting = (await engine.runner.runs(rex.id)).find((r) => r.runId === run.runId);
+    const session = engine.runner.session(waiting?.sessionId as string);
+    const [asked] = session?.snapshot().pending ?? [];
+    if (asked?.kind !== "permission") throw new Error("no card");
+    session?.respondPermission(asked.request.requestId, { behavior: "allow", scope: "once" });
+
+    await vi.waitFor(() => expect(titles()).toHaveLength(3), { timeout: 20_000 });
+    expect(titles()).toEqual(
+      expect.arrayContaining([
+        [rex.id, "finished", "Rex finished: Release watch"],
+        [scout.id, "finished", "Scout finished: work from Rex"],
+      ]),
+    );
+    await vi.waitFor(() => expect(counted()).toBe(0));
+    const told = JSON.stringify(sent.filter(({ type }) => type.startsWith("dawg-")));
+    expect(told).not.toMatch(/ZEBRA|OCELOT/);
   });
 });
 
