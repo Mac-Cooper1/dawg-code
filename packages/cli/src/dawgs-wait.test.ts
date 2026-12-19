@@ -39,9 +39,9 @@ async function start(): Promise<void> {
   rex = (await desk.store.create(input)).record;
 }
 
-/** Starts a dawg-code that runs the dawgs' work, an ask in a run waiting a second. */
+/** Starts a dawg-code that runs the dawgs' work, an ask in a run waiting a few seconds. */
 async function openHost(): Promise<void> {
-  const child = spawn(process.execPath, [HOST, h.mock.baseUrl, "1000"], {
+  const child = spawn(process.execPath, [HOST, h.mock.baseUrl, "4000"], {
     cwd: h.project,
     env: h.env,
     stdio: ["ignore", "pipe", "inherit"],
@@ -173,6 +173,10 @@ describe.each([
         expect(run.stderr()).toContain(
           hosted ? "dawg-code runs it (process" : "Rex works on it here. Ctrl-C stops it.",
         );
+        if (hosted && ending.outcome === "needs-you") {
+          // While it waited, where to answer it. A run here waits for nobody.
+          expect(run.stderr()).toContain("Rex needs you: allow something. Answer it in dawg-code");
+        } else expect(run.stderr()).not.toContain("Answer it in dawg-code");
         const about = { outcome: ending.outcome, run: { runId: last?.runId } };
         if (format === "text") {
           expect(run.stdout()).toBe(ending.answer === "" ? "" : `${ending.answer}\n`);

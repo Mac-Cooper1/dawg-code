@@ -429,6 +429,18 @@ describe("group chats", () => {
   });
 });
 
+describe("a dawg's pause", () => {
+  it("is put on and taken off", async () => {
+    expect(await good("pause", "@biscuit")).toContain("Paused Biscuit: nothing starts by itself");
+    expect((await desk.store.get(ids.biscuit)).record.paused).toBe(true);
+    expect(await good("list")).toContain("@biscuit  Biscuit, Researcher, paused");
+    expect(await good("send", "biscuit", "Later.")).toContain("it runs once you resume it");
+    const { dawg } = await json<{ dawg: { paused: boolean } }>("resume", "biscuit");
+    expect(dawg.paused).toBe(false);
+    expect((await desk.store.get(ids.biscuit)).record.paused).toBe(false);
+  });
+});
+
 describe("a dawg's own limits", () => {
   it("are set with edit, shown, and put back to the default", async () => {
     const changed = await good(

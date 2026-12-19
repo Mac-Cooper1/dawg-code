@@ -62,7 +62,8 @@ list is taken in the same step as the connection joins, and events wait until th
 `session.*` method then works on it (`../dawgs/chats.ts`). Its snapshot's `commands` leave out what
 only a project has (`/init`, `/output-style`, `/statusline`), and `/resume` and `/memory` are the
 dawg's (`../dawgs/chat-commands.ts`). `session.setMode` on a chat changes the dawg's mode, so every
-connection with one of its chats open gets `session.updated`. `dawg.delete` closes the dawg's chats
+connection with one of its chats open gets `session.updated`; with `forSession` (milestone 19) it is
+that chat's alone (`runtime.takeOwnMode`). `dawg.delete` closes the dawg's chats
 first: their connections get `session.deleted`. Milestone 9: `permission.respond` checks a yes to a dawg's
 proposal (`PermissionRequest.dawg`, `.dawgEdit`) before the chat gets it, as `dawg.create` checks
 its own: a refused field is `InvalidParams` with `data.field` and the card stays open

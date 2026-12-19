@@ -15,6 +15,8 @@ dawg dawgs <command>             make, list, change and delete dawgs
 dawg dawgs chat <handle>         talk with a dawg
 dawg dawgs grant <handle> ...    let a dawg read a folder, reach a host or use an MCP server
 dawg dawgs send <handle> <text>  leave a message a dawg works on with nobody watching
+dawg dawgs runs | log | jobs     what the dawgs did by themselves, one run whole, and their jobs
+dawg dawgs groups [command]      the group chats: list, show, make, change and delete
 dawg auto-mode <command>         show, review and reset auto mode's rules
 ```
 
@@ -181,7 +183,8 @@ the output, as the protocol reads objects.
 | 0 | The turn completed (or the command answered) |
 | 1 | A model or engine error: endpoint unreachable, the model failed, the turn ended in error; or a dawg's chat stopped at a question only the person may answer |
 | 2 | Bad usage: unknown or conflicting flags, no prompt, no model configured, unknown session, a refused mode |
-| 3 | The turn stopped at the `--max-turns` limit |
+| 3 | The turn stopped at the `--max-turns` limit; or, with `dawg dawgs send --wait`, the run stopped at one of its limits |
+| 4 | `dawg dawgs send --wait` alone: the dawg finished, and something of it needs you |
 | 129 | The terminal closed (SIGHUP) |
 | 130 | Interrupted by SIGINT (Ctrl+C) |
 | 143 | Stopped by SIGTERM |
@@ -375,23 +378,26 @@ needs.
 
 Dawgs (Phase 6 spec): long-lived helpers, each with a name, a role and instructions of its own. They
 are kept under `$DAWG_HOME/dawgs`, and an open app sees a change within about a second. No engine is
-started: the commands use the engine's store directly (`packages/engine/src/dawgs`).
+started, but for `chat` and for `send --wait` with no dawg-code open: the commands use the engine's
+stores directly (`packages/engine/src/dawgs`, `desk.ts` first).
 
 | Command | Does |
 | --- | --- |
-| `list` | Every dawg: its handle, name, role and state, and its description. Then any that cannot be used, with why |
-| `show <handle>` | One dawg, with its instructions |
+| `list` | Every dawg: its handle, name, role and state, and its description. Then any that cannot be used, with why. The state is what its files tell: a chat at work in another process is not seen |
+| `show <handle>` | One dawg, with its limits and its instructions |
 | `new <name>` | Makes one, from `--role` and `--description`, or `--from` a starting role (`lead`, `researcher`, `writer`, `reviewer`, `planner`, `builder`) or a dawg to copy. `--handle` and `--instructions <file or ->` are optional |
-| `edit <handle>` | Changes `--name`, `--role`, `--description`, `--handle` or `--instructions` |
+| `edit <handle>` | Changes `--name`, `--role`, `--description`, `--handle` or `--instructions`; or a limit of its own: `--run-minutes`, `--run-tokens`, `--day-minutes`, `--day-runs` (whole numbers) and `--disk` (`500MB`, `20GB`). `default` puts a limit back to the Dawgs settings' |
 | `rm <handle>` | Says what goes, asks, and deletes the dawg's whole folder |
+| `pause <handle>`, `resume <handle>` | Paused, nothing of it starts by itself and no teammate can hand it work; a chat with it works on |
 | `export <handle> [folder]` | Writes the dawg's record and instructions as a folder, `./<handle>` when none is given (milestone 9). Never its memory, chats, home or grants |
 | `import <folder>` | Shows the dawg an export holds, whole and written out, and asks before making it. It starts in `default` mode with nothing granted. `--handle` and `--name` stand in for its own (a taken handle is refused); `-y` (`--yes`) makes it without asking |
 
 A handle works as `rex` or `@rex`, and so does a dawg's id. With `--from`, a bare word that is both a
 starting role and a handle means the starting role. In a terminal `new` asks for what is missing and
 `rm` asks first; with nobody to ask, what is missing is bad usage and `rm` needs `-y` (`--yes`). With
-`--json` every command prints one JSON value (the protocol's shapes) and asks nothing. `list` and
-`show` write nothing, not even the data root. What another process wrote (instructions, the data
+`--json` every command prints one JSON value (the protocol's shapes) and asks nothing. Commands that
+list or show (`list`, `show`, `runs`, `log`, `jobs`, `groups`, `groups show`, `grant <handle>`) write
+nothing, not even the data root. What another process wrote (instructions, the data
 root's path) reaches the terminal with control and invisible characters written out: as `\u{…}` in
 text, as `\u` escapes in JSON. Answers typed or pasted ahead of their questions are kept. A model
 that runs `dawg dawgs` to change a dawg is asked about every time, whatever rule or mode it has
@@ -410,8 +416,58 @@ while the app is open (with a window or without), makes it a run: a session of t
 line of the dawg's `activity.jsonl`. Words after the handle are the message; `-` reads it from
 standard input (at most 20,000 characters). `--json` prints the run (`DawgRunInfo`). The message is
 not the person's word to the dawg: it approves nothing, and nothing it mentions is read. A paused
-dawg, or "Pause all", keeps it waiting, and the command says so. `--wait`, which waits for the
-report, is milestone 19's. Exit codes as `dawg dawgs`.
+dawg, or "Pause all", keeps it waiting, and the command says so. Exit codes as `dawg dawgs`.
+
+`--wait` (milestone 19) waits for the run to end and prints its report, in `-p`'s output formats:
+
+- `--output-format text` (default): the dawg's last message on standard output, and the rest of the
+  report on standard error (how it ended and why, the work, files changed, what was remembered, what
+  nobody answered, what did not run).
+- `json` (or `--json`): one object with `-p`'s fields (`type`, `subtype`, `result`, `stopReason`,
+  `isError`, `error`, `sessionId`, `turnId`, `numRequests`, `durationMs`, `usage`) and the run's own:
+  `outcome` (finished, needs-you, failed, limit, stopped), `limit`, and `run`, the whole
+  `DawgRunInfo` with its report.
+- `stream-json`: the run's session's events as its log keeps them (no deltas), a `dawg.run.updated`
+  each time the run moves on, and last `-p`'s result line with `outcome`, `limit` and `run`.
+
+Who works on it: while a dawg-code that runs the dawgs' work is open (it holds
+`$DAWG_HOME/dawgs/host.lock`), the run is that one's, and no model starts here. With none, the command
+runs that one message itself, with the model `dawg -p` would use (`--endpoint`, `--model`,
+`--model-file`, `--context-size`, `DAWG_ENDPOINT`); other messages in the inbox stay there. If the
+dawg-code that had it closes before the run ends, the command takes it on after 5 seconds. The inbox's
+lock makes sure one process alone runs it. In a run here nobody can answer an ask, so each is refused at once and listed
+in the report; in the app's, the command says when the dawg needs you and where to answer.
+
+Ctrl-C leaves another dawg-code's run going (exit code 130) and stops one working here, whose report
+is printed. A paused dawg, "Pause all" or a day's limit leaves nothing: the command says why and exits
+1. Exit codes with `--wait`: 0 it finished, 1 it failed or nothing ran, 2 bad usage or no model, 3 it
+stopped at a limit, 4 it finished and something needs you, 130 it was stopped, 143 SIGTERM.
+
+## `dawg dawgs runs`, `log`, `jobs` and `groups`
+
+Milestone 19. Each reads and changes the files the app does, with no engine.
+
+| Command | Does |
+| --- | --- |
+| `runs <handle>` | What the dawg did with nobody watching, newest first: each run's id, when, how it ended or where it is, and what started it |
+| `log <run>` | One run: its report first, then its transcript as text. Thinking is left out, and a tool's input or result beyond 2,000 characters is cut; `--json` has them whole (`transcript`: `kind`, `time`, `text`, `tool?`, `failed?`) |
+| `jobs <handle>` | Its jobs: id, name, schedule, next run, mode, what it does, its last run |
+| `jobs <handle> pause\|resume\|rm <id>` | Changes one, as the app's Jobs view does. Pausing or deleting takes a run of it out of the inbox before it starts. `rm` asks, or `--yes` |
+| `jobs <handle> run <id>` | Leaves a run of it in the inbox now, as Run now does, and says when it starts |
+| `groups` | Every group chat: its id, name, members and state |
+| `groups show <group>` | Its members and limits, and everything said in it, each message under its member's name |
+| `groups new <name> --members <handles>` | Makes one: `rex,scout`. `--lead`, `--answers lead\|everyone`, `--rounds`, `--turns` |
+| `groups edit <group>` | The same options, and `--name`, `--add` and `--remove` |
+| `groups rm <group>` | Deletes it, what was said in it and its members' sessions in it. Asks, or `--yes` |
+
+A job and a group chat go by their id, or by their name when no other has it. What a job does changes in
+a chat with the dawg, on its card. A group chat's members and its lead change only while no process has
+it open; talking in one is the app's. Reading a report here leaves it unread in the app.
+
+A transcript holds what a model read and wrote. It is printed as text, with control, direction and
+invisible characters written out, each part indented under the line that says whose it is, so nothing
+in it can move the cursor, change a colour, or pass for another part. Exit codes as `dawg dawgs`; a
+jobs file that cannot be read is 1, with why.
 
 ## `dawg dawgs chat`
 
@@ -432,8 +488,7 @@ answered not now. The app's card can change it.
 
 Milestone 15: so is a job a dawg asks for (`CronCreate` with `durable: true`): its name, its
 schedule in words and in cron, and its whole prompt. `y` makes it under the name shown; its name is
-changed in the app. Jobs are listed and managed in the app's Jobs view (`dawg dawgs jobs` comes
-later).
+changed in the app. Jobs are listed and managed in the app's Jobs view, or with `dawg dawgs jobs`.
 
 A suggested dawg, a change to one, a job and a first handoff are answered only at a terminal
 (standard input is a TTY) or in the app. With piped or redirected input the chat shows the card, says

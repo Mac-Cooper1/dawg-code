@@ -1302,6 +1302,7 @@ Commands:
                               Each of these five takes default, to go back to the Dawgs settings
   rm <handle>               Delete a dawg and everything in its folder. Asks first;
                             -y (--yes) deletes without asking
+  pause <handle>            Nothing of it starts by itself until resume <handle>
   export <handle> [folder]  Write a dawg's record and instructions to a folder, ./<handle> when
                             none is given. Never its memory, chats, home or grants
   import <folder>           Show the dawg a folder holds, whole, and ask before making it. It
@@ -1385,6 +1386,10 @@ export const TERMINAL = {
   unusable: "These cannot be used:",
   made: (dawg: Dawg) => `Made ${dawg.name}. To see it: dawg dawgs show @${dawg.handle}`,
   changed: (dawg: Dawg) => `Changed ${dawg.name}. To see it: dawg dawgs show @${dawg.handle}`,
+  // Milestone 19.
+  paused: (dawg: Dawg) =>
+    `Paused ${dawg.name}: nothing starts by itself, and no teammate can hand it work, until you resume it. You can still chat with it.`,
+  resumed: (dawg: Dawg) => `Resumed ${dawg.name}. Work that waits for it starts again.`,
   willDelete: (who: string, folder: string) =>
     `This deletes ${who}: its record, its instructions and everything else in ${folder}`,
   deleted: (who: string) => `Deleted ${who}`,

@@ -214,6 +214,9 @@ const COMMANDS: Readonly<Record<string, readonly (ValueOption | Flag)[]>> = {
   new: ["--role", "--description", "--from", "--handle", "--instructions"],
   edit: ["--name", "--role", "--description", "--handle", "--instructions", ...LIMIT_OPTIONS],
   rm: ["--yes"],
+  // Milestone 19.
+  pause: [],
+  resume: [],
   // Milestone 9.
   export: [],
   import: ["--name", "--handle", "--yes"],
@@ -609,6 +612,17 @@ export async function runDawgs(
             for (const line of await limitsOf(store, changed.record)) if (line !== "") out(line);
           }
         }
+        return EXIT.ok;
+      }
+
+      // Milestone 19: paused, nothing of it starts by itself and no teammate hands it work.
+      case "pause":
+      case "resume": {
+        const { record } = await usable(store, one());
+        const paused = command === "pause";
+        const dawg = toDawg(await store.update(record.id, { paused }));
+        if (json) print({ dawg });
+        else out(paused ? TERMINAL.paused(dawg) : TERMINAL.resumed(dawg));
         return EXIT.ok;
       }
 
