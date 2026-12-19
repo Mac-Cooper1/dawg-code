@@ -18,6 +18,13 @@
  * (through the watchdog, Electron running as Node from app.asar); that the app menu opens the
  * third-party notices; and that nothing is left in the person's real home. The one thing a run
  * writes there, the app's macOS preferences, is checked and taken away again (preferencesFile).
+ *
+ * Phase 6, milestone 20: and that Dawgs works in it. Two dawgs are made in the Dawgs tab, one hands
+ * work to the other (whose file tool writes through the sandbox, from the packaged engine host),
+ * both talk in a group chat, and a job the person approves is run now and reports. Then quitting
+ * asks about the job and leaves no process. The menu bar item, login item, sleep blocker and power
+ * are main's stand-ins here too (main/away/system.ts: DAWG_TEST_SERVER_URL is set), and a
+ * notification is recorded in place of shown.
  */
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -43,6 +50,7 @@ import {
   type Page,
   test,
 } from "@playwright/test";
+import { leftOver, processesOf } from "./processes.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const repoRoot = path.resolve(appDir, "..", "..");
@@ -57,6 +65,22 @@ const ANSWER = "The bundled programs all answered.";
 const README = "# A packaged-app test\n";
 const EDIT_PROMPT = "Edit the readme and make a file.";
 const EDITED = "The readme is edited and a file is made.";
+
+/** What the dawgs are asked and say (milestone 20). */
+const HAND_OVER = "What changed since 0.8? Have someone look.";
+const SCOUT_ASKED = "List what changed since 0.8, in changes.md.";
+const SCOUT_ANSWER = "Three changes since 0.8, in changes.md.";
+const REX_ANSWER = "Scout found three changes since 0.8.";
+const GROUP_ASK = "What could trip people up in 0.9?";
+const GROUP_LEAD = "The import, I think. @scout, what did you see?";
+const GROUP_SCOUT = "Dates with the day first are read the wrong way round.";
+const GROUP_CLOSE = "So: warn about dates in the import.";
+const JOB_ASK = "Every Monday at nine, check our dependencies.";
+const JOB_PROMPT = "Check the dependencies for new versions. Say which matter.";
+const JOB_MADE = "It is in my Jobs.";
+const JOB_ANSWER = "Two have new versions; one matters.";
+/** A dawg's requests, told by who its system message says it is. */
+const dawgLane = (handle: string) => ({ system: `(@${handle}). Your role` });
 
 let root: string;
 let project: string;
@@ -304,7 +328,53 @@ test.beforeAll(async () => {
       },
       { text: EDITED },
     ],
-    lanes: { title: { match: { system: "short title" }, replies: [{ text: "Packaged" }] } },
+    lanes: {
+      title: {
+        match: { system: "short title" },
+        replies: Array.from({ length: 20 }, () => ({ text: "Packaged" })),
+      },
+      rex: {
+        match: dawgLane("rex"),
+        replies: [
+          { toolCalls: [{ name: "DawgSend", arguments: { to: "scout", message: SCOUT_ASKED } }] },
+          { text: REX_ANSWER },
+          // The group chat: the lead, then, once Scout has spoken, the lead again.
+          { text: GROUP_LEAD },
+          { text: GROUP_CLOSE },
+          {
+            toolCalls: [
+              {
+                name: "CronCreate",
+                arguments: {
+                  cron: "0 9 * * 1",
+                  prompt: JOB_PROMPT,
+                  durable: true,
+                  name: "Weekly check",
+                },
+              },
+            ],
+          },
+          { text: JOB_MADE },
+          // The job's run.
+          { text: JOB_ANSWER },
+        ],
+      },
+      scout: {
+        match: dawgLane("scout"),
+        replies: [
+          {
+            toolCalls: [
+              {
+                name: "Write",
+                arguments: { file_path: "changes.md", content: "Tips. Currencies. Refunds.\n" },
+              },
+            ],
+          },
+          { text: SCOUT_ANSWER },
+          { text: GROUP_SCOUT },
+        ],
+      },
+    },
   };
   const scriptFile = path.join(root, "script.json");
   await writeFile(scriptFile, JSON.stringify(script));
@@ -350,6 +420,12 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  // A test that failed may have left a job set, and quitting would ask about it.
+  await app
+    ?.evaluate(() =>
+      (globalThis as unknown as { __dawgAway?: { letQuit(): void } }).__dawgAway?.letQuit(),
+    )
+    .catch(() => {});
   await app?.close();
   // Also when a test failed before the real-home check: a run leaves the person's home as it was.
   await forgetPreferencesThisRunMade();
@@ -361,6 +437,37 @@ test.afterAll(async () => {
 const transcript = () => page.getByRole("log", { name: "Transcript" });
 const composer = () => page.getByRole("textbox", { name: "Message to dawg" });
 const dock = () => page.getByRole("complementary", { name: "Side panes" });
+
+// Dawgs (milestone 20). ---------------------------------------------------------------------------
+
+const main = () => page.getByRole("main");
+const roster = () => page.getByRole("navigation", { name: "Dawgs" });
+const dawgRow = (name: string) => roster().getByRole("button", { name: new RegExp(`^${name}, `) });
+const dawgsFolder = () => path.join(env.DAWG_HOME as string, "dawgs");
+
+/** A dawg's folder, found by its name in its record. */
+async function dawgFolder(name: string): Promise<string> {
+  for (const id of await readdir(dawgsFolder())) {
+    if (!id.startsWith("d-")) continue;
+    const record = JSON.parse(
+      await readFile(path.join(dawgsFolder(), id, "dawg.json"), "utf8"),
+    ) as { name?: string };
+    if (record.name === name) return path.join(dawgsFolder(), id);
+  }
+  throw new Error(`No folder for ${name}`);
+}
+
+async function makeDawg(name: string): Promise<void> {
+  await page.getByRole("button", { name: `Make ${name}` }).click();
+  await expect(main().getByRole("heading", { name: `${name} is ready` })).toBeVisible();
+  await expect(dawgRow(name)).toBeVisible();
+}
+
+async function say(to: string, words: string): Promise<void> {
+  const field = page.getByRole("textbox", { name: `Message to ${to}` });
+  await field.fill(words);
+  await field.press("Enter");
+}
 
 test("the packaged app opens its window on the real engine", async () => {
   expect(await app?.evaluate(({ app: electronApp }) => electronApp.isPackaged)).toBe(true);
@@ -504,6 +611,111 @@ test("the app menu opens the third-party notices, as a read-only copy", async ()
   for (const section of ["llama.cpp", "ripgrep", "node-pty", "Electron", "Chromium"]) {
     expect(text).toContain(section);
   }
+});
+
+test("Dawgs: two are made in the tab, and one hands work to the other", async () => {
+  // A notification would be macOS's own: recorded in place of shown.
+  await app?.evaluate(({ Notification }) => {
+    const shown: string[] = [];
+    (globalThis as { noticesForTest?: string[] }).noticesForTest = shown;
+    Notification.prototype.show = function (this: Notification & { title: string }) {
+      shown.push(this.title);
+    };
+  });
+  await page.getByRole("button", { name: /^Dawgs/ }).click();
+  await expect(main().getByRole("heading", { name: "Who do you need first?" })).toBeVisible();
+  await main().getByRole("button", { name: /^Lead/ }).first().click();
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Rex");
+  await makeDawg("Rex");
+  await roster().getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^New dawg/ }).click();
+  await page.getByRole("radio", { name: "Researcher" }).click();
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Scout");
+  await makeDawg("Scout");
+
+  await dawgRow("Rex").click();
+  await say("Rex", HAND_OVER);
+  const card = main().getByRole("region", {
+    name: "Permission needed: Let Rex (@rex) hand work to Scout (@scout)?",
+  });
+  await expect(card).toBeVisible({ timeout: 45_000 });
+  await card.getByRole("button", { name: /Allow once/ }).click();
+  const row = transcript().getByRole("article", { name: /^Scout: / });
+  await expect(row.getByText(SCOUT_ANSWER)).toBeVisible({ timeout: 45_000 });
+  await expect(transcript().getByText(REX_ANSWER)).toBeVisible({ timeout: 45_000 });
+  // Scout's file tool wrote in Scout's own folder: through its sandbox, from inside the bundle.
+  expect(await readFile(path.join(await dawgFolder("Scout"), "home", "changes.md"), "utf8")).toBe(
+    "Tips. Currencies. Refunds.\n",
+  );
+  expect(await readdir(path.join(await dawgFolder("Rex"), "home"))).not.toContain("changes.md");
+});
+
+test("Dawgs: both talk in a group chat, and the lead brings it together", async () => {
+  await roster().getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^New group chat/ }).click();
+  const form = page.getByRole("form", { name: "New group chat" });
+  await form.getByRole("textbox", { name: "Name" }).fill("Release 0.9");
+  const who = form.getByRole("group", { name: "Who is in it" });
+  for (const name of ["Rex", "Scout"]) {
+    await who.getByRole("button", { name: new RegExp(`^${name}`) }).click();
+  }
+  await form.getByRole("button", { name: "Start Release 0.9" }).click();
+  await expect(main().getByRole("heading", { name: "Release 0.9 is ready" })).toBeVisible();
+  await say("Release 0.9", GROUP_ASK);
+  const said = (name: string) => transcript().getByRole("article", { name: `${name} said` });
+  await expect(said("Scout")).toContainText(GROUP_SCOUT, { timeout: 45_000 });
+  await expect(said("Rex").last()).toContainText(GROUP_CLOSE, { timeout: 45_000 });
+  await expect(said("Rex")).toHaveCount(2);
+});
+
+test("Dawgs: a job the person approves is run now, and its report is in Activity", async () => {
+  // The run waits for half a minute of quiet after the chat's turn: the person's work comes first.
+  test.setTimeout(180_000);
+  await dawgRow("Rex").click();
+  await say("Rex", JOB_ASK);
+  const card = main().getByRole("region", {
+    name: "Permission needed: Rex wants to run this every Monday at 09:00",
+  });
+  await expect(card).toBeVisible({ timeout: 45_000 });
+  await expect(card.getByRole("region", { name: "The prompt each run is given" })).toContainText(
+    JOB_PROMPT,
+  );
+  await card.getByRole("button", { name: /^Make the job/ }).click();
+  await expect(transcript().getByText(JOB_MADE)).toBeVisible({ timeout: 45_000 });
+  await main().getByRole("button", { name: "Open Jobs" }).click();
+  const job = main().getByRole("article", { name: "Weekly check" });
+  await job.getByRole("button", { name: "Run now" }).click();
+  const open = job.getByRole("button", { name: "Open the report" });
+  await expect(open).toBeVisible({ timeout: 120_000 });
+  await open.click();
+  await expect(main().getByRole("region", { name: "Report: Finished" })).toContainText(JOB_ANSWER);
+  await expect(main()).toContainText("From the job Weekly check, every Monday at 09:00");
+});
+
+test("quitting asks about the job, and leaves nothing running", async () => {
+  if (!app) throw new Error("The app is not running");
+  const before = processesOf(app.process().pid as number, env.DAWG_HOME as string);
+  // Main, the engine host and the page at least.
+  expect(before.length).toBeGreaterThan(2);
+  await app.evaluate(({ app: electronApp }) => electronApp.quit());
+  const asked = page.getByRole("alertdialog", { name: "Quit dawg-code?" });
+  await expect(asked).toContainText(
+    "No job runs until you open dawg-code again: one is set, for Rex.",
+    { timeout: 30_000 },
+  );
+  const closed = app.waitForEvent("close");
+  // The window may be gone before the click is answered.
+  await asked
+    .getByRole("button", { name: "Quit" })
+    .click()
+    .catch(() => {});
+  await closed;
+  app = null;
+  await expect
+    .poll(() => leftOver(before, env.DAWG_HOME as string), { timeout: 20_000 })
+    .toEqual([]);
+  // The one that runs the dawgs' work let go of its lock.
+  expect(existsSync(path.join(dawgsFolder(), "host.lock"))).toBe(false);
 });
 
 test("nothing is left in the person's real home", async () => {
