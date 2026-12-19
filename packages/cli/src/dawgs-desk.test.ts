@@ -213,17 +213,21 @@ describe("runs and log", () => {
       return index;
     };
     expect(log.startsWith(`Rex (@rex), run ${ran.runId}\n`)).toBe(true);
+    // Where the sandbox cannot run, as on a Linux CI runner, a dawg's file tools refuse: the calls
+    // are there with what they said, and no file.
+    const wrote = ran.report?.files?.changed.includes("notes.md") === true;
+    const said = wrote ? "gave" : "failed";
     const order = [
       "Outcome: finished",
-      "Files changed in its home:\n  notes.md",
+      ...(wrote ? ["Files changed in its home:\n  notes.md"] : []),
       "It was asked:",
       "Its last message:\n  I wrote it down.",
       "\nTranscript:\n",
       "\nThe message, ",
       "\nCalls Write, ",
-      "\nWrite gave, ",
+      `\nWrite ${said}, `,
       "\nCalls Read, ",
-      "\nRead gave, ",
+      `\nRead ${said}, `,
       "\nRex, ",
     ].map(at);
     expect(order).toEqual([...order].sort((a, b) => a - b));
