@@ -178,6 +178,11 @@ test.beforeAll(async () => {
   await setAppearance("dark");
 });
 
+async function quit(): Promise<void> {
+  await app?.close();
+  app = null;
+}
+
 async function launch(): Promise<void> {
   app = await electron.launch({ args: [appDir], cwd: appDir, env, timeout: 30_000 });
   app.process().stderr?.on("data", (chunk: Buffer) => process.stdout.write(`[app] ${chunk}`));
@@ -192,8 +197,7 @@ async function launch(): Promise<void> {
 }
 
 test.afterAll(async () => {
-  await app?.close();
-  app = null;
+  await quit();
   mock?.kill("SIGTERM");
   if (root) await rm(root, { recursive: true, force: true });
 });
@@ -291,8 +295,7 @@ function alive(pid: number): boolean {
 test("quitting leaves nothing of a watch command's running, nor a child that left its group", async () => {
   test.skip(process.platform !== "darwin", "The app's sandbox is macOS's here");
   test.setTimeout(120_000);
-  await app?.close();
-  app = null;
+  await quit();
   // As the person's yes to its card would have kept it.
   const folder = await rexFolder();
   const file = path.join(folder, "jobs.json");
@@ -314,7 +317,6 @@ test("quitting leaves nothing of a watch command's running, nor a child that lef
   await expect.poll(() => pidIn("main"), { timeout: 60_000 }).toBeGreaterThan(0);
   const pids = [await pidIn("left"), await pidIn("main")];
   expect(pids.map(alive)).toEqual([true, true]);
-  await app?.close();
-  app = null;
+  await quit();
   await expect.poll(() => pids.some(alive), { timeout: 15_000 }).toBe(false);
 });
