@@ -49,6 +49,8 @@ const inbox = async (dawgId: string) =>
     /^\d{15}-r-/.test(name),
   );
 
+const sandboxRuns = new SandboxHost().availability().available;
+
 /** Waits until a dawg's activity holds so many lines. */
 async function linesOf(dawgId: string, count: number) {
   const until = Date.now() + 20_000;
@@ -214,63 +216,67 @@ describe.each([
     expect(await activityOf(h, scout)).toHaveLength(2);
   });
 
-  it("a job's run in a home that is a repository stops on no card, and dawg-code runs no git there", async () => {
-    // Where the sandbox cannot run, a command asks first, and is given up on soon: nobody is there.
-    h = await startRuns({ sandbox, share: true, ...(sandbox ? {} : { waitMs: 1_500 }) });
-    const rex = await h.make();
-    const home = h.of(rex, "home");
-    await mkdir(home, { recursive: true, mode: 0o700 });
-    const git = (...args: string[]) =>
-      execFileSync("git", ["-c", "core.fsmonitor=false", ...args], {
-        cwd: home,
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          HOME: home,
-        },
-      }).trim();
-    const as = ["-c", "user.name=Rex", "-c", "user.email=rex@example.invalid"];
-    git("init", "-q");
-    await writeFile(path.join(home, "notes.md"), "Plans.\n");
-    git("add", "notes.md");
-    git(...as, "commit", "-q", "-m", "A subject for nobody");
-    // What the repository names for git to run, as the person, were dawg-code to ask git here.
-    const ran = path.join(h.project, "ran");
-    git("config", "core.fsmonitor", `echo ran >> '${ran}'; false #`);
+  // With the sandbox only where it runs, which CI's Linux runner does not.
+  it.skipIf(sandbox && !sandboxRuns)(
+    "a job's run in a home that is a repository stops on no card, and dawg-code runs no git there",
+    async () => {
+      // Where the sandbox cannot run, a command asks first, and is given up on soon: nobody is there.
+      h = await startRuns({ sandbox, share: true, ...(sandbox ? {} : { waitMs: 1_500 }) });
+      const rex = await h.make();
+      const home = h.of(rex, "home");
+      await mkdir(home, { recursive: true, mode: 0o700 });
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-c", "core.fsmonitor=false", ...args], {
+          cwd: home,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: "/dev/null",
+            HOME: home,
+          },
+        }).trim();
+      const as = ["-c", "user.name=Rex", "-c", "user.email=rex@example.invalid"];
+      git("init", "-q");
+      await writeFile(path.join(home, "notes.md"), "Plans.\n");
+      git("add", "notes.md");
+      git(...as, "commit", "-q", "-m", "A subject for nobody");
+      // What the repository names for git to run, as the person, were dawg-code to ask git here.
+      const ran = path.join(h.project, "ran");
+      git("config", "core.fsmonitor", `echo ran >> '${ran}'; false #`);
 
-    h.mock.addReplies(
-      toolCall("Agent", {
-        description: "look",
-        prompt: "Look at it.",
-        subagent_type: "general-purpose",
-        isolation: "worktree",
-      }),
-      toolCall("Bash", {
-        command: `printf 'Found.\\n' > found.md && git add found.md && git ${as.join(" ")} commit -qm 'Found it'`,
-      }),
-      text("Committed."),
-    );
-    const made = await h.engine.runner.jobs.make(rex, job());
-    h.advanceClock(2 * HOUR);
-    const { report, sessionId } = await reportOf(h, rex, jobRunId(rex, made), 30_000);
-    expect(report).toMatchObject({
-      outcome: sandbox ? "finished" : "needs-you",
-      answer: "Committed.",
-    });
-    // The isolated agent is refused at once, in words; only the command could ask.
-    const [agent] = h
-      .ofType(sessionId as string, "tool.finished")
-      .filter((e) => e.payload.toolName === "Agent");
-    expect(JSON.stringify(agent?.payload.content)).toContain(GRANTS.noWorktree);
-    expect(report.unanswered).toHaveLength(sandbox ? 0 : 1);
-    expect(existsSync(path.join(home, ".dawg", "worktrees"))).toBe(false);
-    const subjects = git("log", "--format=%s").split("\n");
-    expect(subjects).toEqual([...(sandbox ? ["Found it"] : []), "A subject for nobody"]);
-    expect(JSON.stringify(bodiesOf(h, "rex")[0])).not.toContain("A subject for nobody");
-    expect(existsSync(ran)).toBe(false);
-  });
+      h.mock.addReplies(
+        toolCall("Agent", {
+          description: "look",
+          prompt: "Look at it.",
+          subagent_type: "general-purpose",
+          isolation: "worktree",
+        }),
+        toolCall("Bash", {
+          command: `printf 'Found.\\n' > found.md && git add found.md && git ${as.join(" ")} commit -qm 'Found it'`,
+        }),
+        text("Committed."),
+      );
+      const made = await h.engine.runner.jobs.make(rex, job());
+      h.advanceClock(2 * HOUR);
+      const { report, sessionId } = await reportOf(h, rex, jobRunId(rex, made), 30_000);
+      expect(report).toMatchObject({
+        outcome: sandbox ? "finished" : "needs-you",
+        answer: "Committed.",
+      });
+      // The isolated agent is refused at once, in words; only the command could ask.
+      const [agent] = h
+        .ofType(sessionId as string, "tool.finished")
+        .filter((e) => e.payload.toolName === "Agent");
+      expect(JSON.stringify(agent?.payload.content)).toContain(GRANTS.noWorktree);
+      expect(report.unanswered).toHaveLength(sandbox ? 0 : 1);
+      expect(existsSync(path.join(home, ".dawg", "worktrees"))).toBe(false);
+      const subjects = git("log", "--format=%s").split("\n");
+      expect(subjects).toEqual([...(sandbox ? ["Found it"] : []), "A subject for nobody"]);
+      expect(JSON.stringify(bodiesOf(h, "rex")[0])).not.toContain("A subject for nobody");
+      expect(existsSync(ran)).toBe(false);
+    },
+  );
 
   it("a chain at work stops for Pause all, and the job beside it waits: each ends as it should", async () => {
     h = await startRuns({ sandbox, share: true });
