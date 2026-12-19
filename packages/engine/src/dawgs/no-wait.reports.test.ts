@@ -10,6 +10,7 @@ import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import type { DawgRunInfo, RosterEvent } from "@dawg/protocol";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { LoggedEvent } from "../runtime/event-log.ts";
+import { SandboxHost } from "../sandbox/runtime.ts";
 import { type ChatHarness, MAIN, say } from "./__fixtures__/chats.ts";
 import { bodiesOf, grantHandoffs, handoffsIn, laneFor, makeTeam } from "./__fixtures__/handoffs.ts";
 import { reportOf, runBecomes, startRuns, stateOf } from "./__fixtures__/runs.ts";
@@ -141,10 +142,14 @@ describe.each([
 });
 
 describe("a handoff that did not wait, with coding sessions refused in the dawgs' folder (milestone 17)", () => {
-  it.each([
-    { sandbox: true, where: "with the sandbox" },
-    { sandbox: false, where: "where the sandbox cannot run" },
-  ])("works in its own home, and so does the turn it wakes, $where", async ({ sandbox }) => {
+  // With the sandbox only where it runs, which CI's Linux runner does not.
+  const sandboxRuns = new SandboxHost().availability().available;
+  it.each(
+    [
+      { sandbox: true, where: "with the sandbox" },
+      { sandbox: false, where: "where the sandbox cannot run" },
+    ].filter(({ sandbox }) => sandboxRuns || !sandbox),
+  )("works in its own home, and so does the turn it wakes, $where", async ({ sandbox }) => {
     h = await startRuns({ share: true, sandbox });
     const { rex, scout } = await makeTeam(h);
     await grantHandoffs(h, rex, scout);

@@ -52,6 +52,7 @@ export function JobsView(props: { dawg: Dawg }) {
   const actions = useActions();
   const entry = useAppStore((state) => state.dawgs.jobs.dawgs[id]);
   const pauseAll = useAppStore((state) => state.dawgs.activity.pauseAll === true);
+  const onBattery = useAppStore((state) => state.dawgs.activity.onBattery);
   const headingId = useId();
   const jobs = entry?.jobs ?? NO_JOBS;
   return (
@@ -84,7 +85,13 @@ export function JobsView(props: { dawg: Dawg }) {
           <p className={styles.quiet}>{JOB_WORDS.none(name)}</p>
         ) : (
           jobs.map((job) => (
-            <JobCard key={job.id} dawg={dawg} job={job} pauseAll={pauseAll} headingId={headingId} />
+            <JobCard
+              key={job.id}
+              dawg={dawg}
+              job={job}
+              held={{ pauseAll, onBattery }}
+              headingId={headingId}
+            />
           ))
         )}
       </section>
@@ -92,12 +99,19 @@ export function JobsView(props: { dawg: Dawg }) {
   );
 }
 
+/** What holds every dawg's jobs back: "Pause all", or (milestone 16) the Mac's battery. */
+interface HeldBack {
+  pauseAll: boolean;
+  onBattery: boolean;
+}
+
 /** When the job runs next, as Next says it. */
-function nextWords(job: DawgJob, dawg: Dawg, pauseAll: boolean, now: number): string {
+function nextWords(job: DawgJob, dawg: Dawg, held: HeldBack, now: number): string {
   if (job.paused) return JOB_WORDS.notWhilePaused;
   const when = whenText(job.nextAt, now);
-  if (pauseAll) return JOB_WORDS.onceAllResumed(when);
+  if (held.pauseAll) return JOB_WORDS.onceAllResumed(when);
   if (dawg.paused) return JOB_WORDS.onceResumed(when, dawg.name);
+  if (held.onBattery) return JOB_WORDS.oncePluggedIn(when);
   return when;
 }
 
@@ -116,8 +130,8 @@ function lastWords(run: DawgRunInfo, askedNow: boolean, now: number): string {
   }
 }
 
-function JobCard(props: { dawg: Dawg; job: DawgJob; pauseAll: boolean; headingId: string }) {
-  const { dawg, job, pauseAll } = props;
+function JobCard(props: { dawg: Dawg; job: DawgJob; held: HeldBack; headingId: string }) {
+  const { dawg, job, held } = props;
   const actions = useActions();
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -236,7 +250,7 @@ function JobCard(props: { dawg: Dawg; job: DawgJob; pauseAll: boolean; headingId
       <dl className={styles.facts}>
         <div className={styles.fact}>
           <dt>{JOB_WORDS.next}</dt>
-          <dd>{nextWords(job, dawg, pauseAll, now)}</dd>
+          <dd>{nextWords(job, dawg, held, now)}</dd>
         </div>
         <div className={styles.fact}>
           <dt>{JOB_WORDS.last}</dt>

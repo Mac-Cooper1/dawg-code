@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import type { ResolvedTheme } from "../../shared/bridge.ts";
+import { QuitQuestionContainer } from "../dawgs/QuitQuestion.tsx";
 import { ExportDiagnosticsDialogContainer } from "../diagnostics/ExportDiagnosticsDialog.tsx";
 import { FirstRunContainer } from "../onboarding/FirstRunContainer.tsx";
 import { useBackgroundServerWatch } from "../panes/preview/watch.ts";
@@ -49,6 +50,8 @@ export function App() {
       <TrustDialogContainer />
       {/* Help → Export diagnostics…, the palette, Settings → General: from every view. */}
       <ExportDiagnosticsDialogContainer />
+      {/* Phase 6, milestone 16: quitting while dawgs work asks first, over every view. */}
+      <QuitQuestionContainer />
     </>
   );
 }

@@ -10,6 +10,7 @@ export {
 export { DAWG_CORE } from "./core.ts";
 export { DawgDesk, type GroupMessage, type StartsWhen } from "./desk.ts";
 export { CREDENTIAL_FOLDERS, giveGrant, takeGrant } from "./grants.ts";
+export { DAWG_HOST_LOCK, DawgHostLock, type HostTake } from "./host-lock.ts";
 export { DawgInbox, queuedRun } from "./inbox.ts";
 export {
   type CheckedNewDawg,
@@ -53,6 +54,8 @@ export {
   GRANTS,
   GROUPS_HELP,
   HANDOFFS,
+  HOST_HELP,
+  HOSTING,
   JOBS_HELP,
   PROPOSALS,
   RUNS,

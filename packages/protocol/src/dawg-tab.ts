@@ -11,6 +11,7 @@
 import { z } from "zod";
 import { DawgRunBudgetsSchema } from "./dawg-budgets.ts";
 import { DawgHopsSchema } from "./dawg-handoffs.ts";
+import { DawgHostSchema } from "./dawg-host.ts";
 import { DawgIdSchema, DawgSchema } from "./dawgs.ts";
 import type { SubagentColor } from "./subagents.ts";
 
@@ -47,6 +48,11 @@ const DawgSettingsResultSchema = z.object({
   settings: DawgSettingsSchema,
   /** For a person: why the saved settings cannot be read. The defaults hold meanwhile. */
   problem: z.string().nullable(),
+  /**
+   * Added (milestone 16, dawg-host.ts): which process runs the dawgs' work with nobody there, and
+   * whether the Mac's battery holds it back. Absent from an older engine.
+   */
+  host: DawgHostSchema.optional(),
 });
 
 export const DawgSettingsMethod = { params: z.object({}), result: DawgSettingsResultSchema };

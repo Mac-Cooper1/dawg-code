@@ -25,6 +25,7 @@ import {
   test,
 } from "@playwright/test";
 import type { PreloadApi, ResolvedTheme } from "../src/shared/bridge.ts";
+import { closeUnasked } from "./quit.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const repoRoot = path.resolve(appDir, "..", "..");
@@ -175,7 +176,7 @@ test.describe("Send to a dawg… in a coding session, on the mock engine", () =>
       .catch(() => {});
   });
   test.afterAll(async () => {
-    await app?.close();
+    await closeUnasked(app);
     app = null;
     await rm(home, { recursive: true, force: true });
   });
@@ -276,7 +277,7 @@ test.describe("a handoff that does not wait, on the real engine", () => {
     await launch(env);
   });
   test.afterAll(async () => {
-    await app?.close();
+    await closeUnasked(app);
     app = null;
     mock?.kill("SIGTERM");
     if (root) await rm(root, { recursive: true, force: true });

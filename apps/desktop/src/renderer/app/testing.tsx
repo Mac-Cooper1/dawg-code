@@ -92,6 +92,15 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
       settings({ mutedDawgs: muted ? [...others, dawgId] : others });
     }),
     setNewSessionWorktree: vi.fn(async (newSessionWorktree) => settings({ newSessionWorktree })),
+    setAwaySettings: vi.fn(async (patch) => settings(patch)),
+    offerBackgroundWork: vi.fn((requestId: string) => {
+      const { awayOfferMade, keepDawgsWorking, openAtLogin } = get().settings;
+      if (awayOfferMade || (keepDawgsWorking && openAtLogin)) return false;
+      set({ awayOffer: requestId });
+      settings({ awayOfferMade: true });
+      return true;
+    }),
+    endBackgroundOffer: vi.fn(() => set({ awayOffer: null })),
     setPreviewSettings: vi.fn(async (patch) => settings(patch)),
     setResolvedTheme: vi.fn((resolvedTheme: ResolvedTheme) => set({ resolvedTheme })),
     newSession: vi.fn(async () => null),

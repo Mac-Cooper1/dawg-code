@@ -8,8 +8,13 @@
  * contents cannot be read. A lock owned by another host is never treated as stale, because we
  * cannot see its processes.
  *
- * Known limit: if the owner died and its pid has since been reused by an unrelated process, the
- * lock looks live. The error names the lock file so a person can remove it.
+ * Phase 6, milestone 16 (review): it is stale too when it was taken before the computer last
+ * started (./boot.ts), whatever runs under its pid now, and when its pid is this process's own but
+ * it was taken before this process began: the one that took it had the same pid and is gone. On
+ * macOS a lock taken since the Mac started is this host's whatever host it names.
+ *
+ * Known limit: if the owner died and its pid has since been reused by an unrelated process, with
+ * no restart between, the lock looks live. The error names the lock file so a person can remove it.
  *
  * Review (round 8): a lock path that holds anything but a regular file (a FIFO, a link, a
  * folder) is refused with an error naming it, never read through or waited on: reading a FIFO
@@ -21,12 +26,30 @@ import { constants } from "node:fs";
 import { lstat, open, stat, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
+import { BOOT_ID, bootId, fromAnotherBoot } from "./boot.ts";
 import { type LockHolder, SessionStoreError } from "./errors.ts";
 import { createExclusive, isErrno } from "./paths.ts";
 
 interface LockFileContents extends LockHolder {
   token: string;
+  /**
+   * Phase 6, milestone 16: what kind of process holds it, when the taker said (`acquireLock`'s
+   * `by`): the dawgs' host lock tells the app from a terminal's `dawg dawgs host`. At most 32
+   * characters of letters and hyphens; anything else is left out.
+   */
+  by?: string;
+  /** Review (milestone 16): which start of the computer it was taken in (./boot.ts). */
+  boot?: string;
 }
+
+/**
+ * The tokens of the locks this process holds, or is taking. On `globalThis`, so two copies of this
+ * module in one process (a program that bundles the engine twice) know each other's.
+ */
+const OWN = Symbol.for("dawg.locks.held");
+const shared = globalThis as { [OWN]?: Set<string> };
+shared[OWN] ??= new Set();
+const own: Set<string> = shared[OWN];
 
 const TAKEOVER_STALE_MS = 5000;
 
@@ -34,6 +57,12 @@ export interface LockHandle {
   readonly file: string;
   /** Removes the lock if it is still ours. Safe to call more than once. */
   release(): Promise<void>;
+  /**
+   * Phase 6, milestone 16: whether the file is still the one this handle took, by its token alone:
+   * the Mac's name may have changed since (it follows the network). Review: only a file that is
+   * gone, or holds another's token, says it is not; one that cannot be read just now says nothing.
+   */
+  stillOurs(): Promise<boolean>;
 }
 
 type LockRead =
@@ -91,6 +120,12 @@ export async function readLockFile(file: string): Promise<LockRead> {
           hostname: parsed.hostname,
           since: parsed.since,
           token: parsed.token,
+          ...(typeof parsed.by === "string" && /^[a-z-]{1,32}$/.test(parsed.by)
+            ? { by: parsed.by }
+            : {}),
+          ...(typeof parsed.boot === "string" && BOOT_ID.test(parsed.boot)
+            ? { boot: parsed.boot }
+            : {}),
         },
       };
     }
@@ -110,9 +145,35 @@ function processAlive(pid: number): boolean {
   }
 }
 
-export function isHolderLive(holder: LockHolder): boolean {
-  if (holder.hostname !== hostname()) return true;
+export function isHolderLive(holder: LockHolder & { token?: string; boot?: string }): boolean {
+  if (holder.hostname !== hostname() && !takenInThisBoot(holder)) return true;
+  if (fromAnotherBoot(holder)) return false;
+  if (holder.pid === process.pid && holder.token !== undefined && !own.has(holder.token)) {
+    return !takenBeforeThisProcess(holder.since);
+  }
   return processAlive(holder.pid);
+}
+
+/**
+ * Review (milestone 16, second look): whether a lock was taken in this very boot of this Mac, so
+ * that its process can be looked for here whatever name it gives: a Mac's name may follow the
+ * network. macOS only: on Linux, containers on one computer share its boot id, each with process
+ * ids of its own.
+ */
+function takenInThisBoot(holder: { boot?: string }): boolean {
+  if (process.platform !== "darwin" || holder.boot === undefined) return false;
+  return holder.boot.toLowerCase() === bootId();
+}
+
+/**
+ * Whether a lock is older than this process. Review (milestone 16, second look): one under this
+ * process's id that is not may be another thread's, whose tokens are not seen from here. When the
+ * process began is the same in every thread; the earlier of its two accounts, since the uptime
+ * leaves out the time asleep on some systems.
+ */
+function takenBeforeThisProcess(since: string): boolean {
+  const began = Math.min(Date.now() - process.uptime() * 1000, performance.timeOrigin);
+  return Date.parse(since) < began;
 }
 
 /** Whether a live process holds this lock file right now. */
@@ -121,19 +182,37 @@ export async function isLocked(file: string): Promise<boolean> {
   return current.kind === "held" && isHolderLive(current.info);
 }
 
-export async function acquireLock(file: string, what: string): Promise<LockHandle> {
+export async function acquireLock(
+  file: string,
+  what: string,
+  /** Phase 6, milestone 16: what kind of process takes it, kept in the lock (`by`). */
+  by?: string,
+): Promise<LockHandle> {
+  const boot = bootId();
   const mine: LockFileContents = {
     pid: process.pid,
     hostname: hostname(),
     since: new Date().toISOString(),
     token: randomBytes(12).toString("hex"),
+    ...(by === undefined ? {} : { by }),
+    ...(boot === null ? {} : { boot }),
   };
   const body = `${JSON.stringify(mine)}\n`;
+  // Known from before the file is there: another take in this process must see it as held.
+  own.add(mine.token);
+  try {
+    return await take(file, what, mine.token, body);
+  } catch (error) {
+    own.delete(mine.token);
+    throw error;
+  }
+}
 
+async function take(file: string, what: string, token: string, body: string): Promise<LockHandle> {
   // Each round takes the lock, finds a live holder, or clears (or waits out the clearing of) a
   // stale lock for the next round.
   for (let round = 0; round < 50; round++) {
-    if (await createExclusive(file, body)) return handle(file, mine.token);
+    if (await createExclusive(file, body)) return handle(file, token);
 
     const current = await readLockFile(file);
     if (current.kind === "missing") continue;
@@ -145,7 +224,7 @@ export async function acquireLock(file: string, what: string): Promise<LockHandl
       );
     }
     if (current.kind === "held" && isHolderLive(current.info)) {
-      const { token: _token, ...holder } = current.info;
+      const { token: _token, by: _by, boot: _boot, ...holder } = current.info;
       throw new SessionStoreError(
         "locked",
         `${what} is already open in another process (pid ${holder.pid} on ${holder.hostname}, since ${holder.since}). ` +
@@ -196,12 +275,23 @@ function handle(file: string, token: string): LockHandle {
   let released = false;
   return {
     file,
+    async stillOurs() {
+      if (released) return false;
+      const current = await readLockFile(file).catch(() => null);
+      if (current?.kind === "missing") return false;
+      return current?.kind !== "held" || current.info.token === token;
+    },
     async release() {
       if (released) return;
       released = true;
-      const current = await readLockFile(file);
-      if (current.kind === "held" && current.info.token === token) {
-        await unlink(file).catch(() => {});
+      try {
+        const current = await readLockFile(file);
+        if (current.kind === "held" && current.info.token === token) {
+          await unlink(file).catch(() => {});
+        }
+      } finally {
+        // A file that could not be taken away is nobody's from now on, here as to any process.
+        own.delete(token);
       }
     },
   };

@@ -14,6 +14,7 @@
  * deliberately.
  */
 import { z } from "zod";
+import type { QuitAnswer, QuitAsk } from "./away.ts";
 import type {
   DiagnosticsPreview,
   DiagnosticsRequest,
@@ -115,6 +116,23 @@ export const DesktopSettingsSchema = z.object({
    * (they still count on the Dock badge). By id (`DAWG_ID_PATTERN`).
    */
   mutedDawgs: z.array(DawgIdField).max(MUTED_DAWGS_MAX).default([]),
+  /**
+   * Phase 6, milestone 16: Settings → Dawgs, "Working while you are away" (shared/away.ts). Quit
+   * closes the windows and leaves dawg-code in the menu bar, with no Dock icon, its dawgs at work;
+   * "Quit completely", in the menu bar item's menu, quits.
+   */
+  keepDawgsWorking: z.boolean().default(false),
+  /** Milestone 16: dawg-code opens when the person logs in, hidden, in the menu bar. */
+  openAtLogin: z.boolean().default(false),
+  /** Milestone 16: the Mac does not sleep when idle while a run works. The display still does. */
+  keepAwakeForRuns: z.boolean().default(false),
+  /** Milestone 16: no run starts by itself while the Mac runs on battery. */
+  pauseOnBattery: z.boolean().default(true),
+  /**
+   * Milestone 16: the offer to turn the first two on was made, once, the first time a job was
+   * approved (renderer/dawgs/BackgroundOffer.tsx). It is never made again.
+   */
+  awayOfferMade: z.boolean().default(false),
 });
 export type DesktopSettings = z.infer<typeof DesktopSettingsSchema>;
 
@@ -129,6 +147,11 @@ export const DesktopSettingsPatchSchema = z.strictObject({
   previewKeepData: z.boolean().optional(),
   previewAutoVerify: z.boolean().optional(),
   mutedDawgs: z.array(DawgIdField).max(MUTED_DAWGS_MAX).optional(),
+  keepDawgsWorking: z.boolean().optional(),
+  openAtLogin: z.boolean().optional(),
+  keepAwakeForRuns: z.boolean().optional(),
+  pauseOnBattery: z.boolean().optional(),
+  awayOfferMade: z.boolean().optional(),
 });
 export type DesktopSettingsPatch = z.infer<typeof DesktopSettingsPatchSchema>;
 
@@ -1346,6 +1369,23 @@ export interface DawgBridge {
     onOpenDawg(listener: (target: DawgTarget) => void): Unsubscribe;
   };
 
+  /**
+   * Phase 6, milestone 16: the Quit question, asked in a window while dawgs work (shared/away.ts).
+   */
+  readonly away: {
+    /** Main asks the question: show it. */
+    onQuitAsk(listener: (ask: QuitAsk) => void): Unsubscribe;
+    /**
+     * The person's answer: quit, keep the dawgs working in the menu bar, or cancel. Null when it
+     * was taken; else a sentence saying why not, and the question stays.
+     */
+    answerQuit(answer: QuitAnswer): Promise<string | null>;
+    /** The question is on screen: without this word, main asks it in a dialog of macOS's own. */
+    quitShown(): Promise<void>;
+    /** The question main asked and nobody answered yet, for a window that just opened. */
+    pendingQuit(): Promise<QuitAsk | null>;
+  };
+
   /** Settings → Permissions: the default mode and the rules in the settings files. */
   readonly permissions: {
     read(projectDir: string | null): Promise<PermissionSettingsState>;
@@ -1562,6 +1602,11 @@ export const IPC = {
   notificationsSetBadge: "dawg:notifications:set-badge",
   notificationsOpenSession: "dawg:notifications:open-session",
   notificationsOpenDawg: "dawg:notifications:open-dawg",
+  // Phase 6, milestone 16: the Quit question.
+  awayQuitAsk: "dawg:away:quit-ask",
+  awayQuitAnswer: "dawg:away:quit-answer",
+  awayQuitPending: "dawg:away:quit-pending",
+  awayQuitShown: "dawg:away:quit-shown",
   permissionsRead: "dawg:permissions:read",
   permissionsWrite: "dawg:permissions:write",
   permissionsCheckRule: "dawg:permissions:check-rule",

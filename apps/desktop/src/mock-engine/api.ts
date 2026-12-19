@@ -53,6 +53,11 @@ export interface MockEngine {
   connect(transport: Transport): MockConnection;
   /** Stops every playback and timer and closes every connection. */
   dispose(): void;
+  /**
+   * Phase 6, milestone 16: the Mac runs on battery and "Pause on battery" is on: no run starts by
+   * itself until this says false, as the engine's runner holds.
+   */
+  holdForBattery?(on: boolean): void;
 }
 
 /** Signature of `createMockEngine`, exported from `./index.ts`. */

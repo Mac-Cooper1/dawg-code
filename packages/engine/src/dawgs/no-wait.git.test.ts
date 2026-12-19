@@ -11,6 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SandboxHost } from "../sandbox/runtime.ts";
 import { type ChatHarness, MAIN, say } from "./__fixtures__/chats.ts";
 import { bodiesOf, grantHandoffs, handoffsIn, laneFor, makeTeam } from "./__fixtures__/handoffs.ts";
 import { reportOf, startRuns, stateOf } from "./__fixtures__/runs.ts";
@@ -64,10 +65,15 @@ async function wokenTurnEnds(sessionId: string): Promise<void> {
   );
 }
 
-describe.each([
-  { sandbox: true, where: "with the sandbox" },
-  { sandbox: false, where: "where the sandbox cannot run" },
-])("a handoff that did not wait, in a home that is a repository, $where", ({ sandbox }) => {
+// With the sandbox only where it runs, which CI's Linux runner does not.
+const sandboxRuns = new SandboxHost().availability().available;
+
+describe.each(
+  [
+    { sandbox: true, where: "with the sandbox" },
+    { sandbox: false, where: "where the sandbox cannot run" },
+  ].filter(({ sandbox }) => sandboxRuns || !sandbox),
+)("a handoff that did not wait, in a home that is a repository, $where", ({ sandbox }) => {
   async function team() {
     // Where the sandbox cannot run a command asks first: shown on the roster, and given up on soon.
     h = await startRuns({ share: true, sandbox, ...(sandbox ? {} : { waitMs: 1_500 }) });

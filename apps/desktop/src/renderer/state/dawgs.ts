@@ -408,6 +408,7 @@ export const NO_DAWGS: DawgsState = {
     open: {},
     transcripts: {},
     pauseAll: null,
+    onBattery: false,
     settingsProblem: null,
     defaults: null,
   },

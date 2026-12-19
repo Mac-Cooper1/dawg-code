@@ -278,6 +278,7 @@ describe("electron bridge", () => {
     expect(bridge.workspace).toBe(preload.workspace);
     expect(bridge.worktrees).toBe(preload.worktrees);
     expect(bridge.terminal).toBe(preload.terminal);
+    expect(bridge.away).toBe(preload.away);
   });
 });
 

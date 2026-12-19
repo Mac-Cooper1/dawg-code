@@ -22,6 +22,7 @@ import {
   test,
 } from "@playwright/test";
 import type { PreloadApi, ResolvedTheme } from "../src/shared/bridge.ts";
+import { closeUnasked } from "./quit.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const repoRoot = path.resolve(appDir, "..", "..");
@@ -180,7 +181,8 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await app?.close();
+  // A job is set: quitting would ask first (milestone 16), and nobody answers here.
+  await closeUnasked(app);
   app = null;
   mock?.kill("SIGTERM");
   if (root) await rm(root, { recursive: true, force: true });

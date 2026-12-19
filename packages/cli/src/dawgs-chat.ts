@@ -5,10 +5,15 @@
  * has its own.
  *
  * Every word of it is in the engine's dawgs/words.ts, as `dawg dawgs` has them.
+ *
+ * Milestone 16: a model file of its own is refused while another process runs the dawgs' work
+ * (the app, or `dawg dawgs host`): a second copy of the model would not fit in memory beside it. A
+ * server named with --endpoint is fine.
  */
-import { CHAT, CHAT_HELP, DawgError, DawgStore } from "@dawg/engine";
-import type { DawgChatChoice } from "@dawg/protocol";
+import { CHAT, CHAT_HELP, DawgError, DawgStore, HOSTING } from "@dawg/engine";
+import { type DawgChatChoice, visibleLine } from "@dawg/protocol";
 import { type CliOptions, parseArgs } from "./args.ts";
+import { hostHolder } from "./dawgs-host.ts";
 import { resolvePaths } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
 import { runInteractive } from "./interactive.ts";
@@ -59,6 +64,14 @@ export async function runDawgsChat(argv: readonly string[], io: Io): Promise<num
   if (handle === undefined) {
     say(CHAT.nameHandle);
     return EXIT.usage;
+  }
+  // Milestone 16: no second copy of the model beside the one the host process has.
+  if (options.modelFile !== null) {
+    const holder = await hostHolder(resolvePaths(io.env));
+    if (holder !== null) {
+      say(HOSTING.noSecondModel(HOSTING.who(holder.by), holder.pid, visibleLine(holder.host, 80)));
+      return EXIT.error;
+    }
   }
   // Looked for before a model is started: a wrong handle is told at once.
   try {

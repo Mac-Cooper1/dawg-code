@@ -20,13 +20,13 @@ import {
   type Dawg,
   type DawgGroup,
   type DawgGroupListResult,
+  type DawgHostHolder,
   type DawgJob,
   type DawgListResult,
   type DawgRunInfo,
   visibleLine,
   visibleText,
 } from "@dawg/protocol";
-import { isHolderLive, readLockFile } from "../session/lock.ts";
 import type { SessionRecord } from "../session/records.ts";
 import { replay } from "../session/replay.ts";
 import { SessionStore } from "../session/store.ts";
@@ -38,13 +38,14 @@ import { type GroupState, readGroupState, writeGroupState } from "./group-state.
 import { type GroupChange, GroupStore, type NewGroup, type StoredGroup } from "./group-store.ts";
 import { groupOf } from "./groups.ts";
 import { HANDOFF_WAIT_MS } from "./handoffs.ts";
+import { DawgHostLock } from "./host-lock.ts";
 import { DawgInbox, queuedRun } from "./inbox.ts";
 import { DawgJobs, type JobRecord } from "./jobs.ts";
 import { logSummary } from "./memory.ts";
 import { DawgReads } from "./reads.ts";
 import { type DawgRecord, type StoredDawg, toDawg } from "./record.ts";
 import { emptyReport } from "./runner.ts";
-import { DAWGS_DIR, DawgError, DawgStore } from "./store.ts";
+import { DawgError, DawgStore } from "./store.ts";
 import {
   isOpenElsewhere,
   readStored,
@@ -55,9 +56,6 @@ import {
   waitingChat,
 } from "./stored.ts";
 import { CHAT, DESK, GROUPS, HANDOFFS, JOBS, RUNS } from "./words.ts";
-
-/** Which process runs the dawgs' work with nobody there (milestone 16 writes it). */
-const HOST_LOCK = "host.lock";
 
 const refused = (message: string) => new DawgError("InvalidState", message);
 const invalid = (message: string) => new DawgError("InvalidParams", message);
@@ -121,11 +119,12 @@ export class DawgDesk {
       inbox: this.inbox,
       dataRoot,
       now: this.#now,
+      // Asked only while a schedule fires, which nothing here does.
+      onBattery: () => false,
       // Whoever runs the dawgs' work looks at the inboxes by itself.
       look: () => {},
       changed: () => {},
       stop: (dawgId, runId) => this.#takeOut(dawgId, runId),
-      // Asked only while a schedule fires, which nothing here does.
       reported: async () => null,
       notRun: async () => {},
     });
@@ -300,12 +299,13 @@ export class DawgDesk {
     return have;
   }
 
-  /** The live process that runs the dawgs' work with nobody there, when there is one. */
-  async host(): Promise<{ pid: number; host: string } | null> {
-    const file = path.join(this.dataRoot, DAWGS_DIR, HOST_LOCK);
-    const read = await readLockFile(file).catch(() => null);
-    if (read?.kind !== "held" || !isHolderLive(read.info)) return null;
-    return { pid: read.info.pid, host: read.info.hostname };
+  /** The live process that runs the dawgs' work with nobody there (milestone 16), or null. */
+  host(): Promise<DawgHostHolder | null> {
+    return new DawgHostLock({
+      dataRoot: this.dataRoot,
+      dir: this.store.dir,
+      by: "terminal",
+    }).holder();
   }
 
   /** When a run left now in a dawg's inbox starts, or what keeps it there. */

@@ -638,6 +638,8 @@ describe.each([
       const stopped = await reportOf(h, rex, run.runId);
       expect(stopped.report).toMatchObject({ outcome: "stopped", why: RUNS.stoppedPausedAll });
       expect(stopped.run.job?.name).toBe("Dependency check");
+      // Its message goes just after its report is written.
+      await vi.waitFor(async () => expect(await inbox(rex)).toEqual([]), { timeout: 10_000 });
       // Its hours pass with Pause all on: nothing is left in the inbox.
       h.advanceClock(3 * HOUR);
       await looked();

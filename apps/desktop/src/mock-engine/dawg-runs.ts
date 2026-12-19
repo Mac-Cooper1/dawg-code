@@ -226,6 +226,11 @@ export class MockDawgRuns {
     if (!on) for (const dawgId of this.#runs.keys()) this.#soon(dawgId);
   }
 
+  /** Milestone 16: the battery's hold changed: once it lifts, messages may start. */
+  holdChanged(): void {
+    for (const dawgId of this.#runs.keys()) this.#soon(dawgId);
+  }
+
   /** A dawg was paused or resumed: its line follows, and once resumed its messages may start. */
   pausedChanged(dawgId: string): void {
     this.#showFor(dawgId);

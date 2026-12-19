@@ -4,12 +4,12 @@
  * person's yes the first time. And, in plain words, what a dawg's sandbox is and is not.
  *
  * Milestone 13, from the approved design: "Pause all" first, then the default limits on runs (a
- * dawg's own, in its About, come first). Work after Quit, at login, in sleep and on battery come
- * with milestone 16, between the hops and the sandbox's line.
+ * dawg's own, in its About, come first). Milestone 16: work after Quit, at login, in sleep and on
+ * battery (`away`), between the hops and the sandbox's line.
  */
 import { DAWG_CHAIN_LIMITS, type DawgRunBudget, type DawgRunBudgets } from "@dawg/protocol";
 import { RadioGroup, Switch } from "radix-ui";
-import { useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
 import { LimitRows, withDefaults } from "../dawgs/Limits.tsx";
 import { REPORT_WORDS } from "../dawgs/report-words.ts";
@@ -22,9 +22,11 @@ const HOPS = Array.from({ length: DAWG_CHAIN_LIMITS.maxHops }, (_, index) => ind
 
 export interface DawgsPageProps {
   actions: DawgSettingsActions & Pick<ActivityActions, "setPauseAll">;
+  /** Milestone 16: "Working while you are away" (BackgroundWork.tsx), after the hops. */
+  away?: ReactNode;
 }
 
-export function DawgsPage({ actions }: DawgsPageProps) {
+export function DawgsPage({ actions, away }: DawgsPageProps) {
   const headingId = useId();
   const textId = useId();
   const pauseId = useId();
@@ -171,6 +173,7 @@ export function DawgsPage({ actions }: DawgsPageProps) {
           ))}
         </RadioGroup.Root>
       )}
+      {away}
       <h2 className={styles.h2}>{HANDOFF_WORDS.fenceHeading}</h2>
       <p className={styles.lead}>{HANDOFF_WORDS.fence}</p>
     </>
