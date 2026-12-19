@@ -1,6 +1,7 @@
 /** What the tests of runs share (Phase 6, milestone 12): a started runner and its reports. */
 import { readFile } from "node:fs/promises";
 import type { DawgRunInfo } from "@dawg/protocol";
+import type { GateClock } from "../../model/gate.ts";
 import type { Engine } from "../../runtime/engine.ts";
 import type { LoggedEvent } from "../../runtime/event-log.ts";
 import type { ActivityLine } from "../activity.ts";
@@ -24,6 +25,16 @@ export async function startRuns(
     start?: boolean;
     /** Milestone 16: how often a host lock another process holds is looked at. */
     hostCheckMs?: number;
+    /**
+     * Milestone 14: background work runs beside the person's own at once, rather than half a
+     * minute after their last request: a run a chat left in an inbox starts while the test waits.
+     */
+    share?: boolean;
+    /**
+     * Milestone 15: the clock of the hold-off after foreground work (../../model/gate.ts), for a
+     * test whose chat turn is followed by a run once the engine's clock is moved on.
+     */
+    gateClock?: GateClock;
   } = {},
 ): Promise<ChatHarness> {
   const h = await startChats([], {
@@ -43,6 +54,8 @@ export async function startRuns(
         ...(options.measure === undefined ? {} : { measure: options.measure }),
         ...(options.hostCheckMs === undefined ? {} : { hostCheckMs: options.hostCheckMs }),
       },
+      ...(options.gateClock === undefined ? {} : { backgroundWork: { clock: options.gateClock } }),
+      ...(options.share === true ? { backgroundWork: { behaviour: () => "share" as const } } : {}),
       ...(options.sandbox === false
         ? {
             sandboxAvailability: () => ({

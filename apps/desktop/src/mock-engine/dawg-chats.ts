@@ -53,10 +53,13 @@ function doing(toolName: string, input: unknown): string {
 function needs(event: EngineEvent): string | null {
   switch (event.event) {
     case "permission.requested": {
-      const { toolName, input, dawg, dawgEdit } = event.payload.request;
+      const { toolName, input, dawg, dawgEdit, dawgJob } = event.payload.request;
       // Milestone 9: what a dawg suggests, as the engine words it.
       if (dawg !== undefined) return "a new dawg";
       if (dawgEdit !== undefined) return "a change to itself";
+      // Milestone 15: a job it asks to make, or to change.
+      if (dawgJob !== undefined)
+        return dawgJob.replaces === null ? "a new job" : "a change to a job";
       if (toolName === "Bash") return "run a command";
       const file = String(input.file_path ?? "")
         .split("/")

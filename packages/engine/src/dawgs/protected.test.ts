@@ -219,6 +219,8 @@ describe("the write denies for a session working in a dawg's folder", () => {
       "dawg.json",
       "INSTRUCTIONS.md",
       "jobs.json",
+      // Milestone 15: nor is a dawg's jobs held from being written.
+      "jobs.json.lock",
       "picture.png",
       "activity.jsonl",
       // Milestone 13: which of them the person has read.
@@ -231,6 +233,10 @@ describe("the write denies for a session working in a dawg's folder", () => {
     }
     expect(entries).toContain(path.join(real, "inbox", "**"));
     expect(entries).toContain(path.join(real, "memory-changes", "**"));
+    // Milestone 14 (second look): the chains' records, beside the dawgs, and what is in them.
+    const chains = path.join(realpathSync(dawgs), "chains");
+    expect(literal).toContain(chains);
+    expect(entries).toContain(path.join(chains, "**"));
     // Working elsewhere, the whole folder is closed.
     expect(dawgWriteEntries(h.storeRoot, [h.project])).toEqual([
       { path: realpathSync(dawgs), literal: true },

@@ -26,6 +26,7 @@
  */
 import {
   checkDawgLine,
+  DAWG_CHAIN_LIMITS,
   DAWG_HANDLE_PATTERN,
   DAWG_ID_PATTERN,
   DAWG_LIMITS,
@@ -89,7 +90,8 @@ const RulesSchema = z.object({ allow: rules, ask: rules, deny: rules });
 const BudgetsSchema = z.object({
   requestsPerRun: limit,
   hopsPerChain: limit,
-  handoffsPerChain: limit,
+  // Milestone 14 (review): within what a chain carried in an inbox holds.
+  handoffsPerChain: z.number().int().positive().max(DAWG_CHAIN_LIMITS.maxHandoffs).optional(),
   askWaitMinutes: limit,
   minutesPerRun: limit,
   tokensPerRun: limit,

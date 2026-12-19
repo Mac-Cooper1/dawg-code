@@ -73,6 +73,11 @@
   }
 }
 
+/* Milestone 14: handed over without waiting, and still in the teammate's inbox. */
+.dotted {
+  stroke-dasharray: 2 3;
+}
+
 .picture {
   margin-top: 2px;
   --ring: var(--bg);

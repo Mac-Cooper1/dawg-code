@@ -750,6 +750,36 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   subagent manager leaves those to the handoffs. The roster says "Working for Rex" for the teammate
   and "Waiting for Scout" for the sender. When a run ends, the teammate's work log gets an entry
   (`DawgChats.ran`), and its chats a note at their next turn, from what this engine ran.
+- **Not waiting** (milestone 14). `DawgSend` with `wait: false` makes the same checks, raises the
+  same card and counts in the same chain; then the message goes to the teammate's inbox
+  (`HandoffTeam.leave`, `InboxMessage.handoff`: how deep in the chain, its hops, its count, its
+  dawgs, and whether the person let it by a grant or a card) and the call returns at once. The
+  runner runs it as the teammate's own (`UnattendedRun.chain`: a run in that chain, never the first
+  of its own), its prompt after `NO_WAIT.fromTeammate`; one let by a grant starts only while the
+  grant still holds. Its row is a background one with `dawg.runId`, which follows the runner
+  (`followRuns`, `runPlace`), and is followed again when the session opens after a restart. When
+  the run ends, the sender hears (`../dawgs/wakes.ts`): the report as dawg-code's note, the
+  teammate's words quoted line by line, and an idle chat of an unpaused dawg woken with a turn of
+  its own (`wake`, `turn.started.dawgWake`; hooks get `dawg_wake`). A run or a member session is
+  never woken; a session closed here takes the note at its next turn here (`HandoffTeam.woken`).
+  Review: such a note (and a background subagent's or a workflow's result) marks the turn it enters
+  as holding text from outside; a wake goes on in the chain the work was handed over in
+  (`DawgHandoffs.continueChain`) as background work (`withTurnPriority`); Stop on the row stops
+  the run (`HandoffTeam.stopRun`); the message is `v: 2`, and names the run's session beforehand.
+  Second look: from its first handoff that does not wait, a chain has an id (`Chain.id`,
+  `handoff.chain`) and a record, `<storeRoot>/dawgs/chains/<id>.json` (`../dawgs/chain-record.ts`):
+  its dawgs, its count and its runs not yet ended, which every handoff in it reads and changes under
+  the record's lock, in any process, before or after a restart (`DawgHandoffs`'s `#count`); a run
+  starts from it, a wake carries what it held at the run's end, and it goes with its last run. A
+  run whose chosen session id is taken (a crash, or a file put there) takes one of its own and
+  never opens that file; what a woken turn starts is background work (`SessionRuntime.priorityOf`).
+- **A Workflow's step** (milestone 14, `agent()`'s `dawg`, `DawgHandoffs.step`): a handoff that
+  waits, held by the workflow, not the sender's turn (it lends no seat), shown with the workflow
+  (`WorkflowAgent.dawg`). In a dawg's session it is under that dawg's grants and card and the chain
+  of the turn that started the workflow (`#chains` keeps the latest turns'); asks of a chain are
+  raised under its turn (`Chain.turnId`), which the step may outlive. In a coding session the
+  workflow is the person's own (`EngineContext.dawgTeam`, a `DawgHandoffs` with no record): no grant
+  is asked for, the chain's limits hold, and the run is `{cause: "send", from: null}`.
 
 ## Group chats
 
@@ -931,6 +961,37 @@ Phase 6, milestone 17 (docs/specs/phase-6-dawgs.md, "The workspace"); the code i
   and commit it started from and what was brought in. It is dawg-code's: a protected path to every
   session, closed to sandboxed commands, read bounded without following a link; one that cannot be
   read or is newer stops copies being made or brought until it reads again.
+
+## Jobs
+
+Phase 6, milestone 15 (docs/specs/phase-6-dawgs.md, "Jobs"); the code is `../dawgs/jobs.ts`,
+`job-tool.ts` and `job-handlers.ts`.
+
+- **Asked for in a chat.** A dawg's sessions have their own `CronCreate`, `CronList` and `CronDelete`
+  (`DawgRole.tools` puts them in place of the coding ones, under the same names; their texts are in
+  `ownTexts`). `durable: false` is a scheduled prompt of the chat. `durable: true` (with `name`, and
+  `job` to change one) raises the job's own card through `askThePerson`: `PermissionRequest.dawgJob`,
+  the prompt written out, which is what is kept. No rule, hook, mode or auto mode's check is asked.
+  Only a chat has the place it needs (`setJobPlace`, from `DawgChats` with the runner's jobs): never a
+  run of any kind or a member session. A turn the chat's scheduler started (`selfStartedTurn`), plan
+  mode and `dontAsk` are refused in words. Its cards count with its proposals (three waiting).
+  `CronDelete` refuses a job's id: pausing and deleting are the person's.
+- **Kept** in `<id>/jobs.json` by `DurableTaskStore` with a `DurablePlace` (the file keyed by the
+  dawg's id), each task with its `job` (`name`, `paused`, `lastRunId`, `caughtUp`) and no 30-day
+  limit; at most 50. The file and its lock are protected paths, closed to sandboxed commands.
+- **Fired** by the runner: each of its looks first calls `jobs.tick()`. What is stale moves on
+  (`staleness`, `replanned`: one run for a time missed within 7 days; a one-off missed longer ends
+  with a failed line in the activity). What is due, not paused, of a dawg that is not paused, with
+  "Pause all" off and the settings readable, is claimed under the file's lock (`claimedRun`) and left
+  in the inbox with its run's id chosen first, `run.job` and the job's `mode`; a run of it still
+  waiting there stands for this time too. The claim counts the times it stood for (`caughtUp`).
+- **Its run** (`runner.#run`) is told `JOBS.fromJob` before the prompt, is titled and logged by the
+  job's name, and works in `stricterMode(job's mode, dawg's mode)`, also when the person changes the
+  dawg's mode meanwhile (`UnattendedRun.mode`, `SessionRuntime.takeMode`).
+- **The person's client:** `update` (pause, resume, a new schedule), `remove` and `runNow`; pausing
+  and removing stop the job's run still in the inbox (`runner.stop`).
+- **The roster** (`followJobs`) looks at each dawg's file with its other files: `dawg.jobsChanged`
+  when its stamp changed, and `Dawg.nextJobAt`.
 
 ## Not here
 

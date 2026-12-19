@@ -180,7 +180,7 @@ the output, as the protocol reads objects.
 | Code | Meaning |
 | --- | --- |
 | 0 | The turn completed (or the command answered) |
-| 1 | A model or engine error: endpoint unreachable, the model failed, the turn ended in error |
+| 1 | A model or engine error: endpoint unreachable, the model failed, the turn ended in error; or a dawg's chat stopped at a question only the person may answer |
 | 2 | Bad usage: unknown or conflicting flags, no prompt, no model configured, unknown session, a refused mode |
 | 3 | The turn stopped at the `--max-turns` limit |
 | 129 | The terminal closed (SIGHUP) |
@@ -220,6 +220,11 @@ itself while the prompt line holds text, and a line typed before a question appe
 as its answer. Through a pipe, a turn dawg started takes no answers from input: its permission
 requests are denied and its questions dismissed, each with a line saying why, and the next line
 is your next prompt.
+A card only the person answers (a dawg it suggests or a change to itself, a first handoff, a job, a
+workflow's step to a dawg) is never answered by a line from a pipe, in any turn: it is shown, left
+waiting, and dawg ends there with exit code 1 (see `dawg dawgs chat`). A workflow's step does not
+wait: its workflow stops with the session, and is run again at a terminal. At a terminal each is asked
+as ever.
 
 `/rewind` lists the points the conversation can go back to, newest first (each message, its time
 and the files its turn changed), and asks which one, then what to do: restore files and
@@ -266,6 +271,10 @@ messages only; diagnostics go to standard error.
 - The editor shows the reply as it streams, each tool call with its diff, the plan, the mode,
   dawg's slash commands, and the permission requests and plans to answer. Cancel interrupts the
   turn.
+- A card only the person answers (a workflow's step to a dawg, a job a dawg asks for) is not put to the editor: it is
+  refused at once, and the editor and the model are told where you can answer it, the dawg-code app
+  or `dawg` at a terminal. A dawg's other asks are allowed once, with no "Always allow": its rules are
+  yours to change.
 - Questions (AskUserQuestion) and MCP servers' requests for input go to an editor that shows ACP
   forms (`elicitation`), labelled with the server that asks; a page an MCP server asks you to open
   goes only to an editor that opens pages. When the server waits until you are done on that page,
@@ -446,6 +455,18 @@ Milestone 9: what a dawg suggests (a new dawg, or a change to itself) is shown w
 out, and answered `y` or `n` (`n <reason>` says why). A yes takes it as shown, with no grant given:
 nothing on the card can be changed here, and one dawg-code would refuse as it stands can only be
 answered not now. The app's card can change it.
+
+Milestone 15: so is a job a dawg asks for (`CronCreate` with `durable: true`): its name, its
+schedule in words and in cron, and its whole prompt. `y` makes it under the name shown; its name is
+changed in the app. Jobs are listed and managed in the app's Jobs view (`dawg dawgs jobs` comes
+later).
+
+A suggested dawg, a change to one, a job and a first handoff are answered only at a terminal
+(standard input is a TTY) or in the app. With piped or redirected input the chat shows the card, says
+so and ends there with exit code 1: the card waits in that chat for the person, and what was left of
+the input is not sent. Messages and other answers are piped as before. A `-p` run in a dawg's chat
+(`--resume`) ends the same way for a suggested dawg, a change to one and a job, the card on standard
+error. A first handoff needs no card there: with nobody to ask, the dawg is told so and goes on.
 
 ## `dawg dawgs grant` and `revoke`
 

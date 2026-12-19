@@ -320,7 +320,7 @@ export const PRELUDE = String.raw`(function (host, limitsJson, metaJson, argsJso
 
   function decode(text) { return JSONparse(text); }
 
-  var AGENT_OPTIONS = { label: 1, schema: 1, model: 1, effort: 1, agentType: 1, subagent_type: 1, isolation: 1, stallMs: 1, phase: 1, description: 1 };
+  var AGENT_OPTIONS = { label: 1, schema: 1, model: 1, effort: 1, agentType: 1, subagent_type: 1, isolation: 1, stallMs: 1, phase: 1, description: 1, dawg: 1 };
 
   async function agent(prompt, options) {
     if (typeof prompt !== "string") throw new TypeErrorC("agent() takes the task as a string first, then an optional object of options.");
@@ -335,7 +335,7 @@ export const PRELUDE = String.raw`(function (host, limitsJson, metaJson, argsJso
       var picked = create(null);
       for (var i = 0; i < keys.length; i++) {
         var key = keys[i];
-        if (typeof key !== "string" || !owns(AGENT_OPTIONS, key)) throw new TypeErrorC("agent() has no option \"" + StringC(key) + "\". Its options: label, schema, model, effort, agentType, isolation, stallMs.");
+        if (typeof key !== "string" || !owns(AGENT_OPTIONS, key)) throw new TypeErrorC("agent() has no option \"" + StringC(key) + "\". Its options: label, schema, model, effort, agentType, isolation, stallMs, dawg.");
         var value = options[key];
         if (value !== undefined) picked[key] = value;
       }

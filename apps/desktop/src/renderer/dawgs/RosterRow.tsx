@@ -7,9 +7,11 @@ import { useFocusFallback } from "../ui/focus.ts";
 import { Icon, IconButton, type IconName } from "../ui/index.ts";
 import { DawgPicture } from "./DawgPicture.tsx";
 import { DeleteDawg } from "./DeleteDawg.tsx";
+import { nextShort } from "./job-schedule.ts";
+import { JOB_WORDS } from "./job-words.ts";
 import styles from "./Roster.module.css";
 import { REPORT_WORDS } from "./report-words.ts";
-import { entryName, type RosterEntry, readOut, stateLine, toneOf } from "./select.ts";
+import { entryName, nextJobAt, type RosterEntry, readOut, stateLine, toneOf } from "./select.ts";
 import { WORDS } from "./words.ts";
 
 /** The roster's rows as focus moves between them: the one Tab reaches, then the arrows. */
@@ -135,7 +137,13 @@ export function RosterRow(props: RosterRowProps) {
     return event.clientY < box.top + box.height / 2 ? "before" : "after";
   };
 
-  const line = dawg === null ? WORDS.unreadable : (stateLine(dawg) ?? dawg.role);
+  // Milestone 15: a resting dawg says when it runs a job next, in place of its role.
+  const next = dawg === null ? null : nextJobAt(dawg);
+  const line =
+    dawg === null
+      ? WORDS.unreadable
+      : (stateLine(dawg) ??
+        (next === null ? dawg.role : JOB_WORDS.nextShort(nextShort(next, Date.now()))));
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>

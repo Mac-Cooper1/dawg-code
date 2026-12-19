@@ -43,9 +43,11 @@ import {
   ErrorCodes,
   type EventPayload,
   type ModelInfo,
+  onlyThePersonCard,
   type PermissionMode,
   type PermissionResponse,
   type PlanResponse,
+  personOnlyRefusal,
   type QuestionResponse,
   RpcError,
   type SessionSnapshot,
@@ -692,6 +694,15 @@ export class AcpSession {
         })
         // Already resolved (the turn ended or was interrupted): nothing waits on it now.
         .catch(() => {});
+    // Phase 6: a card only the person answers (a Workflow's step to a dawg) is never put to the
+    // editor, whose answer may be a setting of its own, and no other window reaches this engine.
+    // Refused at once, its turn at work or ended, saying where they can answer it.
+    if (onlyThePersonCard(request)) {
+      const message = personOnlyRefusal(request);
+      this.#say(`${request.title} It was refused without asking: ${message}`);
+      await respond({ behavior: "deny", message, unasked: true });
+      return;
+    }
     const run = await this.#runFor(payload.turnId, request.agent !== undefined);
     if (run === null) {
       await respond({ behavior: "deny", message: NOBODY_WAITING });

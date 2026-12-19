@@ -12,6 +12,7 @@
 import {
   type Dawg,
   type DawgGroup,
+  type DawgJob,
   type DawgMemoryChange,
   EVENT_NAMES,
   type EventName,
@@ -39,6 +40,7 @@ import {
   T0,
 } from "./__fixtures__/streams.ts";
 import { makeWorkflowRun } from "./__fixtures__/workflows.ts";
+import { createJobsRuntime, type JobsState, NO_JOBS } from "./dawg-jobs.ts";
 import { createMemoryRuntime, type MemoryState, NO_DAWG_MEMORY } from "./dawg-memory.ts";
 import { applyList, applyRosterEvent, type DawgsState, NO_DAWGS } from "./dawgs.ts";
 import { selectPullRequest } from "./pull-requests.ts";
@@ -175,6 +177,11 @@ interface RosterScenario {
    * shows it (milestone 13); the roster's marks come from `dawg.updated`.
    */
   kept?: true;
+  /**
+   * Milestone 15: shown in the dawg's Jobs view, which reads its jobs again (the test of the Jobs
+   * view below); the roster's "Next" comes from `dawg.updated`.
+   */
+  jobs?: true;
 }
 
 const AT = T0 + 1000;
@@ -326,6 +333,13 @@ const ROSTER: Record<RosterEventName, RosterScenario[]> = {
         },
       },
       kept: true,
+    },
+  ],
+  "dawg.jobsChanged": [
+    {
+      shows: "the Jobs view that shows the dawg, with its jobs read again",
+      event: { event: "dawg.jobsChanged", payload: { dawgId: "d-rex00000", seq: 2, time: AT } },
+      jobs: true,
     },
   ],
 };
@@ -1060,7 +1074,7 @@ describe("every protocol event has a visible representation", () => {
 
   const roster = ROSTER_EVENT_NAMES.flatMap((name) =>
     ROSTER[name].flatMap((scenario) =>
-      scenario.memory || scenario.kept ? [] : [{ name, scenario }],
+      scenario.memory || scenario.kept || scenario.jobs ? [] : [{ name, scenario }],
     ),
   );
   it.each(roster)("$name: the Dawgs side shows $scenario.shows", ({ name, scenario }) => {
@@ -1147,6 +1161,57 @@ describe("every protocol event has a visible representation", () => {
     await vi.waitFor(() => expect(memory.dawgs["d-rex00000"]?.listing?.changes).toHaveLength(1));
     expect(memory.dawgs["d-rex00000"]?.texts["note:MEMORY.md"]?.version).toBe("v2");
     expect(memory).not.toEqual(before);
+  });
+
+  const jobsEvents = ROSTER_EVENT_NAMES.flatMap((name) =>
+    ROSTER[name].flatMap((scenario) => (scenario.jobs ? [{ name, scenario }] : [])),
+  );
+  it.each(jobsEvents)("$name: $scenario.shows", async ({ name, scenario }) => {
+    expect(scenario.event.event).toBe(name);
+    // Rex's Jobs view shows, read before the change: no jobs.
+    const job = (paused: boolean): DawgJob => ({
+      id: "0a1b2c3d",
+      dawgId: "d-rex00000",
+      name: "Weekly dependency check",
+      cron: "0 9 * * 1",
+      schedule: "every Monday at 09:00",
+      recurring: true,
+      prompt: "Check the dependencies.",
+      paused,
+      nextAt: AT,
+      mode: "default",
+      createdAt: T0,
+      madeIn: null,
+      lastRun: null,
+      caughtUp: null,
+    });
+    let jobs: JobsState = {
+      ...NO_JOBS,
+      dawgs: {
+        "d-rex00000": { phase: "ready", jobs: [job(false)], problem: null, error: null },
+      },
+    };
+    const before = jobs;
+    const runtime = createJobsRuntime({
+      get: () => jobs,
+      set: (next) => {
+        jobs = next;
+      },
+      request: (async () => ({ jobs: [job(true)], problem: null })) as never,
+      sentence: String,
+      shown: () => ({ dawgId: "d-rex00000", page: "jobs" }),
+      notice: () => {},
+    });
+    runtime.heard(scenario.event);
+    await vi.waitFor(() => expect(jobs.dawgs["d-rex00000"]?.jobs[0]?.paused).toBe(true));
+    expect(jobs).not.toEqual(before);
+    // And the roster's state takes it in, as the newest of the dawg's events.
+    const listed = applyList(NO_DAWGS, {
+      dawgs: [rex("resting")],
+      unreadable: [],
+      lastSeqs: { "d-rex00000": 1 },
+    });
+    expect(applyRosterEvent(listed, scenario.event).seqs["d-rex00000"]).toBe(2);
   });
 
   it("keeps the roster's events out of the sessions", () => {

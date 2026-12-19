@@ -35,6 +35,7 @@ import {
 import * as groupFields from "./dawg-group-fields.ts";
 import * as groups from "./dawg-groups.ts";
 import * as handoffs from "./dawg-handoffs.ts";
+import * as dawgJobs from "./dawg-jobs.ts";
 import * as dawgMemory from "./dawg-memory.ts";
 import * as dawgRuns from "./dawg-runs.ts";
 import * as dawgs from "./dawgs.ts";
@@ -170,6 +171,12 @@ export const TurnStartedEventSchema = EventBaseSchema.extend({
    * sent it (dawg-handoffs.ts). Its prompt is another dawg's words, never the person's.
    */
   dawgRun: handoffs.DawgRunSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 14): with `wake`, the teammate whose report woke the turn: a dawg's
+   * handoff that did not wait has ended, and its report is the note before the prompt. The prompt
+   * is dawg-code's words, never the person's.
+   */
+  dawgWake: handoffs.DawgLabelSchema.optional(),
   /**
    * Added (Phase 6, milestone 7): in a member session, its turn in a group chat, whose prompt is
    * dawg-code's labelled lines; in the group chat, a turn the person started with Continue
@@ -476,6 +483,8 @@ export const events = {
   "dawg.group.removed": groups.DawgGroupRemovedEventSchema,
   // Phase 6, milestone 12: a run of a dawg's, to its watchers (dawg-runs.ts).
   "dawg.run.updated": dawgRuns.DawgRunUpdatedEventSchema,
+  // Phase 6, milestone 15: a dawg's jobs changed, to its watchers (dawg-jobs.ts).
+  "dawg.jobsChanged": dawgJobs.DawgJobsChangedEventSchema,
   error: ErrorEventSchema,
 } as const satisfies Record<string, z.ZodType>;
 
@@ -521,6 +530,7 @@ const ROSTER_EVENTS: Readonly<Record<RosterEventName, true>> = {
   "dawg.group.updated": true,
   "dawg.group.removed": true,
   "dawg.run.updated": true,
+  "dawg.jobsChanged": true,
 };
 export const ROSTER_EVENT_NAMES = Object.keys(ROSTER_EVENTS) as RosterEventName[];
 

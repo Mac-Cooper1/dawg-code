@@ -20,6 +20,8 @@ const RECORDS = [
   `${REX}/dawg.json`,
   `${REX}/INSTRUCTIONS.md`,
   `${REX}/jobs.json`,
+  // Milestone 15: the lock a dawg's jobs are written under.
+  `${REX}/jobs.json.lock`,
   `${DAWGS}/ABOUT.md`,
   `${DAWGS}/host.lock`,
   `${DAWGS}/groups/g-7k2m9x4q/group.json`,
@@ -426,6 +428,46 @@ describe("a dawg's inbox and the reports of its runs (milestone 12)", () => {
 
   it("is nothing special elsewhere", () => {
     for (const file of [`${REX}/home/inbox/a.json`, `${PROJECT}/activity.jsonl`]) {
+      expect(decide(editing(file), { mode: "acceptEdits" }).behavior, file).toBe("allow");
+    }
+  });
+});
+
+describe("the records of chains of handoffs (milestone 14, second look)", () => {
+  const CHAINS = `${DAWGS}/chains`;
+  const RECORD = `${CHAINS}/c-0a1b2c3d4e5f0a1b2c3d4e5f.json`;
+
+  it.each([RECORD, `${CHAINS}/c-0a1b2c3d4e5f0a1b2c3d4e5f.lock`])(
+    "%s needs the person, whatever is allowed",
+    (file) => {
+      for (const subject of [editing(file), running(`echo {} > ${file}`), running(`rm ${file}`)]) {
+        const decision = decide(subject, { mode: "acceptEdits", allow: ALLOW });
+        expect([decision.behavior, why(decision)], JSON.stringify(subject)).toEqual([
+          "ask",
+          "dawgs",
+        ]);
+      }
+    },
+  );
+
+  it("cannot be made, filled, emptied or moved as a folder without asking", () => {
+    for (const command of [
+      `mkdir -p ${CHAINS}`,
+      `cp evil.json ${CHAINS}/`,
+      `rm -rf ${CHAINS}`,
+      `mv ${CHAINS} elsewhere`,
+      // Third look: through a glob too.
+      `rm ${CHAINS}/c-*.json`,
+      `rm ${CHAINS}/*`,
+      `sed -i "" s/8/0/ ${CHAINS}/c*`,
+    ]) {
+      const decision = decide(running(command), { mode: "acceptEdits", allow: ALLOW });
+      expect([decision.behavior, why(decision)], command).toEqual(["ask", "dawgs"]);
+    }
+  });
+
+  it("is nothing special elsewhere", () => {
+    for (const file of [`${REX}/home/chains/a.json`, `${PROJECT}/chains/a.json`]) {
       expect(decide(editing(file), { mode: "acceptEdits" }).behavior, file).toBe("allow");
     }
   });

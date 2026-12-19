@@ -13,6 +13,7 @@ import type {
 } from "../contracts/prompt.ts";
 import type { AnyTool, ToolLimits } from "../contracts/tools.ts";
 import type { EngineServices } from "../contracts/web.ts";
+import type { HandoffTeam } from "../dawgs/handoffs.ts";
 import type { CallbackHook } from "../hooks/callback.ts";
 import type { IdKind } from "../loop/types.ts";
 import type { LspManager } from "../lsp/manager.ts";
@@ -101,4 +102,9 @@ export interface EngineContext {
   pullRequests?: PullRequestOptions;
   /** Added (round 9): where sessions' preview tool calls go to the app's windows (../preview). */
   preview: PreviewRouter;
+  /**
+   * Added (Phase 6, milestone 14): what a coding session's workflows hand their dawg steps to
+   * (../dawgs/chats.ts). Absent: a workflow's step cannot go to a dawg.
+   */
+  dawgTeam?: HandoffTeam;
 }

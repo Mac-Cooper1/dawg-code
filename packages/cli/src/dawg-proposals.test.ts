@@ -249,3 +249,84 @@ describe("a card asked again after a refusal (second review)", () => {
     expect(sent).toBe(1);
   });
 });
+
+describe("a job a dawg asks for (milestone 15)", () => {
+  const job = request({
+    toolName: "CronCreate",
+    dawgJob: {
+      by: { dawgId: "d-7k2m9x4q", name: "Rex" },
+      name: "Weekly check",
+      cron: "0 9 * * 1",
+      schedule: "every Monday at 09:00",
+      recurring: true,
+      firstAt: 1_700_000_000_000,
+      prompt: "Check the dependencies.\nSay which ones matter \\u{202e}.",
+      mode: "default",
+      writtenOut: ["prompt"],
+      replaces: null,
+      problems: {},
+    },
+  });
+
+  it("is shown whole, the prompt line by line, and answered yes or no, never always", () => {
+    expect(isProposal(job)).toBe(true);
+    const lines = proposalLines(job) ?? [];
+    expect(lines[0]).toBe(
+      "Rex asks to make a job. Nothing is made unless you say yes, and every run follows this prompt.",
+    );
+    expect(lines).toContain("Name: Weekly check");
+    expect(lines).toContain("Schedule: every Monday at 09:00 (0 9 * * 1)");
+    // Review: the mode its runs work in.
+    expect(lines).toContain("Mode: default");
+    expect(lines).toContain("Check the dependencies.");
+    expect(lines.some((line) => line.startsWith("Characters that hide"))).toBe(true);
+    expect(proposalQuestion(job)).toContain("Make the job Weekly check?");
+    expect(proposalAnswer("y", job)).toEqual({ behavior: "allow", scope: "once" });
+    expect(proposalAnswer("n not weekly", job)).toEqual({
+      behavior: "deny",
+      message: "not weekly",
+    });
+    expect(proposalAnswer("always", job)).toBeNull();
+  });
+
+  it("says when a change makes its mode stricter (review)", () => {
+    const ask = job.dawgJob as NonNullable<PermissionRequest["dawgJob"]>;
+    const change = request({
+      ...job,
+      dawgJob: {
+        ...ask,
+        replaces: {
+          jobId: "0a1b2c3d",
+          name: "Weekly check",
+          schedule: ask.schedule,
+          prompt: "x",
+          mode: "acceptEdits",
+        },
+      },
+    });
+    const lines = proposalLines(change) ?? [];
+    expect(lines[0]).toBe(
+      "Rex asks to change the job Weekly check. Nothing changes unless you say yes.",
+    );
+    expect(lines).toContain("Mode: default (now acceptEdits: this makes it stricter)");
+  });
+
+  it("says why none can be made while the jobs file cannot be read (review)", () => {
+    const ask = job.dawgJob as NonNullable<PermissionRequest["dawgJob"]>;
+    const unread = request({ ...job, dawgJob: { ...ask, problems: { jobs: "It is not used." } } });
+    expect(proposalLines(unread)).toContain("  Jobs file: It is not used.");
+    expect(proposalAnswer("y", unread)).toBeNull();
+  });
+
+  it("cannot be made as it stands with a name dawg-code refuses", () => {
+    const blocked = request({
+      ...job,
+      dawgJob: {
+        ...(job.dawgJob as NonNullable<PermissionRequest["dawgJob"]>),
+        problems: { name: "Give the job a name." },
+      },
+    });
+    expect(proposalLines(blocked)).toContain("Before it can be made:");
+    expect(proposalAnswer("y", blocked)).toBeNull();
+  });
+});

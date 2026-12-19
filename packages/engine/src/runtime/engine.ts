@@ -293,8 +293,12 @@ export class Engine {
       options.dawgRuns,
     );
     this.chats.useRunner(this.runner);
+    // Phase 6, milestone 14: a coding session's workflows hand their dawg steps to the chats.
+    this.#ctx.dawgTeam = this.chats;
     // Phase 6, milestone 13: a resting dawg with a report to read says so on the roster.
     this.dawgs.followReports(this.runner.reads);
+    // Phase 6, milestone 15: and when its next job is due; its watchers hear when its jobs change.
+    this.dawgs.followJobs(this.runner.jobs);
     this.workspace = new DawgWorkspace({
       ctx: this.#ctx,
       store: this.dawgs.store,

@@ -20,6 +20,7 @@ import {
   askedText,
   DAWG_RUN_LIMITS,
   type Dawg,
+  type DawgRun,
   type DawgRunInfo,
   type DawgRunOutcome,
   type DawgRunReport,
@@ -234,6 +235,42 @@ export class MockDawgRuns {
   pausedChanged(dawgId: string): void {
     this.#showFor(dawgId);
     this.#soon(dawgId);
+  }
+
+  // Milestone 15: jobs' runs (dawg-jobs.ts). -----------------------------------------------------
+
+  /** A run of a job, left in the dawg's inbox as its schedule (or "Run now") would leave it. */
+  queueJob(dawgId: string, prompt: string, job: NonNullable<DawgRun["job"]>): DawgRunInfo {
+    const run = this.#queue(dawgId, prompt, this.#host.now(), null, job);
+    this.#tell(run);
+    this.#soon(dawgId);
+    return { ...run.info };
+  }
+
+  /** A job's run that ended before the mock started, its report read: the team's past. */
+  endedJob(
+    dawgId: string,
+    prompt: string,
+    job: NonNullable<DawgRun["job"]>,
+    at: number,
+    report: Partial<DawgRunReport> & Pick<DawgRunReport, "outcome">,
+  ): DawgRunInfo {
+    const run = this.#queue(dawgId, prompt, at, null, job);
+    run.info = {
+      ...run.info,
+      status: "ended",
+      startedAt: at,
+      endedAt: at + (report.workMs ?? 60_000),
+      report: { ...emptyReport(report.outcome, null), workMs: 60_000, ...report },
+      read: true,
+    };
+    return { ...run.info };
+  }
+
+  /** A run of a dawg's as it is now, or null when there is none. */
+  info(dawgId: string, runId: string): DawgRunInfo | null {
+    const run = this.#runs.get(dawgId)?.find((one) => one.info.runId === runId);
+    return run === undefined ? null : { ...run.info };
   }
 
   /** A dawg deleted: its runs go with it. */
@@ -506,6 +543,7 @@ export class MockDawgRuns {
     text: string,
     sentAt: number,
     from: DawgRunInfo["run"]["from"] = null,
+    job?: NonNullable<DawgRun["job"]>,
   ): MockRun {
     this.#made += 1;
     const run: MockRun = {
@@ -513,7 +551,11 @@ export class MockDawgRuns {
         runId: `r-${String(this.#made).padStart(12, "0")}`,
         dawgId,
         sessionId: null,
-        run: { cause: from === null ? "send" : "handoff", from },
+        // Milestone 15: a job's run names its job.
+        run:
+          job !== undefined
+            ? { cause: "job", from: null, job }
+            : { cause: from === null ? "send" : "handoff", from },
         asked: askedText(text),
         status: "queued",
         sentAt,

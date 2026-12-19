@@ -96,6 +96,12 @@ Milestone 16: `dawg.settings` and `dawg.setSettings` also answer with `host`
 (`../dawgs/host-settings.ts`): whether this process runs the dawgs' work, the one that does when it
 is another, and whether the battery holds new runs back.
 
+Milestone 15: `dawg.jobs`, `dawg.job.update`, `dawg.job.remove` and `dawg.job.run` are the runner's
+jobs (`../dawgs/job-handlers.ts`, `../dawgs/jobs.ts`); the roster's watchers hear
+`dawg.jobsChanged`. None makes a job: a yes to a job's card in a chat is checked here first
+(`checkJobAnswer`: a name refused stands at `data.field` "name", and the card stays open), then
+reaches the chat's `CronCreate`, which makes it.
+
 Milestone 17: `dawg.workspace` and `dawg.clone.make`, `.branch`, `.diff` and `.bring` are the
 engine's workspace (`../dawgs/workspace-handlers.ts`, `../dawgs/workspace.ts`). Making a copy and
 bringing a branch in are the person's acts: only a client calls them, no tool does. A refusal is

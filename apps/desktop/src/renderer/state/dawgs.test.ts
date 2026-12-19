@@ -188,8 +188,10 @@ describe("the window", () => {
       view: "sessions",
       dawgs: ALL_DAWGS,
     });
-    // A view from a newer dawg-code opens as the chat.
-    const newer = WindowStateSchema.parse({ dawgs: { shown: true, dawgId: REX.id, page: "jobs" } });
+    // A view from a newer dawg-code opens as the chat. (Milestone 15: Jobs is one of this one's.)
+    const newer = WindowStateSchema.parse({
+      dawgs: { shown: true, dawgId: REX.id, page: "a-view-to-come" },
+    });
     expect(applyWindowState(initialAppState(HOME), newer).layout.dawgs.place).toMatchObject({
       page: "chat",
     });

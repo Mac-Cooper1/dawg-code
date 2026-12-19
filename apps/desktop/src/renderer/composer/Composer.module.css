@@ -341,6 +341,11 @@
   color: var(--acc-ink);
 }
 
+/* Phase 6, milestone 14: Send close beside "More ways to send" (mockup .sendx + .send). */
+.sendAfter {
+  margin-left: 2px;
+}
+
 /* Only a failed connection disables Send: neutral, not a faded accent. */
 .send:disabled {
   border-color: var(--line);

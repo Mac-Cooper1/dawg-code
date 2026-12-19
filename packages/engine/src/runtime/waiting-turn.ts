@@ -13,7 +13,13 @@
  * Anything else left open (a reply that was streaming, a tool that was running, a compaction)
  * cannot be carried on: those are closed as interrupted, as before (`closeUnfinished`).
  */
-import { type ClientCapabilities, type PendingRequest, PendingRequestSchema } from "@dawg/protocol";
+import {
+  type ClientCapabilities,
+  type PendingRequest,
+  PendingRequestSchema,
+  type TurnOrigin,
+  TurnOriginSchema,
+} from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
 import type { ToolSchema } from "../contracts/model.ts";
 import type { ReadyCall } from "../toolcall/index.ts";
@@ -36,6 +42,15 @@ export interface WaitingTurn {
   requests: PendingRequest[];
   /** The text of the turn's latest assistant message, for the turn's final text. */
   lastText: string | null;
+  /**
+   * Phase 6, milestone 15 (review): what started the turn, as its `turn.started` said: a turn
+   * dawg started by itself (a scheduled prompt, a monitor's lines, a wake) stays one when it is
+   * carried on after a restart, so it can make no durable task or job then either.
+   */
+  origin: TurnOrigin | null;
+  wake: boolean;
+  /** The slash command it ran, if any. */
+  command: string | null;
 }
 
 /** The tool call a request is about ("" for an MCP server's request that names none). */
@@ -88,6 +103,14 @@ function plainObject(text: string): Record<string, unknown> | null {
     return null;
   }
 }
+
+/** Milestone 15 (review): an origin the log holds that does not read as one: still dawg's. */
+const UNREAD_ORIGIN: TurnOrigin = {
+  kind: "schedule",
+  scheduleId: "unknown",
+  humanSchedule: "",
+  loop: null,
+};
 
 /**
  * The turn the log shows waiting on the person, when that is all that was going on and the turn
@@ -165,6 +188,21 @@ export function findWaitingTurn(
     });
   }
 
+  // Milestone 15 (review): what started it, from its `turn.started`; an origin that does not read
+  // as one counts as started by dawg, never as the person's.
+  const startedEvent = events.find(
+    (e) => e.event === "turn.started" && e.payload.turnId === turnId,
+  );
+  const begun: Readonly<Record<string, unknown>> = startedEvent?.payload ?? {};
+  const origin =
+    begun.origin === undefined
+      ? null
+      : (TurnOriginSchema.safeParse(begun.origin).data ?? UNREAD_ORIGIN);
+  const command =
+    typeof (begun.command as { name?: unknown } | null | undefined)?.name === "string"
+      ? String((begun.command as { name: string }).name)
+      : null;
+
   let lastText: string | null = null;
   for (let i = view.length - 1; i >= 0; i--) {
     const message = view[i] as Message;
@@ -182,5 +220,8 @@ export function findWaitingTurn(
     started: new Set([...started].filter((id) => danglingIds.has(id))),
     requests,
     lastText,
+    origin,
+    wake: begun.wake === true,
+    command,
   };
 }

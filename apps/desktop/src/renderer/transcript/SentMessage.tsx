@@ -5,6 +5,8 @@
  */
 import { visibleText } from "@dawg/protocol";
 import { memo } from "react";
+import { jobName } from "../dawgs/job-schedule.ts";
+import { JOB_WORDS } from "../dawgs/job-words.ts";
 import { REPORT_WORDS } from "../dawgs/report-words.ts";
 import { withInlineCode } from "../markdown/index.ts";
 import type { UserMessageItem } from "../state/types.ts";
@@ -12,14 +14,25 @@ import { Icon } from "../ui/index.ts";
 import styles from "./SentMessage.module.css";
 
 export const SentMessage = memo(function SentMessage({ item }: { item: UserMessageItem }) {
+  // Milestone 15: a job's prompt, under the job's name.
+  const job = item.sentJob;
   return (
     <article
       className={styles.message}
-      aria-label={REPORT_WORDS.sentFirstBy(item.sentFrom ?? "send")}
+      aria-label={
+        job === undefined ? REPORT_WORDS.sentFirstBy(item.sentFrom ?? "send") : JOB_WORDS.jobFirst
+      }
     >
       <p className={styles.header}>
-        <Icon name={item.sentFrom === "send" ? "send" : "clock"} size={12} />
-        <span>{REPORT_WORDS.sentBy(item.sentFrom ?? "send")}</span>
+        <Icon
+          name={item.sentFrom === "send" || item.sentFrom === undefined ? "send" : "clock"}
+          size={12}
+        />
+        <span>
+          {job === undefined
+            ? REPORT_WORDS.sentBy(item.sentFrom ?? "send")
+            : JOB_WORDS.fromJob(jobName(job.name), visibleText(job.schedule))}
+        </span>
       </p>
       {item.text !== "" && <p className={styles.text}>{withInlineCode(visibleText(item.text))}</p>}
     </article>

@@ -101,6 +101,7 @@ import type { SessionInternals } from "./internals.ts";
 import type { OutputStyleActions } from "./output-styles.ts";
 import type { PluginActions } from "./plugins.ts";
 import type { CheckLogAttachment, PullRequestActions } from "./pull-requests.ts";
+import type { SendToDawgActions } from "./send-to-dawg.ts";
 import type { SplitLayout, SplitSide } from "./split.ts";
 
 export type {
@@ -160,10 +161,19 @@ export interface UserMessageItem extends ItemBase {
    */
   fromDawg?: NonNullable<DawgRun["from"]>;
   /**
+   * Phase 6, milestone 14: set on a turn the report of a handoff that did not wait woke: the
+   * teammate whose report it is. Drawn as a quiet line, never as the person's message.
+   */
+  dawgWake?: DawgLabel;
+  /** Phase 6, milestone 14: when the turn started, for the line a report woke. */
+  time?: number;
+  /**
    * Phase 6, milestone 13: a run's first message that no dawg handed over: sent from elsewhere
    * (`dawg.send`), and never the person's words in a chat.
    */
   sentFrom?: DawgRun["cause"];
+  /** Phase 6, milestone 15: the job whose prompt it is, for a job's run. */
+  sentJob?: { name: string; schedule: string };
   /**
    * Phase 6, milestone 8: in a group chat, a turn the person started with Continue after a pause:
    * drawn as a quiet line, not as words they typed.
@@ -421,6 +431,28 @@ export interface RememberedItem extends ItemBase {
 }
 
 /**
+ * Phase 6, milestone 14: what the person sent to a dawg from a coding session ("Send to a dawg…").
+ * The window keeps it, not the engine: it shows until the transcript is read again.
+ */
+export interface SentItem extends ItemBase {
+  kind: "sent";
+  dawgId: string;
+  name: string;
+  text: string;
+}
+
+/** Phase 6, milestone 14: a `SentItem` as the window keeps it, after the item it came after. */
+export interface SentLine {
+  id: string;
+  /** The transcript's last item when it was sent; null when it had none. */
+  afterItemId: string | null;
+  seq: number;
+  dawgId: string;
+  name: string;
+  text: string;
+}
+
+/**
  * Phase 6, milestone 8: a member's turn in a group chat (`subagent.updated` with `agent.member`):
  * one line while it works, a small line for a pass or a member passed over, the reason when it
  * failed or was stopped. A member that spoke shows its message instead, which follows.
@@ -442,6 +474,7 @@ export interface RoundsEndItem extends ItemBase {
 }
 
 export type TranscriptItem =
+  | SentItem
   | UserMessageItem
   | AssistantTextItem
   | ReasoningItem
@@ -861,6 +894,12 @@ export interface UiState {
    * opens, since `/memory import` asked for it. Cleared once the page has shown it.
    */
   memoryImport: string | null;
+  /** Phase 6, milestone 14: the coding session whose "Send to a dawg…" is open; none when absent. */
+  sendToDawg?: SessionId | null;
+  /** Phase 6, milestone 14: the dawg chosen there last, chosen first next time. */
+  sentToLast?: string | null;
+  /** Phase 6, milestone 14: what each coding session sent to a dawg, shown in its transcript. */
+  sentToDawgs?: Record<SessionId, readonly SentLine[]>;
 }
 
 /**
@@ -1205,7 +1244,8 @@ export interface AppActions
     AutoModeRuleActions,
     DawgActions,
     DawgSettingsActions,
-    HandoffGrantActions {
+    HandoffGrantActions,
+    SendToDawgActions {
   // --- Lifecycle -----------------------------------------------------------------------------
   /**
    * Loads settings, window state and models through the bridge, connects to the engine

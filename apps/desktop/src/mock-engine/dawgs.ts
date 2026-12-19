@@ -219,6 +219,11 @@ export class MockDawgs {
     this.#tell((base) => ({ event: "dawg.run.updated", payload: { ...base, run } }), dawgId);
   }
 
+  /** Milestone 15: a dawg's jobs changed, to the roster's watchers (dawg-jobs.ts). */
+  tellJobs(dawgId: string): void {
+    this.#tell((base) => ({ event: "dawg.jobsChanged", payload: base }), dawgId);
+  }
+
   picture(dawgId: string): MethodResult<"dawg.picture"> {
     const { dawg } = this.#find(dawgId);
     const image = dawg.picture.kind === "image" ? this.#images.get(dawgId) : undefined;
@@ -413,6 +418,14 @@ export class MockDawgs {
     const next = this.#state(dawgId, found.dawg.paused);
     if (next.state === found.dawg.state && next.stateDetail === found.dawg.stateDetail) return;
     this.#keep({ ...found.dawg, ...next }, found.instructions);
+  }
+
+  /** Milestone 15: when its first job that is not paused is due; undefined when none (dawg-jobs.ts). */
+  setNextJobAt(dawgId: string, at: number | undefined): void {
+    const found = this.#dawgs.get(dawgId);
+    if (found === undefined || found.dawg.nextJobAt === at) return;
+    const { nextJobAt: _before, ...dawg } = found.dawg;
+    this.#keep(at === undefined ? dawg : { ...dawg, nextJobAt: at }, found.instructions);
   }
 
   #state(dawgId: string, paused: boolean): Pick<Dawg, "state" | "stateDetail"> {

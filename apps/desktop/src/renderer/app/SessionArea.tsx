@@ -137,6 +137,7 @@ export function SessionArea(props: {
             onUndoMemory={(dawgId, changeId, undone) =>
               actions.undoDawgMemory(dawgId, changeId, undone)
             }
+            onOpenDawg={(dawgId) => actions.openDawg(dawgId)}
             fork={fork}
             empty={props.empty}
             onOpenOriginal={() => {

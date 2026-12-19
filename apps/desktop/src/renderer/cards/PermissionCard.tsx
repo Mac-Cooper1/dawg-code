@@ -8,6 +8,7 @@ import { Fragment, memo, type ReactNode, useEffect, useId, useRef, useState } fr
 import { useSpeaker } from "../app/speaker.tsx";
 import { DawgPicture } from "../dawgs/DawgPicture.tsx";
 import { HANDOFF_WORDS } from "../dawgs/handoff-words.ts";
+import { JobAskCard } from "../dawgs/JobAsk.tsx";
 import { ProposalCard } from "../dawgs/Proposal.tsx";
 import { useRosterDawg } from "../dawgs/roster-dawg.ts";
 import { agentTitle } from "../lib/agents.ts";
@@ -26,6 +27,7 @@ import handoff from "./HandoffGrantCard.module.css";
 import { HandoffGrantCard } from "./HandoffGrantCard.tsx";
 import { permissionRecord, savedRules } from "./records.ts";
 import { WorkflowPlanView } from "./WorkflowPlan.tsx";
+import { WorkflowStepCard } from "./WorkflowStepCard.tsx";
 
 /** Where "always allow" saves its rule (the project's personal settings). */
 export const LOCAL_SETTINGS_FILE = ".dawg/settings.local.json";
@@ -490,10 +492,19 @@ export const PermissionCard = memo(function PermissionCard({
   if (item.request.dawg !== undefined || item.request.dawgEdit !== undefined) {
     return <ProposalCard item={item} shownAgain={shownAgain} autoFocus={autoFocus} env={env} />;
   }
+  // Milestone 15: and so does a job a dawg asks to make.
+  if (item.request.dawgJob !== undefined) {
+    return <JobAskCard item={item} shownAgain={shownAgain} autoFocus={autoFocus} env={env} />;
+  }
   // Phase 6, milestone 6: the first handoff to a teammate has a card of its own.
   const ask = item.request.dawgGrant;
   if (item.state === "pending" && ask !== undefined) {
     return <HandoffGrantCard item={item} ask={ask} env={env} autoFocus={autoFocus} />;
+  }
+  // Milestone 14 (second look): a coding session's Workflow step to a dawg has a card of its own.
+  const step = item.request.dawgStep;
+  if (item.state === "pending" && step !== undefined) {
+    return <WorkflowStepCard item={item} ask={step} env={env} autoFocus={autoFocus} />;
   }
   if (item.state === "pending")
     return <PendingPermission item={item} env={env} autoFocus={autoFocus} />;

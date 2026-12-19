@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { WorkspaceChangedEvent } from "../../shared/bridge.ts";
 import { createWorkspaceService, MAX_CHANGED_FILES, type WorkspaceService } from "./service.ts";
 import { createWorkspaceStore } from "./store.ts";
-import { makeRepo, makeTempDir, removeTempDirs, type TestRepo } from "./test-repo.ts";
-import type { WatchFactory } from "./watcher.ts";
+import { makeRepo, makeTempDir, removeTempDirs, repoAt, type TestRepo } from "./test-repo.ts";
+import { isNoise, type WatchFactory } from "./watcher.ts";
 
 const services: WorkspaceService[] = [];
 
@@ -37,6 +37,42 @@ async function tracked(repo: TestRepo, sessionId = "s1") {
   );
   return { ...made, info };
 }
+
+describe("a partial clone", () => {
+  it("says what is not downloaded, and does not download it by itself", async () => {
+    const source = await makeRepo({ "a.txt": "one\n" });
+    const first = source.git("rev-parse", "HEAD");
+    await source.write("a.txt", "two\n");
+    source.commitAll("two");
+    source.git("config", "uploadpack.allowFilter", "true");
+    source.git("config", "uploadpack.allowAnySHA1InWant", "true");
+    const clone = repoAt(path.join(await makeTempDir("dawg-partial-"), "clone"));
+    await mkdir(clone.dir);
+    clone.git("clone", "-q", "--filter=blob:none", `file://${source.dir}`, ".");
+    // A session that started at the commit before: its old contents were never downloaded.
+    clone.git("checkout", "-q", "--detach");
+    clone.git("update-ref", "--no-deref", "HEAD", first);
+    const { service } = await tracked(clone);
+    const missing = () => clone.git("rev-list", "--objects", "--missing=print", "--all", first);
+    expect(missing()).toContain("?");
+    await expect(service.changes("s1")).rejects.toThrow(
+      new RegExp(`partial clone.*Run git diff --stat ${first} in a terminal`),
+    );
+    expect(missing()).toContain("?");
+    // What it says to do works.
+    clone.git("diff", "--stat", first);
+    expect((await service.changes("s1")).files.map((file) => file.path)).toEqual([
+      clone.abs("a.txt"),
+    ]);
+  });
+});
+
+describe("what the watcher leaves out", () => {
+  it("is a here-document a filter of the repository's keeps for a moment", () => {
+    expect(isNoise("sh-thd-1797554058")).toBe(true);
+    expect(isNoise("src/sh-thd-notes.md")).toBe(false);
+  });
+});
 
 describe("track", () => {
   it("records the base commit once and keeps it across relaunches", async () => {

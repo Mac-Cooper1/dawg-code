@@ -67,6 +67,17 @@ export interface RosterReports {
   look(dawgIds: readonly string[]): Promise<boolean>;
 }
 
+/**
+ * Milestone 15: the dawgs' jobs (./jobs.ts), looked at with the dawgs, each time: `look` gives the
+ * dawgs whose jobs changed since it was last asked, whichever process changed them; `read` only
+ * reads; `next` is when a dawg's next job is due, as last read.
+ */
+export interface RosterJobs {
+  look(dawgIds: readonly string[]): Promise<string[]>;
+  read(dawgId: string): Promise<unknown>;
+  next(dawgId: string): number | undefined;
+}
+
 /** The list as the protocol gives it. */
 export function listResult({ dawgs, unreadable }: DawgListing): DawgListResult {
   return { dawgs: dawgs.map(toDawg), unreadable };
@@ -106,6 +117,8 @@ export class DawgRoster {
   readonly #groupSeen = new Map<string, string>();
   /** Milestone 13: the reports waiting to be read. */
   #reports: RosterReports | null = null;
+  /** Milestone 15: the dawgs' jobs. */
+  #jobs: RosterJobs | null = null;
 
   constructor(options: DawgRosterOptions) {
     this.store = options.store;
@@ -121,6 +134,11 @@ export class DawgRoster {
   /** Milestone 13: from now on a resting dawg says when a report of its waits to be read. */
   followReports(reports: RosterReports): void {
     this.#reports = reports;
+  }
+
+  /** Milestone 15: from now on a dawg says when its next job is due, and its jobs are told. */
+  followJobs(jobs: RosterJobs): void {
+    this.#jobs = jobs;
   }
 
   /** Milestone 2: from now on a dawg's state comes from its chats too. */
@@ -140,7 +158,9 @@ export class DawgRoster {
     const { id, paused } = stored.record;
     // Milestone 13: work, a wait or a pause says more than a report waiting to be read.
     const shown = this.#work?.shown(id) ?? (paused ? null : this.#reports?.shown(id));
-    return { ...toDawg(stored), ...shown };
+    // Milestone 15: when its next job is due, while it has one that is not paused.
+    const nextJobAt = this.#jobs?.next(id);
+    return { ...toDawg(stored), ...shown, ...(nextJobAt === undefined ? {} : { nextJobAt }) };
   }
 
   /** Every dawg, as `dawg.list` answers. */
@@ -148,6 +168,7 @@ export class DawgRoster {
     const { dawgs, unreadable } = await this.store.list();
     await this.#work?.look(dawgs.map(({ record }) => record.id));
     await this.#reports?.look(dawgs.map(({ record }) => record.id));
+    for (const { record } of dawgs) await this.#jobs?.read(record.id).catch(() => {});
     return { dawgs: dawgs.map((dawg) => this.show(dawg)), unreadable };
   }
 
@@ -254,7 +275,16 @@ export class DawgRoster {
     this.#stale = false;
     const found = (await this.#work?.look([...stamps.keys()])) === true;
     const reported = (await this.#reports?.look([...stamps.keys()])) === true;
-    if (known !== null && !worked && !found && !reported && sameStamps(known.stamps, stamps)) {
+    // Milestone 15: whose jobs changed, here or in another process.
+    const jobbed = (await this.#jobs?.look([...stamps.keys()]).catch(() => [])) ?? [];
+    if (
+      known !== null &&
+      !worked &&
+      !found &&
+      !reported &&
+      jobbed.length === 0 &&
+      sameStamps(known.stamps, stamps)
+    ) {
       return known;
     }
     const list = await this.list().catch((error: unknown) => {
@@ -284,6 +314,8 @@ export class DawgRoster {
       if (before !== undefined && memory !== known.stamps.get(id)?.memory) {
         this.#tell("dawg.memoryChanged", id, {});
       }
+      // Milestone 15: its jobs, whoever changed them.
+      if (before !== undefined && jobbed.includes(id)) this.#tell("dawg.jobsChanged", id, {});
     }
     return next;
   }

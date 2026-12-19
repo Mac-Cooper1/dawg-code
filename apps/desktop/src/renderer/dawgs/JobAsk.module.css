@@ -1,0 +1,87 @@
+/* The card a dawg raises when it asks to make a job (Phase 6, milestone 15; mockup .sched, .schh,
+   .jpre). The frame, the buttons and the note are the decision cards' own (DecisionCard.module.css). */
+
+/* The schedule in words beside its cron, over the whole prompt. */
+.schedule {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.scheduleHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.cron {
+  flex: none;
+  font-family: var(--mono);
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.prompt {
+  margin: 0;
+  padding: 9px 12px;
+  max-height: 300px;
+  overflow: auto;
+  background: var(--code);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The job as it is now, when the dawg asks to change it. */
+.now {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.nowLabel {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.now .prompt {
+  max-height: 160px;
+  color: var(--ink-2);
+}
+
+/* The name it was given, when the card is shown again. */
+.named {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.named dt {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.named dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* "Open Jobs", under the line the answer leaves. */
+.open {
+  align-self: flex-start;
+  margin-left: 22px;
+  font-size: 12.5px;
+}

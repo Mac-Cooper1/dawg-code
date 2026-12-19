@@ -8,7 +8,8 @@
  *   a model's tool call): a notification can show on a locked screen, and a model's words are
  *   not to be read there as if dawg-code said them.
  * - What a run was is said by where it came from ("a message sent from elsewhere"), never by what
- *   it was asked.
+ *   it was asked. A job's run is said by the job's name (milestone 15), which the person approved
+ *   on the card that made it, and never by its prompt.
  *
  * Shared by the engine host, which decides, and main, which shows; it imports nothing from Node.
  */
@@ -50,6 +51,14 @@ export const DAWG_NOTICE_WORDS = {
   sent: "a message sent from elsewhere",
   handedOver: (from: string) => `work from ${noticeName(from)}`,
   job: "a job",
+  /**
+   * Milestone 15: a job's name, written out on one line and cut as a dawg's name is (whole
+   * characters), so what a file holds cannot pass for dawg-code's words or push them off a notice.
+   */
+  jobNamed: (name: string) => {
+    const line = noticeName(name.trim());
+    return line === "" ? "a job" : line;
+  },
   trigger: "a trigger",
 } as const;
 

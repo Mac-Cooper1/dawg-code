@@ -1223,10 +1223,16 @@ const REACH: Record<MethodName, Reach> = {
       "The window watches the roster instead (dawg.watch answers as dawg.list does); the command line lists it.",
   },
   // Milestone 12: runs with nobody there. The window shows them from milestone 13 (Activity) and
-  // sends them from milestone 14 ("Send to a dawg…"); the command line and the library send now.
+  // sends them from milestone 14 ("Send to a dawg…" in a coding session).
   "dawg.send": {
-    notByTheWindow:
-      "dawg dawgs send leaves messages from a terminal; the window's “Send to a dawg…” is milestone 14's.",
+    wire: [
+      {
+        action: "sendToDawg",
+        setup: team,
+        call: (a) => a.sendToDawg(ID, REX, "Find out how other apps read 03/04."),
+      },
+    ],
+    components: [{ file: "composer/SendToDawg.tsx", action: "sendToDawg" }],
   },
   // Milestone 13: the Activity view lists a dawg's runs when any of its pages shows.
   "dawg.runs": {
@@ -1248,6 +1254,41 @@ const REACH: Record<MethodName, Reach> = {
   "dawg.markRead": {
     wire: [{ action: "openRun", setup: team, call: openReport }],
     components: [{ file: "dawgs/ActivityView.tsx", action: "openRun" }],
+  },
+  // Milestone 15: the Jobs view reads a dawg's jobs when it shows, and the person changes them
+  // there. Only a yes on the card in a chat makes one (permission.respond).
+  "dawg.jobs": {
+    wire: [
+      { action: "openDawg", setup: team, call: async (a) => a.openDawg(REX, "jobs") },
+      { action: "readDawgJobs", setup: team, call: (a) => a.readDawgJobs(REX) },
+    ],
+    components: [
+      { file: "dawgs/DawgPage.tsx", action: "openDawg" },
+      { file: "dawgs/JobAsk.tsx", action: "openDawg" },
+      { file: "dawgs/JobsView.tsx", action: "readDawgJobs" },
+    ],
+  },
+  "dawg.job.update": {
+    wire: [
+      { action: "setJobPaused", setup: team, call: (a) => a.setJobPaused(REX, "0a1b2c3d", true) },
+      {
+        action: "setJobSchedule",
+        setup: team,
+        call: (a) => a.setJobSchedule(REX, "0a1b2c3d", "30 8 * * *"),
+      },
+    ],
+    components: [
+      { file: "dawgs/JobsView.tsx", action: "setJobPaused" },
+      { file: "dawgs/JobsView.tsx", action: "setJobSchedule" },
+    ],
+  },
+  "dawg.job.remove": {
+    wire: [{ action: "deleteJob", setup: team, call: (a) => a.deleteJob(REX, "0a1b2c3d") }],
+    components: [{ file: "dawgs/JobsView.tsx", action: "deleteJob" }],
+  },
+  "dawg.job.run": {
+    wire: [{ action: "runJob", setup: team, call: (a) => a.runJob(REX, "0a1b2c3d") }],
+    components: [{ file: "dawgs/JobsView.tsx", action: "runJob" }],
   },
   // Milestone 17: a dawg's Workspace view, its copies, and bringing a branch in.
   "dawg.workspace": {
@@ -1698,9 +1739,10 @@ describe("every request is reachable from the UI", () => {
     }
   });
 
-  it("leaves out only the roster's lists, which the window watches instead, and sending (milestone 14)", async () => {
+  it("leaves out only the roster's lists, which the window watches instead (milestones 13 and 14)", async () => {
     const unused = Object.entries(REACH).filter(([, reach]) => "notByTheWindow" in reach);
-    expect(unused.map(([method]) => method)).toEqual(["dawg.list", "dawg.send", "dawg.group.list"]);
+    // Milestone 13 reads and stops runs in Activity; milestone 14 sends them.
+    expect(unused.map(([method]) => method)).toEqual(["dawg.list", "dawg.group.list"]);
     const { engine, store } = await started(withRelease);
     expect(engine.callsOf("dawg.list")).toEqual([]);
     expect(engine.callsOf("dawg.group.list")).toEqual([]);

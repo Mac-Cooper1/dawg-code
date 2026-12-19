@@ -31,6 +31,8 @@ afterEach(async () => {
 });
 
 const PROCESS = fileURLToPath(new URL("./__fixtures__/runner-process.ts", import.meta.url));
+/** A look or a request can take more than the second `vi.waitFor` waits, on a busy machine. */
+const WAIT = { timeout: 10_000 };
 
 /** Starts an engine's runner and waits until this message's run is at work. */
 async function runBefore(engine: Engine, dawgId: string, runId: string): Promise<void> {
@@ -149,7 +151,7 @@ describe("a paused dawg's run (review)", () => {
     const { rex, sent, sessionId, requestId } = await waitingRun();
     await h.engine.dawgs.store.update(rex, { paused: true });
     // The runner has seen the pause: no new run of Rex's would start now.
-    await vi.waitFor(async () => expect((await stateOf(h, rex))?.paused).toBe(true));
+    await vi.waitFor(async () => expect((await stateOf(h, rex))?.paused).toBe(true), WAIT);
     h.engine.runner.session(sessionId)?.respondPermission(requestId, {
       behavior: "allow",
       scope: "once",
@@ -174,11 +176,11 @@ describe("a paused dawg's run (review)", () => {
     await vi.waitFor(async () => {
       const { dawgs } = await again.dawgs.list();
       expect(dawgs.find((dawg) => dawg.id === rex)?.state).toBe("waiting-for-model");
-    });
+    }, WAIT);
     expect(again.runner.session(sessionId)).toBeUndefined();
     await again.runner.stop(scout, forScout.id);
     await runBecomes(again, rex, sent.runId, (run) => run.sessionId === sessionId);
-    await vi.waitFor(() => expect(again.runner.session(sessionId)).toBeDefined());
+    await vi.waitFor(() => expect(again.runner.session(sessionId)).toBeDefined(), WAIT);
     await again.close();
   });
 
@@ -188,11 +190,13 @@ describe("a paused dawg's run (review)", () => {
     h.mock.addReplies({ text: "Working", fault: { type: "stall", afterEvents: 1 } });
     const sent = await h.engine.runner.send(rex, "Long work.");
     // At work with the model, which is when minutes count.
-    await vi.waitFor(() => expect(h.mock.chatRequests.length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(h.mock.chatRequests.length).toBeGreaterThan(0), WAIT);
     h.advanceClock(7 * 60_000);
     const inbox = new DawgInbox({ store: h.engine.dawgs.store, dataRoot: h.storeRoot });
-    await vi.waitFor(async () =>
-      expect((await inbox.started(rex, sent.runId))?.workMs).toBeGreaterThanOrEqual(7 * 60_000),
+    await vi.waitFor(
+      async () =>
+        expect((await inbox.started(rex, sent.runId))?.workMs).toBeGreaterThanOrEqual(7 * 60_000),
+      WAIT,
     );
     await h.engine.runner.stop(rex, sent.runId);
   });

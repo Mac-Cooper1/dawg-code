@@ -34,6 +34,8 @@ import type { GroupChat } from "../dawgs/group-chat.ts";
 import { groupHandlers } from "../dawgs/group-host.ts";
 import { dawgHandlers, RosterChannel } from "../dawgs/host-handlers.ts";
 import { hostSettingsHandlers } from "../dawgs/host-settings.ts";
+import { jobHandlers } from "../dawgs/job-handlers.ts";
+import { checkJobAnswer } from "../dawgs/job-tool.ts";
 import { checkProposalAnswer } from "../dawgs/proposals.ts";
 import { runHandlers } from "../dawgs/run-handlers.ts";
 import { GROUPS } from "../dawgs/words.ts";
@@ -612,7 +614,10 @@ export function createEngineHost(
       const runtime = await requireOpen(params.sessionId);
       // Phase 6, milestone 6: a handoff to a teammate is stopped as an agent is.
       const handoffs = runtime.handoffs;
-      if (handoffs?.has(params.agentId) === true) return { stopped: handoffs.stop(params.agentId) };
+      // Milestone 14 (review): one that did not wait is stopped by its run, which takes a moment.
+      if (handoffs?.has(params.agentId) === true) {
+        return { stopped: await handoffs.stop(params.agentId) };
+      }
       const agents = runtime.agents;
       if (agents === null || !agents.list().some((a) => a.agentId === params.agentId)) {
         throw new RuntimeError(
@@ -787,6 +792,8 @@ export function createEngineHost(
     ...hostSettingsHandlers(engine.dawgs.store, engine.runner),
     // Phase 6, milestone 17: a dawg's workspace and copies (../dawgs/workspace-handlers.ts).
     ...workspaceHandlers(engine.workspace),
+    // Phase 6, milestone 15: a dawg's jobs, for the person's own client (../dawgs/job-handlers.ts).
+    ...jobHandlers(engine.runner, engine.chats),
     "dawg.chats": async ({ dawgId, includeArchived }) => ({
       chats: await engine.chats.list(dawgId, includeArchived === true),
     }),
@@ -826,6 +833,8 @@ export function createEngineHost(
         dataRoot: engine.chats.dataRoot,
         checkGrant: (grant) => engine.chats.checkGrant(grant),
       });
+      // Milestone 15: and a yes to a job, whose name is checked as a dawg's is.
+      await checkJobAnswer(runtime, params.requestId, params.response, engine.runner.jobs);
       runtime.respondPermission(params.requestId, params.response);
       return {};
     },

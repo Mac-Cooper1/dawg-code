@@ -2,7 +2,7 @@
  * Times, lengths and counts in the Activity view (Phase 6, milestone 13), in the window's local
  * time, as the mockup writes them: "Today", "Friday 11 December", "09:00", "6 min", "412K".
  */
-import type { DawgRunInfo } from "@dawg/protocol";
+import { type DawgRunInfo, visibleDawgText } from "@dawg/protocol";
 import { REPORT_WORDS } from "./report-words.ts";
 
 function startOfDay(time: number): number {
@@ -55,8 +55,13 @@ export function whenOf(run: DawgRunInfo): number {
 /** The longest title, in characters as a person counts them. */
 const TITLE_GRAPHEMES = 200;
 
-/** The first line of what it was asked, for its title; review: cut whole characters at a time. */
+/**
+ * The first line of what it was asked, for its title; review: cut whole characters at a time.
+ * Milestone 15: a job's run is called by its job's name.
+ */
 export function titleOf(run: DawgRunInfo): string {
+  // Milestone 15: the job's name, as the person approved it.
+  if (run.run.job !== undefined) return visibleDawgText(run.run.job.name, { oneLine: true });
   const first = run.asked.split("\n").find((line) => line.trim() !== "") ?? run.asked;
   const line = first.trim();
   const segments = [...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(line)];

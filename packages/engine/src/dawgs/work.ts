@@ -55,6 +55,10 @@ function needs(ask: PendingRequest | undefined): string {
       // Milestone 9: what a dawg suggests, whatever the tool that raised it is called.
       if (request.dawg !== undefined) return CHAT.newDawg;
       if (request.dawgEdit !== undefined) return CHAT.dawgChange;
+      // Milestone 15: a job it asks for, or a change to one.
+      if (request.dawgJob !== undefined) {
+        return request.dawgJob.replaces === null ? CHAT.newJob : CHAT.jobChange;
+      }
       return asking;
     }
     default:
