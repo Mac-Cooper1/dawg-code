@@ -17,6 +17,7 @@ import {
   test,
 } from "@playwright/test";
 import type { PreloadApi, ResolvedTheme } from "../src/shared/bridge.ts";
+import { closeUnasked } from "./quit.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const shotDir =
@@ -69,7 +70,7 @@ async function launch(theme: ResolvedTheme): Promise<void> {
 }
 
 async function quit(): Promise<void> {
-  await app?.close();
+  await closeUnasked(app);
   app = null;
   await rm(dawgHome, { recursive: true, force: true });
 }

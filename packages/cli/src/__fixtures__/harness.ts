@@ -6,7 +6,7 @@
  * SIGKILL, the last resort, skips the exit hooks that stop those.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,6 +79,8 @@ export async function startHarness(
     // run opens a browser.
     DAWG_CREDENTIAL_STORE: "file",
     BROWSER: "none",
+    // What a dawg's watch command left running is stopped only in here.
+    DAWG_TEST_STOP_WITHIN: await realpath(root),
   };
 
   const start = (args: string[], opts: { env?: Record<string, string>; cwd?: string } = {}): Child => {

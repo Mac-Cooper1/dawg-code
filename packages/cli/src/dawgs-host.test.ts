@@ -14,7 +14,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { DawgInbox, DawgStore, HOSTING } from "@dawg/engine";
+import { DawgInbox, DawgStore, HOSTING, SandboxHost } from "@dawg/engine";
 import { text } from "@dawg/mock-model";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Harness, startHarness } from "./__fixtures__/harness.ts";
@@ -133,6 +133,57 @@ describe("dawg dawgs host", () => {
     host.process.kill("SIGINT");
     expect((await host.exited).code).toBe(EXIT.interrupted);
   });
+
+  // Milestone 18. On a Mac with its sandbox, where a command has the process id it says.
+  it.skipIf(process.platform !== "darwin" || !new SandboxHost().availability().available)(
+    "keeps a job's watch command running, runs what it prints, and leaves nothing of it at Ctrl-C",
+    async () => {
+      const rex = await start(text("One test broke."));
+      const home = path.join(h.dawgHome, "dawgs", rex, "home");
+      await mkdir(home, { recursive: true, mode: 0o700 });
+      // A line, and a child in a session of its own, as a daemon is.
+      const command = `perl -MPOSIX -e 'fork and exit; setsid; fork and exit; close STDOUT; close STDERR; open F, ">>", "pids"; print F "$$\\n"; close F; sleep 600'; echo $$ >> pids; echo 'kw-secret-words broke'; sleep 600`;
+      const trigger = {
+        id: "0a1b2c3d",
+        event: { kind: "command", command },
+        prompt: MESSAGE,
+        createdAt: Date.now(),
+        sessionId: "s-approved",
+        mode: "default",
+        job: { name: "Builds", paused: false, lastRunId: null },
+        lastFiredAt: null,
+        fireCount: 0,
+        seen: null,
+        pending: null,
+      };
+      const file = path.join(h.dawgHome, "dawgs", rex, "jobs.json");
+      const jobs = { version: 1, folder: rex, tasks: [], triggers: [trigger] };
+      await writeFile(file, JSON.stringify(jobs), { mode: 0o600 });
+      const host = h.spawn(["dawgs", "host", "--endpoint", h.mock.baseUrl]);
+      await host.waitForStdout(/\d\d:\d\d {2}Rex: started, its job Builds/, SLOW);
+      await host.waitForStdout(/\d\d:\d\d {2}Rex: finished, its job Builds/, SLOW);
+      expect(host.stdout()).not.toContain("kw-secret-words");
+      const pids = (await readFile(path.join(home, "pids"), "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map(Number);
+      const alive = (pid: number) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      expect(pids.map(alive)).toEqual([true, true]);
+      host.process.kill("SIGINT");
+      const ended = await host.exited;
+      expect(ended.code).toBe(EXIT.interrupted);
+      expect(ended.stdout).toContain(HOSTING.stopping);
+      expect(pids.map(alive)).toEqual([false, false]);
+      expect(existsSync(path.join(h.dawgHome, "dawgs", "watching.json"))).toBe(false);
+    },
+  );
 
   it("closes whole at a second Ctrl-C, leaving no lock behind and the run's report written", async () => {
     const rex = await start({ ...text("Done."), pacing: { firstEventDelayMs: 60_000 } });
