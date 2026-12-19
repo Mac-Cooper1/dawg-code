@@ -419,6 +419,32 @@ describe.each([
       expect(said).not.toContain("secret.md");
     });
 
+    it("waits for a folder that is gone while its grant stands, and loses nothing of before", async () => {
+      const watch = fakeWatch();
+      h = await startRuns({ sandbox, watchFolder: watch });
+      const rex = await h.make();
+      const folder = await granted(h, rex);
+      await h.engine.runner.triggers.make(rex, trigger(inFolder(folder)));
+      await watched(h, rex);
+      await looked();
+      await writeFile(path.join(folder, "before.md"), "x");
+      watch.touch("before.md");
+      await looked();
+      // As when the disk it is on is unplugged.
+      const away = path.join(h.root, "away");
+      await rename(folder, away);
+      const gone = await watched(h, rex, (job) => job.trigger?.watching === false);
+      expect(gone.trigger?.why).toBe(TRIGGERS.folderGone("~/notes"));
+      await until(async () =>
+        (await keptTriggers(h, rex))[0]?.pending === null ? undefined : true,
+      );
+      h.mock.addReplies(text("Read."));
+      await rename(away, folder);
+      await watched(h, rex);
+      await firstRun(rex);
+      expect(userTexts(h.bodies().at(-1))).toContain("added: before.md");
+    });
+
     it("never names a file the dawg may not read", async () => {
       const watch = fakeWatch();
       h = await startRuns({ sandbox, watchFolder: watch });

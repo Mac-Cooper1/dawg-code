@@ -1157,6 +1157,7 @@ Left:
 - A script a watch command runs from the dawg's own folder is one the dawg can change after the yes. It stays in the sandbox, with the dawg's own folders and hosts. The card says so.
 - A storm uses up the day's runs of its dawg, other jobs' included.
 - A watch command's lines between its end and its next start are lost, as are a folder's changes while it is not watched.
+- Quitting stops every watch command. If dawg-code is killed outright, one may live on until it next prints.
 - Auto mode's check in a trigger's run is given no words of the person's, as in a job's.
 - Two dawg-codes that both run the dawgs' work would both watch: milestone 16's host lock ends that.
 

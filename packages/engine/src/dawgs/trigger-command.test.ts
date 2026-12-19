@@ -27,7 +27,8 @@ import {
 import { BYTES_PER_LOOK, RAN_A_WHILE_MS, WAITS_MS } from "./trigger-command.ts";
 import { TRIGGERS } from "./words.ts";
 
-const sandboxRuns = new SandboxHost().availability().available;
+/** On a Mac, where a command in the sandbox has the process id it says (Linux's gives it another). */
+const sandboxRuns = process.platform === "darwin" && new SandboxHost().availability().available;
 
 let h: ChatHarness;
 afterEach(async () => {

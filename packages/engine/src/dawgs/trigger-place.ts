@@ -163,8 +163,11 @@ export class TriggerPlace {
         return { why: TRIGGERS.folderGone(shown), taken: false };
       }
     } else {
-      if (!this.#granted(folder)) return { why: TRIGGERS.folderTaken(name, shown), taken: true };
-      if (realOrNull(folder) !== folder) {
+      // Taken back by the person, which is not the same as a folder that is gone for a while (a disk
+      // unplugged) while the grant stands.
+      const given = this.record.grants.folders.some((grant) => isWithin(folder, grant.path));
+      if (!given) return { why: TRIGGERS.folderTaken(name, shown), taken: true };
+      if (realOrNull(folder) !== folder || !this.#granted(folder)) {
         return { why: TRIGGERS.folderGone(shown), taken: false };
       }
     }

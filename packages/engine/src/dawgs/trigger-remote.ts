@@ -7,6 +7,7 @@
  * A copy made from a repository on this Mac has that repository's folder as its remote. When the dawg
  * may read that folder, its own remote is taken, one step and no further.
  */
+import { isIP } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Repository } from "@dawg/protocol";
@@ -88,5 +89,15 @@ export async function repositoryOf(
       real !== null && place.confinement.readFolders.some((granted) => isWithin(real, granted));
     remote = readable ? ((await remoteAt(real as string)) ?? "") : "";
   }
-  return parseRemoteUrl(remote) ?? { refused: TRIGGERS.noRemote(given) };
+  const repository = parseRemoteUrl(remote);
+  // gh and glab run outside the sandbox: a file a dawg may write never points them at this Mac or an
+  // address, as a page it fetches may not either.
+  if (
+    repository === null ||
+    isIP(repository.host) !== 0 ||
+    /(^|\.)localhost$/.test(repository.host)
+  ) {
+    return { refused: TRIGGERS.noRemote(given) };
+  }
+  return repository;
 }

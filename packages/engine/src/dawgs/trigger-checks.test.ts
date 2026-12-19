@@ -345,6 +345,21 @@ describe.each([
     expect((payload.request as PermissionRequest).dawgJob?.trigger).toEqual(PULL);
   });
 
+  it.each(["https://127.0.0.1/me/tally.git", "http://localhost:8080/me/tally.git", "../elsewhere"])(
+    "asks for no pull request of a copy whose remote is %s",
+    async (url) => {
+      const gh = await start();
+      const rex = await h.make();
+      await copyOf(await homeOf(h, rex), url);
+      const chat = await h.engine.chats.open(rex, MAIN);
+      const ask = { pull_request: 12, repository: "tally", prompt: "x" };
+      h.mock.addReplies(toolCall("CronCreate", ask, { id: "a" }), text("I cannot."));
+      await chat.run(say("Watch pull request 12."));
+      expect(resultIn(h, chat.id, "a")).toBe(`Error: ${TRIGGERS.noRemote("tally")}`);
+      expect(await gh.calls()).toEqual([]);
+    },
+  );
+
   it("is not looked at in a dawg-code whose lookups are off", async () => {
     h = await startRuns({ sandbox });
     opened = true;
