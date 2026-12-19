@@ -176,6 +176,43 @@ describe("a card only the person answers, in a program", () => {
     expect(await jobsOf(h, dawgId)).toEqual([]);
   }, 60_000);
 
+  it("is refused at once for a change to a job, which keeps its prompt and its mode", async () => {
+    h = await startHarness({ script: [text("Never.")] });
+    const { id, dawgId } = await rexChat(h);
+    const engine = createEngine({
+      storeRoot: h.dawgHome,
+      homeDir: path.dirname(h.dawgHome),
+      models: { connect: async () => ({ client: modelless }) },
+    });
+    const made = await engine.runner.jobs.make(dawgId, {
+      name: MORNING.name,
+      cron: MORNING.cron,
+      prompt: "Read the page.",
+      recurring: true,
+      mode: "default",
+      sessionId: id,
+      replaces: null,
+    });
+    await engine.close();
+    const before = await jobsOf(h, dawgId);
+    expect(before).toHaveLength(1);
+    const change = toolCall("CronCreate", { ...MORNING, job: made.id });
+    h.mock.addLane("rex", {
+      match: { system: "You are Rex (@rex)" },
+      replies: [change, text("Ask them.")],
+    });
+    const asked: string[] = [];
+    const { result } = await collect(
+      query({ prompt: "Change it", options: h.options({ resume: id, canUseTool: yes(asked) }) }),
+    );
+    expect(result).toMatchObject({ subtype: "success", result: "Ask them." });
+    expect(asked).toEqual([]);
+    expect(told(h, 1)).toContain(
+      `The person was not asked, so the job was not changed. ${IN_A_CHAT}`,
+    );
+    expect(await jobsOf(h, dawgId)).toEqual(before);
+  }, 60_000);
+
   it.each([
     { when: "while its turn works", first: "" },
     { when: "after its turn ended", first: "await agent('Look around.')\n" },
