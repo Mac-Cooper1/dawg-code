@@ -1,7 +1,8 @@
 /**
  * The runner (Phase 6, milestone 12; the spec's "Runs, jobs and reports"): the one place that
  * starts a dawg's runs with nobody there. One per engine; it works only once started (`start`),
- * which the app's engine host does, so a terminal's `dawg` never runs a dawg's inbox by itself.
+ * which the app's engine host does, so a terminal's `dawg` never runs a dawg's inbox by itself; but
+ * for the one message it was told to wait for, with no such host (`runOne`, milestone 19).
  *
  * - **What starts a run.** A message in a dawg's inbox (./inbox.ts), left by `dawg.send` in any
  *   process. The runner looks at the inboxes once a second while it works, and at once when a
