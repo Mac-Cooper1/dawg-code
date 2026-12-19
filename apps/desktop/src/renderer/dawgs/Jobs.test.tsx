@@ -420,7 +420,8 @@ describe.each(THEMES)("the card on which a job is made (%s)", (theme) => {
       ),
     );
     expect(name).toHaveValue("x".repeat(65));
-    expect(name).toHaveFocus();
+    // The field takes focus just after its refusal shows.
+    await waitFor(() => expect(name).toHaveFocus());
     // Changed, the refusal goes, and the card answers.
     await user.type(name, "{Backspace}");
     expect(within(asked).queryByRole("alert")).toBeNull();
