@@ -1282,6 +1282,14 @@ What it settled:
 - **In Jobs:** the event where the schedule is, the command under it, Watching, "Started by itself", and why it does not watch in the engine's words. No editor for the event.
 - **Run now** leaves a run told that nothing happened this time.
 
+**With milestone 16 (2026-12-19),** kept in `dawgs/triggers.away.test.ts`, `engine-host/dawg-away.test.ts`, `Triggers.test.tsx`, `cli/dawgs-host.test.ts` and `e2e/dawgs-triggers-real.spec.ts`:
+
+- **Only the process that holds the host lock watches,** keeps watch commands running and looks for what an earlier one left, at each taking of the lock. Another says in Jobs that a process elsewhere does. One that loses the lock stops its own at its next look and keeps what happened with each trigger; the one that takes it starts them. So a second copy on one data root never stops the host's. `watching.json` is changed under a lock of its own, as both may write it as the work passes over.
+- **Quitting** counts a trigger that is on as a job set, watched just then or not. What is watched stops with the runs (`DawgRunner.stopRuns`), before the models, on every way out; and beside them when the engine closes, as a shutdown gives it 1.5 seconds for both. Ctrl-C in `dawg dawgs host` is the same close.
+- **On battery** nothing is watched, as under "Pause all": watch commands stop, what happened and started no run yet is kept, a pull request's checks are compared with how they stood once the Mac is plugged in, and what changes in a folder meanwhile is not seen. Jobs says "Once the Mac is plugged in".
+- **The offer** at the first job stands under a trigger's card too.
+- **A watch command's sandbox** is the dawg's, the protected names by any case and the rest of the sandbox fix included.
+
 Left:
 
 - Two dawgs that may both write one folder, each with a trigger on it, can start each other, as a person might want; only each one's limits of a day end it. So can a dawg's watch command that writes into a folder its other trigger watches.
@@ -1295,7 +1303,7 @@ Left:
 - Monitor and background commands, in coding sessions too, stop their group and its children only: one that left both lives on. A sandboxed one could be found as a watch command is; one outside the sandbox could not.
 - In a folder of more than 50,000 files, what the system does not name (very much changed at once) is not told.
 - Auto mode's check in a trigger's run is given no words of the person's, as in a job's.
-- Two dawg-codes that both run the dawgs' work would both watch: milestone 16's host lock ends that.
+- A host whose lock another process took finds out at its next look, within a second, as for its runs. The new host stops what is still written down before it starts its own, so in that second it may stop a command the old one is about to.
 
 ## Testing
 

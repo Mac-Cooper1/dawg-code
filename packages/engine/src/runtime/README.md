@@ -1007,8 +1007,8 @@ event; what is said under Jobs holds for it but for its schedule.
 - **Kept** in the `triggers` list of `<id>/jobs.json` (`../schedule/durable-trigger.ts`), under the
   same lock, checked strictly: the event, the prompt, the mode, `seen` (how a pull request's checks
   stood) and `pending` (what happened and started no run yet).
-- **Watched** by the runner's looks (`triggers.tick()`, after `jobs.tick()`), only where the runner is
-  started. One that is on has a `FolderWatch`, a `CommandWatch` or a `ChecksWatch`; each gathers what
+- **Watched** by the looks of the one host's runner (`triggers.tick()`, after `jobs.tick()`); a runner
+  that is not the host, or no longer is, calls `triggers.rest()`. One that is on has a `FolderWatch`, a `CommandWatch` or a `ChecksWatch`; each gathers what
   happens, bounded, and says when it has settled. Paused (itself, its dawg, all), or when what it needs
   is gone, its watch is closed.
 - **`TriggerPlace`** is what a dawg may watch and run with no session of it open: its `Confinement`,
