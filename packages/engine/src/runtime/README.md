@@ -929,8 +929,11 @@ event; what is said under Jobs holds for it but for its schedule.
   that adds to `pending` first claims a run left without its claim, so the claim drops only what that
   run was told of.
 - **What a watch command leaves running** is found by its sandbox, not by its parents
-  (`../sandbox/marks.ts`): `TriggersOptions.stopLeft` stands in for the search in tests. No command
-  starts while it is not certain that nothing is left, at a launch too.
+  (`../sandbox/marks.ts`), by the mark each start has, written down in `dawgs/watching.json` while
+  anything of it may run (`trigger-running.ts`). No command starts while it is not certain that
+  nothing is left, at a launch too. `TriggersOptions.search` stands in for the search in tests. A
+  real one stops nothing outside the test's folder (`DAWG_TEST_STOP_WITHIN`, set by the harness): a
+  test or a probe that does not use the harness sets it itself.
 - **Its run** is told `TRIGGERS.fromEvent`, then gets one message: what happened (`happenedText`, in a
   monitor's fence) as an attached part, then the prompt.
 - **Its own changes:** `triggers.follow` gets every run of a dawg's opened here (the runner's, a

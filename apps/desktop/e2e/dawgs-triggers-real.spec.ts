@@ -171,6 +171,8 @@ test.beforeAll(async () => {
   delete env.DAWG_MOCK_DAWGS;
   env.DAWG_HOME = dataRoot;
   env.HOME = home;
+  // What a watch command left running is stopped only in here (packages/engine/src/sandbox/marks.ts).
+  env.DAWG_TEST_STOP_WITHIN = await realpath(root);
   env.DAWG_TEST_SERVER_URL = serverUrl;
   dawgs("new", "Rex", "--from", "lead");
   dawgs("grant", "rex", "--folder", notes);
