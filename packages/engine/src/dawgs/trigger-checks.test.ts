@@ -12,6 +12,7 @@ import type { PermissionRequest, PullRequestCheck } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PullRequestOptions } from "../pull-request/tracker.ts";
 import type { StoredTriggerEvent } from "../schedule/durable-trigger.ts";
+import { MAX_SEEN_CHECKS } from "../schedule/durable-trigger.ts";
 import { type ChatHarness, MAIN, say } from "./__fixtures__/chats.ts";
 import { resultIn } from "./__fixtures__/handoffs.ts";
 import { reportOf, startRuns } from "./__fixtures__/runs.ts";
@@ -149,6 +150,51 @@ describe("which checks count", () => {
       ]),
     );
     expect(last.lines).toEqual(["passed: b"]);
+  });
+});
+
+describe("more checks than are kept", () => {
+  const many = (count: number, status: PullRequestCheck["status"] = "passing") =>
+    states(Array.from({ length: count }, (_, i) => [`build ${i}`, status]));
+
+  it("start nothing while none of them changes, in whatever order they come", () => {
+    const checks = many(320);
+    let { seen } = changedChecks(null, checks);
+    expect(seen.checks).toHaveLength(MAX_SEEN_CHECKS);
+    for (const order of [
+      checks,
+      checks.toReversed(),
+      [...checks.slice(150), ...checks.slice(0, 150)],
+    ]) {
+      const found = changedChecks(seen, order);
+      expect(found.lines).toEqual([]);
+      // The same ones are kept, so nothing is written again either.
+      expect(found.seen).toEqual(seen);
+      seen = found.seen;
+    }
+  });
+
+  it("still tell of one that changes among those kept, once", () => {
+    const { seen } = changedChecks(null, many(320));
+    const failing = many(320).map((check, i) =>
+      i === 7 ? { ...check, status: "failing" as const } : check,
+    );
+    const found = changedChecks(seen, failing);
+    expect(found.lines).toEqual(["failed (passed before): build 7"]);
+    expect(changedChecks(found.seen, failing).lines).toEqual([]);
+  });
+
+  it("take none for new when others go, or when there come to be too many", () => {
+    const { seen } = changedChecks(null, many(320));
+    // Ten go, so ten that were left out come within reach: they were there all along.
+    const fewer = changedChecks(seen, many(320).slice(10));
+    expect(fewer.lines).toEqual([]);
+    expect(fewer.seen.checks).toHaveLength(MAX_SEEN_CHECKS);
+    // From all of them known to too many: the new ones are told once.
+    const known = changedChecks(null, many(299)).seen;
+    const grown = changedChecks(known, many(320));
+    expect(grown.lines).toHaveLength(21);
+    expect(changedChecks(grown.seen, many(320)).lines).toEqual([]);
   });
 });
 

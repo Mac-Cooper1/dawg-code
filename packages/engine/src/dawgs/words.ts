@@ -1737,6 +1737,8 @@ export const TRIGGERS = {
     `The command keeps ending: ${how}, ${times} times in a row. ${next === null ? "It was started again." : `It starts again at ${clock(next)}.`}${said === "" ? "" : ` It last said: ${said}`}`,
   checksNotRead: (why: string) => `The checks could not be read. ${visibleLine(why, 400)}`,
   checksOff: "Pull request lookups are off in this dawg-code, so its checks are not read.",
+  manyChecks: (all: number, most: number) =>
+    `The pull request has ${all.toLocaleString("en-US")} checks, more than can be compared. Only ${most} of them start a run.`,
   pullRequestEnded: (state: "merged" | "closed") =>
     `The pull request is ${state}, so its checks are looked at only every half hour.`,
   notLeft: (name: string, why: string) =>

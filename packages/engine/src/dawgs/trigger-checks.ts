@@ -7,7 +7,8 @@
  * - **What counts:** a check that finishes, or whose result is another than last time. Not one that
  *   begins, nor one still the same. The first look only takes note of how they stand.
  * - **As seen last** is kept with the trigger (`seen`), so after a restart, or after a pause of the
- *   dawg, it is compared with that.
+ *   dawg, it is compared with that. Of more than `MAX_SEEN_CHECKS` the first by id are kept, which
+ *   are the same ones at every look; the rest are not compared, and Jobs says so.
  * - **When they cannot be read** (gh is not signed in or not installed, no network) it says why, and
  *   looks again at its next time. Nobody is asked to sign in.
  * - **Merged or closed**, its checks are looked at less often: they seldom change any more.
@@ -35,22 +36,30 @@ export interface ChecksWatchOptions {
   gate?: Gate;
 }
 
-/** The checks as they are kept, and what finished or changed since `before`. */
+/**
+ * The checks as they are kept, and what finished or changed since `before`. Only what was kept is
+ * compared: a check that may have been left out then is not known to be new.
+ */
 export function changedChecks(
   before: SeenChecks | null,
   checks: readonly PullRequestCheck[],
 ): { seen: SeenChecks; lines: string[] } {
   const seen: SeenChecks = {
-    checks: checks
+    checks: [...checks]
+      // By id, as the answer's order may be another each time.
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       .slice(0, MAX_SEEN_CHECKS)
       .map(({ id, name, status }) => ({ id, name: name.slice(0, 200), status })),
   };
   if (before === null) return { seen, lines: [] };
   const was = new Map(before.checks.map((check) => [check.id, check.status]));
+  // Full, it held every check up to its last, and says nothing of those after.
+  const last = before.checks.length < MAX_SEEN_CHECKS ? null : before.checks.at(-1);
   const lines: string[] = [];
   for (const check of checks) {
     const status = was.get(check.id);
     if (check.status === "pending" || check.status === status) continue;
+    if (status === undefined && last != null && check.id > last.id) continue;
     lines.push(TRIGGERS.checkLine(check.name, check.workflow, check.status, status ?? null));
   }
   return { seen, lines };
@@ -116,7 +125,8 @@ export class ChecksWatch {
 
   #found(pullRequest: PullRequest, now: number): void {
     this.#reads = true;
-    this.#problem = null;
+    const all = pullRequest.checks.length;
+    this.#problem = all > MAX_SEEN_CHECKS ? TRIGGERS.manyChecks(all, MAX_SEEN_CHECKS) : null;
     const { seen, lines } = changedChecks(this.#seen, pullRequest.checks);
     if (JSON.stringify(seen) !== JSON.stringify(this.#seen)) {
       this.#seen = seen;
