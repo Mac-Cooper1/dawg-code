@@ -5757,6 +5757,12 @@ export class SessionRuntime {
       environment: () => ({ ...process.env, ...this.#settings.env }),
       // Phase 6, milestone 3: a dawg's session makes no worktree: git would run in its folders.
       worktreesOff: () => this.#confined?.worktreesOff() ?? null,
+      // Sandbox review (2026-12-17): git for their worktrees is held as their commands are.
+      commandSandbox: () => {
+        const sandbox = getSessionSandbox(this.#bag);
+        if (sandbox?.on !== true) return null;
+        return { mayLeave: sandbox.settings().allowUnsandboxedCommands };
+      },
       allowsDefinition: (source, id) =>
         this.#heard(
           source,

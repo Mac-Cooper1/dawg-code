@@ -206,6 +206,8 @@ In `bypassPermissions`, explicit ask rules still ask, and so do commands that ca
 
 **Always asked, whatever the mode except bypass:** writes to `.git/`, to settings files under `.dawg/` and `.claude/`, and outside the working directories.
 
+Review (2026-12-16): names are compared as the Mac's disk compares them (`permissions/fold.ts`): case, the two ways of writing an accent, the letters APFS takes for others (`ſ` for `s`, `ß` and `ẞ` for `ss`, the ligatures `ﬀ` `ﬁ` `ﬂ` `ﬃ` `ﬄ` `ﬅ` `ﬆ`, the Kelvin sign for `k`) and the invisible characters Mac OS Extended ignores. So `.mcp.jſon` and `.gitconﬁg` ask as `.mcp.json` and `.gitconfig` do. The table of letters is kept by hand from what the disk did; Unicode's data files are not under a licence the project takes.
+
 ### Settings
 
 Merged from highest to lowest precedence:
