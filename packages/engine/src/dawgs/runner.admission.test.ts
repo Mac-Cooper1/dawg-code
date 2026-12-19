@@ -256,6 +256,8 @@ describe("what holds runs back (review)", () => {
     let rexHome = "";
     h = await startRuns({
       walkWaitMs: 100,
+      // A busy machine may look at a walk late: one gone stale would be walked again with no wait.
+      walkFreshMs: 60_000,
       measure: async (home, limits) => {
         if (home !== rexHome) return measureHome(home, limits);
         walks.push(Date.now());
