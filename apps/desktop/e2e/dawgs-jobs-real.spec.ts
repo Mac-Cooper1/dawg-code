@@ -180,6 +180,10 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  // A job is set: quitting would ask first (milestone 16), and nobody answers here.
+  await app?.evaluate(() =>
+    (globalThis as unknown as { __dawgAway: { letQuit(): void } }).__dawgAway.letQuit(),
+  );
   await app?.close();
   app = null;
   mock?.kill("SIGTERM");

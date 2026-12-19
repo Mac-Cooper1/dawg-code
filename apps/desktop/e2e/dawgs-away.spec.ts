@@ -9,7 +9,7 @@
  *   leaves no process of the app's;
  * - from the menu bar item: a dawg opens at its run, "Open dawg-code" brings the window back, and
  *   "Quit completely" asks and quits;
- * - the offer made at the first job.
+ * - the offer made at the first job the person approves, under its card, and never again.
  *
  * The menu bar item, the login item, the sleep blocker and the power are main's stand-ins, as in
  * every test (src/main/away/system.ts), read and driven through `globalThis.__dawgAway`. The menu is
@@ -140,27 +140,19 @@ async function quitsWholly(act: () => Promise<unknown>): Promise<void> {
   await expect.poll(() => leftOver(before, dawgHome), { timeout: 20_000 }).toEqual([]);
 }
 
-/**
- * The window's store, through React's own mark on the root: there are no jobs to approve yet, so
- * nothing on the page makes the offer (milestone 15 will).
- */
-async function offerFor(name: string): Promise<boolean> {
-  return page.evaluate((wanted) => {
-    const root = document.getElementById("root") as unknown as Record<string, unknown>;
-    const key = Object.keys(root).find((one) => one.startsWith("__reactContainer$"));
-    interface Fiber {
-      child: Fiber | null;
-      memoizedProps: { store?: { getState(): unknown } } | null;
-    }
-    let fiber = key === undefined ? null : (root[key] as Fiber | null);
-    while (fiber !== null && fiber.memoizedProps?.store === undefined) fiber = fiber.child;
-    const state = fiber?.memoizedProps?.store?.getState() as {
-      dawgs: { dawgs: Record<string, { id: string; name: string }> };
-      actions: { offerBackgroundWork(dawgId: string): boolean };
-    };
-    const dawg = Object.values(state.dawgs.dawgs).find((one) => one.name === wanted);
-    return dawg !== undefined && state.actions.offerBackgroundWork(dawg.id);
-  }, name);
+/** Moose asks for a job in its chat, and the person makes it under this name. */
+async function makeJob(name: string): Promise<void> {
+  const field = page.getByRole("textbox", { name: "Message to Moose" });
+  await field.fill(
+    "Every Monday morning, check the dependencies and tell me what needs to change.",
+  );
+  await field.press("Enter");
+  const card = page.getByRole("region", {
+    name: "Permission needed: Moose wants to run this every Monday at 09:00",
+  });
+  await card.getByRole("textbox", { name: "Name" }).fill(name, { timeout: 20_000 });
+  await card.getByRole("button", { name: /^Make the job/ }).click();
+  await expect(page.getByText(`You made the job ${name}, every Monday at 09:00`)).toBeVisible();
 }
 
 test.beforeAll(async () => {
@@ -244,29 +236,32 @@ for (const theme of ["dark", "light"] as const) {
       await page.getByRole("button", { name: /Back to Dawgs/ }).click();
     });
 
-    test("the offer at the first job has both switches, and is made once", async () => {
+    test("the offer at the first job approved has both switches, and is made once", async () => {
       const row = page
         .getByRole("navigation", { name: "Dawgs" })
         .getByRole("button", { name: /^Moose, / });
       await row.click();
       await page.getByRole("main").getByRole("tab", { name: "Chat" }).click();
-      expect(await offerFor("Moose")).toBe(true);
+      await makeJob("Dependencies on Monday");
       const offer = page.getByRole("region", { name: "Your first job" });
       await expect(offer).toContainText("both off now:");
       await expect(
         offer.getByRole("switch", { name: "Keep dawgs working after dawg-code quits" }),
       ).not.toBeChecked();
+      await offer.scrollIntoViewIfNeeded();
       await shot("offer", theme);
       await offer.getByRole("button", { name: "Done" }).click();
       await expect(offer).toBeHidden();
-      expect(await offerFor("Moose")).toBe(false);
+      await makeJob("Dependencies again");
+      await expect(offer).toBeHidden();
     });
 
     test("quitting while Rex works asks first, and Cancel stays", async () => {
       await pressQuit();
       await expect(question()).toBeVisible();
       await expect(question()).toContainText(
-        "Rex is working on a run. If you quit, it stops where it is, and no message waiting in an inbox runs until you open dawg-code again:",
+        // Rex's two that are not paused, and Moose's: its first, and the two just made.
+        "Rex is working on a run. If you quit, it stops where it is, and no job or waiting message runs until you open dawg-code again: five jobs are set, for Rex and Moose, and ",
       );
       await shot("quit", theme);
       await question().getByRole("button", { name: "Cancel" }).click();

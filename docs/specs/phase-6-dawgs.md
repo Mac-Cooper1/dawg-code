@@ -1133,12 +1133,14 @@ What it settled:
   - A run that waits on the person is left waiting though dawg-code quits, or loses the host's lock, while it is still bringing the run back. A run whose turn has ended keeps the turn's own outcome, whatever stop comes while its home is measured.
   - A lock under this process's own id that it does not know is another thread's unless it is older than the process. On macOS the boot's id says that a lock is this Mac's whatever the Mac was called then, so a crash and a new name leave nothing stuck; not on Linux, where containers share it.
 
-Where milestone 15's jobs join:
+**With milestone 15's jobs (2026-12-19),** kept in `dawgs/jobs.away.test.ts`, `engine-host/dawg-away.test.ts`, `Jobs.test.tsx`, `cli/dawgs-host.test.ts` and the two e2e specs:
 
-- the question: `jobs` in `AwayState` and `workStops` (`shared/away.ts`), counted in `state()` (`engine-host/dawg-away.ts`), worded in `quitText` (`shared/away-words.ts`, "no job runs until…");
-- the offer: the approval of a job calls `actions.offerBackgroundWork(dawgId)`, which shows it once (`awayOfferMade`). It stands above the dawg's chat (`DawgPage.tsx`) until milestone 15 places `BackgroundOfferContainer` under its card, as the design has it;
-- firing: behind `#hosts()` and `#onBattery` in the runner's look;
-- Settings' note on sleep: the design's sentence on a job that missed its time.
+- **Only the process that holds the host lock fires jobs,** before it looks at the inboxes, so two copies of dawg-code never run one twice. `dawg dawgs host` is one such process: its lines name a job by its name, never its prompt.
+- **On battery** a job that is due waits, as "Pause all" has it wait: the 7-day sweep goes on, and plugged in, the times missed make one run. The Jobs view's Next says "once the Mac is plugged in", and the roster says why for a dawg whose job is due.
+- **The Quit question** counts jobs (`jobs` in `AwayState`, `scheduled` and `jobs` in `QuitAsk`) in the design's words, alone or with a run at work; with messages waiting too, it says both. A paused job is not counted, nor one of a paused dawg's or under "Pause all": quitting stops none of those. None is counted while another process hosts. Where the engine host is too busy to answer and no run is known to work, quitting does not ask, jobs or not.
+- **A job's run stopped by quitting** is over, like any run: its time was counted as it was left in the inbox, so the job goes on at its next time and never repeats that one. A one-off stopped so is gone from Jobs, its report in Activity saying why. A run still in the inbox runs at the next launch.
+- **The offer** stands under the card of the first job the person approves in the app (`JobAsk.tsx`), not for a change to one, and is made once, answered or not. With both switches on already there is none.
+- **A run stopped as dawg-code goes wakes no chat** (with milestone 14): the chat that handed the work over would have begun a turn whose model was about to go. The report is in the teammate's Activity.
 
 Left:
 
@@ -1147,6 +1149,7 @@ Left:
 - "Pause all" from the menu bar item reaches an open window at its next look, within five seconds.
 - Opened at login, the Dock icon may show for a moment before it is hidden.
 - A run of `dawg dawgs host` that asks waits, though no window can answer it: after its limit it is refused, or Ctrl-C leaves it for the next host.
+- On battery a chat whose teammate's work has ended is still woken with the report.
 
 #### Milestone 17: workspace and repositories
 
@@ -1248,7 +1251,7 @@ What it settled:
 
 Left:
 
-- "Your first job" (keep working after Quit, open at login) is milestone 16's; `dawg dawgs jobs` is milestone 19's.
+- "Your first job" (keep working after Quit, open at login) is milestone 16's, built with it; `dawg dawgs jobs` is milestone 19's.
 - Auto mode's check in a job's run is given no words of the person's; the spec has it read the job's prompt as text the person approved.
 - A run that could not be left in the inbox (full, the folder gone) is a failed line in Activity; the time is not tried again.
 - A job's run that a downgraded dawg-code picks up from the inbox works in the dawg's mode, not the job's.

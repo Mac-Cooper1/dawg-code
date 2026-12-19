@@ -6,12 +6,17 @@
  * process. Then `dawg dawgs host` in a terminal does the work; dawg-code, opened beside it, says so
  * in Settings and takes the work over once it stops. Neither runs while the other does.
  *
+ * And Rex's jobs (milestone 15): one fires while only the menu bar item is there; "Quit completely"
+ * while a job's run works counts the jobs in its question, and ends the run as stopped, its job
+ * going on at its next time; and dawg-code opened at login, with no window, runs the one that was
+ * due while it was closed. Their times are written into Rex's `jobs.json`, as if hours had passed.
+ *
  * Messages are left by the command line, as a person or a script would. The menu bar item and
  * the power are main's stand-ins, notifications are recorded, and "Pause on battery" is turned off
  * in the app first, which the terminal's host follows: it never reads this Mac's power.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -19,6 +24,7 @@ import {
   type ElectronApplication,
   _electron as electron,
   expect,
+  type Locator,
   type Page,
   test,
 } from "@playwright/test";
@@ -47,6 +53,16 @@ const SCRIPT = {
       replies: [{ text: "Counting", fault: { type: "stall", afterEvents: 1 } }],
     },
     later: { match: { bodyIncludes: "kw-later" }, replies: [{ text: "Done from a terminal." }] },
+    morning: { match: { bodyIncludes: "kw-morning" }, replies: [{ text: "Nothing new today." }] },
+    endless: {
+      match: { bodyIncludes: "kw-endless" },
+      replies: [{ text: "Reading", fault: { type: "stall", afterEvents: 1 } }],
+    },
+    // Slow to begin, so the test is there to record its notification.
+    login: {
+      match: { bodyIncludes: "kw-login" },
+      replies: [{ text: "Done at login.", pacing: { firstEventDelayMs: 6_000 } }],
+    },
   },
 };
 
@@ -111,11 +127,19 @@ async function send(message: string): Promise<void> {
   expect(sent, sent.stderr).toMatchObject({ code: 0 });
 }
 
-async function launch(theme: ResolvedTheme): Promise<void> {
-  app = await electron.launch({ args: [appDir], cwd: appDir, env, timeout: 60_000 });
+/** Starts dawg-code; by the login item, it opens with no window. */
+async function launch(theme: ResolvedTheme, atLogin = false): Promise<void> {
+  app = await electron.launch({
+    args: [appDir],
+    cwd: appDir,
+    env: atLogin ? { ...env, DAWG_TEST_OPENED_AT_LOGIN: "1" } : env,
+    timeout: 60_000,
+  });
   running = true;
-  page = await app.firstWindow();
-  watch(page);
+  if (!atLogin) {
+    page = await app.firstWindow();
+    watch(page);
+  }
   await app.evaluate(({ BrowserWindow, Notification }) => {
     const recorded: unknown[] = [];
     (globalThis as unknown as { e2eRecorded: unknown[] }).e2eRecorded = recorded;
@@ -125,6 +149,10 @@ async function launch(theme: ResolvedTheme): Promise<void> {
     };
     BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900);
   });
+  if (!atLogin) await setAppearance(theme);
+}
+
+async function setAppearance(theme: ResolvedTheme): Promise<void> {
   await page.evaluate(
     (appearance) => (window as PreloadWindow).dawgPreload?.settings.update({ appearance }),
     theme,
@@ -158,6 +186,7 @@ async function rexFolder(): Promise<string> {
 
 interface Line {
   asked: string;
+  run: { job?: { name: string } };
   report: { outcome: string; answer: string | null; why: string | null };
 }
 
@@ -177,6 +206,76 @@ const inbox = async () =>
   (await readdir(path.join(await rexFolder(), "inbox")).catch(() => [] as string[])).filter(
     (name) => /^\d{15}-r-/.test(name),
   );
+
+const HOUR = 60 * 60_000;
+
+/** A job of Rex's as the person approved it, daily, due an hour ago or (`due` false) in 23 hours. */
+function dailyJob(id: string, name: string, prompt: string, due: boolean) {
+  const at = new Date(Date.now() - HOUR);
+  at.setSeconds(0, 0);
+  const time = at.getTime() + (due ? 0 : 24 * HOUR);
+  return {
+    id,
+    cron: `${at.getMinutes()} ${at.getHours()} * * *`,
+    prompt,
+    recurring: true,
+    createdAt: at.getTime() - 48 * HOUR,
+    sessionId: null,
+    slot: time,
+    nextFireAt: time,
+    lastFiredAt: null,
+    fireCount: 0,
+    humanSchedule: "every day",
+    expiresAt: null,
+    mode: "default",
+    job: { name, paused: false, lastRunId: null, caughtUp: null },
+  };
+}
+type Job = ReturnType<typeof dailyJob>;
+
+async function jobsOnDisk(): Promise<Job[]> {
+  const raw = await readFile(path.join(await rexFolder(), "jobs.json"), "utf8").catch(() => null);
+  return raw === null ? [] : (JSON.parse(raw) as { tasks: Job[] }).tasks;
+}
+
+/** Rex's jobs as given, in one step, as the engine writes them. */
+async function setJobs(tasks: readonly Job[]): Promise<void> {
+  const folder = await rexFolder();
+  const file = path.join(folder, "jobs.json");
+  await writeFile(
+    `${file}.new`,
+    JSON.stringify({ version: 1, folder: path.basename(folder), tasks }),
+  );
+  await rename(`${file}.new`, file);
+}
+
+const recorded = () => app.evaluate(() => (globalThis as unknown as Recorder).e2eRecorded);
+
+/** "Quit completely" in the menu bar item's menu: the question, in a window that opens for it. */
+async function quitCompletely() {
+  await app.evaluate(() => (globalThis as unknown as WithStubs).__dawgAway.tray.click());
+  const opened = app.waitForEvent("window");
+  await app.evaluate(() =>
+    (globalThis as unknown as WithStubs).__dawgAway.tray.choose("Quit completely"),
+  );
+  page = await opened;
+  watch(page);
+  return page.getByRole("alertdialog", { name: "Quit dawg-code completely?" });
+}
+
+/** Answers Quit, and waits until the app and every process it started are gone. */
+async function quitsWholly(asked: Locator): Promise<void> {
+  const before = processesOf(app.process().pid as number, dataRoot);
+  expect(before.length).toBeGreaterThan(1);
+  const closed = app.waitForEvent("close");
+  await asked
+    .getByRole("button", { name: "Quit" })
+    .click()
+    .catch(() => {});
+  await closed;
+  running = false;
+  await expect.poll(() => leftOver(before, dataRoot), { timeout: 20_000 }).toEqual([]);
+}
 
 const lockFile = () => path.join(dataRoot, "dawgs", "host.lock");
 /** Which kind of process holds the dawgs' host lock; null when none does. */
@@ -255,7 +354,6 @@ for (const theme of ["dark", "light"] as const) {
           outcome: "finished",
           answer: "The notes are in order.",
         });
-      const recorded = () => app.evaluate(() => (globalThis as unknown as Recorder).e2eRecorded);
       await expect.poll(recorded).toContainEqual({
         title: "Rex finished: a message sent from elsewhere",
         body: "Its report is in Activity.",
@@ -273,29 +371,13 @@ for (const theme of ["dark", "light"] as const) {
         (globalThis as unknown as WithStubs).__dawgAway.tray.click(),
       );
       expect(menu.slice(0, 2)).toEqual(["Working", "Rex"]);
-      const opened = app.waitForEvent("window");
-      await app.evaluate(() =>
-        (globalThis as unknown as WithStubs).__dawgAway.tray.choose("Quit completely"),
-      );
-      page = await opened;
-      watch(page);
-      const asked = page.getByRole("alertdialog", { name: "Quit dawg-code completely?" });
+      const asked = await quitCompletely();
       await expect(asked).toContainText(
         "Rex is working on a run. It stops where it is, and no message waiting in an inbox runs until you open dawg-code again: one message waits, for Rex.",
         { timeout: 30_000 },
       );
 
-      const before = processesOf(app.process().pid as number, dataRoot);
-      expect(before.length).toBeGreaterThan(1);
-      const closed = app.waitForEvent("close");
-      await asked
-        .getByRole("button", { name: "Quit" })
-        .click()
-        .catch(() => {});
-      await closed;
-      running = false;
-      await expect.poll(() => leftOver(before, dataRoot), { timeout: 20_000 }).toEqual([]);
-
+      await quitsWholly(asked);
       expect(await reportOf("kw-long")).toMatchObject({
         outcome: "stopped",
         why: "dawg-code closed while it worked, so it stopped.",
@@ -334,6 +416,95 @@ for (const theme of ["dark", "light"] as const) {
       host = null;
       await expect(line).toBeHidden({ timeout: 20_000 });
       await expect.poll(heldBy).toBe("app");
+    });
+
+    test("a job fires while only the menu bar item is there", async () => {
+      await app.evaluate(({ app: electronApp }) => electronApp.quit());
+      await expect.poll(windows).toBe(0);
+      const morning = dailyJob("0a0a0a0a", "Morning check", "Check the notes (kw-morning).", true);
+      await setJobs([morning]);
+      await expect
+        .poll(() => reportOf("kw-morning"), { timeout: 60_000 })
+        .toMatchObject({ outcome: "finished", answer: "Nothing new today." });
+      await expect.poll(recorded).toContainEqual({
+        title: "Rex finished: Morning check",
+        body: "Its report is in Activity.",
+        windows: 0,
+      });
+      // Claimed once, and planned for tomorrow.
+      const [kept] = await jobsOnDisk();
+      expect(kept).toMatchObject({ fireCount: 1 });
+      expect(kept?.nextFireAt).toBeGreaterThan(Date.now());
+    });
+
+    test("Quit completely counts the jobs, and stops the run of one where it is", async () => {
+      const [morning] = await jobsOnDisk();
+      const endless = dailyJob("0b0b0b0b", "Big read", "Read everything (kw-endless).", true);
+      await setJobs([morning as Job, endless]);
+      const busy = () =>
+        app.evaluate(() => (globalThis as unknown as WithStubs).__dawgAway.tray.busy);
+      await expect.poll(busy, { timeout: 60_000 }).toBe(true);
+      const asked = await quitCompletely();
+      await expect(asked).toContainText(
+        "Rex is working on a run. It stops where it is, and no job runs until you open dawg-code again: two are set, for Rex.",
+        { timeout: 30_000 },
+      );
+      await page.screenshot({
+        path: path.join(shotDir, `quit-jobs-completely-${theme}.png`),
+        animations: "disabled",
+      });
+      await quitsWholly(asked);
+      expect(await reportOf("kw-endless")).toMatchObject({
+        outcome: "stopped",
+        why: "dawg-code closed while it worked, so it stopped.",
+      });
+      // Its time was counted as it fired: it runs again tomorrow, not at the next launch.
+      const stopped = (await jobsOnDisk()).find(({ id }) => id === endless.id);
+      expect(stopped).toMatchObject({ fireCount: 1 });
+      expect(stopped?.nextFireAt).toBeGreaterThan(Date.now());
+      expect(await inbox()).toEqual([]);
+    });
+
+    test("opened at login with no window, it runs the job that was due while it was closed", async () => {
+      const others = await jobsOnDisk();
+      const login = dailyJob("0c0c0c0c", "Evening check", "Check the notes (kw-login).", true);
+      await setJobs([...others, login]);
+      await launch(theme, true);
+      await expect
+        .poll(() => reportOf("kw-login"), { timeout: 60_000 })
+        .toMatchObject({ outcome: "finished", answer: "Done at login." });
+      await expect.poll(recorded).toContainEqual({
+        title: "Rex finished: Evening check",
+        body: "Its report is in Activity.",
+        windows: 0,
+      });
+      expect(await windows()).toBe(0);
+      expect(await heldBy()).toBe("app");
+      // The one stopped by quitting has not run again (`reportOf` finds one run of it).
+      expect(await reportOf("kw-endless")).toMatchObject({ outcome: "stopped" });
+
+      // With nothing at work, quitting completely asks for the jobs alone.
+      const asked = await quitCompletely();
+      await expect(asked).toContainText(
+        "No job runs until you open dawg-code again: three are set, for Rex.",
+        { timeout: 30_000 },
+      );
+      await asked.getByRole("button", { name: "Cancel" }).click();
+      await openSettings();
+      await toggle("Keep dawgs working after dawg-code quits").click();
+      await expect(toggle("Keep dawgs working after dawg-code quits")).not.toBeChecked();
+      await app.evaluate(({ app: electronApp }) => electronApp.quit());
+      const plain = page.getByRole("alertdialog", { name: "Quit dawg-code?" });
+      await expect(plain).toContainText("No job runs until you open dawg-code again:");
+      await expect(
+        plain.getByRole("button", { name: "Keep them working in the menu bar" }),
+      ).toBeVisible();
+      await page.screenshot({
+        path: path.join(shotDir, `quit-jobs-${theme}.png`),
+        animations: "disabled",
+      });
+      await quitsWholly(plain);
+      expect(await jobsOnDisk()).toHaveLength(3);
     });
   });
 }
