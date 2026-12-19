@@ -350,10 +350,9 @@ for (const theme of ["dark", "light"] as const) {
           electronApp.quit();
         }),
       );
-      // Nothing was asked of the page, and nothing waited for.
-      expect(await readFile(path.join(dawgHome, "logs", "main.log"), "utf8")).not.toMatch(
-        /held: [1-9]/,
-      );
+      // Asked once, and let through: nothing was waited for, the page's answer least of all.
+      const log = await readFile(path.join(dawgHome, "logs", "main.log"), "utf8");
+      expect(log.match(/held: \d+/g)).toEqual(["held: 0"]);
     });
 
     test("with the setting off again, the question's Quit quits", async () => {
