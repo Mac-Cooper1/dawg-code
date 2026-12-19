@@ -6,6 +6,7 @@
  */
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import type { MockEngine } from "../../mock-engine/index.ts";
 import { THEMES } from "../test/render.tsx";
 import { SentMessage } from "../transcript/SentMessage.tsx";
 import { readHappened } from "./happened.ts";
@@ -133,6 +134,35 @@ describe.each(THEMES)("jobs that start on an event (%s)", (theme) => {
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(within(main()).getAllByRole("article")).toHaveLength(2));
   });
+
+  it("say that they wait on battery, and nothing else then (milestone 16)", SLOW, async () => {
+    const window = await dawgsWindow(theme, "alone");
+    await act(async () => window.store.getState().actions.openDawg(BISCUIT, "jobs"));
+    const builds = await job("Failing builds");
+    expect(builds).toHaveTextContent("The command keeps ending");
+    (window.engine as MockEngine).holdForBattery?.(true);
+    // The settings are read again every few seconds.
+    await waitFor(() => expect(fact(builds, "Watching")).toBe("Once the Mac is plugged in"), WAIT);
+    await waitFor(() => expect(builds).not.toHaveTextContent("The command keeps ending"), WAIT);
+    (window.engine as MockEngine).holdForBattery?.(false);
+    await waitFor(() => expect(fact(builds, "Watching")).toBe("Not now"), WAIT);
+  });
+
+  it(
+    "are a first job too: the offer to keep dawgs working stands under the card",
+    SLOW,
+    async () => {
+      const window = await dawgsWindow(theme, "alone");
+      const card = CARDS[1] as (typeof CARDS)[number];
+      await say(window, card.words);
+      const name = `Permission needed: ${card.title}`;
+      const asked = await screen.findByRole("region", { name }, WAIT);
+      await window.user.click(within(asked).getByRole("button", { name: /^Make the job/ }));
+      const offer = await within(main()).findByRole("region", { name: "Your first job" }, WAIT);
+      expect(offer).toHaveTextContent("Two things you may want with them, both off now:");
+      expect(window.store.getState().settings.awayOfferMade).toBe(true);
+    },
+  );
 
   it.each(CARDS)("the card for $what shows it whole, and makes it", SLOW, async (card) => {
     const window = await dawgsWindow(theme, "alone");

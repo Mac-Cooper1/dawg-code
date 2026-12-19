@@ -205,7 +205,7 @@ export interface MockJobsHost {
   /** Throws as `dawg.get` does for a dawg that is not there. */
   check(dawgId: string): void;
   name(dawgId: string): string;
-  /** Whether anything of the dawg's works: it is not paused, nor are all. */
+  /** Whether anything of the dawg's starts by itself: it is not paused, nor are all, nor on battery. */
   mayRun(dawgId: string): boolean;
   /** Tells the roster's watchers: `dawg.jobsChanged`. */
   told(dawgId: string): void;
@@ -812,7 +812,7 @@ export class MockDawgJobs {
   #shown(kept: Kept): DawgJob {
     const { lastRunId: _id, ...job } = kept;
     const { trigger } = job;
-    // Milestone 18: paused in any way, it watches nothing, and there is nothing to say of it.
+    // Milestone 18: paused in any way, or on battery, it watches nothing, and a client says why.
     const off = job.paused || !this.#host.mayRun(job.dawgId);
     return {
       ...job,
@@ -821,6 +821,13 @@ export class MockDawgJobs {
         ? {}
         : { trigger: { ...trigger, watching: false, why: null } }),
     };
+  }
+
+  /** Milestone 18: "Pause all" or the battery changed: what starts on an event is watched or not. */
+  holdChanged(): void {
+    for (const [dawgId, jobs] of this.#jobs) {
+      if (jobs.some((one) => one.trigger !== undefined)) this.#host.told(dawgId);
+    }
   }
 
   #firstDue(dawgId: string): number | undefined {

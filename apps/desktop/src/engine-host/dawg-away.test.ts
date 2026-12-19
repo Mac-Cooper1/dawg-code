@@ -89,20 +89,35 @@ describe("the work while the person is away, on the team alone", () => {
     await away?.ready;
     const rex = { dawgId: ALONE_IDS.rex, name: "Rex" };
     const moose = { dawgId: ALONE_IDS.moose, name: "Moose" };
+    // Milestone 18: Biscuit's three start on an event, and have no next time.
+    const biscuit = { dawgId: ALONE_IDS.biscuit, name: "Biscuit", count: 3 };
+    const byName = (state: AwayState) =>
+      state.jobs.toSorted((a, b) => a.name.localeCompare(b.name, "en"));
     // Of Rex's three, one is paused.
-    expect((await ask(sent, "j1")).jobs).toEqual([
-      { ...rex, count: 2 },
+    expect(byName(await ask(sent, "j1"))).toEqual([
+      biscuit,
       { ...moose, count: 1 },
+      { ...rex, count: 2 },
     ]);
     const client = await window(engine);
     const { jobs } = await client.request("dawg.jobs", { dawgId: moose.dawgId });
     const jobId = jobs[0]?.id as string;
     await client.request("dawg.job.update", { dawgId: moose.dawgId, jobId, paused: true });
-    expect((await ask(sent, "j2")).jobs).toEqual([{ ...rex, count: 2 }]);
+    expect(byName(await ask(sent, "j2"))).toEqual([biscuit, { ...rex, count: 2 }]);
     // A paused dawg's run neither way, nor any under "Pause all".
     await client.request("dawg.job.update", { dawgId: moose.dawgId, jobId, paused: false });
     await client.request("dawg.update", { dawgId: rex.dawgId, paused: true });
-    expect((await ask(sent, "j3")).jobs).toEqual([{ ...moose, count: 1 }]);
+    expect(byName(await ask(sent, "j3"))).toEqual([biscuit, { ...moose, count: 1 }]);
+    const onEvent = await client.request("dawg.jobs", { dawgId: biscuit.dawgId });
+    await client.request("dawg.job.update", {
+      dawgId: biscuit.dawgId,
+      jobId: onEvent.jobs[0]?.id as string,
+      paused: true,
+    });
+    expect(byName(await ask(sent, "j5"))).toEqual([
+      { ...biscuit, count: 2 },
+      { ...moose, count: 1 },
+    ]);
     await client.request("dawg.setSettings", { pauseAll: true });
     expect((await ask(sent, "j4")).jobs).toEqual([]);
   });
@@ -170,6 +185,16 @@ describe("while another process runs the dawgs' work, on the real engine", () =>
         sessionId: "s-approved",
         replaces: null,
       });
+      // Milestone 18: and one that starts on an event, which is a job as much.
+      await mkdir(path.join(dawgs, dawg.id, "home"), { recursive: true, mode: 0o700 });
+      await hosted.engine.runner.triggers.make(dawg.id, {
+        name: "New files",
+        event: { kind: "folder", own: true, path: "" },
+        prompt: "Read what is new.",
+        mode: "default",
+        sessionId: "s-approved",
+        replaces: null,
+      });
       const sent: HostToMain[] = [];
       away = watchAway({
         connect: (transport) => hosted.connect(transport),
@@ -185,7 +210,8 @@ describe("while another process runs the dawgs' work, on the real engine", () =>
         { timeout: 15_000 },
       );
       const one = [{ dawgId: dawg.id, name: "Rex", count: 1 }];
-      expect(await ask(sent, "h2")).toMatchObject({ waiting: one, jobs: one });
+      const two = [{ dawgId: dawg.id, name: "Rex", count: 2 }];
+      expect(await ask(sent, "h2")).toMatchObject({ waiting: one, jobs: two });
     } finally {
       away?.close();
       away = null;

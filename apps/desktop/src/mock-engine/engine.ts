@@ -337,6 +337,7 @@ class Engine implements MockEngine {
   holdForBattery(on: boolean): void {
     this.#dawgs.holdForBattery(on);
     this.#dawgRuns.holdChanged();
+    this.#dawgJobs.holdChanged();
   }
 
   dispose(): void {
@@ -789,7 +790,10 @@ class Engine implements MockEngine {
         const answer = this.#dawgs.setSettings(params);
         // Milestone 13: "Pause all" stops a run at work; turned off, messages may start.
         const after = answer.settings.pauseAll === true;
-        if (after !== before) this.#dawgRuns.pauseAllChanged(after);
+        if (after !== before) {
+          this.#dawgRuns.pauseAllChanged(after);
+          this.#dawgJobs.holdChanged();
+        }
         return answer;
       },
       "dawg.setPicture": (params) => this.#dawgs.setPicture(params),
