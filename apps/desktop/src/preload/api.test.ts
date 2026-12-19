@@ -309,6 +309,8 @@ describe("the Quit question (Phase 6, milestone 16)", () => {
       working: ["Rex"],
       waiting: ["Scout"],
       messages: 2,
+      scheduled: ["Rex"],
+      jobs: 1,
       unsure: false,
     };
     emit(IPC.awayQuitAsk, ask);
