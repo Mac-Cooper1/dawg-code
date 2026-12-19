@@ -5,7 +5,8 @@
  * `CronCreate` with `folder`, the engine raises the card with the folder written out, and nothing is
  * kept or watched until the person's yes. Then a file is added in that folder, with no chat at work,
  * and the run it starts shows in Activity under the job's name, with what happened apart from the
- * prompt. In dark, then again in light with a second file.
+ * prompt. In dark, then again in light with a second file. Last, the app is opened with a watch
+ * command that leaves a child in a session of its own, as a daemon is, and quitting leaves neither.
  *
  * The card, Jobs and the report are shot in both themes into e2e/screenshots/dawgs (DAWG_SHOTS names
  * another folder), named `triggers-real-…`.
@@ -129,12 +130,17 @@ async function shoot(name: string, end: ResolvedTheme): Promise<void> {
   }
 }
 
-/** Rex's jobs that start on an event, as its folder keeps them. */
-async function triggersOnDisk(): Promise<{ id: string; event: unknown; job: { name: string } }[]> {
+/** Rex's folder in the data root. */
+async function rexFolder(): Promise<string> {
   const folder = path.join(dataRoot, "dawgs");
   const id = (await readdir(folder)).find((name) => name.startsWith("d-"));
   if (id === undefined) throw new Error("No dawg");
-  const raw = await readFile(path.join(folder, id, "jobs.json"), "utf8").catch(() => null);
+  return path.join(folder, id);
+}
+
+/** Rex's jobs that start on an event, as its folder keeps them. */
+async function triggersOnDisk(): Promise<{ id: string; event: unknown; job: { name: string } }[]> {
+  const raw = await readFile(path.join(await rexFolder(), "jobs.json"), "utf8").catch(() => null);
   return raw === null ? [] : (JSON.parse(raw).triggers ?? []);
 }
 
@@ -168,6 +174,11 @@ test.beforeAll(async () => {
   env.DAWG_TEST_SERVER_URL = serverUrl;
   dawgs("new", "Rex", "--from", "lead");
   dawgs("grant", "rex", "--folder", notes);
+  await launch();
+  await setAppearance("dark");
+});
+
+async function launch(): Promise<void> {
   app = await electron.launch({ args: [appDir], cwd: appDir, env, timeout: 30_000 });
   app.process().stderr?.on("data", (chunk: Buffer) => process.stdout.write(`[app] ${chunk}`));
   page = await app.firstWindow();
@@ -178,8 +189,7 @@ test.beforeAll(async () => {
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900);
   });
-  await setAppearance("dark");
-});
+}
 
 test.afterAll(async () => {
   await app?.close();
@@ -267,3 +277,44 @@ for (const [index, theme] of (["dark", "light"] as const).entries()) {
     expect(problems).toEqual([]);
   });
 }
+
+/** Whether a process is there. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test("quitting leaves nothing of a watch command's running, nor a child that left its group", async () => {
+  test.skip(process.platform !== "darwin", "The app's sandbox is macOS's here");
+  test.setTimeout(120_000);
+  await app?.close();
+  app = null;
+  // As the person's yes to its card would have kept it.
+  const folder = await rexFolder();
+  const file = path.join(folder, "jobs.json");
+  const jobs = JSON.parse(await readFile(file, "utf8")) as { triggers: Record<string, unknown>[] };
+  const command = `perl -MPOSIX -e 'fork and exit; setsid; fork and exit; close STDOUT; close STDERR; open F, ">left.part"; print F $$; close F; rename "left.part", "left"; sleep 300'; echo $$ > main; sleep 300`;
+  jobs.triggers.push({
+    ...jobs.triggers[0],
+    id: "0a0b0c0d",
+    event: { kind: "command", command },
+    job: { name: "Builds", paused: false, lastRunId: null },
+    lastFiredAt: null,
+    fireCount: 0,
+  });
+  await writeFile(file, JSON.stringify(jobs), { mode: 0o600 });
+  await launch();
+  const pidIn = async (name: string) =>
+    Number(await readFile(path.join(folder, "home", name), "utf8").catch(() => "0"));
+  await expect.poll(() => pidIn("left"), { timeout: 60_000 }).toBeGreaterThan(0);
+  await expect.poll(() => pidIn("main"), { timeout: 60_000 }).toBeGreaterThan(0);
+  const pids = [await pidIn("left"), await pidIn("main")];
+  expect(pids.map(alive)).toEqual([true, true]);
+  await app?.close();
+  app = null;
+  await expect.poll(() => pids.some(alive), { timeout: 15_000 }).toBe(false);
+});
