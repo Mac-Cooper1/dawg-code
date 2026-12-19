@@ -810,11 +810,14 @@ Phase 6, milestone 12 (docs/specs/phase-6-dawgs.md, "Runs, jobs and reports"); t
   its process holds `dawgs/host.lock`: the session store's lock, which also says `by` (app or
   terminal). `start()` takes it; while another live process holds it the runner starts nothing, and
   takes it over as soon as that one lets go (the lock file is watched) or within 5 seconds of its
-  death. One whose lock was removed starts nothing more until it holds it again; runs at work go
-  on under their inbox's lock. `hostLock.take()` says who holds it, for a process that should refuse
+  death. One whose lock was only removed takes it again; one that finds another process's in its
+  place stops what it runs, within a second. `hostLock.take()` says who holds it, for a process that should refuse
   instead of waiting (`dawg dawgs host`).
 - **On battery** (`holdForBattery`): no run starts by itself; one at work goes on. The process that
   knows the power says so: the app's main (`dawg-hold`), or `dawg dawgs host`.
+- **Before the model goes** (`stopRuns`): the run at work ends stopped, one that waits on the person
+  is let go as it is, and nothing else starts. Whoever stops the model waits for it: a runner left
+  going fails every message that waits. A message whose run had not begun its turn is put back.
 - **The inbox** (`<id>/inbox/`): `dawg.send` and `dawg dawgs send` leave one file per message
   (`DawgInbox.leave`: at most 100 waiting, 20,000 characters each). A process runs a dawg's messages
   only while it holds `inbox/run.lock` (the session store's lock, taken over from a dead holder), so
