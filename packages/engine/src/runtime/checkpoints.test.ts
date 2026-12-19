@@ -381,7 +381,8 @@ describe("rewinding the conversation", () => {
 
     // Stopped as any background command is: it ends, and the rewind goes ahead.
     expect(await session.stopBackground(listed?.taskId as string)).toBe(true);
-    expect(alive()).toBe(false);
+    // Ended, but the system can take a moment more to let go of it.
+    await expect.poll(alive, { timeout: 5_000 }).toBe(false);
     expect(session.background().find((t) => t.taskId === listed?.taskId)?.status).toBe("stopped");
     await expect(rewind()).resolves.toMatchObject({ outcome: "done" });
     expect(await read(harness, "app.txt")).toBe("app v1\n");
