@@ -49,11 +49,14 @@ describe.each(THEMES)("a dawg's jobs (%s)", (theme) => {
     const window = await dawgsWindow(theme, "alone");
     expect(document.documentElement.dataset.theme).toBe(theme);
     await openJobs(window, REX, "Rex");
-    expect(
-      within(main())
-        .getAllByRole("tab")
-        .map((one) => one.textContent),
-    ).toEqual(["Chat", "Activity1", "Jobs", "Memory", "About"]);
+    // The count comes once Rex's runs are read.
+    await waitFor(() =>
+      expect(
+        within(main())
+          .getAllByRole("tab")
+          .map((one) => one.textContent),
+      ).toEqual(["Chat", "Activity1", "Jobs", "Memory", "About"]),
+    );
     expect(within(main()).getByRole("tab", { name: "Jobs" })).toHaveAttribute(
       "aria-selected",
       "true",
