@@ -932,6 +932,18 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
    * `session.create` in the project folder, or in a worktree made for it. The session is
    * tracked at once, so the commit its changes are compared with is where it started.
    */
+  /** Once the app has first reached its engine, or could not. At once when it has. */
+  function firstConnection(): Promise<void> {
+    if (get().connection.phase !== "connecting") return Promise.resolve();
+    return new Promise((resolve) => {
+      const stop = store.subscribe((state) => {
+        if (state.connection.phase === "connecting") return;
+        stop();
+        resolve();
+      });
+    });
+  }
+
   async function createSession(
     projectDir: string,
     worktree: NewWorktree | null,
@@ -942,6 +954,8 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     agent?: string | null,
   ): Promise<SessionId | null> {
     const cwd = worktree?.path ?? projectDir;
+    // The engine is still starting: the session waits for it rather than being refused.
+    await firstConnection();
     // Sessions store the model they use, so it is always one the picker knows.
     const model = get().modelsState?.defaultModelId ?? null;
     const snapshot = await request("Could not start a session", () =>

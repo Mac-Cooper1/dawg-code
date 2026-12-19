@@ -70,6 +70,36 @@ describe("settings actions", () => {
   });
 });
 
+describe("a new session while the engine starts", () => {
+  it("waits for the engine, then opens", async () => {
+    const engine = new FakeEngine();
+    let connect = () => {};
+    const bridge = createFakeBridge({
+      engine: {
+        serve: (port) => {
+          connect = () => engine.serve(port);
+        },
+      },
+      settings: { newSessionWorktree: "folder" },
+    });
+    const store = createAppStore({ bridge });
+    harnesses.push({ engine, bridge, store });
+    const starting = store.getState().actions.start();
+    await vi.waitFor(() => expect(store.getState().connection.phase).toBe("connecting"));
+    const opening = store.getState().actions.newSession({ projectDir: PROJECT });
+    // Nothing is refused, and nothing asked, until the engine answers.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.getState().notices).toEqual([]);
+    expect(engine.callsOf("session.create")).toEqual([]);
+    connect();
+    const id = await opening;
+    expect(id).not.toBeNull();
+    expect(store.getState().notices).toEqual([]);
+    expect(store.getState().layout.selectedSessionId).toBe(id);
+    await starting;
+  });
+});
+
 describe("where new sessions run", () => {
   it("asks each time by default", async () => {
     const harness = await setup("ask", { repos: REPO });
