@@ -240,21 +240,36 @@
   color: var(--ink-3);
 }
 
-/* Beside the dock, or in a small window, the role goes before the name is cut, and the views take
-   a row of their own under the name and the controls. */
+/* Beside the dock, the six views take a row of their own under the name and the controls, before
+   the name is cut. */
+@container dawg (max-width: 800px) {
+  .tabs {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+
+/* In a small window, the role goes too. */
 @container dawg (max-width: 560px) {
   .role,
   .pauseText {
     display: none;
   }
 
+  .trigger {
+    padding: 0 6px;
+  }
+}
+
+/* In the smallest, with the dock open, the six views still keep to one row. */
+@container dawg (max-width: 400px) {
   .tabs {
-    order: 1;
-    flex-basis: 100%;
+    gap: 0;
   }
 
   .trigger {
-    padding: 0 6px;
+    padding: 0 4px;
+    font-size: 12px;
   }
 }
 
