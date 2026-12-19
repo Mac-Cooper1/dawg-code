@@ -91,6 +91,44 @@ describe("a program's mode in a dawg's chat", () => {
     expect(chat.mode).toBe("dontAsk");
   });
 
+  it.each<{ before: PermissionMode; now: PermissionMode; goesOn: PermissionMode; here: boolean }>(
+    [true, false].flatMap((here) => [
+      { before: "acceptEdits", now: "acceptEdits", goesOn: "acceptEdits", here },
+      { before: "acceptEdits", now: "auto", goesOn: "default", here },
+      { before: "acceptEdits", now: "default", goesOn: "default", here },
+      { before: "acceptEdits", now: "dontAsk", goesOn: "dontAsk", here },
+      { before: "acceptEdits", now: "plan", goesOn: "default", here },
+      { before: "auto", now: "acceptEdits", goesOn: "default", here },
+      // As the chat opened: default where auto mode cannot run.
+      { before: "auto", now: "auto", goesOn: "auto", here },
+      { before: "auto", now: "default", goesOn: "default", here },
+      { before: "auto", now: "dontAsk", goesOn: "dontAsk", here },
+      { before: "auto", now: "plan", goesOn: "default", here },
+      { before: "default", now: "acceptEdits", goesOn: "default", here },
+      { before: "default", now: "dontAsk", goesOn: "dontAsk", here },
+    ]),
+  )(
+    "goes on after a yes within the dawg as it is now ($now; changed here: $here), not as it was ($before)",
+    async ({ before, now, goesOn, here }) => {
+      h = await startChats([PLAN, text("Planned."), text("More.")], answering);
+      const id = await h.make();
+      const { store } = h.engine.dawgs;
+      await store.update(id, { mode: before as "default" });
+      const chat = await h.engine.chats.open(id, MAIN);
+      const opened = chat.mode;
+      expect(chat.takeOwnMode("plan")).toBe("plan");
+      const turn = chat.run(say("Plan it"));
+      await h.waitFor((e) => e.event === "plan.proposed" && e.payload.sessionId === chat.id);
+      // The person changes the dawg while the plan waits: in this process, or in another.
+      await (here ? store : h.newEngine().dawgs.store).update(id, { mode: now as "default" });
+      if (here) h.engine.chats.modeChanged(id, now as "default");
+      await yesOnce(chat);
+      await turn;
+      const expected = goesOn === "auto" ? opened : goesOn;
+      expect([chat.mode, await recordMode(id)]).toEqual([expected, now]);
+    },
+  );
+
   it("a yes to a plan of the dawg's own plan mode holds for that turn alone", async () => {
     h = await startChats([PLAN, text("Planned."), PLAN, text("Again.")], answering);
     const id = await h.make();

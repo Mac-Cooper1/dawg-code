@@ -3606,7 +3606,11 @@ export class SessionRuntime {
     if (next === "plan" || !this.#modeAllowed(next)) {
       next = this.#modeBeforePlan === "plan" ? "default" : this.#modeBeforePlan;
     }
-    return this.#modeAllowed(next) ? next : "default";
+    const after = this.#modeAllowed(next) ? next : "default";
+    // Phase 6, milestone 19 (review): in a dawg's chat the mode from before the plan is only a
+    // memory: the person may have tightened the dawg since, so its mode now bounds it.
+    const now = named === undefined ? (this.#dawg?.record.mode ?? "plan") : "plan";
+    return now === "plan" ? after : stricterMode(this.#modeAllowed(now) ? now : "default", after);
   }
 
   #applyMode(next: PermissionMode): void {
@@ -4760,6 +4764,8 @@ export class SessionRuntime {
         // session switches here, before the tool reads the mode back.
         // Phase 6, milestone 19: a program's yes names no mode, and is this session's alone.
         const once = this.#dawg !== null && response.once === true;
+        // Review: by the dawg's record as it is at this moment, whichever process changed it.
+        await this.#dawg?.reread();
         const next = once
           ? this.#planEndedHere(this.#modeAfterPlan(undefined))
           : this.#modeAfterPlan(response.mode);
@@ -5777,7 +5783,8 @@ export class SessionRuntime {
   /**
    * Milestone 19: a program said yes to a plan: it is over in this session, and the dawg's record
    * says nothing of it. Where the dawg's own mode is plan, only until this turn ends. The mode to go
-   * on in: the one before the plan, within the program's own.
+   * on in: the one before the plan, within the program's own and (review) within the dawg's as it is
+   * now (`#modeAfterPlan`); where that is plan, which the yes has just ended, default or stricter.
    */
   #planEndedHere(next: PermissionMode): PermissionMode {
     void this.#dawg?.setPlanning(false);
@@ -5786,7 +5793,8 @@ export class SessionRuntime {
       this.#ownBeforePlan = null;
     }
     this.#planEnded = true;
-    return this.#withinOwn(next);
+    const within = this.#withinOwn(next);
+    return this.#dawg?.record.mode === "plan" ? stricterMode("default", within) : within;
   }
 
   async #answeredPlan(dawg: DawgRole, next: PermissionMode, named: boolean): Promise<void> {
