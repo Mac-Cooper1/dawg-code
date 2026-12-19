@@ -17,6 +17,7 @@ import { type ChatHarness, MAIN, say } from "./__fixtures__/chats.ts";
 import { resultIn } from "./__fixtures__/handoffs.ts";
 import { reportOf, startRuns } from "./__fixtures__/runs.ts";
 import {
+  granted,
   homeOf,
   keptTriggers,
   movedGate,
@@ -27,7 +28,7 @@ import {
   watched,
 } from "./__fixtures__/triggers.ts";
 import { changedChecks, ENDED_LOOK_MS, LOOK_MS } from "./trigger-checks.ts";
-import { remotesIn } from "./trigger-remote.ts";
+import { isNoSite, remotesIn, repositoryOf } from "./trigger-remote.ts";
 import { TRIGGERS } from "./words.ts";
 
 let h: ChatHarness;
@@ -218,6 +219,32 @@ describe("the remote of a copy", () => {
       ["origin", "git@github.com:me/tally.git"],
     ]);
   });
+
+  it("is never this Mac, an address in any form, or a name only this network knows", () => {
+    for (const host of [
+      "127.0.0.1",
+      "127.1",
+      "2130706433",
+      "0x7f.1",
+      "0x7f000001",
+      "127.0x1",
+      "10.0.0.07",
+      "example.1",
+      "127.1.",
+      "::1",
+      "[::1]",
+      "localhost",
+      "Localhost.",
+      "git.localhost",
+      "router.local",
+      "local",
+    ]) {
+      expect(isNoSite(host), host).toBe(true);
+    }
+    for (const host of ["github.com", "git.0x.example", "gitlab.example.org", "1password.com"]) {
+      expect(isNoSite(host), host).toBe(false);
+    }
+  });
 });
 
 /** Every test runs with the sandbox as this machine has it, and with none. */
@@ -397,6 +424,43 @@ describe.each([
     h.advanceClock(ENDED_LOOK_MS * 4);
     for (let i = 0; i < 5; i += 1) await h.engine.runner.look();
     expect(await gh.calls()).toHaveLength(2);
+  });
+
+  it("takes nothing from a repository a rule of the person's closes, nor from an address", async () => {
+    await start();
+    const rex = await h.make();
+    const home = await homeOf(h, rex);
+    const code = await granted(h, rex, "code");
+    await copyOf(code, "https://github.com/hushed-client/merger.git", "secret");
+    await copyOf(home, path.join(code, "secret"));
+    const { triggers } = h.engine.runner;
+    const found = { host: "github.com", owner: "hushed-client", name: "merger" };
+    expect(await repositoryOf(await triggers.place(rex), "tally")).toEqual(found);
+    const deny = async (rule: string) => {
+      await mkdir(path.join(h.home, ".claude"), { recursive: true });
+      await writeFile(
+        path.join(h.home, ".claude", "settings.json"),
+        JSON.stringify({ permissions: { deny: [rule] } }),
+      );
+    };
+    await deny(`Read(/${code}/secret/**)`);
+    expect(await repositoryOf(await triggers.place(rex), "tally")).toEqual({
+      refused: TRIGGERS.noRemote("tally"),
+    });
+    // The copy's own configuration too, though it names a site.
+    await copyOf(home, "https://github.com/me/tally.git");
+    expect(await repositoryOf(await triggers.place(rex), "tally")).toMatchObject({ name: "tally" });
+    await deny(`Read(/${await realpath(home)}/tally/.git/**)`);
+    expect(await repositoryOf(await triggers.place(rex), "tally")).toEqual({
+      refused: TRIGGERS.noRepository("tally"),
+    });
+    await deny("Read(/nowhere)");
+    for (const url of ["git@127.1:a/b", "ssh://git@2130706433/a/b", "git@router.local:a/b"]) {
+      await copyOf(home, url);
+      expect(await repositoryOf(await triggers.place(rex), "tally"), url).toEqual({
+        refused: TRIGGERS.noRemote("tally"),
+      });
+    }
   });
 
   it("takes a copy made from a repository on this Mac only where the dawg may read that one", async () => {

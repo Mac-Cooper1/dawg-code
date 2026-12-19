@@ -5,7 +5,8 @@
  * owner and the name it gives are on the card, and only those, once the person said yes, are read.
  *
  * A copy made from a repository on this Mac has that repository's folder as its remote. When the dawg
- * may read that folder, its own remote is taken, one step and no further.
+ * may read that folder, its own remote is taken, one step and no further. Nothing is taken from a
+ * configuration the dawg's Read tool would be refused (a deny rule), the copy's own or that one's.
  */
 import { isIP } from "node:net";
 import path from "node:path";
@@ -44,10 +45,12 @@ export function remotesIn(config: string): Map<string, string> {
   return remotes;
 }
 
-/** A repository's `origin`, or its only remote; null when its configuration cannot be read. */
-async function remoteAt(folder: string): Promise<string | null> {
+/** A repository's `origin`, or its only remote; null when the dawg may not read what says so. */
+async function remoteAt(folder: string, place: TriggerPlace): Promise<string | null> {
   for (const config of [path.join(folder, ".git", "config"), path.join(folder, "config")]) {
     if (realOrNull(config) !== config) continue;
+    // Never the next one instead: the repository is closed to it.
+    if (place.hides(config)) return null;
     const read = await readSmallFile(config, MAX_CONFIG_BYTES);
     const text = read.kind === "ok" ? utf8(read.bytes) : null;
     if (text === null) continue;
@@ -69,6 +72,22 @@ function localFolder(remote: string): string | null {
   }
 }
 
+/**
+ * Whether a host is this Mac, another by its address, or one only this network knows. Programs take
+ * an address in more forms than the plain one: `127.1`, `2130706433` and `0x7f.1` are all this Mac.
+ * None of them is a name: a name's last part is never a number (the URL standard reads it as an
+ * address then too).
+ */
+export function isNoSite(host: string): boolean {
+  const name = host
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+  return (
+    isIP(name) !== 0 || /(^|\.)(\d+|0x[^.]*)$/.test(name) || /(^|\.)(localhost|local)$/.test(name)
+  );
+}
+
 /** The repository the copy in `given`, a folder in the dawg's home, is of; or why none is found. */
 export async function repositoryOf(
   place: TriggerPlace,
@@ -80,23 +99,19 @@ export async function repositoryOf(
   if (home === null || folder === null || !isWithin(folder, home)) {
     return { refused: TRIGGERS.noRepository(given) };
   }
-  let remote = await remoteAt(folder);
+  let remote = await remoteAt(folder, place);
   if (remote === null) return { refused: TRIGGERS.noRepository(given) };
   const from = localFolder(remote);
   if (from !== null) {
     const real = realOrNull(from);
     const readable =
       real !== null && place.confinement.readFolders.some((granted) => isWithin(real, granted));
-    remote = readable ? ((await remoteAt(real as string)) ?? "") : "";
+    remote = readable ? ((await remoteAt(real as string, place)) ?? "") : "";
   }
   const repository = parseRemoteUrl(remote);
   // gh and glab run outside the sandbox: a file a dawg may write never points them at this Mac or an
   // address, as a page it fetches may not either.
-  if (
-    repository === null ||
-    isIP(repository.host) !== 0 ||
-    /(^|\.)localhost$/.test(repository.host)
-  ) {
+  if (repository === null || isNoSite(repository.host)) {
     return { refused: TRIGGERS.noRemote(given) };
   }
   return repository;
