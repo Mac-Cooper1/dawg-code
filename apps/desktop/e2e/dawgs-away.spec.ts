@@ -338,18 +338,20 @@ for (const theme of ["dark", "light"] as const) {
       await openSettings();
       await toggle("Keep dawgs working after dawg-code quits").click();
       await expect(toggle("Keep dawgs working after dawg-code quits")).not.toBeChecked();
-      await quitsWholly(() =>
-        app.evaluate(({ app: electronApp }) => {
+      await quitsWholly(async () => {
+        await app.evaluate(({ app: electronApp }) => {
           (globalThis as unknown as WithStubs).__dawgAway.shutDown();
-          // What macOS asks of each app then. Held once, the shutdown would be called off.
           let held = 0;
           electronApp.on("before-quit", (event) => {
             if (event.defaultPrevented) held += 1;
             console.log(`held: ${held}`);
           });
-          electronApp.quit();
-        }),
-      );
+        });
+        // Another app asks "Save changes?", and the person clicks here before answering it.
+        await page.getByRole("heading", { name: "Working while you are away" }).click();
+        // What macOS asks of each app then. Held once, the shutdown would be called off.
+        await pressQuit();
+      });
       // Asked once, and let through: nothing was waited for, the page's answer least of all.
       const log = await readFile(path.join(dawgHome, "logs", "main.log"), "utf8");
       expect(log.match(/held: \d+/g)).toEqual(["held: 0"]);
@@ -359,6 +361,14 @@ for (const theme of ["dark", "light"] as const) {
       await launch(theme);
       await openSettings();
       await expect(toggle("Keep dawgs working after dawg-code quits")).not.toBeChecked();
+      // After a shutdown that was called off: dawg-code is brought to the front minutes later.
+      await app.evaluate(({ app: electronApp }) => {
+        (globalThis as unknown as WithStubs).__dawgAway.shutDown();
+        const now = Date.now;
+        Date.now = () => now() + 6 * 60_000;
+        electronApp.emit("did-become-active");
+        Date.now = now;
+      });
       await pressQuit();
       await expect(question()).toBeVisible();
       await quitsWholly(() => question().getByRole("button", { name: "Quit" }).click());

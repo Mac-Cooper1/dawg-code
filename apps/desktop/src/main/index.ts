@@ -568,6 +568,8 @@ async function start(): Promise<void> {
   app.on("browser-window-focus", () => menuBar.render());
 
   if (openWindow) createMainWindow();
+  // Phase 6, milestone 16 (second look): brought to the front, it is in use, as by a click in it.
+  app.on("did-become-active", () => away?.used());
   app.on("activate", () => {
     away?.used();
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
@@ -765,7 +767,7 @@ function createMainWindow(): void {
   window.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) menuBar.pageLoading(contentsId);
   });
-  // Phase 6, milestone 16 (review): the person is at work in it, so no shutdown is under way.
+  // Phase 6, milestone 16 (review): the person is at work in it: a shutdown may be called off.
   window.webContents.on("input-event", (_event, input) => {
     if (input.type === "mouseDown" || input.type === "rawKeyDown" || input.type === "keyDown") {
       away?.used();

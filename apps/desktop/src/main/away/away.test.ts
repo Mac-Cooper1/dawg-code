@@ -332,6 +332,33 @@ describe("Quit, with Keep dawgs working off", () => {
     }
   });
 
+  // Second look: another app asks "Save changes?", and the person clicks here before answering it.
+  it("lets a shutdown under way through, whatever the person does here in its first minutes", async () => {
+    for (const keepDawgsWorking of [true, false]) {
+      vi.useFakeTimers();
+      try {
+        const h = harness({ settings: { keepDawgsWorking }, work: AT_WORK });
+        await h.away.start();
+        h.stubs.shutDown();
+        for (const ms of [0, 60_000, 200_000]) {
+          await vi.advanceTimersByTimeAsync(ms);
+          h.away.used();
+          expect(h.away.shuttingDown).toBe(true);
+          expect(h.quit()).toEqual({ took: false, prevented: false });
+        }
+        expect(h.calls.closeAll).not.toHaveBeenCalled();
+        expect(h.asked).toEqual([]);
+        // Five minutes after macOS said so, the next use says that it was called off.
+        await vi.advanceTimersByTimeAsync(40_000);
+        h.away.used();
+        expect(h.away.shuttingDown).toBe(false);
+        expect(h.quit()).toEqual({ took: true, prevented: true });
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
   it("lets a shutdown through a question nobody answered", async () => {
     const h = harness({ work: AT_WORK });
     await h.away.start();

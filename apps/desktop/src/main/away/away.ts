@@ -14,8 +14,9 @@
  *   works is asked about without names, when main knows that a run does (review). With nothing at
  *   work, quitting does not ask, nor does an update being installed.
  * - **The Mac shutting down, restarting or logging out** is never held up (review): from when macOS
- *   says so, every quit is let through, until the person clicks or types in dawg-code again, which
- *   says that it was called off (`used`).
+ *   says so, every quit is let through, until the person uses dawg-code again, which says that it
+ *   was called off (`used`). Second look: not in its first five minutes, when it may wait on
+ *   another app's "Save changes?" while the person clicks here.
  * - What stops once a quit is let go, and in what order, is ./leave.ts's.
  * - **The menu bar item** shows while "Keep dawgs working" is on, while any run works, and while
  *   dawg-code has no Dock icon (opened at login). Its picture has a dot while a run works.
@@ -75,10 +76,17 @@ export interface AwayDeps {
   /** Quits the app (`app.quit`); `beforeQuit` lets it through once it is confirmed. */
   quit(): void;
   log(message: string): void;
+  /** The time now (`Date.now`). */
+  now?(): number;
 }
 
 /** How long a window has to show the question. */
 const SHOW_MS = 10_000;
+/**
+ * Second look: how long after macOS's notice a shutdown may still be under way whatever the person
+ * does here: macOS gives one up before then when an app does not quit.
+ */
+const SHUTDOWN_MS = 5 * 60_000;
 
 export interface Away {
   /**
@@ -113,13 +121,17 @@ export interface Away {
   letQuit(): void;
   /** Review: macOS said it shuts down, restarts or logs out: no quit may be held. */
   readonly shuttingDown: boolean;
-  /** Review: the person clicked or typed in dawg-code: a shutdown said before was called off. */
+  /**
+   * Review: the person clicked or typed in dawg-code, or brought it to the front: a shutdown said
+   * five minutes before or more was called off.
+   */
   used(): void;
   dispose(): void;
 }
 
 export function createAway(deps: AwayDeps): Away {
   const { system } = deps;
+  const now = () => deps.now?.() ?? Date.now();
   let settings: DesktopSettings | null = null;
   let runs = 0;
   let hidden = false;
@@ -129,7 +141,8 @@ export function createAway(deps: AwayDeps): Away {
   let confirmed = false;
   let completely = false;
   let deciding = false;
-  let shuttingDown = false;
+  /** When macOS said that it shuts down, unless that was called off since. */
+  let shutDownAt: number | null = null;
   /** The question asked and not answered yet. */
   let asked: QuitAsk | null = null;
   let unseen: ReturnType<typeof setTimeout> | null = null;
@@ -242,7 +255,7 @@ export function createAway(deps: AwayDeps): Away {
 
   system.power.onChange(() => followBattery());
   system.onShutdown(() => {
-    shuttingDown = true;
+    shutDownAt = now();
     deps.log("The Mac is shutting down, restarting or logging out: no quit is held up.");
   });
 
@@ -302,7 +315,7 @@ export function createAway(deps: AwayDeps): Away {
       // Whatever comes of this quit, the next one is not "Quit completely" unless chosen again.
       const byTray = completely;
       completely = false;
-      if (confirmed || disposed || shuttingDown) return false;
+      if (confirmed || disposed || shutDownAt !== null) return false;
       event.preventDefault();
       if (deciding) return true;
       if (asked !== null && (asked.completely || !byTray)) {
@@ -364,10 +377,12 @@ export function createAway(deps: AwayDeps): Away {
       confirmed = true;
     },
     get shuttingDown() {
-      return shuttingDown;
+      return shutDownAt !== null;
     },
     used() {
-      shuttingDown = false;
+      if (shutDownAt === null || now() - shutDownAt < SHUTDOWN_MS) return;
+      shutDownAt = null;
+      deps.log("dawg-code is in use again: the Mac's shutdown was called off.");
     },
     dispose() {
       disposed = true;
