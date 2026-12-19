@@ -141,7 +141,18 @@ export function renderSessionContext(env: SessionEnvironment): UserMessage {
       `Git branch: ${env.git.branch ?? "none (a detached HEAD, or a repository with no commits yet)"}`,
     );
     const status = env.git.status.replace(/\s+$/, "");
-    lines.push(status === "" ? "Git status: clean" : `Git status:\n${status}`);
+    const { statusProblem } = env.git;
+    if (statusProblem === "failed") {
+      // Never "clean": nobody knows.
+      lines.push(
+        "Git status: unknown; git could not give one when the session started. Run git status before relying on it.",
+      );
+    } else if (status === "") lines.push("Git status: clean");
+    else if (statusProblem === "filter") {
+      lines.push(
+        `Git status (a filter this repository uses failed while it was read, so files that did not change may be listed; run git status to be sure):\n${status}`,
+      );
+    } else lines.push(`Git status:\n${status}`);
     const commits = env.git.recentCommits.replace(/\s+$/, "");
     if (commits !== "") lines.push(`Recent commits:\n${commits}`);
   }
