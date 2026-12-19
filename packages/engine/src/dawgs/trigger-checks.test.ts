@@ -4,7 +4,7 @@
  * no test runs the real gh or glab, or reaches the network. The copy is a folder with the
  * `.git/config` git would write; nothing runs git there.
  */
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
@@ -280,6 +280,36 @@ describe.each([
     );
     await reportOf(h, rex, runId);
     expect(userTexts(h.bodies().at(-1))).toContain("passed: test (CI)");
+  });
+
+  it("counts a check as seen only once the file has it, and tells of it then", async () => {
+    const { gateClock, move } = movedGate();
+    const gh = await start({ gateClock });
+    await gh.says(answer({ test: "QUEUED" }));
+    const rex = await h.make();
+    await homeOf(h, rex);
+    await h.engine.runner.triggers.make(rex, trigger(PULL, { name: "Checks" }));
+    const seen = async () => (await keptTriggers(h, rex))[0]?.seen?.checks[0]?.status;
+    await until(async () => ((await seen()) === "pending" ? true : undefined));
+    await gh.says(answer({ test: "SUCCESS" }));
+    h.mock.addReplies(text("It passed."));
+    await chmod(h.of(rex), 0o500);
+    try {
+      move(h, LOOK_MS);
+      const job = await watched(h, rex, (one) => one.trigger?.why != null);
+      expect(job.trigger?.why).toContain("It is tried again in a minute.");
+    } finally {
+      await chmod(h.of(rex), 0o700);
+    }
+    expect(await seen()).toBe("pending");
+    move(h, 60_000);
+    const runId = await until(
+      async () => (await keptTriggers(h, rex))[0]?.job.lastRunId ?? undefined,
+    );
+    expect(await seen()).toBe("passing");
+    await reportOf(h, rex, runId);
+    expect(userTexts(h.bodies().at(-1))).toContain("passed: test (CI)");
+    await watched(h, rex, (one) => one.trigger?.why === null);
   });
 
   it("says when gh is not signed in, asks nobody to, and goes on once it is", async () => {

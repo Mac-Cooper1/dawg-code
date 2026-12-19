@@ -5,7 +5,7 @@
  * test speaks for, on real files; a watch command is a real one in the real sandbox where there is
  * one; a pull request's checks come from a stand-in gh. Time is the engine's clock, moved by hand.
  */
-import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
@@ -622,6 +622,148 @@ describe.each([
       await sleep(200);
       expect((await activityOf(h, rex)).filter((l) => l.run.cause === "trigger")).toHaveLength(1);
     });
+
+    /** An engine whose looks the test makes itself, with one trigger on one folder. */
+    async function byHand() {
+      const watch = fakeWatch();
+      h = await startRuns({ sandbox, watchFolder: fakeWatch() });
+      await h.engine.runner.close();
+      const rex = await h.make();
+      const folder = await granted(h, rex);
+      const engine = h.newEngine({
+        dawgRuns: { triggers: { watchFolder: watch } },
+        ...(sandbox ? {} : { sandboxAvailability: noSandbox }),
+      });
+      // Its looks are not started, so each is the test's; it is asked how it watches all the same.
+      vi.spyOn(engine.runner, "started", "get").mockReturnValue(true);
+      const { triggers, inbox } = engine.runner;
+      const made = await triggers.make(rex, trigger(inFolder(folder)));
+      const look = async (ms = 0) => {
+        h.advanceClock(ms);
+        await triggers.tick();
+        await sleep(40);
+      };
+      const add = async (name: string) => {
+        await writeFile(path.join(folder, name), "x");
+        watch.touch(name);
+        await look();
+      };
+      await look();
+      const why = async () => (await shownTriggers(h, rex, engine))[0]?.trigger?.why ?? null;
+      return { rex, made, engine, inbox, look, add, why, folder: h.of(rex) };
+    }
+
+    it("keeps what happened until the file takes it, and says it is tried again only until then", async () => {
+      const { rex, look, add, why, folder } = await byHand();
+      await add("one.md");
+      await chmod(folder, 0o500);
+      try {
+        await look(10_000);
+        expect(await why()).toContain("It is tried again in a minute.");
+        // Not at every look; and what happens meanwhile is not lost either.
+        await add("two.md");
+        await look(60_000);
+        expect(await why()).toContain("It is tried again in a minute.");
+      } finally {
+        await chmod(folder, 0o700);
+      }
+      await look(10_000);
+      expect(await waitingIn(h, rex)).toEqual([]);
+      await look(50_000);
+      const [message, ...more] = await waitingIn(h, rex);
+      expect(more).toEqual([]);
+      expect(message?.happened?.lines).toEqual(["added: one.md", "added: two.md"]);
+      expect(await why()).toBeNull();
+      expect((await keptTriggers(h, rex))[0]).toMatchObject({ fireCount: 1, pending: null });
+    });
+
+    it("keeps it over a pause of the dawg that the file could not be told of", async () => {
+      const { rex, engine, look, add, folder } = await byHand();
+      await add("one.md");
+      await engine.dawgs.store.update(rex, { paused: true });
+      await chmod(folder, 0o500);
+      try {
+        await look();
+        await look();
+      } finally {
+        await chmod(folder, 0o700);
+      }
+      expect((await keptTriggers(h, rex))[0]?.pending).toBeNull();
+      await look(60_000);
+      expect((await keptTriggers(h, rex))[0]?.pending?.lines).toEqual(["added: one.md"]);
+      expect(await waitingIn(h, rex)).toEqual([]);
+    });
+
+    it("says nothing twice when a run was left and only its claim could not be written", async () => {
+      const { rex, inbox, look, add, why, folder } = await byHand();
+      await add("one.md");
+      const leave = inbox.leave.bind(inbox);
+      vi.spyOn(inbox, "leave").mockImplementationOnce(async (...args) => {
+        const message = await leave(...args);
+        await chmod(folder, 0o500);
+        return message;
+      });
+      await look(10_000);
+      await chmod(folder, 0o700);
+      // The folder took no change, so the lock's file is still there as well.
+      await rm(h.of(rex, "jobs.json.lock"), { force: true });
+      expect(await why()).toContain("It is tried again in a minute.");
+      expect((await keptTriggers(h, rex))[0]?.fireCount).toBe(0);
+      await look(60_000);
+      expect((await keptTriggers(h, rex))[0]).toMatchObject({ fireCount: 1, pending: null });
+      expect(await why()).toBeNull();
+      expect((await waitingIn(h, rex)).map((m) => m.happened?.lines)).toEqual([["added: one.md"]]);
+    });
+
+    it("drops with a late claim only what that run was told of, not what happened since", async () => {
+      const { rex, made, engine, inbox } = await byHand();
+      // Left by a process that died before its claim was written.
+      const id = triggerRunId(rex, made);
+      const run = { cause: "trigger" as const, from: null };
+      const job = { id: made.id, name: made.job.name, schedule: "x" };
+      const happened = { lines: ["added: one.md"], more: 0, at: 1 };
+      await engine.runner.triggers.close();
+      const jobs = await readFile(h.of(rex, "jobs.json"), "utf8");
+      const held = JSON.parse(jobs) as { triggers: { pending: unknown }[] };
+      for (const one of held.triggers) one.pending = happened;
+      await writeFile(h.of(rex, "jobs.json"), JSON.stringify(held), { mode: 0o600 });
+      await inbox.leave(rex, made.prompt, { ...run, job }, { id, mode: "default", happened });
+
+      const watch = fakeWatch();
+      const next = h.newEngine({
+        dawgRuns: { triggers: { watchFolder: watch } },
+        ...(sandbox ? {} : { sandboxAvailability: noSandbox }),
+      }).runner.triggers;
+      await next.tick();
+      await sleep(40);
+      const folder = path.join(await realpath(h.home), "notes");
+      await writeFile(path.join(folder, "two.md"), "x");
+      watch.touch("two.md");
+      await next.tick();
+      await sleep(40);
+      await next.close();
+      expect((await keptTriggers(h, rex))[0]).toMatchObject({
+        fireCount: 1,
+        job: { lastRunId: id },
+        pending: { lines: ["added: two.md"], more: 0 },
+      });
+
+      const last = h.newEngine({
+        dawgRuns: { lookMs: 20, tickMs: 20, triggers: { watchFolder: fakeWatch() } },
+        ...(sandbox ? {} : { sandboxAvailability: noSandbox }),
+      });
+      h.mock.addReplies(text("One."), text("Two."));
+      last.runner.start();
+      await reportOf(h, rex, id);
+      const second = await until(async () => {
+        const runId = (await keptTriggers(h, rex))[0]?.job.lastRunId;
+        return runId === id || runId == null ? undefined : runId;
+      }, "the next run");
+      expect((await reportOf(h, rex, second)).report.outcome).toBe("finished");
+      const said = userTexts(h.bodies().at(-1));
+      expect(said).toContain("added: two.md");
+      expect(said).not.toContain("added: one.md");
+    });
   });
 
   describe("run now", () => {
@@ -647,6 +789,29 @@ describe.each([
   });
 
   describe("changing one", () => {
+    it("leaves what happened to its old event behind", async () => {
+      const watch = fakeWatch();
+      h = await startRuns({ sandbox, watchFolder: watch });
+      const rex = await h.make();
+      const folder = await granted(h, rex);
+      const other = await granted(h, rex, "letters");
+      const { triggers } = h.engine.runner;
+      const made = await triggers.make(rex, trigger(inFolder(folder)));
+      await watched(h, rex);
+      await looked();
+      await writeFile(path.join(folder, "one.md"), "x");
+      watch.touch("one.md");
+      await looked();
+      const replaces = triggers.shown(rex, made);
+      await triggers.make(rex, trigger(inFolder(other), { replaces }));
+      await looked();
+      await watched(h, rex);
+      h.advanceClock(HOUR);
+      await looked();
+      expect(await waitingIn(h, rex)).toEqual([]);
+      expect((await keptTriggers(h, rex))[0]).toMatchObject({ fireCount: 0, pending: null });
+    });
+
     it("asks on the card, keeps its event when none is given, and never undoes a newer change", async () => {
       h = await startRuns({ sandbox, watchFolder: fakeWatch() });
       const rex = await h.make();

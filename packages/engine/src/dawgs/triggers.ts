@@ -21,10 +21,14 @@
  * - **What happened and started no run yet** is kept in the file when the watching stops (`pending`),
  *   so a pause of the dawg, or dawg-code closing while a run works, loses none of it. Pausing the
  *   trigger itself drops it: resumed, it starts from how things are then.
+ * - **What the file could not be given** (the disk is full, its lock is held) stays in memory
+ *   (`#owed`) until a write takes it, tried again a minute later, and a pull request's checks count
+ *   as seen only then.
  */
 import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   DAWG_JOB_LIMITS,
@@ -68,6 +72,8 @@ import { JOBS, TRIGGERS } from "./words.ts";
 const PLACE_MS = 5_000;
 /** How long a run that could not be left in the inbox waits before it is tried again. */
 const AGAIN_MS = 60_000;
+/** How long a watch that stops waits for a run of it that is being left: longer than for a lock. */
+const FIRING_MS = 4_000;
 /** Folders walked at once, and pull requests looked at, across every dawg. */
 const AT_ONCE = 3;
 /** What happened longer ago than this starts no run any more: a job's own catch-up. */
@@ -108,9 +114,24 @@ export interface NewTrigger {
 interface Live {
   dawgId: string;
   id: string;
+  /** What it watches for: what happened is kept with the trigger only while that is its event. */
+  event: StoredTriggerEvent;
   /** What it was started with: another, and it is started again. */
   key: string;
   watch: FolderWatch | CommandWatch | ChecksWatch;
+  /** No run left before is still without its claim: looked for once, and after a failed write. */
+  claimed: boolean;
+  /** Its run is being left: what it was given is in no one else's hands meanwhile. */
+  firing: Promise<void>;
+}
+
+/** What happened, and how the checks stand, that a trigger's file could not be given yet. */
+interface Owed {
+  event: StoredTriggerEvent;
+  happened: Happened | null;
+  seen: SeenChecks | null;
+  /** Not tried again before this. */
+  until: number;
 }
 
 /** What a trigger is watched with now, or why it is not; `taken`: the dawg may not any more. */
@@ -171,6 +192,8 @@ export class DawgTriggers {
     { record: string; at: number; place: TriggerPlace | null; problem: string | null }
   >();
   readonly #trouble = new Map<string, Trouble>();
+  /** What is kept here because the file did not take it, by trigger. */
+  readonly #owed = new Map<string, Owed>();
   /** What each dawg's watchers were last told of how its triggers are watched. */
   readonly #told = new Map<string, string>();
   /** The dawgs' runs at work here, whose changes to a folder are their own. */
@@ -530,6 +553,7 @@ export class DawgTriggers {
     }
     for (const [key, live] of this.#live) if (!on.has(key)) this.#stop(key, live);
     for (const key of this.#trouble.keys()) if (!on.has(key)) this.#trouble.delete(key);
+    await this.#payOwed(now);
     this.#tell(seen);
   }
 
@@ -545,7 +569,9 @@ export class DawgTriggers {
         // The dawg may not read it any more: nothing of what changed there reaches it.
         const { jobs } = this.#host;
         const left =
-          trigger.pending !== null || (await jobs.waiting(record.id, trigger.id)) !== null;
+          trigger.pending !== null ||
+          this.#owed.has(key) ||
+          (await jobs.waiting(record.id, trigger.id)) !== null;
         if (live !== undefined || left) await this.#forget(key, live, trigger);
         return;
       }
@@ -570,8 +596,11 @@ export class DawgTriggers {
       live = {
         dawgId: record.id,
         id: trigger.id,
+        event: trigger.event,
         key: wanted.key,
         watch: this.#start(record.id, trigger, place),
+        claimed: false,
+        firing: Promise.resolve(),
       };
       this.#live.set(key, live);
       this.#trouble.delete(key);
@@ -592,7 +621,8 @@ export class DawgTriggers {
     if (trouble?.until === undefined) this.#trouble.delete(key);
     live.watch.look(now);
     if (trouble?.until !== undefined && now < trouble.until) return;
-    await this.#fire(key, record.name, trigger, live, now);
+    live.firing = this.#fire(key, record.name, trigger, live, now);
+    await live.firing;
   }
 
   #commands(): number {
@@ -644,7 +674,7 @@ export class DawgTriggers {
       case "pull-request":
         return new ChecksWatch({
           wanted: event,
-          seen: trigger.seen,
+          seen: this.#owedOf(keyOf(dawgId, trigger.id), event)?.seen ?? trigger.seen,
           gate: this.#lookups,
           deps: () => this.#lookupDeps(dawgId),
         });
@@ -690,7 +720,8 @@ export class DawgTriggers {
   /**
    * What happened has settled, and no run of it waits or works: one is left in the inbox with it,
    * under the file's lock, and then claimed. Otherwise how a pull request's checks stand is kept,
-   * with what changed, so that neither is lost.
+   * with what changed, so that neither is lost. What the file does not take stays here (`#owed`),
+   * and is tried again. Never throws.
    */
   async #fire(
     key: string,
@@ -701,73 +732,128 @@ export class DawgTriggers {
   ): Promise<void> {
     const { jobs, inbox } = this.#host;
     const { dawgId, watch } = live;
-    const unkept = watch instanceof ChecksWatch ? watch.unkept() : null;
+    const owed = this.#owedOf(key, trigger.event);
+    const before = this.#fresh(owed?.happened ?? null, now);
+    const stands = () =>
+      (watch instanceof ChecksWatch ? watch.unkept() : null) ?? owed?.seen ?? null;
+    let seen = stands();
     const settled = watch.settled(now);
-    const pending = this.#fresh(trigger.pending, now);
-    const waits = async () =>
-      (await inbox.waiting(dawgId)).some((message) => message.run.job?.id === trigger.id);
-    if ((!settled && pending === null) || (await waits())) {
-      if (unkept !== null) {
-        await this.#keep(dawgId, trigger.id, settled ? watch.take() : null, unkept);
-        (watch as ChecksWatch).kept(unkept);
-      }
-      return;
-    }
-    const taken = settled ? watch.take() : null;
+    let taken = before;
+    let left = false;
     let failed: string | null = null;
-    const fired = await jobs
-      .changeTriggers(dawgId, async (triggers) => {
-        const stored = triggers?.find((one) => one.id === trigger.id);
-        if (
-          triggers === null ||
-          stored === undefined ||
-          stored.job.paused ||
-          !isDeepStrictEqual(stored.event, trigger.event)
-        ) {
-          return { triggers: null, result: false };
-        }
-        const runId = triggerRunId(dawgId, stored);
-        const happened = together(this.#fresh(stored.pending, now), taken);
-        // Left already, by a process that died before it wrote the claim: only the claim is missing.
-        // What happened since is the next run's.
-        const there = await jobs.there(dawgId, runId);
-        if (there === null && happened === null) return { triggers: null, result: false };
-        let rest: Happened | null = there === null ? null : taken;
-        let claimed = true;
-        if (there === null) {
-          try {
-            await inbox.leave(dawgId, stored.prompt, this.#run(stored), {
-              id: runId,
-              mode: stored.mode,
-              happened,
-            });
-          } catch (error) {
-            failed = error instanceof Error ? error.message : String(error);
-            rest = happened;
-            claimed = false;
+    try {
+      const some = settled || before !== null || this.#fresh(trigger.pending, now) !== null;
+      const start =
+        some &&
+        !(await inbox.waiting(dawgId)).some((message) => message.run.job?.id === trigger.id);
+      // Left by a process that died, or could not write, before its claim: claimed before anything
+      // else is kept, so that what it was told of goes and what happened since stays.
+      const unclaimed =
+        !live.claimed && (await jobs.there(dawgId, triggerRunId(dawgId, trigger))) !== null;
+      if (start || unclaimed || before !== null || seen !== null) {
+        // Together, so neither is newer than the other.
+        seen = stands();
+        if (settled && (start || seen !== null)) taken = together(before, watch.take());
+        this.#owed.delete(key);
+        await jobs.changeTriggers(dawgId, async (triggers) => {
+          const found = this.#same(triggers, trigger.id, trigger.event, dawgName);
+          if (triggers === null || found === null) return { triggers: null, result: null };
+          const stored = await this.#claimed(dawgId, found, now);
+          let next: TriggerRecord = {
+            ...stored,
+            seen: seen ?? stored.seen,
+            pending: together(this.#fresh(stored.pending, now), taken),
+          };
+          if (start && next.pending !== null) {
+            const runId = triggerRunId(dawgId, stored);
+            try {
+              await inbox.leave(dawgId, stored.prompt, this.#run(stored), {
+                id: runId,
+                mode: stored.mode,
+                happened: next.pending,
+              });
+              left = true;
+              next = { ...this.#claim(stored, runId, now), seen: next.seen };
+            } catch (error) {
+              failed = error instanceof Error ? error.message : String(error);
+            }
           }
-        }
-        const moved: TriggerRecord = {
-          ...stored,
-          ...(claimed ? { fireCount: stored.fireCount + 1, lastFiredAt: now } : {}),
-          job: claimed ? { ...stored.job, lastRunId: runId } : stored.job,
-          seen: unkept ?? stored.seen,
-          pending: rest,
-        };
-        return { triggers: triggers.map((one) => (one === stored ? moved : one)), result: claimed };
-      })
-      .catch(async (error: unknown) => {
-        // The file could not be written (its lock is held, the disk is full): tried again.
-        failed = error instanceof Error ? error.message : String(error);
-        await this.#keep(dawgId, trigger.id, taken, unkept).catch(() => {});
-        return false;
-      });
-    if (unkept !== null) (watch as ChecksWatch).kept(unkept);
+          return { triggers: triggers.map((one) => (one === found ? next : one)), result: null };
+        });
+      }
+      live.claimed = true;
+      if (seen !== null && watch instanceof ChecksWatch) watch.kept(seen);
+    } catch (error) {
+      // The file could not be read or written (its lock is held, the disk is full). A run that was
+      // left holds what happened: only its claim is missing, and is looked for again.
+      failed = error instanceof Error ? error.message : String(error);
+      live.claimed = false;
+      this.#owe(key, { event: trigger.event, happened: left ? null : taken, seen }, now);
+    }
     if (failed === null) this.#trouble.delete(key);
     else {
-      this.#trouble.set(key, { why: TRIGGERS.notLeft(dawgName, failed), until: now + AGAIN_MS });
+      const why = left ? TRIGGERS.notKept(failed) : TRIGGERS.notLeft(dawgName, failed);
+      this.#trouble.set(key, { why, until: now + AGAIN_MS });
     }
-    if (fired) this.#host.look();
+    if (left) this.#host.look();
+  }
+
+  /** The trigger as the file holds it; null when it is gone, paused, or starts on something else. */
+  #same(
+    triggers: readonly TriggerRecord[] | null,
+    id: string,
+    event: StoredTriggerEvent,
+    dawgName: string,
+  ): TriggerRecord | null {
+    // Not "gone": what happened waits until the file can be read.
+    if (triggers === null) throw new Error(JOBS.jobsUnread(dawgName));
+    const found = triggers.find((one) => one.id === id);
+    if (found === undefined || found.job.paused) return null;
+    return isDeepStrictEqual(found.event, event) ? found : null;
+  }
+
+  #claim(trigger: TriggerRecord, runId: string, now: number): TriggerRecord {
+    return {
+      ...trigger,
+      fireCount: trigger.fireCount + 1,
+      lastFiredAt: now,
+      job: { ...trigger.job, lastRunId: runId },
+      // The run holds it.
+      pending: null,
+    };
+  }
+
+  /**
+   * Under the lock: the trigger with the claim its last run was left without, when there is one.
+   * Every write that adds to `pending` goes through here, so what is dropped with the claim is what
+   * that run was told of, and no more.
+   */
+  async #claimed(dawgId: string, trigger: TriggerRecord, now: number): Promise<TriggerRecord> {
+    const runId = triggerRunId(dawgId, trigger);
+    const there = await this.#host.jobs.there(dawgId, runId);
+    return there === null ? trigger : this.#claim(trigger, runId, now);
+  }
+
+  #owedOf(key: string, event: StoredTriggerEvent): Owed | null {
+    const owed = this.#owed.get(key);
+    return owed !== undefined && isDeepStrictEqual(owed.event, event) ? owed : null;
+  }
+
+  #owe(key: string, owed: Omit<Owed, "until">, now: number): void {
+    if (owed.happened === null && owed.seen === null) return;
+    this.#owed.set(key, { ...owed, until: now + AGAIN_MS });
+  }
+
+  /** What is owed to a trigger that is not watched now (its dawg is paused): given again. */
+  async #payOwed(now: number): Promise<void> {
+    for (const [key, owed] of this.#owed) {
+      if (this.#live.has(key) || this.#closing.has(key) || now < owed.until) continue;
+      const [dawgId = "", id = ""] = key.split("/");
+      await this.#keep(dawgId, id, owed).then(
+        () => this.#owed.delete(key),
+        () => this.#owe(key, owed, now),
+      );
+    }
   }
 
   /** What happened too long ago starts nothing any more. */
@@ -775,37 +861,49 @@ export class DawgTriggers {
     return happened === null || now - happened.at > PENDING_MS ? null : happened;
   }
 
-  /** Keeps what happened and started no run yet, and how the checks stand, with the trigger. */
-  async #keep(
-    dawgId: string,
-    id: string,
-    happened: Happened | null,
-    seen: SeenChecks | null,
-  ): Promise<void> {
+  /**
+   * Keeps what happened and started no run yet, and how the checks stand, with the trigger. Nothing
+   * when the trigger is gone, paused or another; throws when the file does not take it.
+   */
+  async #keep(dawgId: string, id: string, owed: Omit<Owed, "until">): Promise<void> {
+    const { jobs, store } = this.#host;
+    const { event, happened, seen } = owed;
     if (happened === null && seen === null) return;
-    await this.#host.jobs.changeTriggers(dawgId, async (triggers) => {
-      const stored = triggers?.find((one) => one.id === id);
-      if (triggers === null || stored === undefined || stored.job.paused) {
-        return { triggers: null, result: null };
-      }
-      const kept = {
+    // A dawg that is deleted has nothing to keep it with.
+    if (!(await store.ids()).includes(dawgId)) return;
+    const now = this.#host.now();
+    await jobs.changeTriggers(dawgId, async (triggers) => {
+      const found = this.#same(triggers, id, event, dawgId);
+      if (triggers === null || found === null) return { triggers: null, result: null };
+      const stored = await this.#claimed(dawgId, found, now);
+      const kept: TriggerRecord = {
         ...stored,
         seen: seen ?? stored.seen,
         pending: together(stored.pending, happened),
       };
-      return { triggers: triggers.map((one) => (one === stored ? kept : one)), result: null };
+      return { triggers: triggers.map((one) => (one === found ? kept : one)), result: null };
     });
   }
 
   /** Stops watching; what happened and started no run yet is kept with the trigger. */
   #stop(key: string, live: Live, keep = true): void {
     this.#live.delete(key);
-    const { watch, dawgId, id } = live;
+    const { watch, dawgId, id, event } = live;
     const stopped = (async () => {
-      const unkept = watch instanceof ChecksWatch ? watch.unkept() : null;
       await watch.close();
-      const happened = watch.take();
-      if (keep) await this.#keep(dawgId, id, happened, unkept);
+      // What its last look was doing ends first: it may give back what it could not write. Not
+      // waited for without end, so that quitting never hangs on a disk that answers nothing.
+      await Promise.race([live.firing, setTimeout(FIRING_MS, undefined, { ref: false })]);
+      const before = this.#owedOf(key, event);
+      this.#owed.delete(key);
+      if (!keep) return;
+      const unkept = watch instanceof ChecksWatch ? watch.unkept() : null;
+      const owed = {
+        event,
+        happened: together(before?.happened ?? null, watch.take()),
+        seen: unkept ?? before?.seen ?? null,
+      };
+      await this.#keep(dawgId, id, owed).catch(() => this.#owe(key, owed, this.#host.now()));
     })()
       .catch(() => {})
       .finally(() => {
@@ -819,6 +917,9 @@ export class DawgTriggers {
     const live = this.#live.get(key);
     if (live !== undefined) this.#stop(key, live, false);
     this.#trouble.delete(key);
+    const drop = () => void this.#owed.delete(key);
+    drop();
+    void this.#closing.get(key)?.then(drop);
   }
 
   /** A folder the dawg may no longer read: what changed there goes, and the run that waits with it. */
@@ -826,6 +927,7 @@ export class DawgTriggers {
     const { jobs } = this.#host;
     const dawgId = key.slice(0, key.indexOf("/"));
     if (live !== undefined) this.#stop(key, live, false);
+    this.#owed.delete(key);
     if (trigger.pending !== null) {
       await jobs.changeTriggers(dawgId, async (triggers) => ({
         triggers:

@@ -1741,6 +1741,8 @@ export const TRIGGERS = {
     `The pull request is ${state}, so its checks are looked at only every half hour.`,
   notLeft: (name: string, why: string) =>
     `Something happened, but no run could be left in ${name}'s inbox: ${why} It is tried again in a minute.`,
+  notKept: (why: string) =>
+    `A run was left, but that could not be written down: ${visibleLine(why, 400)} It is tried again in a minute.`,
 
   // What happened, as a run is told it. ----------------------------------------------------------
   happenedHead: "What happened, as data:",
