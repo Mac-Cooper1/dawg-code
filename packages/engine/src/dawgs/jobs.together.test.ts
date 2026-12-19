@@ -4,8 +4,11 @@
  * dawg whose inbox holds both a job's run and a teammate's work runs each as what it is; "Pause
  * all" holds both, and a chain at work, and each then runs once; and what a job does in a copy of
  * the person's repository is on its branch in the Workspace, and nowhere in their repository.
+ * A home that is a repository stops no job: nothing there asks but the dawg's own commands.
  */
-import { readdir, readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
@@ -17,7 +20,7 @@ import { bodiesOf, grantHandoffs, handoffsIn, laneFor, makeTeam } from "./__fixt
 import { personsRepository, treeHash } from "./__fixtures__/repositories.ts";
 import { activityOf, askIn, reportOf, runBecomes, startRuns } from "./__fixtures__/runs.ts";
 import { jobRunId, type NewJob } from "./jobs.ts";
-import { JOBS } from "./words.ts";
+import { GRANTS, JOBS } from "./words.ts";
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -209,6 +212,64 @@ describe.each([
     await h.engine.runner.look();
     expect(await inbox(scout)).toEqual([]);
     expect(await activityOf(h, scout)).toHaveLength(2);
+  });
+
+  it("a job's run in a home that is a repository stops on no card, and dawg-code runs no git there", async () => {
+    // Where the sandbox cannot run, a command asks first, and is given up on soon: nobody is there.
+    h = await startRuns({ sandbox, share: true, ...(sandbox ? {} : { waitMs: 1_500 }) });
+    const rex = await h.make();
+    const home = h.of(rex, "home");
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-c", "core.fsmonitor=false", ...args], {
+        cwd: home,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          HOME: home,
+        },
+      }).trim();
+    const as = ["-c", "user.name=Rex", "-c", "user.email=rex@example.invalid"];
+    git("init", "-q");
+    await writeFile(path.join(home, "notes.md"), "Plans.\n");
+    git("add", "notes.md");
+    git(...as, "commit", "-q", "-m", "A subject for nobody");
+    // What the repository names for git to run, as the person, were dawg-code to ask git here.
+    const ran = path.join(h.project, "ran");
+    git("config", "core.fsmonitor", `echo ran >> '${ran}'; false #`);
+
+    h.mock.addReplies(
+      toolCall("Agent", {
+        description: "look",
+        prompt: "Look at it.",
+        subagent_type: "general-purpose",
+        isolation: "worktree",
+      }),
+      toolCall("Bash", {
+        command: `printf 'Found.\\n' > found.md && git add found.md && git ${as.join(" ")} commit -qm 'Found it'`,
+      }),
+      text("Committed."),
+    );
+    const made = await h.engine.runner.jobs.make(rex, job());
+    h.advanceClock(2 * HOUR);
+    const { report, sessionId } = await reportOf(h, rex, jobRunId(rex, made), 30_000);
+    expect(report).toMatchObject({
+      outcome: sandbox ? "finished" : "needs-you",
+      answer: "Committed.",
+    });
+    // The isolated agent is refused at once, in words; only the command could ask.
+    const [agent] = h
+      .ofType(sessionId as string, "tool.finished")
+      .filter((e) => e.payload.toolName === "Agent");
+    expect(JSON.stringify(agent?.payload.content)).toContain(GRANTS.noWorktree);
+    expect(report.unanswered).toHaveLength(sandbox ? 0 : 1);
+    expect(existsSync(path.join(home, ".dawg", "worktrees"))).toBe(false);
+    const subjects = git("log", "--format=%s").split("\n");
+    expect(subjects).toEqual([...(sandbox ? ["Found it"] : []), "A subject for nobody"]);
+    expect(JSON.stringify(bodiesOf(h, "rex")[0])).not.toContain("A subject for nobody");
+    expect(existsSync(ran)).toBe(false);
   });
 
   it("a chain at work stops for Pause all, and the job beside it waits: each ends as it should", async () => {

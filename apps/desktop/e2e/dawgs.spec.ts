@@ -339,7 +339,7 @@ async function expectHeadClear(name: string): Promise<void> {
     page.getByRole("button", { name: /^Mode: / }),
     page.getByRole("button", { name: new RegExp(`^(Pause|Resume) ${name}$`) }),
   ];
-  const boxes = [];
+  const boxes: { part: string; x: number; y: number; width: number; height: number }[] = [];
   for (const part of parts) {
     const box = await part.boundingBox();
     expect(box, String(part)).not.toBeNull();
