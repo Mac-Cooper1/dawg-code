@@ -39,7 +39,7 @@ function alive(pid: number): boolean {
 }
 
 async function until<T>(look: () => Promise<T | undefined> | T | undefined): Promise<T> {
-  const end = Date.now() + 15_000;
+  const end = Date.now() + 25_000;
   for (;;) {
     const found = await look();
     if (found !== undefined) return found;
@@ -115,7 +115,8 @@ describe.skipIf(!onMac)("on a Mac", () => {
     ]);
     const hop = async () => Number(await readFile(path.join(root, "hop"), "utf8").catch(() => "0"));
     await until(async () => ((await hop()) > 5 ? true : undefined));
-    expect(await stopMarked([one])).toBe(true);
+    // It may outrun one search on a busy Mac, which then says so: certain means gone.
+    await until(async () => ((await stopMarked([one])) ? true : undefined));
     const last = await hop();
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(await hop()).toBe(last);

@@ -103,13 +103,29 @@ function run(argv) {
       delay(0.02);
     }
     let none = 0;
+    // Those asked about since one was last found, which are not asked again until the whole look.
+    const asked = new Set();
     while (none < 3) {
       if (Date.now() > end) return "left";
+      const whole = asked.size === 0;
       const pids = all();
       if (!pids.includes(stand) || !sees()) return "unsure";
-      const found = pids.filter((pid) => pid > 1 && pid !== stand && pid !== me && marked(pid));
-      none = found.length === 0 ? none + 1 : 0;
-      for (const pid of found) $.kill(pid, 9);
+      let found = false;
+      for (const pid of pids) {
+        if (pid <= 1 || pid === stand || pid === me || asked.has(pid)) continue;
+        asked.add(pid);
+        if (!marked(pid)) continue;
+        // At once: one that keeps starting itself anew has left another a moment later.
+        $.kill(pid, 9);
+        found = true;
+      }
+      if (found) {
+        none = 0;
+        continue;
+      }
+      asked.clear();
+      if (!whole) continue;
+      none += 1;
       delay(0.02);
     }
     return "none";
