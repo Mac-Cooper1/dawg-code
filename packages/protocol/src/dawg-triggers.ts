@@ -82,7 +82,8 @@ export const DawgJobTriggerSchema = z.object({
   /**
    * Why it is not watching, or watches with trouble, in dawg-code's words: the folder was taken
    * back, the command cannot be sandboxed or keeps ending, gh is not signed in. Null when there is
-   * nothing to say, and while the person has paused it, its dawg or all dawgs, which a client sees.
+   * nothing to say. While the person has paused it, its dawg or all dawgs, which a client sees, only
+   * that something its command started may still be running.
    */
   why: z.string().max(4000).nullable(),
   /**

@@ -205,6 +205,8 @@ export interface MockJobsHost {
   /** Throws as `dawg.get` does for a dawg that is not there. */
   check(dawgId: string): void;
   name(dawgId: string): string;
+  /** Whether anything of the dawg's works: it is not paused, nor are all. */
+  mayRun(dawgId: string): boolean;
   /** Tells the roster's watchers: `dawg.jobsChanged`. */
   told(dawgId: string): void;
   /** When the dawg's first job that is not paused is due, for its line on the roster. */
@@ -809,7 +811,16 @@ export class MockDawgJobs {
 
   #shown(kept: Kept): DawgJob {
     const { lastRunId: _id, ...job } = kept;
-    return { ...job, lastRun: this.#lastRun(kept) };
+    const { trigger } = job;
+    // Milestone 18: paused in any way, it watches nothing, and there is nothing to say of it.
+    const off = job.paused || !this.#host.mayRun(job.dawgId);
+    return {
+      ...job,
+      lastRun: this.#lastRun(kept),
+      ...(trigger === undefined || !off
+        ? {}
+        : { trigger: { ...trigger, watching: false, why: null } }),
+    };
   }
 
   #firstDue(dawgId: string): number | undefined {

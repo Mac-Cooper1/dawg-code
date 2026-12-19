@@ -193,7 +193,6 @@ function JobCard(props: { dawg: Dawg; job: DawgJob; pauseAll: boolean; headingId
   const day = onDay(job.createdAt, now);
   const made = chat === null ? JOB_WORDS.approvedNoChat(day) : JOB_WORDS.approved(day, chat);
   const { trigger } = job;
-  const off = job.paused || pauseAll || dawg.paused;
 
   return (
     <article
@@ -312,7 +311,8 @@ function JobCard(props: { dawg: Dawg; job: DawgJob; pauseAll: boolean; headingId
           <span>{JOB_WORDS.caughtUp(job.caughtUp.missed, atPhrase(job.caughtUp.at, now))}</span>
         </p>
       )}
-      {!off && trigger != null && trigger.why !== null && (
+      {/* Paused too: something its command started may still run (the engine says nothing else then). */}
+      {trigger != null && trigger.why !== null && (
         <p className={trigger.watching ? styles.caught : styles.trouble}>
           <Icon name="alert" size={14} className={styles.caughtIcon ?? ""} />
           <span>{visibleText(trigger.why)}</span>

@@ -98,6 +98,26 @@ describe.each(THEMES)("jobs that start on an event (%s)", (theme) => {
     await user.click(within(checks).getByRole("button", { name: "Pause" }));
     await waitFor(() => expect(fact(checks, "Watching")).toBe("Not while it is paused"));
     expect(checks).not.toHaveTextContent("not signed in");
+    // Paused, only what its command may have left running is said.
+    await user.click(within(builds).getByRole("button", { name: "Pause" }));
+    await waitFor(() => expect(fact(builds, "Watching")).toBe("Not while it is paused"));
+    expect(builds).not.toHaveTextContent("keeps ending");
+    const left = "Something this command started may still be running.";
+    await act(async () =>
+      store.setState((state) => {
+        const { jobs } = state.dawgs;
+        const entry = jobs.dawgs[BISCUIT];
+        if (entry === undefined) throw new Error("no jobs");
+        const told = entry.jobs.map((one) =>
+          one.name === "Failing builds" && one.trigger != null
+            ? { ...one, trigger: { ...one.trigger, why: left } }
+            : one,
+        );
+        const dawgs = { ...jobs.dawgs, [BISCUIT]: { ...entry, jobs: told } };
+        return { dawgs: { ...state.dawgs, jobs: { ...jobs, dawgs } } };
+      }),
+    );
+    expect(builds).toHaveTextContent(left);
     await act(async () => {
       await store.getState().actions.setPauseAll(true);
     });

@@ -208,6 +208,7 @@ class Engine implements MockEngine {
         this.#dawgs.get(dawgId);
       },
       name: (dawgId) => this.#dawgs.get(dawgId).dawg.name,
+      mayRun: (dawgId) => this.#dawgs.mayRun(dawgId),
       told: (dawgId) => this.#dawgs.tellJobs(dawgId),
       nextAt: (dawgId, at) => this.#dawgs.setNextJobAt(dawgId, at),
       queue: (...args) => this.#dawgRuns.queueJob(...args),
