@@ -157,7 +157,8 @@ describe("while another process runs the dawgs' work, on the real engine", () =>
       JSON.stringify({
         pid: process.ppid,
         hostname: hostname(),
-        since: "2026-12-16T09:00:00.000Z",
+        // Since the machine started: an older lock is an earlier boot's, and nobody holds it.
+        since: new Date().toISOString(),
         token: "held-elsewhere",
         by: "terminal",
       }),
