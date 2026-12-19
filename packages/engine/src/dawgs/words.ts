@@ -730,7 +730,8 @@ export const HOSTING = {
   allPaused: "All dawgs are paused: nothing starts until you resume them.",
   onBatteryNow: "On battery: nothing starts by itself until the Mac is plugged in.",
   pluggedIn: "Plugged in: runs start again.",
-  stopping: "Stopping. A run at work stops where it is; messages waiting stay in their inboxes.",
+  stopping:
+    "Stopping. A run at work stops where it is, and what the jobs watch is watched no more; messages waiting stay in their inboxes.",
   stillStopping: "Still stopping: a run's report is being written.",
   runStarted: (time: string, name: string, what: string) => `${time}  ${name}: started, ${what}`,
   runEnded: (time: string, name: string, outcome: string, what: string) =>
@@ -757,10 +758,10 @@ export const HOSTING = {
 export const HOST_HELP = `Usage: dawg dawgs host [model options]
 
 Runs the dawgs' work with nobody there from this terminal, for a Mac with no dawg-code open:
-each message left in a dawg's inbox, and each job as it comes due, becomes a run, in the
-dawg's own folder, under its own limits. A line is printed as each run starts and ends: the
-dawg, what started it (a job by its name), and how it ended. Never what it was asked, nor its
-report, which are in the dawg's activity.
+each message left in a dawg's inbox, and each job as it comes due or its event happens,
+becomes a run, in the dawg's own folder, under its own limits. A line is printed as each run
+starts and ends: the dawg, what started it (a job by its name), and how it ended. Never what
+it was asked, nor its report, which are in the dawg's activity.
 
 Only one process does this work: it refuses while dawg-code or another terminal does. Ctrl-C
 stops it as quitting dawg-code completely does: a run at work stops where it is, messages
@@ -1959,7 +1960,9 @@ export const TRIGGERS = {
     `“${name}” starts on an event, so it has no schedule to change. Ask in a chat to change what starts it.`,
 
   // Why it is not watching, for the person in Jobs. ----------------------------------------------
-  notHere: "The dawg-code app watches for it while it is open; this program does not.",
+  notHere: "dawg-code watches for it while it is open; this program does not.",
+  elsewhere:
+    "Another process runs the dawgs' work now, and watches for it. It is watched here once that one has ended.",
   settingsProblem: (problem: string) =>
     `Nothing is watched until the Dawgs settings can be read. ${problem}`,
   settingsUnread: (file: string) =>

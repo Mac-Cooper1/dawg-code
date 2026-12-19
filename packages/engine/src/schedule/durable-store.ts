@@ -333,17 +333,18 @@ async function setAside(file: string): Promise<void> {
   );
 }
 
-async function lockWithin(file: string): Promise<LockHandle> {
+export async function lockWithin(
+  file: string,
+  what = "dawg's store of durable tasks",
+): Promise<LockHandle> {
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
-      return await acquireLock(file, "dawg's store of durable tasks");
+      return await acquireLock(file, what);
     } catch (error) {
       if (!(error instanceof SessionStoreError) || error.code !== "locked") throw error;
       if (Date.now() > deadline) {
-        throw new DurableStoreError(
-          "dawg's store of durable tasks is busy in another process; try again.",
-        );
+        throw new DurableStoreError(`${what} is busy in another process; try again.`);
       }
       await delay(10 + Math.random() * 30);
     }

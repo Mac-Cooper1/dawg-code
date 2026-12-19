@@ -9,10 +9,12 @@
  * Read as every file of the folder is: bounded, checked, no link followed. One that cannot be read is
  * not "none": `unreadable`, and what every watch command of this data root carries is looked for.
  * Closed to every session, as the dawgs' records are (../permissions/dawgs.ts, ../sandbox/dawgs.ts).
+ * Changed under a lock: a host that lost its place takes its own out while the next writes its in.
  */
 import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { lockWithin } from "../schedule/durable-store.ts";
 import { readSmallFile, replaceFile, utf8 } from "./files.ts";
 
 export const WATCHING_FILE = "watching.json";
@@ -92,7 +94,15 @@ export class RunningCommands {
   }
 
   #next(work: () => Promise<void>): Promise<void> {
-    const done = this.#last.then(work, work);
+    const locked = async () => {
+      const lock = await lockWithin(`${this.#file}.lock`, "The list of watch commands");
+      try {
+        await work();
+      } finally {
+        await lock.release();
+      }
+    };
+    const done = this.#last.then(locked, locked);
     this.#last = done.catch(() => {});
     return done;
   }

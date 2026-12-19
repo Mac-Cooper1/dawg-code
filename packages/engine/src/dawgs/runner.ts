@@ -253,8 +253,8 @@ export class DawgRunner {
   #hosting: Promise<unknown> | null = null;
   /** Milestone 16: on battery with "Pause on battery" on: nothing starts by itself. */
   #onBattery = false;
-  /** Milestone 16 (review): whether the last look found this process the host. */
-  #hosted = false;
+  /** Milestone 16 (review): whether the last look found this process the host; null before any. */
+  #hosted: boolean | null = null;
   /** Milestone 16 (review): the runs are stopped because dawg-code is on its way out. */
   #leaving = false;
   #started = false;
@@ -293,6 +293,8 @@ export class DawgRunner {
         engine: host.engine ?? null,
         now: () => host.now(),
         started: () => this.started,
+        hosts: () => this.#hosted,
+        onBattery: () => this.#onBattery,
         look: () => void this.look(),
         held: (dawgId) =>
           this.#blocked.has(dawgId) ? (this.#blockedWhy.get(dawgId) ?? null) : null,
@@ -706,10 +708,11 @@ export class DawgRunner {
    */
   async stopRuns(): Promise<void> {
     this.#leaving = true;
-    const stopped = this.#letGo("closing");
+    // Milestone 18: nothing is watched any more either, and every watch command stops.
+    const stopped = Promise.all([this.#letGo("closing"), this.#triggers.close()]);
     // A look under way may have begun one more.
     await this.#looking?.catch(() => {});
-    await Promise.all([stopped, this.#letGo("closing")]);
+    await Promise.all([stopped, this.#letGo("closing"), this.#triggers.close()]);
   }
 
   /**
@@ -738,10 +741,11 @@ export class DawgRunner {
     this.#closed = true;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
+    // Milestone 18: nothing is watched any more, and every watch command stops: beside the runs, as
+    // the app gives its engine little time, and at once, whatever a look under way waits for.
+    const unwatched = this.#triggers.close();
     await this.#looking?.catch(() => {});
-    // Milestone 18: nothing is watched any more; every watch command stops.
-    await this.#triggers.close();
-    await this.#letGo("closing");
+    await Promise.all([unwatched, this.#letGo("closing"), this.#triggers.close()]);
     // Milestone 16: another process may host from now on.
     await this.#hostLock.release();
   }
@@ -908,7 +912,7 @@ export class DawgRunner {
     await this.#hosting;
     if (
       (await this.#hostLock.stillHeld()) ||
-      (this.#hosted && (await this.#hostLock.take()).taken)
+      (this.#hosted === true && (await this.#hostLock.take()).taken)
     ) {
       this.#hosted = true;
       return true;
@@ -916,6 +920,8 @@ export class DawgRunner {
     this.#hosted = false;
     this.#hostLock.follow(() => void this.look());
     void this.#letGo("lost");
+    // Milestone 18: its watch commands stop too; the one that hosts starts them.
+    this.#triggers.rest();
     return false;
   }
 

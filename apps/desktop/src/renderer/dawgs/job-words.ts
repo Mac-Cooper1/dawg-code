@@ -57,6 +57,7 @@ export const JOB_WORDS = {
   watchesNot: "Not now",
   onlyAllResumed: "Once you resume all dawgs",
   onlyResumed: (name: string) => `Once you resume ${name}`,
+  onlyPluggedIn: "Once the Mac is plugged in",
   lastEvent: "Started by itself",
   noEventYet: "Not yet",
   /** A run of it waits at one of its dawg's limits, in the engine's words. */

@@ -6,8 +6,11 @@
  * - **Kept** with the dawg's other jobs, in `<id>/jobs.json` (./jobs.ts, ../schedule/durable-trigger.ts),
  *   and made only by the person's yes on the card (./job-tool.ts, `make`). Nothing here is reached by
  *   a model, and nothing that happens is ever the person's word.
- * - **Watched** while the runner works (./runner.ts): each of its looks asks `tick`. A trigger is on
- *   unless it, its dawg or every dawg is paused, or what it needs is gone; then its watching stops.
+ * - **Watched** by the one host (./host-lock.ts): each look of its runner asks `tick`. One that is
+ *   not the host, or no longer is, watches nothing (`rest`): its commands stop, and the host starts
+ *   them, so two copies of dawg-code never run one twice, nor stop each other's.
+ * - A trigger is **on** unless it, its dawg or every dawg is paused, the battery holds the dawgs' work
+ *   back, or what it needs is gone; then its watching stops.
  *   What a dawg may watch and run is asked afresh every few seconds, and at once when its record
  *   changes (./trigger-place.ts), so a grant taken back stops it.
  * - **Fires into the inbox,** as a job does: a run with cause `trigger`, the trigger's name, its
@@ -98,8 +101,12 @@ export interface TriggersHost {
   /** What of the engine the watching works with; null where there is none (a test's pieces). */
   engine: TriggerEngine | null;
   now(): number;
-  /** The runner works here, so this process watches. */
+  /** The runner works here: it watches while it is the host. */
   started(): boolean;
+  /** Whether it is (milestone 16); null before that is known. */
+  hosts(): boolean | null;
+  /** Milestone 16: the Mac's battery holds back what would start by itself. */
+  onBattery(): boolean;
   /** A run was left in an inbox: the runner looks at once. */
   look(): void;
   /** Why the messages in a dawg's inbox wait at one of its limits now; null when they do not. */
@@ -157,6 +164,17 @@ interface Trouble {
   /** Nothing is tried again before this. */
   until?: number;
 }
+
+/** What an earlier host's commands may have left running: `#findLeft`. */
+interface Before {
+  clear: boolean;
+  unsure: boolean;
+  /** Not looked for again before this. */
+  until: number;
+  looking: Promise<void> | null;
+}
+
+const beforeAnyLook = (): Before => ({ clear: false, unsure: false, until: 0, looking: null });
 
 const keyOf = (dawgId: string, id: string) => `${dawgId}/${id}`;
 
@@ -218,11 +236,12 @@ export class DawgTriggers {
   readonly #search: Search;
   readonly #running: RunningCommands;
   /**
-   * What watch commands of a dawg-code that ended without stopping them left running: looked for at
-   * the first look, and again (`until`) while it is not certain that nothing is.
+   * What watch commands of a host that ended without stopping them left running: looked for at the
+   * first look of this one as the host, and again (`until`) while it is not certain that nothing is.
    */
-  readonly #before = { clear: false, unsure: false, until: 0 };
-  #lookingBefore: Promise<void> | null = null;
+  #before: Before = beforeAnyLook();
+  /** This process looks as the host: something may be watched here. */
+  #hosting = false;
   /** Commands stopped here that may have left something running, and when it is looked for again. */
   readonly #left = new Map<string, { command: RunningCommand; until: number }>();
   #making: Promise<unknown> = Promise.resolve();
@@ -315,6 +334,9 @@ export class DawgTriggers {
       return { ...state, watching: false, why: this.#leftRunning(key, trigger) };
     }
     if (!this.#host.started()) return { ...state, watching: false, why: TRIGGERS.notHere };
+    if (this.#host.hosts() === false) {
+      return { ...state, watching: false, why: TRIGGERS.elsewhere };
+    }
     return { ...state, ...this.#watching(key, trigger) };
   }
 
@@ -555,9 +577,29 @@ export class DawgTriggers {
     }
   }
 
-  /** One look at every dawg's triggers. The runner's looks never overlap. Never throws. */
+  /**
+   * Milestone 16: another process does the dawgs' work now. Whatever is watched here stops at once,
+   * what happened kept with each trigger for that one; as the host again, this one begins as at a
+   * launch. Does nothing while nothing is watched.
+   */
+  rest(): void {
+    if (!this.#hosting) return;
+    this.#hosting = false;
+    for (const [key, live] of this.#live) this.#stop(key, live);
+    this.#trouble.clear();
+    // How a pull request's checks stand is the host's to say now: it finds what changed itself.
+    for (const [key, owed] of this.#owed) if (owed.seen !== null) this.#owed.delete(key);
+    this.#before = beforeAnyLook();
+    for (const dawgId of this.#told.keys()) this.#host.jobs.triggersChanged(dawgId);
+    this.#told.clear();
+  }
+
+  /**
+   * One look at every dawg's triggers, as the host. The runner's looks never overlap. Never throws.
+   */
   async tick(): Promise<void> {
     if (this.#closed) return;
+    this.#hosting = true;
     const { store, jobs } = this.#host;
     const now = this.#host.now();
     for (const [session, dawgId] of this.#runs) {
@@ -573,7 +615,8 @@ export class DawgTriggers {
       const known = await jobs.read(dawgId).catch(() => null);
       if (known === null || known.problem !== null || known.triggers.length === 0) continue;
       seen.set(dawgId, known.triggers);
-      if (problem !== null || settings.pauseAll === true) continue;
+      // On battery as while all are paused: what happened so far is kept, and a client says why.
+      if (problem !== null || settings.pauseAll === true || this.#host.onBattery()) continue;
       const record = await store.get(dawgId).then(
         ({ record: r }) => r,
         () => null,
@@ -591,6 +634,8 @@ export class DawgTriggers {
     }
     for (const [key, live] of this.#live) if (!on.has(key)) this.#stop(key, live);
     for (const key of this.#trouble.keys()) if (!on.has(key)) this.#trouble.delete(key);
+    // Closed meanwhile: nothing more is looked for.
+    if (this.#closed) return;
     await this.#payOwed(now);
     this.#findLeft(now);
     this.#tell(seen);
@@ -599,6 +644,8 @@ export class DawgTriggers {
   /** One trigger that is on: watched as it should be, and fired when what happened has settled. */
   async #look(key: string, record: DawgRecord, trigger: TriggerRecord, now: number): Promise<void> {
     const { place, problem } = await this.#placeOf(record, false);
+    // Closed meanwhile: nothing starts any more.
+    if (this.#closed) return;
     let live = this.#live.get(key);
     const wanted: Wanted =
       place === null ? { why: problem ?? "", taken: false } : this.#wanted(trigger, place);
@@ -678,14 +725,14 @@ export class DawgTriggers {
   /** What commands may have left running is looked for, in the background, until it is gone. */
   #findLeft(now: number): void {
     const before = this.#before;
-    if (!before.clear && this.#lookingBefore === null && now >= before.until) {
-      this.#lookingBefore = this.#findBefore()
+    if (!before.clear && before.looking === null && now >= before.until) {
+      before.looking = this.#findBefore()
         .catch(() => false)
         .then((clear) => {
           before.clear = clear;
           before.unsure = !clear;
           before.until = this.#host.now() + AGAIN_MS;
-          this.#lookingBefore = null;
+          before.looking = null;
           if (clear) this.#host.look();
         });
     }
@@ -708,19 +755,19 @@ export class DawgTriggers {
     }
   }
 
-  /** What ran when dawg-code last ended, stopped; false while it is not certain that nothing does. */
+  /** What ran when the last host ended, stopped; false while it is not certain that nothing does. */
   async #findBefore(): Promise<boolean> {
     const commands = await this.#running.read();
     if (commands?.length === 0) return true;
     // None of this one's runs yet. Where the file cannot be read, what all of them carry is looked for.
-    const { clear } =
-      commands === null
-        ? await this.#search([this.#rootMark()], 0)
-        : await this.#search(
-            commands.map(({ mark }) => mark),
-            Math.min(...commands.map(({ since }) => since)),
-          );
-    if (clear) await this.#running.clear().catch(() => {});
+    if (commands === null) {
+      const { clear } = await this.#search([this.#rootMark()], 0);
+      if (clear) await this.#running.clear().catch(() => {});
+      return clear;
+    }
+    const marks = commands.map(({ mark }) => mark);
+    const { clear } = await this.#search(marks, Math.min(...commands.map(({ since }) => since)));
+    if (clear) await this.#running.remove(marks).catch(() => {});
     return clear;
   }
 
@@ -1064,11 +1111,14 @@ export class DawgTriggers {
     for (const dawgId of this.#places.keys()) if (!seen.has(dawgId)) this.#places.delete(dawgId);
   }
 
-  /** Stops watching, every command with it. Resolves once each has stopped. */
+  /**
+   * Stops watching, every command with it, for good. Resolves once each has stopped. Safe to call
+   * again: a look under way when it was called first may have begun one more.
+   */
   async close(): Promise<void> {
     this.#closed = true;
     for (const [key, live] of this.#live) this.#stop(key, live);
-    await Promise.all([...this.#closing.values(), this.#lookingBefore]);
+    await Promise.all([...this.#closing.values(), this.#before.looking]);
     this.#runs.clear();
   }
 }

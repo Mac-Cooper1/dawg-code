@@ -120,10 +120,11 @@ function nextWords(job: DawgJob, dawg: Dawg, held: HeldBack, now: number): strin
 }
 
 /** Milestone 18: whether one that starts on an event watches for it now. */
-function watchingWords(job: DawgJob, dawg: Dawg, pauseAll: boolean): string {
+function watchingWords(job: DawgJob, dawg: Dawg, held: HeldBack): string {
   if (job.paused) return JOB_WORDS.notWhilePaused;
-  if (pauseAll) return JOB_WORDS.onlyAllResumed;
+  if (held.pauseAll) return JOB_WORDS.onlyAllResumed;
   if (dawg.paused) return JOB_WORDS.onlyResumed(dawg.name);
+  if (held.onBattery) return JOB_WORDS.onlyPluggedIn;
   return job.trigger?.watching === true ? JOB_WORDS.watches : JOB_WORDS.watchesNot;
 }
 
@@ -280,7 +281,7 @@ function JobCard(props: { dawg: Dawg; job: DawgJob; held: HeldBack; headingId: s
           <>
             <div className={styles.fact}>
               <dt>{JOB_WORDS.watching}</dt>
-              <dd>{watchingWords(job, dawg, held.pauseAll)}</dd>
+              <dd>{watchingWords(job, dawg, held)}</dd>
             </div>
             <div className={styles.fact}>
               <dt>{JOB_WORDS.lastEvent}</dt>

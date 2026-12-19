@@ -418,9 +418,10 @@ report, is milestone 19's. Exit codes as `dawg dawgs`.
 
 `dawg dawgs host [model options]` runs the dawgs' work with nobody there from this terminal, for a
 Mac with no dawg-code open (Phase 6, milestone 16). It is the app's runner in this process: each
-message left in a dawg's inbox, and each job as it comes due, becomes a run, and a line is printed as
-each run starts and ends (the time, the dawg, what started it, a job by its name, how it ended),
-never what it was asked nor its report.
+message left in a dawg's inbox, and each job as it comes due or (milestone 18) its event happens,
+becomes a run, and a line is printed as each run starts and ends (the time, the dawg, what started
+it, a job by its name, how it ended), never what it was asked nor its report. It keeps the jobs'
+watch commands running meanwhile, and stops them with itself.
 
 Only one process runs this work: the one holding `$DAWG_HOME/dawgs/host.lock` (the process id, the
 Mac's name, when, and whether it is the app or a terminal). It refuses, with exit code 1 and a
