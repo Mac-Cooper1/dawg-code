@@ -221,8 +221,9 @@ requests are denied and its questions dismissed, each with a line saying why, an
 is your next prompt.
 A card only the person answers (a dawg it suggests or a change to itself, a first handoff, a job, a
 workflow's step to a dawg) is never answered by a line from a pipe, in any turn: it is shown, left
-waiting, and dawg ends there with exit code 1 (see `dawg dawgs chat`). At a terminal it is asked as
-ever.
+waiting, and dawg ends there with exit code 1 (see `dawg dawgs chat`). A workflow's step does not
+wait: its workflow stops with the session, and is run again at a terminal. At a terminal each is asked
+as ever.
 
 `/rewind` lists the points the conversation can go back to, newest first (each message, its time
 and the files its turn changed), and asks which one, then what to do: restore files and
@@ -438,7 +439,8 @@ A suggested dawg, a change to one, a job and a first handoff are answered only a
 (standard input is a TTY) or in the app. With piped or redirected input the chat shows the card, says
 so and ends there with exit code 1: the card waits in that chat for the person, and what was left of
 the input is not sent. Messages and other answers are piped as before. A `-p` run in a dawg's chat
-(`--resume`) ends the same way.
+(`--resume`) ends the same way for a suggested dawg, a change to one and a job, the card on standard
+error. A first handoff needs no card there: with nobody to ask, the dawg is told so and goes on.
 
 ## `dawg dawgs grant` and `revoke`
 

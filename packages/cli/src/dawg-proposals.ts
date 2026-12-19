@@ -74,6 +74,15 @@ export function proposalLines(request: PermissionRequest): string[] | null {
   return lines;
 }
 
+/**
+ * Milestone 15 (review): what is said of a card only the person answers where input is not a
+ * terminal: that it waits for them, and where. A workflow's step (milestone 14) waits for nobody:
+ * its workflow ends with the session.
+ */
+export function leftToThePerson(request: PermissionRequest): string {
+  return request.dawgStep === undefined ? TERMINAL.onlyYouCanAnswer : TERMINAL.onlyYouCanAnswerStep;
+}
+
 /** What is asked: yes or not now, or only not now when it cannot be made as it stands. */
 export function proposalQuestion(request: PermissionRequest): string {
   const blocked = problemsOf(request).length > 0;

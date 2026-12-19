@@ -186,6 +186,40 @@ describe("dawg dawgs chat", () => {
     expect((await store.get(id)).record.role).toBe("Researcher");
   }, 90_000);
 
+  it("asks at the prompt for a workflow's step to a dawg, raised after its turn ended", async () => {
+    const script = `export const meta = { name: 'scout', description: 'One step to Scout.' }
+await agent('Look around.')
+return await agent('Find the launch date.', { dawg: 'scout' })`;
+    await start(toolCall("Workflow", { script }), text("Started."), text("Scout found it."));
+    h.mock.addLane("helper", {
+      match: { system: "general-purpose" },
+      replies: [text("Looked.", { pacing: { firstEventDelayMs: 2000 } })],
+    });
+    h.mock.addLane("scout", { match: { system: "(@scout)" }, replies: [text("In May.")] });
+    const scout = await new DawgStore({ dataRoot: h.dawgHome }).create({
+      name: "Scout",
+      role: "Researcher",
+      description: "Finds things.",
+    });
+    const t = terminal(h, []);
+    await t.waitFor("Type /help");
+    t.type("Run the workflow\r");
+    await t.waitFor("v = view the script");
+    t.type("y\r");
+    await t.waitFor("Started.");
+    await t.waitFor("hand work to Scout (@scout)?");
+    await t.waitFor("a = always, n = deny");
+    t.type("y\r");
+    await t.waitFor("Scout found it.");
+    t.end();
+    expect(await t.exited).toBe(EXIT.ok);
+    const lines = await readFile(
+      path.join(h.dawgHome, "dawgs", scout.record.id, "activity.jsonl"),
+      "utf8",
+    );
+    expect(lines).toContain("In May.");
+  }, 60_000);
+
   describe("a card only the person answers, with no terminal (milestone 15, review)", () => {
     const job = { cron: "0 9 * * *", prompt: "Read the page.", durable: true, name: "Morning" };
     const jobs = async (folder: string) =>
@@ -270,6 +304,44 @@ describe("dawg dawgs chat", () => {
       expect(main()).toHaveLength(1);
     }, 60_000);
 
+    it.each([
+      { when: "while its turn works", first: "" },
+      { when: "after its turn ended", first: "await agent('Look around.')\n" },
+    ])(
+      "hands no workflow's step to a dawg, $when, and waits on no pipe",
+      async ({ first }) => {
+        const script = `export const meta = { name: 'scout', description: 'One step to Scout.' }
+${first}return await agent('Find the launch date.', { dawg: 'scout' })`;
+        await start(
+          toolCall("Workflow", { script }),
+          // Either the turn outlasts the step's card, or it is over well before.
+          ...(first === "" ? [toolCall("Bash", { command: "sleep 5" })] : []),
+          text("Started."),
+        );
+        h.mock.addLane("helper", {
+          match: { system: "general-purpose" },
+          replies: [text("Looked.", { pacing: { firstEventDelayMs: 3000 } })],
+        });
+        const scout = await new DawgStore({ dataRoot: h.dawgHome }).create({
+          name: "Scout",
+          role: "Researcher",
+          description: "Finds things.",
+        });
+        // A coding session, its input a pipe that stays open: the workflow itself may be allowed.
+        const child = h.spawn(["--endpoint", h.mock.baseUrl]);
+        child.process.stdin?.write("Run the workflow\ny\n");
+        const ended = await child.exited;
+        expect(ended.code).toBe(EXIT.error);
+        expect(ended.stdout).toContain("hand work to Scout (@scout)?");
+        expect(ended.stdout).not.toContain("a = always, n = deny");
+        // A workflow ends with its session, so nothing is said to wait.
+        expect(ended.stderr).toContain(TERMINAL.onlyYouCanAnswerStep);
+        const folder = path.join(h.dawgHome, "dawgs", scout.record.id);
+        await expect(readFile(path.join(folder, "activity.jsonl"))).rejects.toThrow("ENOENT");
+      },
+      60_000,
+    );
+
     it.each(["text", "stream-json"])(
       "ends a -p run in words, with the card left waiting (%s)",
       async (format) => {
@@ -289,6 +361,8 @@ describe("dawg dawgs chat", () => {
           ]),
         );
         expect(ran.code).toBe(EXIT.error);
+        // The card goes to standard error, and the result alone to standard output.
+        expect(ran.stderr).toContain("Schedule: every day at 09:00 (0 9 * * *)");
         expect(ran.stderr).toContain(TERMINAL.onlyYouCanAnswer);
         if (format === "stream-json") {
           expect(JSON.parse(ran.stdout.trim().split("\n").at(-1) ?? "{}")).toMatchObject({

@@ -1415,6 +1415,9 @@ export const TERMINAL = {
   // Milestone 15 (review): a card only the person answers, where input is not a terminal.
   onlyYouCanAnswer:
     "Only you can answer this, so it was not answered here. It waits for you in this chat: open it at a terminal (dawg dawgs chat), or in the app.",
+  // A coding session's workflow asks to hand a step to a dawg: it ends with the session.
+  onlyYouCanAnswerStep:
+    "Only you can answer this, so it was not answered here, and the workflow stops with this session. Run it again with dawg at a terminal, or in the app.",
   restNotSent: "What was left of the input was not sent.",
   // Milestone 15: a job a dawg asks for, in a terminal chat.
   jobAsked: (by: string) =>
