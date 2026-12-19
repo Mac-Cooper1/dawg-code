@@ -6,7 +6,13 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { FOLDER_MOST_MS, FOLDER_QUIET_MS, FolderWatch, OWN_WORK_MS } from "./trigger-folder.ts";
+import {
+  ASKED_PER_LOOK,
+  FOLDER_MOST_MS,
+  FOLDER_QUIET_MS,
+  FolderWatch,
+  OWN_WORK_MS,
+} from "./trigger-folder.ts";
 import { Gate } from "./trigger-gate.ts";
 import { Gathering, happenedText, together, writtenLine } from "./trigger-happened.ts";
 import { TRIGGERS } from "./words.ts";
@@ -114,6 +120,96 @@ describe("a watched folder", () => {
     watch.look(now);
     await watch.ready();
     expect(watch.take()?.lines).toEqual(["added: theirs.md"]);
+  });
+});
+
+describe("files the dawg may not read", () => {
+  const HIDDEN = /\.log$/;
+
+  /** A folder whose watcher the test speaks for, and which counts what is asked about. */
+  async function spoken(options: { maxFiles?: number } = {}) {
+    const dir = await folder();
+    let say: (name: string | null) => void = () => {};
+    const asked = { count: 0 };
+    const at = new FolderWatch({
+      folder: dir,
+      hides: (file) => {
+        asked.count += 1;
+        return HIDDEN.test(file);
+      },
+      ownWrites: false,
+      watch: (_folder, listener) => {
+        say = listener;
+        return { close: () => {} };
+      },
+      ...options,
+    });
+    watch = at;
+    await at.ready();
+    const clock = { now: 1_000_000 };
+    const write = async (name: string, content = "x") => {
+      await writeFile(path.join(dir, name), content);
+      say(name);
+    };
+    const look = async () => {
+      clock.now += 1_000;
+      at.look(clock.now);
+      await at.ready();
+    };
+    return { at, asked, clock, write, look, say: (name: string | null) => say(name) };
+  }
+
+  it("start no run however often one changes, and never hide a change that counts", async () => {
+    const { at, clock, write, look } = await spoken();
+    for (let i = 1; i <= 450; i += 1) {
+      await write("secret.log", "x".repeat(i));
+      await look();
+      expect(at.settled(clock.now)).toBe(false);
+    }
+    expect(at.empty).toBe(true);
+    expect(at.settled(clock.now + FOLDER_MOST_MS)).toBe(false);
+    await write("note.md");
+    await look();
+    expect(at.settled(clock.now + FOLDER_QUIET_MS)).toBe(true);
+    expect(at.take()).toMatchObject({ lines: ["added: note.md"], more: 0 });
+  });
+
+  it("are in no count when many come at once, and each is asked about in its turn", async () => {
+    const { at, asked, clock, write, look } = await spoken();
+    for (let i = 0; i < 450; i += 1) await write(`${i}.log`);
+    for (let i = 0; i < 3; i += 1) await write(`${i}.md`);
+    await look();
+    expect(asked.count).toBe(ASKED_PER_LOOK);
+    // Some wait to be asked about: not settled, however quiet it is.
+    expect(at.settled(clock.now + FOLDER_QUIET_MS)).toBe(false);
+    while (asked.count < 453) await look();
+    expect(asked.count).toBe(453);
+    expect(at.settled(clock.now + FOLDER_QUIET_MS)).toBe(true);
+    const happened = at.take();
+    expect([...(happened?.lines ?? [])].sort()).toEqual([
+      "added: 0.md",
+      "added: 1.md",
+      "added: 2.md",
+    ]);
+    expect(happened?.more).toBe(0);
+  });
+
+  it("nor where there are too many files to compare, whose names the system may miss", async () => {
+    const { at, clock, write, look, say } = await spoken({ maxFiles: 3 });
+    for (let i = 0; i < 5; i += 1) await write(`${i}.log`);
+    // More than it could name: the walk finds too many, and what it named is all there is to go by.
+    say(null);
+    await look();
+    await look();
+    say(null);
+    await look();
+    expect(at.empty).toBe(true);
+    for (let i = 0; i < 300; i += 1) await write(`more-${i}.log`);
+    await write("note.md");
+    await look();
+    await look();
+    expect(at.settled(clock.now + FOLDER_QUIET_MS)).toBe(true);
+    expect(at.take()).toMatchObject({ lines: ["changed: note.md"], more: 0 });
   });
 });
 

@@ -16,11 +16,16 @@
  * - **Left out:** what is in a `.git` folder, `.DS_Store`, the file dawg-code writes beside one it
  *   replaces, and any file the dawg's Read tool would be refused. A new folder counts once it holds
  *   a file.
+ * - **Each file is asked about** (may the dawg read it?) before it counts for anything, even as one
+ *   more: one it may not read starts no run and is in no number. Only so many are asked about in one
+ *   look, since each asks every rule; the rest wait for the next.
  * - A folder of more than `MAX_FILES` files is watched without the comparison: each name that comes
- *   counts.
+ *   counts. What the system did not name there (too much changed at once) cannot be known, and is
+ *   not told.
  */
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { type WatchFolder, watchTree } from "../hooks/file-watch.ts";
 import type { Happened } from "../schedule/durable-trigger.ts";
 import { measureHome } from "./budgets.ts";
@@ -33,10 +38,15 @@ export const MAX_FILES = 50_000;
 const WALK_MS = 10_000;
 /** Names taken between two looks; more are found by walking the folder again. */
 const MAX_TOUCHED = 200;
+/** And in a folder of too many files to walk, where a name left out is lost. */
+const MAX_NAMED = 5_000;
 /** Changed files told apart until a run is given them; the rest are only counted. */
 const MAX_CHANGES = 200;
-/** Files asked about (may the dawg read it?) until then: each asks every rule. */
-const MAX_ASKED = 400;
+/** Files asked about (may the dawg read it?) in one look, and at once; the rest wait their turn. */
+export const ASKED_PER_LOOK = 200;
+const ASKED_AT_ONCE = 20;
+/** Files that wait to be asked about: all of a folder's that went, and all that came. */
+const MAX_UNASKED = 2 * MAX_FILES;
 /** Quiet this long, what changed makes a run; or this long after the first change, quiet or not. */
 export const FOLDER_QUIET_MS = 5_000;
 export const FOLDER_MOST_MS = 60_000;
@@ -44,6 +54,12 @@ export const FOLDER_MOST_MS = 60_000;
 export const OWN_WORK_MS = 3_000;
 
 type Change = "added" | "changed" | "removed";
+
+/** Two changes of one file as one; null when it came and went again. */
+function joined(before: Change | undefined, change: Change): Change | null {
+  if (before === "added") return change === "removed" ? null : "added";
+  return before === "removed" && change === "added" ? "changed" : change;
+}
 
 /** Names that are never told: a repository's inside, the Finder's, and dawg-code's own copies. */
 function isNoise(name: string): boolean {
@@ -66,6 +82,8 @@ export interface FolderWatchOptions {
   watch?: WatchFolder;
   /** Shared by every folder watched: how many are walked at once. */
   gate?: Gate;
+  /** For tests: fewer files than `MAX_FILES` are too many to compare. */
+  maxFiles?: number;
 }
 
 export class FolderWatch {
@@ -77,8 +95,9 @@ export class FolderWatch {
   readonly #touched = new Set<string>();
   /** Names were missed, or too many came: the whole folder is walked. */
   #walkAgain = false;
+  /** What changed and is not asked about yet: it counts for nothing until then. */
+  readonly #unasked = new Map<string, Change>();
   readonly #changes = new Map<string, Change>();
-  #asked = 0;
   #more = 0;
   #firstAt = 0;
   #lastAt = 0;
@@ -131,7 +150,8 @@ export class FolderWatch {
   #heard(name: string | null): void {
     if (this.#closed) return;
     if (this.#ownSince) return;
-    if (name === null || this.#touched.size >= MAX_TOUCHED) this.#walkAgain = true;
+    const most = this.#tooMany ? MAX_NAMED : MAX_TOUCHED;
+    if (name === null || this.#touched.size >= most) this.#walkAgain = true;
     else if (!isNoise(name)) this.#touched.add(name);
   }
 
@@ -147,13 +167,15 @@ export class FolderWatch {
       this.#run(() => this.#baseline());
       return;
     }
-    if (this.#touched.size === 0 && !this.#walkAgain) return;
+    if (this.#touched.size === 0 && !this.#walkAgain && this.#unasked.size === 0) return;
     const names = [...this.#touched];
-    const walk = this.#walkAgain;
+    const walk = this.#walkAgain && !this.#tooMany;
     this.#touched.clear();
     this.#walkAgain = false;
-    if (walk && this.#tooMany) this.#count(1, now);
-    this.#run(() => (walk && !this.#tooMany ? this.#compareAll(now) : this.#compare(names, now)));
+    this.#run(async () => {
+      await (walk ? this.#compareAll(names) : this.#compare(names));
+      await this.#ask(now);
+    });
   }
 
   #run(work: () => Promise<void>): void {
@@ -166,7 +188,8 @@ export class FolderWatch {
   }
 
   async #walk(): Promise<Map<string, string> | null> {
-    const walk = () => measureHome(this.#o.folder, { entries: MAX_FILES, ms: WALK_MS });
+    const walk = () =>
+      measureHome(this.#o.folder, { entries: this.#o.maxFiles ?? MAX_FILES, ms: WALK_MS });
     const found = await (this.#o.gate === undefined ? walk() : this.#o.gate.run(walk));
     if (!found.complete) return null;
     for (const name of found.files.keys()) if (isNoise(name)) found.files.delete(name);
@@ -181,14 +204,15 @@ export class FolderWatch {
     if (this.#tooMany) this.#touched.clear();
   }
 
-  /** The whole folder against how it was. */
-  async #compareAll(now: number): Promise<void> {
+  /** The whole folder against how it was; the names the watcher gave, where it cannot be walked. */
+  async #compareAll(names: readonly string[]): Promise<void> {
     const before = this.#files;
     const files = await this.#walk();
     if (files === null || before === null) {
-      this.#files = files;
+      this.#files = null;
       this.#tooMany = files === null;
-      if (files === null) this.#count(1, now);
+      await this.#compare(names);
+      this.#files = files;
       return;
     }
     // Its own run began while the folder was walked: a walk afresh follows it.
@@ -196,14 +220,14 @@ export class FolderWatch {
     this.#files = files;
     for (const [name, stamp] of files) {
       const was = before.get(name);
-      if (was === undefined) this.#tell(name, "added", now);
-      else if (was !== stamp) this.#tell(name, "changed", now);
+      if (was === undefined) this.#tell(name, "added");
+      else if (was !== stamp) this.#tell(name, "changed");
     }
-    for (const name of before.keys()) if (!files.has(name)) this.#tell(name, "removed", now);
+    for (const name of before.keys()) if (!files.has(name)) this.#tell(name, "removed");
   }
 
   /** The names the watcher gave, each against how it was. */
-  async #compare(names: readonly string[], now: number): Promise<void> {
+  async #compare(names: readonly string[]): Promise<void> {
     const files = this.#files;
     for (const name of names) {
       const file = path.join(this.#o.folder, name);
@@ -213,8 +237,8 @@ export class FolderWatch {
       if (this.#ownSince) return;
       if (files === null) {
         // Too many files to compare: what came is told as it looks now.
-        if (info === null) this.#tell(name, "removed", now);
-        else if (!info.isDirectory()) this.#tell(name, "changed", now);
+        if (info === null) this.#tell(name, "removed");
+        else if (!info.isDirectory()) this.#tell(name, "changed");
         continue;
       }
       if (info?.isDirectory() === true) {
@@ -222,61 +246,66 @@ export class FolderWatch {
         const inside = await measureHome(file, { entries: MAX_FILES, ms: WALK_MS });
         if (this.#ownSince) return;
         for (const [below, stamp] of inside.files) {
-          this.#see(files, path.join(name, below), stamp, now);
+          this.#see(files, path.join(name, below), stamp);
         }
         continue;
       }
       if (info !== null) {
-        this.#see(files, name, `${info.ino}:${info.size}:${info.mtimeMs}`, now);
+        this.#see(files, name, `${info.ino}:${info.size}:${info.mtimeMs}`);
         continue;
       }
-      if (files.delete(name)) this.#tell(name, "removed", now);
+      if (files.delete(name)) this.#tell(name, "removed");
       else {
         for (const known of [...files.keys()]) {
           if (!known.startsWith(`${name}${path.sep}`)) continue;
           files.delete(known);
-          this.#tell(known, "removed", now);
+          this.#tell(known, "removed");
         }
       }
     }
   }
 
-  #see(files: Map<string, string>, name: string, stamp: string, now: number): void {
+  #see(files: Map<string, string>, name: string, stamp: string): void {
     if (isNoise(name)) return;
     const was = files.get(name);
     if (was === stamp) return;
     if (was === undefined && files.size >= MAX_FILES) this.#walkAgain = true;
     files.set(name, stamp);
-    this.#tell(name, was === undefined ? "added" : "changed", now);
+    this.#tell(name, was === undefined ? "added" : "changed");
   }
 
-  #tell(name: string, change: Change, now: number): void {
-    const before = this.#changes.get(name);
-    if (before === undefined) {
-      if (this.#changes.size >= MAX_CHANGES || this.#asked >= MAX_ASKED) {
-        this.#count(1, now);
-        return;
-      }
-      this.#asked += 1;
-      if (this.#o.hides(path.join(this.#o.folder, name))) return;
-    }
-    this.#came(now);
+  #tell(name: string, change: Change): void {
+    const before = this.#unasked.get(name);
+    if (before === undefined && this.#unasked.size >= MAX_UNASKED) return;
     // The newest last: told again, a name moves to the end.
-    this.#changes.delete(name);
-    if (before === "added" && change === "removed") return;
-    this.#changes.set(
-      name,
-      before === "added"
-        ? "added"
-        : before === "removed" && change === "added"
-          ? "changed"
-          : change,
-    );
+    this.#unasked.delete(name);
+    const now = joined(before, change);
+    if (now !== null) this.#unasked.set(name, now);
   }
 
-  #count(more: number, now: number): void {
-    this.#came(now);
-    this.#more += more;
+  /** What waits is asked about, so many of it: what the dawg may read counts, and nothing else. */
+  async #ask(now: number): Promise<void> {
+    let asked = 0;
+    for (const [name, change] of this.#unasked) {
+      const before = this.#changes.get(name);
+      if (before === undefined) {
+        if (asked >= ASKED_PER_LOOK) return;
+        asked += 1;
+        // A breath for the rest of the engine: the rules are many, and this may go on for a while.
+        if (asked % ASKED_AT_ONCE === 0) await setImmediate();
+        if (this.#closed) return;
+      }
+      this.#unasked.delete(name);
+      if (before === undefined && this.#o.hides(path.join(this.#o.folder, name))) continue;
+      this.#came(now);
+      if (before === undefined && this.#changes.size >= MAX_CHANGES) {
+        this.#more += 1;
+        continue;
+      }
+      this.#changes.delete(name);
+      const told = joined(before, change);
+      if (told !== null) this.#changes.set(name, told);
+    }
   }
 
   #came(now: number): void {
@@ -290,7 +319,7 @@ export class FolderWatch {
 
   /** Whether what changed has settled, so it may make a run. */
   settled(now: number): boolean {
-    if (this.empty || !this.#idle || this.#touched.size > 0) {
+    if (this.empty || !this.#idle || this.#touched.size > 0 || this.#unasked.size > 0) {
       return !this.empty && now - this.#firstAt >= FOLDER_MOST_MS;
     }
     return now - this.#lastAt >= FOLDER_QUIET_MS || now - this.#firstAt >= FOLDER_MOST_MS;
@@ -305,7 +334,6 @@ export class FolderWatch {
       gathered.add(TRIGGERS.fileLine(change, name), this.#lastAt);
     }
     this.#changes.clear();
-    this.#asked = 0;
     this.#more = 0;
     return gathered.take();
   }
