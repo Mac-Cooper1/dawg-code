@@ -10,7 +10,6 @@
 import { existsSync } from "node:fs";
 import { rename, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import path from "node:path";
 import { text } from "@dawg/mock-model";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setup } from "../host/__fixtures__/setup.ts";

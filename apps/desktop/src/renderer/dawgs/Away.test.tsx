@@ -6,7 +6,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { QuitAsk } from "../../shared/away.ts";
+import type { QuitAnswer, QuitAsk } from "../../shared/away.ts";
 import { AWAY_WORDS, namesInWords } from "../../shared/away-words.ts";
 import { createTestStore, renderWithStore } from "../app/testing.tsx";
 import { setBridgeForTests } from "../bridge/index.ts";
@@ -22,6 +22,7 @@ const ASK: QuitAsk = {
   working: ["Rex"],
   waiting: ["Scout", "Moose"],
   messages: 3,
+  unsure: false,
 };
 
 describe("the Quit question's words", () => {
@@ -37,6 +38,16 @@ describe("the Quit question's words", () => {
     ).toBe("Rex and Biscuit are working on runs. If you quit, they stop where they are.");
     expect(AWAY_WORDS.quitText({ ...ASK, working: [], waiting: ["Scout"], messages: 1 })).toBe(
       "No message waiting in an inbox runs until you open dawg-code again: one message waits, for Scout.",
+    );
+  });
+
+  it("name no one when the engine host could not say who works", () => {
+    const unsure = { ...ASK, working: [], waiting: [], messages: 0, unsure: true };
+    expect(AWAY_WORDS.quitText(unsure)).toBe(
+      "Dawgs are working. If you quit, they stop where they are, and no message waiting in an inbox runs until you open dawg-code again.",
+    );
+    expect(AWAY_WORDS.quitText({ ...unsure, completely: true })).toBe(
+      "Dawgs are working. They stop where they are, and no message waiting in an inbox runs until you open dawg-code again.",
     );
   });
 
@@ -92,7 +103,7 @@ describe.each(THEMES)("the Quit question (%s)", (theme) => {
 });
 
 describe("the Quit question as main asks it", () => {
-  const bridgeWith = (waiting: QuitAsk | null) => {
+  const bridgeWith = (waiting: QuitAsk | null, refusal: string | null = null) => {
     const bridge = createMemoryBridge({ storage: null });
     const heard: { ask?: (ask: QuitAsk) => void } = {};
     const away = {
@@ -100,7 +111,7 @@ describe("the Quit question as main asks it", () => {
         heard.ask = listener;
         return () => {};
       },
-      answerQuit: vi.fn(async () => {}),
+      answerQuit: vi.fn(async (_answer: QuitAnswer): Promise<string | null> => refusal),
       quitShown: vi.fn(async () => {}),
       pendingQuit: async () => waiting,
     };
@@ -118,7 +129,22 @@ describe("the Quit question as main asks it", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     expect(away.quitShown).toHaveBeenCalled();
     expect(away.answerQuit).toHaveBeenCalledWith("cancel");
-    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it.each(THEMES)("stays, saying why, when an answer could not be taken (%s)", async (theme) => {
+    const { away } = bridgeWith(ASK, "That could not be saved, so nothing changed: no room.");
+    renderWithStore(<QuitQuestionContainer />, { theme, store: createTestStore().store });
+    const keep = await screen.findByRole("button", { name: "Keep them working in the menu bar" });
+    fireEvent.click(keep);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "That could not be saved, so nothing changed: no room.",
+    );
+    expect(screen.getByRole("alertdialog", { name: "Quit dawg-code?" })).toBeInTheDocument();
+    // Another answer, taken this time, closes it.
+    away.answerQuit.mockResolvedValueOnce(null);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 
   it("shows in a window opened to ask it, which was not listening yet", async () => {

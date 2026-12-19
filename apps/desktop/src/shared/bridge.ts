@@ -1364,8 +1364,11 @@ export interface DawgBridge {
   readonly away: {
     /** Main asks the question: show it. */
     onQuitAsk(listener: (ask: QuitAsk) => void): Unsubscribe;
-    /** The person's answer: quit, keep the dawgs working in the menu bar, or cancel. */
-    answerQuit(answer: QuitAnswer): Promise<void>;
+    /**
+     * The person's answer: quit, keep the dawgs working in the menu bar, or cancel. Null when it
+     * was taken; else a sentence saying why not, and the question stays.
+     */
+    answerQuit(answer: QuitAnswer): Promise<string | null>;
     /** The question is on screen: without this word, main asks it in a dialog of macOS's own. */
     quitShown(): Promise<void>;
     /** The question main asked and nobody answered yet, for a window that just opened. */

@@ -11,9 +11,8 @@ export function createAwayInvokeHandlers<Sender>(
   away: () => Away | null,
 ): Record<string, (sender: Sender, args: unknown[]) => Promise<unknown>> {
   return {
-    [IPC.awayQuitAnswer]: async (_sender, [answer]): Promise<void> => {
-      await away()?.answer(validateInput(QuitAnswerSchema, answer, "answer"));
-    },
+    [IPC.awayQuitAnswer]: async (_sender, [answer]): Promise<string | null> =>
+      (await away()?.answer(validateInput(QuitAnswerSchema, answer, "answer"))) ?? null,
     [IPC.awayQuitShown]: async (): Promise<void> => away()?.shown(),
     [IPC.awayQuitPending]: async (): Promise<QuitAsk | null> => away()?.pending() ?? null,
   };

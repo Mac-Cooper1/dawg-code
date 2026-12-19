@@ -333,10 +333,32 @@ for (const theme of ["dark", "light"] as const) {
       await quitsWholly(() => asked.getByRole("button", { name: "Quit" }).click());
     });
 
-    test("with the setting off again, the question's Quit quits", async () => {
+    test("the Mac shutting down is not held up, though Rex works", async () => {
       await launch(theme);
       await openSettings();
       await toggle("Keep dawgs working after dawg-code quits").click();
+      await expect(toggle("Keep dawgs working after dawg-code quits")).not.toBeChecked();
+      await quitsWholly(() =>
+        app.evaluate(({ app: electronApp }) => {
+          (globalThis as unknown as WithStubs).__dawgAway.shutDown();
+          // What macOS asks of each app then. Held once, the shutdown would be called off.
+          let held = 0;
+          electronApp.on("before-quit", (event) => {
+            if (event.defaultPrevented) held += 1;
+            console.log(`held: ${held}`);
+          });
+          electronApp.quit();
+        }),
+      );
+      // Nothing was asked of the page, and nothing waited for.
+      expect(await readFile(path.join(dawgHome, "logs", "main.log"), "utf8")).not.toMatch(
+        /held: [1-9]/,
+      );
+    });
+
+    test("with the setting off again, the question's Quit quits", async () => {
+      await launch(theme);
+      await openSettings();
       await expect(toggle("Keep dawgs working after dawg-code quits")).not.toBeChecked();
       await pressQuit();
       await expect(question()).toBeVisible();

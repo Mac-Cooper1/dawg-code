@@ -336,7 +336,7 @@ export function createPreloadApi(ipc: IpcRendererLike, platform: PlatformInfo): 
           const parsed = QuitAskSchema.safeParse(value);
           if (parsed.success) listener(parsed.data);
         }),
-      answerQuit: invokeWith<typeof QuitAnswerSchema, void>(
+      answerQuit: invokeWith<typeof QuitAnswerSchema, string | null>(
         IPC.awayQuitAnswer,
         QuitAnswerSchema,
         "answer",

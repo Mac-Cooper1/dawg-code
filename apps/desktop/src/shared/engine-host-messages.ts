@@ -150,6 +150,11 @@ export const HostToMainSchema = z.discriminatedUnion("type", [
     type: z.literal("dawg-working"),
     runs: z.number().int().min(0).max(9999),
   }),
+  /** Phase 6, milestone 16: the dawgs' runs have stopped, answering `stop-runs`. */
+  z.object({
+    type: z.literal("runs-stopped"),
+    requestId: z.string().min(1),
+  }),
   /** Phase 6, milestone 16: the answer to `away-ask`, with the same `requestId`. */
   z.object({
     type: z.literal("away-state"),
@@ -208,6 +213,14 @@ export const MainToHostSchema = z.discriminatedUnion("type", [
      * Answered with `away-state`.
      */
     type: z.literal("away-ask"),
+    requestId: z.string().min(1),
+  }),
+  z.object({
+    /**
+     * Phase 6, milestone 16 (review): dawg-code is on its way out, and the models go next: stop the
+     * dawgs' runs, start no other, and answer `runs-stopped` once their reports are written.
+     */
+    type: z.literal("stop-runs"),
     requestId: z.string().min(1),
   }),
   z.object({

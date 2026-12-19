@@ -19,6 +19,11 @@ export interface HostedEngine {
   connect(transport: Transport): void;
   /** One of main's messages about models. The mock engine has no use for them. */
   receive?(message: ModelMessage): void;
+  /**
+   * Phase 6, milestone 16 (review): stops the dawgs' runs and starts no other, before the models
+   * go. The mock engine has no model to lose.
+   */
+  stopRuns?(): Promise<void>;
   /** Stops the engine: open sessions are closed and their transcripts flushed. */
   dispose(): void | Promise<void>;
 }

@@ -282,7 +282,7 @@ export function createMemoryBridge(options: MemoryBridgeOptions = {}): MemoryBri
     // Phase 6, milestone 16: a page has no Quit to ask about.
     away: {
       onQuitAsk: () => () => {},
-      answerQuit: async () => {},
+      answerQuit: async () => null,
       quitShown: async () => {},
       pendingQuit: async () => null,
     },

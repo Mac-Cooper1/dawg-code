@@ -195,9 +195,11 @@ export interface AwayStubs {
   openedAtLogin: boolean;
   /** Lets the next quit through unasked: a test's own teardown quits with dawgs at work. */
   letQuit(): void;
+  /** The Mac says that it shuts down, restarts or logs out. */
+  shutDown(): void;
 }
 
-/** The stand-in a test gets; `shutDown` is the Mac shutting down. */
+/** The stand-in a test gets. */
 export function stubSystem(
   stubs: Partial<Pick<AwayStubs, "openedAtLogin" | "letQuit">> & { loginItem?: boolean } = {},
 ): AwaySystem & { stubs: AwayStubs; shutDown(): void } {
@@ -235,6 +237,9 @@ export function stubSystem(
     },
     openedAtLogin: stubs.openedAtLogin ?? false,
     letQuit: stubs.letQuit ?? (() => {}),
+    shutDown() {
+      for (const listener of shutdownListeners) listener();
+    },
   };
   return {
     stubbed: true,
@@ -289,8 +294,6 @@ export function stubSystem(
     onShutdown(listener) {
       shutdownListeners.push(listener);
     },
-    shutDown() {
-      for (const listener of shutdownListeners) listener();
-    },
+    shutDown: record.shutDown,
   };
 }

@@ -15,8 +15,14 @@ import { z } from "zod";
 
 const DawgId = z.string().regex(/^d-[0-9a-z]{8}$/);
 const RunId = z.string().regex(/^r-[0-9a-z]{12}$/);
-/** A dawg's name as the engine has it: at most 64 characters as a person counts them. */
-const Name = z.string().min(1).max(1024);
+/**
+ * A dawg's name as the engine has it: at most 64 characters as a person counts them, each of at most
+ * 16 code points, so this many units.
+ */
+const Name = z
+  .string()
+  .min(1)
+  .max(64 * 16 * 2);
 /** At most 24 dawgs, and group chats are not dawgs: more than there can be. */
 const MAX_DAWGS = 100;
 
@@ -38,8 +44,9 @@ export const AwayStateSchema = z.object({
   /** Dawgs that need the person. */
   needs: z.array(AwayDawgSchema).max(MAX_DAWGS),
   /**
-   * What quitting stops: dawgs with a run at work in this dawg-code, and those with messages waiting
-   * in their inbox. Both empty while another process runs the dawgs' work: that one goes on.
+   * What quitting stops: dawgs with a run at work in this dawg-code, whoever holds the host lock,
+   * and those with messages waiting in their inbox, none while another process runs the dawgs'
+   * work: that one goes on with them.
    */
   running: z.array(AwayNameSchema).max(MAX_DAWGS),
   waiting: z
@@ -74,6 +81,11 @@ export const QuitAskSchema = z.object({
   /** Names of the dawgs whose messages wait, and how many messages in all. */
   waiting: z.array(Name).max(MAX_DAWGS),
   messages: z.number().int().min(0).max(100_000),
+  /**
+   * Main knows that a run works, and the engine host did not say more in time: the question names
+   * no one.
+   */
+  unsure: z.boolean(),
 });
 export type QuitAsk = z.infer<typeof QuitAskSchema>;
 
@@ -88,5 +100,11 @@ export function quitAsk(state: AwayState, completely: boolean, keepWorking: bool
     working: state.running.map(({ name }) => name),
     waiting: state.waiting.map(({ name }) => name),
     messages: state.waiting.reduce((sum, { count }) => sum + count, 0),
+    unsure: false,
   };
+}
+
+/** The question when the engine host does not say what works, and main knows something does. */
+export function quitAskUnsure(completely: boolean, keepWorking: boolean): QuitAsk {
+  return { ...quitAsk(NO_AWAY_STATE, completely, keepWorking), unsure: true };
 }

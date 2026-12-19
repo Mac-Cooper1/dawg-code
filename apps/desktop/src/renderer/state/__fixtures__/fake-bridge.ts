@@ -528,7 +528,7 @@ export function createFakeBridge(options: FakeBridgeOptions): FakeBridge {
     // Milestone 16: main's Quit question, which no state watches (dawgs/QuitQuestion.tsx).
     away: {
       onQuitAsk: () => () => {},
-      answerQuit: async () => {},
+      answerQuit: async () => null,
       quitShown: async () => {},
       pendingQuit: async () => null,
     },

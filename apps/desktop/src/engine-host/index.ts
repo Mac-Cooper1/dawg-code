@@ -129,7 +129,19 @@ const away =
       });
 parentPort.on("message", (event: { data: unknown }) => {
   const parsed = MainToHostSchema.safeParse(event.data);
-  if (parsed.success) away?.receive(parsed.data);
+  if (!parsed.success) return;
+  const message = parsed.data;
+  if (message.type !== "stop-runs") {
+    away?.receive(message);
+    return;
+  }
+  // Review: dawg-code is on its way out, and the models go once this is answered.
+  void Promise.resolve(engine?.stopRuns?.())
+    .then(() => log("The dawgs' runs have stopped: dawg-code is quitting."))
+    .catch((error: unknown) => {
+      log(`Stopping the runs failed: ${error instanceof Error ? error.message : String(error)}`);
+    })
+    .finally(() => parentPort.postMessage({ type: "runs-stopped", requestId: message.requestId }));
 });
 
 // Phase 6, milestone 16: the App Nap measurement (e2e/app-nap.spec.ts) reads a tick a second from

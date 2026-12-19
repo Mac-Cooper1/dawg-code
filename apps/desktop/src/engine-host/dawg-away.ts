@@ -7,8 +7,8 @@
  * - What unattended work there is now (`away-state`, answering `away-ask`): the dawgs at work, those
  *   that need the person, what quitting would stop (runs at work here, messages waiting), and
  *   "Pause all". Main asks when the person quits (the Quit question names what stops) and when the
- *   menu bar item is clicked. While another process runs the dawgs' work, quitting stops none of
- *   it, so none is named or counted.
+ *   menu bar item is clicked. A run counts as this process's by having been told of here, whoever
+ *   holds the host lock (review); a message that waits, by the lock: another host goes on with it.
  * - The menu bar item's "Pause all dawgs" and "Resume all dawgs" (`dawg-pause-all`).
  *
  * It watches as a window does, on a protocol connection of its own (`dawg.watch`, `dawg.runs`,
@@ -57,7 +57,10 @@ export function watchAway(options: DawgAwayOptions): DawgAway {
     state: dawg.state,
     stateDetail: dawg.stateDetail,
   });
-  /** Each run's dawg and status as last told, the latest `KEPT_RUNS` of them. */
+  /**
+   * This process's runs: each one's dawg and status as last told, the latest `KEPT_RUNS` of them.
+   * Another process's are in `dawg.runs` alone, and no event would ever say they ended.
+   */
   const runs = new Map<string, { dawgId: string; status: DawgRunInfo["status"] }>();
   let started = false;
   let closed = false;
@@ -129,9 +132,10 @@ export function watchAway(options: DawgAwayOptions): DawgAway {
       } else if (dawg.state === "needs-you") {
         now.needs.push({ ...named, line, runId: asks?.runId ?? null });
       }
-      // What another process runs, or will run, goes on when this one quits.
+      const ours = atWork !== undefined && (here || runs.get(atWork.runId)?.status === "working");
+      if (ours) now.running.push(named);
+      // What waits while another process hosts is that one's to run: it goes on when this one quits.
       if (!here) continue;
-      if (atWork !== undefined) now.running.push(named);
       // A run that waits on the person keeps its message in the inbox until its report.
       const count = listed.filter(
         ({ status }) => status === "queued" || status === "waiting",

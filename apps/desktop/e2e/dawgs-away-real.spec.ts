@@ -303,6 +303,10 @@ for (const theme of ["dark", "light"] as const) {
       expect(await reportOf("kw-later")).toBeNull();
       expect(await inbox()).toHaveLength(1);
       expect(await stat(lockFile()).catch(() => null)).toBeNull();
+      // The runs stopped first, and main heard so before it stopped the models.
+      expect(await readFile(path.join(dataRoot, "logs", "main.log"), "utf8")).toContain(
+        "The dawgs' runs have stopped: dawg-code is quitting.",
+      );
     });
 
     test("a terminal's host does the work, and dawg-code says so until it takes it over", async () => {

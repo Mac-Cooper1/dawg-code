@@ -4,6 +4,9 @@
  * (shared/away.ts) and acts on the answer: Quit, "Keep them working in the menu bar" (only while
  * "Keep dawgs working after dawg-code quits" is off; it turns that on), or Cancel. Escape is
  * Cancel. "Quit completely", from the menu bar item, asks "Quit dawg-code completely?".
+ *
+ * Review: an answer main could not take ("Keep them working", which could not be saved) is said in
+ * the question, which stays until one is taken.
  */
 import { AlertDialog } from "radix-ui";
 import { useEffect, useState } from "react";
@@ -18,10 +21,12 @@ import { DawgPicture } from "./DawgPicture.tsx";
 
 export interface QuitQuestionProps {
   ask: QuitAsk;
+  /** Why the last answer could not be taken. */
+  problem?: string | null;
   onAnswer(answer: QuitAnswer): void;
 }
 
-export function QuitQuestion({ ask, onAnswer }: QuitQuestionProps) {
+export function QuitQuestion({ ask, problem = null, onAnswer }: QuitQuestionProps) {
   const title = ask.completely ? AWAY_WORDS.quitCompletelyTitle : AWAY_WORDS.quitTitle;
   return (
     <AlertDialog.Root
@@ -42,6 +47,11 @@ export function QuitQuestion({ ask, onAnswer }: QuitQuestionProps) {
             <h2>{title}</h2>
           </AlertDialog.Title>
           <AlertDialog.Description>{AWAY_WORDS.quitText(ask)}</AlertDialog.Description>
+          {problem !== null && (
+            <p className={styles.problem} role="alert">
+              {problem}
+            </p>
+          )}
           <div className={styles.answers}>
             <Button variant="destructive" onClick={() => onAnswer("quit")}>
               {AWAY_WORDS.quit}
@@ -66,12 +76,16 @@ export function QuitQuestion({ ask, onAnswer }: QuitQuestionProps) {
  */
 export function QuitQuestionContainer() {
   const [ask, setAsk] = useState<QuitAsk | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     const away = getBridge().away as DawgBridge["away"] | undefined;
     // A preload left over from an older build has none: the window still works without it.
     if (!away) return;
     let live = true;
-    const stop = away.onQuitAsk((asked) => setAsk(asked));
+    const stop = away.onQuitAsk((asked) => {
+      setProblem(null);
+      setAsk(asked);
+    });
     void away
       .pendingQuit()
       .then((waiting) => {
@@ -94,11 +108,16 @@ export function QuitQuestionContainer() {
   return (
     <QuitQuestion
       ask={ask}
+      problem={problem}
       onAnswer={(answer) => {
-        setAsk(null);
+        setProblem(null);
         void getBridge()
           .away.answerQuit(answer)
-          .catch(() => {});
+          .catch(() => null)
+          .then((refused) => {
+            setProblem(refused);
+            if (refused === null) setAsk(null);
+          });
       }}
     />
   );

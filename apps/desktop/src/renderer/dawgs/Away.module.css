@@ -26,6 +26,11 @@
   text-wrap: pretty;
 }
 
+.question .problem {
+  font-size: 12px;
+  color: var(--red);
+}
+
 .question .hint {
   font-size: 12px;
   color: var(--ink-3);

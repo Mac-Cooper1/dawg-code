@@ -7,6 +7,7 @@
  * Dawg names are written out as notifications write them (`noticeName`): on one line, what hides or
  * reorders text shown, cut whole characters at a time.
  */
+import { visibleLine } from "@dawg/protocol";
 import { noticeName } from "./dawg-notices.ts";
 
 const SMALL = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -50,7 +51,12 @@ export const AWAY_WORDS = {
     working: readonly string[];
     waiting: readonly string[];
     messages: number;
+    unsure: boolean;
   }): string => {
+    // Review: the engine host is too busy to say who; that something stops is still true.
+    if (ask.unsure) {
+      return `Dawgs are working. ${ask.completely ? "They stop" : "If you quit, they stop"} where they are, and no message waiting in an inbox runs until you open dawg-code again.`;
+    }
     const waits =
       ask.waiting.length === 0
         ? null
@@ -62,6 +68,9 @@ export const AWAY_WORDS = {
     const then = ask.completely ? capital(stops) : `If you quit, ${stops}`;
     return `${who} ${then}${waits === null ? "." : `, and ${waits}`}`;
   },
+  /** "Keep them working" could not be saved, so it is not on: said in the question, which stays. */
+  keepNotSaved: (why: string) =>
+    `That could not be saved, so nothing changed: ${visibleLine(why, 300)}`,
   quit: "Quit",
   keepWorking: "Keep them working in the menu bar",
   cancel: "Cancel",

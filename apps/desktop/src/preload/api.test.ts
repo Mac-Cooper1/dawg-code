@@ -309,6 +309,7 @@ describe("the Quit question (Phase 6, milestone 16)", () => {
       working: ["Rex"],
       waiting: ["Scout"],
       messages: 2,
+      unsure: false,
     };
     emit(IPC.awayQuitAsk, ask);
     expect(heard).toEqual([ask]);

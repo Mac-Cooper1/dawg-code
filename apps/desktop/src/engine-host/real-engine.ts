@@ -132,6 +132,7 @@ export function createRealEngine(config: RealEngineConfig): RealHostedEngine {
       else if (message.type === "dawg-trashed") dawgTrash.receive(message);
       else models.receive(message);
     },
+    stopRuns: () => engine.runner.stopRuns(),
     get search() {
       return search;
     },

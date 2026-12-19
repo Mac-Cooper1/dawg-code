@@ -4,9 +4,10 @@
  * when main asks (who works, who needs the person, whose messages wait), and "Pause all" from the
  * menu bar item; and the battery's hold, which starts nothing until the Mac is plugged in.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
+import type { ModelClient } from "@dawg/engine";
 import { createClient, createMemoryTransportPair, type DawgRunInfo } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ALONE_IDS } from "../mock-engine/dawg-team.ts";
@@ -159,6 +160,93 @@ describe("while another process runs the dawgs' work, on the real engine", () =>
       await rm(root, { recursive: true, force: true });
     }
   });
+});
+
+describe("a run at work here, on the real engine (review)", () => {
+  it("is what quitting stops, though another process has the host lock now", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "dawg-away-lost-"));
+    let asked = false;
+    const hosted = createRealEngine({
+      dataRoot: path.join(root, "data"),
+      homeDir: path.join(root, "home"),
+      ripgrepPath: null,
+      log: () => {},
+      send: (message) => {
+        if (message.type !== "model-request") return;
+        const endpoint = {
+          kind: "remote" as const,
+          baseUrl: "http://127.0.0.1:9/v1",
+          model: "served-name",
+          contextWindow: 32_768,
+          capabilities: { tools: true, vision: false, reasoning: false, cacheControl: false },
+        };
+        const { requestId } = message;
+        const grant = { modelId: "remote:x/served-name", endpoint, generation: 1 };
+        queueMicrotask(() => hosted.receive({ type: "model-grant", requestId, grant }));
+      },
+      // A reply that never comes, until it is stopped.
+      createClient: (endpoint): ModelClient => ({
+        endpoint,
+        stream: ({ signal }) => ({
+          [Symbol.asyncIterator]: () => ({
+            next: () => {
+              asked = true;
+              return new Promise((_resolve, reject) => {
+                signal?.addEventListener("abort", () => reject(new Error("stopped")));
+              });
+            },
+          }),
+        }),
+        countTokens: async () => null,
+      }),
+    });
+    try {
+      const { runner, dawgs } = hosted.engine;
+      const { record } = await dawgs.store.create({
+        name: "Rex",
+        role: "Researcher",
+        description: "Finds things.",
+      });
+      const sent: HostToMain[] = [];
+      away = watchAway({
+        connect: (transport) => hosted.connect(transport),
+        send: (message) => sent.push(message),
+        log: () => {},
+      });
+      await away.ready;
+      await runner.send(record.id, "Read the notes.");
+      await vi.waitFor(() => expect(asked).toBe(true), { timeout: 15_000 });
+      // Another process's lock in this one's place, in one step; the runner has not looked since.
+      const { file } = runner.hostLock;
+      await writeFile(
+        `${file}.new`,
+        JSON.stringify({
+          pid: process.ppid,
+          hostname: hostname(),
+          since: new Date().toISOString(),
+          token: "other",
+          by: "terminal",
+        }),
+      );
+      const stillAtWork = (await runner.runs(record.id))[0]?.status;
+      await rename(`${file}.new`, file);
+      const state = await ask(sent, "l1");
+      expect(stillAtWork).toBe("working");
+      expect(state.running).toEqual([{ dawgId: record.id, name: "Rex" }]);
+      // And then it stops, as a host that lost its lock does: nothing is left for a quit to stop.
+      await vi.waitFor(
+        async () => expect((await ask(sent, `l${sent.length}`)).running).toEqual([]),
+        {
+          timeout: 15_000,
+        },
+      );
+    } finally {
+      away?.close();
+      away = null;
+      await hosted.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe("the battery's hold, in the mock engine", () => {

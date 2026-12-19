@@ -10,9 +10,13 @@
  *   naming what stops: Quit, Cancel, or "Keep them working in the menu bar", which turns the setting
  *   on and goes to the menu bar. A window that has not shown it within ten seconds (a page that
  *   hangs) does not hold dawg-code open: macOS's own dialog asks instead. "Quit completely" asks
- *   the same, "Quit dawg-code completely?",
- *   without the third. With nothing at work, quitting does not ask. Neither does the Mac shutting
- *   down or logging out, nor an update being installed.
+ *   the same, "Quit dawg-code completely?", without the third. An engine host too busy to say what
+ *   works is asked about without names, when main knows that a run does (review). With nothing at
+ *   work, quitting does not ask, nor does an update being installed.
+ * - **The Mac shutting down, restarting or logging out** is never held up (review): from when macOS
+ *   says so, every quit is let through, until the person clicks or types in dawg-code again, which
+ *   says that it was called off (`used`).
+ * - What stops once a quit is let go, and in what order, is ./leave.ts's.
  * - **The menu bar item** shows while "Keep dawgs working" is on, while any run works, and while
  *   dawg-code has no Dock icon (opened at login). Its picture has a dot while a run works.
  * - **Opening at login** (`openAtLogin`): set and unset as the setting changes, and turned off at
@@ -31,6 +35,7 @@ import {
   type QuitAnswer,
   type QuitAsk,
   quitAsk,
+  quitAskUnsure,
   workStops,
 } from "../../shared/away.ts";
 import { AWAY_WORDS } from "../../shared/away-words.ts";
@@ -61,23 +66,19 @@ export interface AwayDeps {
     /** Asks the Quit question in the main window, opened when there is none. */
     ask(question: QuitAsk): void;
   };
-  /** Asks the question in a dialog of macOS's own, for a page that does not show it. */
-  askPlainly?(question: QuitAsk): Promise<QuitAnswer>;
+  /**
+   * Asks the question in a dialog of macOS's own, for a page that does not show it. `problem` says
+   * why the answer before could not be taken.
+   */
+  askPlainly?(question: QuitAsk, problem: string | null): Promise<QuitAnswer>;
   dock: { hide(): void; show(): void };
   /** Quits the app (`app.quit`); `beforeQuit` lets it through once it is confirmed. */
   quit(): void;
   log(message: string): void;
-  now?(): number;
 }
 
 /** How long a window has to show the question. */
 const SHOW_MS = 10_000;
-
-/**
- * How long after the Mac says it shuts down a quit is let through unasked. Longer, and it was
- * called off: the next quit is the person's again.
- */
-const SHUTDOWN_MS = 60_000;
 
 export interface Away {
   /**
@@ -99,14 +100,21 @@ export interface Away {
   pending(): QuitAsk | null;
   /** The window says the question is on screen (IPC). */
   shown(): void;
-  /** The person's answer to the Quit question (IPC). Ignored when none was asked. */
-  answer(answer: QuitAnswer): Promise<void>;
+  /**
+   * The person's answer to the Quit question (IPC). Ignored when none was asked. Null once taken;
+   * else a sentence saying why it could not be, and the question stays.
+   */
+  answer(answer: QuitAnswer): Promise<string | null>;
   /** The window the question was in closed unanswered: as Cancel. */
   windowClosed(): void;
   /** A window is about to open: the Dock icon comes back first. */
   windowOpening(): void;
   /** An update is being installed: quitting is not held up. */
   letQuit(): void;
+  /** Review: macOS said it shuts down, restarts or logs out: no quit may be held. */
+  readonly shuttingDown: boolean;
+  /** Review: the person clicked or typed in dawg-code: a shutdown said before was called off. */
+  used(): void;
   dispose(): void;
 }
 
@@ -120,6 +128,8 @@ export function createAway(deps: AwayDeps): Away {
   let battery: boolean | null = null;
   let confirmed = false;
   let completely = false;
+  let deciding = false;
+  let shuttingDown = false;
   /** The question asked and not answered yet. */
   let asked: QuitAsk | null = null;
   let unseen: ReturnType<typeof setTimeout> | null = null;
@@ -158,6 +168,7 @@ export function createAway(deps: AwayDeps): Away {
   };
 
   const showMenu = async () => {
+    away.used();
     const state = (await deps.askHost()) ?? NO_AWAY_STATE;
     tray?.popUp(
       trayMenu(state, {
@@ -185,6 +196,17 @@ export function createAway(deps: AwayDeps): Away {
     unseen = null;
   };
 
+  /** Asks until an answer is taken, or the question is gone. */
+  const askPlainly = async (question: QuitAsk, show: NonNullable<AwayDeps["askPlainly"]>) => {
+    let problem: string | null = null;
+    while (asked === question) {
+      const answer = await show(question, problem);
+      if (asked !== question) return;
+      problem = await away.answer(answer);
+      if (problem === null) return;
+    }
+  };
+
   /** Asks in a window; in macOS's own dialog when the window does not show it. */
   const ask = (question: QuitAsk) => {
     seen();
@@ -194,10 +216,7 @@ export function createAway(deps: AwayDeps): Away {
       unseen = null;
       if (asked !== question || deps.askPlainly === undefined) return;
       deps.log("The window did not show the Quit question, so a plain dialog asks it.");
-      void deps
-        .askPlainly(question)
-        .then((answer) => (asked === question ? away.answer(answer) : undefined))
-        .catch(() => {});
+      void askPlainly(question, deps.askPlainly).catch(() => {});
     }, SHOW_MS);
     unseen.unref?.();
   };
@@ -214,19 +233,17 @@ export function createAway(deps: AwayDeps): Away {
       goAway();
       return;
     }
-    const state = (await deps.askHost()) ?? NO_AWAY_STATE;
-    if (!workStops(state)) {
-      letGo();
-      return;
-    }
-    ask(quitAsk(state, byTray, keepDawgsWorking));
+    const state = await deps.askHost();
+    // Review: an engine host too busy to answer is no sign that nothing works: main has been told.
+    if (state === null && runs > 0) ask(quitAskUnsure(byTray, keepDawgsWorking));
+    else if (state !== null && workStops(state)) ask(quitAsk(state, byTray, keepDawgsWorking));
+    else letGo();
   };
 
   system.power.onChange(() => followBattery());
-  const now = deps.now ?? Date.now;
-  let shutDownAt: number | null = null;
   system.onShutdown(() => {
-    shutDownAt = now();
+    shuttingDown = true;
+    deps.log("The Mac is shutting down, restarting or logging out: no quit is held up.");
   });
 
   const away: Away = {
@@ -245,10 +262,17 @@ export function createAway(deps: AwayDeps): Away {
           `The login item could not be looked at: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
-      if (system.loginItem.openedAtLogin()) {
-        deps.dock.hide();
-        hidden = true;
-        deps.log("Opened at login: in the menu bar, with no window.");
+      try {
+        if (system.loginItem.openedAtLogin()) {
+          deps.dock.hide();
+          hidden = true;
+          deps.log("Opened at login: in the menu bar, with no window.");
+        }
+      } catch (error) {
+        // Whoever opened it, a window shows.
+        deps.log(
+          `Whether the login item opened dawg-code could not be told: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
       followTray();
       followBlocker();
@@ -275,41 +299,55 @@ export function createAway(deps: AwayDeps): Away {
       followBattery();
     },
     beforeQuit(event) {
-      if (confirmed || disposed) return false;
-      if (shutDownAt !== null && now() - shutDownAt < SHUTDOWN_MS) return false;
+      // Whatever comes of this quit, the next one is not "Quit completely" unless chosen again.
+      const byTray = completely;
+      completely = false;
+      if (confirmed || disposed || shuttingDown) return false;
       event.preventDefault();
-      if (asked !== null) {
+      if (deciding) return true;
+      if (asked !== null && (asked.completely || !byTray)) {
         // Asked already: the question is brought forward again.
         ask(asked);
         return true;
       }
-      const byTray = completely;
-      completely = false;
-      void decide(byTray).catch((error: unknown) => {
-        deps.log(
-          `Quitting could not be decided, so dawg-code quits: ${error instanceof Error ? error.message : String(error)}`,
-        );
-        letGo();
-      });
+      deciding = true;
+      void decide(byTray)
+        .catch((error: unknown) => {
+          deps.log(
+            `Quitting could not be decided, so dawg-code quits: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          letGo();
+        })
+        .finally(() => {
+          deciding = false;
+        });
       return true;
     },
     pending: () => asked,
     shown: seen,
     async answer(given) {
       const question = asked;
-      if (question === null) return;
+      // An answer it did not offer is no answer.
+      if (question === null || (given === "keep" && !question.canKeep)) return null;
       seen();
       if (given === "quit") {
         letGo();
-        return;
+        return null;
       }
-      // An answer it did not offer is no answer.
-      if (given === "keep" && !question.canKeep) return;
-      asked = null;
       if (given === "keep") {
-        settings = await deps.settings.update({ keepDawgsWorking: true });
-        goAway();
+        try {
+          settings = await deps.settings.update({ keepDawgsWorking: true });
+        } catch (error) {
+          // Review: not saved, so not on: the next launch would not know of it. The question stays.
+          await deps.settings.update({ keepDawgsWorking: false }).catch(() => {});
+          const why = error instanceof Error ? error.message : String(error);
+          deps.log(`"Keep dawgs working" could not be saved: ${why}`);
+          return AWAY_WORDS.keepNotSaved(why);
+        }
       }
+      if (asked === question) asked = null;
+      if (given === "keep") goAway();
+      return null;
     },
     windowClosed() {
       if (deps.windows.count() > 0) return;
@@ -324,6 +362,12 @@ export function createAway(deps: AwayDeps): Away {
     },
     letQuit() {
       confirmed = true;
+    },
+    get shuttingDown() {
+      return shuttingDown;
+    },
+    used() {
+      shuttingDown = false;
     },
     dispose() {
       disposed = true;

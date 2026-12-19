@@ -29,7 +29,6 @@ function harness(
     loginItem?: boolean;
   } = {},
 ) {
-  let time = 1_000_000;
   const system = stubSystem({
     openedAtLogin: options.openedAtLogin ?? false,
     ...(options.loginItem === undefined ? {} : { loginItem: options.loginItem }),
@@ -38,7 +37,8 @@ function harness(
   const posted: MainToHost[] = [];
   const asked: QuitAsk[] = [];
   let windows = 1;
-  let work = options.work ?? NO_AWAY_STATE;
+  let work: AwayState | null = options.work ?? NO_AWAY_STATE;
+  let saves = true;
   const calls = {
     quit: vi.fn(),
     closeAll: vi.fn(() => {
@@ -48,13 +48,20 @@ function harness(
     openDawg: vi.fn(),
     hide: vi.fn(),
     show: vi.fn(),
-    askPlainly: vi.fn(async (): Promise<QuitAnswer> => "quit"),
+    askPlainly: vi.fn(
+      async (_question: QuitAsk, _problem: string | null): Promise<QuitAnswer> => "quit",
+    ),
   };
   const away: Away = createAway({
     system,
     settings: {
       get: async () => settings,
       update: async (patch) => {
+        // As the store: the change holds in memory, and the write says that it failed.
+        if (!saves) {
+          settings = { ...settings, ...patch } as DesktopSettings;
+          throw new Error("ENOSPC: no space left on device");
+        }
         settings = { ...settings, ...patch } as DesktopSettings;
         away.settingsChanged(settings);
         return settings;
@@ -73,7 +80,6 @@ function harness(
     quit: calls.quit,
     askPlainly: calls.askPlainly,
     log: () => {},
-    now: () => time,
   });
   const quit = () => {
     const event = { prevented: false, preventDefault: () => (event.prevented = true) };
@@ -88,16 +94,16 @@ function harness(
     posted,
     asked,
     quit,
-    pass: (ms: number) => {
-      time += ms;
-    },
     settings: () => settings,
     change: (patch: Partial<DesktopSettings>) => {
       settings = { ...settings, ...patch };
       away.settingsChanged(settings);
     },
-    setWork: (next: AwayState) => {
+    setWork: (next: AwayState | null) => {
       work = next;
+    },
+    setSaves: (next: boolean) => {
+      saves = next;
     },
     setWindows: (count: number) => {
       windows = count;
@@ -144,6 +150,7 @@ describe("Quit, with Keep dawgs working on", () => {
       working: ["Rex"],
       waiting: ["Scout"],
       messages: 2,
+      unsure: false,
     });
     // "keep" is not offered here, and is not taken.
     await h.away.answer("keep");
@@ -151,6 +158,37 @@ describe("Quit, with Keep dawgs working on", () => {
     await h.away.answer("quit");
     expect(h.calls.quit).toHaveBeenCalledTimes(2);
     expect(h.quit()).toEqual({ took: false, prevented: false });
+  });
+
+  it("forgets Quit completely once cancelled, however often it was chosen", async () => {
+    const h = harness({ settings: { keepDawgsWorking: true }, work: AT_WORK });
+    await h.away.start();
+    for (let i = 1; i <= 2; i += 1) {
+      await h.stubs.tray.click();
+      h.stubs.tray.choose("Quit completely");
+      h.quit();
+      await vi.waitFor(() => expect(h.asked).toHaveLength(i));
+    }
+    await h.away.answer("cancel");
+    h.setWork(NO_AWAY_STATE);
+    h.calls.quit.mockClear();
+    // ⌘Q, later: to the menu bar, as the setting says.
+    h.quit();
+    await vi.waitFor(() => expect(h.calls.closeAll).toHaveBeenCalled());
+    expect(h.calls.quit).not.toHaveBeenCalled();
+  });
+
+  it("asks about quitting completely in place of a plain question that waits", async () => {
+    const h = harness({ work: AT_WORK });
+    await h.away.start();
+    h.away.hostMessage({ type: "dawg-working", runs: 1 });
+    h.quit();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    await h.stubs.tray.click();
+    h.stubs.tray.choose("Quit completely");
+    h.quit();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(2));
+    expect(h.asked.map(({ completely }) => completely)).toEqual([false, true]);
   });
 
   it("quits completely at once when nothing works", async () => {
@@ -176,6 +214,7 @@ describe("Quit, with Keep dawgs working off", () => {
       working: ["Rex"],
       waiting: ["Scout"],
       messages: 2,
+      unsure: false,
     });
     expect(h.away.pending()).toEqual(h.asked[0]);
     // Quitting again meanwhile only brings the question forward.
@@ -251,7 +290,7 @@ describe("Quit, with Keep dawgs working off", () => {
       await vi.advanceTimersByTimeAsync(9_000);
       expect(h.calls.askPlainly).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(2_000);
-      expect(h.calls.askPlainly).toHaveBeenCalledWith(h.asked[0]);
+      expect(h.calls.askPlainly).toHaveBeenCalledWith(h.asked[0], null);
       expect(h.calls.quit).toHaveBeenCalledTimes(1);
       expect(h.quit()).toEqual({ took: false, prevented: false });
     } finally {
@@ -267,14 +306,82 @@ describe("Quit, with Keep dawgs working off", () => {
     expect(h.asked).toEqual([]);
   });
 
-  it("never holds up the Mac shutting down, and asks again once that was called off", async () => {
-    const h = harness({ settings: { keepDawgsWorking: true }, work: AT_WORK });
+  it("never holds up the Mac shutting down, however long it takes, until it was called off", async () => {
+    for (const keepDawgsWorking of [true, false]) {
+      vi.useFakeTimers();
+      try {
+        const h = harness({ settings: { keepDawgsWorking }, work: AT_WORK });
+        await h.away.start();
+        expect(h.away.shuttingDown).toBe(false);
+        h.stubs.shutDown();
+        // Another app holds the shutdown for ten minutes with a question of its own.
+        for (let i = 0; i < 3; i += 1) {
+          expect(h.quit()).toEqual({ took: false, prevented: false });
+          await vi.advanceTimersByTimeAsync(200_000);
+        }
+        expect(h.away.shuttingDown).toBe(true);
+        expect(h.calls.closeAll).not.toHaveBeenCalled();
+        expect(h.asked).toEqual([]);
+        // The person is back at work in dawg-code: it was called off.
+        h.away.used();
+        expect(h.away.shuttingDown).toBe(false);
+        expect(h.quit()).toEqual({ took: true, prevented: true });
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it("lets a shutdown through a question nobody answered", async () => {
+    const h = harness({ work: AT_WORK });
     await h.away.start();
-    h.system.shutDown();
+    h.quit();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    h.stubs.shutDown();
     expect(h.quit()).toEqual({ took: false, prevented: false });
+  });
+
+  it("asks in general words when the engine host is too busy to say what works", async () => {
+    const h = harness();
+    await h.away.start();
+    h.setWork(null);
+    h.away.hostMessage({ type: "dawg-working", runs: 1 });
+    h.quit();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.calls.quit).not.toHaveBeenCalled();
+    expect(h.asked[0]).toEqual({
+      completely: false,
+      canKeep: true,
+      working: [],
+      waiting: [],
+      messages: 0,
+      unsure: true,
+    });
+    await h.away.answer("cancel");
+    // Main knows of no run: there is nothing to ask about.
+    h.away.hostMessage({ type: "dawg-working", runs: 0 });
+    h.quit();
+    await vi.waitFor(() => expect(h.calls.quit).toHaveBeenCalledTimes(1));
+    expect(h.asked).toHaveLength(1);
+  });
+
+  it("stays when Keep them working could not be saved, and says why", async () => {
+    const h = harness({ work: AT_WORK });
+    await h.away.start();
+    h.quit();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    h.setSaves(false);
+    expect(await h.away.answer("keep")).toBe(
+      "That could not be saved, so nothing changed: ENOSPC: no space left on device",
+    );
+    expect(h.away.pending()).toEqual(h.asked[0]);
     expect(h.calls.closeAll).not.toHaveBeenCalled();
-    h.pass(61_000);
-    expect(h.quit()).toEqual({ took: true, prevented: true });
+    expect(h.settings().keepDawgsWorking).toBe(false);
+    // Room again: the same question takes the answer.
+    h.setSaves(true);
+    expect(await h.away.answer("keep")).toBeNull();
+    expect(h.away.pending()).toBeNull();
+    expect(h.calls.closeAll).toHaveBeenCalled();
   });
 
   it("does not ask for work another process runs, which quitting does not stop", async () => {
@@ -346,6 +453,9 @@ describe("opening at login", () => {
     const h = harness({ settings: { keepDawgsWorking: true } });
     h.system.loginItem.isSet = () => {
       throw new Error("not now");
+    };
+    h.system.loginItem.openedAtLogin = () => {
+      throw new Error("not now either");
     };
     expect(await h.away.start()).toBe(true);
     expect(h.stubs.tray.shown).toBe(true);
