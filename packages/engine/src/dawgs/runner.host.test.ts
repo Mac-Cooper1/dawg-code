@@ -1,8 +1,9 @@
 /**
  * Phase 6, milestone 16: what holds the runner back besides "Pause all". With the Mac on battery and
  * "Pause on battery" on, no run starts by itself, and the roster says why; a run already at work
- * goes on to its report. Plugged in, the messages that waited run. And `dawg.settings` says which
- * process runs the dawgs' work, and whether the battery holds it.
+ * goes on to its report, which wakes no chat meanwhile. Plugged in, the messages that waited run,
+ * and a chat whose teammates reported is woken. And `dawg.settings` says which process runs the
+ * dawgs' work, and whether the battery holds it.
  *
  * Review: before the model goes, the run at work is stopped and nothing else is started; and a
  * host whose lock another process took stops what it runs. Second look: a run that waits on the
@@ -17,9 +18,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setup } from "../host/__fixtures__/setup.ts";
 import type { Engine } from "../runtime/engine.ts";
 import { type ChatHarness, MAIN, say } from "./__fixtures__/chats.ts";
-import { grantHandoffs, laneFor, makeTeam } from "./__fixtures__/handoffs.ts";
+import { bodiesOf, grantHandoffs, laneFor, makeTeam } from "./__fixtures__/handoffs.ts";
 import { activityOf, reportOf, runBecomes, startRuns, stateOf } from "./__fixtures__/runs.ts";
 import { HOSTING, RUNS } from "./words.ts";
+
+const SLOW = { timeout: 15_000 };
 
 let harness: ChatHarness | null = null;
 afterEach(async () => {
@@ -71,6 +74,76 @@ describe("Pause on battery", () => {
       outcome: "finished",
       answer: "Scout found it.",
     });
+  });
+
+  /**
+   * Rex's chat handed work to Scout and Biscuit without waiting; the Mac went on battery while both
+   * worked, and both have reported since.
+   */
+  async function reportedOnBattery() {
+    const h = await started({ share: true, slots: 2 });
+    const { rex, scout, biscuit } = await makeTeam(h);
+    await grantHandoffs(h, rex, scout, biscuit);
+    const slow = { pacing: { firstEventDelayMs: 1500 } };
+    laneFor(h, "scout", "scout", { ...text("Scout found nine changes."), ...slow });
+    laneFor(h, "biscuit", "biscuit", { ...text("Biscuit wrote the page."), ...slow });
+    const handOver = (to: string, message: string) => ({
+      id: `later-${to}`,
+      name: "DawgSend",
+      arguments: { to, message, wait: false },
+    });
+    laneFor(
+      h,
+      "rex",
+      "rex",
+      { toolCalls: [handOver("scout", "Find them."), handOver("biscuit", "Write it.")] },
+      text("Handed over."),
+      text("Heard."),
+      text("Heard again."),
+    );
+    const chat = await h.engine.chats.open(rex, MAIN);
+    await chat.run(say("Get the changes, and the page."));
+    await vi.waitFor(() => {
+      for (const lane of ["scout", "biscuit"]) {
+        expect(h.mock.chatRequests.some((r) => r.lane === lane)).toBe(true);
+      }
+    }, SLOW);
+    h.engine.runner.holdForBattery(true);
+    for (const dawg of [scout, biscuit]) {
+      await vi.waitFor(async () => expect(await activityOf(h, dawg)).toHaveLength(1), SLOW);
+      // Its run is over whole: whoever was to hear of it has.
+      await vi.waitFor(() => expect(existsSync(h.of(dawg, "inbox", "run.lock"))).toBe(false), SLOW);
+    }
+    const turns = () =>
+      h.ofType(chat.id, "turn.started").map(({ payload }) => payload.wake === true);
+    /** What Rex was last given, as text. */
+    const told = () => JSON.stringify(bodiesOf(h, "rex").at(-1)?.messages);
+    return { h, chat, turns, told };
+  }
+
+  it("wakes no chat with a teammate's report, and wakes it once, with all, once plugged in", async () => {
+    const { h, chat, turns, told } = await reportedOnBattery();
+    expect(chat.busy).toBe(false);
+    expect(turns()).toEqual([false]);
+
+    h.engine.runner.holdForBattery(false);
+    await vi.waitFor(() => expect(turns()).toEqual([false, true]), SLOW);
+    expect((await chat.waitForIdle())?.finalText).toBe("Heard.");
+    expect(told()).toContain("Scout found nine changes.");
+    expect(told()).toContain("Biscuit wrote the page.");
+    expect(turns()).toHaveLength(2);
+  });
+
+  it("gives the reports with the person's next message there, and wakes nobody after", async () => {
+    const { h, chat, turns, told } = await reportedOnBattery();
+    expect((await chat.run(say("Anything yet?"))).finalText).toBe("Heard.");
+    expect(told()).toContain("Scout found nine changes.");
+    expect(told()).toContain("Biscuit wrote the page.");
+    h.engine.runner.holdForBattery(false);
+    // What plugging in does, whole: nothing is left to wake the chat with.
+    await h.engine.chats.wakes.pluggedIn();
+    expect(chat.busy).toBe(false);
+    expect(turns()).toEqual([false, false]);
   });
 });
 

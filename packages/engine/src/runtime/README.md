@@ -762,6 +762,8 @@ with `team.ts` (the teammates in the prompt, `DawgList`) and `line.ts` (one at a
   teammate's words quoted line by line, and an idle chat of an unpaused dawg woken with a turn of
   its own (`wake`, `turn.started.dawgWake`; hooks get `dawg_wake`). A run or a member session is
   never woken; a session closed here takes the note at its next turn here (`HandoffTeam.woken`).
+  Milestone 16: with the battery holding what starts by itself, an idle chat is not woken until the
+  Mac is plugged in (`DawgWakes.pluggedIn`), unless its next turn takes the note first.
   Review: such a note (and a background subagent's or a workflow's result) marks the turn it enters
   as holding text from outside; a wake goes on in the chain the work was handed over in
   (`DawgHandoffs.continueChain`) as background work (`withTurnPriority`); Stop on the row stops

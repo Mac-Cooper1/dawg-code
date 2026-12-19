@@ -36,8 +36,9 @@
  *   that waited; it starts only while the sender's grant still holds, unless the person said yes
  *   to it on its card; and when it ends, the sender hears of its report (./wakes.ts).
  * - **Jobs** (milestone 15, ./jobs.ts): each look of the one host (milestone 16) first fires the
- *   dawgs' jobs that are due, each into its dawg's inbox; on battery they wait, as messages do. A job's run is told it is that job, by its name, before its prompt, works
- *   in the mode the job was approved in or a stricter one, and its report names the job.
+ *   dawgs' jobs that are due, each into its dawg's inbox; on battery they wait, as messages do. A
+ *   job's run is told it is that job, by its name, before its prompt, works in the mode the job was
+ *   approved in or a stricter one, and its report names the job.
  */
 import path from "node:path";
 import {
@@ -341,6 +342,7 @@ export class DawgRunner {
     if (this.#onBattery === on) return;
     this.#onBattery = on;
     void this.look();
+    if (!on) void this.#host.chats.wakes.pluggedIn();
   }
 
   get onBattery(): boolean {

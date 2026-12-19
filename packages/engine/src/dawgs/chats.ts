@@ -117,6 +117,8 @@ export interface RunKeeper {
   readonly jobs?: DawgJobs;
   /** Milestone 16: dawg-code is on its way out, its model about to go: no chat is woken. */
   readonly leaving?: boolean;
+  /** Milestone 16: "Pause on battery" holds back what would start by itself. */
+  readonly onBattery?: boolean;
 }
 
 /** Milestone 12: one turn measured against its dawg's minutes and tokens. */
@@ -247,6 +249,7 @@ export class DawgChats implements HandoffTeam {
       const { settings, problem } = await store.settings();
       return record.paused || settings.pauseAll === true || problem !== null;
     },
+    onBattery: () => this.#runner?.onBattery === true,
   });
 
   constructor(roster: DawgRoster, host: ChatHost) {

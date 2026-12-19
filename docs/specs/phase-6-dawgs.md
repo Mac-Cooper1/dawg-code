@@ -1141,6 +1141,7 @@ What it settled:
 - **A job's run stopped by quitting** is over, like any run: its time was counted as it was left in the inbox, so the job goes on at its next time and never repeats that one. A one-off stopped so is gone from Jobs, its report in Activity saying why. A run still in the inbox runs at the next launch.
 - **The offer** stands under the card of the first job the person approves in the app (`JobAsk.tsx`), not for a change to one, and is made once, answered or not. With both switches on already there is none.
 - **A run stopped as dawg-code goes wakes no chat** (with milestone 14): the chat that handed the work over would have begun a turn whose model was about to go. The report is in the teammate's Activity.
+- **On battery a teammate's report wakes no chat** either: it comes with the person's next message there, or, once the Mac is plugged in, wakes the chat once with all that waited. A turn already woken goes on, and a chat at work takes the report into its turn.
 
 Left:
 
@@ -1149,7 +1150,6 @@ Left:
 - "Pause all" from the menu bar item reaches an open window at its next look, within five seconds.
 - Opened at login, the Dock icon may show for a moment before it is hidden.
 - A run of `dawg dawgs host` that asks waits, though no window can answer it: after its limit it is refused, or Ctrl-C leaves it for the next host.
-- On battery a chat whose teammate's work has ended is still woken with the report.
 
 #### Milestone 17: workspace and repositories
 
