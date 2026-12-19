@@ -1,13 +1,19 @@
 /**
  * Phase 6, milestone 19: the mode a program gives a dawg's chat. It is that session's alone, it is
  * never looser than the dawg's own, and nothing of it reaches the dawg's record or its other chats;
- * nor does a program's yes to a plan.
+ * nor does a program's yes to a plan, or the person's plain yes to one the chat made by itself.
+ *
+ * What a mode comes to is told by a file written in a folder the dawg was given: in its own home it
+ * writes without asking in every mode, which would tell nothing.
  */
-import { text, toolCall } from "@dawg/mock-model";
-import type { PermissionMode } from "@dawg/protocol";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
+import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
+import type { PermissionMode, PlanResponse } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionRuntime } from "../runtime/session.ts";
 import { type ChatHarness, MAIN, NEW, say, startChats } from "./__fixtures__/chats.ts";
+import { giveGrant } from "./grants.ts";
 
 let h: ChatHarness;
 afterEach(async () => {
@@ -26,6 +32,64 @@ async function yesOnce(chat: SessionRuntime, after = 0): Promise<void> {
   );
   chat.respondPlan(String(payload.requestId), { decision: "approve", once: true });
 }
+
+/** What becomes of a write in the folder the dawg was given, by the mode it is made in. */
+const WRITES: Partial<Record<PermissionMode, "asked" | "refused" | "written">> = {
+  default: "asked",
+  dontAsk: "refused",
+  acceptEdits: "written",
+};
+
+/** A dawg in `mode`, with a folder of the person's it may write in, and `script` to answer it. */
+async function withFolder(mode: PermissionMode, script: (folder: string) => ScriptReply[]) {
+  h = await startChats([], answering);
+  const id = await h.make();
+  const { store } = h.engine.dawgs;
+  await store.update(id, { mode: mode as "default" });
+  const folder = path.join(h.root, "given");
+  await mkdir(folder);
+  const places = { dataRoot: h.storeRoot, homeDir: h.home };
+  await giveGrant(store, id, { kind: "folder", path: folder, write: true }, places);
+  h.mock.addReplies(...script(folder));
+  return id;
+}
+
+const writeIn = (folder: string) =>
+  toolCall("Write", { file_path: path.join(folder, "note.txt"), content: "x" });
+
+/** Says no to whatever the chat asks, and tells what became of its write in the folder. */
+function watchWrite(chat: SessionRuntime): () => string {
+  let asked = false;
+  chat.subscribe((e) => {
+    if (e.event !== "permission.requested") return;
+    asked = true;
+    const { requestId } = e.payload.request as { requestId: string };
+    chat.respondPermission(requestId, { behavior: "deny" });
+  });
+  return () => {
+    const last = h.ofType(chat.id, "tool.finished").at(-1)?.payload;
+    expect(last?.toolName).toBe("Write");
+    return last?.outcome === "success" ? "written" : asked ? "asked" : "refused";
+  };
+}
+
+/** The person changes the dawg's mode: in this process, or in another. */
+async function setDawg(id: string, mode: PermissionMode, here: boolean): Promise<void> {
+  const { store } = (here ? h.engine : h.newEngine()).dawgs;
+  await store.update(id, { mode: mode as "default" });
+  if (here) h.engine.chats.modeChanged(id, mode as "default");
+}
+
+it.each(Object.entries(WRITES) as [PermissionMode, string][])(
+  "a write in a folder given to a dawg in %s is %s",
+  async (mode, outcome) => {
+    const id = await withFolder(mode, (folder) => [writeIn(folder), text("Done.")]);
+    const chat = await h.engine.chats.open(id, MAIN);
+    const wrote = watchWrite(chat);
+    await chat.run(say("Write it"));
+    expect([chat.mode, wrote()]).toEqual([mode, outcome]);
+  },
+);
 
 describe("a program's mode in a dawg's chat", () => {
   it.each<{ dawg: PermissionMode; asked: PermissionMode; has: PermissionMode }>([
@@ -110,22 +174,20 @@ describe("a program's mode in a dawg's chat", () => {
   )(
     "goes on after a yes within the dawg as it is now ($now; changed here: $here), not as it was ($before)",
     async ({ before, now, goesOn, here }) => {
-      h = await startChats([PLAN, text("Planned."), text("More.")], answering);
-      const id = await h.make();
-      const { store } = h.engine.dawgs;
-      await store.update(id, { mode: before as "default" });
+      const id = await withFolder(before, (folder) => [PLAN, writeIn(folder), text("Planned.")]);
       const chat = await h.engine.chats.open(id, MAIN);
       const opened = chat.mode;
+      const wrote = watchWrite(chat);
       expect(chat.takeOwnMode("plan")).toBe("plan");
       const turn = chat.run(say("Plan it"));
       await h.waitFor((e) => e.event === "plan.proposed" && e.payload.sessionId === chat.id);
-      // The person changes the dawg while the plan waits: in this process, or in another.
-      await (here ? store : h.newEngine().dawgs.store).update(id, { mode: now as "default" });
-      if (here) h.engine.chats.modeChanged(id, now as "default");
+      await setDawg(id, now, here);
       await yesOnce(chat);
       await turn;
       const expected = goesOn === "auto" ? opened : goesOn;
       expect([chat.mode, await recordMode(id)]).toEqual([expected, now]);
+      // In auto mode it is the check's to say.
+      if (expected !== "auto") expect(wrote()).toBe(WRITES[expected]);
     },
   );
 
@@ -151,4 +213,60 @@ describe("a program's mode in a dawg's chat", () => {
     await again;
     expect(await recordMode(id)).toBe("plan");
   });
+});
+
+describe("the person's yes to a plan a chat made by itself", () => {
+  interface Case {
+    /** The dawg's mode while the plan waits, and the mode the yes names. */
+    now: PermissionMode;
+    named?: PermissionMode;
+    goesOn: PermissionMode;
+    /** The dawg's mode afterwards. */
+    record: PermissionMode;
+    here: boolean;
+  }
+  const cases: Case[] = [true, false].flatMap((here) => [
+    { now: "acceptEdits", goesOn: "acceptEdits", record: "acceptEdits", here },
+    { now: "default", goesOn: "default", record: "default", here },
+    { now: "dontAsk", goesOn: "dontAsk", record: "dontAsk", here },
+    // The plan mode the person gave the dawg meanwhile is not what the yes is about.
+    { now: "plan", goesOn: "default", record: "plan", here },
+    // A mode it cannot have chooses nothing: neither for this chat nor for the dawg.
+    { now: "default", named: "bypassPermissions", goesOn: "default", record: "default", here },
+    { now: "dontAsk", named: "bypassPermissions", goesOn: "dontAsk", record: "dontAsk", here },
+    { now: "plan", named: "bypassPermissions", goesOn: "default", record: "plan", here },
+    { now: "default", named: "plan", goesOn: "default", record: "default", here },
+    // One it can have is the person's choice, for the dawg.
+    { now: "dontAsk", named: "acceptEdits", goesOn: "acceptEdits", record: "acceptEdits", here },
+    { now: "plan", named: "acceptEdits", goesOn: "acceptEdits", record: "acceptEdits", here },
+  ]);
+
+  it.each(cases)(
+    "naming $named, with the dawg in $now by then (changed here: $here): goes on in $goesOn, the dawg in $record",
+    async ({ now, named, goesOn, record, here }) => {
+      const id = await withFolder("acceptEdits", (folder) => [
+        toolCall("EnterPlanMode", {}),
+        PLAN,
+        writeIn(folder),
+        text("Done."),
+        text("More."),
+      ]);
+      const chat = await h.engine.chats.open(id, MAIN);
+      const other = await h.engine.chats.open(id, NEW);
+      const wrote = watchWrite(chat);
+      const turn = chat.run(say("Think first"));
+      const { payload } = await h.waitFor(
+        (e) => e.event === "plan.proposed" && e.payload.sessionId === chat.id,
+      );
+      await setDawg(id, now, here);
+      const yes: PlanResponse = { decision: "approve", ...(named && { mode: named }) };
+      chat.respondPlan(String(payload.requestId), yes);
+      await turn;
+      expect([chat.mode, await recordMode(id), wrote()]).toEqual([goesOn, record, WRITES[goesOn]]);
+      // From the next turn on, this chat and the dawg's others are in the dawg's mode again.
+      await chat.run(say("Go on"));
+      expect(chat.mode).toBe(record);
+      if (here) expect(other.mode).toBe(record);
+    },
+  );
 });

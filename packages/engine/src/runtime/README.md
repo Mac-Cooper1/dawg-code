@@ -642,7 +642,9 @@ Phase 6, milestone 2 (docs/specs/phase-6-dawgs.md, "Chats"); the code is in `../
   chat. A chat that entered plan mode by itself is there alone until its plan is answered.
   A program's mode (milestone 19, `takeOwnMode`) is that session's alone, the stricter of it and the
   dawg's, worked out again when the dawg's changes; `/clear` carries it on. Its yes to a plan (`once`)
-  ends the plan there, and where the dawg's own mode is plan, until the next turn.
+  ends the plan there, and where the dawg's own mode is plan, until the next turn. So does the
+  person's yes that names no mode, to a plan the chat made by itself; a mode it names that the chat
+  cannot have counts as none.
 - **What a chat does without:** output styles, the status line, the pull request, durable tasks,
   the person's instruction files, MCP servers it was not granted. Its subagents get none of what
   the dawg has not, and no memory of an agent file's own (`memory` is not loaded in a chat).

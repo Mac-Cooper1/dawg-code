@@ -615,7 +615,7 @@ export class SessionRuntime {
    */
   #ownMode: PermissionMode | null = null;
   #ownBeforePlan: PermissionMode | null = null;
-  /** Milestone 19: a program ended a plan in this turn; the dawg's own mode is back at the next. */
+  /** Milestone 19: a plan of this chat alone ended in this turn; the dawg's mode is back at the next. */
   #planEnded = false;
   #model: string | null;
   #effort: Effort | null;
@@ -3597,20 +3597,26 @@ export class SessionRuntime {
   }
 
   /**
-   * The mode approving a plan leads to: the one the answer names, else the mode before plan
-   * mode. "default" stands in for plan mode itself and for a mode settings turn off. With no
-   * answer yet, this is the plan request's `modeBeforePlan`.
+   * The mode approving a plan leads to: the one the answer names (`#chosenMode`), else the mode
+   * before plan mode. "default" stands in for plan mode itself and for a mode settings turn off.
+   * With no answer yet, this is the plan request's `modeBeforePlan`.
    */
-  #modeAfterPlan(named: PermissionMode | undefined): PermissionMode {
-    let next = named ?? this.#modeBeforePlan;
-    if (next === "plan" || !this.#modeAllowed(next)) {
-      next = this.#modeBeforePlan === "plan" ? "default" : this.#modeBeforePlan;
-    }
-    const after = this.#modeAllowed(next) ? next : "default";
+  #modeAfterPlan(chosen?: PermissionMode): PermissionMode {
+    if (chosen !== undefined) return chosen;
+    const before = this.#chosenMode(this.#modeBeforePlan) ?? "default";
     // Phase 6, milestone 19 (review): in a dawg's chat the mode from before the plan is only a
     // memory: the person may have tightened the dawg since, so its mode now bounds it.
-    const now = named === undefined ? (this.#dawg?.record.mode ?? "plan") : "plan";
-    return now === "plan" ? after : stricterMode(this.#modeAllowed(now) ? now : "default", after);
+    const now = this.#dawg?.record.mode ?? "plan";
+    return now === "plan" ? before : stricterMode(this.#chosenMode(now) ?? "default", before);
+  }
+
+  /**
+   * The mode a yes to a plan names, where the session can go on in it. One it cannot have (or plan
+   * mode itself) chooses nothing: milestone 19 (second look), it neither loosens the mode to go on
+   * in nor is kept for a dawg.
+   */
+  #chosenMode(named: PermissionMode | undefined): PermissionMode | undefined {
+    return named !== undefined && named !== "plan" && this.#modeAllowed(named) ? named : undefined;
   }
 
   #applyMode(next: PermissionMode): void {
@@ -4750,7 +4756,7 @@ export class SessionRuntime {
               toolCallId,
               plan,
               planPath,
-              modeBeforePlan: this.#modeAfterPlan(undefined),
+              modeBeforePlan: this.#modeAfterPlan(),
             },
             signal,
           );
@@ -4762,19 +4768,22 @@ export class SessionRuntime {
         }
         // The answer may name the mode to continue in; the tool cannot receive it, so the
         // session switches here, before the tool reads the mode back.
-        // Phase 6, milestone 19: a program's yes names no mode, and is this session's alone.
-        const once = this.#dawg !== null && response.once === true;
+        const dawg = this.#dawg;
+        const chosen = this.#chosenMode(response.mode);
         // Review: by the dawg's record as it is at this moment, whichever process changed it.
-        await this.#dawg?.reread();
-        const next = once
-          ? this.#planEndedHere(this.#modeAfterPlan(undefined))
-          : this.#modeAfterPlan(response.mode);
+        await dawg?.reread();
+        // Phase 6, milestone 19: a program's yes names no mode, and is this session's alone. So is
+        // (second look) a person's that names none, where this chat planned by itself: it says
+        // nothing of a plan mode the person gave the dawg meanwhile.
+        const own = dawg !== null && (dawg.planning || this.#ownMode === "plan");
+        const here = dawg !== null && (response.once === true || (own && chosen === undefined));
+        const next = here
+          ? this.#planEndedHere(this.#modeAfterPlan())
+          : this.#modeAfterPlan(chosen);
         this.#applyMode(next);
         this.#planApprovedInto = next;
         // Phase 6: a mode the person chose with the plan is the dawg's, in every chat.
-        if (this.#dawg !== null && !once) {
-          await this.#answeredPlan(this.#dawg, next, response.mode !== undefined);
-        }
+        if (dawg !== null && !here) await this.#answeredPlan(dawg, next, chosen !== undefined);
         return { approved: true };
       },
       // An MCP server's request for input during this call (../mcp/elicitation.ts). A
@@ -5723,7 +5732,7 @@ export class SessionRuntime {
     // this session was closed here (../dawgs/wakes.ts).
     for (const text of this.#team?.woken?.(this.id) ?? []) this.#queueOutside(text);
     if (dawg.newMode !== null) this.takeMode(dawg.newMode, "elsewhere");
-    // Phase 6, milestone 19: a program's yes to a plan held for the turn it was given in.
+    // Phase 6, milestone 19: a yes to a plan that was this chat's alone held for its turn.
     if (this.#planEnded && !dawg.planning) this.#applyMode(this.#withinOwn(dawg.record.mode));
     this.#planEnded = false;
   }
@@ -5781,10 +5790,11 @@ export class SessionRuntime {
   }
 
   /**
-   * Milestone 19: a program said yes to a plan: it is over in this session, and the dawg's record
-   * says nothing of it. Where the dawg's own mode is plan, only until this turn ends. The mode to go
-   * on in: the one before the plan, within the program's own and (review) within the dawg's as it is
-   * now (`#modeAfterPlan`); where that is plan, which the yes has just ended, default or stricter.
+   * Milestone 19: a yes to a plan that is this session's alone (a program's, or the person's to a
+   * plan the chat made by itself): it is over here, and the dawg's record says nothing of it. Where
+   * the dawg's own mode is plan, only until this turn ends. The mode to go on in: the one before the
+   * plan, within the program's own and (review) within the dawg's as it is now (`#modeAfterPlan`);
+   * where that is plan, default or stricter.
    */
   #planEndedHere(next: PermissionMode): PermissionMode {
     void this.#dawg?.setPlanning(false);
@@ -5800,7 +5810,7 @@ export class SessionRuntime {
   async #answeredPlan(dawg: DawgRole, next: PermissionMode, named: boolean): Promise<void> {
     await dawg.setPlanning(false);
     const { mode } = dawg.record;
-    // With no mode named, a yes only ends the plan mode: of this chat, or of the dawg.
+    // With no mode named, a yes only ends the dawg's plan mode (this chat's own: `#planEndedHere`).
     if (next === mode || next === "bypassPermissions" || (!named && mode !== "plan")) return;
     await dawg
       .chooseMode(next)
