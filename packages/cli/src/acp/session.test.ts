@@ -185,11 +185,12 @@ describe("a card only the person answers (milestone 15, review)", () => {
     expect(t.asked).toEqual([]);
     const where =
       "Only the person can answer this, in the dawg-code app or with `dawg dawgs chat` at a terminal.";
-    expect(t.answers()).toEqual([
-      expect.objectContaining({
+    expect(t.calls.filter((c) => c.method === "permission.respond").map((c) => c.params)).toEqual([
+      {
+        sessionId: "s1",
         requestId: "job-1",
         response: { behavior: "deny", message: where, unasked: true },
-      }),
+      },
     ]);
     expect(JSON.stringify(t.notified)).toContain(where);
     t.finish("turn-editor");
