@@ -133,7 +133,8 @@ describe("a filter that needs a file of its own", () => {
   it.each([
     ["mktemp", `sh -c 'f=$(mktemp) && cat > "$f" && sed s/secret/hidden/ "$f"; rm -f "$f"'`],
     ["mktemp -d", `sh -c 'd=$(mktemp -d) && cat > "$d/f" && sed s/secret/hidden/ "$d/f"'`],
-    ["mktemp -t", `sh -c 'f=$(mktemp -t mine) && cat > "$f" && sed s/secret/hidden/ "$f"'`],
+    // Linux's mktemp wants the X's that a Mac's adds for itself.
+    ["mktemp -t", `sh -c 'f=$(mktemp -t mine.XXXXXX) && cat > "$f" && sed s/secret/hidden/ "$f"'`],
     ["a here-document", `bash -c 'x=$(sed s/secret/hidden/); cat <<E\n$x\nE'`],
     ["TMPDIR", `sh -c 'cat > "$TMPDIR/f" && sed s/secret/hidden/ "$TMPDIR/f"'`],
   ])("gets one with %s, and nothing is left of it", async (_name, clean) => {
