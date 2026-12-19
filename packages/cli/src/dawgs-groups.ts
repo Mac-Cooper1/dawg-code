@@ -7,7 +7,7 @@
 import { type DawgDesk, DawgError, DESK, GROUPS_HELP, TERMINAL } from "@dawg/engine";
 import { DAWG_GROUP_LIMITS, type DawgGroup, visibleLine } from "@dawg/protocol";
 import { type Ask, jsonText, terminalAsk, UsageError } from "./dawgs.ts";
-import { block, deskOf, failed, timeText, type Words, wordsOf } from "./dawgs-common.ts";
+import { block, deskOf, failed, printer, timeText, type Words, wordsOf } from "./dawgs-common.ts";
 import { EXIT } from "./exit-codes.ts";
 import type { Io } from "./io.ts";
 
@@ -100,7 +100,8 @@ export async function runDawgsGroups(
   io: Io,
   deps: { ask?: Ask | null } = {},
 ): Promise<number> {
-  const out = (text: string) => void io.stdout.write(`${text}\n`);
+  const out = printer(io.stdout);
+  const raw = (text: string) => void io.stdout.write(`${text}\n`);
   let closeTerminal = () => {};
   try {
     // The action is the first word, wherever the options stand.
@@ -143,7 +144,7 @@ export async function runDawgsGroups(
         if (words.length > 0) throw new UsageError(DESK.groupAction(visibleLine(words[0] ?? "")));
         const listing = await desk.groupList();
         if (json) {
-          out(jsonText(listing));
+          raw(jsonText(listing));
           return EXIT.ok;
         }
         const { groups, unreadable } = listing;
@@ -169,7 +170,7 @@ export async function runDawgsGroups(
         const group = await desk.group(stored);
         const { messages, cut, problem } = await desk.groupMessages(stored);
         if (json) {
-          out(jsonText({ group, messages, messagesCut: cut, messagesProblem: problem }));
+          raw(jsonText({ group, messages, messagesCut: cut, messagesProblem: problem }));
           return EXIT.ok;
         }
         out(DESK.groupTitle(visibleLine(group.name), group.id));
@@ -206,7 +207,7 @@ export async function runDawgsGroups(
           members: (await named(desk, who)).map(({ id }) => id),
           ...(await settings(desk, values)),
         });
-        if (json) out(jsonText({ group }));
+        if (json) raw(jsonText({ group }));
         else out(DESK.groupMade(visibleLine(group.name), group.id));
         return EXIT.ok;
       }
@@ -221,7 +222,7 @@ export async function runDawgsGroups(
           ...(kept === undefined ? {} : { members: kept }),
           ...(await settings(desk, values)),
         });
-        if (json) out(jsonText({ group }));
+        if (json) raw(jsonText({ group }));
         else out(DESK.groupChanged(visibleLine(group.name), group.id));
         return EXIT.ok;
       }
@@ -245,7 +246,7 @@ export async function runDawgsGroups(
           }
         }
         await desk.deleteGroup(id);
-        if (json) out(jsonText({ deleted: { id, name } }));
+        if (json) raw(jsonText({ deleted: { id, name } }));
         else out(DESK.groupDeleted(who));
         return EXIT.ok;
       }

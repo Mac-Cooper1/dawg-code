@@ -13,7 +13,15 @@ export interface InProcess {
   done: Promise<number>;
 }
 
-export function startInProcess(h: Harness, argv: string[], stdin = ""): InProcess {
+export function startInProcess(
+  h: Harness,
+  argv: string[],
+  stdin = "",
+  /** What to run in place of the whole command. */
+  command: (io: Io) => Promise<number> = (io) => main(argv, io),
+  /** The columns of a terminal standard output and error are. Default: they are none. */
+  columns?: number,
+): InProcess {
   const taken = () => {
     const stream = new PassThrough();
     let text = "";
@@ -25,11 +33,12 @@ export function startInProcess(h: Harness, argv: string[], stdin = ""): InProces
   };
   const out = taken();
   const err = taken();
+  const screen = columns === undefined ? {} : { isTTY: true, columns };
   const handlers = new Set<(signal: "SIGINT" | "SIGTERM") => void>();
   const io: Io = {
     stdin: Readable.from([Buffer.from(stdin)]),
-    stdout: out.stream,
-    stderr: err.stream,
+    stdout: Object.assign(out.stream, screen),
+    stderr: Object.assign(err.stream, screen),
     env: h.env,
     cwd: h.project,
     onSignal(handler) {
@@ -46,7 +55,7 @@ export function startInProcess(h: Harness, argv: string[], stdin = ""): InProces
     signal: (signal) => {
       for (const handler of [...handlers]) handler(signal);
     },
-    done: main(argv, io).then(async (code) => {
+    done: command(io).then(async (code) => {
       // What was written just before it ended is read too.
       await new Promise((resolve) => setImmediate(resolve));
       return code;

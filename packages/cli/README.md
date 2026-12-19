@@ -425,21 +425,29 @@ dawg, or "Pause all", keeps it waiting, and the command says so. Exit codes as `
   nobody answered, what did not run).
 - `json` (or `--json`): one object with `-p`'s fields (`type`, `subtype`, `result`, `stopReason`,
   `isError`, `error`, `sessionId`, `turnId`, `numRequests`, `durationMs`, `usage`) and the run's own:
-  `outcome` (finished, needs-you, failed, limit, stopped), `limit`, and `run`, the whole
-  `DawgRunInfo` with its report.
+  `outcome` (finished, needs-you, failed, limit, stopped), `limit`, `run`, the whole `DawgRunInfo`
+  with its report, `wait` and `why`.
 - `stream-json`: the run's session's events as its log keeps them (no deltas), a `dawg.run.updated`
-  each time the run moves on, and last `-p`'s result line with `outcome`, `limit` and `run`.
+  each time the run moves on, and last `-p`'s result line with `outcome`, `limit`, `run` and `wait`.
+
+`json` always prints its one object, and `stream-json` its last line, report or not. `wait` says how
+the wait ended: `report`; `not-sent` (nothing was left: `run` is null); `not-run` (it may not run here
+now, and waits in the inbox); `left` (you stopped waiting, and it goes on or stays); `taken-back` (you
+stopped waiting, and nobody had started it); `gone`; `failed`. Without a report `outcome` is null, `run`
+is the run as it stands, and `why` (in `errors` with `stream-json`) says why in words.
 
 Who works on it: while a dawg-code that runs the dawgs' work is open (it holds
 `$DAWG_HOME/dawgs/host.lock`), the run is that one's, and no model starts here. With none, the command
 runs that one message itself, with the model `dawg -p` would use (`--endpoint`, `--model`,
 `--model-file`, `--context-size`, `DAWG_ENDPOINT`); other messages in the inbox stay there. If the
 dawg-code that had it closes before the run ends, the command takes it on after 5 seconds. The inbox's
-lock makes sure one process alone runs it. In a run here nobody can answer an ask, so each is refused at once and listed
-in the report; in the app's, the command says when the dawg needs you and where to answer.
+lock makes sure one process alone runs it: a second terminal says that it waits for the first. In a run
+here nobody can answer an ask, so each is refused at once and listed in the report; in the app's, the
+command says when the dawg needs you and where to answer. Work a run here hands to a teammate without
+waiting stays in the teammate's inbox, and the command says so.
 
 Ctrl-C leaves another dawg-code's run going (exit code 130) and stops one working here, whose report
-is printed. A paused dawg, "Pause all" or a day's limit leaves nothing: the command says why and exits
+is printed. A message nobody has started on is taken back, and the command says which it was. A paused dawg, "Pause all" or a day's limit leaves nothing: the command says why and exits
 1. Exit codes with `--wait`: 0 it finished, 1 it failed or nothing ran, 2 bad usage or no model, 3 it
 stopped at a limit, 4 it finished and something needs you, 130 it was stopped, 143 SIGTERM.
 
@@ -465,8 +473,10 @@ a chat with the dawg, on its card. A group chat's members and its lead change on
 it open; talking in one is the app's. Reading a report here leaves it unread in the app.
 
 A transcript holds what a model read and wrote. It is printed as text, with control, direction and
-invisible characters written out, each part indented under the line that says whose it is, so nothing
-in it can move the cursor, change a colour, or pass for another part. Exit codes as `dawg dawgs`; a
+invisible characters written out, each part indented under the line that says whose it is. At a terminal
+a long line is wrapped to its width under that indent, so nothing in it can move the cursor, change a
+colour, or stand at the left edge, where only dawg-code's own lines do. Through a pipe or into a file
+lines are written as they are: what shows them later wraps them its own way. Exit codes as `dawg dawgs`; a
 jobs file that cannot be read is 1, with why.
 
 ## `dawg dawgs chat`

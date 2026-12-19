@@ -60,6 +60,8 @@ const MAX_STARTED_BYTES = 16 * 1024;
 /** More files than the inbox ever holds are not all looked at. */
 const MAX_NAMES = DAWG_RUN_LIMITS.inboxMessages * 4;
 const MESSAGE_FILE = /^(\d{15})-(r-[0-9a-z]{12})\.json$/;
+/** Milestone 19: how often a new holder of the inbox is looked at for the message it took. */
+const TAKE_BACK_LOOKS = 100;
 const STARTED_FILE = /^(r-[0-9a-z]{12})\.started\.json$/;
 const ID_CHARACTERS = "0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -308,6 +310,59 @@ export class DawgInbox {
         await rm(path.join(folder, n), { force: true }).catch(() => {});
       }
     }
+  }
+
+  /**
+   * Milestone 19 (review): its sender takes a message back before anybody runs it.
+   * - `taken`: it is out of the inbox, and nobody runs it.
+   * - `started`: somebody has it, or it has gone already.
+   * - `unsure`: whoever holds the inbox may be starting it; ask again in a moment.
+   * Under the inbox's lock where that is free. While another process is at work there on a message
+   * of its own, the file goes without it: the lock is looked at before and after, so nobody else
+   * had the inbox in between, or it is waited for to show which message it took. Never throws.
+   */
+  async takeBack(dawgId: string, runId: string): Promise<"taken" | "started" | "unsure"> {
+    const folder = this.#own(dawgId);
+    if (folder === null) return "started";
+    const message = async () => (await this.waiting(dawgId)).find(({ id }) => id === runId);
+    const hold = await this.hold(dawgId).catch(() => null);
+    if (hold !== null) {
+      try {
+        const found = await message();
+        if (found === undefined || (await this.started(dawgId, runId)) !== null) return "started";
+        await this.done(dawgId, found);
+        return "taken";
+      } finally {
+        await hold.release();
+      }
+    }
+    const lock = path.join(folder, RUN_LOCK);
+    const holder = async () => {
+      const read = await readLockFile(lock).catch(() => null);
+      return read?.kind === "held" ? read.info.token : null;
+    };
+    const before = await holder();
+    const found = await message();
+    if (found === undefined || (await this.started(dawgId, runId)) !== null) return "started";
+    // Not told yet whose message the holder is at: it may be this one.
+    if (before === null || !(await this.#othersStarted(dawgId, runId))) return "unsure";
+    const name = `${String(found.sentAt).padStart(15, "0")}-${found.id}.json`;
+    await rm(path.join(folder, name), { force: true }).catch(() => {});
+    for (let i = 0; i < TAKE_BACK_LOOKS; i += 1) {
+      if ((await this.started(dawgId, runId)) !== null) return "started";
+      const now = await holder();
+      if (now === before || now === null || (await this.#othersStarted(dawgId, runId))) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return "taken";
+  }
+
+  /** Whether another message of the inbox than this one has started. */
+  async #othersStarted(dawgId: string, runId: string): Promise<boolean> {
+    for (const { id } of await this.waiting(dawgId)) {
+      if (id !== runId && (await this.started(dawgId, id)) !== null) return true;
+    }
+    return false;
   }
 
   /** The inbox folder, when the dawg's folder and it are their own; null otherwise. */

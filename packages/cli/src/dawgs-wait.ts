@@ -12,7 +12,7 @@
  *   on standard error. In a run here each ask is refused at once, as `-p` refuses, and the report
  *   lists them.
  * - **Ctrl-C** stops waiting for another's run, which goes on; it stops a run here, whose report is
- *   then printed.
+ *   then printed; and it takes back a message nobody has started on (review).
  * - **Output.** Standard output has the result in the chosen format and nothing else: the last message
  *   (`text`), one object (`json`), or events and then the result (`stream-json`). The rest of the
  *   report goes to standard error with `text`. All of it is a model's words: written out, or in JSON
@@ -20,9 +20,10 @@
  */
 import {
   type DawgDesk,
-  DawgError,
   type DawgRecord,
   type Engine,
+  queuedRun,
+  type RanHere,
   SENDING,
   type StoredEvent,
 } from "@dawg/engine";
@@ -36,6 +37,7 @@ import {
 } from "@dawg/protocol";
 import type { CliOptions, OutputFormat } from "./args.ts";
 import { jsonText } from "./dawgs.ts";
+import { printer } from "./dawgs-common.ts";
 import { startsText } from "./dawgs-jobs.ts";
 import { reportLines } from "./dawgs-runs.ts";
 import { buildEngine } from "./engine.ts";
@@ -58,6 +60,10 @@ const WHY_MS = 5000;
 const ROOM_MS = 15_000;
 /** Between two tries at an inbox another process is at work on. */
 const AGAIN_MS = 1000;
+/** Looks at a message in no inbox and with no report before it is said to be gone. */
+const MISSING_LOOKS = 4;
+/** Looks at an inbox whose holder may be starting this message, after Ctrl-C (10 seconds). */
+const UNSURE_LOOKS = 40;
 
 export interface WaitInput {
   desk: DawgDesk;
@@ -68,6 +74,7 @@ export interface WaitInput {
   options: CliOptions;
   /** For tests. */
   hostGoneMs?: number;
+  start?: (options: CliOptions, io: Io) => Promise<Here>;
 }
 
 /** What the run's own events add to its report. */
@@ -79,7 +86,7 @@ interface Facts {
 }
 
 /** The engine a run here works in, and the model under it. */
-interface Here {
+export interface Here {
   engine: Engine;
   close(): Promise<void>;
 }
@@ -135,58 +142,120 @@ function exitFor(run: DawgRunInfo): number {
   }
 }
 
-/** Leaves the message and waits for its report. Throws a refusal before anything is left. */
+/** How the wait ended, in `json` and `stream-json` (`wait`). */
+type WaitEnd =
+  /** The run ended, and this is its report. */
+  | "report"
+  /** Nothing was left in the inbox: it may not run now, no model could start, or it was stopped. */
+  | "not-sent"
+  /** Stopped waiting: the run goes on, or stays where it is. */
+  | "left"
+  /** Stopped waiting, and nobody had started it: it is out of the inbox again. */
+  | "taken-back"
+  /** It may not run here now; it waits in the inbox. */
+  | "not-run"
+  /** It is in no inbox and has no report: its dawg was deleted, or its file was removed. */
+  | "gone"
+  | "failed";
+
+/** Leaves the message, waits for its report, and prints it. */
 export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
   const { desk, record, format, options } = input;
+  const start = input.start ?? startHere;
   const name = visibleLine(record.name, 80);
-  const log = (line: string) => void io.stderr.write(`${line}\n`);
+  const log = printer(io.stderr);
   const line = (value: unknown) => void io.stdout.write(`${jsonText(value, 0)}\n`);
-
-  const when = await desk.startsWhen(record);
-  if (when.kind !== "host" && when.kind !== "no-host") {
-    throw new DawgError("InvalidState", SENDING.notSent(startsText(name, when)));
-  }
+  const facts: Facts = { end: null, usage: null, denials: [], inputs: new Map() };
 
   let here: Here | null = null;
-  let left: { id: string; sentAt: number } | null = null;
-  let running: ReturnType<Engine["runner"]["runOne"]> | null = null;
+  /** The run as it was last seen; null until its message is left. */
+  let last: DawgRunInfo | null = null;
+  let running: Promise<void> | null = null;
+  /** What became of `running`, once it is over. */
+  let ran: RanHere | null = null;
+  let failure: { error: unknown } | null = null;
+  /** The inbox is this process's, and the message is being run. */
+  let startedHere = false;
+  /** And was, when the run ended here. */
+  let workedHere = false;
   let signalled: "SIGINT" | "SIGTERM" | null = null;
-  let wake = () => {};
+  let printed = false;
+
+  /** The one value of `json`, and the last of `stream-json`, when there is no report to print. */
+  const value = (wait: WaitEnd, why: string) => {
+    if (printed || format === "text") return;
+    printed = true;
+    const stopped = wait === "left" || wait === "taken-back" || signalled !== null;
+    line(resultOf(last, facts, format, { wait, why, stopped }));
+  };
+  /** Ends the wait with no report: said on standard error, and as the value. */
+  const finish = (wait: WaitEnd, why: string, code: number): number => {
+    log(why);
+    value(wait, why);
+    return signalled === "SIGTERM" ? EXIT.terminated : code;
+  };
+  const refuse = (why: string, code: number) =>
+    finish("not-sent", `dawg dawgs send: ${SENDING.notSent(why)}`, code);
+
+  // A pause ends early for what happened since: once for each time, so no loop runs unpaused.
+  let nudged = false;
+  let wake: (() => void) | null = null;
+  const nudge = () => {
+    nudged = true;
+    wake?.();
+  };
+  const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        wake = null;
+        nudged = false;
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      wake = done;
+      if (nudged) done();
+    });
+
   const stopSignals = io.onSignal((signal) => {
     const code = signal === "SIGTERM" ? EXIT.terminated : EXIT.interrupted;
     // Before the message is left there is nothing to stop; a second signal never waits.
-    if (signalled !== null || left === null) io.exitNow(code);
+    if (signalled !== null || last === null) {
+      signalled ??= signal;
+      value(last === null ? "not-sent" : "left", SENDING.interrupted);
+      io.exitNow(code);
+    }
     signalled = signal;
-    if (running !== null) log(SENDING.stopping);
-    wake();
+    if (startedHere) log(SENDING.stopping);
+    nudge();
   });
   // The terminal closing closes a run here as quitting does; another's goes on.
   const offHangup = io.onHangup?.(async () => here?.close());
-  /** Waits a while, or until a signal. */
-  const pause = (ms: number) =>
-    new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, ms);
-      wake = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      if (signalled !== null) wake();
-    });
-  const exited = (code: number) => (signalled === "SIGTERM" ? EXIT.terminated : code);
 
   try {
+    const when = await desk.startsWhen(record);
+    if (when.kind !== "host" && when.kind !== "no-host") {
+      return refuse(startsText(name, when), EXIT.error);
+    }
     // The model comes first, so that one that cannot start leaves nothing in the inbox.
-    if (when.kind === "no-host") here = await startHere(options, io);
+    if (when.kind === "no-host") {
+      try {
+        here = await start(options, io);
+      } catch (error) {
+        if (!(error instanceof RunError)) throw error;
+        return refuse(error.message, error.exitCode);
+      }
+    }
     const message = await desk.inbox.leave(record.id, input.message, { cause: "send", from: null });
-    left = message;
     const runId = message.id;
+    last = queuedRun(record.id, message);
 
-    const facts: Facts = { end: null, usage: null, denials: [], inputs: new Map() };
     let events: RunEvents | null = null;
     let shown = "";
     let seq = 0;
     /** The run as it is now: told once each time it changes, with what its session did. */
     const follow = async (run: DawgRunInfo) => {
+      last = run;
       if (run.sessionId !== null) {
         events ??= desk.runEvents(record.id, run.sessionId);
         let more = await events.look();
@@ -205,107 +274,168 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
       const payload = { dawgId: record.id, seq, time: Date.now(), run };
       line({ event: "dawg.run.updated", payload });
     };
+    const report = () => desk.runEnded(record.id, runId, message.sentAt);
+    /** Begins to run the message here. Never while one such try is under way. */
+    const runHere = (engine: Engine) => {
+      running = engine.runner
+        .runOne(record.id, runId, () => {
+          startedHere = true;
+          workedHere = true;
+          log(SENDING.worksHere(name));
+        })
+        .then(
+          (result) => {
+            ran = result;
+          },
+          (error: unknown) => {
+            failure = { error };
+          },
+        )
+        .then(nudge);
+    };
 
     const started = Date.now();
     let hostSeen = when.kind === "host" ? started : null;
-    let host = hostSeen === null ? null : await desk.host();
-    if (here !== null) log(SENDING.worksHere(name));
-    else log(SENDING.waitsForHost(name, host?.pid ?? 0));
+    /** The host it was said to wait for, and whether another terminal was. */
+    let saidHost: number | null = null;
+    let saidOther = false;
     let retryAt = 0;
     let whyAt = started + WHY_MS;
     let roomLooked = false;
     let said = "";
     let needed: string | null = null;
+    let missing = 0;
+    let unsure = 0;
 
-    for (;;) {
-      const ended = await desk.runEnded(record.id, runId, message.sentAt);
+    // One look, then a pause, each time round: every way on goes through the pause at its end.
+    for (; ; await pause(LOOK_MS)) {
+      const ended = await report();
       if (ended !== null) {
         await follow(ended);
         print(ended, facts, format, io);
-        return exited(exitFor(ended));
+        printed = true;
+        if (workedHere) await sayHandedOn(desk, ended, message.sentAt, name, log);
+        return signalled === "SIGTERM" ? EXIT.terminated : exitFor(ended);
       }
+      const lost = failure as { error: unknown } | null;
+      if (lost !== null) throw lost.error;
+      const result = ran as RanHere | null;
+      if (result !== null) {
+        ran = null;
+        running = null;
+        startedHere = false;
+        if (result.kind === "waits") {
+          const why = `dawg dawgs send: ${SENDING.heldBack(result.why)}`;
+          return finish("not-run", why, EXIT.error);
+        }
+        // Another process is at work on this inbox, or took this message: its report comes.
+        if (result.kind === "elsewhere") retryAt = Date.now() + AGAIN_MS;
+      }
+
       const now = await desk.runWaiting(record.id, runId);
       if (now === null) {
-        // Its report may have been written, and its message gone, since the look above.
-        if ((await desk.runEnded(record.id, runId, message.sentAt)) !== null) continue;
-        if (running !== null) {
-          await pause(LOOK_MS);
-          if (signalled === null) continue;
-        }
-        log(`dawg dawgs send: ${SENDING.gone(name)}`);
-        return exited(EXIT.error);
+        // Its report is written before its message goes, so the next look finds it, if there is one.
+        missing += 1;
+        if (missing < MISSING_LOOKS || running !== null) continue;
+        return finish("gone", `dawg dawgs send: ${SENDING.gone(name)}`, EXIT.error);
       }
+      missing = 0;
       // A run here holds its own inbox, which the files alone do not tell from nobody.
-      const mine = running !== null && now.run.sessionId !== null && now.run.status === "queued";
+      const mine = startedHere && now.run.sessionId !== null && now.run.status === "queued";
       await follow(mine ? { ...now.run, status: "working" } : now.run);
-      if (running === null && now.needs !== null && now.needs !== needed) {
+      if (!startedHere && now.needs !== null && now.needs !== needed) {
         log(SENDING.needsYou(name, now.needs));
       }
       needed = now.needs;
+      const host = await desk.host();
 
       if (signalled !== null) {
-        // A run here, or a message nobody has taken yet when nobody else will: it stops.
-        const stopped = here !== null && (await here.engine.runner.stop(record.id, runId));
-        if (stopped || running !== null) {
-          await Promise.race([running, new Promise((resolve) => setTimeout(resolve, LOOK_MS))]);
+        if (startedHere) {
+          // Its report comes next, as stopped.
+          await here?.engine.runner.stop(record.id, runId);
           continue;
         }
-        log(SENDING.leftWaiting(name, runId));
-        return exited(EXIT.interrupted);
+        if (host !== null) {
+          return finish("left", SENDING.leftWaiting(name, runId), EXIT.interrupted);
+        }
+        const back = await desk.inbox.takeBack(record.id, runId);
+        if (back === "taken") {
+          return finish("taken-back", SENDING.takenBack(name), EXIT.interrupted);
+        }
+        if (back === "started") {
+          if ((await report()) !== null || startedHere) continue;
+          const held = (await desk.inbox.holder(record.id)) !== null;
+          const why = held ? SENDING.leftWaiting(name, runId) : SENDING.leftStarted(name, runId);
+          return finish("left", why, EXIT.interrupted);
+        }
+        unsure += 1;
+        if (unsure < UNSURE_LOOKS) continue;
+        return finish("left", SENDING.leftInInbox(name, runId), EXIT.interrupted);
       }
+      if (running !== null) continue;
 
-      if (running === null) {
-        host = await desk.host();
-        if (host !== null) hostSeen = Date.now();
-        const gone =
-          host === null &&
-          (hostSeen === null || Date.now() - hostSeen > (input.hostGoneMs ?? HOST_GONE_MS));
-        if (gone && Date.now() >= retryAt) {
-          if (here === null) {
-            log(SENDING.hostGone);
-            try {
-              here = await startHere(options, io);
-            } catch (error) {
-              // No model can start here: the message stays where it is.
-              if (!(error instanceof RunError)) throw error;
-              log(`dawg dawgs send: ${SENDING.heldBack(error.message.replace(/\.$/, ""))}`);
-              return exited(error.exitCode);
-            }
-            log(SENDING.worksHere(name));
-          }
-          running = here.engine.runner.runOne(record.id, runId);
-          void running.catch(() => {}).then(() => wake());
-        } else if (now.run.status === "queued" && Date.now() >= whyAt) {
-          // Still there: why, when it is not just its turn to come.
-          whyAt = Date.now() + WHY_MS;
-          const stored = await desk.store.get(record.id).catch(() => null);
-          const why = stored === null ? null : await desk.startsWhen(stored.record);
-          let words = why === null || why.kind.endsWith("host") ? "" : startsText(name, why);
-          if (words === "" && !roomLooked && Date.now() - started > ROOM_MS && stored !== null) {
-            roomLooked = true;
-            words = (await desk.noRoom(stored.record)) ?? "";
-          }
-          if (words !== "" && words !== said) log(SENDING.stillWaits(name, words));
-          if (words !== "") said = words;
-        }
+      if (host !== null) {
+        hostSeen = Date.now();
+        if (saidHost !== host.pid) log(SENDING.waitsForHost(name, host.pid));
+        saidHost = host.pid;
       }
-      if (running !== null) {
-        const ran = await Promise.race([running, pause(LOOK_MS).then(() => null)]);
-        if (ran === null || ran.kind === "ended") continue;
-        running = null;
-        if (ran.kind === "waits") {
-          log(`dawg dawgs send: ${SENDING.heldBack(ran.why)}`);
-          return exited(EXIT.error);
+      const gone =
+        host === null &&
+        (hostSeen === null || Date.now() - hostSeen > (input.hostGoneMs ?? HOST_GONE_MS));
+      if (gone && Date.now() >= retryAt) {
+        if (here === null) {
+          log(SENDING.hostGone);
+          try {
+            here = await start(options, io);
+          } catch (error) {
+            // No model can start here: the message stays where it is.
+            if (!(error instanceof RunError)) throw error;
+            const why = `dawg dawgs send: ${SENDING.heldBack(error.message.replace(/\.$/, ""))}`;
+            return finish("not-run", why, error.exitCode);
+          }
         }
-        // Another process is at work on this inbox, or took this message: its report comes.
-        retryAt = Date.now() + AGAIN_MS;
+        if (signalled === null) runHere(here.engine);
+      } else if (result?.kind === "elsewhere" && !saidOther && now.run.sessionId === null) {
+        saidOther = true;
+        log(SENDING.waitsForOther(name));
+      } else if (now.run.status === "queued" && Date.now() >= whyAt) {
+        // Still there: why, when it is not just its turn to come.
+        whyAt = Date.now() + WHY_MS;
+        const stored = await desk.store.get(record.id).catch(() => null);
+        const why = stored === null ? null : await desk.startsWhen(stored.record);
+        let words = why === null || why.kind.endsWith("host") ? "" : startsText(name, why);
+        if (words === "" && !roomLooked && Date.now() - started > ROOM_MS && stored !== null) {
+          roomLooked = true;
+          words = (await desk.noRoom(stored.record)) ?? "";
+        }
+        if (words !== "" && words !== said) log(SENDING.stillWaits(name, words));
+        if (words !== "") said = words;
       }
-      await pause(LOOK_MS);
     }
+  } catch (error) {
+    value("failed", error instanceof Error ? error.message : String(error));
+    throw error;
   } finally {
     await here?.close();
     offHangup?.();
     stopSignals();
+  }
+}
+
+/**
+ * Review: work a run here handed to a teammate without waiting stays in the teammate's inbox: this
+ * process runs its one message alone. Said, unless somebody runs the dawgs' work now.
+ */
+async function sayHandedOn(
+  desk: DawgDesk,
+  run: DawgRunInfo,
+  since: number,
+  name: string,
+  log: (line: string) => void,
+): Promise<void> {
+  if (run.sessionId === null || (await desk.host()) !== null) return;
+  for (const teammate of await desk.handedOn(run.sessionId, since)) {
+    log(SENDING.handedOn(visibleLine(teammate.name, 80), name));
   }
 }
 
@@ -343,27 +473,44 @@ function note(facts: Facts, { event, payload }: StoredEvent): void {
 
 /** The report in the chosen format. */
 function print(run: DawgRunInfo, facts: Facts, format: OutputFormat, io: Io): void {
-  const { report } = run;
-  const { end, usage, denials } = facts;
-  const outcome = report?.outcome ?? "failed";
-  const done = outcome === "finished" || outcome === "needs-you";
-  // The whole of what it said last: a report keeps the first 8,000 characters.
-  const answer = end?.finalText ?? report?.answer ?? "";
-  if (format === "text") {
-    if (answer.trim() !== "") io.stdout.write(`${visibleText(answer.trimEnd())}\n`);
-    for (const line of reportLines(run)) io.stderr.write(`${line}\n`);
+  if (format !== "text") {
+    io.stdout.write(`${jsonText(resultOf(run, facts, format, { wait: "report" }), 0)}\n`);
     return;
   }
-  const durationMs =
-    run.startedAt === null || run.endedAt === null ? 0 : Math.max(0, run.endedAt - run.startedAt);
+  // The whole of what it said last: a report keeps the first 8,000 characters.
+  const answer = facts.end?.finalText ?? run.report?.answer ?? "";
+  if (answer.trim() !== "") io.stdout.write(`${visibleText(answer.trimEnd())}\n`);
+  for (const line of reportLines(run)) printer(io.stderr)(line);
+}
+
+/**
+ * The result as `-p` shapes it, with how the run ended, the run itself and how the wait ended. With
+ * no report, the run is as it stands: null when nothing was sent.
+ */
+function resultOf(
+  run: DawgRunInfo | null,
+  facts: Facts,
+  format: "json" | "stream-json",
+  how: { wait: WaitEnd; why?: string; stopped?: boolean },
+): Record<string, unknown> {
+  const { end, usage, denials } = facts;
+  const report = run?.report ?? null;
+  const outcome = report?.outcome ?? null;
+  const done = outcome === "finished" || outcome === "needs-you";
   const atTurnLimit = report?.limit === "requestsPerRun";
+  const answer = report === null ? "" : (end?.finalText ?? report.answer ?? "");
+  const why = how.why ?? report?.why ?? null;
+  const startedAt = run?.startedAt ?? null;
+  const endedAt = run?.endedAt ?? null;
+  const durationMs = startedAt === null || endedAt === null ? 0 : Math.max(0, endedAt - startedAt);
+  const theirs = { outcome, limit: report?.limit ?? null, run, wait: how.wait };
   if (format === "stream-json") {
     const zero = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
     const result = resultLine({
-      sessionId: run.sessionId ?? "",
+      sessionId: run?.sessionId ?? "",
       end: done || atTurnLimit ? end : null,
       output: done ? answer : null,
-      failure: done || atTurnLimit ? null : (report?.why ?? SENDING.noReason),
+      failure: done || atTurnLimit ? null : (why ?? SENDING.noReason),
       model: null,
       contextWindow: usage?.contextWindow ?? 0,
       before: zero,
@@ -372,32 +519,29 @@ function print(run: DawgRunInfo, facts: Facts, format: OutputFormat, io: Io): vo
       denials,
       maxTurns: null,
     });
-    io.stdout.write(`${jsonText({ ...result, outcome, limit: report?.limit ?? null, run }, 0)}\n`);
-    return;
+    return { ...result, ...theirs };
   }
   const stopReason = done
     ? "completed"
     : atTurnLimit
       ? "turn_limit"
-      : outcome === "failed"
-        ? "error"
-        : "interrupted";
-  const result = {
+      : outcome === "limit" || outcome === "stopped" || how.stopped === true
+        ? "interrupted"
+        : "error";
+  return {
     type: "result",
     subtype: subtypeFor(stopReason, undefined),
     result: answer,
     stopReason,
     isError: !done,
     error: end?.error ?? null,
-    sessionId: run.sessionId,
+    sessionId: run?.sessionId ?? null,
     turnId: end?.turnId ?? null,
     numRequests: usage?.totals.requests ?? 0,
     durationMs,
     usage,
-    // What a dawg's run has beside a `-p` run: how it ended, and its whole report.
-    outcome,
-    limit: report?.limit ?? null,
-    run,
+    ...theirs,
+    // Why there is no report, or why the run ended as it did.
+    why,
   };
-  io.stdout.write(`${jsonText(result, 0)}\n`);
 }

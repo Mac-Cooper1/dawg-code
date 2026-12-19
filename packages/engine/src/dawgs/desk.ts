@@ -270,6 +270,36 @@ export class DawgDesk {
 
   // The inbox -------------------------------------------------------------------------------------
 
+  /**
+   * Review: who still has work in its inbox that a run handed on without waiting, the run itself or
+   * a teammate it waited for. `since`: when the run's message was sent.
+   */
+  async handedOn(sessionId: string, since: number): Promise<DawgRecord[]> {
+    const { dawgs } = await this.store.list();
+    const sessions = new Set([sessionId]);
+    const of = (run: { from: { sessionId: string } | null }) =>
+      run.from !== null && sessions.has(run.from.sessionId);
+    const lines = await Promise.all(
+      dawgs.map(({ record }) =>
+        this.activity.back(record.id, { more: (line) => line.endedAt >= since }),
+      ),
+    );
+    // The runs of teammates it waited for, as far down as the chain went.
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const line of lines.flat()) {
+        if (line.sessionId === null || sessions.has(line.sessionId) || !of(line.run)) continue;
+        sessions.add(line.sessionId);
+        grew = true;
+      }
+    }
+    const have: DawgRecord[] = [];
+    for (const { record } of dawgs) {
+      if ((await this.inbox.waiting(record.id)).some(({ run }) => of(run))) have.push(record);
+    }
+    return have;
+  }
+
   /** The live process that runs the dawgs' work with nobody there, when there is one. */
   async host(): Promise<{ pid: number; host: string } | null> {
     const file = path.join(this.dataRoot, DAWGS_DIR, HOST_LOCK);

@@ -250,8 +250,9 @@ with them. Making or deleting one, and group chats, are not in the library.
   whose record cannot be read is left out. `listDawgs({ env })` looks where that environment's
   `DAWG_HOME` (or `HOME`) says, as a query with the same `env` does.
 - `dawg.handle` (`"rex"`, `"@rex"` or the id) runs the query in a new chat of that dawg. With `resume`
-  it is the chat of that id, which must be the dawg's; with `continue`, its latest chat; with
-  `forkSession` too, a copy of either. The dawg remembers across chats as it does anywhere.
+  it is the chat of that id, which must be the dawg's; with `continue`, its latest chat that is not
+  archived, or a new one; with `forkSession` too, a copy of either. The dawg remembers across chats as
+  it does anywhere.
 - **The dawg's own setup holds.** It works in its own home, under its own instructions, grants and
   rules, in its sandbox. `mcpServers`, `strictMcpConfig`, `agents` and `outputFormat` are refused.
   `systemPrompt`, `additionalDirectories`, `allowedTools` (and allow rules in `settings`) and

@@ -12,11 +12,26 @@ import type { DawgRunInfo } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Harness, startHarness } from "./__fixtures__/harness.ts";
 import { runInProcess, startInProcess } from "./__fixtures__/in-process.ts";
+import { parseArgs } from "./args.ts";
+import { type Here, sendAndWait, type WaitInput } from "./dawgs-wait.ts";
 import { EXIT } from "./exit-codes.ts";
 
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 60_000 });
 
 const HOST = fileURLToPath(new URL("./__fixtures__/dawg-host.ts", import.meta.url));
+
+/** Waits with an engine of the test's own making, in this process. */
+function startWait(more: Pick<WaitInput, "start" | "options">) {
+  return startInProcess(h, [], "", (io) =>
+    sendAndWait({ desk, record: rex, message: "Work.", format: "text", ...more }, io),
+  );
+}
+
+function parsedOptions() {
+  const parsed = parseArgs([]);
+  if (parsed.kind !== "options") throw new Error("no options");
+  return parsed.options;
+}
 
 /** What moves the cursor, changes a colour, reorders text or hides in it. */
 const HIDDEN = /(?!\n)[\p{Cc}\p{Cf}]/u;
@@ -279,6 +294,17 @@ describe("a message that cannot run now", () => {
     const paused = await send();
     expect(paused).toMatchObject({ code: EXIT.error, stdout: "" });
     expect(paused.stderr).toContain("Nothing was sent. Rex is paused");
+    // In JSON there is one value all the same.
+    const asJson = await runInProcess(h, ["dawgs", "send", "rex", "Work.", "--wait", "--json"]);
+    expect(asJson.code).toBe(EXIT.error);
+    expect(JSON.parse(asJson.stdout)).toMatchObject({
+      type: "result",
+      isError: true,
+      outcome: null,
+      run: null,
+      wait: "not-sent",
+      why: expect.stringContaining("Rex is paused"),
+    });
     await desk.store.update(rex.id, { paused: false });
     await desk.store.setSettings({ pauseAll: true });
     expect((await send()).stderr).toContain("Nothing was sent. All dawgs are paused");
@@ -286,6 +312,12 @@ describe("a message that cannot run now", () => {
     // No model to run it with: bad usage, as `dawg -p` says it.
     h.env.DAWG_ENDPOINT = "";
     expect((await send()).code).toBe(EXIT.usage);
+    const none = ["dawgs", "send", "rex", "Work.", "--wait", "--output-format", "stream-json"];
+    const noModel = await runInProcess(h, none);
+    expect(noModel.code).toBe(EXIT.usage);
+    expect(lines(noModel.stdout)).toMatchObject([
+      { type: "result", is_error: true, run: null, wait: "not-sent" },
+    ]);
     expect(await desk.runs(rex.id)).toEqual([]);
     // Nor with a format that is none, or the format with nothing to wait for.
     for (const more of [
@@ -297,6 +329,185 @@ describe("a message that cannot run now", () => {
     }
     expect(await desk.runs(rex.id)).toEqual([]);
   });
+});
+
+/** A terminal at work for Rex, in a process of its own, until its model answers. */
+async function atWork() {
+  h.mock.addReplies(text("First.", { pacing: { firstEventDelayMs: 8000 } }));
+  const first = h.spawn(["dawgs", "send", "rex", "First.", "--wait"]);
+  await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 60_000);
+  return first;
+}
+
+describe("a second terminal (review)", () => {
+  it("says it waits for the first, and works on its message once that ends", async () => {
+    await start();
+    const first = await atWork();
+    const second = startInProcess(h, ["dawgs", "send", "rex", "Second.", "--wait"]);
+    await vi.waitFor(() => expect(second.stderr()).toContain("in another terminal"), 30_000);
+    expect(second.stderr()).not.toContain("works on it here");
+    h.mock.addReplies(text("Second, done."));
+    expect((await first.exited).code).toBe(EXIT.ok);
+    expect(await second.done, second.stderr()).toBe(EXIT.ok);
+    expect(second.stdout()).toBe("Second, done.\n");
+    expect(second.stderr()).toContain("Rex works on it here. Ctrl-C stops it.");
+    expect(h.mock.chatRequests).toHaveLength(2);
+  });
+
+  it("takes its message back at Ctrl-C, and says so", async () => {
+    await start();
+    const first = await atWork();
+    const args = ["dawgs", "send", "rex", "Second.", "--wait", "--json"];
+    const second = startInProcess(h, args);
+    await vi.waitFor(() => expect(second.stderr()).toContain("in another terminal"), 30_000);
+    expect(await desk.inbox.waiting(rex.id)).toHaveLength(2);
+    second.signal("SIGINT");
+    expect(await second.done).toBe(EXIT.interrupted);
+    expect(second.stderr()).toContain("took the message back: Rex had not started on it");
+    expect(second.stderr()).not.toContain("The run goes on");
+    expect(JSON.parse(second.stdout())).toMatchObject({
+      stopReason: "interrupted",
+      outcome: null,
+      wait: "taken-back",
+      run: { asked: "Second.", status: "queued" },
+    });
+    // The first goes on, and nothing of the second is left for anybody.
+    expect((await desk.inbox.waiting(rex.id)).map(({ message }) => message)).toEqual(["First."]);
+    expect(await first.exited).toMatchObject({ code: EXIT.ok, stdout: "First.\n" });
+    expect((await desk.runs(rex.id)).map(({ asked }) => asked)).toEqual(["First."]);
+    expect(h.mock.chatRequests).toHaveLength(1);
+  });
+});
+
+describe("Ctrl-C before anything has begun (review)", () => {
+  /** An engine whose one run never takes the inbox: what `runOne` answers is the test's. */
+  const pretend = (runOne: () => Promise<unknown>) => async () =>
+    ({
+      engine: { runner: { runOne, stop: async () => false } },
+      close: async () => {},
+    }) as unknown as Here;
+  const options = parsedOptions();
+
+  it("takes the message back while the dawg's home is still being measured", async () => {
+    await start();
+    const run = startWait({ start: pretend(() => new Promise(() => {})), options });
+    await vi.waitFor(async () => expect(await desk.inbox.waiting(rex.id)).toHaveLength(1));
+    run.signal("SIGINT");
+    expect(await run.done).toBe(EXIT.interrupted);
+    expect(run.stderr()).toContain("took the message back");
+    expect(await desk.inbox.waiting(rex.id)).toEqual([]);
+    expect(await desk.runs(rex.id)).toEqual([]);
+  });
+
+  it("looks no more often for it, and ends, while another process may be starting it", async () => {
+    await start();
+    let answer = (_: unknown) => {};
+    const tried = new Promise((resolve) => {
+      answer = resolve;
+    });
+    const looks = vi.spyOn(desk, "runEnded");
+    const run = startWait({ start: pretend(() => tried), options });
+    await vi.waitFor(async () => expect(await desk.inbox.waiting(rex.id)).toHaveLength(1));
+    // Somebody has the inbox, and which message they are at cannot be told.
+    const held = await desk.inbox.hold(rex.id);
+    run.signal("SIGINT");
+    // The try that was under way ends just after: it once made every pause end at once.
+    answer({ kind: "elsewhere" });
+    const before = looks.mock.calls.length;
+    const began = Date.now();
+    expect(await run.done).toBe(EXIT.interrupted);
+    const perSecond = (looks.mock.calls.length - before) / ((Date.now() - began) / 1000);
+    expect(perSecond).toBeLessThan(12);
+    expect(run.stderr()).toContain("where another process is at work");
+    await held?.release();
+  });
+});
+
+describe("a dawg-code that has gone (review)", () => {
+  it("leaves a message nobody started to be taken back at Ctrl-C", async () => {
+    await start();
+    await openHost();
+    const scout = await desk.store.create({ name: "Scout", role: "R", description: "Finds." });
+    h.mock.addReplies(text("Never said.", LONG));
+    await desk.inbox.leave(scout.record.id, "Work for long.", { cause: "send", from: null });
+    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 30_000);
+    const run = startInProcess(h, ["dawgs", "send", "rex", "Work.", "--wait"]);
+    await vi.waitFor(async () => expect(await desk.inbox.waiting(rex.id)).toHaveLength(1), 30_000);
+    await closeHost("SIGKILL");
+    run.signal("SIGINT");
+    expect(await run.done).toBe(EXIT.interrupted);
+    expect(run.stderr()).toContain("took the message back");
+    expect(await desk.inbox.waiting(rex.id)).toEqual([]);
+  });
+
+  it("is said to have started on it, when it had", async () => {
+    await start();
+    await openHost();
+    h.mock.addReplies(text("Never said.", LONG));
+    const run = startInProcess(h, ["dawgs", "send", "rex", "Work.", "--wait", "--json"]);
+    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 30_000);
+    await closeHost("SIGKILL");
+    run.signal("SIGINT");
+    expect(await run.done).toBe(EXIT.interrupted);
+    expect(run.stderr()).toContain("Rex had started on it, and nothing runs it now");
+    expect(JSON.parse(run.stdout())).toMatchObject({ wait: "left", outcome: null });
+    expect(await desk.inbox.waiting(rex.id)).toHaveLength(1);
+  });
+});
+
+it("says when a run here left work for a teammate that nobody runs (review)", async () => {
+  await start();
+  const scout = await desk.store.create({ name: "Scout", role: "R", description: "Finds." });
+  const id = scout.record.id;
+  await desk.store.confine(rex.id, ({ grants }) => ({ grants: { ...grants, dawgs: [id] } }));
+  const hand = () =>
+    h.mock.addReplies(
+      toolCall("DawgSend", { to: "scout", message: "Look.", wait: false }),
+      text("Handed over."),
+    );
+  hand();
+  const out = await runInProcess(h, ["dawgs", "send", "rex", "Have Scout look.", "--wait"]);
+  expect(out).toMatchObject({ code: EXIT.ok, stdout: "Handed over.\n" });
+  expect(out.stderr).toContain(
+    "Scout has work from Rex waiting in its inbox. It runs when dawg-code or dawg dawgs host next",
+  );
+  expect(await desk.inbox.waiting(id)).toHaveLength(1);
+  // Where somebody runs their work, there is nothing to say.
+  await desk.inbox.takeBack(id, (await desk.inbox.waiting(id))[0]?.id ?? "");
+  await openHost();
+  h.mock.addLane("scout", {
+    match: { system: "(@scout). Your role" },
+    replies: [text("Looked.")],
+  });
+  hand();
+  const hosted = await runInProcess(h, ["dawgs", "send", "rex", "Have Scout look.", "--wait"]);
+  expect(hosted.code, hosted.stderr).toBe(EXIT.ok);
+  expect(hosted.stderr).not.toContain("waiting in its inbox");
+});
+
+it("prints a value for a message that is gone, or may not run here after all (review)", async () => {
+  await start();
+  const args = ["dawgs", "send", "rex", "Work.", "--wait", "--json"];
+  await openHost();
+  h.mock.addReplies(text("Never said.", LONG));
+  const scout = await desk.store.create({ name: "Scout", role: "R", description: "Finds." });
+  await desk.inbox.leave(scout.record.id, "Work for long.", { cause: "send", from: null });
+  await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 30_000);
+  const gone = startInProcess(h, args);
+  await vi.waitFor(async () => expect(await desk.inbox.waiting(rex.id)).toHaveLength(1), 30_000);
+  const [message] = await desk.inbox.waiting(rex.id);
+  await desk.inbox.takeBack(rex.id, message?.id ?? "");
+  expect(await gone.done).toBe(EXIT.error);
+  expect(JSON.parse(gone.stdout())).toMatchObject({ wait: "gone", run: { runId: message?.id } });
+
+  const held = startInProcess(h, args);
+  await vi.waitFor(async () => expect(await desk.inbox.waiting(rex.id)).toHaveLength(1), 30_000);
+  await desk.store.update(rex.id, { paused: true });
+  await closeHost("SIGKILL");
+  expect(await held.done).toBe(EXIT.error);
+  expect(JSON.parse(held.stdout())).toMatchObject({ wait: "not-run", isError: true });
+  expect(held.stderr()).toContain("It did not run: Rex is paused");
+  expect(await desk.inbox.waiting(rex.id)).toHaveLength(1);
 });
 
 it("runs the message here when the dawg-code that would have run it closes first", async () => {

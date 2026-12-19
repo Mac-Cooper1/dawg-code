@@ -29,6 +29,7 @@ export {
 } from "./record.ts";
 export { DawgRole } from "./role.ts";
 export { DawgRoster, listResult, type RosterListener } from "./roster.ts";
+export type { RanHere } from "./runner.ts";
 export {
   DAWGS_DIR,
   type DawgEdit,

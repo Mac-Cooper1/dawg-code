@@ -852,11 +852,27 @@ export const SENDING = {
   waitsForHost: (name: string, pid: number) =>
     `Left for ${name}. Waiting for its report: dawg-code runs it (process ${pid}). Ctrl-C stops waiting, and the run goes on.`,
   worksHere: (name: string) => `${name} works on it here. Ctrl-C stops it.`,
+  /** Review: another terminal is at work for this dawg; its message comes after. */
+  waitsForOther: (name: string) =>
+    `${name} is at work on something else in another terminal. This waits for that to end. Ctrl-C takes the message back.`,
   needsYou: (name: string, what: string) =>
     `${name} needs you: ${what}. Answer it in dawg-code, under ${name}'s Activity.`,
   hostGone: "The dawg-code that ran it has closed.",
   leftWaiting: (name: string, runId: string) =>
     `Stopped waiting. The run goes on, and its report will be in ${name}'s activity: dawg dawgs log ${runId}`,
+  /** Review: nobody had started it, so it goes no further. */
+  takenBack: (name: string) =>
+    `Stopped waiting, and took the message back: ${name} had not started on it.`,
+  /** It had started, and whoever ran it is gone. */
+  leftStarted: (name: string, runId: string) =>
+    `Stopped waiting. ${name} had started on it, and nothing runs it now: it goes on when dawg-code or dawg dawgs host next runs the dawgs' work. Its report: dawg dawgs log ${runId}`,
+  /** Another process has the inbox, and what it is at could not be told. */
+  leftInInbox: (name: string, runId: string) =>
+    `Stopped waiting. The message is in ${name}'s inbox, where another process is at work. Its report, if it runs: dawg dawgs log ${runId}`,
+  interrupted: "Nothing was sent: it was stopped first.",
+  /** Review: work a run here left for a teammate, with nothing running to take it. */
+  handedOn: (teammate: string, name: string) =>
+    `${teammate} has work from ${name} waiting in its inbox. It runs when dawg-code or dawg dawgs host next runs the dawgs' work.`,
   stillWaits: (name: string, why: string) => `Still in ${name}'s inbox. ${why}`,
   stopping: "Stopping it (press Ctrl-C again to quit at once)",
   heldBack: (why: string) =>

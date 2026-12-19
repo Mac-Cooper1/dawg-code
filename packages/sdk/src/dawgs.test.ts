@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { DAWG_CORE, DawgDesk } from "@dawg/engine";
+import { createEngine, DAWG_CORE, DawgDesk } from "@dawg/engine";
 import { text, toolCall } from "@dawg/mock-model";
 import type { PermissionMode } from "@dawg/protocol";
 import { afterEach, describe, expect, it } from "vitest";
@@ -90,7 +90,9 @@ describe("listDawgs", () => {
 describe("a query with a dawg's handle", () => {
   it("runs in a new chat of the dawg, in one it resumes, its latest, or a copy", async () => {
     const { rex, scout } = await start({
-      script: [text("One."), text("Two."), text("Three."), text("Four."), text("Five.")],
+      script: ["One.", "Two.", "Three.", "Four.", "Five.", "Six.", "Seven.", "Eight."].map((t) =>
+        text(t),
+      ),
     });
     const first = await ask("Hello", { ...withRex(), systemPrompt: "You are a pirate." });
     expect(first.error).toBeNull();
@@ -118,6 +120,24 @@ describe("a query with a dawg's handle", () => {
     expect(
       (await readdir(folder(rex.id, "chats"))).filter((n) => n.endsWith(".jsonl")),
     ).toHaveLength(3);
+
+    // Review: a chat the person archived is put away: `continue` passes it by, `resume` opens it.
+    const engine = createEngine({
+      storeRoot: h.dawgHome,
+      homeDir: h.home,
+      models: {
+        connect: async () => {
+          throw new Error("No model is asked for here.");
+        },
+      },
+    });
+    for (const archived of [copy, second]) await engine.archiveSession(archived, true);
+    expect(await chat({ ...withRex(), continue: true })).toBe(id);
+    await engine.archiveSession(id, true);
+    await engine.close();
+    const fresh = await chat({ ...withRex(), continue: true });
+    expect([id, second, copy]).not.toContain(fresh);
+    expect(await chat({ ...withRex(), resume: second })).toBe(second);
 
     // Another dawg's chat, no dawg, and a coding session are refused before any request.
     const requests = h.mock.chatRequests.length;

@@ -608,9 +608,12 @@ export class DawgRunner {
    * Nothing else in any inbox is looked at, and no job fires. The inbox's lock is its claim, as ever,
    * so no other process runs it too. It starts under the same limits as any run. Nobody can answer
    * what it asks, here or elsewhere, so each ask is refused at once and its report says which.
+   * `started` is called once the inbox is this process's and the message is being run.
    */
-  async runOne(dawgId: string, runId: string): Promise<RanHere> {
+  async runOne(dawgId: string, runId: string, started: () => void = () => {}): Promise<RanHere> {
     if (this.#closed || this.#held.has(dawgId)) return { kind: "elsewhere" };
+    // Review: no home is walked for an inbox another process is at work on.
+    if ((await this.#inbox.holder(dawgId)) !== null) return { kind: "elsewhere" };
     const { record } = await this.#host.store.get(dawgId);
     const { settings, problem } = await this.#host.store.settings();
     if (problem !== null) return { kind: "waits", why: problem };
@@ -637,6 +640,7 @@ export class DawgRunner {
     }
     const running = this.#begin(dawgId, hold, message, measured, true);
     const held = this.#held.get(dawgId);
+    started();
     // "Pause all" stops it where it is, as a runner that has started does at each look.
     const looking = setInterval(() => {
       void this.#host.store.settings().then(

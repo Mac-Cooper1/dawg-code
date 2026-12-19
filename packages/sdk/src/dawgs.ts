@@ -49,13 +49,16 @@ export function dawgNamed(handle: string, dawgs: readonly Dawg[]): Dawg {
   );
 }
 
-/** The chat a query asks for: the one it resumes, the dawg's latest (`continue`), or a new one. */
+/**
+ * The chat a query asks for: the one it resumes, the dawg's latest (`continue`), or a new one. One
+ * the person archived is put away: only `resume` opens it (review).
+ */
 export function chatChoice(
   options: { resume?: string | undefined; continue?: boolean | undefined },
   chats: readonly SessionSummary[],
 ): DawgChatChoice {
   if (options.resume !== undefined) return { kind: "saved", sessionId: options.resume };
-  const latest = options.continue === true ? chats[0] : undefined;
+  const latest = options.continue === true ? chats.find(({ archived }) => !archived) : undefined;
   return latest === undefined ? { kind: "new" } : { kind: "saved", sessionId: latest.id };
 }
 

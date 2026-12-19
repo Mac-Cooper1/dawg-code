@@ -14,7 +14,7 @@ import {
 } from "@dawg/engine";
 import { type DawgJob, visibleLine } from "@dawg/protocol";
 import { type Ask, jsonText, terminalAsk, UsageError } from "./dawgs.ts";
-import { deskOf, failed, timeText, wordsOf } from "./dawgs-common.ts";
+import { deskOf, failed, printer, timeText, wordsOf } from "./dawgs-common.ts";
 import { EXIT } from "./exit-codes.ts";
 import type { Io } from "./io.ts";
 
@@ -54,10 +54,11 @@ function jobLines(job: DawgJob): string[] {
 }
 
 async function list(desk: DawgDesk, record: DawgRecord, io: Io, json: boolean): Promise<number> {
-  const out = (text: string) => void io.stdout.write(`${text}\n`);
+  const out = printer(io.stdout);
+  const raw = (text: string) => void io.stdout.write(`${text}\n`);
   const { jobs, problem } = await desk.jobList(record.id);
   if (json) {
-    out(jsonText({ jobs, problem }));
+    raw(jsonText({ jobs, problem }));
     return problem === null ? EXIT.ok : EXIT.error;
   }
   if (problem !== null) {
@@ -74,7 +75,8 @@ export async function runDawgsJobs(
   io: Io,
   deps: { ask?: Ask | null } = {},
 ): Promise<number> {
-  const out = (text: string) => void io.stdout.write(`${text}\n`);
+  const out = printer(io.stdout);
+  const raw = (text: string) => void io.stdout.write(`${text}\n`);
   let closeTerminal = () => {};
   try {
     const { words, flags } = wordsOf(argv, { flags: ["--yes"] });
@@ -112,7 +114,7 @@ export async function runDawgsJobs(
     switch (action) {
       case "run": {
         const run = await desk.jobs.runNow(record.id, id);
-        if (json) out(jsonText({ run }));
+        if (json) raw(jsonText({ run }));
         else {
           out(DESK.jobLeft(name, run.runId));
           out(startsText(dawgName, await desk.startsWhen(record)));
@@ -132,7 +134,7 @@ export async function runDawgsJobs(
           }
         }
         await desk.jobs.remove(record.id, id);
-        if (json) out(jsonText({ deleted: { id, name } }));
+        if (json) raw(jsonText({ deleted: { id, name } }));
         else out(DESK.jobDeleted(name));
         await warnWaiting();
         return EXIT.ok;
@@ -140,7 +142,7 @@ export async function runDawgsJobs(
       default: {
         const paused = action === "pause";
         const changed = await desk.jobs.update(record.id, id, { paused });
-        if (json) out(jsonText({ job: await now() }));
+        if (json) raw(jsonText({ job: await now() }));
         else if (paused) out(DESK.jobPaused(name));
         else out(DESK.jobResumed(name, timeText(changed.nextFireAt)));
         if (paused) await warnWaiting();

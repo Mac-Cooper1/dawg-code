@@ -9,7 +9,7 @@
 import { type DawgDesk, DESK, RUNS_HELP, TERMINAL } from "@dawg/engine";
 import { type DawgRunInfo, visibleLine } from "@dawg/protocol";
 import { jsonText, UsageError } from "./dawgs.ts";
-import { block, deskOf, failed, timeText, wordsOf } from "./dawgs-common.ts";
+import { block, deskOf, failed, printer, timeText, wordsOf } from "./dawgs-common.ts";
 import { EXIT } from "./exit-codes.ts";
 import type { Io } from "./io.ts";
 
@@ -137,7 +137,8 @@ function transcriptProblem(run: DawgRunInfo, kind: "missing" | "unreadable" | "n
 }
 
 export async function runDawgsRuns(argv: readonly string[], io: Io): Promise<number> {
-  const out = (text: string) => void io.stdout.write(`${text}\n`);
+  const out = printer(io.stdout);
+  const raw = (text: string) => void io.stdout.write(`${text}\n`);
   try {
     const { words, flags } = wordsOf(argv, {});
     if (flags.has("--help")) {
@@ -151,7 +152,7 @@ export async function runDawgsRuns(argv: readonly string[], io: Io): Promise<num
     const { record } = await desk.usable(handle);
     const runs = await desk.runs(record.id);
     if (flags.has("--json")) {
-      out(jsonText({ runs }));
+      raw(jsonText({ runs }));
       return EXIT.ok;
     }
     if (runs.length === 0) out(DESK.noRuns(visibleLine(record.name)));
@@ -165,7 +166,8 @@ export async function runDawgsRuns(argv: readonly string[], io: Io): Promise<num
 }
 
 export async function runDawgsLog(argv: readonly string[], io: Io): Promise<number> {
-  const out = (text: string) => void io.stdout.write(`${text}\n`);
+  const out = printer(io.stdout);
+  const raw = (text: string) => void io.stdout.write(`${text}\n`);
   try {
     const { words, flags } = wordsOf(argv, {});
     if (flags.has("--help")) {
@@ -186,7 +188,7 @@ export async function runDawgsLog(argv: readonly string[], io: Io): Promise<numb
     if (flags.has("--json")) {
       const { id, name, handle } = dawg;
       const cut = read.kind === "ok" && read.cut;
-      out(
+      raw(
         jsonText({
           dawg: { id, name, handle },
           run,
