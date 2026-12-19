@@ -49,8 +49,9 @@ describe("jobs that start on an event, in the mock engine", () => {
     });
     await h.advance(10_000);
     const { events } = await peer.request("session.replay", { sessionId, afterSeq: 0 });
-    const { request } = events.findLast((e) => e.event === "permission.requested")
-      ?.payload as unknown as { request: PermissionRequest };
+    const asked = events.findLast((e) => e.event === "permission.requested");
+    if (asked === undefined) throw new Error("no card");
+    const { request } = asked.payload as unknown as { request: PermissionRequest };
     expect(request.dawgJob).toMatchObject({ cron: "", firstAt: 0, trigger: { kind } });
     expect(request.title).toBe(`Moose wants to run this ${request.dawgJob?.schedule}`);
     await peer.request("permission.respond", {
