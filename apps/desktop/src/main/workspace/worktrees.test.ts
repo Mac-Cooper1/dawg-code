@@ -1,4 +1,4 @@
-import { readFile, realpath, stat } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceService } from "./service.ts";
@@ -46,6 +46,19 @@ describe("branches", () => {
 });
 
 describe("create", () => {
+  it("writes through no link at the repository's exclude file, and is kept out all the same", async () => {
+    const { repo, worktrees } = await setup();
+    const elsewhere = path.join(await makeTempDir("dawg-elsewhere-"), "theirs.txt");
+    await writeFile(elsewhere, "theirs\n");
+    const exclude = path.join(repo.dir, ".git", "info", "exclude");
+    await mkdir(path.dirname(exclude), { recursive: true });
+    await rm(exclude, { force: true });
+    await symlink(elsewhere, exclude);
+    await worktrees.create({ projectDir: repo.dir, name: "one", base: "main" });
+    expect(await readFile(elsewhere, "utf8")).toBe("theirs\n");
+    expect(repo.git("status", "--porcelain")).toBe("");
+  });
+
   it("makes a worktree on a new branch, keeps it out of git and copies .worktreeinclude files", async () => {
     const { repo, worktrees, store } = await setup({
       ".gitignore": ".env\nnode_modules/\n*.local\n",

@@ -77,6 +77,12 @@ export interface CreateSessionOptions {
   title?: string | null;
   /** Added (Phase 6): the dawg it belongs to. */
   dawg?: SessionDawg;
+  /**
+   * Added (Phase 6, milestone 14, review): its id, chosen beforehand (`newSessionId`), for a run
+   * whose row names its session before it starts. One that is no id's shape is refused, and one
+   * taken fails, as its file is there.
+   */
+  id?: string;
   /** Initial state, written as the first `state` record when any is given. */
   initialState?: StateChanges;
   /**
@@ -158,7 +164,10 @@ export class SessionStore {
     const cwd = path.resolve(options.cwd);
     const projectDir = await this.#at(cwd, true);
     await mkdir(sessionsDir(projectDir), { recursive: true });
-    const id = this.#newId();
+    if (options.id !== undefined && !CHOSEN_ID.test(options.id)) {
+      throw new SessionStoreError("invalid-argument", "That is not a session's id.");
+    }
+    const id = options.id ?? this.#newId();
     const paths = sessionPaths(projectDir, id);
     const lock = await acquireLock(paths.lock, `Session ${id}`);
     try {
@@ -471,6 +480,8 @@ export class SessionStore {
 
 /** In the folder of a deleted session kept for its forks: `{ v: 1, forkedFrom }`. */
 const DELETED_MARKER = "deleted.json";
+/** Phase 6, milestone 14 (review): what an id chosen beforehand looks like. */
+const CHOSEN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
 /**
  * Folders of deleted sessions kept for their forks, with each one's parent: those with a readable

@@ -3,6 +3,7 @@
  * dawg's folders. A dawg may write `.git` in its home, and git runs what a repository's config names
  * (here `core.fsmonitor`) as whoever runs git: the person, were it the app.
  */
+import { existsSync, realpathSync } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -34,7 +35,7 @@ async function plantedHome() {
       () => true,
       () => false,
     );
-  return { dataRoot, home, hasRun };
+  return { dataRoot, home, hasRun, git: repo.git };
 }
 
 function service(dataRoot: string, guarded: boolean) {
@@ -59,12 +60,21 @@ async function showPanes(workspace: ReturnType<typeof service>, home: string) {
 }
 
 describe("a dawg's folder", () => {
-  it("runs the repository's command when nothing guards it: the trap is real", async () => {
+  it("runs the repository's command for the person's own git: the trap is real", async () => {
+    const { hasRun, git } = await plantedHome();
+    git("status", "--porcelain");
+    expect(await hasRun()).toBe(true);
+  });
+
+  it("would run nothing even unguarded: the app's git keeps to its sandbox (review)", async () => {
     const { dataRoot, home, hasRun } = await plantedHome();
     const workspace = service(dataRoot, false);
-    await showPanes(workspace, home);
+    const { changes } = await showPanes(workspace, home);
     workspace.dispose();
-    expect(await hasRun()).toBe(true);
+    expect(await hasRun()).toBe(false);
+    // It still answers.
+    expect(changes).not.toBeInstanceOf(Error);
+    expect((changes as Exclude<typeof changes, Error>).files).toHaveLength(2);
   });
 
   it("is listed without git, has no changes yet, and runs nothing", async () => {
@@ -94,6 +104,23 @@ describe("a dawg's folder", () => {
     expect(test(path.join(dataRoot, "projects"))).toBe(false);
     expect(test(dataRoot)).toBe(false);
   });
+
+  it.skipIf(process.platform !== "darwin" || !existsSync("/System/Volumes/Data"))(
+    "is a dawg's by any name the Mac gives it: the data volume's, another case (milestone 17)",
+    async () => {
+      const { dataRoot, home } = await plantedHome();
+      const test = dawgFolderTest(dataRoot);
+      const real = realpathSync.native(home);
+      for (const name of [
+        path.join("/System/Volumes/Data", real),
+        real.replace("/dawgs/", "/DAWGS/"),
+        path.join("/System/Volumes/Data", real.toUpperCase(), "not-made-yet"),
+      ]) {
+        expect(test(name), name).toBe(true);
+      }
+      expect(test(path.join("/System/Volumes/Data", realpathSync.native(dataRoot)))).toBe(false);
+    },
+  );
 
   it("gets no worktree, and git is never asked about its branches", async () => {
     const { dataRoot, home, hasRun } = await plantedHome();

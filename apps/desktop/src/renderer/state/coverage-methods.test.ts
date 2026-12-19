@@ -235,6 +235,25 @@ async function openReport(actions: AppActions): Promise<void> {
   actions.openRun(REX, "r-000000000001");
 }
 
+/** Milestone 17: a copy of the folder the person chose, made on their yes. */
+async function makeCopy(actions: AppActions): Promise<void> {
+  await actions.chooseDawgRepository(REX);
+  await actions.makeDawgCopy(REX);
+}
+
+/** Milestone 17: one file's changes on the branch Rex's copy of Tally shows. */
+async function openChange(actions: AppActions): Promise<void> {
+  await actions.readDawgWorkspace(REX);
+  await actions.toggleDawgChange(REX, "tally", "src/tally/import/csv.py");
+}
+
+/** Milestone 17: the branch Rex's copy of Tally shows, brought in as it was shown. */
+async function bringBranch(actions: AppActions): Promise<void> {
+  await actions.readDawgWorkspace(REX);
+  actions.askBringDawgBranch(REX, "tally");
+  await actions.bringDawgBranch(REX);
+}
+
 /** Milestone 5: Rex's Memory view, turned to a page. */
 async function openPage(actions: AppActions, page: MemoryPage): Promise<void> {
   actions.openDawg(REX, "memory");
@@ -1204,10 +1223,16 @@ const REACH: Record<MethodName, Reach> = {
       "The window watches the roster instead (dawg.watch answers as dawg.list does); the command line lists it.",
   },
   // Milestone 12: runs with nobody there. The window shows them from milestone 13 (Activity) and
-  // sends them from milestone 14 ("Send to a dawg…"); the command line and the library send now.
+  // sends them from milestone 14 ("Send to a dawg…" in a coding session).
   "dawg.send": {
-    notByTheWindow:
-      "dawg dawgs send leaves messages from a terminal; the window's “Send to a dawg…” is milestone 14's.",
+    wire: [
+      {
+        action: "sendToDawg",
+        setup: team,
+        call: (a) => a.sendToDawg(ID, REX, "Find out how other apps read 03/04."),
+      },
+    ],
+    components: [{ file: "composer/SendToDawg.tsx", action: "sendToDawg" }],
   },
   // Milestone 13: the Activity view lists a dawg's runs when any of its pages shows.
   "dawg.runs": {
@@ -1264,6 +1289,47 @@ const REACH: Record<MethodName, Reach> = {
   "dawg.job.run": {
     wire: [{ action: "runJob", setup: team, call: (a) => a.runJob(REX, "0a1b2c3d") }],
     components: [{ file: "dawgs/JobsView.tsx", action: "runJob" }],
+  },
+  // Milestone 17: a dawg's Workspace view, its copies, and bringing a branch in.
+  "dawg.workspace": {
+    wire: [
+      // Read each time the view comes to show, and again on "Measure again".
+      { action: "openDawg", setup: team, call: async (a) => a.openDawg(REX, "workspace") },
+      { action: "readDawgWorkspace", setup: team, call: (a) => a.readDawgWorkspace(REX) },
+    ],
+    components: [
+      { file: "dawgs/DawgPage.tsx", action: "openDawg" },
+      { file: "dawgs/WorkspaceView.tsx", action: "readDawgWorkspace" },
+    ],
+  },
+  "dawg.clone.make": {
+    wire: [{ action: "makeDawgCopy", setup: team, call: makeCopy }],
+    // The confirm button of the question that "Make a copy of a repository…" opens.
+    components: [{ file: "dawgs/WorkspaceView.tsx", action: "makeDawgCopy" }],
+  },
+  "dawg.clone.branch": {
+    wire: [
+      // The branch each copy shows is read with the view.
+      { action: "readDawgWorkspace", setup: team, call: (a) => a.readDawgWorkspace(REX) },
+      {
+        action: "pickDawgBranch",
+        setup: team,
+        call: (a) => a.pickDawgBranch(REX, "tally", "csv-test-files"),
+      },
+    ],
+    components: [
+      { file: "dawgs/WorkspaceView.tsx", action: "readDawgWorkspace" },
+      { file: "dawgs/CloneCard.tsx", action: "pickDawgBranch" },
+    ],
+  },
+  "dawg.clone.diff": {
+    wire: [{ action: "toggleDawgChange", setup: team, call: openChange }],
+    components: [{ file: "dawgs/CloneCard.tsx", action: "toggleDawgChange" }],
+  },
+  "dawg.clone.bring": {
+    wire: [{ action: "bringDawgBranch", setup: team, call: bringBranch }],
+    // The confirm button of the question that "Bring the branch…" opens.
+    components: [{ file: "dawgs/CloneCard.tsx", action: "bringDawgBranch" }],
   },
   "dawg.watch": {
     internal:
@@ -1673,9 +1739,10 @@ describe("every request is reachable from the UI", () => {
     }
   });
 
-  it("leaves out only the roster's lists, which the window watches instead, and sending (milestone 14)", async () => {
+  it("leaves out only the roster's lists, which the window watches instead (milestones 13 and 14)", async () => {
     const unused = Object.entries(REACH).filter(([, reach]) => "notByTheWindow" in reach);
-    expect(unused.map(([method]) => method)).toEqual(["dawg.list", "dawg.send", "dawg.group.list"]);
+    // Milestone 13 reads and stops runs in Activity; milestone 14 sends them.
+    expect(unused.map(([method]) => method)).toEqual(["dawg.list", "dawg.group.list"]);
     const { engine, store } = await started(withRelease);
     expect(engine.callsOf("dawg.list")).toEqual([]);
     expect(engine.callsOf("dawg.group.list")).toEqual([]);

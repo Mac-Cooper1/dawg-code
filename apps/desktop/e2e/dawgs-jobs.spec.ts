@@ -18,6 +18,7 @@ import {
   test,
 } from "@playwright/test";
 import type { PreloadApi, ResolvedTheme } from "../src/shared/bridge.ts";
+import { closeUnasked } from "./quit.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const shotDir =
@@ -70,7 +71,8 @@ async function launch(theme: ResolvedTheme): Promise<void> {
 }
 
 async function quit(): Promise<void> {
-  await app?.close();
+  // Jobs are set and Rex works: quitting would ask first (milestone 16), and nobody answers here.
+  await closeUnasked(app);
   app = null;
   await rm(dawgHome, { recursive: true, force: true });
 }

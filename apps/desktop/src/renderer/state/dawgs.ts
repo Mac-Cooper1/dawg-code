@@ -45,14 +45,15 @@ import {
 } from "./dawg-groups.ts";
 import { type JobsState, NO_JOBS } from "./dawg-jobs.ts";
 import { type MemoryState, NO_MEMORY, withoutDawg } from "./dawg-memory.ts";
+import { NO_WORKSPACES, type WorkspaceState, withoutWorkspace } from "./dawg-workspace.ts";
 import type { Layout } from "./types.ts";
 
 // ---------------------------------------------------------------------------------------------
 // Where the tab is
 // ---------------------------------------------------------------------------------------------
 
-export const DAWG_PAGES = ["chat", "activity", "jobs", "memory", "about"] as const;
-/** The views of a dawg's page. Milestone 13: Activity; 15: Jobs; Workspace comes with its own. */
+export const DAWG_PAGES = ["chat", "activity", "jobs", "workspace", "memory", "about"] as const;
+/** The views of a dawg's page. Milestone 13: Activity; milestone 15: Jobs; milestone 17: Workspace. */
 export type DawgPage = (typeof DAWG_PAGES)[number];
 
 export type DawgPlace =
@@ -369,6 +370,8 @@ export interface DawgsState {
    * each by its id, for the Activity view (milestone 13) to begin from.
    */
   runs: Readonly<Record<string, Readonly<Record<string, DawgRunInfo>>>>;
+  /** Milestone 17: what each dawg's Workspace view has read, and the person's acts there. */
+  workspace: WorkspaceState;
   /** Milestone 13: the Activity view: which runs were listed, the one shown, transcripts. */
   activity: ActivityState;
   /** Milestone 15: the Jobs view: each dawg's jobs, as last read. */
@@ -398,12 +401,14 @@ export const NO_DAWGS: DawgsState = {
   servers: null,
   groups: NO_GROUPS,
   runs: {},
+  workspace: NO_WORKSPACES,
   // As dawg-activity.ts's `NO_ACTIVITY`, which this module cannot import: it reads the reducer.
   activity: {
     listed: {},
     open: {},
     transcripts: {},
     pauseAll: null,
+    onBattery: false,
     settingsProblem: null,
     defaults: null,
   },
@@ -462,6 +467,7 @@ function forget(state: DawgsState, id: string): DawgsState {
     forGood: state.forGood === id ? null : state.forGood,
     memory: withoutDawg(state.memory, id),
     runs: without(state.runs, id),
+    workspace: withoutWorkspace(state.workspace, id),
     activity: {
       ...state.activity,
       listed: without(state.activity.listed, id),

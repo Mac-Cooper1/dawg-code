@@ -22,6 +22,8 @@ const IN_A_DAWG = [
   "activity.jsonl",
   // Milestone 13: which reports the person has read.
   "activity-read.json",
+  // Milestone 17: where its copies came from, and so where a branch is brought.
+  "clones.json",
 ];
 /**
  * Milestone 5: what changed in its memory, kept so the dawg cannot forge, hide or undo it.
@@ -30,6 +32,8 @@ const IN_A_DAWG = [
 const KEPT_FOLDERS = ["memory-changes", "inbox"];
 // Milestone 18: and which watch commands run, so none can hide what it leaves running.
 const BESIDE_THEM = ["ABOUT.md", "host.lock", "settings.json", "watching.json"];
+/** Milestone 14 (second look): the records of chains of handoffs, which no dawg may give more. */
+const CHAINS = "chains";
 /** Far more dawgs and group chats than there can be. */
 const MAX_FOLDERS = 200;
 
@@ -62,13 +66,16 @@ export function dawgWriteEntries(
   const inside = workingDirectories.some((working) => realOr(working).startsWith(`${dir}/`));
   if (!inside) return [literal(dir)];
   const groups = path.join(dir, "groups");
+  const chains = path.join(dir, CHAINS);
   return [
     ...BESIDE_THEM.map((name) => literal(path.join(dir, name))),
+    literal(chains),
+    path.join(chains, "**"),
     ...folders(dir)
-      .filter((id) => id !== "groups")
+      .filter((id) => id !== "groups" && id !== CHAINS)
       .flatMap((id) => IN_A_DAWG.map((name) => literal(path.join(dir, id, name)))),
     ...folders(dir)
-      .filter((id) => id !== "groups")
+      .filter((id) => id !== "groups" && id !== CHAINS)
       .flatMap((id) =>
         KEPT_FOLDERS.flatMap((name) => {
           const kept = path.join(dir, id, name);

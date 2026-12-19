@@ -6,6 +6,7 @@
  */
 import { act, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { AWAY_WORDS } from "../../shared/away-words.ts";
 import { DAWG_NOTICE_WORDS } from "../../shared/dawg-notices.ts";
 import { GROUP_WORDS } from "./group-words.ts";
 import { HANDOFF_WORDS } from "./handoff-words.ts";
@@ -68,6 +69,19 @@ describe("the words of the Dawgs tab", () => {
       ...allWords(DAWG_NOTICE_WORDS),
       // Milestone 8: the words of group chats.
       ...allWords(GROUP_WORDS),
+      // Milestone 16: the menu bar item, the Quit question, Background work and the offer.
+      ...allWords({
+        ...AWAY_WORDS,
+        quitText: AWAY_WORDS.quitText({
+          completely: false,
+          working: ["Rex"],
+          waiting: ["Scout", "Moose"],
+          messages: 2,
+          scheduled: ["Rex"],
+          jobs: 2,
+          unsure: false,
+        }),
+      }),
       // Milestone 15: jobs, and the card that makes one.
       ...allWords(JOB_WORDS),
     ];

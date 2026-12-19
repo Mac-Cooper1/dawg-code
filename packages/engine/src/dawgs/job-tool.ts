@@ -204,7 +204,10 @@ export const jobCreateTool: ToolDefinition<JobCreateInput> = {
     const shown = request.dawgJob;
     if (shown === undefined) return text(JOBS.notHere, true);
     if (response.behavior === "deny") {
-      return text(JOBS.saidNo(response.message?.trim() ?? ""));
+      const said = response.message?.trim() ?? "";
+      // Milestone 14's: a client that is not the person's refused it, so they were not asked.
+      if (response.unasked === true) return text(JOBS.unasked(said, shown.replaces !== null));
+      return text(JOBS.saidNo(said));
     }
     try {
       const name = answeredName(shown, response);

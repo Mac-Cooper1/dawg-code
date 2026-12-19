@@ -92,3 +92,66 @@ export const HANDOFF_WORDS = {
     "Each dawg works in a sandbox on your own macOS account. It is a fence, not a separate computer: your MCP servers and hooks run outside it.",
   loading: "Loading…",
 } as const;
+
+/** The start of a text, cut after a word, with an ellipsis where it was cut. */
+function shortened(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:]+$/, "")}…`;
+}
+
+const clock = (time: number) => {
+  const at = new Date(time);
+  return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+};
+
+/**
+ * Milestone 14: work handed over without waiting, from the approved mockup: the row of a handoff
+ * that did not wait, the line a report wakes, and "Send to a dawg…" in a coding session.
+ */
+export const NO_WAIT_WORDS = {
+  // The row in a dawg's chat. ------------------------------------------------------------------------
+  withoutWaiting: ", without waiting",
+  sentAt: (time: number) => `Sent ${clock(time)}`,
+  reportAt: (time: number) => `Report at ${clock(time)}`,
+  inInbox: "In its inbox",
+  inboxLine: (name: string, ahead: number) =>
+    ahead === 0
+      ? `In ${name}’s inbox. It starts when the model has room.`
+      : `In ${name}’s inbox, behind ${ahead === 1 ? "one message" : `${ahead} messages`}. It starts when ${name} is free.`,
+  /** The line of the turn a report woke, in the chat of the dawg that handed the work over. */
+  woke: (name: string, time: number, sender: string) =>
+    `${name}’s report came at ${clock(time)}, and ${sender} was told.`,
+
+  // "Send to a dawg…" in a coding session. ---------------------------------------------------------
+  command: "Send to a dawg…",
+  more: "More ways to send",
+  heading: "Send to a dawg",
+  which: "Which dawg",
+  says: (name: string) =>
+    `${name} gets these words as a message from you, and nothing else of this session. It works on them alone, in its own folder, and this session does not wait. The report comes to ${name}’s Activity.`,
+  paused: (name: string) =>
+    `${name} is paused. The message waits in its inbox until you resume it.`,
+  allPaused: "All dawgs are paused. The message waits in the inbox until you resume them.",
+  send: (name: string) => `Send to ${name}`,
+  sendNone: "Send",
+  cancel: "Cancel",
+  noDawgs: "There are no dawgs yet. Make one on the Dawgs side.",
+  nothingToSend: "Write the message first: the composer is empty.",
+  /** A dawg whose messages wait for tomorrow, at a day's limit. */
+  atDayLimit: "Tomorrow",
+  /** The line in the coding session once it is sent. */
+  sent: (name: string, text: string) =>
+    `You sent this to ${name}: “${shortened(text, 70)}” It works on it alone; the report comes to its Activity.`,
+  open: (name: string) => `Open ${name}`,
+
+  // The card for a coding session's Workflow step to a dawg (second look). ---------------------
+  stepHeading: "A workflow's step",
+  stepAllowOne: "Allow this step",
+  stepAllowSession: "Allow for this session",
+  stepNo: "Say no",
+  stepHint: (name: string) =>
+    `Allow this step lets ${name} do this one. Allow for this session lets this session's workflows hand ${name} steps until the session closes, and saves nothing.`,
+} as const;

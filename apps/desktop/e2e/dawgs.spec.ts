@@ -312,6 +312,7 @@ test.describe("the team of five", () => {
     await expect(page.getByRole("heading", { name: "Moose is ready" })).toBeVisible();
     await page.keyboard.press("Meta+Alt+2");
     await expect(page.getByRole("complementary", { name: "Side panes" })).toBeVisible();
+    await expectHeadClear("Moose");
     await shoot("15-chat-panes");
     await page.keyboard.press("Meta+Alt+b");
     await app?.evaluate(({ BrowserWindow }) => {
@@ -330,11 +331,15 @@ async function expectHeadClear(name: string): Promise<void> {
     page.getByRole("heading", { level: 2, name: new RegExp(`^${name}`) }),
     page.getByRole("tab", { name: /^Chat/ }),
     page.getByRole("button", { name: `${name}’s chats` }),
+    page.getByRole("tab", { name: /^Activity/ }),
+    page.getByRole("tab", { name: "Jobs" }),
+    page.getByRole("tab", { name: "Workspace" }),
+    page.getByRole("tab", { name: "Memory" }),
     page.getByRole("tab", { name: "About" }),
     page.getByRole("button", { name: /^Mode: / }),
     page.getByRole("button", { name: new RegExp(`^(Pause|Resume) ${name}$`) }),
   ];
-  const boxes = [];
+  const boxes: { part: string; x: number; y: number; width: number; height: number }[] = [];
   for (const part of parts) {
     const box = await part.boundingBox();
     expect(box, String(part)).not.toBeNull();
@@ -345,6 +350,16 @@ async function expectHeadClear(name: string): Promise<void> {
     .locator("..")
     .boundingBox();
   expect(head).not.toBeNull();
+  // The views keep to one row, and so do the name and the controls, whose name is not cut.
+  const rowOf = (part: string) => boxes.filter((box) => box.part.includes(part));
+  const views = rowOf("getByRole('tab'");
+  expect(views).toHaveLength(6);
+  for (const view of views) expect(view.y, view.part).toBeCloseTo(views[0]?.y ?? 0, 0);
+  const shown = parts[0]?.getByText(name, { exact: true });
+  expect(await shown?.evaluate((text) => text.scrollWidth <= text.clientWidth)).toBe(true);
+  const [title] = boxes;
+  const [pause] = boxes.slice(-1);
+  expect((pause?.y ?? 0) - (title?.y ?? 0), "the controls beside the name").toBeLessThan(30);
   for (const [i, a] of boxes.entries()) {
     // Inside the head, and clear of every other part.
     if (head !== null) {

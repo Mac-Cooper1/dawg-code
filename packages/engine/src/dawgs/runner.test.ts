@@ -3,7 +3,7 @@
  * to a dawg becomes a run the runner holds, with no client connected, and a report line; its asks
  * wait in its own transcript, and are answered or refused on time.
  */
-import { readdir, readFile, stat } from "node:fs/promises";
+import { appendFile, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
@@ -146,5 +146,25 @@ describe.each([
         .join("\n");
       expect(result).toContain("nobody answered it within");
     });
+  });
+});
+
+describe("a run whose report is written before its message leaves the inbox", () => {
+  it("is listed once, as ended: what a crash between the two leaves", async () => {
+    h = await startRuns();
+    const rex = await h.make();
+    h.mock.addReplies(text("First."), text("Never said."));
+    const first = await h.engine.runner.send(rex, "One.");
+    const line = await reportOf(h, rex, first.runId);
+    await h.engine.dawgs.store.setSettings({ pauseAll: true });
+    const second = await h.engine.runner.send(rex, "Two.");
+    await appendFile(
+      h.of(rex, "activity.jsonl"),
+      `${JSON.stringify({ ...line, runId: second.runId, asked: "Two." })}\n`,
+    );
+    const runs = await h.engine.runner.runs(rex);
+    expect(runs.filter(({ runId }) => runId === second.runId)).toMatchObject([
+      { status: "ended", report: { outcome: "finished" } },
+    ]);
   });
 });

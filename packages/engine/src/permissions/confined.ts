@@ -12,6 +12,7 @@
  */
 import path from "node:path";
 import type { PermissionConfinement } from "../contracts/permissions.ts";
+import { diskFolded } from "./fold.ts";
 import { isWithin, type PathResolver } from "./paths.ts";
 
 /**
@@ -25,10 +26,7 @@ const DATA_VOLUME = "/system/volumes/data/";
  * without the data volume's second spelling.
  */
 export function folded(p: string): string {
-  const name = p
-    .normalize("NFD")
-    .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
-    .toLowerCase();
+  const name = diskFolded(p);
   return name.startsWith(DATA_VOLUME) ? name.slice(DATA_VOLUME.length - 1) : name;
 }
 

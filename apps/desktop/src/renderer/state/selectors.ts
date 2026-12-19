@@ -11,6 +11,7 @@ import { agentTitle } from "../lib/agents.ts";
 import { basename, formatRelativeTime, shortenPath } from "../lib/format.ts";
 import { createKeyedMemo, shallowEqual, stable } from "./memo.ts";
 import { serverOf } from "./models.ts";
+import { withSentLines } from "./send-to-dawg.ts";
 import { isQueuedForModel, MARK_LABELS, sessionMark } from "./session-marks.ts";
 import { sidebarOrder } from "./sidebar-order.ts";
 import { otherSide } from "./split.ts";
@@ -437,6 +438,8 @@ export function selectTranscript(state: AppStore, sessionId: SessionId): Transcr
   const session = state.sessions[sessionId];
   if (!session) return null;
   const rawItems = state.transcripts[sessionId] ?? EMPTY_ITEMS;
+  // Phase 6, milestone 14: what the session sent to dawgs, where it was sent.
+  const sent = state.ui.sentToDawgs?.[sessionId];
   const interrupted = state.ui.interruptedTurns;
   const openItems = state.ui.openItems[sessionId] ?? EMPTY_FLAGS;
   const shownAgain = state.ui.shownAgain[sessionId] ?? EMPTY_FLAGS;
@@ -444,6 +447,7 @@ export function selectTranscript(state: AppStore, sessionId: SessionId): Transcr
     sessionId,
     [
       rawItems,
+      sent,
       interrupted,
       session.loaded,
       session.activeTurnId,
@@ -458,8 +462,8 @@ export function selectTranscript(state: AppStore, sessionId: SessionId): Transcr
       sessionId,
       items:
         Object.keys(interrupted).length > 0
-          ? withInterruptions(sessionId, rawItems, interrupted)
-          : rawItems,
+          ? withInterruptions(sessionId, withSentLines(rawItems, sent), interrupted)
+          : withSentLines(rawItems, sent),
       loaded: session.loaded,
       working: session.activeTurnId !== null,
       activeTurnId: session.activeTurnId,

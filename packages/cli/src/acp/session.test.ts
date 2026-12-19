@@ -152,7 +152,7 @@ function setup(
 const tick = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe("a card only the person answers (milestone 15, review)", () => {
-  it("is never put to the editor, nor answered: it waits for the person", async () => {
+  it("is never put to the editor: it is refused at once, saying where the person can answer", async () => {
     const t = setup(async () => "turn-editor");
     const prompting = t.session.prompt([{ type: "text", text: "Every morning, check it" }]);
     await tick();
@@ -183,8 +183,16 @@ describe("a card only the person answers (milestone 15, review)", () => {
     });
     await tick();
     expect(t.asked).toEqual([]);
-    expect(t.answers()).toEqual([]);
-    expect(JSON.stringify(t.notified)).toContain("only you can answer");
+    const where =
+      "Only the person can answer this, in the dawg-code app or with `dawg dawgs chat` at a terminal.";
+    expect(t.calls.filter((c) => c.method === "permission.respond").map((c) => c.params)).toEqual([
+      {
+        sessionId: "s1",
+        requestId: "job-1",
+        response: { behavior: "deny", message: where, unasked: true },
+      },
+    ]);
+    expect(JSON.stringify(t.notified)).toContain(where);
     t.finish("turn-editor");
     expect(await prompting).toEqual({ stopReason: "end_turn" });
   });

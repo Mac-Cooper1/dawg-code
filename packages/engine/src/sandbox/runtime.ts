@@ -71,6 +71,11 @@ export interface WrapRequest {
   closeKeychain?: boolean;
   /** Added (Phase 6, milestone 18): what all it starts is found by afterwards (./marks.ts). */
   marks?: readonly string[];
+  /**
+   * Added (sandbox review): rules for the end of the command's Seatbelt profile, on macOS, where
+   * they win (./profile-rules.ts), given what the runtime files this command's refusals under.
+   */
+  profileRules?(message: string): string;
   signal?: AbortSignal;
 }
 
@@ -409,6 +414,14 @@ class SharedSandboxRuntime {
         const marked = withProfileRule(wrapped, markRule(request.marks));
         if (marked === null) throw new Error("The sandbox's profile could not be marked.");
         wrapped = marked;
+      }
+      if (request.profileRules !== undefined && process.platform === "darwin") {
+        const message = /\(with message "([A-Za-z0-9+/=_-]+)"\)/.exec(wrapped)?.[1];
+        const ruled =
+          message === undefined ? null : withProfileRule(wrapped, request.profileRules(message));
+        // A command whose protected names could not be closed does not run.
+        if (ruled === null) throw new Error("The sandbox's profile could not be completed.");
+        wrapped = ruled;
       }
       this.#running.set(commandId, denied);
       if (allowed.length > 0) {

@@ -92,6 +92,10 @@ answer its asks by its session's id from any connection; `session.replay` reads 
 run. The host does not start the runner: the app's engine host does (`engine.runner.start()`).
 Milestone 13: `dawg.markRead` is the runner's too (`runner.markRead`); the app's engine host also
 watches the roster on a connection of its own, to tell main what to notify with no window open.
+Milestone 16: `dawg.settings` and `dawg.setSettings` also answer with `host`
+(`../dawgs/host-settings.ts`): whether this process runs the dawgs' work, the one that does when it
+is another, and whether the battery holds new runs back.
+
 Milestone 15: `dawg.jobs`, `dawg.job.update`, `dawg.job.remove` and `dawg.job.run` are the runner's
 jobs (`../dawgs/job-handlers.ts`, `../dawgs/jobs.ts`); the roster's watchers hear
 `dawg.jobsChanged`. None makes a job: a yes to a job's card in a chat is checked here first
@@ -99,6 +103,11 @@ jobs (`../dawgs/job-handlers.ts`, `../dawgs/jobs.ts`); the roster's watchers hea
 reaches the chat's `CronCreate`, which makes it. Milestone 18: the same four methods serve jobs that
 start on an event (`../dawgs/triggers.ts`), listed with the others; `checkJobAnswer` also refuses a yes
 to one there is no room for.
+
+Milestone 17: `dawg.workspace` and `dawg.clone.make`, `.branch`, `.diff` and `.bring` are the
+engine's workspace (`../dawgs/workspace-handlers.ts`, `../dawgs/workspace.ts`). Making a copy and
+bringing a branch in are the person's acts: only a client calls them, no tool does. A refusal is
+`InvalidParams`, its message the reason for the person.
 
 `dawg.grant` and `dawg.revoke` (milestone 3) check a grant and write it to the record
 (`../dawgs/grants.ts`), then hand the record to the dawg's chats open here, which use it from their

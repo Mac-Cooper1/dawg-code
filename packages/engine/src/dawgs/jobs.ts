@@ -9,12 +9,13 @@
  * - **Made only by the person.** A dawg asks in a chat (./job-tool.ts), and only the person's yes on
  *   the card makes or changes a job (`make`). Nothing here is reached by a model.
  * - **The store's rules:** cron in local time, the jitter, at most 50 a dawg, and the 7-day catch-up:
- *   a time missed while it could not run (dawg-code closed, the Mac asleep, the dawg or all dawgs
- *   paused) makes one run when it can, if it was due within the last 7 days; never a backlog. A
+ *   a time missed while it could not run (dawg-code closed, the Mac asleep or on battery, the dawg
+ *   or all dawgs paused) makes one run when it can, if it was due within the last 7 days; never a backlog. A
  *   recurring job has no 30-day limit: it is listed, can be paused, and stops with "Pause all".
  * - **Firing.** While the runner works (./runner.ts), each of its looks asks `tick`: a job that is
- *   due, not paused, of a dawg that is not paused, with "Pause all" off, is claimed under the file's
- *   lock (so two processes never both fire it) and leaves a message in the dawg's inbox: a run with
+ *   due, not paused, of a dawg that is not paused, with "Pause all" off and the battery holding
+ *   nothing back (milestone 16), is claimed under the file's lock (so two processes never both fire
+ *   it) and leaves a message in the dawg's inbox: a run with
  *   cause `job`, its prompt, and the job's mode. A job whose run still waits in the inbox leaves no
  *   second one: its time moves on (the spec's "one run, not two").
  * - **The person's own client** pauses, resumes, changes the schedule of, deletes and runs a job now
@@ -70,6 +71,8 @@ export interface JobsHost {
   dataRoot: string;
   now(): number;
   zone?: Zone;
+  /** Milestone 16: whether the Mac's battery holds back what would start by itself. */
+  onBattery(): boolean;
   /** A run was left in an inbox: the runner looks at once. */
   look(): void;
   /** Takes a run out of the inbox before it starts, as the person's `dawg.stop` does. */
@@ -532,7 +535,7 @@ export class DawgJobs {
       const known = await this.read(dawgId).catch(() => null);
       if (known === null || known.problem !== null || known.jobs.length === 0) continue;
       await this.#sweep(dawgId, known).catch(() => {});
-      if (allPaused) continue;
+      if (allPaused || this.#host.onBattery()) continue;
       const record = await store.get(dawgId).then(
         ({ record: r }) => r,
         () => null,

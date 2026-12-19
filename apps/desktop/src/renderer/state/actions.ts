@@ -58,6 +58,7 @@ import { watchProjectSetup } from "./project-setup.ts";
 import { checkLogPart, detachCheckLogs, pullRequestActions } from "./pull-requests.ts";
 import * as queue from "./queue.ts";
 import { emptyEngineSlice, reduceAll } from "./reducer.ts";
+import { sendToDawgActions } from "./send-to-dawg.ts";
 import { neighbourOf, sidebarOrder } from "./sidebar-order.ts";
 import {
   closeSide,
@@ -118,6 +119,9 @@ export interface Runtime {
 }
 
 const MAX_NOTICES = 4;
+/** Phase 6, milestone 14 (review): what Stop says when the engine stopped nothing. */
+export const NOTHING_STOPPED =
+  "Nothing was stopped: it had ended already, or another dawg-code is running it.";
 
 /** Replay page size for a subagent's transcript. */
 const CHILD_PAGE = 2000;
@@ -304,6 +308,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         void updateSettings({ mutedDawgs: muted.filter((id) => id !== dawgId) });
       }
     },
+    revealHome: (dawgId) => bridge.shell.revealDawgHome(dawgId),
   });
 
   function applyInputs(inputs: ReducerInput[]): void {
@@ -931,6 +936,18 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
    * `session.create` in the project folder, or in a worktree made for it. The session is
    * tracked at once, so the commit its changes are compared with is where it started.
    */
+  /** Once the app has first reached its engine, or could not. At once when it has. */
+  function firstConnection(): Promise<void> {
+    if (get().connection.phase !== "connecting") return Promise.resolve();
+    return new Promise((resolve) => {
+      const stop = store.subscribe((state) => {
+        if (state.connection.phase === "connecting") return;
+        stop();
+        resolve();
+      });
+    });
+  }
+
   async function createSession(
     projectDir: string,
     worktree: NewWorktree | null,
@@ -941,6 +958,8 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     agent?: string | null,
   ): Promise<SessionId | null> {
     const cwd = worktree?.path ?? projectDir;
+    // The engine is still starting: the session waits for it rather than being refused.
+    await firstConnection();
     // Sessions store the model they use, so it is always one the picker knows.
     const model = get().modelsState?.defaultModelId ?? null;
     const snapshot = await request("Could not start a session", () =>
@@ -1515,6 +1534,15 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     ...dawgSettingsActions((method, params) => connection.request(method, params), sentence),
     // Phase 6, milestone 6: About's "May hand work to"; each answers `{ error }`.
     ...handoffGrantActions((method, params) => connection.request(method, params), sentence),
+    // Phase 6, milestone 14: "Send to a dawg…" in a coding session.
+    ...sendToDawgActions({
+      request: (method, params) => connection.request(method, params),
+      sentence,
+      setUi,
+      items: (sessionId) => get().transcripts[sessionId] ?? [],
+      nameOf: (dawgId) => get().dawgs.dawgs[dawgId]?.name ?? dawgId,
+      nextId: () => nextId("sent"),
+    }),
     // Round 8: auto mode's rules on Settings → Permissions; each answers `{ error }`.
     ...autoModeRuleActions(
       (method, params, options) => connection.request(method, params, options),
@@ -1592,6 +1620,17 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       return updateSettings({ mutedDawgs: muted ? [...others, dawgId] : others });
     },
     setNewSessionWorktree: (newSessionWorktree) => updateSettings({ newSessionWorktree }),
+    // Phase 6, milestone 16: working while the person is away.
+    setAwaySettings: (patch) => updateSettings(patch),
+    offerBackgroundWork: (requestId) => {
+      const { awayOfferMade, keepDawgsWorking, openAtLogin } = get().settings;
+      if (awayOfferMade || (keepDawgsWorking && openAtLogin)) return false;
+      store.setState({ awayOffer: requestId });
+      // Made once: never again, whether or not the person answers it.
+      void updateSettings({ awayOfferMade: true });
+      return true;
+    },
+    endBackgroundOffer: () => store.setState({ awayOffer: null }),
     setPreviewSettings: (patch) => updateSettings(patch),
     setResolvedTheme(theme) {
       if (get().resolvedTheme !== theme) store.setState({ resolvedTheme: theme });
@@ -1601,9 +1640,17 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       let dir = options?.projectDir ?? null;
       if (dir === null) {
         try {
-          dir = await bridge.dialogs.chooseFolder({ title: "Choose a project folder" });
+          dir = await bridge.dialogs.chooseFolder({
+            title: "Choose a project folder",
+            project: true,
+          });
         } catch (error) {
-          notice(`Could not open the folder picker: ${errorText(error)}.`);
+          // Phase 6, milestone 17 (review): a dawg's folder, refused by main with why.
+          const why = errorText(error);
+          const refused = why.indexOf("That folder is a dawg's");
+          notice(
+            refused >= 0 ? `${why.slice(refused)}.` : `Could not open the folder picker: ${why}.`,
+          );
           return null;
         }
       }
@@ -2412,7 +2459,10 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       const result = await request("Could not stop the agent", () =>
         connection.request("subagent.stop", { sessionId, agentId }),
       );
-      return result !== null;
+      // Phase 6, milestone 14 (review): an answer that nothing was stopped is said, not taken as
+      // done (a handoff that did not wait, whose run another dawg-code holds, or had ended).
+      if (result !== null && !result.stopped) notice(NOTHING_STOPPED, "neutral");
+      return result?.stopped === true;
     },
     async sendToSubagent(sessionId, agentId, message) {
       const text = message.trim();

@@ -216,9 +216,19 @@ for await (const message of query({
 `continue: true` reopens the latest session in `cwd` (or starts one). With `forkSession: true`,
 `resume` or `continue` work in a copy, and the original stays as it was.
 
+A dawg's rules, grants and mode are the person's to change. In its chat, or for an ask from a
+teammate's run, `canUseTool` gets no `suggestions`, and an allow is for that call alone:
+`updatedPermissions` (a rule to save, `setMode`) is not taken, a plan's approval included, with a line
+on `stderr`. A card only the person answers (a dawg it suggests or a change to itself, a first
+handoff, a job, a workflow's step to a dawg) never reaches `canUseTool`: it is refused at once, the model is
+told that the person was not asked and where they can answer, and the turn goes on.
+
 Phase 6: a chat with a dawg is never picked by `continue`. Resumed by its id it is that dawg's,
 with the dawg's instructions in place of `systemPrompt` (a line on `stderr` says so); `tools` and
 `skills` can leave some of the dawg's out, and `mcpServers`, `agents` and `outputFormat` are refused.
+It works in its own home: `additionalDirectories` is left out, with a line on `stderr`, since a dawg
+gets a folder only as a grant. A query that would start a session in a dawg's folder, or name one in
+`additionalDirectories`, throws: git there would run what the dawg wrote, as you.
 
 ## Structured output
 

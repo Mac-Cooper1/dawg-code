@@ -8,6 +8,7 @@ import { getBridge } from "../bridge/index.ts";
 import { WORDS as DAWG_WORDS } from "../dawgs/words.ts";
 import { useActions, useAppStore, useAppStoreApi } from "../state/store.ts";
 import { UpdatesSectionContainer } from "../updates/UpdatesSection.tsx";
+import { BackgroundWorkContainer } from "./BackgroundWork.tsx";
 import { DawgsPage } from "./DawgsPage.tsx";
 import { HooksPage } from "./HooksPage.tsx";
 import { McpPage } from "./McpPage.tsx";
@@ -297,7 +298,13 @@ function WebPageContainer() {
 /** Phase 6, milestone 6: Settings → Dawgs, on the engine's `dawg.settings`. */
 function DawgsPageContainer() {
   const actions = useActions();
-  return <DawgsPage actions={actions} />;
+  // Milestone 16: working while the person is away.
+  return (
+    <DawgsPage
+      actions={actions}
+      away={<BackgroundWorkContainer read={actions.readDawgSettings} />}
+    />
+  );
 }
 
 function SettingsNotices() {

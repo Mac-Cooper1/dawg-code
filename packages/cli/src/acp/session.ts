@@ -47,6 +47,7 @@ import {
   type PermissionMode,
   type PermissionResponse,
   type PlanResponse,
+  personOnlyRefusal,
   type QuestionResponse,
   RpcError,
   type SessionSnapshot,
@@ -99,9 +100,6 @@ const PermissionAnswerSchema = z.object({
 const NOBODY_WAITING =
   "Nobody in the editor is waiting on this turn (dawg started it by itself), so it was not allowed.";
 const NOT_ANSWERED = "The person did not allow it in the editor.";
-/** Milestone 15 (review): a card only the person answers, in dawg-code itself. */
-const ONLY_THE_PERSON =
-  "A dawg asks for something only you can answer, in dawg-code or at a terminal. It waits for you there.";
 const NOBODY_TO_ANSWER =
   "Nobody in the editor is waiting on this turn (dawg started it by itself), so nobody can answer.";
 const NO_FORMS = "The editor cannot show questions, so nobody can answer.";
@@ -687,12 +685,6 @@ export class AcpSession {
 
   async #askPermission(payload: EventPayload<"permission.requested">): Promise<void> {
     const { request } = payload;
-    // Phase 6, milestone 15 (review): a card only the person answers (a dawg proposed, a first
-    // handoff, a job) is never put to the editor, which is no window of dawg-code's: it waits.
-    if (onlyThePersonCard(request)) {
-      this.#say(ONLY_THE_PERSON);
-      return;
-    }
     const respond = (response: PermissionResponse) =>
       this.#deps.client
         .request("permission.respond", {
@@ -702,6 +694,15 @@ export class AcpSession {
         })
         // Already resolved (the turn ended or was interrupted): nothing waits on it now.
         .catch(() => {});
+    // Phase 6: a card only the person answers (a Workflow's step to a dawg) is never put to the
+    // editor, whose answer may be a setting of its own, and no other window reaches this engine.
+    // Refused at once, its turn at work or ended, saying where they can answer it.
+    if (onlyThePersonCard(request)) {
+      const message = personOnlyRefusal(request);
+      this.#say(`${request.title} It was refused without asking: ${message}`);
+      await respond({ behavior: "deny", message, unasked: true });
+      return;
+    }
     const run = await this.#runFor(payload.turnId, request.agent !== undefined);
     if (run === null) {
       await respond({ behavior: "deny", message: NOBODY_WAITING });

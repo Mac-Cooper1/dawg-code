@@ -26,6 +26,8 @@ import { hostname } from "node:os";
 import path from "node:path";
 import {
   askedText,
+  DAWG_CHAIN_LIMITS,
+  DAWG_ID_PATTERN,
   DAWG_RUN_ID_PATTERN,
   DAWG_RUN_LIMITS,
   DAWG_TRIGGER_LIMITS,
@@ -39,6 +41,7 @@ import { z } from "zod";
 import { type Happened, HappenedSchema } from "../schedule/durable-trigger.ts";
 import { SessionStoreError } from "../session/errors.ts";
 import { acquireLock, isHolderLive, type LockHandle, readLockFile } from "../session/lock.ts";
+import { CHAIN_ID_PATTERN } from "./chain-record.ts";
 import { readSmallFile, replaceFile, utf8 } from "./files.ts";
 import { isItself, madeFolder } from "./folders.ts";
 import { DawgError, type DawgStore } from "./store.ts";
@@ -47,6 +50,12 @@ import { RUNS } from "./words.ts";
 export const INBOX_DIR = "inbox";
 const RUN_LOCK = "run.lock";
 const VERSION = 1;
+/**
+ * Milestone 14 (review): a teammate's handoff that did not wait is a message of this version, so a
+ * dawg-code from before it, which reads version 1 alone, leaves it where it is: it would run it
+ * as the first of a chain of its own, without the chain's limits or a look at the grant.
+ */
+const HANDOFF_VERSION = 2;
 /** A message: its text at four bytes a character at most, escaped, and the rest. */
 const MAX_MESSAGE_BYTES =
   DAWG_RUN_LIMITS.messageCharacters * 12 +
@@ -62,23 +71,74 @@ const ID_CHARACTERS = "0123456789abcdefghijklmnopqrstuvwxyz";
 
 const time = z.number().int().nonnegative().max(8.64e15);
 
-const MessageSchema = z.object({
-  v: z.literal(VERSION),
-  id: z.string().regex(DAWG_RUN_ID_PATTERN),
-  run: DawgRunSchema,
-  message: z.string().min(1).max(DAWG_RUN_LIMITS.messageCharacters),
-  sentAt: time,
+/**
+ * Milestone 14: a teammate's handoff that does not wait. The chain it is part of comes with it, so
+ * its run has exactly the limits a handoff that waits would have, and how the person let it be
+ * handed over, which is looked at again before the run starts.
+ */
+const HandoffSchema = z.object({
+  /** Handoffs from the chat that started the chain to this run: 1 for one a chat made. */
+  depth: z
+    .number()
+    .int()
+    .min(1)
+    .max(DAWG_CHAIN_LIMITS.maxHops + 1),
+  /** How far the chain may reach, and how many handoffs it may make, as when it began. */
+  hops: z.number().int().min(1).max(DAWG_CHAIN_LIMITS.maxHops),
+  most: z.number().int().nonnegative().max(DAWG_CHAIN_LIMITS.maxHandoffs),
+  /** Handoffs made in the chain so far, this one included. */
+  handoffs: z.number().int().min(1).max(DAWG_CHAIN_LIMITS.maxHandoffs),
+  /** The dawgs in the chain so far, this run's own included. */
+  dawgs: z.array(z.string().regex(DAWG_ID_PATTERN)).min(1).max(1001),
   /**
-   * Milestone 15: a job's run works in the mode the job was approved in, or the dawg's when that
-   * is stricter. Absent for any other message.
+   * `grant`: the sender's record let it hand work to the teammate, which must still hold when the
+   * run starts. `card`: the person said yes to this handoff on its card.
    */
-  mode: PermissionModeSchema.optional(),
+  consent: z.enum(["grant", "card"]),
   /**
-   * Milestone 18: what started a trigger's run, as data beside its prompt; null when the person
-   * started it by hand and nothing happened. Absent for any other message.
+   * Review: the run's session, chosen when the message is left, so the sender's row names it from
+   * the start. Absent: one is made when the run starts.
    */
-  happened: HappenedSchema.nullable().optional(),
+  sessionId: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/)
+    .optional(),
+  /**
+   * Second look: the chain's id, whose record on disk (./chain-record.ts) holds what the chain did
+   * after this message was left. Absent: the chain is what the message carries.
+   */
+  chain: z.string().regex(CHAIN_ID_PATTERN).optional(),
 });
+export type InboxHandoff = z.infer<typeof HandoffSchema>;
+
+const MessageSchema = z
+  .object({
+    v: z.union([z.literal(VERSION), z.literal(HANDOFF_VERSION)]),
+    id: z.string().regex(DAWG_RUN_ID_PATTERN),
+    run: DawgRunSchema,
+    message: z.string().min(1).max(DAWG_RUN_LIMITS.messageCharacters),
+    sentAt: time,
+    handoff: HandoffSchema.optional(),
+    /**
+     * Milestone 15: a job's run works in the mode the job was approved in, or the dawg's when that
+     * is stricter. Absent for any other message.
+     */
+    mode: PermissionModeSchema.optional(),
+    /**
+     * Milestone 18: what started a trigger's run, as data beside its prompt; null when the person
+     * started it by hand and nothing happened. Absent for any other message.
+     */
+    happened: HappenedSchema.nullable().optional(),
+  })
+  // Milestone 14: a teammate's handoff carries its chain, at its own version, and nothing else
+  // does. One without it is no message, and never runs: it would have no limits of a chain.
+  .refine((message) =>
+    message.handoff === undefined
+      ? message.run.cause !== "handoff" && message.v === VERSION
+      : message.run.cause === "handoff" &&
+        message.run.from !== null &&
+        message.v === HANDOFF_VERSION,
+  );
 
 const StartedSchema = z.object({
   v: z.literal(VERSION),
@@ -129,9 +189,17 @@ export class DawgInbox {
     dawgId: string,
     message: string,
     run: DawgRun,
-    // Milestone 15: a job's run has its id chosen before it is left, and the job's mode.
-    // Milestone 18: and a trigger's, what happened.
-    options: { id?: string; mode?: PermissionMode; happened?: Happened | null } = {},
+    /**
+     * Milestone 14: a teammate's handoff that does not wait comes with its chain. Milestone 15: a
+     * job's run has its id chosen before it is left, and the job's mode. Milestone 18: and a
+     * trigger's, what happened.
+     */
+    options: {
+      handoff?: InboxHandoff;
+      id?: string;
+      mode?: PermissionMode;
+      happened?: Happened | null;
+    } = {},
   ): Promise<InboxMessage> {
     const { record } = await this.#store.get(dawgId);
     const text = message.trim();
@@ -147,14 +215,18 @@ export class DawgInbox {
       throw new DawgError("InvalidState", RUNS.inboxFull(record.name));
     }
     const left: InboxMessage = {
-      v: VERSION,
+      v: options.handoff === undefined ? VERSION : HANDOFF_VERSION,
       id: options.id ?? newRunId(),
       run: DawgRunSchema.parse(run),
       message: text,
       sentAt: this.#now(),
+      ...(options.handoff === undefined ? {} : { handoff: HandoffSchema.parse(options.handoff) }),
       ...(options.mode === undefined ? {} : { mode: options.mode }),
       ...(options.happened === undefined ? {} : { happened: options.happened }),
     };
+    if (!MessageSchema.safeParse(left).success) {
+      throw new DawgError("InvalidParams", RUNS.notAMessage);
+    }
     const name = `${String(left.sentAt).padStart(15, "0")}-${left.id}.json`;
     await replaceFile(path.join(folder, name), `${JSON.stringify(left)}\n`);
     return left;
@@ -236,6 +308,16 @@ export class DawgInbox {
     if (folder === null) return;
     const body: StartedRun = { v: VERSION, ...started };
     await replaceFile(path.join(folder, `${runId}.started.json`), `${JSON.stringify(body)}\n`);
+  }
+
+  /**
+   * Milestone 16 (review): a run that got its session and never began its turn: its message waits
+   * again, as one never started. Never throws.
+   */
+  async notStarted(dawgId: string, runId: string): Promise<void> {
+    const folder = this.#own(dawgId);
+    if (folder === null || !DAWG_RUN_ID_PATTERN.test(runId)) return;
+    await rm(path.join(folder, `${runId}.started.json`), { force: true }).catch(() => {});
   }
 
   /** A run is over: its message and what said it had started go. Never throws. */

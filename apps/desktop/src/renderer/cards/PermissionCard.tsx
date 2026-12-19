@@ -27,6 +27,7 @@ import handoff from "./HandoffGrantCard.module.css";
 import { HandoffGrantCard } from "./HandoffGrantCard.tsx";
 import { permissionRecord, savedRules } from "./records.ts";
 import { WorkflowPlanView } from "./WorkflowPlan.tsx";
+import { WorkflowStepCard } from "./WorkflowStepCard.tsx";
 
 /** Where "always allow" saves its rule (the project's personal settings). */
 export const LOCAL_SETTINGS_FILE = ".dawg/settings.local.json";
@@ -499,6 +500,11 @@ export const PermissionCard = memo(function PermissionCard({
   const ask = item.request.dawgGrant;
   if (item.state === "pending" && ask !== undefined) {
     return <HandoffGrantCard item={item} ask={ask} env={env} autoFocus={autoFocus} />;
+  }
+  // Milestone 14 (second look): a coding session's Workflow step to a dawg has a card of its own.
+  const step = item.request.dawgStep;
+  if (item.state === "pending" && step !== undefined) {
+    return <WorkflowStepCard item={item} ask={step} env={env} autoFocus={autoFocus} />;
   }
   if (item.state === "pending")
     return <PendingPermission item={item} env={env} autoFocus={autoFocus} />;

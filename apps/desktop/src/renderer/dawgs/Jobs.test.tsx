@@ -5,10 +5,13 @@
  * and a paused dawg; changing the schedule, with what the editor or the engine refused under its
  * field; deleting after a question; the roster's "Next". And the card on which the person makes a
  * job a dawg asks for in a chat: the whole job, the name theirs to change, a refusal under it, no
- * with a note, and what hides text written out.
+ * with a note, and what hides text written out. Milestone 16: the first yes brings the offer to keep
+ * dawgs working and to open at login, once; and on battery Next says what the job waits for.
  */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import type { MockEngine } from "../../mock-engine/index.ts";
+import { AWAY_WORDS } from "../../shared/away-words.ts";
 import { THEMES } from "../test/render.tsx";
 import { dawgsWindow } from "./testing.tsx";
 
@@ -49,13 +52,15 @@ describe.each(THEMES)("a dawg's jobs (%s)", (theme) => {
     const window = await dawgsWindow(theme, "alone");
     expect(document.documentElement.dataset.theme).toBe(theme);
     await openJobs(window, REX, "Rex");
-    // The count comes once Rex's runs are read.
-    await waitFor(() =>
-      expect(
-        within(main())
-          .getAllByRole("tab")
-          .map((one) => one.textContent),
-      ).toEqual(["Chat", "Activity1", "Jobs", "Memory", "About"]),
+    // The count of reports to read comes with the dawg's runs, after the tabs.
+    await waitFor(
+      () =>
+        expect(
+          within(main())
+            .getAllByRole("tab")
+            .map((one) => one.textContent),
+        ).toEqual(["Chat", "Activity1", "Jobs", "Workspace", "Memory", "About"]),
+      WAIT,
     );
     expect(within(main()).getByRole("tab", { name: "Jobs" })).toHaveAttribute(
       "aria-selected",
@@ -90,7 +95,7 @@ describe.each(THEMES)("a dawg's jobs (%s)", (theme) => {
 
     // Missed three times, run once.
     expect(job("Morning summary")).toHaveTextContent(
-      /It was due 3 times while dawg-code was closed, the Mac asleep or the dawgs paused; it ran once, (at|on) .*\d\d:\d\d\./,
+      /It was due 3 times while dawg-code was closed, the Mac asleep or on battery, or the dawgs paused; it ran once, (at|on) .*\d\d:\d\d\./,
     );
     const paused = job("Release notes, first draft");
     expect(fact(paused, "Next")).toBe("Not while it is paused");
@@ -182,6 +187,20 @@ describe.each(THEMES)("a dawg's jobs (%s)", (theme) => {
       );
     },
   );
+
+  it("says that its jobs wait on battery (milestone 16)", SLOW, async () => {
+    const window = await dawgsWindow(theme, "alone");
+    await openJobs(window, MOOSE, "Moose");
+    const links = await within(main()).findByRole("article", { name: "Docs site links" }, WAIT);
+    (window.engine as MockEngine).holdForBattery?.(true);
+    // The settings are read again every few seconds.
+    await waitFor(
+      () => expect(fact(links, "Next")).toMatch(/, 07:30, once the Mac is plugged in$/),
+      WAIT,
+    );
+    (window.engine as MockEngine).holdForBattery?.(false);
+    await waitFor(() => expect(fact(links, "Next")).toMatch(/^(Today|Tomorrow), 07:30$/), WAIT);
+  });
 
   it(
     "changes a job's schedule to a day and a time, and says what it could not read",
@@ -360,6 +379,47 @@ describe.each(THEMES)("the card on which a job is made (%s)", (theme) => {
     expect(within(main()).getAllByRole("article")).toHaveLength(2);
   });
 
+  it("offers to keep dawgs working at the first job made, once (milestone 16)", SLOW, async () => {
+    const window = await dawgsWindow(theme, "alone");
+    const { user, store } = window;
+    const offer = () => within(main()).queryByRole("region", { name: AWAY_WORDS.offerLabel });
+    const make = async (words: string, title: string, button: RegExp, record: string) => {
+      await say(window, MOOSE, "Moose", words);
+      const asked = await screen.findByRole("region", { name: title }, WAIT);
+      await user.click(within(asked).getByRole("button", { name: button }));
+      return within(main()).findByText(record, undefined, WAIT);
+    };
+    // A change to a job it has is no first job.
+    await make(
+      "Please change the job: every Monday morning, check the dependencies.",
+      "Permission needed: Moose wants to change the job Docs site links",
+      /^Change the job/,
+      "You changed the job Weekly dependency check, every Monday at 09:00",
+    );
+    expect(offer()).toBeNull();
+    expect(store.getState().settings.awayOfferMade).toBe(false);
+
+    const asks = "Permission needed: Moose wants to run this every 2 hours";
+    const made = "You made the job Inbox check, every 2 hours";
+    await make("Every two hours, look at the inbox.", asks, /^Make the job/, made);
+    const shown = await within(main()).findByRole("region", { name: "Your first job" }, WAIT);
+    expect(shown).toHaveTextContent("Two things you may want with them, both off now:");
+    expect(store.getState().settings.awayOfferMade).toBe(true);
+    await user.click(
+      within(shown).getByRole("switch", { name: "Keep dawgs working after dawg-code quits" }),
+    );
+    await waitFor(() => expect(store.getState().settings.keepDawgsWorking).toBe(true));
+    await user.click(within(shown).getByRole("button", { name: "Done" }));
+    expect(offer()).toBeNull();
+
+    // Asked once: the next job brings none, though one of the two is still off.
+    await say(window, MOOSE, "Moose", "Every two hours, look at the inbox again.");
+    const again = await screen.findByRole("region", { name: asks }, WAIT);
+    await user.click(within(again).getByRole("button", { name: /^Make the job/ }));
+    await waitFor(() => expect(within(main()).getAllByText(made)).toHaveLength(2), WAIT);
+    expect(offer()).toBeNull();
+  });
+
   it("says no, with a note for the dawg", SLOW, async () => {
     const window = await dawgsWindow(theme, "alone");
     const { user } = window;
@@ -418,7 +478,8 @@ describe.each(THEMES)("the card on which a job is made (%s)", (theme) => {
       ),
     );
     expect(name).toHaveValue("x".repeat(65));
-    expect(name).toHaveFocus();
+    // The field takes focus just after its refusal shows.
+    await waitFor(() => expect(name).toHaveFocus());
     // Changed, the refusal goes, and the card answers.
     await user.type(name, "{Backspace}");
     expect(within(asked).queryByRole("alert")).toBeNull();

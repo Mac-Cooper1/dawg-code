@@ -25,7 +25,7 @@ import {
   workspaceApi,
 } from "../../code/session.ts";
 import type { LineMark, LineRange, RevealRequest } from "../../code/types.ts";
-import { useChatDawgName } from "../../dawgs/chat-dawg.ts";
+import { useChatDawgId, useChatDawgName } from "../../dawgs/chat-dawg.ts";
 import { WORDS } from "../../dawgs/words.ts";
 import { basename, displayPath, formatBytes } from "../../lib/format.ts";
 import { useActions, useAppStore } from "../../state/store.ts";
@@ -147,12 +147,20 @@ function RefreshIcon() {
 
 /** A fresh pane per session, so nothing of one session's view shows in another's. */
 export function ChangesPane({ sessionId }: PaneProps) {
-  // Phase 6: a dawg's folder is never read with git (main/dawg-folders.ts); milestone 17 shows it.
+  // Phase 6: a dawg's folder is never read with git by the app (main/dawg-folders.ts). Milestone
+  // 17: its work is on branches of its copies, which its Workspace shows, read in its sandbox.
   const dawg = useChatDawgName(sessionId);
+  const dawgId = useChatDawgId(sessionId);
+  const actions = useActions();
   if (dawg !== null) {
     return (
-      <PaneEmpty pane="changes" title={WORDS.changesLater}>
-        {WORDS.changesLaterText(dawg)}
+      <PaneEmpty pane="changes" title={WORDS.changesInWorkspace}>
+        <p>{WORDS.changesInWorkspaceText(dawg)}</p>
+        {dawgId !== null && (
+          <Button size="sm" onClick={() => actions.openDawg(dawgId, "workspace")}>
+            {WORDS.openWorkspace}
+          </Button>
+        )}
       </PaneEmpty>
     );
   }

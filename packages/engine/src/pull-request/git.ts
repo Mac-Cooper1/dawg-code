@@ -6,6 +6,7 @@
  */
 import path from "node:path";
 import type { Repository } from "@dawg/protocol";
+import { gitSettingsEnv } from "../sandbox/own-git.ts";
 import type { ProcessRunner } from "./run.ts";
 
 export interface GitState {
@@ -31,10 +32,17 @@ export interface GitState {
 
 export const GIT_TIMEOUT_MS = 5000;
 
-/** The environment git and gh run in: never a prompt, a pager, colour or an optional lock. */
+/**
+ * The environment git and gh run in: never a prompt, a pager, colour or an optional lock. What is
+ * asked here (a branch, a remote's address, where the repository is) runs no program of the
+ * repository's, so it needs no sandbox (../sandbox/own-git.ts), which gh could not work in; the
+ * settings that keep git from a file watcher or a folder that only looks like a repository reach
+ * gh's own git too.
+ */
 export function quietEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {
     ...env,
+    ...gitSettingsEnv(env),
     GIT_TERMINAL_PROMPT: "0",
     GIT_OPTIONAL_LOCKS: "0",
     GH_PROMPT_DISABLED: "1",

@@ -617,11 +617,11 @@ describe("several processes", () => {
   it("say so when the wait for another's write runs out (review)", async () => {
     const { record } = await store.create(REX);
     const before = await snapshot(store.dir);
-    // A lock a live process holds: this one, under another's token.
+    // A lock another live process holds: the one that started this test.
     await writeFile(
       path.join(store.dir, "dawgs.lock"),
       JSON.stringify({
-        pid: process.pid,
+        pid: process.ppid,
         hostname: (await import("node:os")).hostname(),
         since: new Date().toISOString(),
         token: "another",
@@ -665,7 +665,7 @@ describe("several processes", () => {
     await writeFile(
       lock,
       JSON.stringify({
-        pid: process.pid,
+        pid: process.ppid,
         hostname: (await import("node:os")).hostname(),
         since: new Date().toISOString(),
         token: "another",

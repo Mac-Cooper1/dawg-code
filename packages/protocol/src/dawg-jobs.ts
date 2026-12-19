@@ -8,8 +8,8 @@
  *   renews or changes what a job does: no method here makes one.
  * - **A job fires into its dawg's inbox,** with no chat open, as a run with cause `job` and the
  *   job's name in `DawgRun.job`. A paused job, a paused dawg and "Pause all" start nothing. A time
- *   missed (dawg-code closed, the Mac asleep, the dawgs paused) makes one run when it can, if it
- *   was due within the last 7 days, never a backlog; and a job whose last run still waits in the
+ *   missed (dawg-code closed, the Mac asleep or on battery, the dawgs paused) makes one run when it
+ *   can, if it was due within the last 7 days, never a backlog; and a job whose last run still waits in the
  *   inbox does not leave a second.
  * - **The person's own client** pauses, resumes, changes the schedule of, runs now and deletes a
  *   job. Changing what it does asks again, in a chat.
@@ -45,8 +45,8 @@ export const DawgJobSchema = z.object({
   /** Paused: it does not fire until it is resumed, and its next time is planned from then. */
   paused: z.boolean(),
   /**
-   * When it is due next, as planned. While it is paused, or its dawg is, or "Pause all" is on, it
-   * waits past this time; a client says so.
+   * When it is due next, as planned. While it is paused, or its dawg is, or "Pause all" is on, or
+   * the battery holds it (`DawgHost.onBattery`), it waits past this time; a client says so.
    */
   nextAt: TimestampSchema,
   /** The mode it was approved in. Its runs work in it, or in the dawg's mode when stricter. */
@@ -58,7 +58,7 @@ export const DawgJobSchema = z.object({
   lastRun: DawgRunInfoSchema.nullable(),
   /**
    * Set when its last run stood for several times it was due and missed (dawg-code closed, the Mac
-   * asleep, the dawgs paused): how many, and when the one run was left in the inbox.
+   * asleep or on battery, the dawgs paused): how many, and when the one run was left in the inbox.
    */
   caughtUp: z.object({ missed: z.number().int().min(2), at: TimestampSchema }).nullable(),
   /**

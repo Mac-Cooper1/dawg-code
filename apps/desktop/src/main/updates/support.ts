@@ -42,10 +42,10 @@ export interface SupportInput {
 }
 
 /** Switches Playwright (and Chromium's own tooling) launch Electron with. */
-const AUTOMATION_SWITCHES = ["remote-debugging-port", "remote-debugging-pipe", "inspect"];
+export const AUTOMATION_SWITCHES = ["remote-debugging-port", "remote-debugging-pipe", "inspect"];
 
 /** Variables only the end-to-end tests set; a packaged app ignores them otherwise. */
-const TEST_VARIABLES = ["DAWG_TEST_SERVER_URL", "DAWG_ENGINE"];
+export const TEST_VARIABLES = ["DAWG_TEST_SERVER_URL", "DAWG_ENGINE"];
 
 const CODESIGN = "/usr/bin/codesign";
 const CODESIGN_TIMEOUT_MS = 30_000;

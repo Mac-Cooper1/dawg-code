@@ -2,24 +2,33 @@
  * `dawg -p`: one turn with nobody to answer, then exit. Permission requests are denied unless a
  * rule or the mode allows them; questions and plans get the "nobody can answer" result. Standard
  * output holds the result in the chosen format and nothing else; diagnostics go to standard error.
- * A card only the person answers (`onlyThePersonCard`, in a dawg's chat) ends the run, unanswered:
- * it waits for them in the chat.
+ * A card only the person answers (`onlyThePersonCard`, in a dawg's chat) is shown on standard error
+ * and ends the run, unanswered: it waits for them in the chat.
  */
 import path from "node:path";
-import { compileOutputSchema, parseSlashCommand, TERMINAL } from "@dawg/engine";
+import { compileOutputSchema, parseSlashCommand } from "@dawg/engine";
 import {
   type EventPayload,
   isSessionEvent,
   onlyThePersonCard,
+  type PermissionRequest,
   type SessionEvent,
   type SessionStatus,
   type Usage,
   type WorkflowRun,
 } from "@dawg/protocol";
 import type { CliOptions } from "./args.ts";
+import { leftToThePerson, proposalLines } from "./dawg-proposals.ts";
 import { EXIT } from "./exit-codes.ts";
 import { type Io, readAll } from "./io.ts";
-import { agentLine, autoModeLine, sandboxLine, toolLine, workflowLines } from "./render.ts";
+import {
+  agentLine,
+  autoModeLine,
+  permissionLines,
+  sandboxLine,
+  toolLine,
+  workflowLines,
+} from "./render.ts";
 import { openSession, RunError, runErrorFrom } from "./session.ts";
 import { type Running, start } from "./start.ts";
 import { type Denial, type ResultLineInput, resultLine, subtypeFor } from "./stream-result.ts";
@@ -162,7 +171,7 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
     let latest: TurnFinished | null = null;
     let turnsStarted = 0;
     const working = new Set<string>();
-    let personsCard = false;
+    let personsCard: PermissionRequest | null = null;
     let wake = () => {};
     const started = new Map<string, { toolName: string; input: Record<string, unknown> }>();
     const workflows = new Map<string, WorkflowRun>();
@@ -226,7 +235,7 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
         // Phase 6, milestone 15 (review): a dawg's chat asks something only the person answers. The
         // run ends with the question waiting in the chat, for them to answer there.
         case "permission.requested":
-          personsCard ||= onlyThePersonCard(event.payload.request);
+          if (onlyThePersonCard(event.payload.request)) personsCard ??= event.payload.request;
           wake();
           break;
         case "error":
@@ -265,7 +274,12 @@ export async function runHeadless(options: CliOptions, io: Io): Promise<number> 
     const until = async (done: () => boolean) => {
       while (!done()) {
         // Milestone 15 (review): nobody is here to answer it, and it is the person's alone.
-        if (personsCard) throw new RunError(EXIT.error, TERMINAL.onlyYouCanAnswer);
+        // Set by the event handler, which the compiler does not see.
+        const card = personsCard as PermissionRequest | null;
+        if (card !== null) {
+          for (const line of proposalLines(card) ?? permissionLines(card, cwd)) log(line);
+          throw new RunError(EXIT.error, leftToThePerson(card));
+        }
         await new Promise<void>((resolve) => (wake = resolve));
       }
     };

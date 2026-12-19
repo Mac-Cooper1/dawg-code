@@ -35,12 +35,14 @@ import {
   type CompatSource,
   type ContentPart,
   type ContextBreakdown,
+  type DawgLabel,
   type DawgRun,
   type Effort,
   type ElicitationResponse,
   type ErrorInfo,
   elicitationIssues,
   type ModelInfo,
+  onlyThePersonCard,
   type PendingRequest,
   type PermissionMode,
   type PermissionRequest,
@@ -93,11 +95,14 @@ import type {
   ToolProbeContext,
 } from "../contracts/tools.ts";
 import type { UtilityModel } from "../contracts/web.ts";
+import { refuseDawgFolders } from "../dawgs/coding-refused.ts";
 import { ConfinedSession } from "../dawgs/confined-session.ts";
 import type { SessionConfinement } from "../dawgs/confinement.ts";
 import type { DawgMemberLink } from "../dawgs/group-member.ts";
 import {
   type AskTarget,
+  type CarriedChain,
+  type Chain,
   DawgHandoffs,
   type DawgRunLink,
   HANDOFF_WAIT_MS,
@@ -107,10 +112,10 @@ import {
 } from "../dawgs/handoffs.ts";
 import { setJobPlace } from "../dawgs/job-tool.ts";
 import { chatInstructions, chatSkills, readThrough } from "../dawgs/parts.ts";
-import { askThePerson, isProposal, PROPOSAL_TOOLS, setProposalPlace } from "../dawgs/proposals.ts";
+import { askThePerson, PROPOSAL_TOOLS, setProposalPlace } from "../dawgs/proposals.ts";
 import { DAWG_MCP_TOOLS, type DawgRole } from "../dawgs/role.ts";
 import { isUnattended, ownRunLink, type UnattendedRun } from "../dawgs/unattended.ts";
-import { CHAT, GRANTS, HANDOFFS } from "../dawgs/words.ts";
+import { CHAT, GRANTS, HANDOFFS, NO_WAIT } from "../dawgs/words.ts";
 import type { HookAgents } from "../hooks/agent.ts";
 import { ifRuleMatches } from "../hooks/if-rule.ts";
 import { instructionLoads } from "../hooks/instructions.ts";
@@ -154,7 +159,12 @@ import {
   memoryDirectory,
   renderMemoryPrompt,
 } from "../memory/index.ts";
-import { gatedClient, wholeReplyClient, withPriority } from "../model/background.ts";
+import {
+  gatedClient,
+  wholeReplyClient,
+  withPriority,
+  withTurnPriority,
+} from "../model/background.ts";
 import { limitWithoutWaits, type TimeLimit } from "../model/deadline.ts";
 import { scheduledClient } from "../model/slots.ts";
 import {
@@ -213,6 +223,7 @@ import { getMonitorHub, monitorCaution, monitorOutputText } from "../tools/monit
 import { workflowCommandInfos, workflowCommandNote } from "../workflows/commands.ts";
 import type { PluginWorkflowSource } from "../workflows/manager.ts";
 import { filesSignature } from "../workflows/refresh.ts";
+import type { AgentOutcome, WorkflowAgentRequest } from "../workflows/run.ts";
 import { WORKFLOW_RUNS_STATE_KEY } from "../workflows/runs.ts";
 import {
   workflowPreferences,
@@ -251,6 +262,8 @@ import { SessionWork, timedClient } from "./work.ts";
  * ceiling) is left. At the start of a turn the profile's lower threshold applies instead.
  */
 const REPLY_RESERVE_SHARE = 0.25;
+/** Phase 6, milestone 14 (second look): how many woken turns' priority is kept. */
+const BACKGROUND_TURNS = 64;
 const MIN_REPLY_RESERVE = 4096;
 /** Kept between the predicted prompt and the reply limit, for estimation error. */
 const OUTPUT_MARGIN_SHARE = 0.02;
@@ -682,6 +695,20 @@ export class SessionRuntime {
   #planApprovedInto: PermissionMode | null = null;
   /** Notes waiting for a safe point. */
   #queuedNotes: SystemNote[] = [];
+  /**
+   * Phase 6, milestone 14 (review): a queued note holds text from outside (a teammate's report, a
+   * background subagent's or a workflow's result), which marks the turn it enters.
+   */
+  #outsideQueued = false;
+  /** Phase 6, milestone 14 (review): the next turn starts holding text from outside. */
+  #outsideAtStart = false;
+  /** Phase 6, milestone 14 (review): the turn at work's own priority, where it is not the session's. */
+  #turnPriority: RequestPriority | null = null;
+  /**
+   * Phase 6, milestone 14 (second look): the latest turns that ran as background work, so that
+   * what they started (subagents, handoffs, a workflow's steps) is too, after they end.
+   */
+  #backgroundTurns: string[] = [];
 
   #usage: UsageTracker;
   /** Where the last request's reported size applies: later messages are estimated. */
@@ -1793,6 +1820,16 @@ export class SessionRuntime {
        * are among them.
        */
       dawgGroup?: { group: TurnGroup; note: string; teammates: boolean };
+      /**
+       * Phase 6, milestone 14: with `wake`, the teammate whose report woke the turn, for hooks
+       * (`dawg_wake`): the prompt is dawg-code's words, never the person's.
+       */
+      dawgWake?: DawgLabel;
+      /**
+       * Phase 6, milestone 14 (review): with `dawgWake`, the chain the work was handed over in, which
+       * the turn goes on in.
+       */
+      dawgChain?: CarriedChain;
     } = {},
   ): Promise<{ turnId: string }> {
     this.#assertOpen();
@@ -1831,6 +1868,7 @@ export class SessionRuntime {
         controller.signal,
         options.dawgRun?.run ?? null,
         options.dawgGroup?.group ?? null,
+        options.wake === true ? (options.dawgWake ?? null) : null,
       );
       // Phase 6: what changed for a dawg since its last turn in this chat.
       if (this.#dawg !== null) await this.#dawgTurn(this.#dawg);
@@ -1882,6 +1920,15 @@ export class SessionRuntime {
       throw error;
     }
     busy.turnId = turnId;
+    // Phase 6, milestone 14 (review): a dawg's turn that a report woke is its own work, not the
+    // person's: background work on the model, in the chain its work was handed over in.
+    if (options.wake === true && this.#dawg !== null && this.priority === "foreground") {
+      this.#turnPriority = "background";
+      this.#backgroundTurns = [...this.#backgroundTurns, turnId].slice(-BACKGROUND_TURNS);
+    }
+    if (options.wake === true && options.dawgChain !== undefined) {
+      this.#handoffs?.continueChain(turnId, options.dawgChain);
+    }
     this.#firstPrompt ??= promptText(prompt.content);
     this.#lastTurnFailed = false;
     this.#refreshStatus();
@@ -1905,6 +1952,10 @@ export class SessionRuntime {
       command,
       ...(options.origin === undefined ? {} : { origin: options.origin }),
       ...(options.wake === true ? { wake: true } : {}),
+      // Phase 6, milestone 14: whose report woke it.
+      ...(options.wake === true && options.dawgWake !== undefined
+        ? { dawgWake: options.dawgWake }
+        : {}),
       ...(options.dawgRun === undefined ? {} : { dawgRun: options.dawgRun.run }),
       ...(options.dawgGroup === undefined ? {} : { group: options.dawgGroup.group }),
     });
@@ -1924,6 +1975,8 @@ export class SessionRuntime {
             input: { name: call.name, ...(call.args === undefined ? {} : { args: call.args }) },
           };
     this.#groupLinesFromTeammates = options.dawgGroup?.teammates === true;
+    // Phase 6, milestone 14 (review): a wake starts holding what woke it, text from outside.
+    if (options.wake === true) this.#outsideAtStart = true;
     void this.#runTurn(turnId, controller, startedAt, undefined, seed).finally(release);
     return { turnId };
   }
@@ -1964,7 +2017,10 @@ export class SessionRuntime {
     // Milestone 7: so has a member's whose lines hold a teammate's.
     const teammates = this.#groupLinesFromTeammates;
     this.#groupLinesFromTeammates = false;
-    this.#confined?.turnStarts(resume !== undefined || this.#run !== null || teammates);
+    // Milestone 14 (review): and a turn a note from outside came with, or a wake, has.
+    const heard = this.#outsideAtStart;
+    this.#outsideAtStart = false;
+    this.#confined?.turnStarts(resume !== undefined || this.#run !== null || teammates || heard);
     // Round 7 follow-up: the answer this turn owes, if the session has an output schema.
     if (this.#output !== null) {
       const started = this.#output.startTurn({ ...process.env, ...this.#settings.env });
@@ -1979,6 +2035,8 @@ export class SessionRuntime {
         signal: controller.signal,
         ...(resume === undefined ? {} : { resume }),
         ...(seed === undefined ? {} : { seed }),
+      }).finally(() => {
+        this.#turnPriority = null;
       });
     } catch (error) {
       result = { stopReason: "error", finalText: null, error: errorInfoFrom(error) };
@@ -2189,6 +2247,8 @@ export class SessionRuntime {
     if (this.#confined !== null)
       throw new RuntimeError("InvalidState", this.#confined.addDirectory());
     const absolute = path.resolve(this.cwd, directory);
+    // Phase 6, milestone 17 (review): a coding session reaches no dawg's folder.
+    refuseDawgFolders(this.#ctx.storeRoot, [absolute]);
     const info = await stat(absolute).catch(() => null);
     if (info === null || !info.isDirectory()) {
       throw new RuntimeError("InvalidState", `${absolute} is not a directory.`);
@@ -2789,7 +2849,8 @@ export class SessionRuntime {
         history: this.#writer.snapshot.view,
         // Phase 6, milestone 10: a summary that gave way to a foreground request is asked for
         // again, as often as it happens, and the compaction is the same one throughout.
-        client: this.priority === "foreground" ? client : wholeReplyClient(client),
+        // Phase 6, milestone 14 (review): a wake's compaction may give way too.
+        client: this.turnPriority === "foreground" ? client : wholeReplyClient(client),
         focus,
         tasks: this.tasks,
         recentFiles: await this.#recentFiles(),
@@ -3591,7 +3652,11 @@ export class SessionRuntime {
             ...(this.#role?.preferSlotOf ? { prefer: this.#role.preferSlotOf } : {}),
             gate: gates.of(connection),
           });
-    this.#client = withPriority(client, this.priority, waits);
+    // Phase 6, milestone 14 (review): a turn may be background work in a foreground session.
+    this.#client = withTurnPriority(
+      withPriority(client, this.priority, waits),
+      () => this.#turnPriority,
+    );
     const utility = connection.utility ?? { client: connection.client };
     const onSlot = (to: ModelClient) =>
       utility.pool === undefined
@@ -3985,6 +4050,13 @@ export class SessionRuntime {
     while (this.#queuedNotes.length > 0) {
       await this.#appendNote(this.#queuedNotes.shift() as SystemNote);
     }
+    // Phase 6, milestone 14 (review): what came from outside in them marks the turn they enter: the
+    // one at work past its start, else the next.
+    if (this.#outsideQueued) {
+      this.#outsideQueued = false;
+      if (this.#busy?.kind === "turn" && this.#busy.turnId !== null) this.#confined?.heard();
+      else this.#outsideAtStart = true;
+    }
     // Round 6: a monitor's lines and its end, as they arrived (../tools/monitor): dawg's note
     // first, then the lines quoted in a message of their own, never as a note's body (review).
     for (const delivery of getMonitorHub(this.#bag).takeAll()) {
@@ -4174,6 +4246,8 @@ export class SessionRuntime {
     run: DawgRun | null = null,
     /** Phase 6, milestone 7: a member's turn, whose prompt holds a group chat's lines. */
     group: TurnGroup | null = null,
+    /** Phase 6, milestone 14: a turn a teammate's report woke: its prompt is dawg-code's. */
+    wake: DawgLabel | null = null,
   ): Promise<string[]> {
     this.#clearIdleTimer();
     this.#hookStop = false;
@@ -4189,6 +4263,7 @@ export class SessionRuntime {
       signal,
       ...(run === null ? {} : { run }),
       ...(group === null ? {} : { group }),
+      ...(wake === null ? {} : { wake }),
     });
     if (verdict.blocked !== null) {
       throw new RuntimeError(
@@ -4695,7 +4770,7 @@ export class SessionRuntime {
           return this.#withinRunWait(
             run,
             waiting,
-            (within) => there(request, within, this.#runLabel(run)),
+            (within) => there(request, within, this.#runLabel(run), run.chain.turnId),
             () => new NoOneToAskError(),
           );
         }
@@ -5031,12 +5106,8 @@ export class SessionRuntime {
           : this.#ask(request, turnId, signal);
       },
       restoredPermission: (toolCallId) => {
-        // Phase 6, milestone 6 (review): a first-handoff card is the tool's own, raised in it,
-        // not a permission for the call: DawgSend takes its answer itself.
-        const kept = this.#restoredAsks.get(toolCallId)?.ask;
-        if (kept?.kind === "permission" && kept.request.dawgGrant !== undefined) return null;
-        // Phase 6, milestone 9: a dawg's proposal is its own tool's to bring back (askThePerson).
-        if (isProposal(this.#restoredAsks.get(toolCallId)?.ask)) return null;
+        // Phase 6: a card a tool raises itself is no permission for a call of that id.
+        if (raisedByItsTool(this.#restoredAsks.get(toolCallId)?.ask)) return null;
         const restored = this.#takeRestored("permission", toolCallId);
         if (restored === null || restored.ask.kind !== "permission") return null;
         return {
@@ -5250,6 +5321,112 @@ export class SessionRuntime {
     return this.#handoffs;
   }
 
+  /**
+   * Phase 6, milestone 14: the report of work this dawg's session handed over without waiting
+   * (../dawgs/wakes.ts). The note goes in at the next safe point; an idle chat is woken with
+   * `wake`, a turn of its own marked as a wake, as a background subagent's parent is. A run, a
+   * member session or a subagent is not woken: nobody started it to be. False when the session
+   * is closing, and the note is not taken.
+   */
+  hearReport(note: string, wake: string | null, from: DawgLabel, chain?: CarriedChain): boolean {
+    if (this.#closed || this.#closing !== null || this.#dawg === null) return false;
+    this.#queueOutside(note);
+    if (wake === null || this.#busy !== null) return true;
+    if (this.#run !== null || this.#member !== null || this.#role !== null) return true;
+    void this.prompt(
+      { content: [{ type: "text", text: wake }] },
+      { wake: true, dawgWake: from, ...(chain === undefined ? {} : { dawgChain: chain }) },
+    ).catch(() => {
+      // Busy after all: the note waits for the turn's next safe point.
+    });
+    return true;
+  }
+
+  /**
+   * Phase 6, milestone 14: a step of one of this session's workflows handed to a dawg. A dawg's
+   * chat or run hands it over as its own DawgSend would, under its grants; the person's coding
+   * session as the person's own (../dawgs/handoffs.ts, `step`).
+   */
+  #dawgStep(request: WorkflowAgentRequest): Promise<AgentOutcome> {
+    const handoffs = this.#handoffs ?? this.#personsHandoffs();
+    if (handoffs === null) {
+      return Promise.resolve({ kind: "refused", message: NO_WAIT.noDawgsHere });
+    }
+    return handoffs.step(request);
+  }
+
+  /**
+   * Phase 6, milestone 14: a coding session's handoffs, made at its workflow's first step handed
+   * to a dawg. Its steps' asks are raised here, under the dawg's name; nothing here offers
+   * DawgList or DawgSend. Null for a subagent, or where the engine has no dawgs.
+   */
+  #personsHandoffs(): DawgHandoffs | null {
+    const team = this.#ctx.dawgTeam;
+    if (this.#dawg !== null || this.#role !== null || team === undefined) return null;
+    if (this.#closed || this.#closing !== null) return null;
+    const ctx = this.#ctx;
+    const turnOf = () => this.activeTurnId ?? "";
+    const handoffs = new DawgHandoffs({
+      sessionId: this.id,
+      record: () => null,
+      session: this,
+      team,
+      target: {
+        sessionId: this.id,
+        canAsk: () => this.#capabilities.permissionPrompts,
+        ask: (request, signal, turnId) =>
+          this.#raise<PermissionResponse>(
+            { kind: "permission", turnId: turnId ?? turnOf(), request },
+            signal,
+          ),
+        elicit: (request, signal, label, turnId) =>
+          this.#elicit(request, turnId ?? turnOf(), signal, label),
+        // The person's own words in this session, for auto mode's check of the dawg's calls.
+        personEvents: () => this.#log.all(),
+        mode: () => this.#mode,
+      },
+      link: null,
+      emit: this.#emit,
+      now: ctx.clock,
+      newId: (kind) => ctx.newId(kind),
+      activeTurnId: () => this.activeTurnId,
+      closed: () => this.#closed || this.#closing !== null,
+      // Its steps are its workflows' own: no row of its own to rebuild.
+      storedEvents: () => [],
+      scheduler: () =>
+        this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
+      priority: this.priority,
+      priorityOf: (turnId) => this.priorityOf(turnId),
+      waitMs: waitLimit(ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS),
+    });
+    this.#handoffs = handoffs;
+    return handoffs;
+  }
+
+  /** Phase 6, milestone 14 (review): a note of text from outside, for the next safe point. */
+  #queueOutside(text: string): void {
+    this.#queuedNotes.push({ type: "text", text });
+    this.#outsideQueued = true;
+  }
+
+  /** Phase 6, milestone 14 (review): a run's chain, for the turn its report wakes. */
+  get runChain(): Chain | null {
+    return this.#run?.chain ?? null;
+  }
+
+  /** Phase 6, milestone 14 (review): the priority of the turn at work, or the session's. */
+  get turnPriority(): RequestPriority {
+    return this.#turnPriority ?? this.priority;
+  }
+
+  /**
+   * Phase 6, milestone 14 (second look): the priority of what a turn started: background for a
+   * dawg's turn that a report woke, the session's otherwise.
+   */
+  priorityOf(turnId: string | null): RequestPriority {
+    return turnId !== null && this.#backgroundTurns.includes(turnId) ? "background" : this.priority;
+  }
+
   /** Phase 6, milestone 12: whether this is a run the runner holds, with nobody there. */
   get isUnattended(): boolean {
     return isUnattended(this.#run);
@@ -5278,7 +5455,8 @@ export class SessionRuntime {
     return this.#withinRunWait(
       run,
       signal,
-      (waiting) => run.chain.target.ask({ ...request, askedBy: run.label }, waiting),
+      (waiting) =>
+        run.chain.target.ask({ ...request, askedBy: run.label }, waiting, run.chain.turnId),
       () => new Error(HANDOFFS.nobodyAnswered(Math.round(run.waitMs / 60_000))),
     );
   }
@@ -5440,9 +5618,14 @@ export class SessionRuntime {
     const target: AskTarget = this.#run?.chain.target ?? {
       sessionId: this.id,
       canAsk: () => this.#capabilities.permissionPrompts,
-      ask: (request, signal) =>
-        this.#raise<PermissionResponse>({ kind: "permission", turnId: turnOf(), request }, signal),
-      elicit: (request, signal, label) => this.#elicit(request, turnOf(), signal, label),
+      // Milestone 14: under the chain's turn, which a Workflow's step may outlive.
+      ask: (request, signal, turnId) =>
+        this.#raise<PermissionResponse>(
+          { kind: "permission", turnId: turnId ?? turnOf(), request },
+          signal,
+        ),
+      elicit: (request, signal, label, turnId) =>
+        this.#elicit(request, turnId ?? turnOf(), signal, label),
       // Milestone 7: a member session's chains read the person's messages in its group chat.
       personEvents: () => this.#member?.personEvents() ?? this.#log.all(),
       // Review: the first-handoff card brought back after a restart, for the same teammate.
@@ -5481,6 +5664,7 @@ export class SessionRuntime {
       scheduler: () =>
         this.#connection.pool === undefined ? null : ctx.slots(this.#connection.pool),
       priority: this.priority,
+      priorityOf: (turnId) => this.priorityOf(turnId),
       waitMs: waitLimit(ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS),
     });
     this.#handoffs = handoffs;
@@ -5516,6 +5700,9 @@ export class SessionRuntime {
     // Phase 6, milestone 6: what its dawg did for teammates meanwhile, new chat or not.
     const ran = await dawg.ranNote();
     if (ran !== null) this.#queuedNotes.push({ type: "text", text: ran });
+    // Phase 6, milestone 14: the reports of work it handed over without waiting that ended while
+    // this session was closed here (../dawgs/wakes.ts).
+    for (const text of this.#team?.woken?.(this.id) ?? []) this.#queueOutside(text);
     if (dawg.newMode !== null) this.takeMode(dawg.newMode, "elsewhere");
   }
 
@@ -5741,9 +5928,9 @@ export class SessionRuntime {
       activeTurnId: () => this.activeTurnId,
       busy: () => this.#busy !== null,
       closed: () => this.#closed || this.#closing !== null,
-      queueNote: (text) => {
-        this.#queuedNotes.push({ type: "text", text });
-      },
+      // Phase 6, milestone 14 (review): a background subagent's or a workflow's result is text
+      // from outside, which marks the turn it enters.
+      queueNote: (text) => this.#queueOutside(text),
       wake: async (text) => {
         // Marked, so auto mode's check never reads dawg's words as the person's.
         await this.prompt({ content: [{ type: "text", text }] }, { wake: true });
@@ -5759,6 +5946,7 @@ export class SessionRuntime {
       // Round 9 (review): its agents' request time and edits count in this session's totals.
       work: this.#work,
       priority: this.priority,
+      priorityOf: (turnId) => this.priorityOf(turnId),
       allows: (source) => this.#allowsCode(source),
       effortLevels: () => this.#effortLevels(),
       // Round 5: the subagent model and effort variables, with the settings' env laid over.
@@ -5768,6 +5956,14 @@ export class SessionRuntime {
       environment: () => ({ ...process.env, ...this.#settings.env }),
       // Phase 6, milestone 3: a dawg's session makes no worktree: git would run in its folders.
       worktreesOff: () => this.#confined?.worktreesOff() ?? null,
+      // Phase 6, milestone 14: a workflow's step handed to a dawg.
+      dawgStep: (request) => this.#dawgStep(request),
+      // Sandbox review (2026-12-17): git for their worktrees is held as their commands are.
+      commandSandbox: () => {
+        const sandbox = getSessionSandbox(this.#bag);
+        if (sandbox?.on !== true) return null;
+        return { mayLeave: sandbox.settings().allowUnsandboxedCommands };
+      },
       allowsDefinition: (source, id) =>
         this.#heard(
           source,
@@ -5847,7 +6043,8 @@ export class SessionRuntime {
                 }),
             // Phase 6, milestone 3: and all it starts is confined as it is.
             ...(this.#confined === null ? {} : { confinement: this.#confined.confinement }),
-            priority: this.priority,
+            // Second look: the priority of the turn that started it.
+            priority: input.priority ?? this.priority,
           },
           connection: this.#connection,
           // Its permission prompts go to whoever answers the parent's; nobody answers its
@@ -5871,6 +6068,16 @@ export class SessionRuntime {
   static readSidecar(sessionDir: string): Promise<Sidecar | null> {
     return readSidecar(sessionDir);
   }
+}
+
+/**
+ * Phase 6: whether a request brought back after a restart is a card its tool raised itself, which
+ * no call takes as the answer to a permission by its id: a first-handoff card (milestone 6:
+ * DawgSend takes its answer itself), a dawg's proposal (milestone 9), and (milestone 14, review) a
+ * coding session's card for a Workflow's step to a dawg, whose id a model's own call may give.
+ */
+export function raisedByItsTool(ask: PendingRequest | undefined): boolean {
+  return ask?.kind === "permission" && onlyThePersonCard(ask.request);
 }
 
 /**

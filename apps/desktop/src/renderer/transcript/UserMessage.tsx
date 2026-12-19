@@ -11,6 +11,7 @@ import { OriginMessage } from "./OriginMessage.tsx";
 import { SentMessage } from "./SentMessage.tsx";
 import { TeammateMessage } from "./TeammateMessage.tsx";
 import styles from "./UserMessage.module.css";
+import { WakeLine } from "./WakeLine.tsx";
 
 /** The first line of a turn the engine started for a background agent, short enough for a divider. */
 function noticeLine(text: string): string {
@@ -37,6 +38,8 @@ export const UserMessage = memo(function UserMessage({
   if (item.origin !== undefined) return <OriginMessage item={item} origin={item.origin} />;
   // Phase 6, milestone 6: a teammate's run begins with the words of the dawg that handed it over.
   if (item.fromDawg !== undefined) return <TeammateMessage item={item} from={item.fromDawg} />;
+  // Phase 6, milestone 14: a teammate's report woke the turn: dawg-code's words, a quiet line.
+  if (item.dawgWake !== undefined) return <WakeLine item={item} />;
   // Milestone 13: a run's message sent from elsewhere, never the person's own in a chat.
   if (item.sentFrom !== undefined) return <SentMessage item={item} />;
   // Phase 6, milestone 8: Continue after a group chat's pause; a member's turn in its session.

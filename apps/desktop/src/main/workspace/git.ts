@@ -2,8 +2,15 @@
  * Runs git for the workspace and worktree services: always through `execFile` (never a shell),
  * with paths after `--` or as literal pathspecs, and without the variables a git hook sets, so a
  * command never lands in another repository.
+ *
+ * Sandbox review (2026-12-17): main asks git about a project unasked (the Changes pane, the file
+ * list, the branches), and git runs what a repository's settings name. So a question runs in
+ * dawg-code's own read-only sandbox (@dawg/engine/own-git). What the person asked for with a click
+ * and changes the repository (`changes: true`: a session's worktree made or removed, a file put
+ * back) runs as their own git would, its hooks and filters included.
  */
 import { execFile } from "node:child_process";
+import { changeGit, type GitCommand, READ_GIT_ENV, withReadGit } from "@dawg/engine/own-git";
 
 /** Variables a parent git (a hook, `git rebase -x`) sets, which would redirect our git. */
 const INHERITED_GIT_VARIABLES = [
@@ -43,6 +50,8 @@ export interface GitOptions {
   cwd: string;
   /** Written to git's standard input. */
   input?: string;
+  /** It changes the repository, because the person asked (see above). Otherwise it only reads. */
+  changes?: boolean;
   /** Exit codes that are answers, not failures (`check-ignore` exits 1 when nothing matched). */
   okCodes?: readonly number[];
   timeoutMs?: number;
@@ -58,15 +67,29 @@ export interface GitResult {
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BUFFER = 64 * 1024 * 1024;
 
-export function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
+export async function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
+  if (options.changes !== true) {
+    return withReadGit(args, options.cwd, (command) =>
+      runCommand(command, args, options, { ...gitEnv(), ...READ_GIT_ENV }),
+    );
+  }
+  return runCommand(await changeGit(args, null), args, options, gitEnv());
+}
+
+function runCommand(
+  command: GitCommand,
+  args: readonly string[],
+  options: GitOptions,
+  env: NodeJS.ProcessEnv,
+): Promise<GitResult> {
   const okCodes = options.okCodes ?? [0];
   return new Promise((resolve, reject) => {
     const child = execFile(
-      "git",
-      args,
+      command.file,
+      command.args,
       {
         cwd: options.cwd,
-        env: gitEnv(),
+        env,
         encoding: "buffer",
         maxBuffer: options.maxBuffer ?? DEFAULT_MAX_BUFFER,
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -87,7 +110,8 @@ export function runGit(args: readonly string[], options: GitOptions): Promise<Gi
         if (!okCodes.includes(exitCode)) {
           reject(
             new GitError(
-              `git ${args[0] ?? ""} failed: ${firstLine(stderr) || `exit code ${exitCode}`}`,
+              notDownloaded(args, stderr) ??
+                `git ${args[0] ?? ""} failed: ${firstLine(stderr) || `exit code ${exitCode}`}`,
               exitCode,
               stderr,
             ),
@@ -101,6 +125,18 @@ export function runGit(args: readonly string[], options: GitOptions): Promise<Gi
     child.stdin?.on("error", () => {});
     child.stdin?.end(options.input ?? "");
   });
+}
+
+/**
+ * What to say when a partial clone (`git clone --filter`) lacks a file's old contents: git would
+ * fetch them, as the repository's settings say, and a question main asks by itself must not
+ * (@dawg/engine/own-git). Null for any other failure.
+ */
+function notDownloaded(args: readonly string[], stderr: string): string | null {
+  if (!/lazy fetching disabled|from promisor remote/.test(stderr)) return null;
+  const from = args.find((arg) => /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(arg));
+  const command = args[0] === "cat-file" ? "git cat-file -e" : "git diff --stat";
+  return `This repository is a partial clone, and older contents needed here are not downloaded yet. dawg-code downloads nothing by itself. Run ${command}${from === undefined ? "" : ` ${from}`} in a terminal to have git fetch them, then try again.`;
 }
 
 /** Stdout as text, with the trailing newline removed. */

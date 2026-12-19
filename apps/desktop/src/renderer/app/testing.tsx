@@ -92,6 +92,15 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
       settings({ mutedDawgs: muted ? [...others, dawgId] : others });
     }),
     setNewSessionWorktree: vi.fn(async (newSessionWorktree) => settings({ newSessionWorktree })),
+    setAwaySettings: vi.fn(async (patch) => settings(patch)),
+    offerBackgroundWork: vi.fn((requestId: string) => {
+      const { awayOfferMade, keepDawgsWorking, openAtLogin } = get().settings;
+      if (awayOfferMade || (keepDawgsWorking && openAtLogin)) return false;
+      set({ awayOffer: requestId });
+      settings({ awayOfferMade: true });
+      return true;
+    }),
+    endBackgroundOffer: vi.fn(() => set({ awayOffer: null })),
     setPreviewSettings: vi.fn(async (patch) => settings(patch)),
     setResolvedTheme: vi.fn((resolvedTheme: ResolvedTheme) => set({ resolvedTheme })),
     newSession: vi.fn(async () => null),
@@ -291,6 +300,9 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     setHandoffGrant: vi.fn(async (_dawgId: string, to: string, on: boolean) => ({
       dawgs: on ? [to] : [],
     })),
+    // Phase 6, milestone 14: "Send to a dawg…".
+    openSendToDawg: vi.fn(),
+    sendToDawg: vi.fn(async () => null),
     // Phase 6, milestone 9.
     importDawg: vi.fn(done),
     makeImportedDawg: vi.fn(done),
@@ -328,6 +340,17 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     changeGroup: vi.fn(done),
     deleteGroup: vi.fn(async () => true),
     continueGroup: vi.fn(done),
+    // Milestone 17: the Workspace view.
+    readDawgWorkspace: vi.fn(done),
+    pickDawgBranch: vi.fn(done),
+    toggleDawgChange: vi.fn(done),
+    chooseDawgRepository: vi.fn(done),
+    makeDawgCopy: vi.fn(done),
+    cancelDawgCopy: vi.fn(),
+    askBringDawgBranch: vi.fn(),
+    bringDawgBranch: vi.fn(done),
+    cancelBringDawgBranch: vi.fn(),
+    revealDawgHome: vi.fn(done),
     // Phase 6, milestone 15: the Jobs view.
     readDawgJobs: vi.fn(done),
     runJob: vi.fn(done),

@@ -683,10 +683,16 @@ function alwaysName(rules: readonly string[]): string {
   return `Always allow (the ${rules.length === 1 ? "rule" : `${rules.length} rules`} listed)`;
 }
 
+/** Phase 6: the rules "Always allow" may save here: none of a dawg's, which are the person's. */
+function savable(request: PermissionRequest): readonly string[] {
+  return request.askedBy === undefined ? request.suggestions : [];
+}
+
 /**
  * A permission request's choices: allow once; always allow, which saves the rules dawg suggests
  * to the project's personal settings exactly as the app's "Always allow" does (offered only when
- * there is a rule to save); and deny. dawg has no "deny always" answer, so none is offered.
+ * there is a rule to save, and never for an ask from a dawg's run: Phase 6, only the person changes
+ * a dawg's rules); and deny. dawg has no "deny always" answer, so none is offered.
  */
 export function permissionChoices(request: PermissionRequest): Choice<PermissionResponse>[] {
   const choices: Choice<PermissionResponse>[] = [
@@ -695,14 +701,15 @@ export function permissionChoices(request: PermissionRequest): Choice<Permission
       response: { behavior: "allow", scope: "once" },
     },
   ];
-  if (request.suggestions.length > 0) {
+  const rules = savable(request);
+  if (rules.length > 0) {
     choices.push({
       option: {
         optionId: "allow-always",
-        name: alwaysName(request.suggestions),
+        name: alwaysName(rules),
         kind: "allow_always",
       },
-      response: { behavior: "allow", scope: "always", rules: [...request.suggestions] },
+      response: { behavior: "allow", scope: "always", rules: [...rules] },
     });
   }
   choices.push(denyChoice());
@@ -786,10 +793,10 @@ export function permissionToolCall(
   if (request.workflow !== undefined) {
     content.push(textContent(workflowText(request.workflow, whole)));
   }
-  if (request.suggestions.length > 0) {
+  if (savable(request).length > 0) {
     content.push(
       textContent(
-        `"Always allow" saves these rules to this project's personal settings (.dawg/settings.local.json); calls they match then run without asking:\n${fenced(cut(request.suggestions.join("\n")))}`,
+        `"Always allow" saves these rules to this project's personal settings (.dawg/settings.local.json); calls they match then run without asking:\n${fenced(cut(savable(request).join("\n")))}`,
       ),
     );
   }

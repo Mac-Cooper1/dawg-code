@@ -71,10 +71,15 @@ function LimitRow(props: LimitRowsProps & { name: DawgRunBudget }) {
   const noteId = useId();
   const value = values[name];
   const [text, setText] = useState(shownLimit(name, value));
+  const [shown, setShown] = useState(value);
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  // What holds changed elsewhere (another window, a default put back): the field follows.
-  useEffect(() => setText(shownLimit(name, value)), [name, value]);
+  // What holds changed elsewhere (another window, a default put back): the field follows, in this
+  // render. An effect would run after it, and could put the old value over what was just typed.
+  if (value !== shown) {
+    setShown(value);
+    setText(shownLimit(name, value));
+  }
   const isOwn = own !== undefined && own.set[name] !== undefined;
 
   const save = async (next: number | null) => {
@@ -85,6 +90,8 @@ function LimitRow(props: LimitRowsProps & { name: DawgRunBudget }) {
     if (refused !== null) setText(shownLimit(name, value));
   };
   const commit = () => {
+    // The field is off while it saves, which can take focus from it: that leaves nothing to save.
+    if (saving) return;
     const next = keptLimit(name, text);
     if (next === null) {
       setText(shownLimit(name, value));

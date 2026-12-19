@@ -15,6 +15,7 @@ dawg dawgs <command>             make, list, change and delete dawgs
 dawg dawgs chat <handle>         talk with a dawg
 dawg dawgs grant <handle> ...    let a dawg read a folder, reach a host or use an MCP server
 dawg dawgs send <handle> <text>  leave a message a dawg works on with nobody watching
+dawg dawgs host                  run the dawgs' work with nobody there, for a Mac with no app open
 dawg auto-mode <command>         show, review and reset auto mode's rules
 ```
 
@@ -205,8 +206,7 @@ line with its outcome, and edits show a compact diff. Permission requests ask
 names the mode that follows), `e` (approve and accept edits) or `n [feedback]`. Ctrl+C interrupts a running turn; a second Ctrl+C, or one at the
 prompt, quits. Plain text only: no colours or cursor movement, so it works through pipes, where the
 answers to prompts are simply the next lines of input. The end of input quits after the running
-turn, answering anything still asked with "no". In a chat with a dawg, what only the person may
-answer is never answered by a pipe (see `dawg dawgs chat`).
+turn, answering anything still asked with "no".
 
 Scheduled prompts, loops (`/loop`) and monitors start turns by themselves between your prompts,
 each under a line that says where it came from. `/tasks` lists them and `/tasks cancel <id>`
@@ -220,6 +220,11 @@ itself while the prompt line holds text, and a line typed before a question appe
 as its answer. Through a pipe, a turn dawg started takes no answers from input: its permission
 requests are denied and its questions dismissed, each with a line saying why, and the next line
 is your next prompt.
+A card only the person answers (a dawg it suggests or a change to itself, a first handoff, a job, a
+workflow's step to a dawg) is never answered by a line from a pipe, in any turn: it is shown, left
+waiting, and dawg ends there with exit code 1 (see `dawg dawgs chat`). A workflow's step does not
+wait: its workflow stops with the session, and is run again at a terminal. At a terminal each is asked
+as ever.
 
 `/rewind` lists the points the conversation can go back to, newest first (each message, its time
 and the files its turn changed), and asks which one, then what to do: restore files and
@@ -266,6 +271,10 @@ messages only; diagnostics go to standard error.
 - The editor shows the reply as it streams, each tool call with its diff, the plan, the mode,
   dawg's slash commands, and the permission requests and plans to answer. Cancel interrupts the
   turn.
+- A card only the person answers (a workflow's step to a dawg, a job a dawg asks for) is not put to the editor: it is
+  refused at once, and the editor and the model are told where you can answer it, the dawg-code app
+  or `dawg` at a terminal. A dawg's other asks are allowed once, with no "Always allow": its rules are
+  yours to change.
 - Questions (AskUserQuestion) and MCP servers' requests for input go to an editor that shows ACP
   forms (`elicitation`), labelled with the server that asks; a page an MCP server asks you to open
   goes only to an editor that opens pages. When the server waits until you are done on that page,
@@ -405,6 +414,32 @@ not the person's word to the dawg: it approves nothing, and nothing it mentions 
 dawg, or "Pause all", keeps it waiting, and the command says so. `--wait`, which waits for the
 report, is milestone 19's. Exit codes as `dawg dawgs`.
 
+## `dawg dawgs host`
+
+`dawg dawgs host [model options]` runs the dawgs' work with nobody there from this terminal, for a
+Mac with no dawg-code open (Phase 6, milestone 16). It is the app's runner in this process: each
+message left in a dawg's inbox, and each job as it comes due, becomes a run, and a line is printed as
+each run starts and ends (the time, the dawg, what started it, a job by its name, how it ended),
+never what it was asked nor its report.
+
+Only one process runs this work: the one holding `$DAWG_HOME/dawgs/host.lock` (the process id, the
+Mac's name, when, and whether it is the app or a terminal). It refuses, with exit code 1 and a
+sentence naming the holder, while dawg-code or another terminal holds it; the app, opened while it
+runs, takes the lock over as soon as it stops. Ctrl-C stops it as quitting dawg-code completely
+does: the engine closes, a run at work ends stopped, one waiting on you is left waiting for the
+next host, and messages stay in their inboxes. A second Ctrl-C meanwhile only says that it still
+stops. It exits 130 (143 for SIGTERM).
+
+"Pause all" holds here as in the app. So does the app's "Pause on battery" (`desktop.pauseOnBattery`
+in `$DAWG_HOME/settings.json`, on unless it says false, read again each time): with no Electron to
+ask, the power is read from `/usr/bin/pmset -g ps` every 30 seconds, and while the Mac runs on
+battery no run starts by itself, and a job that is due waits. A run at work goes on.
+
+The model options are `dawg`'s; anything else is refused. `--model-file` is refused while another
+process holds the host lock, and so is `dawg dawgs chat --model-file`: a second copy of the model
+would not fit in memory beside the one the app runs. A server named with `--endpoint` (or
+`DAWG_ENDPOINT`) is fine.
+
 ## `dawg dawgs chat`
 
 `dawg dawgs chat <handle> [message]` is interactive mode in a chat with a dawg (Phase 6): its main
@@ -432,7 +467,8 @@ A suggested dawg, a change to one, a job and a first handoff are answered only a
 (standard input is a TTY) or in the app. With piped or redirected input the chat shows the card, says
 so and ends there with exit code 1: the card waits in that chat for the person, and what was left of
 the input is not sent. Messages and other answers are piped as before. A `-p` run in a dawg's chat
-(`--resume`) ends the same way.
+(`--resume`) ends the same way for a suggested dawg, a change to one and a job, the card on standard
+error. A first handoff needs no card there: with nobody to ask, the dawg is told so and goes on.
 
 ## `dawg dawgs grant` and `revoke`
 

@@ -256,6 +256,8 @@ describe("what holds runs back (review)", () => {
     let rexHome = "";
     h = await startRuns({
       walkWaitMs: 100,
+      // A busy machine may look at a walk late: one gone stale would be walked again with no wait.
+      walkFreshMs: 60_000,
       measure: async (home, limits) => {
         if (home !== rexHome) return measureHome(home, limits);
         walks.push(Date.now());
@@ -267,8 +269,11 @@ describe("what holds runs back (review)", () => {
     await h.engine.runner.send(rex, "Tidy up.");
     await vi.waitFor(() => expect(walks.length).toBeGreaterThanOrEqual(3), { timeout: 10_000 });
     const [first = 0, second = 0, third = 0] = walks;
-    expect(second - first).toBeGreaterThanOrEqual(100);
-    expect(third - second).toBeGreaterThanOrEqual(200);
+    // The waits are 100 and 200 ms by the system's clock, which a CI machine sets right by a few
+    // milliseconds now and then.
+    const slack = 50;
+    expect(second - first).toBeGreaterThanOrEqual(100 - slack);
+    expect(third - second).toBeGreaterThanOrEqual(200 - slack);
   });
 
   it("says when another dawg-code holds a dawg's inbox, and how to free it", async () => {

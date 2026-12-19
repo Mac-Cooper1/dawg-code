@@ -9,6 +9,8 @@
  *   the field in its words, with what was typed kept, and the card stays open.
  * - Asked to change a job (`replaces`), it shows the job as it is now above what it would become.
  * - Every text is a dawg's: shown written out, never followed.
+ * - The first job the person makes brings milestone 16's offer under its card, once: to keep dawgs
+ *   working after Quit, and to open at login (./BackgroundOffer.tsx).
  * - Milestone 18: one that starts on an event has the event where the schedule is, written out in
  *   full in a block of its own: the folder, the whole command, or the repository and pull request.
  */
@@ -30,6 +32,7 @@ import { useActions, useAppStore } from "../state/store.ts";
 import type { PermissionItem } from "../state/types.ts";
 import type { TranscriptEnv } from "../transcript/env.ts";
 import { Button, Icon } from "../ui/index.ts";
+import { BackgroundOfferContainer } from "./BackgroundOffer.tsx";
 import { TextField } from "./Fields.tsx";
 import styles from "./JobAsk.module.css";
 import { eventInFull, eventLabel, jobIcon } from "./job-event.tsx";
@@ -83,6 +86,7 @@ export const JobAskCard = memo(function JobAskCard(props: JobAskCardProps) {
       />
       {made && <OpenJobs dawgId={ask.by.dawgId} />}
       {props.shownAgain && <JobShown item={item} ask={ask} />}
+      {made && <BackgroundOfferContainer requestId={item.requestId} />}
     </div>
   );
 });
@@ -180,6 +184,9 @@ function PendingJobAsk(props: JobAskCardProps & { ask: DawgJobAsk }) {
     if (busy) return;
     setBusy(true);
     const refused = await actions.answerDawgProposal(env.sessionId, item.requestId, response);
+    if (refused === null && response.behavior === "allow" && ask.replaces === null) {
+      actions.offerBackgroundWork(item.requestId);
+    }
     // Answered, the card leaves; refused, it stays with the refusal at its field.
     setRefusal(refused);
     setBusy(false);

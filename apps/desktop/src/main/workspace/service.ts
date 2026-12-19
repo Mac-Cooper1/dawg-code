@@ -440,7 +440,7 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
           "--",
           target,
         ],
-        { cwd: git.root.real },
+        { cwd: git.root.real, changes: true },
       );
     };
     const inBase =
@@ -522,8 +522,9 @@ export function createWorkspaceService(options: WorkspaceServiceOptions): Worksp
 
     async changes(sessionId) {
       const session = need(sessionId);
-      // Phase 6: git would run what the dawg's repository names. Milestone 17 shows these safely.
-      if (session.dawg) throw new Error(`${IN_A_DAWG_FOLDER} Its changes are shown later.`);
+      // Phase 6: git would run what the dawg's repository names. Milestone 17 shows its copies'
+      // changes in its Workspace, read by git in its sandbox.
+      if (session.dawg) throw new Error(`${IN_A_DAWG_FOLDER} Its changes are in its Workspace.`);
       const git = session.git;
       if (!git) return { baseCommit: null, files: [], truncated: false };
       const [tracked, untracked] = await Promise.all([

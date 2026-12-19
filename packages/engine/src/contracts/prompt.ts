@@ -25,8 +25,16 @@ export interface SessionEnvironment {
   /** Null when the working directory is not in a git repository. */
   git: {
     branch: string | null;
-    /** Short status at session start, already capped in length. Empty when clean. */
+    /**
+     * Short status at session start, already capped in length. Empty when clean, or when
+     * `statusProblem` says git could not tell.
+     */
     status: string;
+    /**
+     * Added (sandbox review): "failed": git gave no status, which is not a clean one; "filter": one
+     * of the repository's filters failed, so files that did not change may be listed.
+     */
+    statusProblem?: "failed" | "filter";
     /** A few recent commits, one line each. May be empty. */
     recentCommits: string;
   } | null;

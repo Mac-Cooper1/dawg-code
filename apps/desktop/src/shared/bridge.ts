@@ -14,6 +14,7 @@
  * deliberately.
  */
 import { z } from "zod";
+import type { QuitAnswer, QuitAsk } from "./away.ts";
 import type {
   DiagnosticsPreview,
   DiagnosticsRequest,
@@ -115,6 +116,23 @@ export const DesktopSettingsSchema = z.object({
    * (they still count on the Dock badge). By id (`DAWG_ID_PATTERN`).
    */
   mutedDawgs: z.array(DawgIdField).max(MUTED_DAWGS_MAX).default([]),
+  /**
+   * Phase 6, milestone 16: Settings → Dawgs, "Working while you are away" (shared/away.ts). Quit
+   * closes the windows and leaves dawg-code in the menu bar, with no Dock icon, its dawgs at work;
+   * "Quit completely", in the menu bar item's menu, quits.
+   */
+  keepDawgsWorking: z.boolean().default(false),
+  /** Milestone 16: dawg-code opens when the person logs in, hidden, in the menu bar. */
+  openAtLogin: z.boolean().default(false),
+  /** Milestone 16: the Mac does not sleep when idle while a run works. The display still does. */
+  keepAwakeForRuns: z.boolean().default(false),
+  /** Milestone 16: no run starts by itself while the Mac runs on battery. */
+  pauseOnBattery: z.boolean().default(true),
+  /**
+   * Milestone 16: the offer to turn the first two on was made, once, the first time a job was
+   * approved (renderer/dawgs/BackgroundOffer.tsx). It is never made again.
+   */
+  awayOfferMade: z.boolean().default(false),
 });
 export type DesktopSettings = z.infer<typeof DesktopSettingsSchema>;
 
@@ -129,6 +147,11 @@ export const DesktopSettingsPatchSchema = z.strictObject({
   previewKeepData: z.boolean().optional(),
   previewAutoVerify: z.boolean().optional(),
   mutedDawgs: z.array(DawgIdField).max(MUTED_DAWGS_MAX).optional(),
+  keepDawgsWorking: z.boolean().optional(),
+  openAtLogin: z.boolean().optional(),
+  keepAwakeForRuns: z.boolean().optional(),
+  pauseOnBattery: z.boolean().optional(),
+  awayOfferMade: z.boolean().optional(),
 });
 export type DesktopSettingsPatch = z.infer<typeof DesktopSettingsPatchSchema>;
 
@@ -1141,6 +1164,11 @@ export const ChooseFolderOptionsSchema = z
   .strictObject({
     title: z.string().max(200).optional(),
     defaultPath: z.string().max(4096).optional(),
+    /**
+     * Phase 6, milestone 17 (review): a folder for a coding session. Main refuses one in a dawg's
+     * folder, saying why: a session there would run git as the person (main/dawg-folders.ts).
+     */
+    project: z.boolean().optional(),
   })
   .optional();
 export type ChooseFolderOptions = z.infer<typeof ChooseFolderOptionsSchema>;
@@ -1167,6 +1195,12 @@ export const ConfigFilePathSchema = AbsolutePathSchema.refine(
   (value) => value.toLowerCase().endsWith(".md"),
   "Only Markdown files can be opened",
 );
+
+/**
+ * Phase 6, milestone 17: a dawg, by its id, for main to open its home in Finder. Main works the
+ * folder out from its own data root: the window never names a path there.
+ */
+export const DawgIdInputSchema = z.string().regex(/^d-[0-9a-z]{8}$/);
 
 // ---------------------------------------------------------------------------------------------
 // The API
@@ -1335,6 +1369,23 @@ export interface DawgBridge {
     onOpenDawg(listener: (target: DawgTarget) => void): Unsubscribe;
   };
 
+  /**
+   * Phase 6, milestone 16: the Quit question, asked in a window while dawgs work (shared/away.ts).
+   */
+  readonly away: {
+    /** Main asks the question: show it. */
+    onQuitAsk(listener: (ask: QuitAsk) => void): Unsubscribe;
+    /**
+     * The person's answer: quit, keep the dawgs working in the menu bar, or cancel. Null when it
+     * was taken; else a sentence saying why not, and the question stays.
+     */
+    answerQuit(answer: QuitAnswer): Promise<string | null>;
+    /** The question is on screen: without this word, main asks it in a dialog of macOS's own. */
+    quitShown(): Promise<void>;
+    /** The question main asked and nobody answered yet, for a window that just opened. */
+    pendingQuit(): Promise<QuitAsk | null>;
+  };
+
   /** Settings → Permissions: the default mode and the rules in the settings files. */
   readonly permissions: {
     read(projectDir: string | null): Promise<PermissionSettingsState>;
@@ -1473,6 +1524,8 @@ export interface DawgBridge {
      * `.claude` or `.dawg` folder) in the app macOS opens Markdown with. Anything else rejects.
      */
     openConfigFile(path: string): Promise<void>;
+    /** Phase 6, milestone 17: opens a dawg's home in Finder, by the dawg's id. */
+    revealDawgHome(dawgId: string): Promise<void>;
   };
 
   /** The menu bar and the Dock menu, built in the window from the action registry. */
@@ -1549,6 +1602,11 @@ export const IPC = {
   notificationsSetBadge: "dawg:notifications:set-badge",
   notificationsOpenSession: "dawg:notifications:open-session",
   notificationsOpenDawg: "dawg:notifications:open-dawg",
+  // Phase 6, milestone 16: the Quit question.
+  awayQuitAsk: "dawg:away:quit-ask",
+  awayQuitAnswer: "dawg:away:quit-answer",
+  awayQuitPending: "dawg:away:quit-pending",
+  awayQuitShown: "dawg:away:quit-shown",
   permissionsRead: "dawg:permissions:read",
   permissionsWrite: "dawg:permissions:write",
   permissionsCheckRule: "dawg:permissions:check-rule",
@@ -1597,6 +1655,7 @@ export const IPC = {
   chooseFolder: "dawg:dialogs:choose-folder",
   openExternal: "dawg:shell:open-external",
   openConfigFile: "dawg:shell:open-config-file",
+  revealDawgHome: "dawg:shell:reveal-dawg-home",
   menuUpdate: "dawg:menu:update",
   menuAction: "dawg:menu:action",
   platform: "dawg:platform",

@@ -80,7 +80,12 @@ import {
 import type { SubagentRole } from "./role.ts";
 import { type Seat, seatsFor } from "./seats.ts";
 import { childPaths, childSessionId } from "./store.ts";
-import { type AgentWorktree, createAgentWorktree, finishAgentWorktree } from "./worktree.ts";
+import {
+  type AgentWorktree,
+  createAgentWorktree,
+  finishAgentWorktree,
+  WorktreeHeldError,
+} from "./worktree.ts";
 
 /** Where the session's tools find its subagents (`ToolContext.state`). */
 export const AGENTS_STATE_KEY = "agents.session";
@@ -111,6 +116,11 @@ export interface OpenChildInput {
     effort?: string | null;
   } | null;
   role: SubagentRole;
+  /**
+   * Added (Phase 6, milestone 14, second look): its priority, the one of the turn that started it;
+   * absent for the parent's.
+   */
+  priority?: RequestPriority;
 }
 
 /** What the parent session lends its subagents. Implemented by the session runtime. */
@@ -170,6 +180,12 @@ export interface AgentHost {
   readonly work?: SessionWork;
   /** Phase 6, milestone 10: the session's priority, which its agents have too. */
   readonly priority?: RequestPriority;
+  /**
+   * Added (Phase 6, milestone 14, second look): the priority of what a turn started, where it is
+   * not the session's: a dawg's turn that a report woke is background work, and so is all it
+   * starts, a workflow's steps included, after the turn ends. Absent: `priority`.
+   */
+  priorityOf?(turnId: string | null): RequestPriority;
   /** Whether project code from this file may take effect (the trust store). */
   allows(source: CompatSource): Promise<boolean>;
   /**
@@ -192,6 +208,17 @@ export interface AgentHost {
    * folders git must not run in outside its sandbox), or null. Absent: they may.
    */
   worktreesOff?(): string | null;
+  /**
+   * Added (Phase 6, milestone 14): a workflow's step handed to a dawg (`agent()`'s `dawg`): a run
+   * of the dawg's own, which the workflow waits for (../dawgs/handoffs.ts). Absent: none can be.
+   */
+  dawgStep?(request: WorkflowAgentRequest): Promise<AgentOutcome>;
+  /**
+   * Added (sandbox review, 2026-12-17): set while the session's commands are sandboxed, so that git
+   * makes and removes its agents' worktrees in a sandbox too (./worktree.ts); `mayLeave`, whether
+   * one may run outside it once the person says so. Null, or absent: they are not.
+   */
+  commandSandbox?(): { mayLeave: boolean } | null;
   /** Added (round 7): whether one definition, by its hash, has the person's consent. */
   allowsDefinition?(source: CompatSource, id: string): Promise<boolean>;
   /** Added (round 7): why the settings turn workflows off (`disableWorkflows`), or null. */
@@ -233,6 +260,15 @@ export interface AgentHost {
 interface Task {
   controller: AbortController;
   done: Promise<TaskResult>;
+}
+
+/** For what call an agent's worktree is made, should the person have to be asked about it. */
+interface WorktreeAsking {
+  toolCallId: string;
+  /** The turn the card belongs to when the session is in none. */
+  turnId?: string;
+  prompt: string;
+  signal: AbortSignal;
 }
 
 interface Agent {
@@ -469,8 +505,10 @@ export class SubagentManager {
     // A main conversation holds a seat while its turn runs (./seats.ts).
     const seats = seatsFor(host.scheduler());
     this.#stopEvents = host.subscribe((event) => {
-      if (event.event === "turn.started") seats?.setActive(host.sessionId, true, host.priority);
-      if (event.event === "turn.finished") seats?.setActive(host.sessionId, false, host.priority);
+      if (event.event !== "turn.started" && event.event !== "turn.finished") return;
+      const turnId = typeof event.payload.turnId === "string" ? event.payload.turnId : null;
+      const priority = host.priorityOf?.(turnId) ?? host.priority;
+      seats?.setActive(host.sessionId, event.event === "turn.started", priority);
     });
     // Round 7: the session's workflows start their agents here (../workflows).
     this.workflows.bind(
@@ -656,15 +694,11 @@ export class SubagentManager {
     // Its own git worktree, when asked for (./worktree.ts says why the engine makes it).
     if (isolation === "worktree") {
       try {
-        // Phase 6, milestone 3: a dawg's session makes none (git would run in its folders).
-        const off = host.worktreesOff?.() ?? null;
-        if (off !== null) throw new Error(off);
-        agent.worktree = await createAgentWorktree(
-          host.cwd,
-          `agent-${shortId(childId)}`,
-          host.hooks,
-          this.#worktreeGuard(),
-        );
+        agent.worktree = await this.#makeWorktree(agent, `agent-${shortId(childId)}`, {
+          toolCallId: ctx.toolCallId,
+          prompt: input.prompt,
+          signal: ctx.signal,
+        });
         agent.cwd = agent.worktree.cwd;
         agent.info.worktree = { path: agent.worktree.path, branch: agent.worktree.branch };
       } catch (error) {
@@ -689,10 +723,11 @@ export class SubagentManager {
           ...(effort === null ? {} : { effort }),
         },
         role: this.#role(agent),
+        ...this.#priorityOf(agent),
       });
     } catch (error) {
       this.#agents.delete(agentId);
-      if (agent.worktree !== null) await finishAgentWorktree(agent.worktree).catch(() => {});
+      if (agent.worktree !== null) await this.#finishWorktree(agent.worktree).catch(() => {});
       return text(
         `Could not start the agent: ${error instanceof Error ? error.message : String(error)}`,
         true,
@@ -719,6 +754,77 @@ export class SubagentManager {
     let found: Agent | undefined;
     for (const agent of this.#agents.values()) if (agent.info.name === name) found = agent;
     return found;
+  }
+
+  /**
+   * Makes an agent's worktree. One the sandbox held back (./worktree.ts) is made outside it when the
+   * person says so, on the card a command that asks to leave the sandbox gets; where nobody can be
+   * asked, or they say no, this throws the same words (a `WorktreeHeldError`).
+   */
+  async #makeWorktree(
+    agent: Agent,
+    name: string,
+    asking: WorktreeAsking | null,
+  ): Promise<AgentWorktree> {
+    const host = this.#requireHost();
+    // Phase 6, milestone 3: a dawg's session makes none (git would run in its folders).
+    const off = host.worktreesOff?.() ?? null;
+    if (off !== null) throw new Error(off);
+    const make = (confined: boolean) =>
+      createAgentWorktree(host.cwd, name, host.hooks, this.#worktreeGuard(), confined);
+    const sandbox = host.commandSandbox?.() ?? null;
+    try {
+      return await make(sandbox !== null);
+    } catch (error) {
+      if (!(error instanceof WorktreeHeldError)) throw error;
+      const no = await this.#leaveSandbox(agent, error.message, sandbox?.mayLeave === true, asking);
+      if (no !== null) throw new WorktreeHeldError(`${error.message} ${no}`);
+      return await make(false);
+    }
+  }
+
+  /** Asks to make an agent's worktree outside the sandbox: null for yes, else why not. */
+  async #leaveSandbox(
+    agent: Agent,
+    why: string,
+    mayLeave: boolean,
+    asking: WorktreeAsking | null,
+  ): Promise<string | null> {
+    const host = this.#requireHost();
+    if (!mayLeave) return "The settings allow nothing outside the sandbox.";
+    const mode = host.mode();
+    if (mode === "bypassPermissions") return null;
+    const turnId = host.activeTurnId() ?? asking?.turnId ?? agent.info.turnId;
+    if (asking === null || turnId === null || mode === "dontAsk" || !host.canAskPermission()) {
+      return "Making it outside the sandbox needs a yes, and no one can be asked here.";
+    }
+    const answer = await host.askPermission(
+      {
+        requestId: randomUUID(),
+        toolCallId: asking.toolCallId,
+        toolName: "Agent",
+        input: {
+          subagent_type: agent.info.agentType,
+          description: agent.info.description,
+          prompt: asking.prompt,
+          isolation: "worktree",
+        },
+        title: "Make the agent's worktree outside the sandbox",
+        reason: `${why} Outside it, the repository's filters and hooks run with full access.`,
+        suggestions: [],
+        sandbox: { placement: "outside", reason: "retry", blocked: [] },
+        onceOnly: true,
+      },
+      turnId,
+      asking.signal,
+    );
+    if (answer.behavior === "allow") return null;
+    const said = answer.message?.trim() ?? "";
+    return `The person did not allow making it outside the sandbox.${said === "" ? "" : ` They said: ${said}`}`;
+  }
+
+  #finishWorktree(worktree: AgentWorktree) {
+    return finishAgentWorktree(worktree, (this.#host?.commandSandbox?.() ?? null) !== null);
   }
 
   /** The variables of ./env.ts in force now; none set without a host that reads them. */
@@ -888,7 +994,11 @@ export class SubagentManager {
     else if (ownName !== null && this.#holderOf(ownName) === agent) {
       this.#reached.set(ownName, agent.info.agentId);
     }
-    const problem = await this.#reopen(agent);
+    const problem = await this.#reopen(agent, {
+      toolCallId: ctx.toolCallId,
+      prompt: input.message,
+      signal: ctx.signal,
+    });
     if (problem !== null) return text(problem, true);
     agent.fromPerson = false;
     this.#update(agent, {
@@ -909,7 +1019,7 @@ export class SubagentManager {
    * Opens a finished agent's session again for another task, in its worktree when it had one.
    * Resolves with why it cannot, or null.
    */
-  async #reopen(agent: Agent): Promise<string | null> {
+  async #reopen(agent: Agent, asking: WorktreeAsking | null = null): Promise<string | null> {
     const host = this.#requireHost();
     if (agent.memory === undefined && agent.spec !== null) {
       agent.memory = await this.#memoryFor(agent.spec);
@@ -920,17 +1030,12 @@ export class SubagentManager {
     if (agent.worktree === null && agent.info.worktree !== null) {
       // Its worktree was removed when it had nothing in it; it works in a fresh one.
       try {
-        // Phase 6, milestone 3: a dawg's session makes none (git would run in its folders).
-        const off = host.worktreesOff?.() ?? null;
-        if (off !== null) throw new Error(off);
-        agent.worktree = await createAgentWorktree(
-          host.cwd,
-          path.basename(agent.info.worktree.path),
-          host.hooks,
-          this.#worktreeGuard(),
-        );
+        const name = path.basename(agent.info.worktree.path);
+        agent.worktree = await this.#makeWorktree(agent, name, asking);
         agent.cwd = agent.worktree.cwd;
-      } catch {
+      } catch (error) {
+        // Sandbox review: one the sandbox held is said, not worked around in the parent's checkout.
+        if (error instanceof WorktreeHeldError) return error.message;
         agent.info.worktree = null;
         agent.cwd = host.cwd;
       }
@@ -941,6 +1046,7 @@ export class SubagentManager {
         cwd: agent.cwd,
         create: null,
         role: this.#role(agent),
+        ...this.#priorityOf(agent),
       });
     } catch (error) {
       return `Could not reopen ${agent.info.agentId}: ${error instanceof Error ? error.message : String(error)}`;
@@ -1105,6 +1211,7 @@ export class SubagentManager {
           onStop: async () => null,
           ...(task.waits === undefined ? {} : { waits: task.waits }),
         },
+        ...this.#priorityOf(agent),
       });
     } catch (error) {
       this.#agents.delete(agentId);
@@ -1140,6 +1247,16 @@ export class SubagentManager {
       return { kind: "refused", message: "The session is closing." };
     }
     if (request.signal.aborted) return { kind: "stopped" };
+    // Phase 6, milestone 14: a step handed to a dawg is a run of the dawg's, not a subagent.
+    if (request.dawg !== null) {
+      return (
+        host.dawgStep?.(request) ??
+        Promise.resolve({
+          kind: "refused" as const,
+          message: "No dawg can be handed a step of a workflow here.",
+        })
+      );
+    }
     const type = request.agentType ?? GENERAL_PURPOSE;
     if (type === FORK_TYPE) {
       return {
@@ -1215,15 +1332,12 @@ export class SubagentManager {
     const isolation = request.isolation ?? spec.isolation ?? null;
     if (isolation === "worktree") {
       try {
-        // Phase 6, milestone 3: a dawg's session makes none (git would run in its folders).
-        const off = host.worktreesOff?.() ?? null;
-        if (off !== null) throw new Error(off);
-        agent.worktree = await createAgentWorktree(
-          host.cwd,
-          `agent-${shortId(childId)}`,
-          host.hooks,
-          this.#worktreeGuard(),
-        );
+        agent.worktree = await this.#makeWorktree(agent, `agent-${shortId(childId)}`, {
+          toolCallId: `${request.runId}-agent-${request.index}`,
+          turnId: request.turnId ?? request.runId,
+          prompt: request.prompt,
+          signal: request.signal,
+        });
         agent.cwd = agent.worktree.cwd;
         agent.info.worktree = { path: agent.worktree.path, branch: agent.worktree.branch };
       } catch (error) {
@@ -1246,10 +1360,11 @@ export class SubagentManager {
           ...(effort === null ? {} : { effort }),
         },
         role: this.#role(agent),
+        ...this.#priorityOf(agent),
       });
     } catch (error) {
       this.#agents.delete(agentId);
-      if (agent.worktree !== null) await finishAgentWorktree(agent.worktree).catch(() => {});
+      if (agent.worktree !== null) await this.#finishWorktree(agent.worktree).catch(() => {});
       return {
         kind: "failed",
         message: `Could not start the agent: ${error instanceof Error ? error.message : String(error)}`,
@@ -1339,7 +1454,11 @@ export class SubagentManager {
     }
     if (agent.task !== null) return { kind: "failed", message: `${agentId} is still working.` };
     if (signal.aborted) return { kind: "stopped" };
-    const problem = await this.#reopen(agent);
+    const problem = await this.#reopen(agent, {
+      toolCallId: agent.info.toolCallId ?? agentId,
+      prompt: message,
+      signal,
+    });
     if (problem !== null) return { kind: "failed", message: problem };
     this.#update(agent, {
       status: "queued",
@@ -1454,6 +1573,16 @@ export class SubagentManager {
     }
   }
 
+  /**
+   * Phase 6, milestone 14 (second look): an agent's priority is that of the turn that started it,
+   * a workflow's step that of the turn that started the workflow (`info.turnId`).
+   */
+  #priorityOf(agent: Agent): { priority?: RequestPriority } {
+    const host = this.#requireHost();
+    const priority = host.priorityOf?.(agent.info.turnId) ?? host.priority;
+    return priority === undefined ? {} : { priority };
+  }
+
   #launch(agent: Agent, prompt: string, outer: AbortSignal | null): Task {
     const controller = new AbortController();
     const forward = () => controller.abort();
@@ -1488,7 +1617,7 @@ export class SubagentManager {
             signal,
             onQueue: (position) =>
               this.#update(agent, { status: "queued", queuePosition: position }),
-            ...(host.priority === undefined ? {} : { priority: host.priority }),
+            ...this.#priorityOf(agent),
           });
         } finally {
           waited?.();
@@ -1516,7 +1645,7 @@ export class SubagentManager {
     await runtime?.close().catch(() => {});
     let worktreeNote = "";
     if (agent.worktree !== null) {
-      const finished = await finishAgentWorktree(agent.worktree);
+      const finished = await this.#finishWorktree(agent.worktree);
       if (!finished.kept) agent.worktree = null;
       worktreeNote = finished.kept
         ? `Its worktree ${agent.info.worktree?.path}${agent.info.worktree?.branch ? ` (branch ${agent.info.worktree.branch})` : ""} holds ${finished.summary}.`

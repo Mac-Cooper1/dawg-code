@@ -9,8 +9,9 @@
  * end of input quit too.
  *
  * Phase 6, milestone 15 (review): a card only the person answers (`onlyThePersonCard`: a dawg
- * proposed or changed, a job, a first handoff) is answered only when standard input is a terminal.
- * Otherwise it is shown and left waiting, and the chat ends there.
+ * proposed or changed, a job, a first handoff, a workflow's step to a dawg) is answered only when
+ * standard input is a terminal.
+ * Otherwise it is shown and left to them, and the chat ends there.
  *
  * Round 6: a turn the engine starts by itself between turns (a scheduled prompt, a loop's next
  * run, a monitor's lines) is followed like a typed one, under a line that says where it came
@@ -39,6 +40,7 @@ import {
 import type { CliOptions } from "./args.ts";
 import {
   isProposal,
+  leftToThePerson,
   proposalAfter,
   proposalAnswer,
   proposalLines,
@@ -484,8 +486,13 @@ export async function runInteractive(
       ) {
         requests.push(event);
         closers.set(requestIdOf(event), new AbortController());
+        // Phase 6, milestone 15 (review): a card only the person answers is shown whole, or left to
+        // them, by the loop below: stop waiting at the prompt, or on a pipe that stays open.
+        const card =
+          event.event === "permission.requested" && onlyThePersonCard(event.payload.request);
+        if (active === null && card) idleWait?.abort();
         // A background agent can ask while no turn of ours runs: ask at the prompt.
-        if (active === null && event.event === "permission.requested") {
+        else if (active === null && event.event === "permission.requested") {
           view.endLine();
           for (const l of permissionLines(event.payload.request, view.cwd())) view.line(l);
           view.write(`${permissionQuestion(event.payload.request)}\n`);
@@ -522,7 +529,7 @@ export async function runInteractive(
       if (!onlyThePersonCard(card)) return false;
       view.endLine();
       for (const l of proposalLines(card) ?? permissionLines(card, view.cwd())) view.line(l);
-      err(TERMINAL.onlyYouCanAnswer);
+      err(leftToThePerson(card));
       if (lines.waiting) err(TERMINAL.restNotSent);
       leftWaiting = true;
       quitting = true;
@@ -728,8 +735,15 @@ export async function runInteractive(
       }
       const asking = requests[0];
       if (active === null && asking !== undefined && leaveToThePerson(asking)) break;
-      // Between turns, a background agent's request for input is asked here.
-      if (active === null && asking?.event === "elicitation.requested") {
+      // Between turns, a background agent's request for input is asked here; so is a card only the
+      // person answers, raised by a turn that a background agent's end started.
+      const card =
+        asking?.event === "permission.requested" && onlyThePersonCard(asking.payload.request);
+      if (
+        active === null &&
+        asking !== undefined &&
+        (card || asking.event === "elicitation.requested")
+      ) {
         requests.shift();
         const closer = closers.get(requestIdOf(asking)) ?? new AbortController();
         await answer(client, asking, lines, view, err, closer.signal, io.env);

@@ -191,6 +191,11 @@ export function turnStarted(
       item.sentJob = { name: p.dawgRun.job.name, schedule: p.dawgRun.job.schedule };
     }
   }
+  // Phase 6, milestone 14: a teammate's report woke the turn: the words are dawg-code's.
+  if (p.wake === true && p.dawgWake !== undefined) {
+    item.dawgWake = p.dawgWake;
+    item.time = p.time;
+  }
   // Milestone 8: Continue after a pause in a group chat, or a member's turn in one (its session).
   if (p.group?.continued === true) item.continued = true;
   else if (p.group !== undefined) item.inGroup = p.group;
