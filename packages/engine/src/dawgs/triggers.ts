@@ -37,6 +37,7 @@ import {
   type DawgTrigger,
   dawgTriggerWords,
   type PermissionMode,
+  visibleLine,
 } from "@dawg/protocol";
 import type { WatchFolder } from "../hooks/file-watch.ts";
 import { isWithin } from "../permissions/paths.ts";
@@ -58,6 +59,7 @@ import { DawgError, type DawgStore } from "./store.ts";
 import { ChecksWatch } from "./trigger-checks.ts";
 import { CommandWatch } from "./trigger-command.ts";
 import { FolderWatch } from "./trigger-folder.ts";
+import { Gate } from "./trigger-gate.ts";
 import { together } from "./trigger-happened.ts";
 import { realOrNull, type TriggerEngine, TriggerPlace } from "./trigger-place.ts";
 import { JOBS, TRIGGERS } from "./words.ts";
@@ -66,6 +68,8 @@ import { JOBS, TRIGGERS } from "./words.ts";
 const PLACE_MS = 5_000;
 /** How long a run that could not be left in the inbox waits before it is tried again. */
 const AGAIN_MS = 60_000;
+/** Folders walked at once, and pull requests looked at, across every dawg. */
+const AT_ONCE = 3;
 /** What happened longer ago than this starts no run any more: a job's own catch-up. */
 const PENDING_MS = 7 * 24 * 60 * 60_000;
 
@@ -136,7 +140,7 @@ export function eventWords(event: StoredTriggerEvent, homeDir: string): string {
   if (event.kind !== "folder") return dawgTriggerWords(event);
   const folder = event.own
     ? TRIGGERS.ownFolder(event.path)
-    : displayPath(event.path, { homeDir: realOrNull(homeDir) ?? homeDir });
+    : visibleLine(displayPath(event.path, { homeDir: realOrNull(homeDir) ?? homeDir }), 400);
   return dawgTriggerWords({ ...event, path: folder }, folder);
 }
 
@@ -171,6 +175,8 @@ export class DawgTriggers {
   readonly #told = new Map<string, string>();
   /** The dawgs' runs at work here, whose changes to a folder are their own. */
   readonly #runs = new Map<SessionRuntime, string>();
+  readonly #walks = new Gate(AT_ONCE);
+  readonly #lookups = new Gate(AT_ONCE);
   #making: Promise<unknown> = Promise.resolve();
   #settingsProblem: string | null = null;
   #closed = false;
@@ -552,6 +558,8 @@ export class DawgTriggers {
     }
     if (live === undefined) {
       if (this.#closing.has(key)) return;
+      const until = this.#trouble.get(key)?.until;
+      if (until !== undefined && now < until) return;
       if (
         trigger.event.kind === "command" &&
         this.#commands() >= DAWG_TRIGGER_LIMITS.commandsInAll
@@ -566,12 +574,19 @@ export class DawgTriggers {
         watch: this.#start(record.id, trigger, place),
       };
       this.#live.set(key, live);
+      this.#trouble.delete(key);
       const { watch } = live;
       if (watch instanceof FolderWatch) {
         for (const [session, dawgId] of this.#runs) {
           if (dawgId === record.id && !session.closed) watch.ownWork(now);
         }
       }
+    }
+    if (live.watch instanceof FolderWatch && live.watch.failed) {
+      // The system gave it up: watched again a while later, from how the folder is then.
+      this.#stop(key, live);
+      this.#trouble.set(key, { why: TRIGGERS.folderNotWatched, until: now + AGAIN_MS });
+      return;
     }
     const trouble = this.#trouble.get(key);
     if (trouble?.until === undefined) this.#trouble.delete(key);
@@ -616,6 +631,7 @@ export class DawgTriggers {
           // As the dawg may read now, not when the watching began.
           hides: (file) => this.#places.get(dawgId)?.place?.hides(file) ?? true,
           ownWrites: place.writesIn(event),
+          gate: this.#walks,
           ...(this.#watchFolder === undefined ? {} : { watch: this.#watchFolder }),
         });
       }
@@ -629,6 +645,7 @@ export class DawgTriggers {
         return new ChecksWatch({
           wanted: event,
           seen: trigger.seen,
+          gate: this.#lookups,
           deps: () => this.#lookupDeps(dawgId),
         });
     }

@@ -24,6 +24,7 @@ import path from "node:path";
 import { type WatchFolder, watchTree } from "../hooks/file-watch.ts";
 import type { Happened } from "../schedule/durable-trigger.ts";
 import { measureHome } from "./budgets.ts";
+import type { Gate } from "./trigger-gate.ts";
 import { Gathering } from "./trigger-happened.ts";
 import { TRIGGERS } from "./words.ts";
 
@@ -63,6 +64,8 @@ export interface FolderWatchOptions {
   /** Whether the dawg's own runs may change files here. */
   ownWrites: boolean;
   watch?: WatchFolder;
+  /** Shared by every folder watched: how many are walked at once. */
+  gate?: Gate;
 }
 
 export class FolderWatch {
@@ -84,11 +87,18 @@ export class FolderWatch {
   #ownSince = false;
   #working: Promise<void>;
   #idle = false;
+  #failed = false;
   #closed = false;
 
   constructor(options: FolderWatchOptions) {
     this.#o = options;
-    this.#watcher = (options.watch ?? watchTree)(options.folder, (name) => this.#heard(name));
+    this.#watcher = (options.watch ?? watchTree)(
+      options.folder,
+      (name) => this.#heard(name),
+      () => {
+        this.#failed = true;
+      },
+    );
     this.#working = this.#baseline().finally(() => {
       this.#idle = true;
     });
@@ -97,6 +107,11 @@ export class FolderWatch {
   close(): void {
     this.#closed = true;
     this.#watcher.close();
+  }
+
+  /** The system does not watch it, or stopped: nothing more will be heard. */
+  get failed(): boolean {
+    return this.#failed;
   }
 
   /** Its first walk is done. For tests, and for whoever waits to say that it watches. */
@@ -151,7 +166,8 @@ export class FolderWatch {
   }
 
   async #walk(): Promise<Map<string, string> | null> {
-    const found = await measureHome(this.#o.folder, { entries: MAX_FILES, ms: WALK_MS });
+    const walk = () => measureHome(this.#o.folder, { entries: MAX_FILES, ms: WALK_MS });
+    const found = await (this.#o.gate === undefined ? walk() : this.#o.gate.run(walk));
     if (!found.complete) return null;
     for (const name of found.files.keys()) if (isNoise(name)) found.files.delete(name);
     return found.files;

@@ -11,11 +11,20 @@ import { type GateClock, realGateClock } from "../../model/gate.ts";
 
 export const PROMPT = "Read what is new, and say what matters.";
 
-/** A folder's watcher the test speaks for: `touch` is the system naming what changed. */
-export function fakeWatch(): WatchFolder & { touch(...names: (string | null)[]): void; open: number } {
-  const listeners = new Set<(name: string | null) => void>();
-  const watch: WatchFolder = (_folder, listener) => {
-    listeners.add(listener);
+export interface FakeWatch extends WatchFolder {
+  /** The system names what changed, in every folder watched. */
+  touch(...names: (string | null)[]): void;
+  /** The system gives up every folder watched. */
+  fail(): void;
+  /** How many folders are watched. */
+  open: number;
+}
+
+/** A folder's watcher the test speaks for. */
+export function fakeWatch(): FakeWatch {
+  const listeners = new Map<(name: string | null) => void, (() => void) | undefined>();
+  const watch: WatchFolder = (_folder, listener, onFailed) => {
+    listeners.set(listener, onFailed);
     fake.open += 1;
     return {
       close: () => {
@@ -23,10 +32,13 @@ export function fakeWatch(): WatchFolder & { touch(...names: (string | null)[]):
       },
     };
   };
-  const fake = Object.assign(watch, {
+  const fake: FakeWatch = Object.assign(watch, {
     open: 0,
     touch: (...names: (string | null)[]) => {
-      for (const name of names) for (const listener of listeners) listener(name);
+      for (const name of names) for (const listener of listeners.keys()) listener(name);
+    },
+    fail: () => {
+      for (const onFailed of listeners.values()) onFailed?.();
     },
   });
   return fake;

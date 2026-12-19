@@ -22,10 +22,14 @@ import { type FSWatcher, watch as fsWatch, statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 
-/** Starts watching one folder; the listener gets the changed entry's name (null when unknown). */
+/**
+ * Starts watching one folder; the listener gets the changed entry's name (null when unknown).
+ * Phase 6, milestone 18: `onFailed` is called when it cannot be watched, or no longer is.
+ */
 export type WatchFolder = (
   folder: string,
   listener: (name: string | null) => void,
+  onFailed?: () => void,
 ) => { close(): void };
 
 export type FileChangeEvent = "change" | "add" | "unlink";
@@ -67,12 +71,14 @@ export const watchFolder: WatchFolder = (folder, listener) => watched(folder, li
  * (../dawgs/trigger-folder.ts). Names are paths from `folder`. On a Mac it is one stream of the
  * system's (FSEvents) however many files there are.
  */
-export const watchTree: WatchFolder = (folder, listener) => watched(folder, listener, true);
+export const watchTree: WatchFolder = (folder, listener, onFailed) =>
+  watched(folder, listener, true, onFailed);
 
 function watched(
   folder: string,
   listener: (name: string | null) => void,
   recursive: boolean,
+  onFailed?: () => void,
 ): { close(): void } {
   let watcher: FSWatcher;
   try {
@@ -80,10 +86,11 @@ function watched(
       listener(name === null ? null : String(name));
     });
   } catch {
+    onFailed?.();
     return { close: () => {} };
   }
   // A folder that goes away ends its watcher with an error; nothing more will come from it.
-  watcher.on("error", () => {});
+  watcher.on("error", () => onFailed?.());
   return { close: () => watcher.close() };
 }
 

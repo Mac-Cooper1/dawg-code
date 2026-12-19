@@ -138,7 +138,8 @@ describe("triggers over the protocol", () => {
     await writeFile(path.join(home, "home", "inbox", "letter.md"), "hello\n");
     const ran = await until(async () => {
       const found = await one();
-      return found?.lastRun?.status === "ended" ? found : undefined;
+      // Ended is said a moment before its report is written.
+      return found?.lastRun?.report != null ? found : undefined;
     });
     expect(ran.lastRun?.run).toMatchObject({ cause: "trigger", job: { name: "Inbox" } });
     expect(ran.lastRun?.report?.answer).toBe("A letter came.");
@@ -160,7 +161,7 @@ describe("triggers over the protocol", () => {
     expect(run.run.cause).toBe("trigger");
     await until(async () => {
       const last = (await one())?.lastRun;
-      return last?.runId === run.runId && last.status === "ended" ? true : undefined;
+      return last?.runId === run.runId && last.report !== null ? true : undefined;
     });
     expect((await c.client.request("dawg.job.remove", { dawgId, jobId })).removed).toBe(true);
     expect((await c.client.request("dawg.jobs", { dawgId })).jobs).toEqual([]);

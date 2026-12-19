@@ -1719,6 +1719,8 @@ export const TRIGGERS = {
     `${name} may no longer read ${folder}, so it stopped. It starts again when you give the folder back in About.`,
   folderGone: (folder: string) =>
     `${folder} is not there as it was. It is watched again once it is back.`,
+  folderNotWatched:
+    "This Mac stopped saying what changes in the folder. It is watched again in a minute; what changes until then is not seen.",
   commandDenied: "One of your rules now keeps this command from running, so it stopped.",
   commandChangesDawgs:
     "A command that makes, changes or deletes a dawg is the person's to run, each time, so it is never kept running.",

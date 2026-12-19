@@ -539,6 +539,23 @@ describe.each([
       await until(() => (watch.open === 0 ? true : undefined));
     });
 
+    it("says so when the system stops watching it, and watches again a while later", async () => {
+      const watch = fakeWatch();
+      h = await startRuns({ sandbox, watchFolder: watch });
+      const rex = await h.make();
+      const folder = await granted(h, rex);
+      await h.engine.runner.triggers.make(rex, trigger(inFolder(folder)));
+      await watched(h, rex);
+      watch.fail();
+      const failed = await watched(h, rex, (job) => job.trigger?.watching === false);
+      expect(failed.trigger?.why).toBe(TRIGGERS.folderNotWatched);
+      expect(watch.open).toBe(0);
+      h.advanceClock(60_000);
+      const again = await watched(h, rex);
+      expect(again.trigger?.why).toBeNull();
+      expect(watch.open).toBe(1);
+    });
+
     it("leaves one run, not two, when dawg-code dies between leaving it and claiming it", async () => {
       const watch = fakeWatch();
       h = await startRuns({ sandbox, watchFolder: fakeWatch() });

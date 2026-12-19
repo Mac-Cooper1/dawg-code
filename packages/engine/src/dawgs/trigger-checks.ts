@@ -16,6 +16,7 @@ import type { PullRequest, PullRequestCheck } from "@dawg/protocol";
 import { lookUpNamed, type NamedDeps, type NamedPullRequest } from "../pull-request/named.ts";
 import type { Happened, SeenChecks } from "../schedule/durable-trigger.ts";
 import { MAX_SEEN_CHECKS } from "../schedule/durable-trigger.ts";
+import type { Gate } from "./trigger-gate.ts";
 import { Gathering } from "./trigger-happened.ts";
 import { TRIGGERS } from "./words.ts";
 
@@ -30,6 +31,8 @@ export interface ChecksWatchOptions {
   seen: SeenChecks | null;
   /** What the lookup runs with, made at each look. */
   deps(): NamedDeps;
+  /** Shared by every pull request looked at: how many are at once. */
+  gate?: Gate;
 }
 
 /** The checks as they are kept, and what finished or changed since `before`. */
@@ -83,9 +86,15 @@ export class ChecksWatch {
   look(now: number): void {
     if (this.#closed || this.#looking !== null || now < this.#nextAt) return;
     this.#nextAt = now + LOOK_MS;
-    this.#looking = lookUpNamed(this.#o.wanted, { ...this.#o.deps(), signal: this.#stop.signal })
+    const { gate } = this.#o;
+    const ask = async () =>
+      // Stopped while it waited its turn: gh is not started for it.
+      this.#closed
+        ? null
+        : lookUpNamed(this.#o.wanted, { ...this.#o.deps(), signal: this.#stop.signal });
+    this.#looking = (gate === undefined ? ask() : gate.run(ask))
       .then((answer) => {
-        if (this.#closed) return;
+        if (this.#closed || answer === null) return;
         if (answer.kind === "problem") {
           this.#failed(answer.why);
           return;

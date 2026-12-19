@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FOLDER_MOST_MS, FOLDER_QUIET_MS, FolderWatch, OWN_WORK_MS } from "./trigger-folder.ts";
+import { Gate } from "./trigger-gate.ts";
 import { Gathering, happenedText, together, writtenLine } from "./trigger-happened.ts";
 import { TRIGGERS } from "./words.ts";
 
@@ -113,6 +114,29 @@ describe("a watched folder", () => {
     watch.look(now);
     await watch.ready();
     expect(watch.take()?.lines).toEqual(["added: theirs.md"]);
+  });
+});
+
+describe("many at once", () => {
+  it("are walked or looked at a few at a time, each in its turn, and a failure holds no place", async () => {
+    const gate = new Gate(2);
+    let working = 0;
+    let most = 0;
+    const order: number[] = [];
+    const all = Array.from({ length: 8 }, (_, i) =>
+      gate.run(async () => {
+        working += 1;
+        most = Math.max(most, working);
+        order.push(i);
+        await new Promise((resolve) => setImmediate(resolve));
+        working -= 1;
+        if (i % 3 === 0) throw new Error("it failed");
+      }),
+    );
+    await Promise.allSettled(all);
+    expect(most).toBe(2);
+    expect(order).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    await expect(gate.run(async () => "free again")).resolves.toBe("free again");
   });
 });
 
