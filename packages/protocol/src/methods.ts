@@ -33,6 +33,7 @@ import * as dawgMemory from "./dawg-memory.ts";
 import * as dawgRuns from "./dawg-runs.ts";
 import * as dawgTab from "./dawg-tab.ts";
 import * as dawgTransfer from "./dawg-transfer.ts";
+import * as dawgWorkspace from "./dawg-workspace.ts";
 import * as dawgs from "./dawgs.ts";
 import * as elicitation from "./elicitation.ts";
 import { PendingRequestSchema, ReplayedEventsSchema } from "./events.ts";
@@ -677,6 +678,12 @@ export const methods = {
   "dawg.stop": dawgRuns.DawgStopMethod,
   // Phase 6, milestone 13: reports the person has read (dawg-activity.ts).
   "dawg.markRead": dawgActivity.DawgMarkReadMethod,
+  // Phase 6, milestone 17: a dawg's workspace and its copies of repositories (dawg-workspace.ts).
+  "dawg.workspace": dawgWorkspace.DawgWorkspaceMethod,
+  "dawg.clone.make": dawgWorkspace.DawgCloneMakeMethod,
+  "dawg.clone.branch": dawgWorkspace.DawgCloneBranchMethod,
+  "dawg.clone.diff": dawgWorkspace.DawgCloneDiffMethod,
+  "dawg.clone.bring": dawgWorkspace.DawgCloneBringMethod,
 } as const satisfies Record<string, { params: z.ZodType; result: z.ZodType }>;
 
 export type MethodName = keyof typeof methods;

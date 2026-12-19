@@ -170,6 +170,9 @@ function services(): MainServices<string> & {
     openConfigFile: async (file) => {
       opened.push(file);
     },
+    revealDawgHome: async (dawgId) => {
+      opened.push(dawgId);
+    },
   };
 }
 

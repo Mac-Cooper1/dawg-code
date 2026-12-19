@@ -95,11 +95,7 @@ describe("dawg dawgs chat", () => {
   it("opens a chat as its dawg's with --resume, and never with --continue", {
     timeout: 120_000,
   }, async () => {
-    const { folder, chat, chats } = await start(
-      text("Hi."),
-      text("Still Rex."),
-      text("I am dawg."),
-    );
+    const { folder, chat, chats } = await start(text("Hi."), text("Still Rex."));
     await chat(["rex"], "Hello\n");
     const session = (await chats())[0]?.replace(".jsonl", "") ?? "";
     const endpoint = ["--endpoint", h.mock.baseUrl];
@@ -108,11 +104,14 @@ describe("dawg dawgs chat", () => {
     expect(system(1)).toBe(system(0));
     expect(system(1)).toContain("You are Rex");
 
-    // In the dawg's own home there is still no session to continue.
+    // In the dawg's own home there is no session to continue, and (milestone 17, second review)
+    // no coding session starts there: git there would run what Rex wrote, as the person.
     const home = path.join(folder, "home");
+    const asked2 = h.mock.chatRequests.length;
     const fresh = await h.run(["-p", "--continue", "--cwd", home, ...endpoint, "And you?"]);
-    expect(fresh.stderr).toContain("No earlier session");
-    expect(system(2)).not.toContain("You are Rex");
+    expect(fresh.code).not.toBe(EXIT.ok);
+    expect(fresh.stderr).toContain("is a dawg's folder");
+    expect(h.mock.chatRequests).toHaveLength(asked2);
 
     const asked = [
       "-p",

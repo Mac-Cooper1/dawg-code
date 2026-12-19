@@ -29,6 +29,7 @@ import { CheckpointStore, DEFAULT_CHECKPOINT_RETENTION } from "../checkpoints/in
 import type { RequestPriority } from "../contracts/model.ts";
 import { DEFAULT_TOOL_LIMITS } from "../contracts/tools.ts";
 import { DawgChats } from "../dawgs/chats.ts";
+import { isDawgFolder, refuseDawgFolders, withoutGitIn } from "../dawgs/coding-refused.ts";
 import type { DawgMemberLink } from "../dawgs/group-member.ts";
 import { DawgGroups } from "../dawgs/groups.ts";
 import { type DawgRunLink, HANDOFF_WAIT_MS, type HandoffTeam } from "../dawgs/handoffs.ts";
@@ -36,6 +37,7 @@ import type { DawgRole } from "../dawgs/role.ts";
 import { DawgRoster } from "../dawgs/roster.ts";
 import { DawgRunner } from "../dawgs/runner.ts";
 import { DawgStore } from "../dawgs/store.ts";
+import { DawgWorkspace } from "../dawgs/workspace.ts";
 import { AppWorktreeHooks } from "../hooks/app-worktrees.ts";
 import { DEFAULT_LOOP_LIMITS, type IdKind } from "../loop/types.ts";
 import { DEFAULT_LSP_OPTIONS, LspManager } from "../lsp/manager.ts";
@@ -105,6 +107,8 @@ export class Engine {
   readonly groups: DawgGroups;
   /** Added (Phase 6, milestone 12): their runs with nobody there (../dawgs/runner.ts). */
   readonly runner: DawgRunner;
+  /** Added (Phase 6, milestone 17): their homes and copies of repositories (../dawgs/workspace.ts). */
+  readonly workspace: DawgWorkspace;
   readonly #ctx: EngineContext;
   readonly #open = new Map<string, SessionRuntime>();
   readonly #listeners = new Set<(event: LoggedEvent) => void>();
@@ -235,7 +239,8 @@ export class Engine {
       preview: new PreviewRouter(),
       clock,
       newId: options.newId ?? defaultNewId,
-      environment: options.environment ?? gatherEnvironment,
+      // Phase 6, milestone 17 (review): git is never asked about a dawg's folder, whoever asks.
+      environment: withoutGitIn(options.storeRoot, options.environment ?? gatherEnvironment),
       slots: (pool) => {
         let scheduler = this.#schedulers.get(pool);
         if (scheduler === undefined) {
@@ -290,6 +295,13 @@ export class Engine {
     this.chats.useRunner(this.runner);
     // Phase 6, milestone 13: a resting dawg with a report to read says so on the roster.
     this.dawgs.followReports(this.runner.reads);
+    this.workspace = new DawgWorkspace({
+      ctx: this.#ctx,
+      store: this.dawgs.store,
+      chats: this.chats,
+      askWaitMs: this.#ctx.limits.handoffWaitMs ?? HANDOFF_WAIT_MS,
+      now: clock,
+    });
   }
 
   /** Events of every session open in this engine. Returns a function that stops them. */
@@ -394,6 +406,14 @@ export class Engine {
   ): Promise<SessionRuntime> {
     const ctx = this.#ctx;
     const cwd = path.resolve(options.cwd);
+    // Phase 6, milestone 17 (review): no coding session works in a dawg's folder, or reaches one.
+    refuseDawgFolders(ctx.storeRoot, [
+      cwd,
+      ...(options.projectDir === undefined ? [] : [options.projectDir]),
+      ...(options.additionalDirectories ?? []).map((d) => path.resolve(cwd, d)),
+      // `--add-dir`, the person's flag.
+      ...(ctx.settingsFlags?.addDirs ?? []).map((d) => path.resolve(cwd, d)),
+    ]);
     await assertDirectory(cwd);
     // Added (round 4): `--agents`, read whole before anything is written.
     const sessionAgents = sessionAgentsOf(options.agents);
@@ -461,7 +481,10 @@ export class Engine {
     }
     const asked = (options.additionalDirectories ?? []).map((d) => path.resolve(cwd, d));
     const directories = unique(
-      [...settings.permissions.additionalDirectories, ...asked].filter((d) => d !== cwd),
+      [...settings.permissions.additionalDirectories, ...asked].filter(
+        // Phase 6, milestone 17 (review): one a project's settings name in a dawg's folder too.
+        (d) => d !== cwd && !isDawgFolder(ctx.storeRoot, d),
+      ),
     );
     // Round 9: the folders whoever made the session named (the app, the library) are the
     // person's, even where a project's settings name them too; auto mode trusts them
@@ -677,6 +700,8 @@ export class Engine {
     this.#assertNotDeleting(sessionId);
     const place = await this.#locate(sessionId);
     const { store, cwd } = place;
+    // Phase 6, milestone 17 (review): nor is one forked there.
+    if (place.dawgId === null) refuseDawgFolders(this.#ctx.storeRoot, [cwd]);
     if (options.cwd !== undefined && path.resolve(options.cwd) !== cwd) {
       throw new RuntimeError(
         "InvalidState",
@@ -934,6 +959,8 @@ export class Engine {
       return this.chats.resume(dawgId, sessionId, options, forkPoint);
     }
     const ctx = this.#ctx;
+    // Phase 6, milestone 17 (review): a coding session filed for a dawg's folder stays shut.
+    refuseDawgFolders(ctx.storeRoot, [cwd, projectFallback]);
     // Added (round 4): `--agents` with `--resume`, read whole before the session opens.
     const sessionAgents = sessionAgentsOf(options.agents);
     // Added (round 7 follow-up): the output schema for this opening, likewise.
