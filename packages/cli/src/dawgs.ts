@@ -19,12 +19,14 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import {
+  budgetsOf,
   DAWGS_HELP,
+  DawgDesk,
   DawgError,
-  DawgStore,
+  type DawgRecord,
+  type DawgStore,
   exportDawg,
   importPreview,
-  listResult,
   proposalOf,
   type RecordRead,
   STARTING_ROLES,
@@ -36,9 +38,13 @@ import {
 import {
   checkDawgLine,
   DAWG_LIMITS,
+  DAWG_RUN_BUDGETS,
   type DawgFrom,
   DawgPictureInputSchema,
   type DawgProposal,
+  type DawgRunBudget,
+  type DawgRunBudgetsChange,
+  DawgRunBudgetsChangeSchema,
   visibleLine,
   visibleText,
   writtenDawgHandle,
@@ -47,9 +53,9 @@ import { resolvePaths } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
 import type { Io } from "./io.ts";
 
-class UsageError extends Error {}
+export class UsageError extends Error {}
 /** Ctrl+C at a question. */
-class Interrupted extends Error {}
+export class Interrupted extends Error {}
 
 /** Asks for one line; null when the input ends instead (Ctrl+D). */
 export type Ask = (question: string) => Promise<string | null>;
@@ -58,7 +64,7 @@ export type Ask = (question: string) => Promise<string | null>;
  * Asks at the terminal, or null where standard input or output is not one. Review: one reader for
  * every question of a run, which keeps the lines typed or pasted ahead of a question for it.
  */
-function terminalAsk(io: Io): Terminal | null {
+export function terminalAsk(io: Io): Terminal | null {
   if (io.stdin.isTTY !== true || io.stdout.isTTY !== true) return null;
   let rl: ReturnType<typeof createInterface> | null = null;
   const lines: string[] = [];
@@ -158,8 +164,8 @@ interface Terminal {
  * Review: JSON for a terminal. What another process wrote (instructions, a path) may hold control
  * or invisible characters: each is written as its `\u` escape, which JSON reads back the same.
  */
-function jsonText(value: unknown): string {
-  return JSON.stringify(value, null, 2).replace(
+export function jsonText(value: unknown, indent = 2): string {
+  return JSON.stringify(value, null, indent).replace(
     /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu,
     (character) =>
       character === "\n"
@@ -171,6 +177,17 @@ function jsonText(value: unknown): string {
   );
 }
 
+/** Milestone 19: a dawg's own limits on its runs, and the most each may be. */
+const LIMITS = {
+  "--run-minutes": "minutesPerRun",
+  "--run-tokens": "tokensPerRun",
+  "--day-minutes": "minutesPerDay",
+  "--day-runs": "runsPerDay",
+  "--disk": "homeBytes",
+} as const satisfies Record<string, DawgRunBudget>;
+type LimitOption = keyof typeof LIMITS;
+const LIMIT_OPTIONS = Object.keys(LIMITS) as LimitOption[];
+
 const VALUES = [
   "--name",
   "--role",
@@ -178,6 +195,7 @@ const VALUES = [
   "--from",
   "--handle",
   "--instructions",
+  ...LIMIT_OPTIONS,
 ] as const;
 type ValueOption = (typeof VALUES)[number];
 type Flag = "--json" | "--yes" | "--help";
@@ -194,7 +212,7 @@ const COMMANDS: Readonly<Record<string, readonly (ValueOption | Flag)[]>> = {
   list: [],
   show: [],
   new: ["--role", "--description", "--from", "--handle", "--instructions"],
-  edit: ["--name", "--role", "--description", "--handle", "--instructions"],
+  edit: ["--name", "--role", "--description", "--handle", "--instructions", ...LIMIT_OPTIONS],
   rm: ["--yes"],
   // Milestone 9.
   export: [],
@@ -348,6 +366,70 @@ async function startFrom(store: DawgStore, text: string): Promise<DawgFrom> {
   };
 }
 
+const UNITS: Readonly<Record<string, number>> = {
+  kb: 1024,
+  mb: 1024 ** 2,
+  gb: 1024 ** 3,
+  tb: 1024 ** 4,
+};
+
+/**
+ * Milestone 19: the limits given, as `dawg.update` takes them: a number, or null for `default`,
+ * which goes back to the Dawgs settings. Undefined when none is given.
+ */
+function givenLimits(values: Parsed["values"]): DawgRunBudgetsChange | undefined {
+  const change: Partial<Record<DawgRunBudget, number | null>> = {};
+  for (const option of LIMIT_OPTIONS) {
+    const given = values[option];
+    if (given === undefined) continue;
+    const budget = LIMITS[option];
+    const text = given.trim().toLowerCase();
+    if (text === "default") {
+      change[budget] = null;
+      continue;
+    }
+    const size = /^(\d{1,15})(?:\.(\d{1,3}))?\s*([kmgt]b)$/.exec(text);
+    const value =
+      option !== "--disk"
+        ? /^\d{1,15}$/.test(text)
+          ? Number(text)
+          : Number.NaN
+        : size === null
+          ? Number.NaN
+          : Math.round(Number(`${size[1]}.${size[2] ?? "0"}`) * (UNITS[size[3] ?? ""] ?? 1));
+    // The same bounds as the app's and `dawg.update`'s.
+    const shape = DawgRunBudgetsChangeSchema.shape[budget];
+    if (!shape.safeParse(value).success) {
+      const shown = visibleLine(given, 40);
+      const most = mostOf(budget);
+      throw new UsageError(
+        option === "--disk" ? TERMINAL.badDisk(shown) : TERMINAL.badLimit(option, shown, most),
+      );
+    }
+    change[budget] = value;
+  }
+  return Object.keys(change).length === 0 ? undefined : change;
+}
+
+/** The most a limit may be, for a person. Found from the schema, so it is never out of step. */
+function mostOf(budget: DawgRunBudget): string {
+  const shape = DawgRunBudgetsChangeSchema.shape[budget];
+  let low: number = DAWG_RUN_BUDGETS[budget];
+  let high = Number.MAX_SAFE_INTEGER;
+  while (low < high) {
+    const middle = low + Math.ceil((high - low) / 2);
+    if (shape.safeParse(middle).success) low = middle;
+    else high = middle - 1;
+  }
+  return low.toLocaleString("en-US");
+}
+
+/** Milestone 19: a dawg's limits as they hold now: its own, else the Dawgs settings'. */
+async function limitsOf(store: DawgStore, record: DawgRecord): Promise<string[]> {
+  const { settings } = await store.settings();
+  return TERMINAL.limits(budgetsOf(record, settings, 0), record.budgets);
+}
+
 /** A dawg by its handle where that can be told, for a person and for the next command. */
 function handleOf(read: RecordRead): string {
   if (read.kind === "ok") return `@${read.dawg.record.handle}`;
@@ -423,7 +505,9 @@ export async function runDawgs(
     const terminal = json || deps.ask !== undefined ? null : terminalAsk(io);
     closeTerminal = terminal?.close ?? null;
     const ask = json ? null : deps.ask === undefined ? (terminal?.ask ?? null) : deps.ask;
-    const store = new DawgStore({ dataRoot: resolvePaths(io.env).dawgHome });
+    // Milestone 19: the store, with what the files tell of each dawg's work beside it.
+    const desk = new DawgDesk({ dataRoot: resolvePaths(io.env).dawgHome });
+    const { store } = desk;
     const one = (): string => {
       const [handle, ...more] = words;
       if (handle === undefined) throw new UsageError(TERMINAL.nameHandle(command));
@@ -434,7 +518,7 @@ export async function runDawgs(
     switch (command) {
       case "list": {
         if (words.length > 0) throw new UsageError(TERMINAL.listAlone);
-        const listing = listResult(await store.list());
+        const listing = await desk.roster();
         if (json) {
           print(listing);
           return EXIT.ok;
@@ -451,14 +535,16 @@ export async function runDawgs(
 
       case "show": {
         const stored = await usable(store, one());
-        const dawg = toDawg(stored);
+        const dawg = await desk.show(stored);
         const { text, problem } = await store.instructions(dawg.id);
         if (json) {
-          print({ dawg, instructions: text, instructionsProblem: problem });
+          const { budgets } = stored.record;
+          print({ dawg, instructions: text, instructionsProblem: problem, budgets });
           return EXIT.ok;
         }
         // The folder's path is the data root's, which may hold anything.
         for (const line of TERMINAL.card(dawg, visibleText(store.folder(dawg.id)))) out(line);
+        for (const line of await limitsOf(store, stored.record)) out(line);
         if (problem !== null) out(problem);
         else if (text.trim() === "") out(TERMINAL.noInstructions);
         // Another process may have written the file: nothing in it reaches the terminal hidden.
@@ -506,18 +592,23 @@ export async function runDawgs(
         const { record } = await usable(store, one());
         if (Object.keys(values).length === 0) throw new UsageError(TERMINAL.nothingToChange);
         const file = values["--instructions"];
-        const dawg = toDawg(
-          await store.update(record.id, {
-            name: values["--name"],
-            role: values["--role"],
-            description: values["--description"],
-            handle: values["--handle"],
-            instructions:
-              file === undefined ? undefined : await readInstructions(file, io, terminal),
-          }),
-        );
-        if (json) print({ dawg });
-        else out(TERMINAL.changed(dawg));
+        const budgets = givenLimits(values);
+        const changed = await store.update(record.id, {
+          ...(budgets === undefined ? {} : { budgets }),
+          name: values["--name"],
+          role: values["--role"],
+          description: values["--description"],
+          handle: values["--handle"],
+          instructions: file === undefined ? undefined : await readInstructions(file, io, terminal),
+        });
+        const dawg = toDawg(changed);
+        if (json) print({ dawg, budgets: changed.record.budgets });
+        else {
+          out(TERMINAL.changed(dawg));
+          if (budgets !== undefined) {
+            for (const line of await limitsOf(store, changed.record)) if (line !== "") out(line);
+          }
+        }
         return EXIT.ok;
       }
 

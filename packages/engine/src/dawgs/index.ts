@@ -41,6 +41,7 @@ export {
   type NewDawg,
   RECORD_FILE,
 } from "./store.ts";
+export type { StoredEvent, StoredEvents } from "./stored.ts";
 export { exportDawg, importPreview } from "./transfer.ts";
 export {
   CHAT,

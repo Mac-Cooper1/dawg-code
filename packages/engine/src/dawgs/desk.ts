@@ -31,7 +31,7 @@ import type { SessionRecord } from "../session/records.ts";
 import { replay } from "../session/replay.ts";
 import { SessionStore } from "../session/store.ts";
 import { DawgActivity, runOfLine, startOfDay } from "./activity.ts";
-import { budgetsOf } from "./budgets.ts";
+import { budgetsOf, HOME_WALK, measureHome } from "./budgets.ts";
 import { CHATS_DIR, HOME_DIR, MEMORY_DIR, RUNS_DIR } from "./folders.ts";
 import { dropMembers, type MemberSession, sessionsOf, stateView } from "./group-chat.ts";
 import { type GroupState, readGroupState, writeGroupState } from "./group-state.ts";
@@ -48,6 +48,7 @@ import { DAWGS_DIR, DawgError, DawgStore } from "./store.ts";
 import {
   isOpenElsewhere,
   readStored,
+  StoredEvents,
   type StoredTranscript,
   storedWait,
   type WaitingOn,
@@ -136,6 +137,13 @@ export class DawgDesk {
 
   // The roster ------------------------------------------------------------------------------------
 
+  /** The dawg a person means, by its handle or id, which must be one that can be used. */
+  async usable(text: string): Promise<StoredDawg> {
+    const read = await this.store.find(text);
+    if (read.kind === "unreadable") throw refused(read.dawg.message);
+    return read.dawg;
+  }
+
   /** Every dawg, with its state as far as the files tell it, in the order they were made. */
   async roster(): Promise<DawgListResult> {
     const { dawgs, unreadable } = await this.store.list();
@@ -210,25 +218,29 @@ export class DawgDesk {
   }
 
   /** A run by its id, whichever dawg's it is: in its inbox, or anywhere in its activity. */
-  async findRun(runId: string): Promise<{ dawg: DawgRecord; run: DawgRunInfo }> {
+  async findRun(
+    runId: string,
+  ): Promise<{ dawg: DawgRecord; run: DawgRunInfo; needs: string | null }> {
     if (!DAWG_RUN_ID_PATTERN.test(runId)) throw invalid(DESK.notARun(visibleLine(runId, 40)));
     const { dawgs } = await this.store.list();
     for (const { record } of dawgs) {
       const unended = (await this.#unended(record.id)).find(({ run }) => run.runId === runId);
       const ended = await this.runEnded(record.id, runId);
       const run = ended ?? unended?.run;
-      if (run !== undefined) return { dawg: record, run };
+      if (run === undefined) continue;
+      const on = ended === null ? (unended?.on ?? null) : null;
+      return { dawg: record, run, needs: on === null ? null : WAITS[on] };
     }
     throw invalid(DESK.noSuchRun(runId));
   }
 
-  /** A run's report, once it is written; null before. */
-  async runEnded(dawgId: string, runId: string): Promise<DawgRunInfo | null> {
+  /** A run's report, once it is written; null before. `since`: it ended no earlier than this. */
+  async runEnded(dawgId: string, runId: string, since = 0): Promise<DawgRunInfo | null> {
     let found: DawgRunInfo | null = null;
     await this.activity.back(dawgId, {
       more: (line) => {
         if (line.runId === runId) found = runOfLine(dawgId, line);
-        return found === null;
+        return found === null && line.endedAt >= since;
       },
     });
     return found;
@@ -244,15 +256,16 @@ export class DawgDesk {
     return { run: found.run, needs: found.on === null ? null : WAITS[found.on] };
   }
 
-  /** Where a dawg's run keeps its session: `<id>/runs`. */
-  runsFolder(dawgId: string): string {
-    return path.join(this.store.folder(dawgId), RUNS_DIR);
-  }
-
   /** A run's transcript as it is on disk. */
   transcript(dawgId: string, sessionId: string): Promise<StoredTranscript> {
-    const owner = { id: dawgId, kind: "run" };
-    return readStored(this.dataRoot, this.runsFolder(dawgId), sessionId, owner);
+    const folder = path.join(this.store.folder(dawgId), RUNS_DIR);
+    return readStored(this.dataRoot, folder, sessionId, { id: dawgId, kind: "run" });
+  }
+
+  /** A run's events as its session writes them, whichever process that is (./stored.ts). */
+  runEvents(dawgId: string, sessionId: string): StoredEvents {
+    const folder = path.join(this.store.folder(dawgId), RUNS_DIR);
+    return new StoredEvents(this.dataRoot, folder, sessionId);
   }
 
   // The inbox -------------------------------------------------------------------------------------
@@ -283,6 +296,15 @@ export class DawgDesk {
           : null;
     if (over !== null) return { kind: "day-limit", why: RUNS.atDayLimit(over, budgets) };
     return { kind: (await this.host()) === null ? "no-host" : "host" };
+  }
+
+  /** Why no run of a dawg starts for want of room in its home, or null. Walks the home once. */
+  async noRoom(record: DawgRecord): Promise<string | null> {
+    const { settings } = await this.store.settings();
+    const limit = budgetsOf(record, settings, HANDOFF_WAIT_MS).homeBytes;
+    const home = await measureHome(path.join(this.store.folder(record.id), HOME_DIR), HOME_WALK);
+    if (!home.complete) return RUNS.tooBig(HOME_WALK.entries);
+    return home.bytes > limit ? RUNS.noRoom(home.bytes, limit) : null;
   }
 
   /**

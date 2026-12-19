@@ -101,6 +101,77 @@ export async function readStored(
   }
 }
 
+/** An event as a session's log holds it, and as the protocol sends it. */
+export interface StoredEvent {
+  event: string;
+  payload: Record<string, unknown>;
+}
+
+const EVENTS_FILE = "events.jsonl";
+/** Read of a log in one look; the next look goes on from there. */
+const MAX_LOOK_BYTES = 4 * 1024 * 1024;
+
+/**
+ * A session's event log, read as another process writes it: each look gives the events added since
+ * the last. Streamed pieces (a message's deltas) are not in it; what they came to is.
+ */
+export class StoredEvents {
+  readonly #dataRoot: string;
+  readonly #file: string | null;
+  #at = 0;
+  /** A line not written to its end yet, or longer than one look. */
+  #rest = Buffer.alloc(0);
+
+  constructor(dataRoot: string, folder: string, sessionId: string) {
+    this.#dataRoot = dataRoot;
+    this.#file = SESSION_ID.test(sessionId) ? path.join(folder, sessionId, EVENTS_FILE) : null;
+  }
+
+  /** The events since the last look, oldest first; none when there is nothing to read. */
+  async look(): Promise<StoredEvent[]> {
+    if (this.#file === null) return [];
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      handle = await open(
+        this.#file,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      const info = await handle.stat();
+      const side = path.dirname(this.#file);
+      if (!info.isFile() || !isItself(this.#dataRoot, side)) return [];
+      const size = Math.min(info.size - this.#at, MAX_LOOK_BYTES);
+      if (size <= 0) return [];
+      const bytes = Buffer.alloc(size);
+      const { bytesRead } = await handle.read(bytes, 0, size, this.#at);
+      this.#at += bytesRead;
+      return this.#events(Buffer.concat([this.#rest, bytes.subarray(0, bytesRead)]));
+    } catch {
+      return [];
+    } finally {
+      await handle?.close().catch(() => {});
+    }
+  }
+
+  #events(data: Buffer): StoredEvent[] {
+    const end = data.lastIndexOf(0x0a) + 1;
+    this.#rest = Buffer.from(data.subarray(end));
+    // A line no session writes: given up rather than kept whole.
+    if (this.#rest.length > MAX_TRANSCRIPT_BYTES) this.#rest = Buffer.alloc(0);
+    const events: StoredEvent[] = [];
+    for (const line of data.subarray(0, end).toString("utf8").split("\n")) {
+      try {
+        const { event, payload } = JSON.parse(line) as Partial<StoredEvent>;
+        if (typeof event === "string" && typeof payload === "object" && payload !== null) {
+          events.push({ event, payload });
+        }
+      } catch {
+        // The log's own lines (numbers reserved, a blank one) are no events.
+      }
+    }
+    return events;
+  }
+}
+
 export type WaitingOn = "permission" | "question" | "plan" | "elicitation";
 const WAITS: ReadonlySet<unknown> = new Set(["permission", "question", "plan", "elicitation"]);
 

@@ -70,6 +70,7 @@ import {
   type CarriedChain,
   type Chain,
   carriedOf,
+  NO_WAIT_MS,
   plainWhy,
   type RunAccount,
   releaseRun,
@@ -971,7 +972,7 @@ export class DawgRunner {
     // Milestone 13: paused while it was being let start: nothing starts, and its message waits.
     if (started === null && held.paused) return;
     const budgets = budgetsOf(record, settings, this.#host.askWaitMs);
-    const askWaitMs = waitLimit(held.nobody ? 0 : budgets.askWaitMs);
+    const askWaitMs = waitLimit(held.nobody ? NO_WAIT_MS : budgets.askWaitMs);
     const today = await this.#activity.since(dawgId, startOfDay(now()));
     const home = `${store.folder(dawgId)}/${HOME_DIR}`;
     // Measured as it was admitted (`#admitted`); none for one brought back.

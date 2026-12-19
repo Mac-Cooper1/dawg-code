@@ -6,6 +6,9 @@ import { runCompat } from "./compat.ts";
 import { runDawgs } from "./dawgs.ts";
 import { runDawgsChat } from "./dawgs-chat.ts";
 import { runDawgsGrant } from "./dawgs-grants.ts";
+import { runDawgsGroups } from "./dawgs-groups.ts";
+import { runDawgsJobs } from "./dawgs-jobs.ts";
+import { runDawgsLog, runDawgsRuns } from "./dawgs-runs.ts";
 import { runDawgsSend } from "./dawgs-send.ts";
 import { cliVersion } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
@@ -98,6 +101,11 @@ export async function main(argv: readonly string[], io: Io): Promise<number> {
   }
   // Phase 6, milestone 12: `dawg dawgs send …`, a message left in a dawg's inbox (dawgs-send.ts).
   if (argv[0] === "dawgs" && argv[1] === "send") return runDawgsSend(argv.slice(2), io);
+  // Phase 6, milestone 19: what the dawgs did by themselves, their jobs and their group chats.
+  if (argv[0] === "dawgs" && argv[1] === "runs") return runDawgsRuns(argv.slice(2), io);
+  if (argv[0] === "dawgs" && argv[1] === "log") return runDawgsLog(argv.slice(2), io);
+  if (argv[0] === "dawgs" && argv[1] === "jobs") return runDawgsJobs(argv.slice(2), io);
+  if (argv[0] === "dawgs" && argv[1] === "groups") return runDawgsGroups(argv.slice(2), io);
   // Phase 6: `dawg dawgs …`, the dawgs of this data root (dawgs.ts).
   if (argv[0] === "dawgs") return runDawgs(argv.slice(1), io);
   // Round 7 follow-up: `dawg auto-mode …` shows, reviews and resets auto mode's rules.

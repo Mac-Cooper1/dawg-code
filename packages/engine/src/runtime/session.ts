@@ -108,6 +108,7 @@ import {
   HANDOFF_WAIT_MS,
   HANDOFFS_STATE_KEY,
   type HandoffTeam,
+  waitedMinutes,
   waitLimit,
 } from "../dawgs/handoffs.ts";
 import { setJobPlace } from "../dawgs/job-tool.ts";
@@ -1478,7 +1479,7 @@ export class SessionRuntime {
         signal.removeEventListener("abort", cancel);
         // Phase 6, milestone 12: a run nobody watches waited its limit for it.
         if (response === NOBODY_ANSWERED) {
-          reject(new Error(HANDOFFS.nobodyAnswered(Math.round((this.#run?.waitMs ?? 0) / 60_000))));
+          reject(new Error(HANDOFFS.nobodyAnswered(waitedMinutes(this.#run?.waitMs ?? 0))));
         } else resolve(response as R);
       });
     });
@@ -5469,7 +5470,7 @@ export class SessionRuntime {
       signal,
       (waiting) =>
         run.chain.target.ask({ ...request, askedBy: run.label }, waiting, run.chain.turnId),
-      () => new Error(HANDOFFS.nobodyAnswered(Math.round(run.waitMs / 60_000))),
+      () => new Error(HANDOFFS.nobodyAnswered(waitedMinutes(run.waitMs))),
     );
   }
 

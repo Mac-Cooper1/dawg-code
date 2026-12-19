@@ -498,9 +498,9 @@ export const HANDOFFS = {
       : `You work in a mode that asks the person nothing, and you may not hand work to ${name} yet, so it was not handed over. The person can let you in About, or with dawg dawgs grant.`,
   noSuggestions:
     "Work for a teammate suggests no dawg and no change to one. Put what you would suggest in your answer: the dawg that sent you can suggest it, if it agrees.",
-  // Milestone 19: no minutes at all: a run in a terminal, with nobody to ask.
-  cardUnanswered: (name: string, minutes: number) =>
-    minutes === 0
+  // Milestone 19: null for a run in a terminal, with nobody to ask.
+  cardUnanswered: (name: string, minutes: number | null) =>
+    minutes === null
       ? `You may not hand work to ${name} yet, and nobody is here to allow it, so it was not handed over. Say so in your answer.`
       : `Nobody answered within ${minutes} ${minutes === 1 ? "minute" : "minutes"} whether you may hand work to ${name}, so it was not handed over.`,
   noOneToAsk: (name: string) =>
@@ -517,8 +517,8 @@ export const HANDOFFS = {
   stillInLine: (name: string, minutes: number) =>
     `${name} was still busy with earlier work after ${minutes} minutes, so this was not handed over. Do it yourself, or try again later.`,
   couldNotStart: (name: string, why: string) => `${name} could not start: ${why}`,
-  nobodyAnswered: (minutes: number) =>
-    minutes === 0
+  nobodyAnswered: (minutes: number | null) =>
+    minutes === null
       ? "nobody is here to answer it"
       : `nobody answered it within ${minutes} ${minutes === 1 ? "minute" : "minutes"}`,
 
@@ -855,9 +855,11 @@ export const SENDING = {
   hostGone: "The dawg-code that ran it has closed.",
   leftWaiting: (name: string, runId: string) =>
     `Stopped waiting. The run goes on, and its report will be in ${name}'s activity: dawg dawgs log ${runId}`,
+  stillWaits: (name: string, why: string) => `Still in ${name}'s inbox. ${why}`,
   stopping: "Stopping it (press Ctrl-C again to quit at once)",
   heldBack: (why: string) =>
     `It did not run: ${why}. The message waits in the inbox, and runs while dawg-code is open.`,
+  noReason: "The run ended without saying why.",
   /** The message left the inbox with no report: its dawg was deleted, or the file was removed. */
   gone: (name: string) =>
     `The message is no longer in ${name}'s inbox, and there is no report of it.`,
@@ -1564,7 +1566,8 @@ the dawg; changing what it does is a new card there.
   pause <id>    It no longer runs by itself. A run of it still in the inbox is taken out
   resume <id>   It runs again, from now on
   run <id>      Leave a run of it in the inbox now, paused or not. Its schedule stays as it is
-  rm <id>       Delete it. A run of it still in the inbox goes too; one at work goes on
+  rm <id>       Delete it. Asks first; -y (--yes) does not. A run of it still in the inbox goes
+                too; one at work goes on
   --json        Print the jobs, the job or the run as JSON
 
 A job's name works in place of its id, when no other job of the dawg has it.
