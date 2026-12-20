@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import { TextWithCode } from "../markdown/index.ts";
-import { focusMessageField, moveFocusSoon, useFocusFallback } from "../ui/focus.ts";
+import { focusIsLost, focusMessageField, moveFocusSoon, useFocusFallback } from "../ui/focus.ts";
 import { Icon, type IconName } from "../ui/index.ts";
 import styles from "./DecisionCard.module.css";
 import { type CardShortcuts, handleCardKey } from "./keys.ts";
@@ -25,7 +25,8 @@ export interface DecisionFrameProps {
  * before the window's own handler (which would interrupt the turn) sees it.
  *
  * Once the card is answered (its shortcuts go), or it leaves the transcript while it has focus,
- * focus moves to the message field: the button that had it is disabled, then gone.
+ * focus moves to the message field: the button that had it is disabled, then gone. Not from a
+ * card whose answer was refused before that: it waits again, with the focus on what is wrong.
  */
 export function DecisionFrame({
   icon,
@@ -56,7 +57,11 @@ export function DecisionFrame({
   useEffect(() => {
     if (!answered || !wasPending.current) return;
     wasPending.current = false;
-    moveFocusSoon(focusMessageField, ref.current);
+    moveFocusSoon(() => {
+      // Refused meanwhile: the card waits again, and has taken the person to what is wrong.
+      if (latest.current !== null && !focusIsLost()) return;
+      focusMessageField();
+    }, ref.current);
   }, [answered]);
   useFocusFallback(ref);
 
