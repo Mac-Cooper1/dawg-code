@@ -4,7 +4,8 @@
  * process of its own) and without one.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DawgDesk, type DawgRecord } from "@dawg/engine";
@@ -26,7 +27,7 @@ const pauseOnBattery = (on: boolean) =>
   writeFile(path.join(h.dawgHome, "settings.json"), `{"desktop":{"pauseOnBattery":${on}}}`);
 
 /** Waits with what a test gives it in place of the real thing, in this process. */
-function startWait(more: Pick<WaitInput, "start" | "options" | "onBattery">) {
+function startWait(more: Pick<WaitInput, "start" | "options" | "onBattery" | "hostGoneMs">) {
   return startInProcess(h, [], "", (io) =>
     sendAndWait({ desk, record: rex, message: "Work.", format: "text", ...more }, io),
   );
@@ -446,6 +447,38 @@ describe("a dawg-code that has gone (review)", () => {
     expect(await run.done).toBe(EXIT.interrupted);
     expect(run.stderr()).toContain("took the message back");
     expect(await desk.inbox.waiting(rex.id)).toEqual([]);
+  });
+
+  it("takes the message back at once at Ctrl-C while the model here still loads (second look)", async () => {
+    await start();
+    // Whoever hosts, as its lock shows it: this test's own parent lives.
+    const lock = path.join(h.dawgHome, "dawgs", "host.lock");
+    const since = new Date().toISOString();
+    const held = { pid: process.ppid, hostname: hostname(), since, token: "host", by: "terminal" };
+    await writeFile(lock, JSON.stringify(held));
+    let loaded = (_: Here) => {};
+    const model = vi.fn(
+      () =>
+        new Promise<Here>((resolve) => {
+          loaded = resolve;
+        }),
+    );
+    const run = startWait({ start: model, options: parsedOptions(), hostGoneMs: 0 });
+    await vi.waitFor(async () => expect(await desk.inbox.waiting(rex.id)).toHaveLength(1));
+    await rm(lock);
+    await vi.waitFor(() => expect(model).toHaveBeenCalled(), 10_000);
+    run.signal("SIGINT");
+    await vi.waitFor(() => expect(run.stderr()).toContain("Stopping it"));
+    expect(await run.done).toBe(EXIT.interrupted);
+    expect(run.stderr()).toContain("took the message back");
+    expect(await desk.inbox.waiting(rex.id)).toEqual([]);
+    // A model that comes up after all is stopped, and runs nothing.
+    const runOne = vi.fn();
+    const close = vi.fn(async () => {});
+    loaded({ engine: { runner: { runOne } }, close } as unknown as Here);
+    await vi.waitFor(() => expect(close).toHaveBeenCalled());
+    expect(runOne).not.toHaveBeenCalled();
+    expect(model).toHaveBeenCalledTimes(1);
   });
 
   it("is said to have started on it, when it had", async () => {

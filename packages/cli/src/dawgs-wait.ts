@@ -12,7 +12,8 @@
  *   on standard error. In a run here each ask is refused at once, as `-p` refuses, and the report
  *   lists them.
  * - **Ctrl-C** stops waiting for another's run, which goes on; it stops a run here, whose report is
- *   then printed; and it takes back a message nobody has started on (review).
+ *   then printed; and it takes back a message nobody has started on (review), also while the model
+ *   here is still loading for it (second look).
  * - **Output.** Standard output has the result in the chosen format and nothing else: the last message
  *   (`text`), one object (`json`), or events and then the result (`stream-json`). The rest of the
  *   report goes to standard error with `text`. All of it is a model's words: written out, or in JSON
@@ -174,6 +175,9 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
   const facts: Facts = { end: null, usage: null, denials: [], inputs: new Map() };
 
   let here: Here | null = null;
+  /** The model here is starting, for a message whose host has gone; null before and after. */
+  let loading: Promise<void> | null = null;
+  let noModel: { error: unknown } | null = null;
   /** The run as it was last seen; null until its message is left. */
   let last: DawgRunInfo | null = null;
   let running: Promise<void> | null = null;
@@ -235,7 +239,7 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
       io.exitNow(code);
     }
     signalled = signal;
-    if (startedHere) log(SENDING.stopping);
+    if (startedHere || loading !== null) log(SENDING.stopping);
     nudge();
   });
   // The terminal closing closes a run here as quitting does; another's goes on.
@@ -302,6 +306,26 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
           },
         )
         .then(nudge);
+    };
+
+    /**
+     * Second look: starts the model here while the loop goes on, so Ctrl-C is heard meanwhile, and a
+     * host that opens is given the message.
+     */
+    const load = () => {
+      loading = start(options, io)
+        .then(
+          (opened) => {
+            here = opened;
+          },
+          (error: unknown) => {
+            noModel = { error };
+          },
+        )
+        .then(() => {
+          loading = null;
+          nudge();
+        });
     };
 
     const started = Date.now();
@@ -403,18 +427,19 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
         host === null &&
         (hostSeen === null || Date.now() - hostSeen > (input.hostGoneMs ?? HOST_GONE_MS));
       if (gone && Date.now() >= retryAt) {
-        if (here === null) {
+        const ready = here as Here | null;
+        const failed = noModel as { error: unknown } | null;
+        if (ready !== null) runHere(ready.engine);
+        else if (failed !== null) {
+          // No model can start here: the message stays where it is.
+          const { error } = failed;
+          if (!(error instanceof RunError)) throw error;
+          const why = `dawg dawgs send: ${SENDING.heldBack(error.message.replace(/\.$/, ""))}`;
+          return finish("not-run", why, error.exitCode);
+        } else if (loading === null) {
           log(SENDING.hostGone[hostBy]);
-          try {
-            here = await start(options, io);
-          } catch (error) {
-            // No model can start here: the message stays where it is.
-            if (!(error instanceof RunError)) throw error;
-            const why = `dawg dawgs send: ${SENDING.heldBack(error.message.replace(/\.$/, ""))}`;
-            return finish("not-run", why, error.exitCode);
-          }
+          load();
         }
-        if (signalled === null) runHere(here.engine);
       } else if (result?.kind === "elsewhere" && !saidOther && now.run.sessionId === null) {
         saidOther = true;
         log(SENDING.waitsForOther(name));
@@ -441,7 +466,10 @@ export async function sendAndWait(input: WaitInput, io: Io): Promise<number> {
     value("failed", error instanceof Error ? error.message : String(error));
     throw error;
   } finally {
-    await here?.close();
+    // One still loading is not waited for: it ends with the process, as `-p`'s does at Ctrl-C.
+    const late = loading as Promise<void> | null;
+    if (late === null) await here?.close();
+    else void late.then(() => here?.close()).catch(() => {});
     offHangup?.();
     stopSignals();
   }

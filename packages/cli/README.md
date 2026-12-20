@@ -450,10 +450,11 @@ Work a run here hands to a teammate without waiting stays in the teammate's inbo
 so.
 
 Ctrl-C leaves another's run going (exit code 130) and stops one working here, whose report is printed. A
-message in the inbox of whoever runs the dawgs' work stays there; one that nobody runs is taken back. The
-command says which it was. A paused dawg, "Pause all" or a day's limit leaves nothing: the command says
-why and exits 1. On battery, with the app's "Pause on battery" on, whoever hosts starts nothing by
-itself: the command says so and waits. A run here starts all the same, since you asked for it.
+message in the inbox of whoever runs the dawgs' work stays there; one that nobody runs is taken back,
+also while the model here is still loading for it. The command says which it was. A paused dawg, "Pause
+all" or a day's limit leaves nothing: the command says why and exits 1. On battery, with the app's
+"Pause on battery" on, whoever hosts starts nothing by itself: the command says so and waits. A run here
+starts all the same, since you asked for it.
 
 Exit codes with `--wait`: 0 it finished, 1 it failed or nothing ran, 2 bad usage or no model, 3 it stopped at a
 limit, 4 it finished and something needs you, 130 it was stopped or you stopped waiting, 143 SIGTERM.
