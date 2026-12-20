@@ -28,6 +28,9 @@
  * TMPDIR. Times are read in UTC, so a Mac that changes its time zone does not make a live process
  * look like another. All of it is bounded, runs after the sandbox is ready, and says nothing when
  * it fails: the next start tries again.
+ *
+ * Only on a Mac. On Linux there is no helper, and `ps` works a start time out from the boot time,
+ * which moves when the clock is set: a live process could look gone, and lose its folder.
  */
 import { execFile } from "node:child_process";
 import { closeSync, constants, openSync, writeSync } from "node:fs";
@@ -278,4 +281,22 @@ export async function clearLeftBehind(
       await rm(folder, { recursive: true, force: true }).catch(() => {});
     }
   }
+}
+
+/**
+ * What a start does once its sandbox is ready: says whose its folders are, then clears up in
+ * `places` after processes that are gone. Nothing anywhere but on a Mac (see above).
+ */
+export async function settleFolders(input: {
+  folders: readonly string[];
+  places: readonly string[];
+  isOpen: () => boolean;
+  platform?: NodeJS.Platform;
+  list?: typeof listProcesses;
+}): Promise<void> {
+  const { folders, places, isOpen, platform = process.platform, list = listProcesses } = input;
+  if (platform !== "darwin") return;
+  await writeNotes(folders, isOpen, list);
+  if (!isOpen()) return;
+  await clearLeftBehind(await findLeftBehind(places, list), isOpen, list);
 }

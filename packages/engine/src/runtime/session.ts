@@ -6038,6 +6038,7 @@ export class SessionRuntime {
       environment: () => ({ ...process.env, ...this.#settings.env }),
       // Phase 6, milestone 3: a dawg's session makes no worktree: git would run in its folders.
       worktreesOff: () => this.#confined?.worktreesOff() ?? null,
+      ofDawg: () => this.#confined !== null,
       // Phase 6, milestone 14: a workflow's step handed to a dawg.
       dawgStep: (request) => this.#dawgStep(request),
       // Sandbox review (2026-12-17): git for their worktrees is held as their commands are.

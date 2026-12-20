@@ -34,6 +34,7 @@ import {
   type Listed,
   listProcesses,
   OWNER_NOTE,
+  settleFolders,
   writeNotes,
 } from "./left-behind.ts";
 import { SandboxHost } from "./runtime.ts";
@@ -169,6 +170,23 @@ describe("a note", () => {
     await symlink(aside, path.join(folder, OWNER_NOTE));
     await writeNotes([folder], () => true, me);
     expect(existsSync(aside)).toBe(false);
+  });
+});
+
+describe("a start", () => {
+  it("writes its notes and clears only on a Mac: elsewhere a live process can look gone", async () => {
+    const mine = await folderNamed("dawg-sandbox-mine11");
+    const gone = await folderNamed("dawg-sandbox-abc123");
+    await noteIn(gone, { helpers: [] });
+    const list = listing({ pid: process.pid, parent: 700, command: "node" });
+    const start = { folders: [mine], places: [root], isOpen: () => true, list };
+    await settleFolders({ ...start, platform: "linux" });
+    expect(list).not.toHaveBeenCalled();
+    expect(await readdir(mine)).toEqual([]);
+    expect(existsSync(gone)).toBe(true);
+    await settleFolders({ ...start, platform: "darwin" });
+    expect(await readdir(mine)).toEqual([OWNER_NOTE]);
+    expect(existsSync(gone)).toBe(false);
   });
 });
 

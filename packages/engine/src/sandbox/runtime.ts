@@ -37,7 +37,7 @@ import {
   SandboxManager,
   type SandboxRuntimeConfig,
 } from "@anthropic-ai/sandbox-runtime";
-import { clearLeftBehind, findLeftBehind, OWNER_NOTE, writeNotes } from "./left-behind.ts";
+import { OWNER_NOTE, settleFolders } from "./left-behind.ts";
 import { SHORT_PLACE, SocketFolder } from "./socket-folder.ts";
 
 /** Whether the sandbox can run here, and why not when it cannot. */
@@ -342,15 +342,17 @@ class SharedSandboxRuntime {
 
   /**
    * Once the sandbox is ready, beside whatever runs in it: says whose its folders are, then clears
-   * up after processes that were killed. Nothing waits for it, and it never throws.
+   * up after processes that were killed; on a Mac only. Nothing waits for it, and it never throws.
    */
   async #settle(tempDir: string): Promise<void> {
     const isOpen = () => this.#tempDir === tempDir;
     const socket = this.#socket.path;
     try {
-      await writeNotes(socket === null ? [tempDir] : [tempDir, socket], isOpen);
-      if (!isOpen()) return;
-      await clearLeftBehind(await findLeftBehind([path.dirname(tempDir), SHORT_PLACE]), isOpen);
+      await settleFolders({
+        folders: socket === null ? [tempDir] : [tempDir, socket],
+        places: [path.dirname(tempDir), SHORT_PLACE],
+        isOpen,
+      });
     } catch {
       // The next start tries again.
     }

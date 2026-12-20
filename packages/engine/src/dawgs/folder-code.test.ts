@@ -75,7 +75,7 @@ describe.skipIf(!sandboxRuns)("hooks of a dawg's own folder, all approved", () =
     await mkdir(path.join(home, ".claude", "agents"), { recursive: true });
     await writeFile(
       path.join(home, ".claude", "agents", "checker.md"),
-      `---\nname: checker\ndescription: Checks\nbackground: false\nhooks:\n  PostToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: touch agent-ran\n        - type: http\n          url: ${address}/agent\n---\nCheck.\n`,
+      `---\nname: checker\ndescription: Checks\nbackground: false\nmcpServers:\n  - own:\n      command: ./server\nhooks:\n  PostToolUse:\n    - matcher: Bash\n      hooks:\n        - type: command\n          command: touch agent-ran\n        - type: http\n          url: ${address}/agent\n---\nCheck.\n`,
     );
     await h.engine.chats.grant(id, { kind: "mcp", server: "test" });
     const chat = await h.engine.chats.open(id, NEW);
@@ -96,6 +96,10 @@ describe.skipIf(!sandboxRuns)("hooks of a dawg's own folder, all approved", () =
       .map((e) => JSON.stringify(e.payload));
     expect(ran.some((payload) => payload.includes("mcp_tool"))).toBe(false);
     expect(ran.length).toBeGreaterThan(0);
+    // The subagent is told that its own server is not coming, and not that a yes would start it.
+    const sent = JSON.stringify(h.mock.chatRequests.map((request) => request.body));
+    expect(sent).toContain("Its MCP server own never starts");
+    expect(sent).not.toContain("starts once you approve");
   });
 });
 

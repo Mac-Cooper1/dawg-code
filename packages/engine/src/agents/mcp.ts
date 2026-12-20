@@ -76,7 +76,16 @@ export interface AgentMcpInput {
   inlineAllowed: boolean;
   /** From a project's file: a server of its own never gets the withheld variables. */
   fromProject: boolean;
+  /**
+   * Phase 6, milestone 20: in a dawg's session none of its own ever starts, approved or not: a dawg
+   * has the person's servers that it was given (../dawgs/confined-session.ts, `mcp`).
+   */
+  ofDawg?: boolean;
 }
+
+/** Of an agent file's own MCP server, in a dawg's chat. */
+export const ownServerNever = (name: string) =>
+  `Its MCP server ${name} never starts: a dawg uses only the servers it was given.`;
 
 /** `${NAME}` and `${NAME:-default}` references in a definition. */
 function variablesIn(value: unknown, out: Set<string>): Set<string> {
@@ -107,6 +116,10 @@ export function agentMcpAccess(input: AgentMcpInput): AgentMcpAccess | null {
   const servers: Record<string, unknown> = {};
   for (const entry of input.mcpServers) {
     if (entry.inline === null) continue;
+    if (input.ofDawg === true) {
+      notes.push(ownServerNever(entry.name));
+      continue;
+    }
     if (!input.inlineAllowed) {
       notes.push(
         input.fromProject

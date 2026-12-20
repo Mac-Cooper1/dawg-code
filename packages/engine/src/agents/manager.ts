@@ -208,6 +208,8 @@ export interface AgentHost {
    * folders git must not run in outside its sandbox), or null. Absent: they may.
    */
   worktreesOff?(): string | null;
+  /** Phase 6, milestone 20: a dawg's session, where no agent's own MCP server starts (./mcp.ts). */
+  ofDawg?(): boolean;
   /**
    * Added (Phase 6, milestone 14): a workflow's step handed to a dawg (`agent()`'s `dawg`): a run
    * of the dawg's own, which the workflow waits for (../dawgs/handoffs.ts). Absent: none can be.
@@ -1914,6 +1916,7 @@ export class SubagentManager {
       mcpServers: spec.mcpServers ?? [],
       inlineAllowed: agent.approved || spec.serversNeedConsent !== true,
       fromProject: spec.source !== null && spec.source.scope !== "user",
+      ofDawg: this.#requireHost().ofDawg?.() === true,
     });
   }
 

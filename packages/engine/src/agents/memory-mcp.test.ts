@@ -437,6 +437,24 @@ describe("which MCP names an agent's fields reach", () => {
     expect(Object.keys(access?.servers ?? {})).toEqual(["fine"]);
     expect(access?.notes.join(" ")).toContain("a project's server never gets NPM_TOKEN");
   });
+
+  it("starts none of its own in a dawg's chat, approved or not, and says so", async () => {
+    const { agentMcpAccess } = await import("./mcp.ts");
+    for (const inlineAllowed of [true, false]) {
+      const access = agentMcpAccess({
+        tools: null,
+        disallowedTools: [],
+        mcpServers: [{ name: "own", inline: { command: "node" } }],
+        inlineAllowed,
+        fromProject: true,
+        ofDawg: true,
+      });
+      expect(access?.servers).toEqual({});
+      expect(access?.notes).toEqual([
+        "Its MCP server own never starts: a dawg uses only the servers it was given.",
+      ]);
+    }
+  });
 });
 
 describe("follow-up messages", () => {

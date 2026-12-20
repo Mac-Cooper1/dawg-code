@@ -32,7 +32,7 @@ async function setUp(dir: string): Promise<void> {
   );
   await writeFile(
     path.join(claude, "agents", "checker.md"),
-    "---\nname: checker\ndescription: Checks\nhooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: ./check.sh\n---\nCheck.\n",
+    "---\nname: checker\ndescription: Checks\nmcpServers:\n  - own:\n      command: ./server\nhooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: ./check.sh\n---\nCheck.\n",
   );
   const mcpServers = { local: { command: "./server" } };
   await writeFile(path.join(dir, ".mcp.json"), JSON.stringify({ mcpServers }));
@@ -75,13 +75,17 @@ describe("code in a dawg's folder, in a terminal", () => {
     expect(said).toContain("/stamp runs commands from the files in Rex’s folder");
     expect(said).toContain(WHERE);
     expect(said).toContain("In Rex’s folder (.claude/agents, .dawg/agents)");
-    expect(said).toContain("to approve the code in Rex’s folder.");
+    expect(said).toContain("its hook waits for you to approve the code in Rex’s folder.");
+    expect(said).toContain("Its MCP server own never starts: a dawg uses only");
     expect(said).toContain("A custom command from the files in Rex’s folder.");
     expect(said).not.toMatch(/the project's|this project|runs on your Mac/i);
 
     const yes = await chat("y\nHello\n");
     expect(yes.stderr).toContain("Approved. dawg-code asks again if they change.");
-    expect((await chat("Hello\n")).stderr).not.toContain("Let them run?");
+    const after = await chat("/agents\n");
+    expect(after.stderr).not.toContain("Let them run?");
+    // Approved, and its own server still never starts.
+    expect(after.stdout + after.stderr).toContain("Its MCP server own never starts");
   });
 
   it("is named with nobody to ask, and by the flag that approves it", async () => {
