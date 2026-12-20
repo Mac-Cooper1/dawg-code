@@ -7,7 +7,7 @@
  */
 import { chmod, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { text, toolCall } from "@dawg/mock-model";
+import { hold, text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionRuntime } from "../runtime/session.ts";
@@ -309,9 +309,9 @@ describe.each([
       await h.engine.runner.triggers.make(rex, trigger(inFolder(folder)));
       await watched(h, rex);
       await looked();
-      // Its run asks the person, so it is at work and then waits, as long as the test needs.
-      let wrote = false;
-      h.mock.addReplies({ text: "Filed.", pacing: { firstEventDelayMs: 600 } });
+      // Its run is at work as long as the test needs.
+      const { pacing, release } = hold();
+      h.mock.addReplies({ text: "Filed.", pacing });
       await writeFile(path.join(folder, "drop.md"), "x");
       watch.touch("drop.md");
       await looked();
@@ -319,15 +319,13 @@ describe.each([
       const runId = await until(
         async () => (await keptTriggers(h, rex))[0]?.job.lastRunId ?? undefined,
       );
-      await runBecomes(h.engine, rex, runId, (run) => {
-        // What the run itself writes there, while it works.
-        if (run.status === "working" && !wrote) {
-          wrote = true;
-          void writeFile(path.join(folder, "filed.md"), "x").then(() => watch.touch("filed.md"));
-        }
-        return run.status === "ended";
-      });
-      expect(wrote).toBe(true);
+      await runBecomes(h.engine, rex, runId, (run) => run.status === "working");
+      // What the run itself writes there, while it works.
+      await writeFile(path.join(folder, "filed.md"), "x");
+      watch.touch("filed.md");
+      await looked();
+      release();
+      await runBecomes(h.engine, rex, runId, (run) => run.status === "ended");
       // The system may name it late, too.
       watch.touch("filed.md");
       await looked();
@@ -364,7 +362,8 @@ describe.each([
       await h.engine.runner.triggers.make(rex, trigger(inFolder(folder)));
       await watched(h, rex);
       await looked();
-      h.mock.addReplies({ text: "First.", pacing: { firstEventDelayMs: 600 } }, text("Second."));
+      const { pacing, release } = hold();
+      h.mock.addReplies({ text: "First.", pacing }, text("Second."));
       await writeFile(path.join(folder, "one.md"), "x");
       watch.touch("one.md");
       await looked();
@@ -376,6 +375,7 @@ describe.each([
       await writeFile(path.join(folder, "meanwhile.md"), "x");
       watch.touch("meanwhile.md");
       await looked();
+      release();
       h.advanceClock(10_000);
       await until(async () =>
         (await keptTriggers(h, rex))[0]?.fireCount === 2 ? true : undefined,

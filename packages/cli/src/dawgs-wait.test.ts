@@ -707,31 +707,33 @@ describe("beside jobs that start on an event (milestone 18)", () => {
     );
     // It writes in the folder its first job watches, which is its own work though it is done in
     // another process than the one that watches.
-    const after = (ms: number) => ({ pacing: { firstEventDelayMs: ms } });
+    const writes = hold();
+    const answers = hold();
+    const own = path.join(home, "own.md");
     h.mock.addReplies(
-      {
-        ...toolCall("Write", { file_path: path.join(home, "own.md"), content: "x" }),
-        ...after(8_000),
-      },
-      // Longer than a folder must be quiet before a run starts.
-      text("Done here.", after(25_000)),
+      { ...toolCall("Write", { file_path: own, content: "x" }), pacing: writes.pacing },
+      text("Done here.", { pacing: answers.pacing }),
+      text("The plan is new."),
     );
     // A terminal of its own: one in this process would not be another to it.
     const run = h.spawn(["dawgs", "send", "rex", "Work.", "--wait"]);
     await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 30_000);
     await openHost();
-    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(2), 60_000);
-    // Something happens for the other job meanwhile: its run is left, and not touched here.
-    await writeFile(path.join(notes, "plan.md"), "The plan.");
-    h.mock.addReplies(text("The plan is new."));
-    await vi.waitFor(
-      async () =>
-        expect(await caused()).toEqual([
-          ["New notes", "queued", false],
-          ["send", "working", true],
-        ]),
-      { timeout: 60_000, interval: 50 },
+    // Something happens for the other job meanwhile: its run is left, and not touched here. And so
+    // the host is known to watch before the terminal's run writes.
+    await happens(
+      (n) => writeFile(path.join(notes, `plan-${n}.md`), "The plan."),
+      async () => (await caused()).length === 2,
     );
+    const both = [
+      ["New notes", "queued", false],
+      ["send", "working", true],
+    ];
+    expect(await caused()).toEqual(both);
+    writes.release();
+    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(2), 30_000);
+    expect(await caused()).toEqual(both);
+    answers.release();
     const ended = await run.exited;
     expect(ended.code, ended.stderr).toBe(EXIT.ok);
     expect(ended.stdout).toBe("Done here.\n");
