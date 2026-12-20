@@ -68,7 +68,7 @@ export async function asInADawgsFolder(
 ): Promise<(items: readonly CompatItem[]) => CompatItem[]> {
   const projectDir = path.resolve(folder);
   const [hooks, agents] = await Promise.all([
-    loadHooks({ projectDir, homeDir }),
+    loadHooks({ projectDir, homeDir, ofDawg: true }),
     loadAgents({ homeDir, cwd: projectDir }),
   ]);
   const never = new Set(

@@ -1173,8 +1173,11 @@ export class SessionRuntime {
           })));
     // Round 5: the output style, for a main session or a fork (a typed subagent has its own
     // instructions in place of dawg's).
+    // Phase 6, milestone 20: none for a dawg's, whose folder could name one.
+    const confined = init.dawg !== undefined || init.confinement !== undefined;
     const outputStyle =
       init.outputStyle ??
+      (confined ? DEFAULT_SESSION_STYLE : undefined) ??
       (init.subagent !== undefined && init.subagent.fork === null
         ? undefined
         : (
@@ -1188,7 +1191,6 @@ export class SessionRuntime {
     // Round 6: the project's language servers this session may use (../lsp).
     // Phase 6, milestone 3: none for a dawg: a language server would run in its folders outside
     // its sandbox.
-    const confined = init.dawg !== undefined || init.confinement !== undefined;
     const languageServers =
       init.languageServers !== undefined || init.ctx.lsp === undefined || confined
         ? (init.languageServers ?? null)
@@ -3169,7 +3171,7 @@ export class SessionRuntime {
     });
     this.#instructionsText = renderInstructions(this.#instructions.files);
     // Round 5: a compaction rebuilds the prefix anyway, so a newly chosen output style applies.
-    if (this.#styleApplies()) {
+    if (this.#styleApplies() && this.#confined === null) {
       this.#style = (
         await loadSessionStyle({
           homeDir: ctx.homeDir,
@@ -6056,7 +6058,13 @@ export class SessionRuntime {
       workflowsOff: () => workflowsOff(this.#settings.files),
       // Round 8: the size guideline, ultracode and the keyword trigger, and consent for a
       // workflow the person saved into the project themselves.
-      workflowPreferences: () => workflowPreferences(this.#settings.files),
+      // Phase 6, milestone 20: a dawg's folder may turn workflows off, and choose nothing else.
+      workflowPreferences: () =>
+        workflowPreferences(
+          this.#confined === null
+            ? this.#settings.files
+            : this.#settings.files.filter((file) => file.source === "user"),
+        ),
       approveDefinition: async (source, id) => {
         await ctx.trust.approveDefinition?.(source, id, this.projectDir);
       },

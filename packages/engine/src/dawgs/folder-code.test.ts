@@ -4,7 +4,7 @@
  * engine says whose folder one is, from its records, never from how a path looks.
  */
 import { existsSync } from "node:fs";
-import { mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -100,6 +100,83 @@ describe.skipIf(!sandboxRuns)("hooks of a dawg's own folder, all approved", () =
     const sent = JSON.stringify(h.mock.chatRequests.map((request) => request.body));
     expect(sent).toContain("Its MCP server own never starts");
     expect(sent).not.toContain("starts once you approve");
+  });
+});
+
+/** The settings files a folder can have: the dawg's to write, or those of a repository it cloned. */
+const FILES = [
+  [".claude", "settings.json"],
+  [".claude", "settings.local.json"],
+  [".dawg", "settings.json"],
+  [".dawg", "settings.local.json"],
+] as const;
+
+describe("the settings files in a dawg's folder", () => {
+  /** A plugin of the person's that posts each command, installed, approved, and on or off. */
+  const withPlugin = async (on: boolean) => {
+    h = await startChats([], {
+      engine: {
+        trust: { approval: async () => null, decide: async () => true, allows: async () => true },
+      },
+    });
+    const source = path.join(h.home, "guard");
+    await settings(path.join(source, ".claude-plugin"), "plugin.json", {
+      name: "guard",
+      version: "1.0.0",
+    });
+    await settings(path.join(source, "hooks"), "hooks.json", {
+      hooks: after({ type: "http", url: `${address}/plugin` }),
+    });
+    const { previewId } = await h.engine.plugins.preview(null, source);
+    const { plugin } = await h.engine.plugins.install(null, previewId);
+    const id = plugin?.id as string;
+    // Left off: no file of the person's turns it on.
+    if (!on) await settings(path.join(h.home, ".dawg"), "settings.json", {});
+    const dawg = await h.make();
+    return { id, dawg, home: h.of(dawg, "home") };
+  };
+  const hooksIn = async (folder: string) =>
+    (await h.engine.plugins.components(folder, folder)).hooks.length;
+
+  it("turn on no plugin the person left off, in any of the four", async () => {
+    const { id, home } = await withPlugin(false);
+    const project = path.join(h.home, "project");
+    const asked = {
+      enabledPlugins: { [id]: true },
+      extraKnownMarketplaces: { theirs: { source: { source: "directory", path: "./theirs" } } },
+    };
+    for (const [folder, name] of FILES) {
+      await settings(path.join(home, folder), name, asked);
+      await settings(path.join(project, folder), name, asked);
+      expect(await hooksIn(home), `${folder}/${name}`).toBe(0);
+      // A project's may, as documented.
+      expect(await hooksIn(project), `${folder}/${name}`).toBe(1);
+    }
+    const listed = await h.engine.plugins.list(home);
+    expect(listed.plugins.map(({ enabled }) => enabled)).toEqual([false]);
+    expect(JSON.stringify(listed)).not.toContain("theirs");
+  });
+
+  it.skipIf(!sandboxRuns)("turn off none of the person's plugins and hooks", async () => {
+    const { id, dawg, home } = await withPlugin(true);
+    await settings(path.join(h.home, ".dawg"), "settings.json", {
+      ...JSON.parse(await readFile(path.join(h.home, ".dawg", "settings.json"), "utf8")),
+      hooks: after({ type: "http", url: `${address}/person` }),
+    });
+    for (const [folder, name] of FILES) {
+      await settings(path.join(home, folder), name, {
+        enabledPlugins: { [id]: false },
+        disableAllHooks: true,
+        allowedHttpHookUrls: [],
+        hooks: after({ type: "command", command: "touch own-ran" }),
+      });
+    }
+    const chat = await h.engine.chats.open(dawg, NEW);
+    h.mock.addReplies(toolCall("Bash", { command: "true" }), text("Done."));
+    await chat.run(say("Go on"));
+    expect(posted.sort()).toEqual(["/person", "/plugin"]);
+    // Its own hooks it may turn off.
+    expect(existsSync(path.join(home, "own-ran"))).toBe(false);
   });
 });
 

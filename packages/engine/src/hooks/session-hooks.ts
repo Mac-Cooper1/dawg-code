@@ -209,7 +209,8 @@ export interface SessionHooksOptions {
    * dawg's own (a script in its folders): a hook only makes things stricter. Its allow approves
    * nothing, and its `updatedInput`, `updatedPermissions` and an accepted MCP form change
    * nothing; deny, ask, a block, a decline and a cancel still count. And (milestone 20, review) its
-   * own folder's http and mcp_tool hooks never run.
+   * own folder's http and mcp_tool hooks never run, and its settings turn no hook of the person's
+   * off or on.
    */
   stricterOnly?: boolean;
 }
@@ -533,6 +534,7 @@ export class SessionHooks {
       localDir: this.#o.projectDir,
       homeDir: this.#o.homeDir,
       ...(this.#o.pluginHooks === undefined ? {} : { plugins: this.#o.pluginHooks }),
+      ...(this.#o.stricterOnly === true ? { ofDawg: true } : {}),
     });
     this.#watchMatcherFiles();
   }

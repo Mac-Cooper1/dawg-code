@@ -81,6 +81,7 @@ import type {
   PluginPreview,
   PluginScope,
 } from "@dawg/protocol";
+import { isDawgFolder } from "../dawgs/coding-refused.ts";
 import { RuntimeError } from "../runtime/errors.ts";
 import { ensurePluginBin } from "./bin.ts";
 import { ensureBundle, fetchNpmPackage, type NpmOptions } from "./fetch-archives.ts";
@@ -286,11 +287,12 @@ export class PluginManager {
    * folders their parts name made first.
    */
   async components(projectDir: string | null, localDir?: string | null): Promise<PluginComponents> {
+    const place = this.#place(projectDir);
     const found = await resolvePlugins({
       homeDir: this.#o.homeDir,
       storeRoot: this.#o.storeRoot,
-      projectDir,
-      ...(localDir === undefined ? {} : { localDir }),
+      projectDir: place,
+      ...(localDir === undefined || place === null ? {} : { localDir }),
       // Round 9: the sensitive values go into the parts that run, never anywhere they are shown.
       secrets: (id) => this.values.secrets.get(id),
     });
@@ -327,6 +329,16 @@ export class PluginManager {
   }
 
   /**
+   * Phase 6, milestone 20: a dawg's folder is no project here. Its settings files are the dawg's to
+   * write, or a repository's it cloned, and turning a plugin on there would run the person's own,
+   * installed and left off, as theirs; turning one off would end a guard of theirs. So in a dawg's
+   * chats the plugins are those the person's own files turn on. Here, so that every caller has it.
+   */
+  #place(projectDir: string | null): string | null {
+    return projectDir !== null && isDawgFolder(this.#o.storeRoot, projectDir) ? null : projectDir;
+  }
+
+  /**
    * Round 9: every plugin that applies here, read with the values saved for it. With the store, so
    * the list and the dialog say what a session finds: a value gone from it, or one it cannot read.
    */
@@ -334,7 +346,7 @@ export class PluginManager {
     return resolvePlugins({
       homeDir: this.#o.homeDir,
       storeRoot: this.#o.storeRoot,
-      projectDir,
+      projectDir: this.#place(projectDir),
       secrets: (id) => this.values.secrets.get(id),
     });
   }
@@ -420,10 +432,11 @@ export class PluginManager {
     claude: KnownMarketplace[];
     settings: KnownMarketplace[];
   }> {
+    const place = this.#place(projectDir);
     const [dawg, claude, settings] = await Promise.all([
       readKnownMarketplaces(this.store.marketplacesFile),
       readKnownMarketplaces(path.join(claudePluginsDir(this.#o.homeDir), MARKETPLACES_FILE)),
-      readPluginSettings({ projectDir, homeDir: this.#o.homeDir, localDir: projectDir }),
+      readPluginSettings({ projectDir: place, homeDir: this.#o.homeDir, localDir: place }),
     ]);
     // Round 9: catalogues written inline (`source: "settings"`) in the person's own settings, read
     // in place: nothing is fetched, and installing from one still shows the plugin first. One a

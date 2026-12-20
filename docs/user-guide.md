@@ -470,7 +470,7 @@ When the window isn't in front, a notification says that a dawg finished, failed
 - **At a day's limit** its messages wait until tomorrow.
 - **No room in its folder:** its runs wait until there is, and you can still chat with it. Workspace shows how full it is. Delete files there, or raise the limit.
 
-**Pause** stops one dawg from starting anything by itself. **Pause all** holds back every dawg. Messages that had not started wait. A run at work stops where it is and is over: its message is not run again, so send it again if you still want it. You can still chat. **Pause all** is in three places: at the top of Settings → Dawgs, in the command palette as "Pause all dawgs", and in the menu bar item, which is there while a run works, and always with **Keep dawgs working after dawg-code quits** on.
+**Pause** stops one dawg from starting anything by itself. **Pause all** holds back every dawg. Messages that had not started wait. A run at work stops where it is and is over: its message is not run again, so send it again if you still want it. You can still chat. **Pause all** is in four places: on the **All dawgs** page, at the top of Settings → Dawgs, in the command palette as "Pause all dawgs", and in the menu bar item, which is there while a run works, and always with **Keep dawgs working after dawg-code quits** on.
 
 ### Jobs
 
