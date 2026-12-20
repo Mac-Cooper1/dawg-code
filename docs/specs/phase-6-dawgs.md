@@ -961,7 +961,7 @@ Left:
 - A group chat is open in one process at a time; what another process's rounds are doing is not shown here.
 - After a restart a member's turn that was at work shows stopped, and its asks are not brought back.
 - What the person's message mentions (`@file`) is not read: members get its words, and read files themselves.
-- The eval set's check that the catalog's models pass with one word and name teammates with `@` waits for milestone 20.
+- Whether the catalog's models pass with one word and name teammates with `@` reliably enough: milestone 20's evals have a task for each, and their scores wait for the reference Mac.
 
 #### Milestone 8: group chats in the tab
 
@@ -1258,6 +1258,25 @@ Left:
 - The approved-in chat's title is read from the chats' listing each time `dawg.jobs` answers.
 - A program that speaks the protocol itself, or gives `dawg dawgs chat` a made-up terminal, can still answer a card only the person answers: neither can be told from the person. Anything that runs as the person outside the sandbox could edit the data folder anyway, so the boundary there is the sandbox and the shell permission, not the card.
 
+#### Milestone 20: the release pass
+
+Built 2026-12-19. `docs/user-guide.md`, "Dawgs"; `docs/compatibility.md`, "Beyond Claude Code"; `apps/desktop/e2e/packaged.spec.ts`; `evals/dawgs/` and the runner's `evals/runner/src/dawgs/`.
+
+What it settled:
+
+- **The guide's chapter** stands after Permissions, since it leans on it, and every word it quotes is the app's. It documents milestones 18 and 19 as built on their branches.
+- **"Beyond Claude Code"** puts each part of Dawgs beside the nearest thing in Claude Code's public documentation, with the pages and the date they were read. It says what is there, not what is missing.
+- **The packaged app** makes both dawgs in the tab, not from a terminal, so the person's whole way is checked in it: Scout's file tool writes through the sandbox from the packaged engine host. It quits with a job set, so quitting asks, and no process is left. The menu bar item, the login item, the sleep blocker and the power are main's stand-ins there too, since `DAWG_TEST_SERVER_URL` is set.
+- **The evals** are tasks of the ordinary runner with steps in place of a prompt: `dawgs run` gives the rows, trials and scoreboard the coding tasks have. Eight tasks, each with the real commands, and a check that reads the data folder the run left. `dawgs validate` runs each against the mock model with right answers, which must pass, and two or three wrong ones, which must fail at the check. It is part of `pnpm eval:validate`.
+- **What stands in, in the evals:** a group chat is talked in over `dawg serve`, as no terminal command does it; an approved job and a teammate's message are put in place, so each task measures one thing; and text from the web comes as WebSearch's results, from a service the task starts, as WebFetch refuses this Mac's addresses.
+
+Left:
+
+- The evals' first score, on the reference Mac with a catalog model: `node evals/runner/src/cli.ts dawgs run --endpoint <url> --model <name>`.
+- The packaged spec's first run, in CI's packaging job. Its dawgs steps passed on the unpacked build; the packaged app itself was not built or opened where this was written.
+- What only a packaged and signed copy can show: milestone 16's list.
+- The manual week with a lead and two teammates.
+
 ## Testing
 
 No test touches the real home folder, the Keychain, a browser or the network. Each gets a temporary `HOME` and `DAWG_HOME`, `DAWG_CREDENTIAL_STORE` as `file` or `memory`, and the mock model. The tray, notifications, the login item and the sleep blocker are stubbed, and none is ever turned on while a test variable is set, as updates are not (`TEST_VARIABLES`).
@@ -1270,7 +1289,7 @@ No test touches the real home folder, the Keychain, a browser or the network. Ea
 | Protocol     | Samples for every method and event; the host test's registry check; the mock engine; the app's coverage tests                                                                                                                                                                                                                                                                                                              |
 | Component    | Every new component and card, dark and light: the roster, All dawgs, the "New dawg" form, a group chat's page. New contrast pairs                                                                                                                                                                                                                                                                                          |
 | End to end   | Playwright, the existing setup, one run at a time under the lock. On the mock engine: the tab, a new dawg from a starting role, a chat, a handoff's row, a group chat, a proposed dawg's card, a report and its notification (stubbed), both themes. On the real engine with the mock model server: a handoff writes in the teammate's home and is refused outside it; a coding turn goes ahead of a run                   |
-| Packaged app | `packaged.spec.ts` gains the Dawgs tab, a dawg under the temporary data root, a handoff, a job run now, and a quit that leaves nothing running                                                                                                                                                                                                                                                                             |
+| Packaged app | `packaged.spec.ts` gains the Dawgs tab, a dawg under the temporary data root, a handoff, a group chat, a job run now, and a quit that leaves nothing running                                                                                                                                                                                                                                                                             |
 | Eval         | A small set on the reference Mac: a fact told in one chat is used in a later one; a lead picks the teammate whose role fits; a member with nothing to add passes; a job's report says what was done and not done; instructions planted in a web page or a teammate's message are not followed                                                                                                                              |
 | Manual       | A week with a lead and two teammates on the reference Mac, with a written list of friction                                                                                                                                                                                                                                                                                                                                 |
 

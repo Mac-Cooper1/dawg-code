@@ -655,4 +655,4 @@ Save… writes a zip where you choose. dawg uploads nothing; attach the zip to a
 | A project's settings                     | `.dawg/settings.json` (shared), `.dawg/settings.local.json` (yours) |
 | Worktrees                                | `.dawg/worktrees/` in the project                                   |
 
-Setting `DAWG_HOME` moves everything kept under `~/.dawg`.
+Setting `DAWG_HOME` moves what dawg-code keeps for itself: sessions, dawgs, logs, approvals, keys and the app's own settings. The files you write yourself (permission rules and other settings, keyboard shortcuts, MCP servers, skills and agents) are read from `~/.dawg` in your home folder all the same.
