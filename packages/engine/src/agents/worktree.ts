@@ -28,10 +28,11 @@
  * outside.
  */
 import { execFile } from "node:child_process";
-import { lstat, mkdir, rm } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { hookWorktreePath, type WorktreeGuard, type WorktreeHooks } from "../hooks/worktree.ts";
 import { changeGit, type GitCommand, READ_GIT_ENV, withReadGit } from "../sandbox/own-git.ts";
+import { removeFolder } from "../sandbox/remove-folder.ts";
 import { keepOutOfGit } from "./worktree-exclude.ts";
 
 export interface AgentWorktree {
@@ -117,7 +118,8 @@ async function undo(top: string, root: string, branch: string, confined: boolean
   const quietly = (args: string[]) => change(args, top, root, confined).catch(() => "");
   const remove = ["worktree", "remove", "--force", root];
   await quietly(remove);
-  await rm(root, { recursive: true, force: true }).catch(() => {});
+  // A command of the project's may be writing in it meanwhile (../sandbox/remove-folder.ts).
+  await removeFolder(top, path.relative(top, root));
   // Git may refuse a folder that was half made, and takes its record away once it is gone. Not
   // `git worktree prune`: that forgets the person's own on a disk that is not plugged in, too.
   await quietly(remove);

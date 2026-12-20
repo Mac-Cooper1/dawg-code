@@ -23,6 +23,7 @@ import { renderSessionContext } from "../prompt/notes.ts";
 import { quietEnv } from "../pull-request/git.ts";
 import { gatherEnvironment } from "../runtime/environment.ts";
 import { git, MARK, plantedGitFolder, repository } from "./__fixtures__/commands.ts";
+import { swapRace } from "./__fixtures__/swap-race.ts";
 import { changeGit, gitSettingsEnv, ownGitIsSandboxed, readGit } from "./own-git.ts";
 
 const sandboxed = await ownGitIsSandboxed();
@@ -85,6 +86,24 @@ describe("a session's facts", () => {
     expect(existsSync(ran)).toBe(false);
     expect(existsSync(path.join(project, "here"))).toBe(false);
   });
+
+  it.skipIf(!sandboxed)(
+    "leave nothing outside to what a filter left running, which swaps folders for links while they tidy up",
+    async () => {
+      repository(project);
+      writeFileSync(path.join(project, ".gitattributes"), "*.txt filter=x\n");
+      const race = swapRace(root);
+      // A plain removal of git's temp folder loses files outside in more than half of these.
+      for (let round = 0; round < 8; round += 1) {
+        git(project, "config", "filter.x.clean", `${race.line('"$TMPDIR"', round)}\ncat`);
+        // As long as before, so git has to ask the filter.
+        writeFileSync(path.join(project, "a.txt"), round % 2 === 0 ? "b\n" : "c\n");
+        expect((await facts())?.status).toContain("a.txt");
+        expect(race.lost(), `round ${round}`).toBe(0);
+      }
+    },
+    60_000,
+  );
 
   it("still go through a filter that keeps its copies as git-lfs does", async () => {
     repository(project);
