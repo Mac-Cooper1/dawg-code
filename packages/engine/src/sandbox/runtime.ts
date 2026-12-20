@@ -16,6 +16,8 @@
  *   commands get as $TMPDIR, removed when the runtime stops (and at process exit).
  * - The proxy's socket is in the system's temp folder too. Where its path would be too long for a
  *   socket, it is in a short folder of dawg's own (./socket-folder.ts; Phase 6, milestone 20).
+ * - A process that is killed leaves its folders and its `log stream`. Each says in its folders whose
+ *   they are, and the next start clears up after those that are gone (./left-behind.ts).
  *
  * The runtime keeps one configuration for the whole process. What differs between sessions is
  * applied per command: file rules are passed with each wrap, and each command's allowed hosts are
@@ -35,7 +37,8 @@ import {
   SandboxManager,
   type SandboxRuntimeConfig,
 } from "@anthropic-ai/sandbox-runtime";
-import { SocketFolder } from "./socket-folder.ts";
+import { clearLeftBehind, findLeftBehind, OWNER_NOTE, writeNotes } from "./left-behind.ts";
+import { SHORT_PLACE, SocketFolder } from "./socket-folder.ts";
 
 /** Whether the sandbox can run here, and why not when it cannot. */
 export interface SandboxAvailability {
@@ -265,6 +268,8 @@ const BASE_CONFIG: SandboxRuntimeConfig = {
 class SharedSandboxRuntime {
   #users = new Set<object>();
   #starting: Promise<void> | null = null;
+  /** The last stop, settled once it is done; it never rejects. */
+  #stopping: Promise<void> = Promise.resolve();
   #tempDir: string | null = null;
   readonly #socket = new SocketFolder();
   #queue = new Queue();
@@ -292,10 +297,15 @@ class SharedSandboxRuntime {
 
   async start(user: object): Promise<void> {
     this.#users.add(user);
-    this.#starting ??= this.#initialize().catch((error: unknown) => {
-      this.#starting = null;
-      throw error;
-    });
+    if (this.#starting === null) {
+      // A stop under way ends first (Phase 6, milestone 20): the runtime is one for the process,
+      // and the rest of the stop would take the new one's folder and helper away.
+      const starting = this.#stopping.then(() => this.#initialize());
+      this.#starting = starting;
+      starting.catch(() => {
+        if (this.#starting === starting) this.#starting = null;
+      });
+    }
     await this.#starting;
   }
 
@@ -315,6 +325,7 @@ class SharedSandboxRuntime {
       );
       this.#installed = JSON.stringify(BASE_CONFIG);
       if (process.platform === "darwin") await waitForLogMonitor(tempDir);
+      void this.#settle(tempDir);
     } catch (error) {
       this.#removeTemp();
       throw error;
@@ -329,12 +340,27 @@ class SharedSandboxRuntime {
     }
   }
 
+  /**
+   * Once the sandbox is ready, beside whatever runs in it: says whose its folders are, then clears
+   * up after processes that were killed. Nothing waits for it, and it never throws.
+   */
+  async #settle(tempDir: string): Promise<void> {
+    const isOpen = () => this.#tempDir === tempDir;
+    const socket = this.#socket.path;
+    try {
+      await writeNotes(socket === null ? [tempDir] : [tempDir, socket], isOpen);
+      if (!isOpen()) return;
+      await clearLeftBehind(await findLeftBehind([path.dirname(tempDir), SHORT_PLACE]), isOpen);
+    } catch {
+      // The next start tries again.
+    }
+  }
+
   #removeTemp(): void {
     if (this.#exitHook !== null) process.removeListener("exit", this.#exitHook);
     this.#exitHook = null;
     if (this.#tempDir !== null) rmSync(this.#tempDir, { recursive: true, force: true });
     this.#tempDir = null;
-    this.#socket.release();
   }
 
   async stop(user: object): Promise<void> {
@@ -342,13 +368,18 @@ class SharedSandboxRuntime {
     const starting = this.#starting;
     if (starting === null) return;
     this.#starting = null;
-    await starting.catch(() => {});
-    await this.#queue.run(async () => {
-      await SandboxManager.reset().catch(() => {});
-      this.#running.clear();
-      this.#installed = "";
-      this.#removeTemp();
-    });
+    this.#stopping = starting
+      .catch(() => {})
+      .then(() =>
+        this.#queue.run(async () => {
+          await SandboxManager.reset().catch(() => {});
+          this.#running.clear();
+          this.#installed = "";
+          this.#removeTemp();
+        }),
+      )
+      .catch(() => {});
+    await this.#stopping;
   }
 
   /** The configuration a wrap needs installed: shared denies plus this command's switches. */
@@ -392,6 +423,12 @@ class SharedSandboxRuntime {
       socket === null || process.platform !== "darwin"
         ? []
         : [{ path: socket, literal: true as const }];
+    // Whose the folder is (./left-behind.ts) is dawg's to say: the folder is their TMPDIR.
+    // (On Linux a closed path that is not there yet would be made, and no helper is at stake.)
+    const note =
+      this.#tempDir === null || process.platform !== "darwin"
+        ? []
+        : [{ path: path.join(this.#tempDir, OWNER_NOTE), literal: true as const }];
     const command = await this.#queue.run(async () => {
       this.#install(this.#configFor(request, denied));
       let wrapped = await SandboxManager.wrapWithSandbox(
@@ -400,7 +437,7 @@ class SharedSandboxRuntime {
         {
           filesystem: {
             allowWrite: [...request.allowWrite],
-            denyWrite: [...request.denyWrite, ...closed],
+            denyWrite: [...request.denyWrite, ...closed, ...note],
             denyRead: [...request.denyRead, ...closed],
             allowRead: [...request.allowRead],
             disabled: request.filesystemDisabled,

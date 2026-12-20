@@ -5,13 +5,14 @@
  * as it was, and nothing is left. Without the short folder every command fails: "listen EINVAL".
  */
 import { existsSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { defaultSandboxSettings } from "@dawg/compat";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createStateBag, createTestToolContext } from "../testing/context.ts";
 import { createBashTool } from "../tools/bash/bash.ts";
+import { OWNER_NOTE } from "./left-behind.ts";
 import { SandboxHost } from "./runtime.ts";
 import { SANDBOX_STATE_KEY, SessionSandbox } from "./session.ts";
 import { SocketFolder, tooLongForASocket } from "./socket-folder.ts";
@@ -64,14 +65,14 @@ describe("the folder of the proxy's socket", () => {
     expect(made.mode & 0o777).toBe(0o700);
     expect(made.uid).toBe(process.getuid?.());
 
-    // What something else put there meanwhile is not taken away under it.
-    await writeFile(path.join(used, "else.txt"), "");
-    folder.release();
-    expect(existsSync(used)).toBe(true);
-    await rm(path.join(used, "else.txt"));
-    folder.release();
-    expect(existsSync(used)).toBe(false);
-    expect(folder.path).toBeNull();
+    // A program started meanwhile keeps it as its TMPDIR, so it stays, and is used again.
+    expect(await folder.during(async () => tmpdir())).toBe(used);
+    // Something cleaned /tmp: there is one again.
+    await rm(used, { recursive: true });
+    const again = await folder.during(async () => tmpdir());
+    expect(again).toBe(folder.path);
+    expect((await lstat(again)).isDirectory()).toBe(true);
+    await rm(again, { recursive: true });
   });
 
   it("puts TMPDIR back when the runtime does not start", async () => {
@@ -79,14 +80,14 @@ describe("the folder of the proxy's socket", () => {
     const folder = new SocketFolder();
     await expect(folder.during(() => Promise.reject(new Error("no")))).rejects.toThrow("no");
     expect(process.env.TMPDIR).toBe(deep);
-    folder.release();
+    await rm(folder.path as string, { recursive: true });
   });
 });
 
 describe.skipIf(!onMac)(
   "a coding session's sandboxed commands with a TMPDIR of 150 characters",
   () => {
-    it("run, cannot touch the socket's folder, and leave nothing", async () => {
+    it("run, cannot touch the socket's folder, and leave only that, for the process to remove", async () => {
       const there = await shortFolders();
       process.env.TMPDIR = deep;
       const project = path.join(root, "project");
@@ -120,7 +121,7 @@ describe.skipIf(!onMac)(
         expect(more).toEqual([]);
         const folder = path.join("/private/tmp", short ?? "none");
         expect((await lstat(folder)).mode & 0o777).toBe(0o700);
-        const [socket] = await readdir(folder);
+        const socket = (await readdir(folder)).find((name) => name.endsWith(".sock"));
         expect(socket).toMatch(/^srt-mux-.*\.sock$/);
 
         // The rule does open /tmp, but not this folder in it.
@@ -134,14 +135,18 @@ describe.skipIf(!onMac)(
         ]) {
           expect(await run(command), command).toMatch(/not permitted/i);
         }
-        expect(await readdir(folder)).toEqual([socket]);
+        expect(await readdir(folder)).toContain(socket);
         const connect = `python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect("${folder}/${socket}")'`;
         expect(await run(connect)).toMatch(/not permitted/i);
       } finally {
         await test.cleanup();
         await host.close();
       }
-      expect((await shortFolders()).filter((name) => !there.includes(name))).toEqual([]);
+      const kept = (await shortFolders()).filter((name) => !there.includes(name));
+      expect(kept).toHaveLength(1);
+      const left = await readdir(path.join("/private/tmp", kept[0] as string));
+      expect(left.filter((name) => name !== OWNER_NOTE)).toEqual([]);
+      await rm(path.join("/private/tmp", kept[0] as string), { recursive: true });
       expect(await readdir(deep)).toEqual([]);
     });
   },
