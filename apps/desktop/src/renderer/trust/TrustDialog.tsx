@@ -11,6 +11,7 @@
 import type { CompatItem } from "@dawg/protocol";
 import { Dialog } from "radix-ui";
 import { run } from "../app/run.ts";
+import { WORDS as DAWG_WORDS } from "../dawgs/words.ts";
 import { shortenPath } from "../lib/format.ts";
 import { sourceLabel } from "../lib/hooks.ts";
 import { isLanguageServer } from "../lib/languageServers.ts";
@@ -81,7 +82,18 @@ export function newSinceApproval(items: readonly CompatItem[]): (item: CompatIte
   return (item) => mixed && item.status === "needs-approval";
 }
 
-function ItemRow({ item, homeDir, fresh }: { item: CompatItem; homeDir: string; fresh: boolean }) {
+function ItemRow(props: {
+  item: CompatItem;
+  homeDir: string;
+  fresh: boolean;
+  /** "Rex’s folder", for what a dawg's own folder holds. */
+  dawgFolder: string | null;
+}) {
+  const { item, homeDir, fresh, dawgFolder } = props;
+  const { notes, from } =
+    dawgFolder === null
+      ? { notes: item.notes, from: sourceLabel(item.source) }
+      : ofDawgFolder(item, dawgFolder);
   return (
     <li className={styles.item}>
       <div className={styles.itemHead}>
@@ -89,19 +101,51 @@ function ItemRow({ item, homeDir, fresh }: { item: CompatItem; homeDir: string; 
         <code className={styles.name}>{item.name}</code>
         {fresh && <Tag tone="accent">New</Tag>}
       </div>
-      {item.notes.length > 0 && (
+      {notes.length > 0 && (
         <ul className={styles.notes}>
-          {item.notes.map((note) => (
+          {notes.map((note) => (
             <li key={note}>{note}</li>
           ))}
         </ul>
       )}
       <p className={styles.source}>
         <code className={styles.path}>{shortenPath(item.source.path, homeDir)}</code>
-        <span> · {sourceLabel(item.source)}</span>
+        <span> · {from}</span>
       </p>
     </li>
   );
+}
+
+/**
+ * Phase 6, milestone 20: what never runs from a dawg's own folder, whatever is approved. Its hooks,
+ * skills, commands and subagents do; its MCP servers are those the person grants it, and language
+ * servers, previews, the status line, saved workflows and network hosts (all of kind "other") are
+ * off for a dawg (docs/specs/phase-6-dawgs.md, milestone 3).
+ */
+const neverForADawg = (item: CompatItem) => item.kind === "mcp-server" || item.kind === "other";
+
+/** The words over the list for a dawg's own folder: its code runs in the dawg's sandbox. */
+function dawgFolderText(review: TrustReview, waiting: boolean): string {
+  const folder = review.projectName;
+  const items = review.approval?.items ?? [];
+  if (items.length === 0) return DAWG_WORDS.itsFolderHasNone(folder);
+  const used = items.filter((item) => !neverForADawg(item));
+  if (used.length === 0) return DAWG_WORDS.itsCodeAllNever(folder);
+  const words = codeWords(used);
+  return waiting ? DAWG_WORDS.itsCodeWaits(words, folder) : DAWG_WORDS.itsCodeMayRun(words);
+}
+
+/** An item as a dawg's own folder holds it: no project, and said when it never runs. */
+function ofDawgFolder(item: CompatItem, folder: string): { notes: string[]; from: string } {
+  const label = sourceLabel(item.source);
+  const { scope } = item.source;
+  const own = scope === "project" || scope === "local" || scope === "nested";
+  return {
+    notes: neverForADawg(item)
+      ? [DAWG_WORDS.itsCodeNever]
+      : item.notes.map((note) => note.replace("the project's files", DAWG_WORDS.itsFiles(folder))),
+    from: own ? DAWG_WORDS.itsFile(label.split(",")[0] ?? label, folder) : label,
+  };
 }
 
 export interface TrustDialogProps {
@@ -142,8 +186,12 @@ export function TrustDialog({ review, homeDir, onApprove, onDismiss }: TrustDial
               {review.phase === "loading" ? (
                 <p className={styles.loading}>
                   <Spinner size={12} />
-                  Reading the project’s setup…
+                  {review.ofDawg === true
+                    ? DAWG_WORDS.readingItsFolder(review.projectName)
+                    : "Reading the project’s setup…"}
                 </p>
+              ) : review.ofDawg === true ? (
+                <p>{dawgFolderText(review, waiting)}</p>
               ) : waiting && approval?.items.every(isSandboxHost) === true ? (
                 <p>
                   The project’s settings let sandboxed commands reach these hosts, so dawg keeps
@@ -181,6 +229,7 @@ export function TrustDialog({ review, homeDir, onApprove, onDismiss }: TrustDial
                   item={item}
                   homeDir={homeDir}
                   fresh={isNew(item)}
+                  dawgFolder={review.ofDawg === true ? review.projectName : null}
                 />
               ))}
             </ul>

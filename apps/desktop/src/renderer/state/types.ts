@@ -727,8 +727,10 @@ export interface NewSessionOffer {
  */
 export interface TrustReview {
   projectDir: string;
-  /** Folder name: "tally". */
+  /** Folder name: "tally"; for a dawg's own folder "Rex’s folder" (Phase 6, milestone 20). */
   projectName: string;
+  /** Phase 6, milestone 20: it is a dawg's own folder, whose code runs in the dawg's sandbox. */
+  ofDawg?: boolean;
   /** loading: `project.inspect` is on its way; ready: shown; saving: `project.trust` is. */
   phase: "loading" | "ready" | "saving";
   /** What needs consent, and whether it has it; null when nothing in the project does. */

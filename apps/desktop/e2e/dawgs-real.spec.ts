@@ -447,7 +447,9 @@ test("About gives grants and takes them back, saying what stops", async () => {
   await page.getByRole("tab", { name: "About" }).click();
   const sites = page.getByRole("list", { name: "Sites it opens without asking" });
   const folders = page.getByRole("list", { name: "Folders besides its own" });
-  await expect(sites).toHaveText(/None\. It asks before it opens a new one\./);
+  await expect(sites).toHaveText(
+    /None\. It asks before it opens a new one, and its commands reach no site\./,
+  );
 
   // A name only a private network gives is refused at its section, in the engine's words.
   await page.getByRole("button", { name: "Add a site for Moose" }).click();

@@ -410,10 +410,10 @@ You give it more in About:
 | Sites it opens without asking | Open a site, and let its commands reach it. `*.example.com` is every name under it                                                                    |
 | Limits                        | Work longer, or less, by itself                                                                                                                       |
 
-- Once you give a dawg a folder it can change, its commands can reach your files, so they ask like any session's, unless its mode or your rules allow them.
+- Once a dawg can change a folder of yours, its commands ask you first, like a session's, unless its mode or your rules allow them.
 - dawg-code refuses some folders whatever you choose: a whole disk or home folder, `~/Library`, folders that keep keys such as `~/.ssh` and `~/.config`, and its own data folder.
 - Taking something back stops what the dawg is running at once.
-- Code in a dawg's folder that would run by itself, such as hooks, waits for your approval, as a project's does. dawg-code asks when you open a chat with the dawg. Until you say yes it doesn't run, and a run's report lists it under "Held back for you".
+- Code in a dawg's folder that would run by itself, such as hooks, waits for your approval, as a project's does. dawg-code asks when you open a chat with the dawg ("Approve the hooks in Rex’s folder?"). What you approve runs in the dawg's sandbox. Until you say yes it doesn't run, and a run's report lists it under "Held back for you".
 
 **Its mode** is at the top of its page, and belongs to the dawg, not to one chat. The modes are those of a session, without Bypass:
 
@@ -450,7 +450,7 @@ A run is work a dawg does with nobody typing to it: a message you sent from else
 
 **Activity** lists them, newest first. Each ends in a report: what the dawg says it did, the files it changed in its folder, what it remembered, what nobody answered, and what was held back for you. The run's whole transcript is below it. **Continue in chat** starts a chat with the report attached.
 
-When the window isn't in front, a notification says that a dawg finished, failed or needs you. It gives the dawg's name and the job's, never what was written. **Mute notifications** in a row's menu turns them off for one dawg. The switch in Settings → General turns them off for dawgs and sessions alike. The Dock badge counts dawgs that need you along with your sessions.
+When the window isn't in front, a notification says that a dawg finished, failed or needs you. It gives the dawg's name and the job's, never what was written. **Mute notifications** in a row's menu turns them off for one dawg. Settings → General turns them off for every dawg and session. The Dock badge counts dawgs that need you along with your sessions.
 
 **When it says "Needs you",** open the dawg. If it asked in the chat, its card is there. If a run of it waits, a line above the chat leads to the run, and you answer the card there. A run waits an hour. Then the answer is no: it goes on without that step, and the report lists it under "Nobody answered". For a site or a teammate, the report has a button that allows it from then on.
 

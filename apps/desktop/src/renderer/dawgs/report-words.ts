@@ -108,9 +108,10 @@ export const REPORT_WORDS = {
   rememberLine: (line: string) => `Remember it again: ${line}`,
   /** Review (the approved design): what would let it through from now on, from the card. */
   offerDawg: (from: string, to: string) => `Let ${from} hand work to ${to} from now on`,
-  offerHost: (name: string, host: string) => `Let ${name} open ${host} from now on`,
+  offerHost: (name: string, host: string) =>
+    `Let ${name} and its commands open ${host} from now on`,
   givenDawg: (from: string, to: string) => `${from} may hand work to ${to} now.`,
-  givenHost: (name: string, host: string) => `${name} may open ${host} now.`,
+  givenHost: (name: string, host: string) => `${name} and its commands may open ${host} now.`,
   notGiven: (why: string) => `Not given: ${why}`,
   workingSince: (time: string) => `Working since ${time}`,
   waiting: "Waiting on you. Time waiting does not count.",

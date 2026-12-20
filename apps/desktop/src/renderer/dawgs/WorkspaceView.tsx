@@ -34,7 +34,15 @@ export function WorkspaceView(props: { dawg: Dawg }) {
               </span>
               <div className={styles.grow}>
                 <h2 className={styles.title}>{WORDS.itsHome}</h2>
-                <p className={styles.hint}>{WORDS.homeHint(dawg.name)}</p>
+                {/* Not said until its folders are known: it would be untrue of some. */}
+                <p className={styles.hint}>
+                  {view === null
+                    ? WORDS.homeHintShort(dawg.name)
+                    : WORDS.homeHint(
+                        dawg.name,
+                        view.folders.some((one) => one.access === "write" && one.broken === null),
+                      )}
+                </p>
               </div>
               <div className={styles.actions}>
                 <Button

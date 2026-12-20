@@ -71,14 +71,14 @@ export function GeneralPage(props: GeneralPageProps) {
       <h2 className={styles.h2}>Notifications</h2>
       <div className={page.switches}>
         <SettingSwitch
-          title="Notify me when a session needs me or finishes"
-          description="Only while dawg is in the background. Click one to open its session."
+          title="Notify me when a session or a dawg needs me or finishes"
+          description="Only while dawg-code is in the background. Click one to open its session or dawg."
           checked={props.notifications}
           onChange={props.onSetNotifications}
         />
         <SettingSwitch
           title="Show a count on the Dock icon"
-          description="How many sessions are waiting on you."
+          description="How many sessions and dawgs are waiting on you."
           checked={props.dockBadge}
           onChange={props.onSetDockBadge}
         />

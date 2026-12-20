@@ -30,6 +30,7 @@ import type {
   WorkspaceInfo,
   WorktreeInfo,
 } from "../../shared/bridge.ts";
+import { WORDS as DAWG_WORDS } from "../dawgs/words.ts";
 import { basename, displayPath } from "../lib/format.ts";
 import { nextMode } from "../lib/modes.ts";
 import { autoModeRuleActions } from "./auto-mode-rules.ts";
@@ -508,6 +509,20 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
   }
 
   /**
+   * Whose code a review is of: a project's by its name, or (Phase 6, milestone 20) a dawg's own
+   * folder, `<data root>/dawgs/<id>/home`, as that dawg's.
+   */
+  function reviewed(projectDir: string): Pick<TrustReview, "projectName" | "ofDawg"> {
+    const dawgId = /\/dawgs\/(d-[0-9a-z]{8})\/home$/.exec(projectDir)?.[1];
+    if (dawgId === undefined) return { projectName: projectNameOf(projectDir) };
+    const name = get().dawgs.dawgs[dawgId]?.name;
+    return {
+      projectName: name === undefined ? DAWG_WORDS.aDawgsFolder : DAWG_WORDS.itsFolder(name),
+      ofDawg: true,
+    };
+  }
+
+  /**
    * Asks the engine what in a project needs the person's consent (`project.inspect`). On its own
    * (`auto`: a session's project shown for the first time, or hooks held back) the dialog opens
    * only when something waits that the person has not put off, and a failure stays quiet: an
@@ -519,7 +534,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     if (!auto) {
       setTrustReview({
         projectDir,
-        projectName: projectNameOf(projectDir),
+        ...reviewed(projectDir),
         phase: "loading",
         approval: null,
         message: null,
@@ -544,7 +559,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       if (trustPutOff.get(projectDir) === approval.hash || get().trustReview !== null) return;
       setTrustReview({
         projectDir,
-        projectName: projectNameOf(projectDir),
+        ...reviewed(projectDir),
         phase: "ready",
         approval,
         message: null,

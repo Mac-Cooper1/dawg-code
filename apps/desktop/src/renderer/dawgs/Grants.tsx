@@ -147,7 +147,11 @@ export function FolderGrants(props: GrantsProps) {
                     }}
                   >
                     <MenuOption value="read" title={WORDS.readOnly} />
-                    <MenuOption value="write" title={WORDS.canChange} />
+                    <MenuOption
+                      value="write"
+                      title={WORDS.canChange}
+                      description={WORDS.canChangeHint(name)}
+                    />
                   </DropdownMenu.RadioGroup>
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
