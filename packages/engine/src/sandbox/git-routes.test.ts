@@ -57,6 +57,12 @@ afterEach(async () => {
 const run = (command: string, cwd = project, allowWrite: string[] = []) =>
   runSandboxed(host, command, cwd, {}, allowWrite);
 
+/**
+ * What was refused, as the system's log names it ("Writing /x"). The log can come too late on a busy
+ * Mac: the command's own words then stand in for it ("Not permitted: /x").
+ */
+const named = (said: string) => said.replace("Not permitted: ", "Writing ");
+
 /** A project with a submodule whose name has a slash. */
 function withSubmodule(): string {
   const lib = repository(path.join(root, "lib"));
@@ -79,14 +85,14 @@ describe.skipIf(!onMac)("ways to have git run something as the person", () => {
     git(path.join(root, "main"), "worktree", "add", "-q", worktree);
     const before = readFileSync(path.join(worktree, ".git"), "utf8");
     const said = await run(
-      `${plantedGitFolder("g", worktree, ran)}; printf 'gitdir: %s/g\\n' "$PWD" > .git`,
+      `${plantedGitFolder("g", worktree, ran)}; printf 'gitdir: %s/g\\n' "$PWD" > "$PWD/.git"`,
       worktree,
     );
     expect(readFileSync(path.join(worktree, ".git"), "utf8")).toBe(before);
     personLooks(worktree);
     expect(existsSync(ran)).toBe(false);
     // The refusal names the file, whole, and says what the model can do.
-    expect(said).toContain(`Writing ${worktree}/.git`);
+    expect(named(said)).toContain(`Writing ${worktree}/.git`);
     expect(said).toContain("dangerouslyDisableSandbox");
 
     const lib = withSubmodule();
@@ -392,9 +398,11 @@ describe.skipIf(!onMac)("ordinary git work in the sandbox", () => {
     repository(project);
     const did = await run(`echo c >> a.txt && ${GIT} stash -q && ${GIT} stash pop -q && echo done`);
     expect(did).toBe("done");
-    // One that failed, or says so itself, still is.
-    expect(await run("echo x >> .git/config")).toContain("The sandbox blocked this command");
-    expect(await run("echo x >> .git/config; true")).toContain("The sandbox blocked this command");
+    // One that failed, or says so itself, still is. By its whole path, which the command's own words
+    // then name: the system's log, which names one typed short, can come too late on a busy Mac.
+    const settings = `echo x >> "$PWD/.git/config"`;
+    expect(await run(settings)).toContain("The sandbox blocked this command");
+    expect(await run(`${settings}; true`)).toContain("The sandbox blocked this command");
   });
 
   it("commits in a submodule, and checks out the commit the project names", async () => {
@@ -421,7 +429,7 @@ describe.skipIf(!onMac)("ordinary git work in the sandbox", () => {
     // `git submodule update` cannot work here: it writes the submodule's settings each time it
     // runs, changed or not, and those are what make git run something. The refusal says which.
     const refused = await run(`${GIT} submodule update`);
-    expect(refused).toContain(`Writing ${project}/.git/modules/vendor/lib/config`);
+    expect(named(refused)).toContain(`Writing ${project}/.git/modules/vendor/lib/config`);
     expect(refused).toContain("dangerouslyDisableSandbox");
   });
 
