@@ -32,6 +32,7 @@ import {
 } from "@dawg/protocol";
 import { MOCK_DEFAULT_MODEL_ID } from "../shared/mock-models.ts";
 import type { MockClock } from "./api.ts";
+import { earlierToday } from "./earlier-today.ts";
 import { IDLE, WORKING } from "./generate.ts";
 import { type Step, scaledDelay } from "./player.ts";
 import { MockSession } from "./session.ts";
@@ -305,7 +306,7 @@ export class MockDawgRuns {
         ...run.info,
         status: "ended",
         startedAt: at,
-        endedAt: at + (report.workMs ?? minutes(2)),
+        endedAt: Math.min(now, at + (report.workMs ?? minutes(2))),
         report: { ...emptyReport(report.outcome, null), workMs: minutes(2), ...report },
         read,
       };
@@ -334,7 +335,7 @@ export class MockDawgRuns {
     const morning = ended(
       ids.rex,
       "Write three lines on what moved in Tally since yesterday.",
-      now - minutes(480),
+      earlierToday(now, minutes(480)),
       {
         outcome: "needs-you",
         answer:
@@ -384,7 +385,7 @@ export class MockDawgRuns {
     ended(
       ids.moose,
       "Update the CSV test files for 0.9's date order.",
-      now - minutes(100),
+      earlierToday(now, minutes(100)),
       {
         outcome: "limit",
         limit: "minutesPerRun",
@@ -410,7 +411,7 @@ export class MockDawgRuns {
     ended(
       ids.biscuit,
       "Rewrite the front page of the docs site in plain words.",
-      now - minutes(160),
+      earlierToday(now, minutes(160)),
       {
         outcome: "finished",
         answer:
@@ -428,19 +429,19 @@ export class MockDawgRuns {
     this.#queue(
       ids.biscuit,
       "Write the line for the notes about dates in old CSV files.",
-      now - minutes(30),
+      earlierToday(now, minutes(30)),
     );
     // Rex works on, and Scout's run waits on the person.
     const rex = this.#queue(
       ids.rex,
       "Put the bugs in BUGS.md in order: what blocks 0.9 first.",
-      now - minutes(9),
+      earlierToday(now, minutes(9)),
     );
     rex.endless = true;
     this.#queue(
       ids.scout,
       "Find out how other apps read a date like 03/04 in a CSV file, and whether they let people choose. Read the web page that explains it best.",
-      now - minutes(2),
+      earlierToday(now, minutes(2)),
     );
     for (const id of Object.values(ids)) {
       this.#showFor(id);
