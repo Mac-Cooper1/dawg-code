@@ -295,6 +295,7 @@ export async function startMockModel(options: MockModelOptions = {}): Promise<Mo
     if (body.stream !== true || fault?.type === "non_streaming") {
       if (fault?.type === "stall") return; // never answers; close() or the client ends it
       await pause(reply.pacing?.firstEventDelayMs ?? 0, res);
+      if (!(await held(reply.pacing?.holdUntil, res))) return;
       sendJson(res, 200, completionBody(reply, ctx));
       return;
     }
@@ -332,6 +333,7 @@ export async function startMockModel(options: MockModelOptions = {}): Promise<Mo
       if (sent >= cut) break;
       const delay = sent === 0 ? reply.pacing?.firstEventDelayMs : reply.pacing?.delayMs;
       if (!(await pause(delay ?? 0, res))) return;
+      if (sent === 0 && !(await held(reply.pacing?.holdUntil, res))) return;
       if (!(await write(res, sseEvent(event, lineEnding, comments), reply.wire?.bytesPerWrite))) {
         return;
       }
@@ -524,6 +526,21 @@ function pause(ms: number, res: ServerResponse): Promise<boolean> {
       resolve(false);
     };
     res.once("close", onClose);
+  });
+}
+
+/** Waits until a held reply may go (`Pacing.holdUntil`). False when the client has gone first. */
+function held(until: PromiseLike<unknown> | undefined, res: ServerResponse): Promise<boolean> {
+  if (res.destroyed || res.writableEnded) return Promise.resolve(false);
+  if (until === undefined) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const onClose = () => resolve(false);
+    const go = () => {
+      res.off("close", onClose);
+      resolve(!res.destroyed);
+    };
+    res.once("close", onClose);
+    until.then(go, go);
   });
 }
 

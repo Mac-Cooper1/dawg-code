@@ -99,6 +99,10 @@ export function validateReply(value: unknown, path = "reply"): ScriptReply {
     checkNumber(value.pacing.argumentChunkSize, `${path}.pacing.argumentChunkSize`, 1);
     checkNumber(value.pacing.delayMs, `${path}.pacing.delayMs`);
     checkNumber(value.pacing.firstEventDelayMs, `${path}.pacing.firstEventDelayMs`);
+    const until = value.pacing.holdUntil;
+    if (until !== undefined && !(isObject(until) && typeof until.then === "function")) {
+      fail(`${path}.pacing.holdUntil`, "must be a promise");
+    }
     const style = value.pacing.toolCallStyle;
     if (style !== undefined && !["split", "whole", "no-index", "no-id"].includes(String(style))) {
       fail(`${path}.pacing.toolCallStyle`, 'must be "split", "whole", "no-index" or "no-id"');
