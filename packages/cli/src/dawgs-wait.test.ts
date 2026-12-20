@@ -4,7 +4,7 @@
  * process of its own) and without one.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -639,6 +639,162 @@ describe("with dawg dawgs host in another terminal (milestone 16)", () => {
     expect(await run.done, run.stderr()).toBe(EXIT.needsYou);
     expect(run.stderr()).toContain("dawg dawgs host has stopped.");
     expect(run.stdout()).toBe("Not written.\n");
+  });
+});
+
+describe("beside jobs that start on an event (milestone 18)", () => {
+  /** Rex's jobs on folders, as the person's yes to each card would have kept them. */
+  async function watches(...folders: { id: string; name: string; own: boolean; path: string }[]) {
+    const jobs = {
+      version: 1,
+      folder: rex.id,
+      tasks: [],
+      triggers: folders.map(({ id, name, own, path: folder }) => ({
+        id,
+        event: { kind: "folder", own, path: folder },
+        prompt: `Say what is new (${name}).`,
+        createdAt: Date.now(),
+        sessionId: "s-approved",
+        mode: "default",
+        job: { name, paused: false, lastRunId: null },
+        lastFiredAt: null,
+        fireCount: 0,
+        seen: null,
+        pending: null,
+      })),
+    };
+    const file = path.join(h.dawgHome, "dawgs", rex.id, "jobs.json");
+    await writeFile(file, JSON.stringify(jobs), { mode: 0o600 });
+  }
+  /** A folder of the person's that Rex may read, by its real path, as a grant keeps it. */
+  async function readable(name: string): Promise<string> {
+    await mkdir(path.join(h.home, name), { recursive: true });
+    const folder = await realpath(path.join(h.home, name));
+    await desk.store.confine(rex.id, ({ grants }) => ({
+      grants: { ...grants, folders: [{ path: folder, access: "read" }] },
+    }));
+    return folder;
+  }
+  /** Does something, up to five times, until it is seen: each time the folder is left quiet. */
+  async function happens(work: (n: number) => Promise<void>, seen: () => Promise<boolean>) {
+    for (let n = 1; n <= 5 && !(await seen()); n += 1) {
+      await work(n);
+      await vi
+        .waitFor(async () => expect(await seen()).toBe(true), { timeout: 15_000, interval: 100 })
+        .catch(() => {});
+    }
+  }
+  const caused = async () =>
+    (await desk.runs(rex.id)).map(({ run, status, elsewhere }) => [
+      run.job?.name ?? run.cause,
+      status,
+      elsewhere === true,
+    ]);
+
+  it("works on its own message only: what an event brings waits for the host", async () => {
+    await start();
+    const home = path.join(h.dawgHome, "dawgs", rex.id, "home");
+    await mkdir(home, { recursive: true, mode: 0o700 });
+    const notes = await readable("notes");
+    await watches(
+      { id: "0a0a0a0a", name: "Own files", own: true, path: "" },
+      { id: "0b0b0b0b", name: "New notes", own: false, path: notes },
+    );
+    // It writes in the folder its first job watches, which is its own work though it is done in
+    // another process than the one that watches.
+    const after = (ms: number) => ({ pacing: { firstEventDelayMs: ms } });
+    h.mock.addReplies(
+      {
+        ...toolCall("Write", { file_path: path.join(home, "own.md"), content: "x" }),
+        ...after(8_000),
+      },
+      // Longer than a folder must be quiet before a run starts.
+      text("Done here.", after(25_000)),
+    );
+    // A terminal of its own: one in this process would not be another to it.
+    const run = h.spawn(["dawgs", "send", "rex", "Work.", "--wait"]);
+    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 30_000);
+    await openHost();
+    await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(2), 60_000);
+    // Something happens for the other job meanwhile: its run is left, and not touched here.
+    await writeFile(path.join(notes, "plan.md"), "The plan.");
+    h.mock.addReplies(text("The plan is new."));
+    await vi.waitFor(
+      async () =>
+        expect(await caused()).toEqual([
+          ["New notes", "queued", false],
+          ["send", "working", true],
+        ]),
+      { timeout: 60_000, interval: 50 },
+    );
+    const ended = await run.exited;
+    expect(ended.code, ended.stderr).toBe(EXIT.ok);
+    expect(ended.stdout).toBe("Done here.\n");
+    // The host goes on with it; nothing ran for what the terminal's own run wrote.
+    await vi.waitFor(
+      async () =>
+        expect(await caused()).toEqual([
+          ["New notes", "ended", false],
+          ["send", "ended", false],
+        ]),
+      { timeout: 60_000, interval: 100 },
+    );
+    // Rex's own folder is watched again a few seconds after its own run there: a file before then
+    // counts as that run's, so one more is added.
+    h.mock.addReplies(text("One file is new."));
+    await happens(
+      (n) => writeFile(path.join(home, `theirs-${n}.md`), "By the person."),
+      async () => (await caused()).length === 3,
+    );
+    await vi.waitFor(
+      async () => expect((await caused())[0]).toEqual(["Own files", "ended", false]),
+      { timeout: 30_000, interval: 100 },
+    );
+    const told = JSON.stringify(h.mock.chatRequests.at(-1)?.body);
+    expect(told).toContain("added: theirs-");
+    expect(told).not.toContain("own.md");
+  });
+
+  it("sees a run an event started in the host as that one's, at work there", async () => {
+    await start();
+    const notes = await readable("notes");
+    await watches({ id: "0b0b0b0b", name: "New notes", own: false, path: notes });
+    h.mock.addReplies(text("Never said.", LONG));
+    await openHost();
+    // It watches a moment after it hosts, and a file before then is not seen: one more is added.
+    await happens(
+      (n) => writeFile(path.join(notes, `${n}.md`), "x"),
+      async () => (await caused()).length > 0,
+    );
+    await vi.waitFor(async () => expect(await caused()).toEqual([["New notes", "working", true]]), {
+      timeout: 30_000,
+      interval: 50,
+    });
+    // A message sent now is its host's too, behind it.
+    const run = startInProcess(h, ["dawgs", "send", "rex", "Work.", "--wait"]);
+    await vi.waitFor(async () => expect(await desk.inbox.waiting(rex.id)).toHaveLength(2), 30_000);
+    run.signal("SIGINT");
+    expect(await run.done).toBe(EXIT.interrupted);
+    // Told so, the message stays for the host, and what the event brought goes on.
+    expect(await caused()).toEqual([
+      ["send", "queued", false],
+      ["New notes", "working", true],
+    ]);
+  });
+
+  it("makes no job on an event for a message, with nobody there to say yes", async () => {
+    await start();
+    h.mock.addReplies(
+      toolCall("CronCreate", { command: "tail -F build.log", prompt: "Say what broke." }),
+      text("I could not."),
+    );
+    const out = await runInProcess(h, ["dawgs", "send", "rex", "Watch the build.", "--wait"]);
+    expect(out.stdout).toBe("I could not.\n");
+    const { jobs } = await desk.jobList(rex.id);
+    expect(jobs).toEqual([]);
+    expect(JSON.stringify(h.mock.chatRequests.at(-1)?.body)).toContain(
+      "A job is asked for only in a chat with the person, in a turn they typed.",
+    );
   });
 });
 

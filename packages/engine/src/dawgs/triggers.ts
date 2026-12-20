@@ -100,6 +100,10 @@ export interface TriggersHost {
   jobs: DawgJobs;
   /** What of the engine the watching works with; null where there is none (a test's pieces). */
   engine: TriggerEngine | null;
+  /** The person's home folder, for a folder in words, where there is no engine to say it. */
+  homeDir?: string;
+  /** Milestone 19: why nothing is watched here, where the runner never works (a terminal). */
+  notHere?: string;
   now(): number;
   /** The runner works here: it watches while it is the host. */
   started(): boolean;
@@ -302,7 +306,7 @@ export class DawgTriggers {
   }
 
   words(event: StoredTriggerEvent): string {
-    return eventWords(event, this.#host.engine?.homeDir ?? "/");
+    return eventWords(event, this.#host.engine?.homeDir ?? this.#host.homeDir ?? "/");
   }
 
   /** A trigger as a card that would change it shows it: what is compared when the yes comes. */
@@ -333,7 +337,9 @@ export class DawgTriggers {
     if (trigger.job.paused) {
       return { ...state, watching: false, why: this.#leftRunning(key, trigger) };
     }
-    if (!this.#host.started()) return { ...state, watching: false, why: TRIGGERS.notHere };
+    if (!this.#host.started()) {
+      return { ...state, watching: false, why: this.#host.notHere ?? TRIGGERS.notHere };
+    }
     if (this.#host.hosts() === false) {
       return { ...state, watching: false, why: TRIGGERS.elsewhere };
     }
@@ -578,6 +584,20 @@ export class DawgTriggers {
   }
 
   /**
+   * Milestone 19: a run of a dawg's in another process, a terminal's `send --wait`, changes folders
+   * as one here does: its own work too, as long as that process is at the dawg's inbox.
+   */
+  async #ownWorkElsewhere(now: number): Promise<void> {
+    const dawgs = new Set<string>();
+    for (const { dawgId, watch } of this.#live.values()) {
+      if (watch instanceof FolderWatch && watch.mayBeOwn) dawgs.add(dawgId);
+    }
+    for (const dawgId of dawgs) {
+      if ((await this.#host.inbox.holder(dawgId)) !== null) this.#ownWork(dawgId, now);
+    }
+  }
+
+  /**
    * Milestone 16: another process does the dawgs' work now. Whatever is watched here stops at once,
    * what happened kept with each trigger for that one; as the host again, this one begins as at a
    * launch. Does nothing while nothing is watched.
@@ -607,6 +627,7 @@ export class DawgTriggers {
       if (!waits) this.#ownWork(dawgId, now);
       if (session.closed) this.#runs.delete(session);
     }
+    await this.#ownWorkElsewhere(now);
     const { settings, problem } = await store.settings();
     this.#settingsProblem = problem === null ? null : TRIGGERS.settingsProblem(problem);
     const on = new Set<string>();

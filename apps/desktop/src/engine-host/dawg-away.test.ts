@@ -263,6 +263,19 @@ describe("a run a terminal works on itself, on the real engine (milestone 19)", 
       await away.ready;
       const state = await ask(sent, "w1");
       expect(state).toMatchObject({ running: [], waiting: [], jobs: [] });
+      // Milestone 18: a job on an event is this process's to watch for, so quitting stops that; the
+      // terminal's run still goes on.
+      await mkdir(path.join(dataRoot, "dawgs", record.id, "home"), { recursive: true });
+      await runner.triggers.make(record.id, {
+        name: "New files",
+        event: { kind: "folder", own: true, path: "" },
+        prompt: "Read what is new.",
+        mode: "default",
+        sessionId: "s-approved",
+        replaces: null,
+      });
+      const set = [{ dawgId: record.id, name: "Rex", count: 1 }];
+      expect(await ask(sent, "w0")).toMatchObject({ running: [], waiting: [], jobs: set });
       // The menu still says that it works.
       expect(state.working).toMatchObject([{ dawgId: record.id, runId: left.runId }]);
       expect(sent.filter((m) => m.type === "dawg-working").at(-1)).toMatchObject({ runs: 0 });

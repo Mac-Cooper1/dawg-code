@@ -33,6 +33,7 @@ import { replay } from "../session/replay.ts";
 import { SessionStore } from "../session/store.ts";
 import { DawgActivity, runOfLine, startOfDay } from "./activity.ts";
 import { budgetsOf, HOME_WALK, measureHome } from "./budgets.ts";
+import { EveryJob } from "./every-job.ts";
 import { CHATS_DIR, HOME_DIR, MEMORY_DIR, RUNS_DIR } from "./folders.ts";
 import { dropMembers, type MemberSession, sessionsOf, stateView } from "./group-chat.ts";
 import { type GroupState, readGroupState, writeGroupState } from "./group-state.ts";
@@ -41,7 +42,7 @@ import { groupOf } from "./groups.ts";
 import { HANDOFF_WAIT_MS } from "./handoffs.ts";
 import { DawgHostLock } from "./host-lock.ts";
 import { DawgInbox, queuedRun } from "./inbox.ts";
-import { DawgJobs, type JobRecord } from "./jobs.ts";
+import { DawgJobs } from "./jobs.ts";
 import { logSummary } from "./memory.ts";
 import { DawgReads } from "./reads.ts";
 import { type DawgRecord, type StoredDawg, toDawg } from "./record.ts";
@@ -56,7 +57,8 @@ import {
   type WaitingOn,
   waitingChat,
 } from "./stored.ts";
-import { CHAT, DESK, GROUPS, HANDOFFS, JOBS, RUNS } from "./words.ts";
+import { DawgTriggers } from "./triggers.ts";
+import { CHAT, DESK, GROUPS, HANDOFFS, HOSTING, JOBS, RUNS } from "./words.ts";
 
 const refused = (message: string) => new DawgError("InvalidState", message);
 const invalid = (message: string) => new DawgError("InvalidParams", message);
@@ -88,6 +90,8 @@ export type StartsWhen =
 
 export interface DawgDeskOptions {
   dataRoot: string;
+  /** The person's home folder: what a job watches in it is said as `~/notes`. */
+  homeDir?: string;
   now?: () => number;
 }
 
@@ -99,11 +103,13 @@ export class DawgDesk {
   readonly activity: DawgActivity;
   readonly reads: DawgReads;
   readonly jobs: DawgJobs;
+  readonly #homeDir: string | undefined;
   readonly #now: () => number;
 
   constructor(options: DawgDeskOptions) {
     const { dataRoot } = options;
     this.dataRoot = dataRoot;
+    this.#homeDir = options.homeDir;
     this.#now = options.now ?? Date.now;
     this.store = new DawgStore({ dataRoot });
     this.groups = new GroupStore({
@@ -390,10 +396,52 @@ export class DawgDesk {
 
   // Jobs ------------------------------------------------------------------------------------------
 
-  /** A dawg's jobs as `dawg.jobs` gives them. */
-  jobList(dawgId: string): Promise<{ jobs: DawgJob[]; problem: string | null }> {
+  /**
+   * A dawg's jobs, at a time and (milestone 18) on an event. Nothing is watched here, so one of the
+   * second kind says who does (`why`).
+   */
+  #every(why: string = DESK.watched.none): EveryJob {
+    const triggers = new DawgTriggers({
+      store: this.store,
+      inbox: this.inbox,
+      jobs: this.jobs,
+      engine: null,
+      ...(this.#homeDir === undefined ? {} : { homeDir: this.#homeDir }),
+      notHere: why,
+      now: this.#now,
+      started: () => false,
+      hosts: () => null,
+      onBattery: () => false,
+      look: () => {},
+      held: () => null,
+    });
+    return new EveryJob(this.jobs, triggers);
+  }
+
+  /** Who watches for the events jobs start on, or what keeps anybody from it, in words. */
+  async watchedBy(record: DawgRecord, onBattery = false): Promise<string> {
+    const { watched } = DESK;
+    const when = await this.startsWhen(record);
+    if (when.kind === "settings") return watched.settings(when.file);
+    if (when.kind === "paused") return watched.paused(record.name);
+    if (when.kind === "all-paused") return watched.allPaused;
+    // At the day's limit what happens is still gathered, for the run after.
+    const host = when.kind === "day-limit" ? await this.host() : when.kind === "host" ? when : null;
+    if (host === null) return watched.none;
+    return onBattery ? watched.onBattery : watched.by(HOSTING.whoIs(host.by));
+  }
+
+  /**
+   * A dawg's jobs as `dawg.jobs` gives them. `onBattery`: the Mac is, and the person has nothing
+   * start by itself then.
+   */
+  async jobList(
+    dawgId: string,
+    { onBattery = false }: { onBattery?: boolean } = {},
+  ): Promise<{ jobs: DawgJob[]; problem: string | null }> {
+    const { record } = await this.store.get(dawgId);
     const chats = path.join(this.store.folder(dawgId), CHATS_DIR);
-    return this.jobs.list(dawgId, {
+    return this.#every(await this.watchedBy(record, onBattery)).list(dawgId, {
       runs: (id) => this.runs(id),
       chatTitle: async (id, sessionId) => {
         const read = await readStored(this.dataRoot, chats, sessionId, { id, kind: "chat" });
@@ -402,14 +450,31 @@ export class DawgDesk {
     });
   }
 
+  /**
+   * Pauses or resumes a job, as the app does: whoever runs the dawgs' work sees it within a second,
+   * and stops or starts what it watches. When it runs next, for one at a time.
+   */
+  pauseJob(dawgId: string, id: string, paused: boolean): Promise<{ nextAt: number | null }> {
+    return this.#every().update(dawgId, id, { paused });
+  }
+
+  removeJob(dawgId: string, id: string): Promise<boolean> {
+    return this.#every().remove(dawgId, id);
+  }
+
+  runJob(dawgId: string, id: string): Promise<DawgRunInfo> {
+    return this.#every().runNow(dawgId, id);
+  }
+
   /** A job the person names, by its id or its name; one name two jobs share asks for the id. */
-  async findJob(dawgId: string, text: string): Promise<JobRecord> {
+  async findJob(dawgId: string, text: string): Promise<{ id: string; name: string }> {
     const { record } = await this.store.get(dawgId);
-    const { jobs, problem } = await this.jobs.read(dawgId);
+    const { jobs, problem } = await this.#every().read(dawgId);
     if (problem !== null) throw refused(problem);
     const wanted = text.trim();
+    const found = ({ id, job }: (typeof jobs)[number]) => ({ id, name: job.name });
     const byId = jobs.find(({ id }) => id === wanted.toLowerCase());
-    if (byId !== undefined) return byId;
+    if (byId !== undefined) return found(byId);
     const named = jobs.filter(({ job }) => sameName(job.name, wanted));
     const [only] = named;
     if (only === undefined) throw invalid(JOBS.noSuchJobOf(record.name, wanted));
@@ -421,7 +486,7 @@ export class DawgDesk {
         ),
       );
     }
-    return only;
+    return found(only);
   }
 
   /** Whether a run of a job still waits in the inbox, when it should have gone with the job. */

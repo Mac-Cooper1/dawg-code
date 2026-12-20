@@ -272,7 +272,7 @@ for (const [index, theme] of (["dark", "light"] as const).entries()) {
       .toMatchObject({ fireCount: index + 1 });
     const open = made.getByRole("button", { name: "Open the report" });
     await expect(open).toBeVisible({ timeout: 90_000 });
-    await expect(made).toContainText(/Started by itself\s*Today, \d\d:\d\d/);
+    await expect(made).toContainText(/Started by itself\s*(Today|Yesterday), \d\d:\d\d/);
     if (index === 0) await shoot("triggers-real-41-jobs", "dark");
     await open.click();
     await expect(main().getByRole("region", { name: "Report: Finished" })).toBeVisible();

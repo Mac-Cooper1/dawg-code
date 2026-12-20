@@ -135,38 +135,11 @@ describe("dawg dawgs host", () => {
   });
 
   // Milestone 18. On a Mac with its sandbox, where a command has the process id it says.
-  it.skipIf(process.platform !== "darwin" || !new SandboxHost().availability().available)(
-    "keeps a job's watch command running, runs what it prints, and leaves nothing of it at Ctrl-C",
-    async () => {
-      const rex = await start(text("One test broke."));
-      const home = path.join(h.dawgHome, "dawgs", rex, "home");
-      await mkdir(home, { recursive: true, mode: 0o700 });
-      // A line, and a child in a session of its own, as a daemon is.
+  describe.skipIf(process.platform !== "darwin" || !new SandboxHost().availability().available)(
+    "with a job that keeps a command running",
+    () => {
+      /** Prints a line, and leaves a child in a session of its own, as a daemon is. */
       const command = `perl -MPOSIX -e 'fork and exit; setsid; fork and exit; close STDOUT; close STDERR; open F, ">>", "pids"; print F "$$\\n"; close F; sleep 600'; echo $$ >> pids; echo 'kw-secret-words broke'; sleep 600`;
-      const trigger = {
-        id: "0a1b2c3d",
-        event: { kind: "command", command },
-        prompt: MESSAGE,
-        createdAt: Date.now(),
-        sessionId: "s-approved",
-        mode: "default",
-        job: { name: "Builds", paused: false, lastRunId: null },
-        lastFiredAt: null,
-        fireCount: 0,
-        seen: null,
-        pending: null,
-      };
-      const file = path.join(h.dawgHome, "dawgs", rex, "jobs.json");
-      const jobs = { version: 1, folder: rex, tasks: [], triggers: [trigger] };
-      await writeFile(file, JSON.stringify(jobs), { mode: 0o600 });
-      const host = h.spawn(["dawgs", "host", "--endpoint", h.mock.baseUrl]);
-      await host.waitForStdout(/\d\d:\d\d {2}Rex: started, its job Builds/, SLOW);
-      await host.waitForStdout(/\d\d:\d\d {2}Rex: finished, its job Builds/, SLOW);
-      expect(host.stdout()).not.toContain("kw-secret-words");
-      const pids = (await readFile(path.join(home, "pids"), "utf8"))
-        .split("\n")
-        .filter(Boolean)
-        .map(Number);
       const alive = (pid: number) => {
         try {
           process.kill(pid, 0);
@@ -175,13 +148,94 @@ describe("dawg dawgs host", () => {
           return false;
         }
       };
-      expect(pids.map(alive)).toEqual([true, true]);
-      host.process.kill("SIGINT");
-      const ended = await host.exited;
-      expect(ended.code).toBe(EXIT.interrupted);
-      expect(ended.stdout).toContain(HOSTING.stopping);
-      expect(pids.map(alive)).toEqual([false, false]);
-      expect(existsSync(path.join(h.dawgHome, "dawgs", "watching.json"))).toBe(false);
+      let home: string;
+      const pids = async () =>
+        (await readFile(path.join(home, "pids"), "utf8").catch(() => ""))
+          .split("\n")
+          .filter(Boolean)
+          .map(Number);
+      /** The command and its child, of the `n`th start. */
+      const started = (n: number) =>
+        vi.waitFor(
+          async () => {
+            const all = await pids();
+            expect(all).toHaveLength(n * 2);
+            return all.slice(-2);
+          },
+          { timeout: SLOW, interval: 50 },
+        );
+      const gone = (those: number[]) =>
+        vi.waitFor(() => expect(those.filter(alive)).toEqual([]), { timeout: SLOW, interval: 50 });
+
+      /** Rex's one job, as the person's yes to its card would have kept it. */
+      async function builds(...replies: ReturnType<typeof text>[]): Promise<string> {
+        const rex = await start(...replies);
+        home = path.join(h.dawgHome, "dawgs", rex, "home");
+        await mkdir(home, { recursive: true, mode: 0o700 });
+        const trigger = {
+          id: "0a1b2c3d",
+          event: { kind: "command", command },
+          prompt: MESSAGE,
+          createdAt: Date.now(),
+          sessionId: "s-approved",
+          mode: "default",
+          job: { name: "Builds", paused: false, lastRunId: null },
+          lastFiredAt: null,
+          fireCount: 0,
+          seen: null,
+          pending: null,
+        };
+        const file = path.join(h.dawgHome, "dawgs", rex, "jobs.json");
+        const jobs = { version: 1, folder: rex, tasks: [], triggers: [trigger] };
+        await writeFile(file, JSON.stringify(jobs), { mode: 0o600 });
+        return rex;
+      }
+
+      it("runs what it prints, and leaves nothing of it at Ctrl-C", async () => {
+        await builds(text("One test broke."));
+        const host = h.spawn(["dawgs", "host", "--endpoint", h.mock.baseUrl]);
+        await host.waitForStdout(/\d\d:\d\d {2}Rex: started, its job Builds/, SLOW);
+        await host.waitForStdout(/\d\d:\d\d {2}Rex: finished, its job Builds/, SLOW);
+        expect(host.stdout()).not.toContain("kw-secret-words");
+        const first = await started(1);
+        expect(first.map(alive)).toEqual([true, true]);
+        host.process.kill("SIGINT");
+        const ended = await host.exited;
+        expect(ended.code).toBe(EXIT.interrupted);
+        expect(ended.stdout).toContain(HOSTING.stopping);
+        expect(first.map(alive)).toEqual([false, false]);
+        expect(existsSync(path.join(h.dawgHome, "dawgs", "watching.json"))).toBe(false);
+      });
+
+      it("stops and starts it as another terminal pauses, resumes and deletes the job", async () => {
+        await builds(text("One test broke."), text("Another."), text("And one more."));
+        const host = h.spawn(["dawgs", "host", "--endpoint", h.mock.baseUrl]);
+        const first = await started(1);
+        const jobs = async (...argv: string[]) => {
+          const out = await h.run(["dawgs", "jobs", "rex", ...argv]);
+          expect(out.code, out.stderr).toBe(EXIT.ok);
+          return out.stdout;
+        };
+        expect(await jobs()).toContain(
+          "dawg dawgs host runs the dawgs' work now, and watches for it.",
+        );
+        expect(first.map(alive)).toEqual([true, true]);
+
+        expect(await jobs("pause", "Builds")).toBe("Paused Builds.\n");
+        await gone(first);
+        expect(await jobs("resume", "Builds")).toBe(
+          "Resumed Builds. dawg dawgs host runs the dawgs' work now, and watches for it.\n",
+        );
+        const second = await started(2);
+        expect(second.map(alive)).toEqual([true, true]);
+
+        expect(await jobs("rm", "Builds", "--yes")).toBe("Deleted Builds.\n");
+        await gone(second);
+        // Nothing of it is started by the terminal itself, nor again by the host.
+        expect(await pids()).toHaveLength(4);
+        host.process.kill("SIGINT");
+        expect((await host.exited).code).toBe(EXIT.interrupted);
+      });
     },
   );
 

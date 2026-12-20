@@ -10,6 +10,7 @@ import {
   dawgTriggerWords,
   type PermissionRequest,
 } from "@dawg/protocol";
+import { earlierToday } from "./earlier-today.ts";
 
 /** What a dawg asks to be started by, with the job around it. */
 export interface MockEvent {
@@ -129,7 +130,7 @@ export function seededEvents(now: number): {
         watching: true,
         why: null,
         held: null,
-        lastFiredAt: now - minutes(95),
+        lastFiredAt: earlierToday(now, minutes(95)),
       },
       madeDaysAgo: 6,
       answer: "Two notes were new. One line went into the release notes: CSV dates.",

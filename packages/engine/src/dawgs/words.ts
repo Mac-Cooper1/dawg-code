@@ -1710,12 +1710,15 @@ export const JOBS_HELP = `Usage: dawg dawgs jobs <handle> [--json]
        dawg dawgs jobs <handle> run <id>
        dawg dawgs jobs <handle> rm <id>
 
-A job is a prompt a dawg runs by itself, on a schedule. You approve it on a card, in a chat with
-the dawg; changing what it does is a new card there.
+A job is a prompt a dawg runs by itself: on a schedule, or when something happens (a folder
+changes, a command it keeps running prints a line, a pull request's checks change). You approve
+it on a card, in a chat with the dawg; changing what it does is a new card there. What happens is
+watched while dawg-code is open, or dawg dawgs host runs, and not by this command.
 
-  pause <id>    It no longer runs by itself. A run of it still in the inbox is taken out
+  pause <id>    It no longer runs by itself, and what it watches with stops. A run of it still in
+                the inbox is taken out
   resume <id>   It runs again, from now on
-  run <id>      Leave a run of it in the inbox now, paused or not. Its schedule stays as it is
+  run <id>      Leave a run of it in the inbox now, paused or not. What starts it stays as it is
   rm <id>       Delete it. Asks first; -y (--yes) does not. A run of it still in the inbox goes
                 too; one at work goes on
   --json        Print the jobs, the job or the run as JSON
@@ -1869,9 +1872,12 @@ export const DESK = {
   // Jobs. ------------------------------------------------------------------------------------------
   noJobs: (name: string) =>
     `${name} has no jobs. Ask it for one in a chat, and approve it on its card.`,
-  /** `when`: its schedule in words, or what starts it. `next`: when it runs next, or why not. */
-  jobRow: (job: { id: string; name: string; when: string; next: string; mode: string }) =>
-    `${job.id}  ${visibleLine(job.name, 64)}, ${visibleLine(job.when, 200)}, ${job.next}, ${job.mode} mode`,
+  /**
+   * `when`: its schedule in words, or what starts it. `next`: when it runs next, or why not; null for
+   * one that starts on an event, which has no next time.
+   */
+  jobRow: (job: { id: string; name: string; when: string; next: string | null; mode: string }) =>
+    `${job.id}  ${visibleLine(job.name, 64)}, ${visibleLine(job.when, 200)}, ${job.next === null ? "" : `${job.next}, `}${job.mode} mode`,
   next: (time: string) => `next at ${time}`,
   pausedJob: "paused",
   lastRun: (runId: string, outcome: DawgRunInfo) =>
@@ -1882,7 +1888,41 @@ export const DESK = {
   jobPaused: (name: string) => `Paused ${visibleLine(name, 64)}.`,
   jobResumed: (name: string, next: string) =>
     `Resumed ${visibleLine(name, 64)}. It runs next at ${next}.`,
+  /** Milestone 18: one that starts on an event. `watched`: who watches for it (`watched`). */
+  triggerResumed: (name: string, watched: string) => `Resumed ${visibleLine(name, 64)}. ${watched}`,
   jobDeleted: (name: string) => `Deleted ${visibleLine(name, 64)}.`,
+  /** Who watches for what a job starts on; nobody does from a terminal's command. */
+  watched: {
+    by: (who: string) => `${who} runs the dawgs' work now, and watches for it.`,
+    none: "It is watched while dawg-code is open, even with no window.",
+    onBattery:
+      'The Mac runs on battery, and "Pause on battery" is on in dawg-code: it is watched once the Mac is plugged in.',
+    paused: (name: string) =>
+      `${visibleLine(name, 64)} is paused: it is watched once you resume it.`,
+    allPaused: "All dawgs are paused: it is watched once you resume them.",
+    settings: (file: string) => `It is watched once you mend ${visibleLine(file, 4096)}.`,
+  },
+  /** What starts it, whole, as the app's Jobs shows it: what it is, then its lines. */
+  event: (event: DawgTrigger): { label: string; lines: string[] } => {
+    switch (event.kind) {
+      case "folder":
+        return { label: "The folder it watches", lines: [visibleLine(event.path)] };
+      case "command":
+        return {
+          label: "The command it keeps running",
+          lines: visibleText(event.command).split("\n"),
+        };
+      case "pull-request":
+        return {
+          label: "The pull request it looks at",
+          lines: [
+            visibleLine(`${event.host}/${event.owner}/${event.name}, pull request ${event.number}`),
+          ],
+        };
+    }
+  },
+  startedByItself: (time: string | null) =>
+    time === null ? "Has not started by itself yet" : `Last started by itself at ${time}`,
   jobLeft: (name: string, runId: string) => `Left a run of ${visibleLine(name, 64)}, as ${runId}.`,
   stillWaits: (name: string) =>
     `A run of it waits in the inbox and could not be taken out, since dawg-code is at work for ${name}: it runs once more.`,

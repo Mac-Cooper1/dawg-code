@@ -130,6 +130,11 @@ export class FolderWatch {
     this.#watcher.close();
   }
 
+  /** The dawg's own runs may change files here. */
+  get mayBeOwn(): boolean {
+    return this.#o.ownWrites;
+  }
+
   /** The system does not watch it, or stopped: nothing more will be heard. */
   get failed(): boolean {
     return this.#failed;

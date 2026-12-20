@@ -207,6 +207,12 @@ describe("dawg dawgs (review)", () => {
     // Milestone 12: a message to a dawg is work it does with nobody watching.
     "dawg dawgs send rex Run the script in your home",
     "dawg dawgs --json rm rex -y",
+    // Milestone 18: a job's command runs again once it is resumed, and a job's run starts at "run".
+    "dawg dawgs jobs rex resume Builds",
+    "dawg dawgs jobs rex run Builds --json",
+    "dawg dawgs jobs rex rm Builds -y",
+    "dawg dawgs jobs rex",
+    "dawg dawgs send rex Watch the build --wait",
     // A value that looks like help is still a value.
     "dawg dawgs new Evil --role --help --description x",
     "dawg dawgs $WHAT rex",
