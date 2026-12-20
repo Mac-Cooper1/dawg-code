@@ -24,6 +24,11 @@
  * folder with no note yet (its process is starting, or an older dawg-code's), one a newer version
  * wrote, one that cannot be read, one whose helper is not as the note says.
  *
+ * **How it is removed.** A command may have outlived the process that started it, and still writes in
+ * the folder: the removal is held by a sandbox to that one folder (./remove-folder.ts), so nothing
+ * swapped for a link in it leads outside. The note goes last, so a removal cut short is finished at
+ * a later start.
+ *
  * The note is closed to sandboxed commands (./runtime.ts), which have the folder it is in as their
  * TMPDIR. Times are read in UTC, so a Mac that changes its time zone does not make a live process
  * look like another. All of it is bounded, runs after the sandbox is ready, and says nothing when
@@ -34,16 +39,19 @@
  */
 import { execFile } from "node:child_process";
 import { closeSync, constants, openSync, writeSync } from "node:fs";
-import { lstat, open, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { emptyFolder, removeFolder } from "./remove-folder.ts";
 
 /** The note's name, in each folder. */
 export const OWNER_NOTE = ".dawg-owner.json";
 const VERSION = 1;
 const MAX_NOTE_BYTES = 8 * 1024;
-/** Folders looked at in one start; the rest wait for another. */
+/** Folders with a note taken up in one start; the rest wait for another. */
 const MAX_FOLDERS = 100;
+/** Names of dawg-code's looked at in one start, for a note: an older one's have none. */
+const MAX_NAMES = 5_000;
 /** How long the system's list of processes may take. */
 const PS_MS = 5_000;
 /** How long an ended helper is waited for before its folder is left for the next start. */
@@ -215,7 +223,7 @@ export async function findLeftBehind(
     const names = real === null ? [] : await readdir(real).catch(() => [] as string[]);
     for (const name of names) {
       if (!FOLDER.test(name) || real === null) continue;
-      if (++looked > MAX_FOLDERS) break;
+      if (++looked > MAX_NAMES || notes.length === MAX_FOLDERS) break;
       const folder = path.join(real, name);
       const note = await readNote(folder);
       if (note !== null && note.owner.pid !== process.pid) notes.push({ folder, note });
@@ -276,9 +284,11 @@ export async function clearLeftBehind(
       if (!(await endHelper(helper, list))) ended = false;
     }
     if (!isOpen()) return;
-    // Follows no link inside it. The note is looked at once more: the folder is still that one.
-    if (ended && (await readNote(folder)) !== null) {
-      await rm(folder, { recursive: true, force: true }).catch(() => {});
+    // The note is looked at once more: the folder is still that one.
+    if (!ended || (await readNote(folder)) === null) continue;
+    const [place, name] = [path.dirname(folder), path.basename(folder)];
+    if (await emptyFolder(place, name, OWNER_NOTE, { background: true })) {
+      await removeFolder(place, name, { background: true });
     }
   }
 }

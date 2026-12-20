@@ -25,7 +25,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createStateBag, createTestToolContext } from "../testing/context.ts";
 import { createBashTool } from "../tools/bash/bash.ts";
 import { type SwapRace, swapRace } from "./__fixtures__/swap-race.ts";
-import { removeFolder } from "./remove-folder.ts";
+import { emptyFolder, removeFolder } from "./remove-folder.ts";
 import { SandboxHost } from "./runtime.ts";
 import { SANDBOX_STATE_KEY, SessionSandbox } from "./session.ts";
 
@@ -85,6 +85,17 @@ describe("removeFolder", () => {
     await symlink(outside, path.join(root, "folder", "link"));
     expect(await removeFolder(root, "folder")).toBe(true);
     expect(await readFile(path.join(outside, "file"), "utf8")).toBe("kept");
+  });
+
+  it.skipIf(!onMac)("can empty the folder of all but one file", async () => {
+    const folder = path.join(root, "folder");
+    await mkdir(path.join(folder, "a", "note"), { recursive: true });
+    await writeFile(path.join(folder, "a", "note", "x"), "x");
+    await writeFile(path.join(folder, "note"), "kept");
+    expect(await emptyFolder(root, "folder", "note")).toBe(true);
+    expect(await readdir(folder)).toEqual(["note"]);
+    expect(await readFile(path.join(folder, "note"), "utf8")).toBe("kept");
+    expect(await emptyFolder(root, "folder", "other")).toBe(false);
   });
 
   it.skipIf(!onMac)("removes nothing where a link is on the way to it", async () => {
@@ -170,6 +181,7 @@ describe.skipIf(!onMac)("with something a command left running, on a Mac", () =>
  */
 const PLAIN: Readonly<Record<string, string>> = {
   "sandbox/runtime.ts": "`rmSync`, which opens each folder from the one it is in",
+  "sandbox/socket-folder.ts": "`rmSync`, which opens each folder from the one it is in",
   "sandbox/own-git.ts": "dawg-code's own `bin`, closed to what git starts",
   "tools/bash/bash.ts": "a command with no sandbox, which has the person's rights anyway",
   "dawgs/store.ts": "renamed out of its commands' reach first, or never had any",

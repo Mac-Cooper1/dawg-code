@@ -28,6 +28,7 @@ import { defaultSandboxSettings } from "@dawg/compat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStateBag, createTestToolContext } from "../testing/context.ts";
 import { createBashTool } from "../tools/bash/bash.ts";
+import { swapRace } from "./__fixtures__/swap-race.ts";
 import {
   clearLeftBehind,
   findLeftBehind,
@@ -187,6 +188,70 @@ describe("a start", () => {
     await settleFolders({ ...start, platform: "darwin" });
     expect(await readdir(mine)).toEqual([OWNER_NOTE]);
     expect(existsSync(gone)).toBe(false);
+  });
+});
+
+describe("with many folders of an older dawg-code's, which have no note", () => {
+  it("still finds each that has one", async () => {
+    for (let i = 0; i < 300; i += 1) {
+      await folderNamed(`dawg-sandbox-a${String(i).padStart(5, "0")}`);
+    }
+    for (const name of ["dawg-sandbox-zzzzz1", "dawg-sandbox-zzzzz2"]) {
+      await noteIn(await folderNamed(name), { helpers: [] });
+    }
+    expect((await findLeftBehind([root], listing())).map(({ folder }) => folder).sort()).toEqual([
+      path.join(root, "dawg-sandbox-zzzzz1"),
+      path.join(root, "dawg-sandbox-zzzzz2"),
+    ]);
+  });
+});
+
+describe.skipIf(!onMac)("a command that outlived a killed dawg-code, on a Mac", () => {
+  it("cannot lead the removal outside its folder, which a later start finishes", {
+    timeout: 90_000,
+  }, async () => {
+    const race = swapRace(root);
+    for (let round = 0; round < 8; round += 1) {
+      const folder = await folderNamed(`dawg-sandbox-race0${round}`);
+      await noteIn(folder, { helpers: [] });
+      const note = path.join(folder, OWNER_NOTE);
+      const profile = `(version 1)(allow default)(deny file-write*)(allow file-write* (subpath "${folder}") (literal "/dev/null"))(deny file-write* (literal "${note}"))`;
+      const left = spawn(
+        "/usr/bin/sandbox-exec",
+        ["-p", profile, "/bin/sh", "-c", race.line(`"${folder}"`, round)],
+        { stdio: "ignore" },
+      );
+      await new Promise((resolve) => left.once("close", resolve));
+      expect(existsSync(path.join(folder, "ready"))).toBe(true);
+      const found = await findLeftBehind([root], listing());
+      expect(found.map((one) => one.folder)).toContain(folder);
+      await clearLeftBehind(found);
+      expect(race.lost(), `round ${round}`).toBe(0);
+      // What was left of it, if anything, still has its note.
+      if (existsSync(folder)) expect(existsSync(note)).toBe(true);
+    }
+    // Once nothing writes there any more, all of it goes.
+    await vi.waitFor(async () => {
+      await clearLeftBehind(await findLeftBehind([root], listing()));
+      expect((await readdir(root)).filter((name) => name.startsWith("dawg-"))).toEqual([]);
+    }, 20_000);
+    expect(race.lost()).toBe(0);
+  });
+
+  it("keeps the note until the rest is gone", async () => {
+    const folder = await folderNamed("dawg-sandbox-abc123");
+    await noteIn(folder, { helpers: [] });
+    const held = path.join(folder, "held");
+    await mkdir(held);
+    await writeFile(path.join(held, "file"), "");
+    await writeFile(path.join(folder, "other"), "");
+    // Something in it cannot go now.
+    await chmod(held, 0o500);
+    await clearLeftBehind(await findLeftBehind([root], listing()));
+    expect((await readdir(folder)).sort()).toEqual([OWNER_NOTE, "held"]);
+    await chmod(held, 0o700);
+    await clearLeftBehind(await findLeftBehind([root], listing()));
+    expect(existsSync(folder)).toBe(false);
   });
 });
 
