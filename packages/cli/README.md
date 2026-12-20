@@ -467,8 +467,8 @@ Milestone 19. Each reads and changes the files the app does, with no engine.
 | --- | --- |
 | `runs <handle>` | What the dawg did with nobody watching, newest first: each run's id, when, how it ended or where it is, and what started it |
 | `log <run>` | One run: its report first, then its transcript as text. Thinking is left out, and a tool's input or result beyond 2,000 characters is cut; `--json` has them whole (`transcript`: `kind`, `time`, `text`, `tool?`, `failed?`) |
-| `jobs <handle>` | Its jobs: id, name, schedule, next run, mode, what it does, its last run |
-| `jobs <handle> pause\|resume\|rm <id>` | Changes one, as the app's Jobs view does. Pausing or deleting takes a run of it out of the inbox before it starts. `rm` asks, or `--yes` |
+| `jobs <handle>` | Its jobs: id, name, schedule, next run, mode, what it does, its last run. One that starts on an event has that in place of its schedule, whole (the folder, every line of the command, or the pull request), who watches for it, and when it last started by itself. This command watches nothing, so in JSON `trigger.watching` is false and `trigger.why` says who does |
+| `jobs <handle> pause\|resume\|rm <id>` | Changes one, as the app's Jobs view does. Pausing or deleting takes a run of it out of the inbox before it starts, and stops the command it watches with, in dawg-code or `dawg dawgs host`, within about a second; resuming starts it there. `rm` asks, or `--yes` |
 | `jobs <handle> run <id>` | Leaves a run of it in the inbox now, as Run now does, and says when it starts |
 | `groups` | Every group chat: its id, name, members and state |
 | `groups show <group>` | Its members and limits, and everything said in it, each message under its member's name |

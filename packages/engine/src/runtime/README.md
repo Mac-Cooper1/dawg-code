@@ -1047,8 +1047,11 @@ event; what is said under Jobs holds for it but for its schedule.
 - **Its run** is told `TRIGGERS.fromEvent`, then gets one message: what happened (`happenedText`, in a
   monitor's fence) as an attached part, then the prompt.
 - **Its own changes:** `triggers.follow` gets every run of a dawg's opened here (the runner's, a
-  handoff's). While one works, and 3 seconds after, a folder the dawg may write tells nothing, and is
-  then walked afresh.
+  handoff's), and a run in another process (a terminal's `send --wait`) is told by who holds the
+  dawg's inbox. While one works, and 3 seconds after, a folder the dawg may write tells nothing, and
+  is then walked afresh.
+- **With no engine** (`../dawgs/desk.ts`) a trigger is listed, paused, resumed, run now and deleted as
+  here, by the one path both use (`../dawgs/every-job.ts`). Whoever hosts reads the file each second.
 - **Stopped** first when the engine closes: `close()` waits for every command to end.
 
 ## Not here

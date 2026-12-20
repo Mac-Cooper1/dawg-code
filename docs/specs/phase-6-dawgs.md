@@ -1289,6 +1289,12 @@ What it settled:
 - **The offer** at the first job stands under a trigger's card too.
 - **A watch command's sandbox** is the dawg's, the protected names by any case and the rest of the sandbox fix included.
 
+**With milestone 19 (2026-12-19),** kept in `cli/dawgs-desk.test.ts`, `dawgs-host.test.ts`, `dawgs-wait.test.ts`, `acp/session.test.ts`, `sdk/dawg-chat.test.ts` and `permissions/dawgs.test.ts`:
+
+- **`dawg dawgs jobs`** lists a trigger with the others, its event in the app's words where a schedule is and whole below it, every line of a command under its own line, and says who watches: dawg-code, `dawg dawgs host`, nobody until one opens, or what holds it (the battery, a pause). The terminal watches nothing itself. `pause`, `resume`, `run` and `rm` take the app's own path (`dawgs/every-job.ts`), so whoever hosts stops or starts the command within about a second.
+- **Nobody but the person makes one** or approves its command: an SDK program's yes and an ACP editor's are never asked for (`onlyThePersonCard`), a run of `send --wait` may ask for no job, and a model's `dawg dawgs jobs`, `resume` included, asks the person every time.
+- **`send --wait`** works on its own message. What an event brings meanwhile waits in the inbox for the host. What the terminal's run changes in a folder is the dawg's own work to the host as well, told by who holds its inbox; a run so short that no look of the host's falls in it is not seen as such.
+
 Left:
 
 - Two dawgs that may both write one folder, each with a trigger on it, can start each other, as a person might want; only each one's limits of a day end it. So can a dawg's watch command that writes into a folder its other trigger watches.
