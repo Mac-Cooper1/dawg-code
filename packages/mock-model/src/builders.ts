@@ -55,6 +55,18 @@ export function dropped(base: ScriptReply = text("partial reply"), afterEvents =
   return withFault(base, { type: "drop", afterEvents });
 }
 
+/**
+ * Holds a reply until `release` is called: `text("Done.", { pacing: held.pacing })`. For a test that
+ * must see something while the model is still at work, on a machine of any speed.
+ */
+export function hold(): { pacing: { holdUntil: Promise<void> }; release(): void } {
+  let release = () => {};
+  const holdUntil = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { pacing: { holdUntil }, release };
+}
+
 /** The given reply, stalled forever after `afterEvents`. */
 export function stalled(base: ScriptReply = text("stalled reply"), afterEvents = 1): ScriptReply {
   return withFault(base, { type: "stall", afterEvents });
