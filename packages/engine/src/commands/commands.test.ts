@@ -233,7 +233,9 @@ describe("built-in commands", () => {
     await mkdir(extra);
     expect(await outputOf(session, "add-dir", `"${extra}"`)).toContain(extra);
     expect(session.additionalDirectories).toEqual([extra]);
-    await commandError(run(session, "add-dir", path.join(s.root, "missing")));
+    const missing = path.join(s.root, "missing");
+    const refused = await commandError(run(session, "add-dir", `"${missing}"`));
+    expect(refused.message).toBe(`${missing} is not a directory.`);
     await commandError(run(session, "add-dir"));
   });
 

@@ -216,19 +216,60 @@ for await (const message of query({
 `continue: true` reopens the latest session in `cwd` (or starts one). With `forkSession: true`,
 `resume` or `continue` work in a copy, and the original stays as it was.
 
-A dawg's rules, grants and mode are the person's to change. In its chat, or for an ask from a
-teammate's run, `canUseTool` gets no `suggestions`, and an allow is for that call alone:
-`updatedPermissions` (a rule to save, `setMode`) is not taken, a plan's approval included, with a line
-on `stderr`. A card only the person answers (a dawg it suggests or a change to itself, a first
-handoff, a job, a workflow's step to a dawg) never reaches `canUseTool`: it is refused at once, the model is
-told that the person was not asked and where they can answer, and the turn goes on.
+A chat with a dawg is resumed by its id too, and is that dawg's whatever the query says: see
+[Talking with a dawg](#talking-with-a-dawg). `continue` never picks one unless `dawg.handle` names its
+dawg. A query that would start a session in a dawg's folder, or name one in `additionalDirectories`,
+throws: git there would run what the dawg wrote, as you.
 
-Phase 6: a chat with a dawg is never picked by `continue`. Resumed by its id it is that dawg's,
-with the dawg's instructions in place of `systemPrompt` (a line on `stderr` says so); `tools` and
-`skills` can leave some of the dawg's out, and `mcpServers`, `agents` and `outputFormat` are refused.
-It works in its own home: `additionalDirectories` is left out, with a line on `stderr`, since a dawg
-gets a folder only as a grant. A query that would start a session in a dawg's folder, or name one in
-`additionalDirectories`, throws: git there would run what the dawg wrote, as you.
+## Talking with a dawg
+
+```ts
+import { listDawgs, query } from "@dawg/sdk";
+
+for (const dawg of await listDawgs()) {
+  console.log(`@${dawg.handle}: ${dawg.name}, ${dawg.role}, ${dawg.state}`);
+}
+
+for await (const message of query({
+  prompt: "Which of our dependencies have updates?",
+  options: { dawg: { handle: "rex" } },
+})) {
+  if (message.type === "result" && message.subtype === "success") {
+    console.log(message.result);
+    console.log(`Go on with: resume: "${message.session_id}"`);
+  }
+}
+```
+
+A dawg is a long-lived helper with a role, instructions, a memory and a folder of its own (Phase 6).
+The person makes and changes dawgs, in the app or with `dawg dawgs`; a program lists them and talks
+with them. Making or deleting one, and group chats, are not in the library.
+
+- `listDawgs()` gives each dawg's `id`, `name`, `handle`, `role`, `description` and `state`, in the
+  order they were made, from the files in the data folder: no engine starts and nothing changes. A dawg
+  whose record cannot be read is left out. `listDawgs({ env })` looks where that environment's
+  `DAWG_HOME` (or `HOME`) says, as a query with the same `env` does.
+- `dawg.handle` (`"rex"`, `"@rex"` or the id) runs the query in a new chat of that dawg. With `resume`
+  it is the chat of that id, which must be the dawg's; with `continue`, its latest chat that is not
+  archived, or a new one; with `forkSession` too, a copy of either. The dawg remembers across chats as
+  it does anywhere.
+- **The dawg's own setup holds.** It works in its own home, under its own instructions, grants and
+  rules, in its sandbox. `mcpServers`, `strictMcpConfig`, `agents` and `outputFormat` are refused.
+  `systemPrompt`, `additionalDirectories`, `allowedTools` (and allow rules in `settings`) and
+  `dawg.approveProjectCode` are left out, each with a line on `stderr`. `tools`, `skills`,
+  `disallowedTools` and hooks can only take away.
+- **The mode is this session's alone.** `permissionMode` and `setPermissionMode()` can make the chat
+  stricter than the dawg is; the dawg's own mode, and its other chats, stay as they are. A looser one
+  keeps the dawg's, with a line on `stderr`; the init message's `permissionMode` is the one it has.
+- **Who answers.** `canUseTool` answers the dawg's ordinary asks, and those of a teammate it hands work
+  to, each for that call alone: it gets no `suggestions`, and `updatedPermissions` (a rule to save,
+  `setMode`) is not taken, with a line on `stderr`. A yes to a plan ends the plan in this session; where
+  the dawg's own mode is plan, for that turn. A card only the person answers (a dawg it suggests or a
+  change to itself, a first handoff, a job, a workflow's step to a dawg) never reaches `canUseTool`: it
+  is refused at once, the model is told that the person was not asked and where they can answer, and
+  the turn goes on.
+
+All of this holds the same for a dawg's chat resumed by its id without `dawg.handle`.
 
 ## Structured output
 
@@ -350,6 +391,7 @@ Under `options.dawg`:
 
 | Option | What it does |
 | --- | --- |
+| `handle` | Talk with this dawg: see [Talking with a dawg](#talking-with-a-dawg). |
 | `endpoint` | An OpenAI-compatible root, such as `http://127.0.0.1:8080/v1`. Default `DAWG_ENDPOINT` from `env`. Give this, `DAWG_ENDPOINT` or `modelFile`. |
 | `apiKey` | The endpoint's key. Default `DAWG_API_KEY` from `env`. It and `DAWG_SEARCH_API_KEY` reach the engine on a private channel, never in its environment, so commands the agent runs cannot read them (not even with `ps -E`). |
 | `modelFile` | A GGUF file to run with the bundled runtime instead of an endpoint. |

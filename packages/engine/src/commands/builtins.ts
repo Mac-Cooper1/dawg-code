@@ -489,8 +489,10 @@ const addDir: SlashCommand = {
     try {
       dirs = await ctx.session.addDirectory(target, { source: "slash_command" });
     } catch (error) {
+      // Phase 6, milestone 19: in the engine's own words: no such folder, or, in a dawg's chat, how
+      // to give one as a grant.
       if (error instanceof RuntimeError && error.code === "InvalidState") {
-        throw new CommandError(ctx.name, `${target} is not a directory.`);
+        throw new CommandError(ctx.name, error.message);
       }
       throw error;
     }

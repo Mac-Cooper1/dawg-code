@@ -18,7 +18,8 @@ import {
   giveGrant,
   takeGrant,
 } from "@dawg/engine";
-import { type DawgGrant, type DawgGrants, visibleLine } from "@dawg/protocol";
+import { type DawgGrant, type DawgGrants, visibleLine, visibleText } from "@dawg/protocol";
+import { jsonText } from "./dawgs.ts";
 import { resolvePaths } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
 import type { Io } from "./io.ts";
@@ -127,8 +128,8 @@ export async function runDawgsGrant(
       const grants = Confinement.of(found.dawg.record, places).grants();
       io.stdout.write(
         parsed.json
-          ? `${JSON.stringify(grants)}\n`
-          : `${lines(name, grants, handles).join("\n")}\n`,
+          ? `${jsonText(grants, 0)}\n`
+          : visibleText(`${lines(name, grants, handles).join("\n")}\n`),
       );
       return EXIT.ok;
     }
@@ -138,7 +139,7 @@ export async function runDawgsGrant(
         : await takeGrant(store, id, parsed.grant);
     const grants = Confinement.of(dawg.record, places).grants();
     if (parsed.json) {
-      io.stdout.write(`${JSON.stringify(grants)}\n`);
+      io.stdout.write(`${jsonText(grants, 0)}\n`);
       return EXIT.ok;
     }
     const grant = parsed.grant;
@@ -157,7 +158,8 @@ export async function runDawgsGrant(
             : grant.kind === "dawg"
               ? GRANTS.dawgGranted(name, teammate)
               : GRANTS.serverRunsAsYou(grant.server, name);
-    io.stdout.write(`${said}\n${lines(name, grants, handles).join("\n")}\n`);
+    // Milestone 19: a folder's name may hold anything a disk takes.
+    io.stdout.write(visibleText(`${said}\n${lines(name, grants, handles).join("\n")}\n`));
     return EXIT.ok;
   } catch (error) {
     if (error instanceof UsageError) {

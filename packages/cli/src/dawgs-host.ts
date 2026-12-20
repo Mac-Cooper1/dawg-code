@@ -130,6 +130,17 @@ export function pmsetOnBattery(): Promise<boolean | null> {
   });
 }
 
+/**
+ * Milestone 19: whether "Pause on battery" holds back now what would start by itself, as the app and
+ * `dawg dawgs host` judge it: for a command that says when a message starts.
+ */
+export async function heldOnBattery(
+  dawgHome: string,
+  onBattery: () => Promise<boolean | null> = pmsetOnBattery,
+): Promise<boolean> {
+  return (await pauseOnBattery(dawgHome)) && (await onBattery().catch(() => null)) === true;
+}
+
 /** What `pmset -g ps` says the power comes from. */
 export function powerSource(output: string): boolean | null {
   const from = /drawing from '([^']+)'/.exec(output)?.[1];

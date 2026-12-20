@@ -36,7 +36,9 @@ import {
   type SessionStatus,
   type ToolInputDelta,
   type Usage,
+  writtenDawgHandle,
 } from "@dawg/protocol";
+import { chatChoice, dawgNamed, notForADawg } from "./dawgs.ts";
 import { elicitationAnswer, elicitationRequest } from "./elicitation.ts";
 import { type EngineProcess, type EngineSettings, startEngineProcess } from "./engine-process.ts";
 import {
@@ -342,7 +344,25 @@ class DawgQuery implements Query {
       );
     }
     await this.#mustBeOpen();
-    await this.#request("session.setMode", { sessionId: this.#session(), mode });
+    if (this.#dawgChat) await this.#dawgMode(mode);
+    else await this.#request("session.setMode", { sessionId: this.#session(), mode });
+  }
+
+  /**
+   * Phase 6, milestone 19: a mode for a dawg's chat is this session's alone. The dawg's own, which
+   * only the person changes, still bounds it: a looser one is not taken, and that is said.
+   */
+  async #dawgMode(asked: PermissionMode): Promise<void> {
+    const { mode } = await this.#request("session.setMode", {
+      sessionId: this.#session(),
+      mode: asked,
+      forSession: true,
+    });
+    this.#mode = mode;
+    if (mode === asked) return;
+    this.#log(
+      `A dawg's mode is the person's to loosen: ${asked} is not stricter than the dawg's own, so this chat works in ${mode} mode.`,
+    );
   }
 
   async setModel(model?: string): Promise<void> {
@@ -799,9 +819,10 @@ class DawgQuery implements Query {
     // Round 7 follow-up: the engine compiles the schema and refuses one it cannot use.
     if (options.outputFormat !== undefined) shared.outputFormat = options.outputFormat;
     const approve = options.dawg?.approveProjectCode === true;
+    const handle = options.dawg?.handle;
     // Approved before a new session opens, so its SessionStart hooks run too; a resumed
     // session's project is only known once it is open.
-    if (approve && options.resume === undefined) await this.#approve(cwd);
+    if (approve && options.resume === undefined && handle === undefined) await this.#approve(cwd);
 
     const extra = this.#querySettings;
     const model = options.model ?? extra?.model ?? undefined;
@@ -824,7 +845,10 @@ class DawgQuery implements Query {
 
     let snapshot: SessionSnapshot;
     let resumed = true;
-    if (engine.forked !== null) {
+    if (handle !== undefined) {
+      // Phase 6, milestone 19: a chat of the dawg named, which takes what the person set up.
+      snapshot = await this.#openDawg(client, handle);
+    } else if (engine.forked !== null) {
       snapshot = await resume(engine.forked);
     } else if (options.resume !== undefined) {
       snapshot = await resume(options.resume);
@@ -843,8 +867,16 @@ class DawgQuery implements Query {
     }
     this.#adopt(snapshot);
     const id = snapshot.session.id;
-    if (approve && options.resume !== undefined) await this.#approve(snapshot.session.projectDir);
     const ownFolders = snapshot.session.dawg !== undefined;
+    if (approve && ownFolders) {
+      // Phase 6, milestone 19: what is in a dawg's home may be its own writing: only the person
+      // approves code there, in the app or in a chat at a terminal.
+      this.#log(
+        "This is a chat with a dawg, and only you approve the code in its home: dawg.approveProjectCode is left out.",
+      );
+    } else if (approve && options.resume !== undefined) {
+      await this.#approve(snapshot.session.projectDir);
+    }
     if (resumed) {
       if (model !== undefined && model !== snapshot.session.model) {
         const switched = await client.request("session.setModel", { sessionId: id, model });
@@ -857,13 +889,15 @@ class DawgQuery implements Query {
       // The query's mode wins over the saved one: the option's, else the settings option's
       // (round 8 review fix; a bypass mode from either needed the switch, see #run_).
       const asked = options.permissionMode ?? extra?.mode ?? undefined;
+      // Phase 6, milestone 19: for a dawg's chat, this session's alone, within the dawg's own.
+      if (ownFolders && asked !== undefined) await this.#dawgMode(asked);
       const wanted =
         asked ??
         (snapshot.session.mode === "bypassPermissions" &&
         options.allowDangerouslySkipPermissions !== true
           ? "default"
           : undefined);
-      if (wanted !== undefined && wanted !== snapshot.session.mode) {
+      if (!ownFolders && wanted !== undefined && wanted !== snapshot.session.mode) {
         const { mode } = await client.request("session.setMode", { sessionId: id, mode: wanted });
         this.#mode = mode;
         if (asked === undefined) {
@@ -875,7 +909,7 @@ class DawgQuery implements Query {
       // Phase 6: a chat with a dawg is always that dawg's.
       if (options.systemPrompt !== undefined && snapshot.session.dawg !== undefined) {
         this.#log(
-          "The resumed session is a chat with a dawg, whose own instructions take the place of systemPrompt.",
+          "This is a chat with a dawg, whose own instructions take the place of systemPrompt.",
         );
       }
       if (options.systemPrompt !== undefined && snapshot.session.agent != null) {
@@ -886,7 +920,14 @@ class DawgQuery implements Query {
       // Phase 6: nor does it get a folder but by the person's grant. It opens without these.
       if (ownFolders && folders.length > 0) {
         this.#log(
-          "The resumed session is a chat with a dawg, which gets a folder only as a grant from you: additionalDirectories is left out.",
+          "This is a chat with a dawg, which gets a folder only as a grant from you: additionalDirectories is left out.",
+        );
+      }
+      // Milestone 19: nor an allow rule. The engine sets them aside (dawgs/settings.ts); what the
+      // query denies holds.
+      if (ownFolders && [...(options.allowedTools ?? []), ...(extra?.allow ?? [])].length > 0) {
+        this.#log(
+          "This is a chat with a dawg, whose rules only you change: allowedTools is left out. canUseTool can answer what it asks.",
         );
       }
       // Round 9 review: a folder the session already has is sent too. /add-dir makes it the
@@ -910,6 +951,28 @@ class DawgQuery implements Query {
       ...(ownFolders ? [] : folders),
     ]);
     return snapshot;
+  }
+
+  /**
+   * Phase 6, milestone 19: a chat of the dawg `options.dawg.handle` names: a new one, the one
+   * `resume` names (which must be this dawg's), or with `continue` its latest. `forkSession` goes on
+   * in a copy of the last two. It is opened as the app opens one, so nothing of the query's is in it.
+   */
+  async #openDawg(client: EngineProcess["client"], handle: string): Promise<SessionSnapshot> {
+    const { resume, forkSession } = this.#options;
+    const { dawgs, unreadable } = await client.request("dawg.list", {});
+    const broken = unreadable.find((one) => one.handle === writtenDawgHandle(handle));
+    if (broken !== undefined) throw new Error(broken.message);
+    const dawgId = dawgNamed(handle, dawgs).id;
+    const { chats } = await client.request("dawg.chats", { dawgId, includeArchived: true });
+    const chat = chatChoice({ resume, continue: this.#options.continue }, chats);
+    // Only a chat the dawg has is copied: opening one of another's is refused in the engine's words.
+    const copied =
+      chat.kind === "saved" ? chats.find(({ id }) => id === chat.sessionId) : undefined;
+    if (forkSession === true && copied !== undefined) {
+      return client.request("session.fork", { sessionId: copied.id });
+    }
+    return client.request("dawg.openChat", { dawgId, chat });
   }
 
   /** `dawg.approveProjectCode`: consent to the project's code as it is now, as the CLI's flag does. */
@@ -1336,7 +1399,7 @@ class DawgQuery implements Query {
         break;
       case "hook.skipped":
         this.#log(
-          `Hooks in ${event.payload.sources.map((s) => s.path).join(", ")} were not run: they wait for approval. Set dawg.approveProjectCode to approve the project's code.`,
+          `Hooks in ${event.payload.sources.map((s) => s.path).join(", ")} were not run: they wait for approval. ${this.#dawgChat ? "Only you give it for a dawg's home, in the dawg-code app or with `dawg dawgs chat` at a terminal." : "Set dawg.approveProjectCode to approve the project's code."}`,
         );
         break;
     }
@@ -1702,13 +1765,19 @@ class DawgQuery implements Query {
       response = { decision: "reject", ...(result.message ? { message: result.message } : {}) };
     } else {
       // Phase 6: an approval naming a mode would set the dawg's for every chat: it only ends the plan.
+      // Milestone 19: here alone, and where the dawg's own mode is plan, for this turn.
+      const once = this.#dawgChat || ask.askedBy !== undefined;
       const { mode, note } = permissionAnswer(
         result,
         this.#options.allowDangerouslySkipPermissions === true,
-        this.#dawgChat || ask.askedBy !== undefined,
+        once,
       );
       if (note !== null) this.#log(note);
-      response = { decision: "approve", ...(mode === null ? {} : { mode }) };
+      response = {
+        decision: "approve",
+        ...(mode === null ? {} : { mode }),
+        ...(once ? { once: true } : {}),
+      };
     }
     await this.#answer(controller, () =>
       this.#request("plan.respond", {
@@ -2036,6 +2105,19 @@ function checkOptions(prompt: unknown, options: Options): string[] {
   ) {
     fail('outputFormat is { type: "json_schema", schema: <a JSON Schema object> }.');
   }
+  // Phase 6, milestone 19: a chat with a dawg has the dawg's own setup.
+  const handle = options.dawg?.handle as unknown;
+  if (handle !== undefined) {
+    if (typeof handle !== "string" || handle.trim() === "") {
+      fail("dawg.handle is a dawg's handle, such as rex (listDawgs() lists them).");
+    }
+    const refused = notForADawg(options as Record<string, unknown>);
+    if (refused.length > 0) {
+      fail(
+        `a chat with a dawg (dawg.handle) works with the dawg's own MCP servers, subagents and answers: leave out ${refused.join(", ")}.`,
+      );
+    }
+  }
   const context = options.dawg?.contextSize;
   if (context !== undefined && (!Number.isInteger(context) || context < 1)) {
     fail("dawg.contextSize is a whole number of tokens.");
@@ -2101,7 +2183,12 @@ function engineSettings(
   } else if (system?.type === "preset" && system.append !== undefined && system.append !== "") {
     settings.systemPrompt = { append: system.append };
   }
-  if (options.forkSession === true && (options.resume !== undefined || options.continue === true)) {
+  // Phase 6, milestone 19: a dawg's chat is copied once its dawg is known (`#openDawg`).
+  if (
+    options.forkSession === true &&
+    dawg.handle === undefined &&
+    (options.resume !== undefined || options.continue === true)
+  ) {
     settings.fork = { sessionId: options.resume ?? null, cwd };
   }
   return settings;

@@ -5,7 +5,8 @@
  *
  *   <id>/inbox/
  *     <sent, 15 digits>-<run id>.json   a message: { v, id, cause, message, sentAt, from }
- *     <run id>.started.json             the run's session, once it has one: { v, sessionId, ... }
+ *     <run id>.started.json             the run's session, once it has one: { v, sessionId, ... }, and
+ *                                       the token of the `run.lock` it is worked on under (`by`)
  *     run.lock                          held by the one process that runs this dawg's messages
  *
  * - **One process, one run at a time.** A process runs a dawg's messages only while it holds
@@ -66,6 +67,8 @@ const MAX_STARTED_BYTES = 16 * 1024;
 /** More files than the inbox ever holds are not all looked at. */
 const MAX_NAMES = DAWG_RUN_LIMITS.inboxMessages * 4;
 const MESSAGE_FILE = /^(\d{15})-(r-[0-9a-z]{12})\.json$/;
+/** Milestone 19: how often a new holder of the inbox is looked at for the message it took. */
+const TAKE_BACK_LOOKS = 100;
 const STARTED_FILE = /^(r-[0-9a-z]{12})\.started\.json$/;
 const ID_CHARACTERS = "0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -146,6 +149,16 @@ const StartedSchema = z.object({
   startedAt: time,
   /** Its work so far, kept each time it waits on the person, so a restart loses none of it. */
   workMs: z.number().int().nonnegative().max(8.64e15),
+  /**
+   * Milestone 19 (second look): the token of the inbox's lock it is worked on under, so whoever
+   * reads the inbox knows which of its runs the lock's holder is at: another may wait there since
+   * its process went. Absent from an older dawg-code, which tells nothing.
+   */
+  by: z
+    .string()
+    .regex(/^[\w-]{1,64}$/)
+    .optional()
+    .catch(undefined),
 });
 
 /** A message waiting in an inbox: the run it becomes, and its words. */
@@ -276,16 +289,19 @@ export class DawgInbox {
   /**
    * Review: who holds the inbox, when a live process other than this one does, and its lock's path,
    * for the person to remove when no such process runs (its process id reused, or the Mac renamed).
-   * Null when nobody, or this process, holds it. Never throws.
+   * Null when nobody, or this process, holds it. `token`: what the run it is at names (`by`). Never
+   * throws.
    */
-  async holder(dawgId: string): Promise<{ pid: number; host: string; lock: string } | null> {
+  async holder(
+    dawgId: string,
+  ): Promise<{ pid: number; host: string; lock: string; token: string } | null> {
     const folder = this.#own(dawgId);
     if (folder === null) return null;
     const lock = path.join(folder, RUN_LOCK);
     const read = await readLockFile(lock).catch(() => null);
     if (read?.kind !== "held" || !isHolderLive(read.info)) return null;
     if (read.info.pid === process.pid && read.info.hostname === hostname()) return null;
-    return { pid: read.info.pid, host: read.info.hostname, lock };
+    return { pid: read.info.pid, host: read.info.hostname, lock, token: read.info.token };
   }
 
   /** The session a message's run has, when it has started. Never throws. */
@@ -302,11 +318,19 @@ export class DawgInbox {
     }
   }
 
-  /** Says which session a message's run has, and its work so far. Only its inbox's holder calls. */
-  async markStarted(dawgId: string, runId: string, started: Omit<StartedRun, "v">): Promise<void> {
+  /**
+   * Says which session a message's run has, its work so far, and that whoever has the inbox's lock
+   * is at work on it. Only its inbox's holder calls, when it starts a run and when it carries one on.
+   */
+  async markStarted(
+    dawgId: string,
+    runId: string,
+    started: Omit<StartedRun, "v" | "by">,
+  ): Promise<void> {
     const folder = this.#own(dawgId);
     if (folder === null) return;
-    const body: StartedRun = { v: VERSION, ...started };
+    const by = await this.#token(folder);
+    const body: StartedRun = { v: VERSION, ...started, ...(by === null ? {} : { by }) };
     await replaceFile(path.join(folder, `${runId}.started.json`), `${JSON.stringify(body)}\n`);
   }
 
@@ -336,6 +360,63 @@ export class DawgInbox {
         await rm(path.join(folder, n), { force: true }).catch(() => {});
       }
     }
+  }
+
+  /**
+   * Milestone 19 (review): its sender takes a message back before anybody runs it.
+   * - `taken`: it is out of the inbox, and nobody runs it.
+   * - `started`: somebody has it, or it has gone already.
+   * - `unsure`: whoever holds the inbox may be starting it; ask again in a moment.
+   * Under the inbox's lock where that is free. While another process is at work there on a message
+   * of its own, the file goes without it: the lock is looked at before and after, so nobody else
+   * had the inbox in between, or it is waited for to show which message it took. Never throws.
+   */
+  async takeBack(dawgId: string, runId: string): Promise<"taken" | "started" | "unsure"> {
+    const folder = this.#own(dawgId);
+    if (folder === null) return "started";
+    const message = async () => (await this.waiting(dawgId)).find(({ id }) => id === runId);
+    const hold = await this.hold(dawgId).catch(() => null);
+    if (hold !== null) {
+      try {
+        const found = await message();
+        if (found === undefined || (await this.started(dawgId, runId)) !== null) return "started";
+        await this.done(dawgId, found);
+        return "taken";
+      } finally {
+        await hold.release();
+      }
+    }
+    const before = await this.#token(folder);
+    const found = await message();
+    if (found === undefined || (await this.started(dawgId, runId)) !== null) return "started";
+    // Not told yet which message the holder is at: it may be this one.
+    if (before === null || !(await this.#atAnother(dawgId, runId, before))) return "unsure";
+    const name = `${String(found.sentAt).padStart(15, "0")}-${found.id}.json`;
+    await rm(path.join(folder, name), { force: true }).catch(() => {});
+    for (let i = 0; i < TAKE_BACK_LOOKS; i += 1) {
+      if ((await this.started(dawgId, runId)) !== null) return "started";
+      const now = await this.#token(folder);
+      if (now === before || now === null || (await this.#atAnother(dawgId, runId, now))) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return "taken";
+  }
+
+  /**
+   * Whether the holder of the inbox's lock (`token`) is at work on another message than this one.
+   * Second look: one that started under an earlier lock, and waits since, says nothing of it.
+   */
+  async #atAnother(dawgId: string, runId: string, token: string): Promise<boolean> {
+    for (const { id } of await this.waiting(dawgId)) {
+      if (id !== runId && (await this.started(dawgId, id))?.by === token) return true;
+    }
+    return false;
+  }
+
+  /** The token of the inbox's lock, whoever holds it; null when there is none. Never throws. */
+  async #token(folder: string): Promise<string | null> {
+    const read = await readLockFile(path.join(folder, RUN_LOCK)).catch(() => null);
+    return read?.kind === "held" ? read.info.token : null;
   }
 
   /** The inbox folder, when the dawg's folder and it are their own; null otherwise. */

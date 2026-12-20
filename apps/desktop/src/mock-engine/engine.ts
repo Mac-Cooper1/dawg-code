@@ -599,7 +599,8 @@ class Engine implements MockEngine {
         // Round 9: refused where the mock project has no sandbox (auto-mode.ts).
         if (params.mode === "auto") this.#assertAutoMode(session.settings.projectDir);
         // Phase 6: a chat's mode is its dawg's, and so every chat's with it (dawg-chats.ts).
-        if (session.settings.dawg !== undefined) {
+        // Milestone 19: a program's is its session's alone, which the app never asks for.
+        if (session.settings.dawg !== undefined && params.forSession !== true) {
           this.#dawgChats.setMode(session.settings.dawg.id, params.mode);
         }
         if (params.mode !== session.settings.mode)

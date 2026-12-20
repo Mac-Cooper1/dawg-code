@@ -497,6 +497,10 @@ export function createEngineHost(
 
     "session.setMode": async (params) => {
       const runtime = await requireOpen(params.sessionId);
+      // Phase 6, milestone 19: a program's mode for a dawg's chat is that session's alone.
+      if (params.forSession === true && runtime.dawg !== null) {
+        return { mode: runtime.takeOwnMode(params.mode) };
+      }
       return { mode: await engine.setMode(runtime, params.mode) };
     },
 

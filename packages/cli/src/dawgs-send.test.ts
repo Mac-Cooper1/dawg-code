@@ -53,7 +53,7 @@ describe("dawg dawgs send", () => {
     await store.update(id, { paused: true });
     const paused = await h.run(["dawgs", "send", "rex", "Later."]);
     expect(paused.stdout).toContain("Rex is paused: it runs once you resume it.");
-    for (const args of [["rex"], ["nobody", "Hi."], ["rex", "--wait", "Hi."], ["rex", "   "]]) {
+    for (const args of [["rex"], ["nobody", "Hi."], ["rex", "--wake", "Hi."], ["rex", "   "]]) {
       const out = await h.run(["dawgs", "send", ...args]);
       expect(out.code, args.join(" ")).toBe(EXIT.usage);
     }

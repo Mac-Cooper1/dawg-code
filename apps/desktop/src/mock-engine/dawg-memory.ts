@@ -23,6 +23,7 @@ import {
   RpcError,
 } from "@dawg/protocol";
 import type { MockTeamName } from "./dawg-team.ts";
+import { earlierToday } from "./earlier-today.ts";
 import { IDLE, WORKING } from "./generate.ts";
 import { type Step, scaledDelay } from "./player.ts";
 import type { MockSession } from "./session.ts";
@@ -400,7 +401,7 @@ export class MockDawgMemory {
       before: REX_INDEX,
       after: withPast,
       chat: { sessionId: "chat-rex-main", title: "Notes for 0.9" },
-      time: now - 5 * 60_000,
+      time: earlierToday(now, 5 * 60_000),
     });
     rex.days.set(
       localDay(now),

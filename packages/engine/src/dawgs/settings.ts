@@ -75,18 +75,22 @@ export async function loadDawgSettings(input: {
   const specs = settingsFilePaths(input.cwd, input.homeDir, input.home);
   const stamp = await settingsStamp(specs.map((spec) => spec.path));
   const parsed = await Promise.all(specs.map((spec) => readSettingsFile(spec.path, spec.origin)));
+  // Milestone 19: nor does whoever opens the session (a program's `allowedTools`, a flag) give the
+  // dawg an allow rule: its rules are the person's own and its record's. What they deny holds.
+  const { allowedTools = [], ...flags } = input.flags ?? {};
   const person = specs.flatMap((spec, i) => (spec.source === "user" ? [i] : []));
   const base = mergeSettings({
     projectDir: input.cwd,
     localDir: input.home,
     homeDir: input.homeDir,
-    flags: input.flags ?? {},
+    flags,
     specs: person.map((i) => specs[i] as (typeof specs)[number]),
     parsed: person.map((i) => parsed[i] as (typeof parsed)[number]),
   });
   const ask: PermissionRule[] = [...base.permissions.ask];
   const deny: PermissionRule[] = [...base.permissions.deny];
   const setAside: string[] = [];
+  if (allowedTools.some((rule) => rule.trim() !== "")) setAside.push(GRANTS.toolsAllowed);
   specs.forEach((spec, i) => {
     const read = parsed[i];
     if (spec.source === "user" || read === undefined || !read.exists) return;

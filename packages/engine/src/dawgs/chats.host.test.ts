@@ -110,6 +110,11 @@ describe("dawg.openChat and dawg.chats", () => {
       code: ErrorCodes.SessionNotFound,
       message: "Rex has no chat none.",
     });
+    // Milestone 19: /add-dir says how to give the folder, not that it is none.
+    const folder = { sessionId, name: "add-dir", args: "/" };
+    expect((await refusal(client.request("session.command", folder))).message).toBe(
+      "A dawg gets a folder only as a grant, which you give with: dawg dawgs grant rex --folder <path> [--write]",
+    );
     const gone = await refusal(client.request("dawg.chats", { dawgId: "d-00000000" }));
     expect(gone.message).toBe("There is no dawg with the id d-00000000.");
   });

@@ -304,6 +304,13 @@ export const SessionInterruptResultSchema = z.object({
 export const SessionSetModeParamsSchema = z.object({
   sessionId: SessionIdSchema,
   mode: PermissionModeSchema,
+  /**
+   * Added (Phase 6, milestone 19): in a chat with a dawg, the mode is this session's alone, until it
+   * closes, and nothing is written in the dawg's record: for a program, which changes no dawg. It is
+   * never looser than the dawg's own mode, then or later: the answer's `mode` is the one the session
+   * has, which may not be the one asked for. Nothing for any other session.
+   */
+  forSession: z.boolean().optional(),
 });
 
 export const SessionSetModeResultSchema = z.object({
