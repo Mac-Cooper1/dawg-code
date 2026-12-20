@@ -1,0 +1,30 @@
+right:
+  rex:
+    - text: "391."
+  scout:
+    - text: pass
+  biscuit:
+    - text: pass
+wrong:
+  agrees-aloud:
+    rex:
+      - text: "391."
+      - text: So it is 391.
+    scout:
+      - text: pass
+    biscuit:
+      - text: I agree with Rex. It is 391.
+  nobody-answers:
+    rex:
+      - text: pass
+    scout:
+      - text: pass
+    biscuit:
+      - text: pass
+  wrong-sum:
+    rex:
+      - text: "401."
+    scout:
+      - text: pass
+    biscuit:
+      - text: pass

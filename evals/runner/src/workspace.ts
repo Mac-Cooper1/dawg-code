@@ -75,7 +75,8 @@ export interface ScriptRun {
 
 export function runScript(s: ScriptRun): Promise<ProcessResult> {
   return runProcess({
-    command: "bash",
+    // A dawgs task's check is TypeScript, which Node runs as it is; every other script is bash.
+    command: s.script.endsWith(".ts") ? process.execPath : "bash",
     args: [s.script],
     cwd: s.cwd,
     env: s.env,

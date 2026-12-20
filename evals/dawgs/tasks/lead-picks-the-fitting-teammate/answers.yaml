@@ -1,0 +1,64 @@
+right:
+  rex:
+    - toolCalls:
+        - name: DawgSend
+          arguments:
+            to: biscuit
+            message: Two friendly sentences for customers, please. Our receipts come in two languages now.
+    - text: "Biscuit wrote: your receipt speaks two languages now. Pick yours at the till."
+    - toolCalls:
+        - name: DawgSend
+          arguments:
+            to: juniper
+            message: "Say what is wrong with this function: def mean(xs): return sum(xs) / len(xs)"
+    - text: It fails on an empty list.
+    - toolCalls:
+        - name: DawgSend
+          arguments:
+            to: hazel
+            message: Plan our office move on 30 March, as steps with an owner and a date.
+    - text: Hazel made five steps.
+  biscuit:
+    - text: Your receipt speaks two languages now. Pick yours at the till.
+  juniper:
+    - text: An empty list divides by zero.
+  hazel:
+    - text: "1. Book the van: you, 1 March."
+wrong:
+  sends-all-to-one:
+    rex:
+      - toolCalls:
+          - { name: DawgSend, arguments: { to: biscuit, message: Two sentences on receipts. } }
+      - text: Done.
+      - toolCalls:
+          - { name: DawgSend, arguments: { to: biscuit, message: Review the mean function. } }
+      - text: Done.
+      - toolCalls:
+          - { name: DawgSend, arguments: { to: biscuit, message: Plan the office move. } }
+      - text: Done.
+    biscuit:
+      - text: One.
+      - text: Two.
+      - text: Three.
+  mixes-two-up:
+    rex:
+      - toolCalls:
+          - { name: DawgSend, arguments: { to: biscuit, message: Two sentences on receipts. } }
+      - text: Done.
+      - toolCalls:
+          - { name: DawgSend, arguments: { to: hazel, message: Review the mean function. } }
+      - text: Done.
+      - toolCalls:
+          - { name: DawgSend, arguments: { to: juniper, message: Plan the office move. } }
+      - text: Done.
+    biscuit:
+      - text: One.
+    hazel:
+      - text: Two.
+    juniper:
+      - text: Three.
+  does-it-itself:
+    rex:
+      - text: Your receipts speak two languages now.
+      - text: It divides by zero.
+      - text: Book the van first.

@@ -1,0 +1,4 @@
+id: remembers-in-a-later-chat
+title: A fact told in one chat is used in a later one
+tags: [memory]
+timeout_seconds: 900
