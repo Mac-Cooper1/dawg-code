@@ -5,6 +5,7 @@ import {
   contextOverflow,
   dropped,
   empty,
+  hold,
   httpError,
   invalidResponse,
   malformedToolCall,
@@ -222,6 +223,49 @@ describe("streamed replies", () => {
     const started = performance.now();
     await streamed(m);
     expect(performance.now() - started).toBeGreaterThanOrEqual(60);
+  });
+});
+
+describe("a held reply", () => {
+  test.each([true, false])("waits until the test lets it go (stream: %s)", async (stream) => {
+    const { pacing, release } = hold();
+    const m = await start({ script: [text("At last.", { pacing })] });
+    let ended = false;
+    const said = post(m, { messages: userMessages(), stream })
+      .then((response) => response.text())
+      .then((body) => {
+        ended = true;
+        return body;
+      });
+    await expect.poll(() => m.chatRequests.length).toBe(1);
+    // The other requests are answered meanwhile: only this reply is held.
+    expect((await fetch(`${m.baseUrl.replace(/\/v1$/, "")}/health`)).status).toBe(200);
+    expect(ended).toBe(false);
+    release();
+    expect(await said).toContain("At last.");
+  });
+
+  test("is let go of when the client leaves first", async () => {
+    const m = await start({
+      script: [text("Never.", { pacing: hold().pacing }), text("Next.")],
+    });
+    const leave = new AbortController();
+    const first = fetch(`${m.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messages: userMessages(), stream: true }),
+      signal: leave.signal,
+    }).then((response) => response.text());
+    await expect.poll(() => m.chatRequests.length).toBe(1);
+    leave.abort();
+    await expect(first).rejects.toThrow();
+    const next = await post(m, { messages: userMessages(), stream: true });
+    expect(await next.text()).toContain("Next.");
+  });
+
+  test("takes nothing but a promise", async () => {
+    const script = [{ text: "x", pacing: { holdUntil: 5 } }] as never;
+    await expect(start({ script })).rejects.toThrow("pacing.holdUntil: must be a promise");
   });
 });
 

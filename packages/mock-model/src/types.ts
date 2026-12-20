@@ -28,6 +28,11 @@ export interface Pacing {
   /** Delay between events, in milliseconds. */
   delayMs?: number;
   /**
+   * The first event waits until this settles: a test holds a reply for as long as what it checks
+   * takes, on a machine of any speed. For tests in the same process; a script file cannot say it.
+   */
+  holdUntil?: PromiseLike<unknown>;
+  /**
    * How tool calls are streamed:
    * - "split": like llama-server, the first delta carries index, id, type and name, later deltas
    *   carry argument pieces (default);

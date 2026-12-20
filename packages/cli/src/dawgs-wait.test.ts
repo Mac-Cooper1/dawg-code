@@ -9,7 +9,7 @@ import { hostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DawgDesk, type DawgRecord } from "@dawg/engine";
-import { httpError, type ScriptReply, text, toolCall } from "@dawg/mock-model";
+import { hold, httpError, type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import type { DawgRunInfo } from "@dawg/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Harness, startHarness } from "./__fixtures__/harness.ts";
@@ -252,13 +252,15 @@ describe("Ctrl-C while waiting", () => {
   it("leaves the run of another dawg-code going", async () => {
     await start();
     await openHost();
-    h.mock.addReplies(text("Done all the same.", { pacing: { firstEventDelayMs: 1500 } }));
+    const { pacing, release: answer } = hold();
+    h.mock.addReplies(text("Done all the same.", { pacing }));
     const run = startInProcess(h, ["dawgs", "send", "rex", "Work.", "--wait"]);
     await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 30_000);
     run.signal("SIGINT");
     expect(await run.done).toBe(EXIT.interrupted);
     expect(run.stdout()).toBe("");
     expect(run.stderr()).toContain("Stopped waiting. The run goes on");
+    answer();
     await vi.waitFor(
       async () =>
         expect((await desk.runs(rex.id))[0]?.report).toMatchObject({
@@ -340,22 +342,24 @@ describe("a message that cannot run now", () => {
   });
 });
 
-/** A terminal at work for Rex, in a process of its own, until its model answers. */
+/** A terminal at work for Rex, in a process of its own, until `answer` has its model answer. */
 async function atWork() {
-  h.mock.addReplies(text("First.", { pacing: { firstEventDelayMs: 8000 } }));
+  const { pacing, release: answer } = hold();
+  h.mock.addReplies(text("First.", { pacing }));
   const first = h.spawn(["dawgs", "send", "rex", "First.", "--wait"]);
   await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 60_000);
-  return first;
+  return { first, answer };
 }
 
 describe("a second terminal (review)", () => {
   it("says it waits for the first, and works on its message once that ends", async () => {
     await start();
-    const first = await atWork();
+    const { first, answer } = await atWork();
     const second = startInProcess(h, ["dawgs", "send", "rex", "Second.", "--wait"]);
     await vi.waitFor(() => expect(second.stderr()).toContain("in another terminal"), 30_000);
     expect(second.stderr()).not.toContain("works on it here");
     h.mock.addReplies(text("Second, done."));
+    answer();
     expect((await first.exited).code).toBe(EXIT.ok);
     expect(await second.done, second.stderr()).toBe(EXIT.ok);
     expect(second.stdout()).toBe("Second, done.\n");
@@ -365,7 +369,7 @@ describe("a second terminal (review)", () => {
 
   it("takes its message back at Ctrl-C, and says so", async () => {
     await start();
-    const first = await atWork();
+    const { first, answer } = await atWork();
     const args = ["dawgs", "send", "rex", "Second.", "--wait", "--json"];
     const second = startInProcess(h, args);
     await vi.waitFor(() => expect(second.stderr()).toContain("in another terminal"), 30_000);
@@ -382,6 +386,7 @@ describe("a second terminal (review)", () => {
     });
     // The first goes on, and nothing of the second is left for anybody.
     expect((await desk.inbox.waiting(rex.id)).map(({ message }) => message)).toEqual(["First."]);
+    answer();
     expect(await first.exited).toMatchObject({ code: EXIT.ok, stdout: "First.\n" });
     expect((await desk.runs(rex.id)).map(({ asked }) => asked)).toEqual(["First."]);
     expect(h.mock.chatRequests).toHaveLength(1);
@@ -645,7 +650,8 @@ describe("with dawg dawgs host in another terminal (milestone 16)", () => {
 describe("with the app open too (milestone 16)", () => {
   it("goes on with a run here when the app opens and closes meanwhile, and nothing runs twice", async () => {
     await start();
-    h.mock.addReplies(text("Done here.", { pacing: { firstEventDelayMs: 6000 } }));
+    const { pacing, release: answer } = hold();
+    h.mock.addReplies(text("Done here.", { pacing }));
     const run = startInProcess(h, ["dawgs", "send", "rex", "Work.", "--wait"]);
     await vi.waitFor(() => expect(h.mock.chatRequests).toHaveLength(1), 30_000);
     await openHost();
@@ -653,6 +659,7 @@ describe("with the app open too (milestone 16)", () => {
     const [seen] = await new DawgDesk({ dataRoot: h.dawgHome }).runs(rex.id);
     expect(seen?.status).not.toBe("ended");
     await closeHost();
+    answer();
     expect(await run.done, run.stderr()).toBe(EXIT.ok);
     expect(run.stdout()).toBe("Done here.\n");
     expect(h.mock.chatRequests).toHaveLength(1);
