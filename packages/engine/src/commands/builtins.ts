@@ -9,6 +9,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadSettings, type PermissionRule, type SettingsFileRef } from "@dawg/compat";
 import {
+  DAWG_FOLDER_CODE,
   type PermissionMode,
   PermissionModeSchema,
   type SessionSummary,
@@ -119,7 +120,7 @@ function describeUsage(usage: Usage | null): string | null {
 // ---------------------------------------------------------------------------------------------
 
 /** Where a custom command or skill comes from, for `/help <name>`; "" for dawg's own. */
-function sourceLine(command: SlashCommand): string {
+function sourceLine(command: SlashCommand, dawgName: string | null): string {
   // Round 7 follow-up: a saved or plugin workflow, whose text after the name is its args.
   if (command.workflow === true) {
     const runs =
@@ -131,7 +132,14 @@ function sourceLine(command: SlashCommand): string {
   }
   const what = command.kind === "skill" ? "A skill" : "A custom command";
   if (command.source === "user") return `${what} from your own files (~/.claude or ~/.dawg).`;
-  if (command.source === "project") return `${what} from the project's files.`;
+  if (command.source === "project") {
+    // Phase 6, milestone 20: in a dawg's chat the folder is the dawg's, not a project.
+    const files =
+      dawgName === null
+        ? "the project's files"
+        : DAWG_FOLDER_CODE.files(DAWG_FOLDER_CODE.folder(dawgName));
+    return `${what} from ${files}.`;
+  }
   return "";
 }
 
@@ -154,7 +162,7 @@ const help: SlashCommand = {
         command.aliases && command.aliases.length > 0
           ? `\nAlso: ${command.aliases.map((a) => `/${a}`).join(", ")}`
           : "";
-      const from = sourceLine(command);
+      const from = sourceLine(command, ctx.session.dawg?.record.name ?? null);
       return output(`${usage}\n${command.description}.${aliases}${from === "" ? "" : `\n${from}`}`);
     }
     const rows = ctx.registry.list().map((c) => {

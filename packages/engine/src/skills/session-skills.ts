@@ -14,6 +14,7 @@
  * The session hands itself in through `bind`; the `Skill` tool finds this object in the
  * session's state bag.
  */
+
 import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
@@ -28,6 +29,7 @@ import {
   type SkillDefinition,
 } from "@dawg/compat";
 import type { CompatSource } from "@dawg/protocol";
+import { DAWG_FOLDER_CODE } from "@dawg/protocol";
 import type { Message } from "../contracts/messages.ts";
 import type {
   PermissionEngine,
@@ -100,6 +102,8 @@ export interface SkillHost {
    * when it cannot. Absent: from the disk.
    */
   readFile?(file: string): Promise<string | null>;
+  /** Phase 6, milestone 20: the dawg whose chat this is, for where its folder's code is approved. */
+  dawg?(): { name: string; handle: string } | null;
 }
 
 /** Who ran a skill, as PreSkillShellCommand hooks are told (`invoked_by`). */
@@ -405,7 +409,8 @@ export class SessionSkills {
       ids.set(i, `skill-shell-${randomUUID()}`);
       return [{ command: segment.command, id: ids.get(i) as string }];
     });
-    if (commands.length > 0 && !approved) return { ok: false, message: needsApproval(skill) };
+    if (commands.length > 0 && !approved)
+      return { ok: false, message: needsApproval(skill, host.dawg?.() ?? null) };
     // Every command passes the permission check, then the hooks answer, before the first runs.
     // Round 9 review: where each runs with respect to the sandbox is settled here, once.
     const plans = new Map<string, SandboxPlan | null>();
@@ -833,7 +838,14 @@ export function withSkillsReattached(
 }
 
 /** Why project code did not run: one sentence, saying where to approve it. */
-export function needsApproval(skill: SkillDefinition): string {
+export function needsApproval(
+  skill: SkillDefinition,
+  dawg: { name: string; handle: string } | null = null,
+): string {
+  if (dawg !== null) {
+    const folder = DAWG_FOLDER_CODE.folder(dawg.name);
+    return `/${skill.name} runs commands from ${DAWG_FOLDER_CODE.files(folder)}, which need your approval first. ${DAWG_FOLDER_CODE.where(dawg.name, dawg.handle)}`;
+  }
   return `/${skill.name} runs commands from the project's files, which need your approval of the project's code first: give it in Settings → Project setup, or when dawg asks about this project.`;
 }
 

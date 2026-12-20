@@ -4,8 +4,10 @@
  * wizard with a Running tab and a Library tab); here the listing does both jobs in text. The
  * app opens Settings → Subagents instead, with a form for a new one; `dawg` prints this.
  */
+
 import path from "node:path";
 import type { SubagentDefinition, SubagentInfo } from "@dawg/protocol";
+import { DAWG_FOLDER_CODE } from "@dawg/protocol";
 import { CommandError, type SlashCommand } from "../commands/types.ts";
 import { projectSubagents } from "./list.ts";
 
@@ -88,11 +90,15 @@ export const agentsCommand: SlashCommand = {
     if (ctx.args !== "") throw new CommandError(ctx.name, "/agents takes no arguments.");
     const session = ctx.session;
     const projectDir = session.projectDir;
+    // Phase 6, milestone 20: in a dawg's chat the folder is the dawg's, not a project.
+    const dawg = session.dawg?.record ?? null;
+    const whose = dawg === null ? "This project's" : `In ${DAWG_FOLDER_CODE.folder(dawg.name)}`;
     const listing = await projectSubagents({
       homeDir: ctx.homeDir,
       storeRoot: ctx.engine.storeRoot,
       projectDir,
       trust: ctx.engine.trust,
+      ...(dawg === null ? {} : { dawgFolder: DAWG_FOLDER_CODE.folder(dawg.name) }),
     });
     const groups: [string, SubagentDefinition[]][] = [
       ["Built in", listing.agents.filter((a) => a.builtIn)],
@@ -101,7 +107,7 @@ export const agentsCommand: SlashCommand = {
         listing.agents.filter((a) => a.source?.scope === "user"),
       ],
       [
-        "This project's (.claude/agents, .dawg/agents)",
+        `${whose} (.claude/agents, .dawg/agents)`,
         listing.agents.filter((a) => !a.builtIn && a.source?.scope !== "user"),
       ],
     ];
@@ -133,7 +139,7 @@ export const agentsCommand: SlashCommand = {
     }
     lines.push(
       "",
-      `To add one, write a Markdown file with front matter in ${show(listing.folders.user, projectDir, ctx.homeDir)}/ or the project's .dawg/agents/, or use Settings → Subagents in the app. New sessions pick up changes; this one keeps the agents it started with.`,
+      `To add one, write a Markdown file with front matter in ${show(listing.folders.user, projectDir, ctx.homeDir)}/ or ${dawg === null ? "the project's" : "its home's"} .dawg/agents/, or use Settings → Subagents in the app. New sessions pick up changes; this one keeps the agents it started with.`,
     );
     return { kind: "output", text: lines.join("\n") };
   },

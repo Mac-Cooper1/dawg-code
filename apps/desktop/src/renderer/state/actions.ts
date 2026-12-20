@@ -7,6 +7,7 @@
 import {
   type CommandInfo,
   type ContentPart,
+  DAWG_FOLDER_CODE,
   type EngineEvent,
   ErrorCodes,
   isSessionEvent,
@@ -30,7 +31,6 @@ import type {
   WorkspaceInfo,
   WorktreeInfo,
 } from "../../shared/bridge.ts";
-import { WORDS as DAWG_WORDS } from "../dawgs/words.ts";
 import { basename, displayPath } from "../lib/format.ts";
 import { nextMode } from "../lib/modes.ts";
 import { autoModeRuleActions } from "./auto-mode-rules.ts";
@@ -514,12 +514,11 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
    */
   function reviewed(projectDir: string): Pick<TrustReview, "projectName" | "ofDawg"> {
     const dawgId = /\/dawgs\/(d-[0-9a-z]{8})\/home$/.exec(projectDir)?.[1];
-    if (dawgId === undefined) return { projectName: projectNameOf(projectDir) };
-    const name = get().dawgs.dawgs[dawgId]?.name;
-    return {
-      projectName: name === undefined ? DAWG_WORDS.aDawgsFolder : DAWG_WORDS.itsFolder(name),
-      ofDawg: true,
-    };
+    // One of the person's dawgs, by its id, which nothing in a project can know: a project whose
+    // path only looks like this runs with the person's permissions, and is asked about as such.
+    const name = dawgId === undefined ? undefined : get().dawgs.dawgs[dawgId]?.name;
+    if (name === undefined) return { projectName: projectNameOf(projectDir) };
+    return { projectName: DAWG_FOLDER_CODE.folder(name), ofDawg: true };
   }
 
   /**

@@ -3296,6 +3296,8 @@ export class SessionRuntime {
       contextWindow: () => this.#contextWindow(),
       // Project code in skills runs only with the person's approval (principle 3).
       allows: (source) => this.#allowsCode(source),
+      // Phase 6, milestone 20: a dawg's folder is no project to the person.
+      dawg: () => this.#dawg?.record ?? null,
       // Added (Phase 4, round 4): PreSkillShellCommand hooks, `if` rules matched as for Bash.
       shellHooks: (load, signal) =>
         this.#hooks.preSkillShellCommand({

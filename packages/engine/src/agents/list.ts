@@ -37,6 +37,8 @@ export interface ProjectSubagentsInput {
   trust: CodeTrust;
   /** Round 5: the agents of the plugins that are on (../plugins). */
   plugins?: readonly AgentDefinition[];
+  /** Phase 6, milestone 20: "Rex’s folder", where the listing is for a dawg's chat. */
+  dawgFolder?: string;
 }
 
 export interface ProjectSubagents {
@@ -159,7 +161,9 @@ function fromFile(
     notes.push(
       def.source.scope === "user"
         ? `It loads, but ${what} ${plural ? "wait" : "waits"} for your approval: Claude Code's agent files in your home folder run code dawg did not write.`
-        : `It loads, but ${what} ${plural ? "wait" : "waits"} for you to approve the project's code.`,
+        : input.dawgFolder !== undefined
+          ? `It loads, but ${what} ${plural ? "wait" : "waits"} for you to approve the code in ${input.dawgFolder}.`
+          : `It loads, but ${what} ${plural ? "wait" : "waits"} for you to approve the project's code.`,
       ...kept,
     );
   } else status = def.status === "partly-supported" ? "partly-supported" : "loaded";

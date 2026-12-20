@@ -4,6 +4,7 @@
  * module and on the text of every screen as it is drawn (Dawgs.test.tsx renders them; this reads
  * what they hold), labels and placeholders included.
  */
+import { DAWG_FOLDER_CODE } from "@dawg/protocol";
 import { act, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AWAY_WORDS } from "../../shared/away-words.ts";
@@ -82,6 +83,8 @@ describe("the words of the Dawgs tab", () => {
           unsure: false,
         }),
       }),
+      // Milestone 20: code in a dawg's folder, said alike in the app and in a terminal.
+      ...allWords({ ...DAWG_FOLDER_CODE, where: "" }),
       // Milestone 15: jobs, and the card that makes one.
       ...allWords(JOB_WORDS),
     ];

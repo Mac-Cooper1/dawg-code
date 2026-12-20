@@ -76,7 +76,10 @@ describe.each(THEMES)("a grant where it is given (%s)", (theme) => {
       ofDawg: true,
     });
     await waitFor(() => expect(screen.getByRole("dialog")).toHaveAccessibleName(/Rex’s folder/));
-    await act(async () => store.getState().actions.reviewProjectCode("/code/dawgs/home"));
+    // A project whose path only looks like a dawg's is asked about as a project.
+    await act(async () =>
+      store.getState().actions.reviewProjectCode("/code/dawgs/d-unknown0/home"),
+    );
     expect(store.getState().trustReview?.ofDawg).toBeUndefined();
   });
 });

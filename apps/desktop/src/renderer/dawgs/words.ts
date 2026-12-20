@@ -485,24 +485,6 @@ export const WORDS = {
   today: "Today",
   yesterday: "Yesterday",
 
-  // Code in its own folder that waits for the person's yes (trust/TrustDialog.tsx; milestone 20). -
-  itsFolder: (name: string) => `${name}’s folder`,
-  /** When the dawg of the folder cannot be named just now. */
-  aDawgsFolder: "a dawg’s folder",
-  readingItsFolder: (folder: string) => `Reading what is set up in ${folder}…`,
-  itsCodeWaits: (code: string, folder: string) =>
-    `The ${code} in ${folder} run in the same sandbox as its commands. dawg-code keeps them off until you approve them. Approving covers exactly what is listed; if any of it changes, dawg-code asks again.`,
-  /** Under an item that never runs for a dawg: an MCP server, a language server, a preview... */
-  itsCodeNever: "A dawg never uses this from its own folder, so approving it changes nothing.",
-  itsCodeAllNever: (folder: string) =>
-    `Nothing listed here runs for a dawg. It is only said to be in ${folder}.`,
-  /** In place of "the project's files" in what the engine says of an item. */
-  itsFiles: (folder: string) => `the files in ${folder}`,
-  itsFile: (whose: string, folder: string) => `${whose}, in ${folder}`,
-  itsCodeMayRun: (code: string) =>
-    `These ${code} may run. dawg-code asks again if any of them changes.`,
-  itsFolderHasNone: (folder: string) => `Nothing in ${folder} needs your consent.`,
-
   // The palette, the shortcuts and the menu bar. --------------------------------------------------
   showCode: "Show Code",
   showDawgs: "Show Dawgs",

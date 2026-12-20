@@ -70,7 +70,7 @@ import { editorCommand, openInEditor, rewindInteractively } from "./rewind.ts";
 import { openChat, openSession, runErrorFrom, type Talk } from "./session.ts";
 import { type Running, start } from "./start.ts";
 import { redrawStatusRows, statusLineRows } from "./status-line.ts";
-import { approveProjectCode, askProjectCode, hookLine, skippedLine } from "./trust.ts";
+import { approveProjectCode, askProjectCode, dawgOf, hookLine, skippedLine } from "./trust.ts";
 
 type RequestEvent = Extract<
   EngineEvent,
@@ -358,16 +358,21 @@ export async function runInteractive(
     const cwd = path.resolve(io.cwd, options.cwd ?? ".");
     // Code the project supplies waits for consent: asked once, before the session opens, so
     // its SessionStart hooks can run. A session resumed by id is asked about once it is open.
-    const consent = async (projectDir: string) => {
-      if (options.approveProjectCode) await approveProjectCode(client, projectDir, err);
+    const consent = async (projectDir: string, dawg: ReturnType<typeof dawgOf> = null) => {
+      if (options.approveProjectCode) await approveProjectCode(client, projectDir, err, dawg);
       else {
-        await askProjectCode(client, projectDir, {
-          line: err,
-          ask: async (question) => {
-            io.stderr.write(question);
-            return lines.next();
+        await askProjectCode(
+          client,
+          projectDir,
+          {
+            line: err,
+            ask: async (question) => {
+              io.stderr.write(question);
+              return lines.next();
+            },
           },
-        });
+          dawg,
+        );
       }
     };
     if (options.resume === null && talk === null) await consent(cwd);
@@ -382,7 +387,9 @@ export async function runInteractive(
       talk === null
         ? await openSession(client, options, cwd, err, io.cwd)
         : await openChat(client, options, talk, err);
-    if (options.resume !== null || talk !== null) await consent(current.session.projectDir);
+    if (options.resume !== null || talk !== null) {
+      await consent(current.session.projectDir, dawgOf(running.engine, current.session.id));
+    }
     err(
       talkingWith(running.engine, current) ??
         `dawg ${cliVersion()}: ${current.modelInfo?.id ?? "model"} in ${current.session.cwd}, ` +
@@ -397,7 +404,11 @@ export async function runInteractive(
       );
     }
 
-    const view = new View(io, () => current?.session.cwd ?? cwd);
+    const view = new View(
+      io,
+      () => current?.session.cwd ?? cwd,
+      (sessionId) => (running === null ? null : dawgOf(running.engine, sessionId)),
+    );
     // Round 7: the mode the session opened in, so the first change (Shift+Tab) is shown.
     view.knowMode(current.session.mode);
     statusLine = current.statusLine ?? null;
@@ -833,6 +844,7 @@ export async function runInteractive(
 class View {
   readonly #io: Io;
   readonly #cwd: () => string;
+  readonly #dawg: (sessionId: string) => ReturnType<typeof dawgOf>;
   /** True when the last thing written to standard output did not end a line. */
   #midLine = false;
   readonly #streamed = new Set<string>();
@@ -843,9 +855,15 @@ class View {
   /** Round 7: each workflow run as last shown, so only what changed gets a line. */
   readonly #workflows = new Map<string, WorkflowRun>();
 
-  constructor(io: Io, cwd: () => string) {
+  constructor(
+    io: Io,
+    cwd: () => string,
+    /** Phase 6, milestone 20: the dawg whose chat a session is. */
+    dawg: (sessionId: string) => ReturnType<typeof dawgOf>,
+  ) {
     this.#io = io;
     this.#cwd = cwd;
+    this.#dawg = dawg;
   }
 
   cwd(): string {
@@ -974,7 +992,9 @@ class View {
       }
       case "hook.skipped":
         this.endLine();
-        this.#io.stderr.write(`${skippedLine(event.payload, false)}\n`);
+        this.#io.stderr.write(
+          `${skippedLine(event.payload, false, this.#dawg(event.payload.sessionId))}\n`,
+        );
         break;
       case "workflow.updated": {
         const run = event.payload.run;

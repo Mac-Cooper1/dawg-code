@@ -8,10 +8,9 @@
  * Opened by `actions.reviewProjectCode(projectDir)`, and on its own when a session's project
  * has code waiting (see actions.ts). Shown while the store's `trustReview` is set.
  */
-import type { CompatItem } from "@dawg/protocol";
+import { type CompatItem, DAWG_FOLDER_CODE, dawgFolderNotes, dawgFolderText } from "@dawg/protocol";
 import { Dialog } from "radix-ui";
 import { run } from "../app/run.ts";
-import { WORDS as DAWG_WORDS } from "../dawgs/words.ts";
 import { shortenPath } from "../lib/format.ts";
 import { sourceLabel } from "../lib/hooks.ts";
 import { isLanguageServer } from "../lib/languageServers.ts";
@@ -116,35 +115,14 @@ function ItemRow(props: {
   );
 }
 
-/**
- * Phase 6, milestone 20: what never runs from a dawg's own folder, whatever is approved. Its hooks,
- * skills, commands and subagents do; its MCP servers are those the person grants it, and language
- * servers, previews, the status line, saved workflows and network hosts (all of kind "other") are
- * off for a dawg (docs/specs/phase-6-dawgs.md, milestone 3).
- */
-const neverForADawg = (item: CompatItem) => item.kind === "mcp-server" || item.kind === "other";
-
-/** The words over the list for a dawg's own folder: its code runs in the dawg's sandbox. */
-function dawgFolderText(review: TrustReview, waiting: boolean): string {
-  const folder = review.projectName;
-  const items = review.approval?.items ?? [];
-  if (items.length === 0) return DAWG_WORDS.itsFolderHasNone(folder);
-  const used = items.filter((item) => !neverForADawg(item));
-  if (used.length === 0) return DAWG_WORDS.itsCodeAllNever(folder);
-  const words = codeWords(used);
-  return waiting ? DAWG_WORDS.itsCodeWaits(words, folder) : DAWG_WORDS.itsCodeMayRun(words);
-}
-
-/** An item as a dawg's own folder holds it: no project, and said when it never runs. */
+/** An item of a dawg's own folder (Phase 6, milestone 20; @dawg/protocol's dawg-folder-code.ts). */
 function ofDawgFolder(item: CompatItem, folder: string): { notes: string[]; from: string } {
   const label = sourceLabel(item.source);
   const { scope } = item.source;
   const own = scope === "project" || scope === "local" || scope === "nested";
   return {
-    notes: neverForADawg(item)
-      ? [DAWG_WORDS.itsCodeNever]
-      : item.notes.map((note) => note.replace("the project's files", DAWG_WORDS.itsFiles(folder))),
-    from: own ? DAWG_WORDS.itsFile(label.split(",")[0] ?? label, folder) : label,
+    notes: dawgFolderNotes(folder, item),
+    from: own ? DAWG_FOLDER_CODE.file(label.split(",")[0] ?? label, folder) : label,
   };
 }
 
@@ -187,11 +165,11 @@ export function TrustDialog({ review, homeDir, onApprove, onDismiss }: TrustDial
                 <p className={styles.loading}>
                   <Spinner size={12} />
                   {review.ofDawg === true
-                    ? DAWG_WORDS.readingItsFolder(review.projectName)
+                    ? DAWG_FOLDER_CODE.reading(review.projectName)
                     : "Reading the project’s setup…"}
                 </p>
               ) : review.ofDawg === true ? (
-                <p>{dawgFolderText(review, waiting)}</p>
+                <p>{dawgFolderText(review.projectName, approval?.items ?? [], waiting)}</p>
               ) : waiting && approval?.items.every(isSandboxHost) === true ? (
                 <p>
                   The project’s settings let sandboxed commands reach these hosts, so dawg keeps
