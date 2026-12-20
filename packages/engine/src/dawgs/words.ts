@@ -1893,7 +1893,7 @@ export const DESK = {
   jobDeleted: (name: string) => `Deleted ${visibleLine(name, 64)}.`,
   /** Who watches for what a job starts on; nobody does from a terminal's command. */
   watched: {
-    by: (who: string) => `${who} runs the dawgs' work now, and watches for it.`,
+    by: (who: string) => `It is watched by ${who}, which runs the dawgs' work now.`,
     none: "It is watched while dawg-code is open, even with no window.",
     onBattery:
       'The Mac runs on battery, and "Pause on battery" is on in dawg-code: it is watched once the Mac is plugged in.',

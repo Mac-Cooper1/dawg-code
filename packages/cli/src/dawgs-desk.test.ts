@@ -396,7 +396,7 @@ describe("jobs", () => {
     const held = { pid: process.ppid, hostname: hostname(), since, token: "c".repeat(24) };
     await writeFile(lock, JSON.stringify({ ...held, by: "app" }));
     expect(await good("jobs", "scout")).toContain(
-      "dawg-code runs the dawgs' work now, and watches for it.",
+      "It is watched by dawg-code, which runs the dawgs' work now.",
     );
     const app = path.join(h.dawgHome, "settings.json");
     const kept = await readFile(app, "utf8");

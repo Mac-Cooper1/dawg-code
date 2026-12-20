@@ -217,14 +217,14 @@ describe("dawg dawgs host", () => {
           return out.stdout;
         };
         expect(await jobs()).toContain(
-          "dawg dawgs host runs the dawgs' work now, and watches for it.",
+          "It is watched by dawg dawgs host, which runs the dawgs' work now.",
         );
         expect(first.map(alive)).toEqual([true, true]);
 
         expect(await jobs("pause", "Builds")).toBe("Paused Builds.\n");
         await gone(first);
         expect(await jobs("resume", "Builds")).toBe(
-          "Resumed Builds. dawg dawgs host runs the dawgs' work now, and watches for it.\n",
+          "Resumed Builds. It is watched by dawg dawgs host, which runs the dawgs' work now.\n",
         );
         const second = await started(2);
         expect(second.map(alive)).toEqual([true, true]);
