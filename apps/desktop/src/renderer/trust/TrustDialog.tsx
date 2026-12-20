@@ -8,7 +8,13 @@
  * Opened by `actions.reviewProjectCode(projectDir)`, and on its own when a session's project
  * has code waiting (see actions.ts). Shown while the store's `trustReview` is set.
  */
-import { type CompatItem, DAWG_FOLDER_CODE, dawgFolderNotes, dawgFolderText } from "@dawg/protocol";
+import {
+  type CompatItem,
+  DAWG_FOLDER_CODE,
+  dawgFolderNotes,
+  dawgFolderText,
+  inDawgFolder,
+} from "@dawg/protocol";
 import { Dialog } from "radix-ui";
 import { run } from "../app/run.ts";
 import { shortenPath } from "../lib/format.ts";
@@ -118,11 +124,11 @@ function ItemRow(props: {
 /** An item of a dawg's own folder (Phase 6, milestone 20; @dawg/protocol's dawg-folder-code.ts). */
 function ofDawgFolder(item: CompatItem, folder: string): { notes: string[]; from: string } {
   const label = sourceLabel(item.source);
-  const { scope } = item.source;
-  const own = scope === "project" || scope === "local" || scope === "nested";
   return {
     notes: dawgFolderNotes(folder, item),
-    from: own ? DAWG_FOLDER_CODE.file(label.split(",")[0] ?? label, folder) : label,
+    from: inDawgFolder(item.source)
+      ? DAWG_FOLDER_CODE.file(label.split(",")[0] ?? label, folder)
+      : label,
   };
 }
 
@@ -164,9 +170,7 @@ export function TrustDialog({ review, homeDir, onApprove, onDismiss }: TrustDial
               {review.phase === "loading" ? (
                 <p className={styles.loading}>
                   <Spinner size={12} />
-                  {review.ofDawg === true
-                    ? DAWG_FOLDER_CODE.reading(review.projectName)
-                    : "Reading the project’s setup…"}
+                  Reading the project’s setup…
                 </p>
               ) : review.ofDawg === true ? (
                 <p>{dawgFolderText(review.projectName, approval?.items ?? [], waiting)}</p>

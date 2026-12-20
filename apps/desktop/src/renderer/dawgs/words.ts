@@ -87,7 +87,7 @@ export const MODE_WORDS: Readonly<Record<DawgMode, string>> = {
   acceptEdits: "Also edits the folders you gave it. Asks before anything else.",
   plan: "Reads and plans; changes nothing",
   auto: "A safety check lets safe calls run; the rest ask",
-  dontAsk: "Only what rules allow; the rest is refused",
+  dontAsk: "Works in its own folder and does what your rules allow. The rest is refused.",
 };
 
 export const TOOL_GROUP_NAMES = {

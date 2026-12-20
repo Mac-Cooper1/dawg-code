@@ -344,7 +344,7 @@ function agentDefinition(def: AgentDefinition): TrustDefinition | null {
   }
   if (mode !== null) notes.push(`Runs in ${mode} mode when the session asks first.`);
   const servers = agentServers(def);
-  notes.push(...servers.map(serverNote));
+  notes.push(...servers.map(agentServerNote));
   // Added (round 4): the file's hooks, which run commands while the agent works.
   const hooks = agentHooks(def);
   notes.push(...def.hooks.map(agentHookNote));
@@ -403,12 +403,12 @@ function initialPromptNote(text: string): string {
 }
 
 /** What one of an agent's hooks does, for the person deciding. */
-function agentHookNote(hook: HookDefinition): string {
+export function agentHookNote(hook: HookDefinition): string {
   return `Runs a hook while the agent works: ${hookItemName(hook)}.`;
 }
 
 /** What one of an agent's own servers does, for the person deciding. */
-function serverNote(server: { name: string; config: unknown }): string {
+export function agentServerNote(server: { name: string; config: unknown }): string {
   const config = server.config as Record<string, unknown>;
   const args = Array.isArray(config.args)
     ? config.args.filter((a): a is string => typeof a === "string")
@@ -457,7 +457,7 @@ function userAgentDefinition(def: AgentDefinition): TrustDefinition | null {
       source: def.source,
       status: "needs-approval",
       notes: [
-        ...servers.map(serverNote),
+        ...servers.map(agentServerNote),
         ...def.hooks.map(agentHookNote),
         ...(initialPrompt === null ? [] : [initialPromptNote(initialPrompt)]),
         "From Claude Code's agent files in your home folder; approving it covers every project.",

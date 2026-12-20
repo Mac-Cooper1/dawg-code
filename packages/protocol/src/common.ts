@@ -848,6 +848,11 @@ export const CompatItemSchema = z.object({
    * project, which `status` can only say roughly (lsp.ts).
    */
   languageServer: LanguageServerStatusSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 20): in a dawg's own folder, a hook that a dawg never runs from there,
+   * approved or not: one that posts to an address or calls an MCP server's tool.
+   */
+  neverForDawg: z.literal(true).optional(),
 });
 export type CompatItem = z.infer<typeof CompatItemSchema>;
 
@@ -867,6 +872,14 @@ export const CodeApprovalSchema = z.object({
 });
 export type CodeApproval = z.infer<typeof CodeApprovalSchema>;
 
+/** Added (Phase 6, milestone 20): the dawg whose own folder something is. */
+export const FolderDawgSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  handle: z.string().min(1),
+});
+export type FolderDawg = z.infer<typeof FolderDawgSchema>;
+
 /** Everything a setup holds and what dawg does with it (`dawg compat`, Settings → Project setup). */
 export const CompatReportSchema = z.object({
   /** The project the report covers (absolute), or null for only the person's own files. */
@@ -874,6 +887,12 @@ export const CompatReportSchema = z.object({
   items: z.array(CompatItemSchema),
   /** Null when nothing in the setup needs consent. */
   approval: CodeApprovalSchema.nullable(),
+  /**
+   * Added (Phase 6, milestone 20): `projectDir` is this dawg's own folder, as the engine knows it
+   * from its records: its code runs in the dawg's sandbox (dawg-folder-code.ts). Absent for every
+   * other folder, whatever its path looks like, and from an older engine.
+   */
+  dawg: FolderDawgSchema.optional(),
 });
 export type CompatReport = z.infer<typeof CompatReportSchema>;
 

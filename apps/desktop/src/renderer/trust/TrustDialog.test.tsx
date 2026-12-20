@@ -90,7 +90,20 @@ describe.each(THEMES)("TrustDialog for a dawg's own folder (%s)", (theme) => {
     expect(screen.getByRole("dialog")).toHaveTextContent("Nothing listed here runs for a dawg.");
   });
 
-  it("says so when all of it may run, when there is none, and while it reads", () => {
+  it("says which are the person's own, and marks a hook that never runs", () => {
+    const post = { ...HOOK, name: "Stop: https://example.com/hook", neverForDawg: true as const };
+    setup(theme, ofRex([inHome(HOOK), inHome(post), USER_HOOK]));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("The hooks in Rex’s folder run in the same sandbox");
+    expect(dialog).toHaveTextContent("Some of these are from your own files in your home folder.");
+    const row = (name: RegExp) => within(dialog).getByText(name).closest("li") as HTMLElement;
+    expect(row(/^Stop: https/)).toHaveTextContent("A dawg never uses this from its own folder");
+    cleanup();
+    setup(theme, ofRex([inHome(post)]));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Nothing listed here runs for a dawg.");
+  });
+
+  it("says so when all of it may run, and when there is none", () => {
     setup(theme, ofRex([inHome(HOOK)], true));
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "These hooks may run. dawg-code asks again if any of them changes.",
@@ -100,9 +113,6 @@ describe.each(THEMES)("TrustDialog for a dawg's own folder (%s)", (theme) => {
     expect(screen.getByRole("dialog")).toHaveTextContent(
       "Nothing in Rex’s folder needs your consent.",
     );
-    cleanup();
-    setup(theme, { ...ofRex(null), phase: "loading" });
-    expect(screen.getByRole("dialog")).toHaveTextContent("Reading what is set up in Rex’s folder…");
   });
 });
 

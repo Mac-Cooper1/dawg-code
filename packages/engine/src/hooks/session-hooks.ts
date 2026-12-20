@@ -48,6 +48,7 @@ import {
   type TurnGroup,
 } from "@dawg/protocol";
 import type { UtilityModel } from "../contracts/web.ts";
+import { neverRunsForADawg } from "../dawgs/folder-code.ts";
 import type { Emit } from "../loop/types.ts";
 import type { TimeLimit } from "../model/deadline.ts";
 import type { SessionCron } from "../schedule/runner.ts";
@@ -207,7 +208,8 @@ export interface SessionHooksOptions {
    * Added (Phase 6, milestone 3, second review): a dawg's chat, where what a hook runs may be the
    * dawg's own (a script in its folders): a hook only makes things stricter. Its allow approves
    * nothing, and its `updatedInput`, `updatedPermissions` and an accepted MCP form change
-   * nothing; deny, ask, a block, a decline and a cancel still count.
+   * nothing; deny, ask, a block, a decline and a cancel still count. And (milestone 20, review) its
+   * own folder's http and mcp_tool hooks never run.
    */
   stricterOnly?: boolean;
 }
@@ -1708,6 +1710,9 @@ export class SessionHooks {
       )
         continue;
       if (hook.handler.type === "mcp_tool" && ctx.mcpReady === false) continue;
+      // Phase 6, milestone 20 (review): from a dawg's own folder, none that acts outside its
+      // sandbox, whatever is approved (../dawgs/folder-code.ts).
+      if (this.#o.stricterOnly === true && neverRunsForADawg(hook)) continue;
       if (
         ctx.matchValue !== null &&
         !matcherMatches(event, hook.matcher, ctx.matchValue) &&

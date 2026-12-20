@@ -6,6 +6,7 @@
  */
 import {
   type CommandInfo,
+  type CompatReport,
   type ContentPart,
   DAWG_FOLDER_CODE,
   type EngineEvent,
@@ -509,16 +510,16 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
   }
 
   /**
-   * Whose code a review is of: a project's by its name, or (Phase 6, milestone 20) a dawg's own
-   * folder, `<data root>/dawgs/<id>/home`, as that dawg's.
+   * What a review shows of `project.inspect`'s answer. Whose code it is the engine says (Phase 6,
+   * milestone 20): a project's, named by its folder, or that of a dawg's own folder. Never read
+   * from the path, which a project could have made to look like a dawg's: its code runs with the
+   * person's permissions, and is asked about as such.
    */
-  function reviewed(projectDir: string): Pick<TrustReview, "projectName" | "ofDawg"> {
-    const dawgId = /\/dawgs\/(d-[0-9a-z]{8})\/home$/.exec(projectDir)?.[1];
-    // One of the person's dawgs, by its id, which nothing in a project can know: a project whose
-    // path only looks like this runs with the person's permissions, and is asked about as such.
-    const name = dawgId === undefined ? undefined : get().dawgs.dawgs[dawgId]?.name;
-    if (name === undefined) return { projectName: projectNameOf(projectDir) };
-    return { projectName: DAWG_FOLDER_CODE.folder(name), ofDawg: true };
+  function reviewed(report: CompatReport, projectDir: string) {
+    const { approval, dawg } = report;
+    return dawg === undefined
+      ? { approval, projectName: projectNameOf(projectDir), ofDawg: false }
+      : { approval, projectName: DAWG_FOLDER_CODE.folder(dawg.name), ofDawg: true };
   }
 
   /**
@@ -533,15 +534,16 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     if (!auto) {
       setTrustReview({
         projectDir,
-        ...reviewed(projectDir),
+        // The project's words until the engine has said otherwise.
+        projectName: projectNameOf(projectDir),
         phase: "loading",
         approval: null,
         message: null,
       });
     }
-    let approval: TrustReview["approval"];
+    let found: ReturnType<typeof reviewed>;
     try {
-      approval = (await connection.request("project.inspect", { projectDir })).approval;
+      found = reviewed(await connection.request("project.inspect", { projectDir }), projectDir);
     } catch (error) {
       const current = get().trustReview;
       if (!auto && current?.projectDir === projectDir) {
@@ -553,14 +555,14 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
       }
       return;
     }
+    const { approval } = found;
     if (auto) {
       if (approval === null || approval.approved) return;
       if (trustPutOff.get(projectDir) === approval.hash || get().trustReview !== null) return;
       setTrustReview({
         projectDir,
-        ...reviewed(projectDir),
+        ...found,
         phase: "ready",
-        approval,
         message: null,
       });
       return;
@@ -568,7 +570,7 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
     const current = get().trustReview;
     // Closed, or another project's review took its place, while the answer was on its way.
     if (current?.projectDir !== projectDir || current.phase !== "loading") return;
-    setTrustReview({ ...current, phase: "ready", approval, message: null });
+    setTrustReview({ ...current, ...found, phase: "ready", message: null });
   }
 
   /**
@@ -1796,9 +1798,9 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         // The definitions changed after the list was shown (the engine refuses a stale hash):
         // show what is there now, and say so. Consent never covers code nobody saw.
         const changed = error instanceof RpcError && error.code === ErrorCodes.InvalidState;
-        let next: TrustReview["approval"] = approval;
+        let next: Partial<TrustReview> = {};
         try {
-          next = (await connection.request("project.inspect", { projectDir })).approval;
+          next = reviewed(await connection.request("project.inspect", { projectDir }), projectDir);
         } catch {
           // Keep the list shown; the sentence says approving failed.
         }
@@ -1806,8 +1808,8 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         if (current?.projectDir !== projectDir) return;
         setTrustReview({
           ...current,
+          ...next,
           phase: "ready",
-          approval: next,
           message: changed
             ? "The project’s code changed since this list was shown. This is what it holds now."
             : `Could not approve it: ${errorText(error)}.`,

@@ -6,6 +6,7 @@
  */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { FakeEngine } from "../state/__fixtures__/fake-engine.ts";
 import { THEMES } from "../test/render.tsx";
 import { grantWords } from "./Proposal.tsx";
 import { REPORT_WORDS } from "./report-words.ts";
@@ -67,19 +68,42 @@ describe.each(THEMES)("a grant where it is given (%s)", (theme) => {
   });
 
   it("the question about code in a dawg's folder names the dawg", async () => {
-    const { store } = await dawgsWindow(theme, "five");
-    await act(async () => {
-      store.getState().actions.reviewProjectCode(`/data/dawgs/${REX}/home`);
-    });
-    expect(store.getState().trustReview).toMatchObject({
-      projectName: "Rex’s folder",
-      ofDawg: true,
-    });
+    const engine = new FakeEngine();
+    engine.startWithTeam("five");
+    const { store } = await dawgsWindow(theme, "five", {}, engine);
+    const home = `/data/dawgs/${REX}/home`;
+    const hook = {
+      kind: "hook" as const,
+      name: "Stop: ./done.sh",
+      source: {
+        path: `${home}/.claude/settings.json`,
+        origin: "claude",
+        scope: "project",
+      } as const,
+      status: "needs-approval" as const,
+      notes: ["Runs a command from the project's files."],
+    };
+    let dawg: { id: string; name: string; handle: string } | undefined;
+    let answer = () => {};
+    engine.overrides["project.inspect"] = async (params) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      const approval = { hash: "sha256:1", approved: false, items: [hook] };
+      const report = { projectDir: params.projectDir, items: [], approval };
+      return dawg === undefined ? report : { ...report, dawg };
+    };
+    // The path alone says nothing, whoever's id is in it: a project's could look the same. It is
+    // asked about as a project until the engine says whose it is, and after, when it says nothing.
+    await act(async () => store.getState().actions.reviewProjectCode(home));
+    expect(store.getState().trustReview?.ofDawg).not.toBe(true);
+    await act(async () => answer());
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent(/your permissions/));
+    await act(async () => store.getState().actions.answerTrustReview(false));
+
+    dawg = { id: REX, name: "Rex", handle: "rex" };
+    await act(async () => store.getState().actions.reviewProjectCode(home));
+    expect(screen.getByRole("dialog")).not.toHaveTextContent(/Rex/);
+    await act(async () => answer());
     await waitFor(() => expect(screen.getByRole("dialog")).toHaveAccessibleName(/Rex’s folder/));
-    // A project whose path only looks like a dawg's is asked about as a project.
-    await act(async () =>
-      store.getState().actions.reviewProjectCode("/code/dawgs/d-unknown0/home"),
-    );
-    expect(store.getState().trustReview?.ofDawg).toBeUndefined();
+    expect(screen.getByRole("dialog")).not.toHaveTextContent(/your permissions/);
   });
 });

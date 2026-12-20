@@ -14,13 +14,14 @@ import {
   type CompatReport,
   DAWG_FOLDER_CODE,
   dawgFolderNotes,
+  type FolderDawg,
+  inDawgFolder,
 } from "@dawg/protocol";
 import type { CliOptions } from "./args.ts";
 import { buildEngine, connectInProcess, resolvePaths } from "./engine.ts";
 import { EXIT } from "./exit-codes.ts";
 import type { Io } from "./io.ts";
 import type { ModelSetup } from "./models.ts";
-import { type ChatDawg, dawgOfFolder } from "./trust.ts";
 
 /** `dawg compat` reads files; it never talks to a model. */
 const NO_MODEL: ModelSetup = {
@@ -79,15 +80,11 @@ export function shortenHome(target: string, homeDir: string): string {
 }
 
 /** The report as text, in the spec's sections. */
-export function renderCompatReport(
-  report: CompatReport,
-  homeDir: string,
-  dawg: ChatDawg | null = null,
-): string {
+export function renderCompatReport(report: CompatReport, homeDir: string): string {
+  const dawg = report.dawg ?? null;
   const folder = dawg === null ? null : DAWG_FOLDER_CODE.folder(dawg.name);
   /** What lies in the dawg's folder, and not the person's own files. */
-  const inFolder = (item: CompatItem) =>
-    folder !== null && ["project", "local", "nested"].includes(item.source.scope);
+  const inFolder = (item: CompatItem) => folder !== null && inDawgFolder(item.source);
   const lines: string[] = [];
   lines.push(
     folder !== null
@@ -136,7 +133,7 @@ function itemKey(item: CompatItem): string {
   return `${item.kind}\u0000${item.name}\u0000${item.source.path}`;
 }
 
-function approvalLine(report: CompatReport, dawg: ChatDawg | null): string {
+function approvalLine(report: CompatReport, dawg: FolderDawg | null): string {
   const approval = report.approval;
   if (approval === null) return "Nothing in this setup runs code that needs your consent.";
   const count = approval.items.length;
@@ -182,7 +179,7 @@ export async function runCompat(options: CliOptions, io: Io): Promise<number> {
       io.stdout.write(
         options.json
           ? `${JSON.stringify(report, null, 2)}\n`
-          : renderCompatReport(report, paths.homeDir, await dawgOfFolder(paths.dawgHome, target)),
+          : renderCompatReport(report, paths.homeDir),
       );
       return EXIT.ok;
     } finally {

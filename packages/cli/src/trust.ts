@@ -12,8 +12,7 @@
  * "Rex’s folder", its code runs in Rex's sandbox, and what a dawg never uses of it is said, in the
  * words the app's dialog has (@dawg/protocol's dawg-folder-code.ts).
  */
-import { realpath } from "node:fs/promises";
-import { DawgStore, type Engine, isDawgFolder } from "@dawg/engine";
+import type { Engine } from "@dawg/engine";
 import {
   type Client,
   type CodeApproval,
@@ -34,19 +33,6 @@ export function dawgOf(engine: Engine, sessionId: string): ChatDawg | null {
   return record === undefined
     ? null
     : { name: visibleLine(record.name, 80), handle: record.handle };
-}
-
-/** The dawg whose own folder this is, or holds it; null for any other. For `dawg compat`. */
-export async function dawgOfFolder(dataRoot: string, folder: string): Promise<ChatDawg | null> {
-  // By the folder itself, never by how its path is spelled.
-  if (!isDawgFolder(dataRoot, folder)) return null;
-  const real = await realpath(folder).catch(() => folder);
-  const id = /\/dawgs\/(d-[0-9a-z]{8})\/home(?:\/|$)/i.exec(real)?.[1]?.toLowerCase();
-  if (id === undefined) return null;
-  const found = await new DawgStore({ dataRoot }).find(id).catch(() => null);
-  if (found === null || found.kind === "unreadable") return null;
-  const { name, handle } = found.dawg.record;
-  return { name: visibleLine(name, 80), handle };
 }
 
 /** What waits for consent, as lines for the terminal. */
