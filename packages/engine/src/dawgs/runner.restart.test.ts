@@ -4,7 +4,8 @@
  * wait; one at work ends stopped. And two processes running the inboxes never both run a message.
  */
 import { spawn } from "node:child_process";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { text, toolCall } from "@dawg/mock-model";
@@ -21,6 +22,7 @@ import {
   startRuns,
   stateOf,
 } from "./__fixtures__/runs.ts";
+import { DawgDesk } from "./desk.ts";
 import { DawgInbox } from "./inbox.ts";
 import { RUNS } from "./words.ts";
 
@@ -275,6 +277,39 @@ describe("two processes", () => {
     const next = await h.engine.runner.send(rex, "One more.");
     const line = await reportOf(h, rex, next.runId);
     expect(line.report.outcome).toBe("finished");
+  });
+
+  it("tell a run left waiting from the one the other is at work on (milestone 19)", async () => {
+    h = await startRuns();
+    const { rex, sent, sessionId } = await waitingRun();
+    await h.engine.close();
+    const inbox = new DawgInbox({ store: h.engine.dawgs.store, dataRoot: h.storeRoot });
+    // Another live process has the inbox: this test's own parent, at work on a message of its own.
+    const lock = h.of(rex, "inbox", "run.lock");
+    const since = new Date().toISOString();
+    const other = { pid: process.ppid, hostname: hostname(), since, token: "a-terminal" };
+    await writeFile(lock, JSON.stringify(other));
+    const theirs = await inbox.leave(rex, "Theirs.", { cause: "send", from: null });
+    await inbox.markStarted(rex, theirs.id, { sessionId: "s-theirs", startedAt: 2, workMs: 0 });
+    const again = h.newEngine();
+    again.runner.start();
+    const desk = new DawgDesk({ dataRoot: h.storeRoot });
+    for (const runs of [await again.runner.runs(rex), await desk.runs(rex)]) {
+      const of = (id: string) => {
+        const run = runs.find(({ runId }) => runId === id);
+        return [run?.status, run?.elsewhere];
+      };
+      expect(of(sent.runId)).toEqual(["waiting", undefined]);
+      expect(of(theirs.id)).toEqual(["working", true]);
+    }
+    // That process goes: the run is carried on here, and names this one's lock from then on.
+    await rm(lock);
+    await vi.waitFor(() => expect(again.runner.session(sessionId)).toBeDefined(), WAIT);
+    await vi.waitFor(async () => {
+      const { token } = JSON.parse(await readFile(lock, "utf8")) as { token: string };
+      expect((await inbox.started(rex, sent.runId))?.by).toBe(token);
+    }, WAIT);
+    await again.close();
   });
 
   it("hold one dawg's inbox one at a time", async () => {

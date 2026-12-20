@@ -75,7 +75,7 @@ import {
 } from "./budgets.ts";
 import { type ChainState, merged } from "./chain-record.ts";
 import type { DawgChats } from "./chats.ts";
-import { HOME_DIR } from "./folders.ts";
+import { HOME_DIR, RUNS_DIR } from "./folders.ts";
 import { hostProblem, writtenHost } from "./grants.ts";
 import {
   absorb,
@@ -105,6 +105,7 @@ import type { DawgRecord } from "./record.ts";
 import type { DawgRoster } from "./roster.ts";
 import { SETTINGS_FILE } from "./shared-settings.ts";
 import type { DawgStore } from "./store.ts";
+import { storedWait } from "./stored.ts";
 import { mayHandTo } from "./team.ts";
 import type { UnattendedRun } from "./unattended.ts";
 import { CHAT, HANDOFFS, HOSTING, JOBS, NO_WAIT, RUNS } from "./words.ts";
@@ -435,19 +436,25 @@ export class DawgRunner {
     const waiting = await this.#inbox.waiting(dawgId);
     const queued: DawgRunInfo[] = [];
     const working: DawgRunInfo[] = [];
-    // Milestone 19: whether a live process other than this one is at work on this inbox.
-    const elsewhere =
-      held === undefined && waiting.length > 0 && (await this.#inbox.holder(dawgId)) !== null;
+    // Milestone 19: the live process other than this one that is at work on this inbox.
+    const other =
+      held === undefined && waiting.length > 0 ? await this.#inbox.holder(dawgId) : null;
+    const folder = path.join(this.#host.store.folder(dawgId), RUNS_DIR);
     for (const message of waiting) {
       if (held?.message.id === message.id) continue;
       const started = await this.#inbox.started(dawgId, message.id);
       if (started === null) queued.push(queuedRun(dawgId, message));
       else {
-        // Another process at work on it, or one that stopped with it: its session says more.
+        // Another process at work on it, or one that stopped with it: its session says more. Second
+        // look: which of the two, by the lock it was started under. One that waits on the person
+        // while the other process has the inbox is said to: this one cannot carry it on yet.
+        const elsewhere = other !== null && started.by === other.token;
+        const waits =
+          other !== null && !elsewhere && (await storedWait(folder, started.sessionId)) !== null;
         working.push({
           ...queuedRun(dawgId, message),
           sessionId: started.sessionId,
-          status: "working",
+          status: waits ? "waiting" : "working",
           startedAt: started.startedAt,
           ...(elsewhere ? { elsewhere } : {}),
         });
@@ -1253,6 +1260,14 @@ export class DawgRunner {
       held.parked = true;
       await session.close().catch(() => {});
       return;
+    } else {
+      // Milestone 19 (second look): carried on, so it is this process that is at it now.
+      const { workMs } = started;
+      await this.#inbox.markStarted(dawgId, message.id, {
+        sessionId: session.id,
+        startedAt,
+        workMs,
+      });
     }
     const meter = new RunMeter(session, {
       now,

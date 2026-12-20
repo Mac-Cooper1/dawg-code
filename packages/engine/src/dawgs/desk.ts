@@ -182,7 +182,7 @@ export class DawgDesk {
   async #unended(dawgId: string): Promise<{ run: DawgRunInfo; on: WaitingOn | null }[]> {
     const messages = await this.inbox.waiting(dawgId);
     if (messages.length === 0) return [];
-    const held = (await this.inbox.holder(dawgId)) !== null;
+    const holder = await this.inbox.holder(dawgId);
     const runs: { run: DawgRunInfo; on: WaitingOn | null }[] = [];
     for (const message of messages) {
       const run = queuedRun(dawgId, message);
@@ -191,11 +191,13 @@ export class DawgDesk {
         runs.push({ run, on: null });
         continue;
       }
-      const { sessionId, startedAt } = started;
+      const { sessionId, startedAt, by } = started;
       const on = await storedWait(path.join(this.store.folder(dawgId), RUNS_DIR), sessionId);
       // One whose process is gone waits in the inbox, with its session, to be carried on.
-      const status = on !== null ? "waiting" : held ? "working" : "queued";
-      const elsewhere = held ? { elsewhere: true } : {};
+      // Second look: the holder is at the one started under its lock (an older one does not say).
+      const atIt = holder !== null && (by === undefined || by === holder.token);
+      const status = on !== null ? "waiting" : atIt ? "working" : "queued";
+      const elsewhere = atIt && by !== undefined ? { elsewhere: true } : {};
       runs.push({ run: { ...run, sessionId, startedAt, status, ...elsewhere }, on });
     }
     return runs.reverse();

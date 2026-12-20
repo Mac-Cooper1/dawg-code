@@ -60,4 +60,20 @@ describe("a message taken back", () => {
     expect(await there()).toEqual([theirs]);
     await hold?.release();
   });
+
+  it("stays while whoever has the inbox may be at it, though another waits there since (second look)", async () => {
+    const { rex, inbox, leave, there, mark } = await start();
+    const [parked, mine] = [await leave("Parked."), await leave("Mine.")];
+    // Started by a process that has gone, and waiting on the person since.
+    const gone = await inbox.hold(rex);
+    await mark(parked);
+    await gone?.release();
+    const hold = await inbox.hold(rex);
+    expect(await inbox.takeBack(rex, mine)).toBe("unsure");
+    expect(await there()).toEqual([parked, mine]);
+    // The holder carries the other on: mine is nobody's.
+    await mark(parked);
+    expect(await inbox.takeBack(rex, mine)).toBe("taken");
+    await hold?.release();
+  });
 });

@@ -5,7 +5,8 @@
  *
  *   <id>/inbox/
  *     <sent, 15 digits>-<run id>.json   a message: { v, id, cause, message, sentAt, from }
- *     <run id>.started.json             the run's session, once it has one: { v, sessionId, ... }
+ *     <run id>.started.json             the run's session, once it has one: { v, sessionId, ... }, and
+ *                                       the token of the `run.lock` it is worked on under (`by`)
  *     run.lock                          held by the one process that runs this dawg's messages
  *
  * - **One process, one run at a time.** A process runs a dawg's messages only while it holds
@@ -137,6 +138,16 @@ const StartedSchema = z.object({
   startedAt: time,
   /** Its work so far, kept each time it waits on the person, so a restart loses none of it. */
   workMs: z.number().int().nonnegative().max(8.64e15),
+  /**
+   * Milestone 19 (second look): the token of the inbox's lock it is worked on under, so whoever
+   * reads the inbox knows which of its runs the lock's holder is at: another may wait there since
+   * its process went. Absent from an older dawg-code, which tells nothing.
+   */
+  by: z
+    .string()
+    .regex(/^[\w-]{1,64}$/)
+    .optional()
+    .catch(undefined),
 });
 
 /** A message waiting in an inbox: the run it becomes, and its words. */
@@ -260,16 +271,19 @@ export class DawgInbox {
   /**
    * Review: who holds the inbox, when a live process other than this one does, and its lock's path,
    * for the person to remove when no such process runs (its process id reused, or the Mac renamed).
-   * Null when nobody, or this process, holds it. Never throws.
+   * Null when nobody, or this process, holds it. `token`: what the run it is at names (`by`). Never
+   * throws.
    */
-  async holder(dawgId: string): Promise<{ pid: number; host: string; lock: string } | null> {
+  async holder(
+    dawgId: string,
+  ): Promise<{ pid: number; host: string; lock: string; token: string } | null> {
     const folder = this.#own(dawgId);
     if (folder === null) return null;
     const lock = path.join(folder, RUN_LOCK);
     const read = await readLockFile(lock).catch(() => null);
     if (read?.kind !== "held" || !isHolderLive(read.info)) return null;
     if (read.info.pid === process.pid && read.info.hostname === hostname()) return null;
-    return { pid: read.info.pid, host: read.info.hostname, lock };
+    return { pid: read.info.pid, host: read.info.hostname, lock, token: read.info.token };
   }
 
   /** The session a message's run has, when it has started. Never throws. */
@@ -286,11 +300,19 @@ export class DawgInbox {
     }
   }
 
-  /** Says which session a message's run has, and its work so far. Only its inbox's holder calls. */
-  async markStarted(dawgId: string, runId: string, started: Omit<StartedRun, "v">): Promise<void> {
+  /**
+   * Says which session a message's run has, its work so far, and that whoever has the inbox's lock
+   * is at work on it. Only its inbox's holder calls, when it starts a run and when it carries one on.
+   */
+  async markStarted(
+    dawgId: string,
+    runId: string,
+    started: Omit<StartedRun, "v" | "by">,
+  ): Promise<void> {
     const folder = this.#own(dawgId);
     if (folder === null) return;
-    const body: StartedRun = { v: VERSION, ...started };
+    const by = await this.#token(folder);
+    const body: StartedRun = { v: VERSION, ...started, ...(by === null ? {} : { by }) };
     await replaceFile(path.join(folder, `${runId}.started.json`), `${JSON.stringify(body)}\n`);
   }
 
@@ -346,33 +368,37 @@ export class DawgInbox {
         await hold.release();
       }
     }
-    const lock = path.join(folder, RUN_LOCK);
-    const holder = async () => {
-      const read = await readLockFile(lock).catch(() => null);
-      return read?.kind === "held" ? read.info.token : null;
-    };
-    const before = await holder();
+    const before = await this.#token(folder);
     const found = await message();
     if (found === undefined || (await this.started(dawgId, runId)) !== null) return "started";
-    // Not told yet whose message the holder is at: it may be this one.
-    if (before === null || !(await this.#othersStarted(dawgId, runId))) return "unsure";
+    // Not told yet which message the holder is at: it may be this one.
+    if (before === null || !(await this.#atAnother(dawgId, runId, before))) return "unsure";
     const name = `${String(found.sentAt).padStart(15, "0")}-${found.id}.json`;
     await rm(path.join(folder, name), { force: true }).catch(() => {});
     for (let i = 0; i < TAKE_BACK_LOOKS; i += 1) {
       if ((await this.started(dawgId, runId)) !== null) return "started";
-      const now = await holder();
-      if (now === before || now === null || (await this.#othersStarted(dawgId, runId))) break;
+      const now = await this.#token(folder);
+      if (now === before || now === null || (await this.#atAnother(dawgId, runId, now))) break;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     return "taken";
   }
 
-  /** Whether another message of the inbox than this one has started. */
-  async #othersStarted(dawgId: string, runId: string): Promise<boolean> {
+  /**
+   * Whether the holder of the inbox's lock (`token`) is at work on another message than this one.
+   * Second look: one that started under an earlier lock, and waits since, says nothing of it.
+   */
+  async #atAnother(dawgId: string, runId: string, token: string): Promise<boolean> {
     for (const { id } of await this.waiting(dawgId)) {
-      if (id !== runId && (await this.started(dawgId, id)) !== null) return true;
+      if (id !== runId && (await this.started(dawgId, id))?.by === token) return true;
     }
     return false;
+  }
+
+  /** The token of the inbox's lock, whoever holds it; null when there is none. Never throws. */
+  async #token(folder: string): Promise<string | null> {
+    const read = await readLockFile(path.join(folder, RUN_LOCK)).catch(() => null);
+    return read?.kind === "held" ? read.info.token : null;
   }
 
   /** The inbox folder, when the dawg's folder and it are their own; null otherwise. */

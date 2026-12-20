@@ -221,7 +221,8 @@ describe("a run a terminal works on itself, on the real engine (milestone 19)", 
       const since = new Date().toISOString();
       const held = { pid: process.ppid, hostname: hostname(), since, token: "a-terminal" };
       await writeFile(path.join(inbox, "run.lock"), JSON.stringify(held));
-      const started = { v: 1, sessionId: "s-terminal", startedAt: Date.now(), workMs: 0 };
+      const run = { v: 1, startedAt: Date.now(), workMs: 0 };
+      const started = { ...run, sessionId: "s-terminal", by: held.token };
       await writeFile(path.join(inbox, `${left.runId}.started.json`), JSON.stringify(started));
       await vi.waitFor(async () => expect((await runner.hostInfo()).here).toBe(true), {
         timeout: 15_000,
@@ -238,9 +239,24 @@ describe("a run a terminal works on itself, on the real engine (milestone 19)", 
       // The menu still says that it works.
       expect(state.working).toMatchObject([{ dawgId: record.id, runId: left.runId }]);
       expect(sent.filter((m) => m.type === "dawg-working").at(-1)).toMatchObject({ runs: 0 });
+      // Second look: one of this process's own, left waiting on the person when dawg-code last
+      // closed, is beside it: that one is not the terminal's, and quitting leaves it waiting.
+      const parked = await runner.send(record.id, "Ask me first.");
+      const session = path.join(dataRoot, "dawgs", record.id, "runs", "s-parked");
+      await mkdir(session, { recursive: true });
+      await writeFile(path.join(session, "runtime.json"), '{"waitingOn":"permission"}');
+      const earlier = { ...run, sessionId: "s-parked", by: "dawg-code-before" };
+      await writeFile(path.join(inbox, `${parked.runId}.started.json`), JSON.stringify(earlier));
+      const beside = await ask(sent, "w2");
+      expect(beside.waiting).toEqual([{ dawgId: record.id, name: "Rex", count: 1 }]);
+      expect(beside.running).toEqual([]);
+      // And one cut off at work, which waits for nobody but this process.
+      await rm(path.join(session, "runtime.json"));
+      expect((await ask(sent, "w3")).running).toEqual([{ dawgId: record.id, name: "Rex" }]);
       // Let go of by a process that died, it is this one's to carry on.
       await rm(path.join(inbox, "run.lock"));
-      expect((await runner.runs(record.id))[0]?.elsewhere).toBeUndefined();
+      const now = await runner.runs(record.id);
+      expect(now.map(({ elsewhere }) => elsewhere)).toEqual([undefined, undefined]);
     } finally {
       away?.close();
       away = null;
