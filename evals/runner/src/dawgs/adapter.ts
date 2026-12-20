@@ -3,13 +3,12 @@
  * the run's workspace and the model behind the recording proxy. The data folder is where check.ts
  * looks, so `--keep` keeps every transcript and report of a run that did not pass.
  */
-import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DAWG_CLI_ENTRY } from "../adapters/external.ts";
 import { executeLaunch, requireEndpoint } from "../adapters/launch.ts";
 import type { AgentAdapter, LaunchSpec, RunContext } from "../adapters/types.ts";
 
-export function buildDawgsLaunch(ctx: RunContext, tmpDir: string): LaunchSpec {
+export function buildDawgsLaunch(ctx: RunContext): LaunchSpec {
   const endpoint = requireEndpoint(ctx, "dawgs");
   return {
     command: "bash",
@@ -26,7 +25,6 @@ export function buildDawgsLaunch(ctx: RunContext, tmpDir: string): LaunchSpec {
       DAWG_CREDENTIAL_STORE: "file",
       BROWSER: "none",
       NO_COLOR: "1",
-      TMPDIR: tmpDir,
     },
     files: {},
   };
@@ -37,15 +35,6 @@ export function dawgsAdapter(): AgentAdapter {
     id: "dawgs",
     features: new Set(["dawgs"]),
     needsEndpoint: true,
-    async run(ctx) {
-      // The sandbox listens on a socket in the temporary folder, and macOS takes a socket's path of
-      // at most 103 characters: the run's own temporary folder is too deep for one.
-      const tmpDir = mkdtempSync("/tmp/dawg-eval-");
-      try {
-        return await executeLaunch(ctx, buildDawgsLaunch(ctx, tmpDir));
-      } finally {
-        rmSync(tmpDir, { recursive: true, force: true });
-      }
-    },
+    run: (ctx) => executeLaunch(ctx, buildDawgsLaunch(ctx)),
   };
 }

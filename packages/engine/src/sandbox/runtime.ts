@@ -14,6 +14,8 @@
  *   mount points under the system's temp folder, and removes them.)
  * - dawg adds one folder under the system's temp folder, `dawg-sandbox-*`, which sandboxed
  *   commands get as $TMPDIR, removed when the runtime stops (and at process exit).
+ * - The proxy's socket is in the system's temp folder too. Where its path would be too long for a
+ *   socket, it is in a short folder of dawg's own (./socket-folder.ts; Phase 6, milestone 20).
  *
  * The runtime keeps one configuration for the whole process. What differs between sessions is
  * applied per command: file rules are passed with each wrap, and each command's allowed hosts are
@@ -33,6 +35,7 @@ import {
   SandboxManager,
   type SandboxRuntimeConfig,
 } from "@anthropic-ai/sandbox-runtime";
+import { SocketFolder } from "./socket-folder.ts";
 
 /** Whether the sandbox can run here, and why not when it cannot. */
 export interface SandboxAvailability {
@@ -263,6 +266,7 @@ class SharedSandboxRuntime {
   #users = new Set<object>();
   #starting: Promise<void> | null = null;
   #tempDir: string | null = null;
+  readonly #socket = new SocketFolder();
   #queue = new Queue();
   /** Denied hosts of each command running, by command id. */
   #running = new Map<string, readonly string[]>();
@@ -306,7 +310,9 @@ class SharedSandboxRuntime {
     this.#exitHook = () => rmSync(tempDir, { recursive: true, force: true });
     process.once("exit", this.#exitHook);
     try {
-      await SandboxManager.initialize(BASE_CONFIG, undefined, process.platform === "darwin");
+      await this.#socket.during(() =>
+        SandboxManager.initialize(BASE_CONFIG, undefined, process.platform === "darwin"),
+      );
       this.#installed = JSON.stringify(BASE_CONFIG);
       if (process.platform === "darwin") await waitForLogMonitor(tempDir);
     } catch (error) {
@@ -328,6 +334,7 @@ class SharedSandboxRuntime {
     this.#exitHook = null;
     if (this.#tempDir !== null) rmSync(this.#tempDir, { recursive: true, force: true });
     this.#tempDir = null;
+    this.#socket.release();
   }
 
   async stop(user: object): Promise<void> {
@@ -379,6 +386,12 @@ class SharedSandboxRuntime {
     const commandId = randomBytes(16).toString("base64url");
     const denied = acceptedDomains(request.deniedDomains, "deniedDomains").accepted;
     const allowed = acceptedDomains(request.allowedDomains, "allowedDomains").accepted;
+    // On Linux the sandbox itself needs the socket inside; a Mac's commands never do.
+    const { path: socket } = this.#socket;
+    const closed =
+      socket === null || process.platform !== "darwin"
+        ? []
+        : [{ path: socket, literal: true as const }];
     const command = await this.#queue.run(async () => {
       this.#install(this.#configFor(request, denied));
       let wrapped = await SandboxManager.wrapWithSandbox(
@@ -387,8 +400,8 @@ class SharedSandboxRuntime {
         {
           filesystem: {
             allowWrite: [...request.allowWrite],
-            denyWrite: [...request.denyWrite],
-            denyRead: [...request.denyRead],
+            denyWrite: [...request.denyWrite, ...closed],
+            denyRead: [...request.denyRead, ...closed],
             allowRead: [...request.allowRead],
             disabled: request.filesystemDisabled,
           },
