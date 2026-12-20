@@ -27,7 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useSpeaker } from "../app/speaker.tsx";
+import { dawgOf, useSpeaker } from "../app/speaker.tsx";
 import { ElicitationCard } from "../cards/ElicitationCard.tsx";
 import { PermissionCard } from "../cards/PermissionCard.tsx";
 import { PlanCard } from "../cards/PlanCard.tsx";
@@ -92,7 +92,11 @@ export function isToolHidden(
 }
 
 /** A short sentence for VoiceOver when an item appears live, or null to stay quiet. */
-export function announcementFor(item: TranscriptItem, name = "dawg"): string | null {
+export function announcementFor(
+  item: TranscriptItem,
+  name = "dawg",
+  dawg: string | null = null,
+): string | null {
   switch (item.kind) {
     case "turn-summary":
       if (item.stopReason === "completed") return `${name} finished. ${turnSummaryText(item)}`;
@@ -127,7 +131,7 @@ export function announcementFor(item: TranscriptItem, name = "dawg"): string | n
       // A plain run is quiet; a block or a failure is news.
       return hookTone(item) === "quiet" ? null : hookLine(item);
     case "hook-skipped":
-      return skippedLine(item.sources);
+      return skippedLine(item.sources, dawg);
     default:
       return null;
   }
@@ -137,7 +141,9 @@ export function announcementFor(item: TranscriptItem, name = "dawg"): string | n
 function useAnnouncements(view: TranscriptView): string {
   const [text, setText] = useState("");
   const seen = useRef<Set<string> | null>(null);
-  const { name } = useSpeaker();
+  const speaker = useSpeaker();
+  const { name } = speaker;
+  const dawg = dawgOf(speaker);
   // biome-ignore lint/correctness/useExhaustiveDependencies: starts over for another session
   useLayoutEffect(() => {
     seen.current = null;
@@ -154,11 +160,11 @@ function useAnnouncements(view: TranscriptView): string {
     for (const item of view.items) {
       if (seen.current.has(item.id)) continue;
       seen.current.add(item.id);
-      const sentence = announcementFor(item, name);
+      const sentence = announcementFor(item, name, dawg);
       if (sentence) fresh.push(sentence);
     }
     if (fresh.length > 0) setText(fresh.join(" "));
-  }, [view.items, view.loaded, name]);
+  }, [view.items, view.loaded, name, dawg]);
   return text;
 }
 

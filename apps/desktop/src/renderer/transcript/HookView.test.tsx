@@ -1,6 +1,7 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { SpeakerContext } from "../app/speaker.tsx";
 import { hookLine } from "../lib/hooks.ts";
 import type { HookItem, HookSkippedItem } from "../state/types.ts";
 import { renderInTheme, THEMES } from "../test/render.tsx";
@@ -269,6 +270,20 @@ describe.each(THEMES)("HookSkippedView (%s)", (theme) => {
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Review" }));
     expect(reviewProjectCode).toHaveBeenCalledWith(CWD);
+  });
+
+  it("names a dawg's folder in its chat, never a project", () => {
+    renderInTheme(
+      <SpeakerContext.Provider value={{ name: "Rex", app: "dawg-code" }}>
+        <HookSkippedView item={skippedItem()} env={makeEnv()} />
+      </SpeakerContext.Provider>,
+      theme,
+    );
+    expect(
+      screen.getByText(
+        "Hooks from Rex’s folder are waiting for your approval, so they did not run.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("names the person's Claude Code settings, and has no button without a way to review", () => {

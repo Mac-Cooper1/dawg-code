@@ -103,6 +103,20 @@ describe.each(THEMES)("TrustDialog for a dawg's own folder (%s)", (theme) => {
     expect(screen.getByRole("dialog")).toHaveTextContent("Nothing listed here runs for a dawg.");
   });
 
+  it("is the dawg's from the start, and says nothing of what it could not read", () => {
+    setup(theme, { ...ofRex(null), phase: "loading" });
+    expect(screen.getByRole("dialog", { name: "Checking Rex’s folder" })).toHaveTextContent(
+      "Reading what is set up in Rex’s folder…",
+    );
+    cleanup();
+    const message = "Could not read what is set up in Rex’s folder: it timed out.";
+    setup(theme, { ...ofRex(null), notRead: true, message });
+    const dialog = screen.getByRole("dialog", { name: "Nothing to review yet" });
+    expect(dialog).toHaveTextContent(message);
+    expect(dialog).toHaveTextContent("Nothing was approved.");
+    expect(dialog).not.toHaveTextContent(/project|needs your consent|needs approval/i);
+  });
+
   it("says so when all of it may run, and when there is none", () => {
     setup(theme, ofRex([inHome(HOOK)], true));
     expect(screen.getByRole("dialog")).toHaveTextContent(

@@ -4,6 +4,7 @@
  * the Workspace never says that its commands change nothing outside its folder when they may. And
  * the question about code in a dawg's folder names the dawg, not a project.
  */
+import { ErrorCodes, RpcError } from "@dawg/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { FakeEngine } from "../state/__fixtures__/fake-engine.ts";
@@ -105,5 +106,48 @@ describe.each(THEMES)("a grant where it is given (%s)", (theme) => {
     await act(async () => answer());
     await waitFor(() => expect(screen.getByRole("dialog")).toHaveAccessibleName(/Rex’s folder/));
     expect(screen.getByRole("dialog")).not.toHaveTextContent(/your permissions/);
+    await act(async () => store.getState().actions.answerTrustReview(false));
+  });
+
+  it("from its chat, the question names the dawg from the start to the end", async () => {
+    const engine = new FakeEngine();
+    engine.startWithTeam("five");
+    const { store } = await dawgsWindow(theme, "five", {}, engine);
+    await act(async () => store.getState().actions.openDawg(REX));
+    const chat = await waitFor(() => {
+      const found = Object.values(store.getState().sessions).find(
+        ({ summary }) => summary.dawg?.id === REX,
+      );
+      if (found === undefined) throw new Error("not open yet");
+      return found.summary;
+    });
+    const { projectDir } = chat;
+    const dialogs: string[] = [];
+    const stop = store.subscribe((state) => {
+      if (state.trustReview !== null) dialogs.push(JSON.stringify(state.trustReview));
+    });
+    const dawg = { id: REX, name: "Rex", handle: "rex" };
+    const approval = { hash: "sha256:1", approved: false, items: [] };
+    engine.overrides["project.inspect"] = () => ({ projectDir, items: [], approval, dawg });
+    engine.overrides["project.trust"] = () => {
+      throw new RpcError(ErrorCodes.InvalidState, "The definitions changed.");
+    };
+    await act(async () => store.getState().actions.reviewProjectCode(projectDir, chat.id));
+    await waitFor(() => expect(store.getState().trustReview?.phase).toBe("ready"));
+    await act(async () => store.getState().actions.answerTrustReview(true));
+    expect(store.getState().trustReview?.message).toBe(
+      "The code in Rex’s folder changed since this list was shown. This is what it holds now.",
+    );
+    engine.overrides["project.inspect"] = () => {
+      throw new RpcError(ErrorCodes.InternalError, "It is gone");
+    };
+    await act(async () => store.getState().actions.reviewProjectCode(projectDir, chat.id));
+    await waitFor(() => expect(store.getState().trustReview?.notRead).toBe(true));
+    expect(store.getState().trustReview?.message).toMatch(
+      /^Could not read what is set up in Rex’s folder: /,
+    );
+    stop();
+    for (const shown of dialogs) expect(JSON.parse(shown).projectName).toBe("Rex’s folder");
+    expect(dialogs.length).toBeGreaterThan(4);
   });
 });

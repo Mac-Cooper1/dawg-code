@@ -152,6 +152,19 @@ describe("the project trust dialog", () => {
     });
   });
 
+  it("says what it could not read in words that fit a project and a dawg's folder", async () => {
+    const { store, engine } = await started(null);
+    engine.overrides["project.inspect"] = () => {
+      throw new RpcError(ErrorCodes.InternalError, "It is gone");
+    };
+    store.getState().actions.reviewProjectCode(PROJECT);
+    await vi.waitFor(() => expect(store.getState().trustReview?.phase).toBe("ready"));
+    expect(store.getState().trustReview).toMatchObject({
+      notRead: true,
+      message: expect.stringMatching(/^Could not read what is set up in this folder: /),
+    });
+  });
+
   it("opens on request, saying when nothing needs approval", async () => {
     const { store } = await started(null);
     store.getState().actions.reviewProjectCode(PROJECT);

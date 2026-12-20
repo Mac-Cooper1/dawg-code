@@ -51,6 +51,8 @@ export function codeWords(items: readonly CompatItem[]): string {
 export function trustTitle(review: TrustReview): string {
   const name = review.projectName;
   if (review.phase === "loading") return `Checking ${name}`;
+  // Nothing is known of it, so nothing is said of it: not that nothing there needs approval.
+  if (review.notRead === true) return "Nothing to review yet";
   const approval = review.approval;
   if (approval === null || approval.items.length === 0) return `Nothing in ${name} needs approval`;
   const words = codeWords(approval.items);
@@ -170,8 +172,12 @@ export function TrustDialog({ review, homeDir, onApprove, onDismiss }: TrustDial
               {review.phase === "loading" ? (
                 <p className={styles.loading}>
                   <Spinner size={12} />
-                  Reading the project’s setup…
+                  {review.ofDawg === true
+                    ? DAWG_FOLDER_CODE.reading(review.projectName)
+                    : "Reading the project’s setup…"}
                 </p>
+              ) : review.notRead === true ? (
+                <p>Nothing was approved. Try again to see what it holds.</p>
               ) : review.ofDawg === true ? (
                 <p>{dawgFolderText(review.projectName, approval?.items ?? [], waiting)}</p>
               ) : waiting && approval?.items.every(isSandboxHost) === true ? (

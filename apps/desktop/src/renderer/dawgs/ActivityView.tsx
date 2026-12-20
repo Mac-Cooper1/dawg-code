@@ -16,6 +16,7 @@ import {
 } from "@dawg/protocol";
 import { useEffect, useMemo, useState } from "react";
 import { run as runTask } from "../app/run.ts";
+import { SpeakerContext } from "../app/speaker.tsx";
 import { getBridge } from "../bridge/index.ts";
 import { withInlineCode } from "../markdown/index.ts";
 import { isUnread, runsInOrder, shownRunId } from "../state/dawg-activity.ts";
@@ -567,6 +568,8 @@ const ignore = () => {};
 /** The run's own session, live while it works, its asks answerable here. */
 function RunTranscript(props: { dawg: Dawg; run: DawgRunInfo }) {
   const { run } = props;
+  const { name } = props.dawg;
+  const speaker = useMemo(() => ({ name, app: "dawg-code" }), [name]);
   const sessionId = run.sessionId;
   const actions = useActions();
   const entry = useAppStore((state) =>
@@ -606,23 +609,25 @@ function RunTranscript(props: { dawg: Dawg; run: DawgRunInfo }) {
   const id: SessionId = sessionId;
   return (
     <section className={styles.transcript} aria-label={REPORT_WORDS.itsRun}>
-      <Transcript
-        sessionId={id}
-        view={view}
-        homeDir={homeDir}
-        autoFocusPendingCard={false}
-        onSetItemOpen={(itemId, open) => actions.setItemOpen(id, itemId, open)}
-        onShowCardAgain={ignore}
-        onRespondPermission={(requestId, response) =>
-          runTask(actions.answerRun(id, requestId, response))
-        }
-        onRespondQuestion={ignore}
-        onRespondPlan={ignore}
-        onRespondElicitation={(requestId, answer) =>
-          runTask(actions.answerRunForm(id, requestId, answer))
-        }
-        onOpenLink={openExternal}
-      />
+      <SpeakerContext.Provider value={speaker}>
+        <Transcript
+          sessionId={id}
+          view={view}
+          homeDir={homeDir}
+          autoFocusPendingCard={false}
+          onSetItemOpen={(itemId, open) => actions.setItemOpen(id, itemId, open)}
+          onShowCardAgain={ignore}
+          onRespondPermission={(requestId, response) =>
+            runTask(actions.answerRun(id, requestId, response))
+          }
+          onRespondQuestion={ignore}
+          onRespondPlan={ignore}
+          onRespondElicitation={(requestId, answer) =>
+            runTask(actions.answerRunForm(id, requestId, answer))
+          }
+          onOpenLink={openExternal}
+        />
+      </SpeakerContext.Provider>
     </section>
   );
 }

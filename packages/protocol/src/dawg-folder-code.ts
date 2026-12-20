@@ -56,6 +56,11 @@ function usedWords(items: readonly Item[]): string | null {
 export const DAWG_FOLDER_CODE = {
   /** "Rex’s folder". */
   folder: (name: string) => `${name}’s folder`,
+  reading: (folder: string) => `Reading what is set up in ${folder}…`,
+  notRead: (folder: string, why: string) => `Could not read what is set up in ${folder}: ${why}.`,
+  changed: (folder: string) =>
+    `The code in ${folder} changed since this list was shown. This is what it holds now.`,
+  nowApproved: (folder: string) => `Approved. The code in ${folder} may run from now on.`,
   none: (folder: string) => `Nothing in ${folder} needs your consent.`,
   waits: (code: string, folder: string) =>
     `The ${code} in ${folder} run in the same sandbox as its commands. dawg-code keeps them off until you approve them. Approving covers exactly what is listed; if any of it changes, dawg-code asks again.`,
@@ -78,6 +83,9 @@ export const DAWG_FOLDER_CODE = {
   files: (folder: string) => `the files in ${folder}`,
   /** `whose`: "Claude Code’s file". */
   file: (whose: string, folder: string) => `${whose}, in ${folder}`,
+  /** In a chat or a run: hooks there had no yes yet. */
+  hooksWait: (folder: string) =>
+    `Hooks from ${folder} are waiting for your approval, so they did not run.`,
   // In a terminal. -------------------------------------------------------------------------------
   stayOff: "They stay off for this run; dawg-code asks again next time.",
   approved: "Approved. dawg-code asks again if they change.",

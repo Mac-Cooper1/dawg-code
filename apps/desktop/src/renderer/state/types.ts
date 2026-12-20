@@ -731,6 +731,8 @@ export interface TrustReview {
   projectName: string;
   /** Phase 6, milestone 20: it is a dawg's own folder, whose code runs in the dawg's sandbox. */
   ofDawg?: boolean;
+  /** Milestone 20: the setup could not be read, so nothing is known of it; `message` says why. */
+  notRead?: boolean;
   /** loading: `project.inspect` is on its way; ready: shown; saving: `project.trust` is. */
   phase: "loading" | "ready" | "saving";
   /** What needs consent, and whether it has it; null when nothing in the project does. */
@@ -1376,7 +1378,7 @@ export interface AppActions
    * Opens the review of the code a project supplies (its hooks and, later, MCP servers), where
    * the person approves it or not. Stand-in until the project trust dialog lands (Phase 4).
    */
-  reviewProjectCode(projectDir: string): void;
+  reviewProjectCode(projectDir: string, sessionId?: SessionId): void;
   /**
    * Settings → Project setup: what a Claude Code setup holds and what dawg does with each item
    * (`project.inspect`), for a project or (null) only the person's own files. Never throws: a

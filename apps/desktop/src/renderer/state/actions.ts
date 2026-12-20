@@ -517,9 +517,24 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
    */
   function reviewed(report: CompatReport, projectDir: string) {
     const { approval, dawg } = report;
-    return dawg === undefined
-      ? { approval, projectName: projectNameOf(projectDir), ofDawg: false }
-      : { approval, projectName: DAWG_FOLDER_CODE.folder(dawg.name), ofDawg: true };
+    return {
+      approval,
+      notRead: false,
+      ...(dawg === undefined
+        ? { projectName: projectNameOf(projectDir), ofDawg: false }
+        : { projectName: DAWG_FOLDER_CODE.folder(dawg.name), ofDawg: true }),
+    };
+  }
+
+  /**
+   * The same, where the engine said it before: the folder a dawg's chat works in, by the session.
+   * So the dawg's words are there from the start.
+   */
+  function dawgOfSession(sessionId: SessionId | undefined, projectDir: string) {
+    const summary = sessionId === undefined ? undefined : get().sessions[sessionId]?.summary;
+    if (summary?.dawg === undefined || summary.projectDir !== projectDir) return null;
+    const name = get().dawgs.dawgs[summary.dawg.id]?.name;
+    return name === undefined ? null : { projectName: DAWG_FOLDER_CODE.folder(name), ofDawg: true };
   }
 
   /**
@@ -529,13 +544,17 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
    * engine without the method has nothing to ask. Asked for, the dialog opens at once and says
    * what it found.
    */
-  async function inspectTrust(projectDir: string, auto: boolean): Promise<void> {
+  async function inspectTrust(
+    projectDir: string,
+    auto: boolean,
+    sessionId?: SessionId,
+  ): Promise<void> {
     if (auto && get().trustReview !== null) return;
     if (!auto) {
       setTrustReview({
         projectDir,
-        // The project's words until the engine has said otherwise.
-        projectName: projectNameOf(projectDir),
+        // The project's words until the engine has said otherwise, as it has for a dawg's chat.
+        ...(dawgOfSession(sessionId, projectDir) ?? { projectName: projectNameOf(projectDir) }),
         phase: "loading",
         approval: null,
         message: null,
@@ -550,7 +569,12 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         setTrustReview({
           ...current,
           phase: "ready",
-          message: `Could not read the project’s setup: ${errorText(error)}.`,
+          notRead: true,
+          // With nothing known of whose it is, words that fit a project and a dawg's folder.
+          message: DAWG_FOLDER_CODE.notRead(
+            current.ofDawg === true ? current.projectName : "this folder",
+            errorText(error),
+          ),
         });
       }
       return;
@@ -1767,9 +1791,9 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         ui.markedUnread[id] ? ui : { ...ui, markedUnread: { ...ui.markedUnread, [id]: true } },
       );
     },
-    reviewProjectCode(projectDir) {
+    reviewProjectCode(projectDir, sessionId) {
       trustChecked.add(projectDir);
-      void inspectTrust(projectDir, false);
+      void inspectTrust(projectDir, false, sessionId);
     },
     async answerTrustReview(approve) {
       const review = get().trustReview;
@@ -1793,7 +1817,12 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         });
         trustPutOff.delete(projectDir);
         if (get().trustReview?.projectDir === projectDir) setTrustReview(null);
-        notice(`Approved. The code ${review.projectName} supplies may run from now on.`, "neutral");
+        notice(
+          review.ofDawg === true
+            ? DAWG_FOLDER_CODE.nowApproved(review.projectName)
+            : `Approved. The code ${review.projectName} supplies may run from now on.`,
+          "neutral",
+        );
       } catch (error) {
         // The definitions changed after the list was shown (the engine refuses a stale hash):
         // show what is there now, and say so. Consent never covers code nobody saw.
@@ -1806,12 +1835,14 @@ export function createRuntime(store: StoreApi<AppStore>, deps: RuntimeDeps): Run
         }
         const current = get().trustReview;
         if (current?.projectDir !== projectDir) return;
+        const shown = { ...current, ...next };
         setTrustReview({
-          ...current,
-          ...next,
+          ...shown,
           phase: "ready",
           message: changed
-            ? "The project’s code changed since this list was shown. This is what it holds now."
+            ? shown.ofDawg === true
+              ? DAWG_FOLDER_CODE.changed(shown.projectName)
+              : "The project’s code changed since this list was shown. This is what it holds now."
             : `Could not approve it: ${errorText(error)}.`,
         });
       }

@@ -15,6 +15,11 @@ const DAWG: Speaker = { name: "dawg", app: "dawg" };
 /** Set around a chat with a dawg; the transcript, the cards and the composer name it by it. */
 export const SpeakerContext = createContext<Speaker>(DAWG);
 
+/** The dawg the person talks with, by name; null on the sessions side. */
+export function dawgOf(speaker: Speaker): string | null {
+  return speaker.app === DAWG.app ? null : speaker.name;
+}
+
 export function useSpeaker(): Speaker {
   return useContext(SpeakerContext);
 }

@@ -5,6 +5,7 @@
  * the person's consent are one quiet line with a way to review them.
  */
 import { memo, useId } from "react";
+import { dawgOf, useSpeaker } from "../app/speaker.tsx";
 import { shortenPath } from "../lib/format.ts";
 import {
   handlerTypeLabel,
@@ -148,11 +149,12 @@ export const HookSkippedView = memo(function HookSkippedView({
   env: TranscriptEnv;
 }) {
   const { projectDir } = item;
+  const dawg = dawgOf(useSpeaker());
   const review = env.reviewProjectCode;
   return (
     <div className={styles.skipped}>
       <Icon name="shield" size={14} className={styles.icon} />
-      <span className={styles.skippedText}>{skippedLine(item.sources)}</span>
+      <span className={styles.skippedText}>{skippedLine(item.sources, dawg)}</span>
       {projectDir !== null && review !== null && (
         <Button size="sm" variant="ghost" onClick={() => review(projectDir)}>
           Review

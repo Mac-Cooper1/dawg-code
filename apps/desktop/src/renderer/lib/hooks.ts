@@ -2,7 +2,12 @@
  * Words for hooks and the code a project supplies, shared by the transcript's hook lines, the
  * project trust dialog and Settings → Hooks, so the three say the same thing the same way.
  */
-import type { CompatItemStatus, CompatSource, HookInfo } from "@dawg/protocol";
+import {
+  type CompatItemStatus,
+  type CompatSource,
+  DAWG_FOLDER_CODE,
+  type HookInfo,
+} from "@dawg/protocol";
 import type { HookItem } from "../state/types.ts";
 import { formatDuration } from "./format.ts";
 
@@ -169,10 +174,15 @@ export function hookTone(item: HookItem): "quiet" | "blocked" | "error" {
   return "quiet";
 }
 
-/** The quiet line for hooks held back until the person approves them. */
-export function skippedLine(sources: readonly CompatSource[]): string {
+/**
+ * The quiet line for hooks held back until the person approves them. `dawg`: whose chat it is
+ * (Phase 6, milestone 20), where the folder is the dawg's and no project.
+ */
+export function skippedLine(sources: readonly CompatSource[], dawg: string | null = null): string {
   const onlyUser = sources.length > 0 && sources.every((source) => source.scope === "user");
   return onlyUser
     ? "Hooks from your Claude Code settings are waiting for your approval, so they did not run."
-    : "Hooks from this project are waiting for your approval, so they did not run.";
+    : dawg !== null
+      ? DAWG_FOLDER_CODE.hooksWait(DAWG_FOLDER_CODE.folder(dawg))
+      : "Hooks from this project are waiting for your approval, so they did not run.";
 }
