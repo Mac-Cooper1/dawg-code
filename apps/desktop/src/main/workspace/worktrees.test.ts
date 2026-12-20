@@ -1,4 +1,4 @@
-import { mkdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createWorkspaceService } from "./service.ts";
@@ -191,6 +191,21 @@ describe("cleanup", () => {
     await expect(stat(info.path)).rejects.toThrow();
     expect(repo.git("branch", "--list", "dawg/done")).toBe("");
     expect(await store.worktree(realPath)).toBeNull();
+  });
+
+  it.skipIf(process.platform !== "darwin")("holds git to the worktree while it goes", async () => {
+    const { repo, worktrees, dataRoot } = await setup({
+      "README.md": "hello\n",
+      ".gitattributes": "*.md filter=x\n",
+    });
+    const info = await worktrees.create({ projectDir: repo.dir, name: "held", base: "main" });
+    // Git asks this filter about a touched file, also as it removes the worktree.
+    const ran = path.join(dataRoot, "ran");
+    repo.git("config", "filter.x.clean", `echo ran >> '${ran}'; cat`);
+    await utimes(path.join(info.path, "README.md"), new Date(), new Date());
+    expect(await worktrees.cleanup(info.path)).toEqual({ removed: true, reason: null });
+    await expect(stat(info.path)).rejects.toThrow();
+    await expect(stat(ran)).rejects.toThrow();
   });
 
   it("keeps a worktree with uncommitted changes, or with work not merged, and says why", async () => {

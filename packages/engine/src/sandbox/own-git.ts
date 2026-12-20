@@ -22,14 +22,15 @@
  * `refs` for a repository. Where this sandbox cannot run (not a Mac, or already inside another
  * sandbox) those, and no hooks, are what is left.
  *
- * Only Node is imported here: the app's main process loads this file without the engine
- * (`@dawg/engine/own-git`).
+ * Only Node is imported here, and by what is imported: the app's main process loads this file without
+ * the engine (`@dawg/engine/own-git`).
  */
 import { execFile } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { removeFolder } from "./remove-folder.ts";
 
 const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
@@ -168,6 +169,21 @@ exec /usr/bin/mktemp $flags "$TMPDIR/$prefix.XXXXXXXXXX"
 
 const nothing = async () => {};
 
+/**
+ * The folder goes once its command has ended. A filter may have left something running, which can
+ * still write in `temp`: with anything in there, the removal is held (./remove-folder.ts). Nearly
+ * always it is empty, and the rest, which no filter can write, goes at once.
+ */
+async function tidy(dir: string, bin: string, temp: string): Promise<void> {
+  try {
+    await rmdir(temp);
+    await rm(bin, { recursive: true, force: true });
+    await rmdir(dir);
+  } catch {
+    await removeFolder(path.dirname(dir), path.basename(dir));
+  }
+}
+
 /** `git` in the sandbox `profile` describes, with a temp folder of this one command's own. */
 async function inSandbox(git: string, profile: string, args: readonly string[]): Promise<RunOnce> {
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), "dawg-git-")));
@@ -181,8 +197,7 @@ async function inSandbox(git: string, profile: string, args: readonly string[]):
   return {
     file: SANDBOX_EXEC,
     args: ["-p", open, "/usr/bin/env", ...env, git, ...args],
-    // What a filter left running may still be writing there.
-    done: () => rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {}),
+    done: () => tidy(dir, bin, temp),
   };
 }
 
