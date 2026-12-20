@@ -92,6 +92,8 @@ describe("the inbox", () => {
       sessionId: "s1",
       startedAt: 5,
       workMs: 7,
+      // Milestone 19 (second look): the lock it is worked on under.
+      by: expect.stringMatching(/^[0-9a-f]{24}$/),
     });
     await one.done(rex, message);
     expect(await two.waiting(rex)).toEqual([]);

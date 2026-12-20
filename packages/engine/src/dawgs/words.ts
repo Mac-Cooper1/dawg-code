@@ -12,11 +12,14 @@ import {
   type Dawg,
   type DawgEditProposal,
   type DawgGrantAsk,
+  type DawgGroup,
   type DawgGroupPause,
   type DawgJobAsk,
   type DawgLineProblem,
   type DawgList,
   type DawgProposal,
+  type DawgRun,
+  type DawgRunInfo,
   type DawgRunLimit,
   type DawgStartingRole,
   type DawgState,
@@ -397,6 +400,8 @@ export const GRANTS = {
   homeSetting: (file: string, keys: readonly string[]) => `${keys.join(", ")} in ${file}`,
   yourSandbox: (keys: readonly string[]) => `${keys.join(", ")} in your sandbox settings`,
   yourFolders: "the extra folders in your settings",
+  /** Milestone 19: `--allowedTools`, a program's `allowedTools` or the allow rules it sets. */
+  toolsAllowed: "the tools allowed for this session alone (allowedTools)",
   addDir: (handle: string) =>
     `A dawg gets a folder only as a grant, which you give with: dawg dawgs grant ${handle} --folder <path> [--write]`,
   stoppedForGrant:
@@ -495,8 +500,11 @@ export const HANDOFFS = {
       : `You work in a mode that asks the person nothing, and you may not hand work to ${name} yet, so it was not handed over. The person can let you in About, or with dawg dawgs grant.`,
   noSuggestions:
     "Work for a teammate suggests no dawg and no change to one. Put what you would suggest in your answer: the dawg that sent you can suggest it, if it agrees.",
-  cardUnanswered: (name: string, minutes: number) =>
-    `Nobody answered within ${minutes} ${minutes === 1 ? "minute" : "minutes"} whether you may hand work to ${name}, so it was not handed over.`,
+  // Milestone 19: null for a run in a terminal, with nobody to ask.
+  cardUnanswered: (name: string, minutes: number | null) =>
+    minutes === null
+      ? `You may not hand work to ${name} yet, and nobody is here to allow it, so it was not handed over. Say so in your answer.`
+      : `Nobody answered within ${minutes} ${minutes === 1 ? "minute" : "minutes"} whether you may hand work to ${name}, so it was not handed over.`,
   noOneToAsk: (name: string) =>
     `You may not hand work to ${name} yet, and nobody is here to allow it, so it was not handed over. Tell the person.`,
   /** Refused where the person cannot answer the card: never said as their no. */
@@ -511,8 +519,10 @@ export const HANDOFFS = {
   stillInLine: (name: string, minutes: number) =>
     `${name} was still busy with earlier work after ${minutes} minutes, so this was not handed over. Do it yourself, or try again later.`,
   couldNotStart: (name: string, why: string) => `${name} could not start: ${why}`,
-  nobodyAnswered: (minutes: number) =>
-    `nobody answered it within ${minutes} ${minutes === 1 ? "minute" : "minutes"}`,
+  nobodyAnswered: (minutes: number | null) =>
+    minutes === null
+      ? "nobody is here to answer it"
+      : `nobody answered it within ${minutes} ${minutes === 1 ? "minute" : "minutes"}`,
 
   // The answer. ----------------------------------------------------------------------------------
   answered: (name: string, handle: string, answer: string) =>
@@ -604,6 +614,9 @@ export const RUNS = {
 
   // On the roster. -------------------------------------------------------------------------------
   allPaused: "All dawgs are paused",
+  /** Milestone 19: why a message a terminal waits on did not run. */
+  isPaused: (name: string) => `${name} is paused`,
+  didNotStart: "it was paused, or dawg-code closed, before it started",
 
   // A teammate's run, under its budgets. -----------------------------------------------------------
   teammateAtLimit: (name: string, why: string) =>
@@ -710,6 +723,10 @@ export const HOSTING = {
   /** On the roster, for a dawg whose messages wait, and for one with a job that is due. */
   onBattery: "On battery: its messages wait until the Mac is plugged in",
   jobOnBattery: "On battery: its job waits until the Mac is plugged in",
+
+  /** Who it is, in the middle of a sentence (milestone 19). */
+  whoIs: (by: "app" | "terminal" | "other") =>
+    by === "app" ? "dawg-code" : by === "terminal" ? "dawg dawgs host" : "another process",
 
   // `dawg dawgs host`. ------------------------------------------------------------------------------
   /** Who holds the lock, as the refusal names it. */
@@ -871,7 +888,7 @@ export const REPORTS = {
 } as const;
 
 /** Milestone 12: `dawg dawgs send`. */
-export const SEND_HELP = `Usage: dawg dawgs send <handle> <message> [--json]
+export const SEND_HELP = `Usage: dawg dawgs send <handle> <message> [--json] [--wait]
 
 Leaves a message in a dawg's inbox. dawg-code runs it while it is open, even with no window: the
 dawg works on it in a run of its own, in its own folder, under its own limits, and with nobody
@@ -881,17 +898,84 @@ The message is not your word to the dawg: it approves nothing, and nothing it na
 Words after the handle are the message; - reads it from standard input.
 
 Options:
-  --json   Print the run as JSON
+  --json                   Print the run as JSON
+  --wait                   Wait for the run to end, and print its report. While dawg-code runs the
+                           dawgs' work, it is that run. Otherwise the dawg works on it here, in this
+                           terminal, with the model that dawg -p would use: what would wait for your
+                           yes is refused at once, and the report says what was
+  --output-format <f>      With --wait: text (default), the dawg's last message, with the rest of
+                           the report on standard error; json, one result object; stream-json,
+                           what happens as JSON lines, then the result
+  --endpoint <url>         The model for a run here, as dawg takes it. So are --model, --model-file
+                           and --context-size
+  --verbose                With --wait: diagnostics on standard error
+
+Ctrl-C while waiting leaves a run of dawg-code's going, and stops one working here.
+
+Exit codes with --wait: 0 it finished, 1 it failed or nothing ran, 2 bad usage, 3 it stopped at a
+limit, 4 it finished but something needs you, 130 it was stopped, or you stopped waiting,
+143 terminated (SIGTERM).
 `;
 
 /** Milestone 12: what `dawg dawgs send` prints. */
 export const SENDING = {
   nameBoth: "Name the dawg and give the message: dawg dawgs send <handle> <message>.",
   left: (name: string, handle: string, runId: string) =>
-    `Left a message for ${name} (@${handle}), as ${runId}. It runs while dawg-code is open; its report is in ${name}'s activity.`,
+    `Left a message for ${name} (@${handle}), as ${runId}. It runs while dawg-code is open; its report is in ${name}'s activity: dawg dawgs log ${runId}`,
   paused: (name: string) => `${name} is paused: it runs once you resume it.`,
   allPaused: "All dawgs are paused: it runs once you resume them.",
   unknownOption: (shown: string) => `There is no option ${shown}. Run dawg dawgs send --help.`,
+
+  // Milestone 19: `--wait`. ------------------------------------------------------------------------
+  withWait: (option: string) => `${option} goes with --wait.`,
+  needsValue: (option: string) => `${option} needs a value after it.`,
+  badFormat: (shown: string) => `--output-format is text, json or stream-json, not ${shown}.`,
+  /** Why it is not left at all: it would wait for longer than anyone waits at a terminal. */
+  notSent: (why: string) => `Nothing was sent. ${why}`,
+  waitsForHost: (name: string, who: string, pid: number) =>
+    `Left for ${name}. Waiting for its report: ${who} runs it (process ${pid}). Ctrl-C stops waiting, and leaves it to run.`,
+  worksHere: (name: string) => `${name} works on it here. Ctrl-C stops it.`,
+  /** Review: another terminal is at work for this dawg; its message comes after. */
+  waitsForOther: (name: string) =>
+    `${name} is at work on something else in another terminal. This waits for that to end. Ctrl-C takes the message back.`,
+  needsYou: (name: string, what: string) =>
+    `${name} needs you: ${what}. Answer it in dawg-code, under ${name}'s Activity.`,
+  /** Milestone 16: nobody can answer a run that `dawg dawgs host` works on. */
+  needsYouInApp: (name: string, what: string) =>
+    `${name} needs you: ${what}. dawg dawgs host cannot take your answer: stop it and open dawg-code, which asks you under ${name}'s Activity. Left alone, it is refused in the end, and the run goes on.`,
+  hostGone: {
+    app: "dawg-code has closed.",
+    terminal: "dawg dawgs host has stopped.",
+    other: "The process that ran it has ended.",
+  },
+  leftWaiting: (name: string, runId: string) =>
+    `Stopped waiting. The run goes on, and its report will be in ${name}'s activity: dawg dawgs log ${runId}`,
+  /** It is in the inbox of whoever runs the dawgs' work, and has not started. */
+  leftQueued: (name: string, who: string, runId: string) =>
+    `Stopped waiting. It is still in ${name}'s inbox, and ${who} runs it when it can. Its report will be in ${name}'s activity: dawg dawgs log ${runId}`,
+  /** Review: nobody had started it, so it goes no further. */
+  takenBack: (name: string) =>
+    `Stopped waiting, and took the message back: ${name} had not started on it.`,
+  /** It had started, and whoever ran it is gone. */
+  leftStarted: (name: string, runId: string) =>
+    `Stopped waiting. ${name} had started on it, and nothing runs it now: it goes on when dawg-code or dawg dawgs host next runs the dawgs' work. Its report: dawg dawgs log ${runId}`,
+  /** Another process has the inbox, and what it is at could not be told. */
+  leftInInbox: (name: string, runId: string) =>
+    `Stopped waiting. The message is in ${name}'s inbox, where another process is at work. Its report, if it runs: dawg dawgs log ${runId}`,
+  interrupted: "Nothing was sent: it was stopped first.",
+  /** A second Ctrl-C ends the command before it can tell how the run ended. */
+  atOnce: "It was stopped at once, before the run's end could be told.",
+  /** Review: work a run here left for a teammate, with nothing running to take it. */
+  handedOn: (teammate: string, name: string) =>
+    `${teammate} has work from ${name} waiting in its inbox. It runs when dawg-code or dawg dawgs host next runs the dawgs' work.`,
+  stillWaits: (name: string, why: string) => `Still in ${name}'s inbox. ${why}`,
+  stopping: "Stopping it (press Ctrl-C again to quit at once)",
+  heldBack: (why: string) =>
+    `It did not run: ${why}. The message waits in the inbox, and runs while dawg-code is open.`,
+  noReason: "The run ended without saying why.",
+  /** The message left the inbox with no report: its dawg was deleted, or the file was removed. */
+  gone: (name: string) =>
+    `The message is no longer in ${name}'s inbox, and there is no report of it.`,
 } as const;
 
 /** What git said, after a colon, or a full stop when it said nothing. */
@@ -1321,8 +1405,15 @@ Commands:
     --handle <handle>         How it is addressed. Made from the name when left out
     --instructions <file>     Its instructions: a text file, or - for standard input
   edit <handle>             Change a dawg: --name <text>, and the options of new but --from
+    --run-minutes <n>         Minutes of work in one run
+    --run-tokens <n>          Tokens read and written in one run
+    --day-minutes <n>         Minutes of work in one day
+    --day-runs <n>            Runs in one day
+    --disk <size>             What its home may hold, such as 500MB or 20GB
+                              Each of these five takes default, to go back to the Dawgs settings
   rm <handle>               Delete a dawg and everything in its folder. Asks first;
                             -y (--yes) deletes without asking
+  pause <handle>            Nothing of it starts by itself until resume <handle>
   export <handle> [folder]  Write a dawg's record and instructions to a folder, ./<handle> when
                             none is given. Never its memory, chats, home or grants
   import <folder>           Show the dawg a folder holds, whole, and ask before making it. It
@@ -1332,7 +1423,15 @@ Commands:
     --name <text>             A name in place of its own
   chat <handle>             Talk with a dawg in this terminal. dawg dawgs chat --help says more
   send <handle> <message>   Leave a message for a dawg. It works on it while dawg-code is open,
-                            with nobody watching. dawg dawgs send --help says more
+                            with nobody watching. With --wait, print its report when it ends.
+                            dawg dawgs send --help says more
+  runs <handle>             What it did with nobody watching, newest first, and how each run ended
+  log <run>                 One run: its report, then its whole transcript as text
+  jobs <handle>             Its jobs: what each does, when it runs next, how it last ended
+    pause|resume|rm|run <id>  Change one. dawg dawgs jobs --help says more
+  groups                    The group chats. show, new, edit and rm work on one.
+                            dawg dawgs groups --help says more
+  grant, revoke             What a dawg may touch beside its own folder. dawg dawgs grant --help
   host                      Run the dawgs' work with nobody there from this terminal, for a
                             Mac with no dawg-code open. dawg dawgs host --help says more
 
@@ -1373,7 +1472,13 @@ export const TERMINAL = {
   listAlone: "dawg dawgs list takes nothing after it but --json.",
   missing: (name: string, options: readonly string[]) =>
     `Say what ${name} is for: add ${options.join(" and ")}, or --from with a starting role (${STARTING_ROLE_IDS}) or a dawg to copy.`,
-  nothingToChange: "Say what to change: --name, --role, --description, --handle or --instructions.",
+  nothingToChange:
+    "Say what to change: --name, --role, --description, --handle, --instructions or a limit (dawg dawgs --help lists them).",
+  /** Milestone 19: a dawg's own limits on its runs. */
+  badLimit: (option: string, shown: string, most: string) =>
+    `${option} takes a whole number from 1 to ${most}, or default, not ${shown}.`,
+  badDisk: (shown: string) =>
+    `--disk takes a size such as 500MB, 20GB or 1TB, or default, not ${shown}.`,
   noSuchStart: (shown: string) =>
     `There is no starting role or dawg “${shown}”. The starting roles are ${STARTING_ROLE_IDS}.`,
   noSuchFile: (shown: string) => `There is no file ${shown}.`,
@@ -1394,6 +1499,10 @@ export const TERMINAL = {
   unusable: "These cannot be used:",
   made: (dawg: Dawg) => `Made ${dawg.name}. To see it: dawg dawgs show @${dawg.handle}`,
   changed: (dawg: Dawg) => `Changed ${dawg.name}. To see it: dawg dawgs show @${dawg.handle}`,
+  // Milestone 19.
+  paused: (dawg: Dawg) =>
+    `Paused ${dawg.name}: nothing starts by itself, and no teammate can hand it work, until you resume it. You can still chat with it.`,
+  resumed: (dawg: Dawg) => `Resumed ${dawg.name}. Work that waits for it starts again.`,
   willDelete: (who: string, folder: string) =>
     `This deletes ${who}: its record, its instructions and everything else in ${folder}`,
   deleted: (who: string) => `Deleted ${who}`,
@@ -1412,6 +1521,25 @@ export const TERMINAL = {
     `Folder: ${folder}`,
     "",
   ],
+  /** Milestone 19: the limits on its runs as they hold now; its own ones say so. */
+  limits: (
+    now: {
+      minutesPerRun: number;
+      tokensPerRun: number;
+      minutesPerDay: number;
+      runsPerDay: number;
+      homeBytes: number;
+    },
+    own: Readonly<Record<string, unknown>>,
+  ): string[] => {
+    const set = (name: keyof typeof now) => (own[name] === undefined ? "" : " (its own)");
+    return [
+      `Limits on a run: ${plural(now.minutesPerRun, "minute")}${set("minutesPerRun")}, ${plural(now.tokensPerRun, "token")}${set("tokensPerRun")}`,
+      `Limits on a day: ${plural(now.minutesPerDay, "minute")}${set("minutesPerDay")}, ${plural(now.runsPerDay, "run")}${set("runsPerDay")}`,
+      `Room in its home: ${bytesInWords(now.homeBytes)}${set("homeBytes")}`,
+      "",
+    ];
+  },
   instructions: "Instructions:",
   noInstructions: "It has no instructions.",
 
@@ -1539,6 +1667,245 @@ const FIELD_NAMES = {
   picture: "Picture",
   /** Milestone 15 (review): a job's card, when the dawg's jobs file cannot be read. */
   jobs: "Jobs file",
+} as const;
+
+// ---------------------------------------------------------------------------------------------
+// The rest of the terminal (milestone 19): runs, jobs and group chats, with no engine (./desk.ts)
+// ---------------------------------------------------------------------------------------------
+
+/** `dawg dawgs jobs --help`. */
+export const JOBS_HELP = `Usage: dawg dawgs jobs <handle> [--json]
+       dawg dawgs jobs <handle> pause <id>
+       dawg dawgs jobs <handle> resume <id>
+       dawg dawgs jobs <handle> run <id>
+       dawg dawgs jobs <handle> rm <id>
+
+A job is a prompt a dawg runs by itself, on a schedule. You approve it on a card, in a chat with
+the dawg; changing what it does is a new card there.
+
+  pause <id>    It no longer runs by itself. A run of it still in the inbox is taken out
+  resume <id>   It runs again, from now on
+  run <id>      Leave a run of it in the inbox now, paused or not. Its schedule stays as it is
+  rm <id>       Delete it. Asks first; -y (--yes) does not. A run of it still in the inbox goes
+                too; one at work goes on
+  --json        Print the jobs, the job or the run as JSON
+
+A job's name works in place of its id, when no other job of the dawg has it.
+`;
+
+/** `dawg dawgs groups --help`. */
+export const GROUPS_HELP = `Usage: dawg dawgs groups [--json]
+       dawg dawgs groups show <group>
+       dawg dawgs groups new <name> --members <handles> [options]
+       dawg dawgs groups edit <group> [options]
+       dawg dawgs groups rm <group> [--yes]
+
+A group chat is one conversation between you and two to six dawgs. You talk in it in the app.
+
+  show <group>            Who is in it, and what was said, as text
+  new <name>              Make one
+  edit <group>            Change one. Its members and its lead change only while it is not open
+  rm <group>              Delete it and everything said in it. Asks first; -y (--yes) does not
+
+Options of new and edit:
+  --members <handles>     Every member, in the order they speak: rex,scout,biscuit
+  --lead <handle>         Who answers when nobody is named. The first member, when left out
+  --answers <who>         Who that is: lead (the default) or everyone
+  --rounds <n>            Rounds after one message before it pauses, 1 to ${DAWG_GROUP_LIMITS.maxRounds} (${DAWG_GROUP_LIMITS.rounds} at first)
+  --turns <n>             Members' turns after one message, 1 to ${DAWG_GROUP_LIMITS.maxTurns} (${DAWG_GROUP_LIMITS.turns} at first)
+Options of edit:
+  --name <text>           Another name
+  --add <handles>         Members to add, after the others
+  --remove <handles>      Members to take out. What they said stays
+
+  --json                  Print the result as JSON
+
+A group chat's name works in place of its id (g-4h8k2m0p), when no other has it.
+`;
+
+/** `dawg dawgs runs --help` and `log --help`. */
+export const RUNS_HELP = `Usage: dawg dawgs runs <handle> [--json]
+       dawg dawgs log <run> [--json]
+
+  runs <handle>   What a dawg did with nobody watching, newest first: a message sent to it, its
+                  jobs, work for a teammate. Each with how it ended, or where it is now
+  log <run>       One run, by its id (r-…): its report, then its transcript as text. A result
+                  longer than 2,000 characters is cut; --json has all of it
+  --json          Print them as JSON
+
+Neither changes anything: a report stays unread in the app until you open it there.
+`;
+
+/** How a run ended, or where it is. */
+const RUN_STATES = {
+  queued: "waiting in the inbox",
+  working: "working",
+  waiting: "needs you",
+  finished: "finished",
+  "needs-you": "finished, needs you",
+  failed: "failed",
+  limit: "stopped at a limit",
+  stopped: "stopped",
+} as const;
+
+/** What started a run, in a few words. */
+function startedBy(run: DawgRun): string {
+  if (run.job !== undefined) return `job ${visibleLine(run.job.name, 64)}`;
+  if (run.from !== null) {
+    const { name, handle } = run.from;
+    return `work for ${visibleLine(name, 64)}${handle === undefined ? "" : ` (@${visibleLine(handle, 40)})`}`;
+  }
+  return run.workflow === undefined ? "sent from elsewhere" : "a workflow's step";
+}
+
+/** What `dawg dawgs runs`, `log`, `jobs` and `groups` print. */
+export const DESK = {
+  // Usage. ---------------------------------------------------------------------------------------
+  nameRun: "Say which run: dawg dawgs log <run>. dawg dawgs runs <handle> lists them.",
+  oneRun: "Give one run at a time.",
+  notARun: (shown: string) =>
+    `${shown} is no run's id: they look like r-4h8k2m0p7q1z. dawg dawgs runs <handle> lists them.`,
+  noSuchRun: (id: string) => `No dawg here has a run ${id}.`,
+  jobWhat: "Say what to do: pause, resume, run or rm, and the job's id.",
+  jobAction: (shown: string) =>
+    `There is no “${shown}” for a job. Use pause, resume, run or rm, and the job's id.`,
+  jobPrompt: "What a job does changes in a chat with the dawg, on its card.",
+  severalJobs: (name: string, ids: readonly string[]) =>
+    `Several jobs are called ${name}. Give the id: ${ids.join(", ")}.`,
+  groupAction: (shown: string) =>
+    `There is no “${shown}” for group chats. Use show, new, edit or rm. dawg dawgs groups --help says more.`,
+  nameGroup: (action: string) => `Say which group chat: dawg dawgs groups ${action} <group>.`,
+  oneGroup: "Give one group chat. Put a name of several words in quotes.",
+  newGroup: "Give the group chat a name: dawg dawgs groups new <name> --members <handles>.",
+  needsMembers: "Say who is in it: --members rex,scout.",
+  nothingToChange:
+    "Say what to change: --name, --members, --add, --remove, --lead, --answers, --rounds or --turns.",
+  membersOrChange: "Give --members, the whole list, or --add and --remove, not both.",
+  notAMember: (name: string) => `${name} is not a member, so it cannot be taken out.`,
+  alreadyMember: (name: string) => `${name} is a member already.`,
+  answers: "--answers is lead or everyone.",
+  number: (option: string, most: number) => `${option} is a whole number from 1 to ${most}.`,
+  noGroupNamed: (shown: string) =>
+    `There is no group chat called ${shown}. dawg dawgs groups lists them.`,
+  severalGroups: (name: string, ids: readonly string[]) =>
+    `Several group chats are called ${name}. Give the id: ${ids.join(", ")}.`,
+  needsYes: "Nothing was deleted. Add --yes to delete it without being asked.",
+
+  // Runs. ----------------------------------------------------------------------------------------
+  noRuns: (name: string) => `${name} has done nothing with nobody watching yet.`,
+  runRow: (run: DawgRunInfo, time: string) =>
+    `${run.runId}  ${time}  ${RUN_STATES[run.report?.outcome ?? (run.status === "ended" ? "stopped" : run.status)]}  ${startedBy(run.run)}${run.run.job === undefined ? `: ${visibleLine(run.asked, 120)}` : ""}`,
+  runTitle: (name: string, handle: string, runId: string) => `${name} (@${handle}), run ${runId}`,
+  startedBy: (run: DawgRun) => `Started by: ${startedBy(run)}`,
+  schedule: (schedule: string) => `Schedule: ${visibleLine(schedule, 200)}`,
+  sent: (time: string) => `Sent: ${time}`,
+  worked: (from: string, to: string | null) =>
+    `Started: ${from}${to === null ? "" : `, ended: ${to}`}`,
+  state: (run: DawgRunInfo) =>
+    `${run.report === null ? "Now" : "Outcome"}: ${RUN_STATES[run.report?.outcome ?? (run.status === "ended" ? "stopped" : run.status)]}`,
+  needs: (what: string) => `It needs you: ${what}. Answer it in dawg-code, under its Activity.`,
+  work: (minutes: string, tokens: number) => `Work: ${minutes}, ${plural(tokens, "token")}`,
+  minutes: (ms: number) =>
+    ms < 60_000
+      ? plural(Math.round(ms / 1000), "second")
+      : plural(Math.round(ms / 60_000), "minute"),
+  filesChanged: "Files changed in its home:",
+  moreFiles: (count: number) => `… and ${count} more`,
+  remembered: "Remembered:",
+  unanswered: "Nobody answered:",
+  notRun: "Did not run:",
+  answer: "Its last message:",
+  noAnswer: "It left no message.",
+  asked: "It was asked:",
+  transcript: "Transcript:",
+  noTranscriptYet: "It has not started, so there is no transcript.",
+  transcriptGone:
+    "Its transcript is no longer kept: only those of the last 200 runs, or of 90 days, are.",
+  unreadTranscript: "Its transcript cannot be read.",
+  newerTranscript: "A newer dawg-code wrote this transcript. Update dawg-code to read it.",
+  transcriptCut: "The transcript goes on, but is too long to show further here.",
+  // Who said a part of a transcript.
+  prompt: "The message",
+  note: "Note from dawg-code",
+  says: (name: string) => name,
+  calls: (tool: string) => `Calls ${visibleLine(tool, 80)}`,
+  result: (tool: string) => `${visibleLine(tool, 80)} gave`,
+  failed: (tool: string) => `${visibleLine(tool, 80)} failed`,
+  shortened: "The conversation was shortened to",
+  image: (type: string) => `[an image, ${visibleLine(type, 40)}]`,
+  nothing: "(nothing)",
+  cut: (characters: number) => `… ${characters.toLocaleString("en-US")} more characters`,
+
+  // Jobs. ------------------------------------------------------------------------------------------
+  noJobs: (name: string) =>
+    `${name} has no jobs. Ask it for one in a chat, and approve it on its card.`,
+  /** `when`: its schedule in words, or what starts it. `next`: when it runs next, or why not. */
+  jobRow: (job: { id: string; name: string; when: string; next: string; mode: string }) =>
+    `${job.id}  ${visibleLine(job.name, 64)}, ${visibleLine(job.when, 200)}, ${job.next}, ${job.mode} mode`,
+  next: (time: string) => `next at ${time}`,
+  pausedJob: "paused",
+  lastRun: (runId: string, outcome: DawgRunInfo) =>
+    `Last run ${runId}: ${RUN_STATES[outcome.report?.outcome ?? (outcome.status === "ended" ? "stopped" : outcome.status)]}`,
+  neverRan: "Has not run yet",
+  caughtUp: (missed: number) => `Its last run stood for ${missed} missed times`,
+  jobAsks: (prompt: string) => `Does: ${visibleLine(prompt, 300)}`,
+  jobPaused: (name: string) => `Paused ${visibleLine(name, 64)}.`,
+  jobResumed: (name: string, next: string) =>
+    `Resumed ${visibleLine(name, 64)}. It runs next at ${next}.`,
+  jobDeleted: (name: string) => `Deleted ${visibleLine(name, 64)}.`,
+  jobLeft: (name: string, runId: string) => `Left a run of ${visibleLine(name, 64)}, as ${runId}.`,
+  stillWaits: (name: string) =>
+    `A run of it waits in the inbox and could not be taken out, since dawg-code is at work for ${name}: it runs once more.`,
+
+  // When a run left now starts. ----------------------------------------------------------------------
+  starts: {
+    host: (name: string, who: string) =>
+      `It starts as soon as ${name} is free: ${who} runs the dawgs' work now.`,
+    /** Milestone 16: "Pause on battery" holds back what would start by itself. */
+    onBattery:
+      'The Mac runs on battery, and "Pause on battery" is on in dawg-code: it starts once the Mac is plugged in.',
+    noHost: "It starts while dawg-code is open, even with no window.",
+    paused: (name: string) => `${name} is paused: it starts once you resume it.`,
+    allPaused: "All dawgs are paused: it starts once you resume them.",
+    dayLimit: (why: string) => `${why}.`,
+    settings: (file: string, problem: string) =>
+      `It starts once you mend ${visibleLine(file, 4096)}. ${problem}`,
+  },
+
+  // Group chats. ---------------------------------------------------------------------------------------
+  noGroups:
+    "There are no group chats yet. Make one: dawg dawgs groups new <name> --members <handles>",
+  groupRow: (id: string, name: string, members: string, state: string) =>
+    `${id}  ${name} (${members}), ${state}`,
+  leads: (handle: string) => `@${handle} leads`,
+  noMembers: "no members left",
+  groupState: (group: DawgGroup) =>
+    group.readOnly
+      ? "read only"
+      : group.stateDetail !== null && group.state !== "resting"
+        ? visibleLine(group.stateDetail, 120)
+        : group.state === "needs-you"
+          ? "needs you"
+          : group.state,
+  groupTitle: (name: string, id: string) => `${name} (${id})`,
+  members: (lines: string) => `Members: ${lines}`,
+  memberOf: (name: string, handle: string, lead: boolean) =>
+    `${name} (@${handle}${lead ? ", the lead" : ""})`,
+  whoAnswers: (everyone: boolean) =>
+    everyone ? "When nobody is named: everyone answers" : "When nobody is named: the lead answers",
+  groupLimits: (rounds: number, turns: number) =>
+    `Pauses after: ${plural(rounds, "round")} or ${plural(turns, "member turn")}`,
+  groupNow: (state: string) => `State: ${state}`,
+  you: "You",
+  said: (who: string, time: string) => `${who}, ${time}:`,
+  nothingSaid: "Nothing was said in it yet.",
+  groupMade: (name: string, id: string) => `Made ${name}. To see it: dawg dawgs groups show ${id}`,
+  groupChanged: (name: string, id: string) =>
+    `Changed ${name}. To see it: dawg dawgs groups show ${id}`,
+  willDeleteGroup: (who: string) =>
+    `This deletes the group chat ${who}: everything said in it, and what its members kept of it.`,
+  askDeleteGroup: (who: string) => `Delete ${who}? This cannot be undone. [y/N] `,
+  groupDeleted: (who: string) => `Deleted ${who}.`,
 } as const;
 
 // ---------------------------------------------------------------------------------------------

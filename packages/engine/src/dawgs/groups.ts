@@ -54,6 +54,33 @@ export interface DawgGroupsOptions {
 
 const refused = (message: string) => new DawgError("InvalidState", message);
 
+/**
+ * A group chat as the protocol gives it: its record, less the members whose dawgs are gone, and
+ * what it is doing. Milestone 19: with no engine too (./desk.ts).
+ */
+export function groupOf(
+  record: GroupRecord,
+  there: ReadonlySet<string>,
+  view: GroupChatView,
+): DawgGroup {
+  const members = record.members.filter((id) => there.has(id));
+  const lead =
+    record.lead !== null && members.includes(record.lead) ? record.lead : (members[0] ?? null);
+  return {
+    id: record.id,
+    name: record.name,
+    members,
+    lead,
+    answers: record.answers,
+    limits: record.limits,
+    sessionId: record.sessionId,
+    ...view,
+    readOnly: members.length < 2,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
 export class DawgGroups {
   readonly store: GroupStore;
   readonly #ctx: EngineContext;
@@ -113,25 +140,12 @@ export class DawgGroups {
   }
 
   async #view(stored: StoredGroup, there: ReadonlySet<string>): Promise<DawgGroup> {
-    const { record } = stored;
-    const members = record.members.filter((id) => there.has(id));
-    const lead =
-      record.lead !== null && members.includes(record.lead) ? record.lead : (members[0] ?? null);
-    const live = this.#byGroup(record.id);
-    const view = live !== undefined ? live.view() : await this.#kept(stored);
-    return {
-      id: record.id,
-      name: record.name,
-      members,
-      lead,
-      answers: record.answers,
-      limits: record.limits,
-      sessionId: record.sessionId,
-      ...view,
-      readOnly: members.length < 2,
-      createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
-    };
+    const live = this.#byGroup(stored.record.id);
+    return groupOf(
+      stored.record,
+      there,
+      live !== undefined ? live.view() : await this.#kept(stored),
+    );
   }
 
   /** What a group chat not open here kept of where its rounds stopped. Read when it changed. */

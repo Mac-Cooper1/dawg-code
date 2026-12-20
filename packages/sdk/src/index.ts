@@ -4,6 +4,7 @@
  * the Claude Agent SDK's TypeScript API where they apply to a local engine; README.md lists what
  * differs.
  */
+export { listDawgs } from "./dawgs.ts";
 export type {
   AsyncHookJSONOutput,
   BaseHookInput,
@@ -54,6 +55,7 @@ export type {
   AssistantMessageBody,
   CallToolResult,
   CanUseTool,
+  DawgInfo,
   DawgOptions,
   EffortLevel,
   ElicitationRequest,

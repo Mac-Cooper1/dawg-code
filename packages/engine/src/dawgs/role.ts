@@ -506,6 +506,11 @@ export class DawgRole {
     this.#record = { ...this.#record, mode };
   }
 
+  /** Milestone 19 (review): the record as it is at this moment, when a plan is answered. */
+  reread(): Promise<void> {
+    return this.#readRecord();
+  }
+
   async #readRecord(): Promise<void> {
     this.takeRecord(
       await this.#store.get(this.id).then(

@@ -157,6 +157,12 @@ export const DawgRunInfoSchema = z.object({
    * ended. Absent from an older engine, which keeps no such mark.
    */
   read: z.boolean().optional(),
+  /**
+   * Added (milestone 19): another process is at work on it (a terminal's `dawg dawgs send --wait`, or
+   * a dawg-code that hosted before): this engine neither stops it nor hears it end, and it goes on
+   * when this engine closes. Absent otherwise.
+   */
+  elsewhere: z.boolean().optional(),
 });
 export type DawgRunInfo = z.infer<typeof DawgRunInfoSchema>;
 

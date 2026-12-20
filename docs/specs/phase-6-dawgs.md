@@ -329,7 +329,7 @@ What differs from a coding session:
 
 - Every dawg has a **main chat**, made the first time it is opened, and again when its file is gone. A click on the roster opens it. It lasts: after a relaunch the person is back in the same conversation, and it compacts when it grows, as any session does. The person can start other chats for other topics. Each is a session, so each compacts by itself.
 - Chats are opened with `dawg.openChat`, which returns a session snapshot. After that every `session.*` method works on it. `session.create` cannot make one, and whatever opens one by its id opens it as its dawg's.
-- The mode is the dawg's: changing it in one chat changes the record and every chat with it. Only a chat that went into plan mode by itself is there alone, until its plan is answered.
+- The mode is the dawg's: changing it in one chat changes the record and every chat with it. Only a chat that went into plan mode by itself is there alone, until its plan is answered; and a program's mode is its session's alone, never looser than the dawg's (milestone 19).
 - Runs do not happen inside a chat. A run is its own session (Runs), so a handoff or a job never lands in the middle of what the person is typing and never fills a chat's context. A chat learns what else its dawg did from a note at the start of its next turn: one line per run since the last turn, and one per group chat it spoke in, appended, as the note about changed workflows is.
 - A turn the person starts in a chat is foreground work on the model (Sharing the model).
 
@@ -616,9 +616,9 @@ The pane dock works on a chat, a group chat or an open run as it does on a sessi
 | Command                                       | Does                                                                                              | Engine                 |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------- |
 | `list`, `show <handle>`                       | The roster; one dawg. `--json`                                                                    | No                     |
-| `new`, `edit`, `rm`, `pause`, `resume`        | Makes and changes records. `new` takes `--role`, `--description`, `--from`, `--handle`, `--instructions`; `edit` the same but `--from`, and `--name`. `rm` asks, or `--yes` | No |
+| `new`, `edit`, `rm`, `pause`, `resume`        | Makes and changes records. `new` takes `--role`, `--description`, `--from`, `--handle`, `--instructions`; `edit` the same but `--from`, and `--name` and its limits (`--run-minutes`, `--run-tokens`, `--day-minutes`, `--day-runs`, `--disk`; `default` puts one back). `rm` asks, or `--yes` | No |
 | `grant`, `revoke`                             | A folder, a host, an MCP server, a handoff                                                        | No                     |
-| `groups [show\|new\|edit\|rm]`                | Lists and manages group chats. `show` prints one as text                                          | No                     |
+| `groups [show\|new\|edit\|rm]`                | Lists and manages group chats. `show` prints one as text. `rm` asks, or `--yes`                   | No                     |
 | `jobs <handle> [pause\|resume\|rm\|run <id>]` | Lists and manages jobs                                                                            | No                     |
 | `runs <handle>`, `log <run>`                  | Activity; a run's transcript as text                                                              | No                     |
 | `send <handle> "<message>" [--wait]`          | Leaves a message in the inbox. `--wait` prints the report, in `-p`'s output formats               | Only when no host runs |
@@ -628,7 +628,7 @@ The pane dock works on a chat, a group chat or an open run as it does on a sessi
 
 Commands with no engine use the store from the engine package directly, as `plugin.ts` uses `PluginManager`. Exit codes are `EXIT`'s. `chat` and `host` refuse to start a second copy of the bundled runtime while another process holds the host lock, unless `--endpoint` names a server: two copies of one model would not fit in memory. Talking in a group chat from the terminal is left for later.
 
-**`@dawg/sdk`.** `listDawgs()`, and `query()`'s `options.dawg`: the turn runs in a new chat of that dawg, or a resumed one, with the dawg's confinement. A caller cannot widen it. Making and deleting dawgs from the library is left out, and so are group chats.
+**`@dawg/sdk`.** `listDawgs()`, and `query()`'s `options.dawg.handle`: the turn runs in a new chat of that dawg, or a resumed one, with the dawg's confinement. A caller cannot widen it, and its mode is that session's alone (milestone 19). Making and deleting dawgs from the library is left out, and so are group chats.
 
 **ACP.** Not in this phase. An editor's session is a coding session in the editor's folder; a dawg works in its home. `dawg acp --dawg <handle>`, with the editor's folder as a granted folder for that connection, is the likely shape, and waits for a use.
 
@@ -1064,7 +1064,6 @@ Spec lines this changed: milestone 6's left line on run transcripts kept for goo
 Left:
 
 - The Activity view, notifications and the report's card, About's budgets and Settings → Dawgs's defaults and "Pause all": built in milestone 13.
-- `dawg dawgs send --wait`, `runs` and `log` (milestone 19). `dawg dawgs edit` takes no budgets.
 - A run's subagents' tokens are not in its budget; their time is, as the run's.
 - A handoff's run and the same dawg's run from its inbox may both measure against the day's minutes at once, and a run at work in another process is not in this process's day.
 - `dawg.stop` of a run another process holds answers false, and deleting a dawg is not refused while another process runs it, as it is while a chat is open there. An inbox another live process holds (or one whose holder this Mac cannot see, its process id reused or the Mac renamed) is said on the roster with its lock to delete; nothing takes it over by itself.
@@ -1251,12 +1250,36 @@ What it settled:
 
 Left:
 
-- "Your first job" (keep working after Quit, open at login) is milestone 16's, built with it; `dawg dawgs jobs` is milestone 19's.
+- "Your first job" (keep working after Quit, open at login) is milestone 16's, built with it.
 - Auto mode's check in a job's run is given no words of the person's; the spec has it read the job's prompt as text the person approved.
 - A run that could not be left in the inbox (full, the folder gone) is a failed line in Activity; the time is not tried again.
 - A job's run that a downgraded dawg-code picks up from the inbox works in the dawg's mode, not the job's.
 - The approved-in chat's title is read from the chats' listing each time `dawg.jobs` answers.
 - A program that speaks the protocol itself, or gives `dawg dawgs chat` a made-up terminal, can still answer a card only the person answers: neither can be told from the person. Anything that runs as the person outside the sandbox could edit the data folder anyway, so the boundary there is the sandbox and the shell permission, not the card.
+
+#### Milestone 19: terminal and library
+
+Built 2026-12-19. Engine `dawgs/desk.ts` (`DawgDesk`, the dawgs with no engine), `stored.ts`, the runner's `runOne`, a session's `takeOwnMode`; CLI `dawgs-runs.ts`, `dawgs-jobs.ts`, `dawgs-groups.ts`, `dawgs-wait.ts`; SDK `dawgs.ts`; protocol `session.setMode`'s `forSession` and a plan's `once`.
+
+What it settled:
+
+- **Reading writes nothing.** `runs`, `log`, `jobs`, `groups`, `groups show`, `list`, `show` and a dawg's grants leave the data folder as it was, byte for byte: the session store's listing writes an index, so transcripts are read by `stored.ts` instead, bounded (32 MB), no link followed, and only when the file's first record says it is that dawg's. `list`, `show` and `listDawgs()` give each dawg's state from its files: what waits on the person, a run at work in another process, paused, a report to read. A chat at work elsewhere is not seen.
+- **A model's words stand apart.** Written out, and indented under dawg-code's line that says whose they are; at a terminal long lines are wrapped here under that indent (review), so no transcript, message or prompt passes for another part of the output. In JSON they are whole, with `\u` escapes.
+- **`send --wait`.** Which process hosts is told by `dawgs/host.lock` (milestone 16 writes it); whoever runs the message holds its inbox's lock, so a host that opens or closes meanwhile changes nothing but who works. With no host, the one message runs here (`runOne`) under the usual limits, other messages staying. Nobody can answer an ask there, so each is refused at once and the run ends `needs-you`. A paused dawg, "Pause all", a day's limit or no model leaves no message. If a host closes before the run ends, the command takes it on after five seconds. Ctrl-C (review) says the run goes on only where a live host has it or it had started; a message nobody had started on is taken back (`DawgInbox.takeBack`, under the inbox's lock, or beside another process known to be at work on its own message). While the model here loads, after a host has gone, the wait goes on (second look): Ctrl-C is answered at once, and a host that opens meanwhile has the message. "Works on it here" is said once the inbox is this terminal's, and until then that it waits for the other one. Work a run here leaves in a teammate's inbox is said.
+- **Output.** `text` is the dawg's last message on standard output, with the rest of the report on standard error, as `-p` keeps the two apart; `json` and `stream-json` are `-p`'s shapes with `outcome`, `limit`, `run` and `wait` added, and always print a result: `wait` says how the wait ended, with no report too (review). Exit codes: 0 finished, 1 failed, 3 at a limit, 130 stopped, and a new one, 4 (`EXIT.needsYou`), for a run that finished and needs the person.
+- **Jobs and group chats** change under the locks the app takes. A job's run is taken out of the inbox as the app takes it, or, while another process is at work on that inbox, stays, and the command says it runs once more. A group chat's members and lead change only while no process has its conversation open (the app refuses only while it talks), since this process cannot see whether it does. A job's row has one place for when it runs, for milestone 18's events. `pause` and `resume` of a dawg are here too.
+- **A program's mode** is its session's alone and the stricter of the two holds, also when the person changes the dawg's while it runs; where neither is stricter (acceptEdits and auto) it is default. `/clear` carries it on. A program's yes to a plan ended the dawg's plan mode for every chat until now: it ends the plan in that session, and where the dawg's own mode is plan, for that turn. What it goes on in is bounded by the dawg's record as it is at the yes (review): the mode from before the plan was looser when the person had tightened the dawg meanwhile. The same bound holds a person's yes that names no mode, and the mode the plan's card shows. The person's yes that names no mode, to a plan the chat made by itself, also ends only that plan (second look): the person may have put the dawg in plan mode meanwhile, and the record stays so. A yes naming a mode the chat cannot have is taken as naming none, and nothing is kept.
+- **Also left out of a program's chat with a dawg** (its confinement and rules are the person's): allow rules (`allowedTools`, and `settings`'s), which skipped its asks until now, and `dawg.approveProjectCode`, which approved code in the dawg's home that the dawg may have written. Each is said on standard error. Rules from flags are set aside in every chat of a dawg (`loadDawgSettings`), so also under `dawg --resume <chat> --allowedTools`.
+- **`options.dawg.handle`** names the dawg; `resume`, `continue` and `forkSession` then mean its chats; `continue` passes archived ones by (review). `mcpServers`, `strictMcpConfig`, `agents` and `outputFormat` are refused as the query is made.
+- **With no window (milestone 16, 2026-12-19),** kept in `cli/dawgs-wait.test.ts` and `engine-host/dawg-away.test.ts`: the host is told by its lock, and named (dawg-code, or `dawg dawgs host`, where nobody can answer an ask, which the command says). A host that quits stops a run at work, whose report the terminal prints; a message it had not begun, or a run it left waiting on the person, the terminal takes on. "Pause on battery" holds a host back, and `--wait` and `jobs run` say so; a run in the terminal itself is the person's own doing, and starts. The app may open and host while a terminal works: it leaves that run alone (`DawgRunInfo.elsewhere`, for a run another live process is at work on), and its question about quitting does not count it, nor its tally of runs at work. Which run that is, its `started.json` says (second look): it names the inbox lock it is worked on under, again when it is carried on, so one left waiting on the person beside it is still the app's to count. A message is taken back beside another run only where the same names show that the holder is at that other one.
+- **A model's `dawg dawgs`** asks the person for every command but `list` and `show`, the new reading ones too: they print what dawgs did and said.
+
+Left:
+
+- `dawg dawgs` cannot stop a run at work, turn on "Pause all" or mark a report read: the app does.
+- A terminal's run with `--model-file` starts a model beside one an app opened later may start: only a host that is there already is seen.
+- `log` leaves out a model's thinking, and a handoff's teammate's run is its own `log`.
+- The roster in another process does not hear of a run `send --wait` works on until its report.
 
 #### Milestone 20: the release pass
 
