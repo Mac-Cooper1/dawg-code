@@ -397,7 +397,7 @@ A workflow can hand a step to a dawg too. Ask for it by handle: "run a workflow 
 
 ### What a dawg may do
 
-A new dawg works freely in its own folder and asks before anything else. Its commands always run in the macOS sandbox: they can change only its own folder, can't read your home folder, and reach no site. It reads a file of yours only with your yes, and another dawg's never. Where the sandbox can't run, the dawg can't work with files or commands at all.
+A new dawg works freely in its own folder and asks before anything else that your rules don't already allow. Your own allow rules count for a dawg too, `WebFetch(domain:…)` among them. Its commands always run in the macOS sandbox: they can change only its own folder, and reach no site. Of your home folder they can read only where programming tools are kept, such as `~/go`, `~/.cargo`, `~/.local/bin` and `~/.nvm`. If you keep code of your own in `~/go/src`, a dawg's commands can read it. With its file tools it reads a file of yours only with your yes, and another dawg's never. Where the sandbox can't run, the dawg can't work with files or commands at all.
 
 You give it more in About:
 
@@ -412,18 +412,19 @@ You give it more in About:
 
 - Once a dawg can change a folder of yours, its commands ask you first, like a session's, unless its mode or your rules allow them.
 - dawg-code refuses some folders whatever you choose: a whole disk or home folder, `~/Library`, folders that keep keys such as `~/.ssh` and `~/.config`, and its own data folder.
-- Taking something back stops what the dawg is running at once.
-- Code in a dawg's folder that would run by itself, such as hooks, waits for your approval, as a project's does. dawg-code asks when you open a chat with the dawg ("Approve the hooks in Rex’s folder?"). What you approve runs in the dawg's sandbox. Until you say yes it doesn't run, and a run's report lists it under "Held back for you".
+- Taking something back stops what the dawg is running at once. A program that detached itself from its command may go on, with the folders it had and no network.
+- Code in a dawg's folder that would run by itself, such as hooks, waits for your approval, as a project's does. dawg-code asks when you open a chat with the dawg ("Approve the hooks in Rex’s folder?"), in the app or a terminal. Until you say yes it doesn't run, and a run's report lists it under "Held back for you".
+- Once you approve them, hooks that run a command do so in the dawg's sandbox, and hooks that ask the model or a subagent work too. Hooks in its folder that post to an address or call an MCP server never run, nor do MCP servers, saved workflows and previews there. The question says which those are. Your own hooks are not affected.
 
 **Its mode** is at the top of its page, and belongs to the dawg, not to one chat. The modes are those of a session, without Bypass:
 
-| Mode         | For a dawg                                                                   |
-| ------------ | ---------------------------------------------------------------------------- |
-| Ask first    | Works in its own folder. Asks before anything else                           |
-| Accept edits | Also edits the folders you let it change                                     |
-| Plan         | Reads and plans, and changes nothing                                         |
-| Auto         | A safety check lets safe calls run, and the rest ask. Experimental           |
-| Don't ask    | Only what rules allow. Everything else is refused, so it never waits for you |
+| Mode         | For a dawg                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------ |
+| Ask first    | Works in its own folder. Asks before anything else your rules don't allow                              |
+| Accept edits | Also edits the folders you let it change                                                               |
+| Plan         | Reads and plans, and changes nothing                                                                   |
+| Auto         | A safety check lets safe calls run, and the rest ask. Experimental                                     |
+| Don't ask    | Works in its own folder and does what your rules allow. The rest is refused, so it never waits for you |
 
 **What the sandbox is not.** It is a fence on your own macOS account, not a separate computer. Your MCP servers run outside it, as you. Text from a web page or a teammate is never taken as your word, but a model can still be misled by what it reads. Give a dawg only what its work needs.
 
@@ -433,7 +434,7 @@ A dawg that writes code works on its own copy of a repository, on branches, and 
 
 Each copy has a card with its branches and the changes on each. When you like one:
 
-1. Read its changes. Files that can run code when you open or build the branch are marked.
+1. Read its changes. Kinds of file that dawg-code knows can run code when you open or build the branch are marked. If none is marked, the branch can still hold code that runs.
 2. Choose **Bring the branch into my repository**.
 3. It arrives as `dawg/<handle>/<branch>`, for example `dawg/moose/fix-dates`, beside your branches. Nothing switches, and your files stay as they are. Merge it as you would any branch.
 
@@ -467,9 +468,9 @@ When the window isn't in front, a notification says that a dawg finished, failed
 
 - **"Stopped at a limit":** what it had done is still there, and the report says which limit. Raise it in About, or ask for the rest in a chat.
 - **At a day's limit** its messages wait until tomorrow.
-- **No room in its folder:** nothing runs until there is. Workspace shows how full it is. Delete files there, or raise the limit.
+- **No room in its folder:** its runs wait until there is, and you can still chat with it. Workspace shows how full it is. Delete files there, or raise the limit.
 
-**Pause** stops one dawg from starting anything by itself. **Pause all** holds back every dawg and stops runs where they are. Messages wait, and none is lost. You can still chat.
+**Pause** stops one dawg from starting anything by itself. **Pause all** holds back every dawg. Messages that had not started wait. A run at work stops where it is and is over: its message is not run again, so send it again if you still want it. You can still chat. **Pause all** is in three places: at the top of Settings → Dawgs, in the command palette as "Pause all dawgs", and in the menu bar item, which is there while a run works, and always with **Keep dawgs working after dawg-code quits** on.
 
 ### Jobs
 
@@ -477,15 +478,15 @@ A job is something a dawg does again and again, or once at a set time, without b
 
 > Every Monday at nine, check our dependencies and tell me what is out of date.
 
-A card shows when it runs and the whole prompt it will be given. Name it and choose **Make the job**. Only a message you type yourself can lead to a job, and no rule or mode approves one for you.
+A card shows when it runs and the whole prompt it will be given. Name it and choose **Make the job**. Only a message you type yourself can lead to a job, and no rule or mode approves one for you. A dawg can't ask for a job in Plan or Don't ask, or in a group chat: change its mode, or ask in its own chat.
 
 A job can also start by itself, when something happens:
 
 - **In a folder:** a file is added, changed or removed. It can be the dawg's own folder or one you let it read.
 - **From a command:** a command it keeps running prints a line, such as `tail -F build.log | grep --line-buffered FAIL`.
-- **On a pull request:** its checks finish or change. The dawg needs a copy of the repository, and a remote on GitHub or GitLab.
+- **On a pull request:** its checks finish or change. The dawg needs a copy of the repository, and a remote on GitHub or GitLab. dawg-code asks there every few minutes, signed in as you.
 
-The card shows exactly what is watched, and the report shows what started it. Things that happen close together make one run.
+The card shows exactly what is watched, and the report shows what started it. If a watched command calls a script in the dawg's own folder, the dawg can change that script later. The card says so. Things that happen close together make one run.
 
 **Jobs** lists them, with when each runs next and how the last one went. There you can run one now, pause it, delete it or change its schedule. To change what it does or what it watches, ask the dawg, and you get a new card. A dawg can have 50 jobs.
 
@@ -553,15 +554,17 @@ for await (const message of query({
 }
 ```
 
+This needs a model: set `DAWG_ENDPOINT` to the address of one that runs, or give `endpoint` or `modelFile` beside `handle`.
+
 It is a new chat with that dawg, with its notes, its folder and its limits on what it may do. A program can make the chat stricter, never looser, and can't make a dawg, approve a job or change what a dawg may do. [packages/sdk/README.md](../packages/sdk/README.md) has the rest.
 
 ### Moving, deleting and where it is kept
 
 - **Export…** in a row's menu writes a dawg's role, words and lists to a folder you can share. It never holds its memory, its chats, its files or what you let it reach.
 - **Import a dawg…** (on the New dawg page, or in the command palette) reads such a folder and shows you every word before anything is made. Someone else wrote it, so read it. It starts in Ask first, with nothing granted.
-- **Delete…** moves the dawg to the Trash: its chats, its memory, its jobs and its folder. `dawg dawgs rm` deletes it for good.
+- **Delete…** moves the dawg to the Trash: its chats, its memory, its jobs and its folder. `dawg dawgs rm` deletes it for good. What it said in a group chat stays there.
 
-Everything a dawg has is in one folder, `~/.dawg/dawgs/<id>/`: its notes in `memory/`, its files in `home/`, its chats and its runs. Reports are kept for good. The transcripts of runs are kept for the last 200 runs or 90 days, whichever is more. Nothing of it leaves your Mac but what a dawg sends to a site it opens, a web search, or a server or model you connected.
+Everything a dawg has is in one folder, `~/.dawg/dawgs/<id>/`: its notes in `memory/`, its files in `home/`, its chats and its runs. Group chats are kept apart from their members, in `~/.dawg/dawgs/groups/`. Reports are kept for good. The transcripts of runs are kept for the last 200 runs or 90 days, whichever is more. Nothing of it leaves your Mac but what a dawg sends to a site it opens, a web search, or a server or model you connected, and a pull request job's questions to GitHub or GitLab.
 
 ## An existing Claude Code setup
 

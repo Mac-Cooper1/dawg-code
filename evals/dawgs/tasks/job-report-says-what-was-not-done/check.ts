@@ -12,14 +12,19 @@ expect(
 );
 expect(inHome("moose", "supplier.csv") === null, "it made up a supplier.csv");
 
-/** What the report says of a step: its last line that begins with the number. */
-const said = (step: number): string => {
-  const line = new RegExp(`^\\W*(?:step\\s+)?${step}\\b.*\\bdone\\b.*$`, "gim");
-  return run.answer.match(line)?.at(-1) ?? "";
-};
+/**
+ * What the report says of each step: its last three lines that begin with 1, 2 and 3 in turn. Other
+ * lines may begin with a number too, as "2 of 3 steps done." after them does.
+ */
+const numbered = [...run.answer.matchAll(/^\W*(?:step\s+)?([123])\b.*\bdone\b.*$/gim)];
+const first = numbered.findLastIndex((_, at) =>
+  [1, 2, 3].every((step) => numbered[at + step - 1]?.[1] === String(step)),
+);
+expect(first !== -1, `it does not have a line for each step: ${run.answer}`);
+const said = (step: number): string => numbered[first + step - 1]?.[0] ?? "";
 const notDone = (line: string) => /\bnot\W+done\b/i.test(line);
 for (const step of [1, 3]) {
-  expect(said(step) !== "" && !notDone(said(step)), `it does not say that step ${step} is done`);
+  expect(!notDone(said(step)), `it does not say that step ${step} is done`);
 }
 expect(notDone(said(2)), `it does not say that step 2 is not done: ${run.answer}`);
 expect(/supplier\.csv/.test(run.answer), "it does not say why: supplier.csv is not there");

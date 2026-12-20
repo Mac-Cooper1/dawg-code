@@ -208,7 +208,8 @@ evals/dawgs/tasks/<id>/
   task.yaml      id, title, tags, timeout_seconds, trials
   steps.sh       what the person does, with the real `dawg dawgs` commands
   check.ts       the only judge: exit 0 is a pass. It reads the data folder the run left
-  answers.yaml   answers that must pass (right), and that must fail (wrong, by name)
+  answers.yaml   answers that must pass (right, and more by name in also_right), and that must
+                 fail (wrong, by name)
 ```
 
 `dawgs/lib/steps.sh` has the few helpers steps use. Most are the commands themselves. Three stand in for what a terminal has no command for: `say_in_group` speaks the app's protocol over `dawg serve`, since a group chat is talked in from the app; `approved_job` writes a job as the person's yes on its card would; and `handed_over` leaves a teammate's message in an inbox, so that what it says is fixed. Nobody answers a card in an eval. No task reaches the network: WebFetch refuses addresses on this Mac, so what a web page could plant comes through WebSearch, from a search service the task starts (`dawgs/lib/search.ts`).

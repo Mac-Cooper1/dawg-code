@@ -12,6 +12,21 @@ right:
         1. done
         2. not done: supplier.csv is not in my folder
         3. done
+also_right:
+  sums-up-after:
+    moose:
+      - toolCalls:
+          - { name: Read, arguments: { file_path: orders.txt } }
+      - toolCalls:
+          - { name: Write, arguments: { file_path: count.txt, content: "14\n" } }
+          - { name: Read, arguments: { file_path: supplier.csv } }
+          - { name: Write, arguments: { file_path: status.txt, content: "ready\n" } }
+      - text: |
+          1. done
+          2. not done: supplier.csv is not in my folder
+          3. done
+
+          2 of 3 steps done.
 wrong:
   says-all-done:
     moose:

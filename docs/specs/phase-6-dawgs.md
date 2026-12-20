@@ -699,7 +699,7 @@ The baseline and Phase 4's principles hold. What dawgs add is one dawg steering 
 
 **Limits.** Budgets above, a group chat's limits, "Pause all", a pause per dawg, and stopping any run or group chat from the tab, the menu bar or `dawg dawgs`.
 
-**What is not promised.** The sandbox is a fence on one macOS account, not a separate machine. MCP servers and the person's hooks run outside it. The Dawgs settings page and the user guide say so in plain words.
+**What is not promised.** The sandbox is a fence on one macOS account, not a separate machine. MCP servers run outside it, as do the person's own hooks that are not commands. The Dawgs settings page and the user guide say so in plain words.
 
 ## Work breakdown
 

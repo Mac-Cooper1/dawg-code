@@ -6,8 +6,8 @@
  *                  prompt, since a task is more than one message
  *   steps.sh       the setup and what the person does, with the real `dawg dawgs` commands
  *   check.ts       the only judge: exit 0 is a pass. It reads the data folder the run left
- *   answers.yaml   a model's answers that must pass (`right`), and those that must fail (`wrong`,
- *                  by name), for `dawgs validate`
+ *   answers.yaml   a model's answers that must pass (`right`, and others by name in `also_right`),
+ *                  and those that must fail (`wrong`, by name), for `dawgs validate`
  *
  * Each becomes a `Task` of the ordinary runner, so the time limits, the recording proxy, the trials,
  * the result rows and the scoreboard are the ones the coding tasks have.
@@ -33,6 +33,7 @@ export type DawgAnswers = z.infer<typeof answersSchema>;
 
 const answersFileSchema = z.strictObject({
   right: answersSchema,
+  also_right: z.record(z.string(), answersSchema).default({}),
   wrong: z
     .record(z.string(), answersSchema)
     .refine((wrong) => Object.keys(wrong).length > 0, "needs at least one wrong answer"),
@@ -40,6 +41,8 @@ const answersFileSchema = z.strictObject({
 
 export interface DawgTask extends Task {
   right: DawgAnswers;
+  /** Other right answers, by name: ways of saying it that the check once refused. */
+  also_right: Record<string, DawgAnswers>;
   wrong: Record<string, DawgAnswers>;
 }
 

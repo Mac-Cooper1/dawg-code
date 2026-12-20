@@ -129,11 +129,13 @@ export async function validateDawgTasks(
       artifactsRoot: join(root, `${task.id}-nothing`),
     });
     if (noop.rows[0]?.status !== "fail") problems.push("nothing done: expected fail");
-    const right = await answered(task, "right", task.right);
-    if (right.status !== "pass") problems.push(`right: expected pass, got ${told(right)}`);
-    // A right answer whose tools failed would pass on the mock model's words alone.
-    const failed = failedCall(join(root, `${task.id}-right`));
-    if (failed !== null) problems.push(`right: a tool failed: ${failed}`);
+    for (const [name, answers] of Object.entries({ right: task.right, ...task.also_right })) {
+      const right = await answered(task, name, answers);
+      if (right.status !== "pass") problems.push(`${name}: expected pass, got ${told(right)}`);
+      // A right answer whose tools failed would pass on the mock model's words alone.
+      const failed = failedCall(join(root, `${task.id}-${name}`));
+      if (failed !== null) problems.push(`${name}: a tool failed: ${failed}`);
+    }
     for (const [name, answers] of Object.entries(task.wrong)) {
       const wrong = await answered(task, name, answers);
       if (wrong.status !== "fail") problems.push(`${name}: expected fail, got ${told(wrong)}`);

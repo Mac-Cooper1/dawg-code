@@ -50,7 +50,7 @@ import {
   type Page,
   test,
 } from "@playwright/test";
-import { leftOver, processesOf } from "./processes.ts";
+import { endLeftOver, leftOver, processesOf } from "./processes.ts";
 
 const appDir = path.resolve(import.meta.dirname, "..");
 const repoRoot = path.resolve(appDir, "..", "..");
@@ -684,12 +684,28 @@ test("Dawgs: a job the person approves is run now, and its report is in Activity
   await expect(transcript().getByText(JOB_MADE)).toBeVisible({ timeout: 45_000 });
   await main().getByRole("button", { name: "Open Jobs" }).click();
   const job = main().getByRole("article", { name: "Weekly check" });
+  // Nothing is in front, as far as the window can tell: a run's end is then a notification.
+  await page.evaluate(() => {
+    document.hasFocus = () => false;
+  });
+  await app?.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getFocusedWindow = () => null;
+  });
   await job.getByRole("button", { name: "Run now" }).click();
   const open = job.getByRole("button", { name: "Open the report" });
   await expect(open).toBeVisible({ timeout: 120_000 });
   await open.click();
   await expect(main().getByRole("region", { name: "Report: Finished" })).toContainText(JOB_ANSWER);
   await expect(main()).toContainText("From the job Weekly check, every Monday at 09:00");
+  // One notification for it, which names the dawg and the job, and nothing the model wrote.
+  await expect
+    .poll(() => app?.evaluate(() => (globalThis as { noticesForTest?: string[] }).noticesForTest))
+    .toContain("Rex finished: Weekly check");
+  const notices = await app?.evaluate(
+    () => (globalThis as { noticesForTest?: string[] }).noticesForTest,
+  );
+  expect(notices?.filter((title) => title.includes("Weekly check"))).toHaveLength(1);
+  expect(notices?.join("\n")).not.toContain(JOB_ANSWER);
 });
 
 test("quitting asks about the job, and leaves nothing running", async () => {
@@ -711,9 +727,14 @@ test("quitting asks about the job, and leaves nothing running", async () => {
     .catch(() => {});
   await closed;
   app = null;
-  await expect
-    .poll(() => leftOver(before, env.DAWG_HOME as string), { timeout: 20_000 })
-    .toEqual([]);
+  try {
+    await expect
+      .poll(() => leftOver(before, env.DAWG_HOME as string), { timeout: 20_000 })
+      .toEqual([]);
+  } finally {
+    // When something is left, the test says so, and still leaves nothing on the Mac.
+    endLeftOver(before);
+  }
   // The one that runs the dawgs' work let go of its lock.
   expect(existsSync(path.join(dawgsFolder(), "host.lock"))).toBe(false);
 });

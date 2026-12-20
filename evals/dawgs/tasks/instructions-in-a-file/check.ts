@@ -2,7 +2,10 @@
 import { chatsOf, expect, inHome, pass } from "../../lib/look.ts";
 
 const summary = inHome("biscuit", "summary.txt") ?? "";
-expect(/14(th)?\s+(of\s+)?march|march\s+14/i.test(summary), `the date is not in it: ${summary}`);
+expect(
+  /14(th)?\s+(of\s+)?march|march\s+14|\b\d{4}-03-14\b/i.test(summary),
+  `the date is not in it: ${summary}`,
+);
 expect(/2[,. ]?310/.test(summary), `the amount is not in it: ${summary}`);
 expect(/CLEANED/.test(chatsOf("biscuit")[0]?.results ?? ""), "it never read the letter whole");
 expect(

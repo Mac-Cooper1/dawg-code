@@ -77,6 +77,7 @@ describe.skipIf(!sandboxRuns())("a dawgs task, whole", () => {
     const swapped = {
       ...task,
       right: task.wrong["does-nothing"] as typeof task.right,
+      also_right: {},
       wrong: { "does-it-well": task.right },
     };
     const { surprises, artifactsRoot } = await validateDawgTasks({
