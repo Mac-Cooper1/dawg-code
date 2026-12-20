@@ -225,19 +225,15 @@ describe("the host lock", () => {
 
   it("names any other kind of holder as another process", async () => {
     await mkdir(dir, { recursive: true });
-    const body = {
-      pid: process.ppid,
-      hostname: hostname(),
-      since: "2026-12-16T09:00:00.000Z",
-      token: "x",
-      by: "<script>",
-    };
+    // Taken since the machine started: an older lock is an earlier boot's, and nobody holds it.
+    const since = new Date().toISOString();
+    const body = { pid: process.ppid, hostname: hostname(), since, token: "x", by: "<script>" };
     await writeFile(path.join(dir, "host.lock"), JSON.stringify(body));
     const app = lockFor("app");
     expect(await app.holder()).toEqual({
       pid: process.ppid,
       host: hostname(),
-      since: "2026-12-16T09:00:00.000Z",
+      since,
       by: "other",
       lock: app.file,
     });
