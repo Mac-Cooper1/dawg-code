@@ -33,11 +33,14 @@ async function yesOnce(chat: SessionRuntime, after = 0): Promise<void> {
   chat.respondPlan(String(payload.requestId), { decision: "approve", once: true });
 }
 
-/** What becomes of a write in the folder the dawg was given, by the mode it is made in. */
-const WRITES: Partial<Record<PermissionMode, "asked" | "refused" | "written">> = {
+/**
+ * What becomes of a write in the folder the dawg was given, by the mode it is made in. One let
+ * through is not looked at further: where the sandbox cannot run, it then fails.
+ */
+const WRITES: Partial<Record<PermissionMode, "asked" | "refused" | "let through">> = {
   default: "asked",
   dontAsk: "refused",
-  acceptEdits: "written",
+  acceptEdits: "let through",
 };
 
 /** A dawg in `mode`, with a folder of the person's it may write in, and `script` to answer it. */
@@ -69,7 +72,7 @@ function watchWrite(chat: SessionRuntime): () => string {
   return () => {
     const last = h.ofType(chat.id, "tool.finished").at(-1)?.payload;
     expect(last?.toolName).toBe("Write");
-    return last?.outcome === "success" ? "written" : asked ? "asked" : "refused";
+    return last?.outcome !== "denied" ? "let through" : asked ? "asked" : "refused";
   };
 }
 

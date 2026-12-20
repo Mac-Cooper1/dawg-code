@@ -161,6 +161,25 @@ describe("a paused dawg's run (review)", () => {
     expect((await reportOf(h, rex, sent.runId)).report.answer).toBe("Went on after the restart.");
   });
 
+  it("is carried on where that cannot be written down (milestone 19)", async () => {
+    h = await startRuns();
+    const { rex, sent, sessionId, requestId } = await waitingRun();
+    await h.engine.close();
+    const marks = vi.spyOn(DawgInbox.prototype, "markStarted");
+    marks.mockRejectedValueOnce(new Error("No space left."));
+    const again = h.newEngine();
+    again.runner.start();
+    await vi.waitFor(() => expect(again.runner.session(sessionId)).toBeDefined(), WAIT);
+    await vi.waitFor(() => expect(marks).toHaveBeenCalled(), WAIT);
+    marks.mockRestore();
+    again.runner.session(sessionId)?.respondPermission(requestId, {
+      behavior: "allow",
+      scope: "once",
+    });
+    expect((await reportOf(h, rex, sent.runId)).report.answer).toBe("Went on after the restart.");
+    await again.close();
+  });
+
   it("brought back takes its room as a new run does", async () => {
     h = await startRuns({ slots: 1 });
     const { rex, sent, sessionId } = await waitingRun();

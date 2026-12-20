@@ -1261,13 +1261,12 @@ export class DawgRunner {
       await session.close().catch(() => {});
       return;
     } else {
-      // Milestone 19 (second look): carried on, so it is this process that is at it now.
+      // Milestone 19 (second look): carried on, so it is this process that is at it now. That only
+      // tells the others: the run goes on where it cannot be written.
       const { workMs } = started;
-      await this.#inbox.markStarted(dawgId, message.id, {
-        sessionId: session.id,
-        startedAt,
-        workMs,
-      });
+      await this.#inbox
+        .markStarted(dawgId, message.id, { sessionId: session.id, startedAt, workMs })
+        .catch(() => {});
     }
     const meter = new RunMeter(session, {
       now,
