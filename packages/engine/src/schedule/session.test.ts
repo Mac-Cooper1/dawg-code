@@ -136,7 +136,9 @@ describe("a task the model schedules", () => {
     const session = await h.engine.createSession({ cwd: h.project });
     await session.run(ask("schedule a tick"));
     await session.prompt(ask("a long question"));
-    h.advanceClock(5 * MINUTE);
+    // Half past the fifth minute: a run is late by up to half a minute, by its task's id, so all
+    // five are due by now and the sixth is half a minute away at least.
+    h.advanceClock(5.5 * MINUTE);
     await sleep(300);
     expect(scheduledTurns(h, session.id)).toEqual([]);
     const scheduled = await h.waitFor(
