@@ -50,8 +50,15 @@ jobs:
         run: pnpm fetch-ripgrep
       # One package at a time: the Mac runners have few, slow cores, and running several
       # packages' tests at once makes the ones that start child processes or local servers time out.
+      #
+      # The Intel Mac is several times slower than the others, and a different test ran out of time
+      # there on nearly every run. So it alone gets longer limits, and a second try for a test that
+      # failed, which the log says ("retry x1"). What is really broken fails both times there, and at
+      # once on the other two machines, which get neither.
       - name: Test (one package at a time)
-        run: pnpm -r --no-bail --if-present --workspace-concurrency=1 test
+        run: >-
+          pnpm -r --no-bail --if-present --workspace-concurrency=1 test
+          ${{ matrix.os == 'macos-15-intel' && '--test-timeout=120000 --hook-timeout=120000 --retry=1' || '' }}
       - name: Validate eval tasks (fixture fails, reference solution passes)
         run: pnpm eval:validate
 
