@@ -228,6 +228,11 @@ export class DawgTriggers {
     { record: string; at: number; place: TriggerPlace | null; problem: string | null }
   >();
   readonly #trouble = new Map<string, Trouble>();
+  /**
+   * Paused or deleted since the look under way began. What that look read of them is old: it once
+   * started one again just after the person paused it, a watch command included, until the next.
+   */
+  readonly #dropped = new Set<string>();
   /** What is kept here because the file did not take it, by trigger. */
   readonly #owed = new Map<string, Owed>();
   /** What each dawg's watchers were last told of how its triggers are watched. */
@@ -620,6 +625,7 @@ export class DawgTriggers {
   async tick(): Promise<void> {
     if (this.#closed) return;
     this.#hosting = true;
+    this.#dropped.clear();
     const { store, jobs } = this.#host;
     const now = this.#host.now();
     for (const [session, dawgId] of this.#runs) {
@@ -665,8 +671,8 @@ export class DawgTriggers {
   /** One trigger that is on: watched as it should be, and fired when what happened has settled. */
   async #look(key: string, record: DawgRecord, trigger: TriggerRecord, now: number): Promise<void> {
     const { place, problem } = await this.#placeOf(record, false);
-    // Closed meanwhile: nothing starts any more.
-    if (this.#closed) return;
+    // Closed, paused or deleted meanwhile: nothing starts any more.
+    if (this.#closed || this.#dropped.has(key)) return;
     let live = this.#live.get(key);
     const wanted: Wanted =
       place === null ? { why: problem ?? "", taken: false } : this.#wanted(trigger, place);
@@ -1090,6 +1096,7 @@ export class DawgTriggers {
 
   /** Paused or deleted by the person: nothing of what happened is kept. */
   #drop(key: string): void {
+    this.#dropped.add(key);
     const live = this.#live.get(key);
     if (live !== undefined) this.#stop(key, live, false);
     this.#trouble.delete(key);
