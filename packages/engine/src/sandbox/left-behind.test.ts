@@ -185,6 +185,8 @@ describe("a start", () => {
     expect(list).not.toHaveBeenCalled();
     expect(await readdir(mine)).toEqual([]);
     expect(existsSync(gone)).toBe(true);
+    // The clearing itself needs a Mac's own sandbox.
+    if (!onMac) return;
     await settleFolders({ ...start, platform: "darwin" });
     expect(await readdir(mine)).toEqual([OWNER_NOTE]);
     expect(existsSync(gone)).toBe(false);
