@@ -220,7 +220,7 @@ A dawg's rules, grants and mode are the person's to change. In its chat, or for 
 teammate's run, `canUseTool` gets no `suggestions`, and an allow is for that call alone:
 `updatedPermissions` (a rule to save, `setMode`) is not taken, a plan's approval included, with a line
 on `stderr`. A card only the person answers (a dawg it suggests or a change to itself, a first
-handoff, a workflow's step to a dawg) never reaches `canUseTool`: it is refused at once, the model is
+handoff, a job, a workflow's step to a dawg) never reaches `canUseTool`: it is refused at once, the model is
 told that the person was not asked and where they can answer, and the turn goes on.
 
 Phase 6: a chat with a dawg is never picked by `continue`. Resumed by its id it is that dawg's,

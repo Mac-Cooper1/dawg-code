@@ -68,7 +68,7 @@ import type { TeammateLines } from "./line.ts";
 import type { DawgRecord } from "./record.ts";
 import type { DawgStore } from "./store.ts";
 import { DAWG_LIST, DAWG_SEND, mayHandTo, teamList } from "./team.ts";
-import { HANDOFFS, NO_WAIT, RUNS } from "./words.ts";
+import { HANDOFFS, JOBS, NO_WAIT, RUNS } from "./words.ts";
 
 /** Where a dawg session's handoffs are found by its tools (`ToolContext.state`). */
 export const HANDOFFS_STATE_KEY = "dawgs.handoffs";
@@ -311,6 +311,8 @@ export interface RanEntry {
   /** Why it failed. */
   why: string | null;
   time: number;
+  /** Milestone 15: a job's run: the job, by its name. */
+  job?: { name: string };
 }
 
 /** What a dawg session lends its handoffs (../runtime/session.ts). */
@@ -1487,6 +1489,7 @@ export class DawgHandoffs {
     const outcome =
       entry.outcome === "needs-you" ? RUNS.outcome.needsYou : HANDOFFS.outcome[entry.outcome];
     // Milestone 12: a message sent from elsewhere has no teammate to name.
+    if (entry.job !== undefined) return JOBS.ranLine(clock(entry.time), entry.job.name, outcome);
     if (entry.from === null) return RUNS.ranLine(clock(entry.time), outcome);
     return HANDOFFS.ranLine(clock(entry.time), entry.from.name, outcome);
   }

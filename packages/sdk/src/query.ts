@@ -1599,8 +1599,8 @@ class DawgQuery implements Query {
   async #askPermission(ask: EventPayload<"permission.requested">): Promise<void> {
     const { request, sessionId } = ask;
     // Phase 6: a card only the person answers (a dawg's proposal, milestone 9; a first handoff,
-    // milestone 6; a coding session's Workflow step to a dawg, milestone 14). No callback is asked,
-    // and no other client can reach this engine: refused at once, saying where they can answer it,
+    // milestone 6; a coding session's Workflow step to a dawg, milestone 14; a job it asks for,
+    // milestone 15). No callback is asked, and no other client can reach this engine: refused at once, saying where they can answer it,
     // and the turn goes on. So is one raised after its turn ended, by a workflow still at work.
     if (onlyThePersonCard(request)) {
       const message = personOnlyRefusal(request);

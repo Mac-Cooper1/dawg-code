@@ -135,6 +135,21 @@ describe("DurableTaskStore", () => {
     });
   });
 
+  it("never writes over a file it moved aside before (milestone 15, review)", async () => {
+    const base = path.basename(store.fileFor(folder));
+    for (const text of ["{ first", "{ second"]) {
+      await write(text);
+      await store.update(folder, () => ({ tasks: [record()], result: null }));
+    }
+    const names = await readdir(store.dir);
+    const first = path.join(store.dir, base.replace(".json", ".broken.json"));
+    const second = path.join(store.dir, base.replace(".json", ".broken-2.json"));
+    expect(names).toEqual(expect.arrayContaining([path.basename(first), path.basename(second)]));
+    const { readFile } = await import("node:fs/promises");
+    expect(await readFile(first, "utf8")).toBe("{ first");
+    expect(await readFile(second, "utf8")).toBe("{ second");
+  });
+
   it("moves a broken file aside before writing new tasks, and replaces a link without following it", async () => {
     await write("{");
     await store.update(folder, (tasks, broken) => {

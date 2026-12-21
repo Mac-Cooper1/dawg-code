@@ -5,7 +5,7 @@
  */
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { DawgStore, SandboxHost } from "@dawg/engine";
+import { DawgStore, SandboxHost, TERMINAL } from "@dawg/engine";
 import { type ScriptReply, text, toolCall } from "@dawg/mock-model";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Harness, startHarness } from "./__fixtures__/harness.ts";
@@ -133,7 +133,7 @@ describe("dawg dawgs chat", () => {
     expect((await h.run(bypass)).stderr).toContain("never works in bypassPermissions mode");
   });
 
-  it("shows a dawg it suggests, whole, and makes it only on a yes (milestone 9)", async () => {
+  it("shows a dawg it suggests, whole, and makes it only on a yes typed at a terminal (milestone 9)", async () => {
     const pepper = {
       name: "Pep\u200bper",
       role: "Tester",
@@ -148,38 +148,32 @@ describe("dawg dawgs chat", () => {
       toolCall("DawgEdit", { role: "Lead" }),
       text("Then I stay a researcher."),
     );
-    // At a terminal: only the person answers, never a line from a pipe (below).
-    const t = terminal(h, ["dawgs", "chat", "rex"]);
-    await t.waitFor("Type /help");
-    t.type("Make a tester\r");
-    await t.waitFor("Make Pep\\u{200b}per? y = yes");
-    t.type("y\r");
-    await t.waitFor("Pepper is ready.");
-    t.type("Be the lead\r");
-    await t.waitFor("Change Rex? y = yes");
-    t.type("n Not yet\r");
-    await t.waitFor("Then I stay a researcher.");
-    t.end();
-    expect(await t.exited).toBe(EXIT.ok);
-    const made = { stdout: t.plain().replaceAll("\r\n", "\n") };
-    for (const part of [
+    const card = [
       "Rex suggests a new dawg. Nothing is made unless you say yes.",
       "Name: Pep\\u{200b}per",
       "Handle: @pepper",
       "Open the site tally.example. Where the download page is",
       "Instructions:\n\nYou try things out.\nSay where you got stuck.",
-      "Make Pep\\u{200b}per? y = yes, n = not now",
-      "Nothing it asked for was given from here.",
-      "Rex suggests a change to itself.",
-      "Role:\n  Now: Researcher\n  Suggested: Lead",
-      "Change Rex? y = yes, n = not now",
-    ]) {
-      expect(made.stdout).toContain(part);
+    ];
+    const t = terminal(h, ["dawgs", "chat", "rex", "Make a tester"]);
+    await t.waitFor("Make Pep\\u{200b}per? y = yes, n = not now");
+    for (const part of card) expect(t.plain().replaceAll("\r\n", "\n")).toContain(part);
+    t.type("y\r");
+    await t.waitFor("Pepper is ready.");
+    t.type("Be the lead\r");
+    await t.waitFor("Change Rex? y = yes, n = not now");
+    for (const part of ["Rex suggests a change to itself.", "Now: Researcher", "Suggested: Lead"]) {
+      expect(t.plain()).toContain(part);
     }
+    t.type("n Not yet\r");
+    await t.waitFor("Then I stay a researcher.");
+    t.end();
+    expect(await t.exited).toBe(EXIT.ok);
+    expect(t.plain()).toContain("Nothing it asked for was given from here.");
     // Nothing hidden reaches the terminal, the line about the call included.
-    expect(made.stdout).not.toContain("\u200b");
-    expect(made.stdout).toContain("DawgCreate Pep\\u{200b}per, Tester");
-    expect(made.stdout).not.toMatch(/a = always/);
+    expect(t.plain()).not.toContain("\u200b");
+    expect(t.plain()).toContain("DawgCreate Pep\\u{200b}per, Tester");
+    expect(t.plain()).not.toMatch(/a = always/);
     const store = new DawgStore({ dataRoot: h.dawgHome });
     const found = await store.find("pepper");
     if (found.kind !== "ok") throw new Error("Pepper was not made.");
@@ -190,6 +184,203 @@ describe("dawg dawgs chat", () => {
       grants: { folders: [], hosts: [], dawgs: [] },
     });
     expect((await store.get(id)).record.role).toBe("Researcher");
+  }, 90_000);
+
+  it("asks at the prompt for a workflow's step to a dawg, raised after its turn ended", async () => {
+    const script = `export const meta = { name: 'scout', description: 'One step to Scout.' }
+await agent('Look around.')
+return await agent('Find the launch date.', { dawg: 'scout' })`;
+    await start(toolCall("Workflow", { script }), text("Started."), text("Scout found it."));
+    h.mock.addLane("helper", {
+      match: { system: "general-purpose" },
+      replies: [text("Looked.", { pacing: { firstEventDelayMs: 2000 } })],
+    });
+    h.mock.addLane("scout", { match: { system: "(@scout)" }, replies: [text("In May.")] });
+    const scout = await new DawgStore({ dataRoot: h.dawgHome }).create({
+      name: "Scout",
+      role: "Researcher",
+      description: "Finds things.",
+    });
+    const t = terminal(h, []);
+    await t.waitFor("Type /help");
+    t.type("Run the workflow\r");
+    await t.waitFor("v = view the script");
+    t.type("y\r");
+    await t.waitFor("Started.");
+    await t.waitFor("hand work to Scout (@scout)?");
+    await t.waitFor("a = always, n = deny");
+    t.type("y\r");
+    await t.waitFor("Scout found it.");
+    t.end();
+    expect(await t.exited).toBe(EXIT.ok);
+    const lines = await readFile(
+      path.join(h.dawgHome, "dawgs", scout.record.id, "activity.jsonl"),
+      "utf8",
+    );
+    expect(lines).toContain("In May.");
+  }, 60_000);
+
+  describe("a card only the person answers, with no terminal (milestone 15, review)", () => {
+    const job = { cron: "0 9 * * *", prompt: "Read the page.", durable: true, name: "Morning" };
+    const jobs = async (folder: string) =>
+      JSON.parse(await readFile(path.join(folder, "jobs.json"), "utf8").catch(() => '{"tasks":[]}'))
+        .tasks as { job: { name: string } }[];
+
+    it("shows a suggested dawg and makes none on a piped yes", async () => {
+      const { chat } = await start(
+        toolCall("DawgCreate", {
+          name: "Pepper",
+          role: "Tester",
+          description: "Uses each build.",
+          instructions: "You try things out.",
+        }),
+        text("Pepper is ready."),
+      );
+      const piped = await chat(["rex"], "Make a tester\ny\nThen this\n");
+      expect(piped.code).toBe(EXIT.error);
+      expect(piped.stdout).toContain(
+        "Rex suggests a new dawg. Nothing is made unless you say yes.",
+      );
+      expect(piped.stdout).toContain("Instructions:\n\nYou try things out.");
+      expect(piped.stdout).not.toContain("y = yes");
+      expect(piped.stderr).toContain(TERMINAL.onlyYouCanAnswer);
+      expect(piped.stderr).toContain(TERMINAL.restNotSent);
+      const { dawgs } = await new DawgStore({ dataRoot: h.dawgHome }).list();
+      expect(dawgs.map(({ record }) => record.name)).toEqual(["Rex"]);
+      expect(main()).toHaveLength(1);
+    }, 60_000);
+
+    it("makes no job on a piped yes, then or when the chat is opened again with one", async () => {
+      const { folder, chat } = await start(
+        text("Hello."),
+        toolCall("CronCreate", job),
+        text("It is in my Jobs."),
+      );
+      const piped = await chat(["rex"], "Hi\nEvery morning, read the page\ny\n");
+      // What came before it was sent and answered, as any piped message.
+      expect(piped.stdout).toContain("Hello.");
+      expect(piped.stdout).toContain("Schedule: every day at 09:00 (0 9 * * *)");
+      expect(piped.stderr).toContain(TERMINAL.onlyYouCanAnswer);
+      expect(piped.code).toBe(EXIT.error);
+      expect(await jobs(folder)).toEqual([]);
+
+      // It still waits: no piped line answers it, nor is one sent in its place.
+      const again = await chat(["rex", "Go on"], "y\ny\n");
+      expect(again.stdout).toContain("Schedule: every day at 09:00 (0 9 * * *)");
+      expect(again.code).toBe(EXIT.error);
+      expect(await jobs(folder)).toEqual([]);
+      expect(main()).toHaveLength(2);
+
+      const t = terminal(h, ["dawgs", "chat", "rex"]);
+      await t.waitFor("Make the job Morning? y = yes");
+      t.type("y\r");
+      await t.waitFor("It is in my Jobs.");
+      t.end();
+      expect(await t.exited).toBe(EXIT.ok);
+      expect((await jobs(folder)).map((one) => one.job.name)).toEqual(["Morning"]);
+    }, 90_000);
+
+    it("does not wait on a pipe that stays open", async () => {
+      const { folder } = await start(toolCall("CronCreate", job), text("Made?"));
+      const child = h.spawn(["dawgs", "chat", "rex", "--endpoint", h.mock.baseUrl]);
+      child.process.stdin?.write("Every morning, read the page\n");
+      const ended = await child.exited;
+      expect(ended.code).toBe(EXIT.error);
+      expect(ended.stderr).toContain(TERMINAL.onlyYouCanAnswer);
+      expect(await jobs(folder)).toEqual([]);
+    }, 60_000);
+
+    it("lets no piped yes hand work on for the first time", async () => {
+      const { id, chat } = await start(
+        toolCall("DawgSend", { to: "scout", message: "Find the changes." }),
+        text("Sent?"),
+      );
+      const store = new DawgStore({ dataRoot: h.dawgHome });
+      await store.create({ name: "Scout", role: "Researcher", description: "Finds things." });
+      const piped = await chat(["rex"], "Have Scout find them\na\n");
+      expect(piped.stderr).toContain(TERMINAL.onlyYouCanAnswer);
+      expect(piped.code).toBe(EXIT.error);
+      expect((await store.get(id)).record.grants.dawgs).toEqual([]);
+      expect(main()).toHaveLength(1);
+    }, 60_000);
+
+    it.each([
+      { when: "while its turn works", first: "" },
+      { when: "after its turn ended", first: "await agent('Look around.')\n" },
+    ])(
+      "hands no workflow's step to a dawg, $when, and waits on no pipe",
+      async ({ first }) => {
+        const script = `export const meta = { name: 'scout', description: 'One step to Scout.' }
+${first}return await agent('Find the launch date.', { dawg: 'scout' })`;
+        await start(
+          toolCall("Workflow", { script }),
+          // Either the turn outlasts the step's card, or it is over well before.
+          ...(first === "" ? [toolCall("Bash", { command: "sleep 5" })] : []),
+          text("Started."),
+        );
+        h.mock.addLane("helper", {
+          match: { system: "general-purpose" },
+          replies: [text("Looked.", { pacing: { firstEventDelayMs: 3000 } })],
+        });
+        const scout = await new DawgStore({ dataRoot: h.dawgHome }).create({
+          name: "Scout",
+          role: "Researcher",
+          description: "Finds things.",
+        });
+        // A coding session, its input a pipe that stays open: the workflow itself may be allowed.
+        const child = h.spawn(["--endpoint", h.mock.baseUrl]);
+        child.process.stdin?.write("Run the workflow\ny\n");
+        const ended = await child.exited;
+        expect(ended.code).toBe(EXIT.error);
+        expect(ended.stdout).toContain("hand work to Scout (@scout)?");
+        expect(ended.stdout).not.toContain("a = always, n = deny");
+        // A workflow ends with its session, so nothing is said to wait.
+        expect(ended.stderr).toContain(TERMINAL.onlyYouCanAnswerStep);
+        const folder = path.join(h.dawgHome, "dawgs", scout.record.id);
+        await expect(readFile(path.join(folder, "activity.jsonl"))).rejects.toThrow("ENOENT");
+      },
+      60_000,
+    );
+
+    it.each(["text", "stream-json"])(
+      "ends a -p run in words, with the card left waiting (%s)",
+      async (format) => {
+        const { folder, chat, chats } = await start(
+          text("Hello."),
+          toolCall("CronCreate", job),
+          text("It is in my Jobs."),
+        );
+        await chat(["rex"], "Hi\n");
+        const [file = ""] = await chats();
+        const ran = await h.run(
+          ["-p", "Every morning, read the page", "--resume", file.replace(".jsonl", "")].concat([
+            "--output-format",
+            format,
+            "--endpoint",
+            h.mock.baseUrl,
+          ]),
+        );
+        expect(ran.code).toBe(EXIT.error);
+        // The card goes to standard error, and the result alone to standard output.
+        expect(ran.stderr).toContain("Schedule: every day at 09:00 (0 9 * * *)");
+        expect(ran.stderr).toContain(TERMINAL.onlyYouCanAnswer);
+        if (format === "stream-json") {
+          expect(JSON.parse(ran.stdout.trim().split("\n").at(-1) ?? "{}")).toMatchObject({
+            type: "result",
+            is_error: true,
+          });
+        }
+        expect(await jobs(folder)).toEqual([]);
+        const t = terminal(h, ["dawgs", "chat", "rex"]);
+        await t.waitFor("Make the job Morning? y = yes");
+        t.type("n Not now\r");
+        await t.waitFor("It is in my Jobs.");
+        t.end();
+        await t.exited;
+        expect(await jobs(folder)).toEqual([]);
+      },
+      90_000,
+    );
   });
 
   it("says at once what it cannot do, before any model starts", async () => {
@@ -210,45 +401,5 @@ describe("dawg dawgs chat", () => {
     const broken = await chat(["d-00000000"]);
     expect(broken.code).toBe(EXIT.error);
     expect(broken.stderr).toContain("cannot be used");
-  });
-});
-
-describe("a card only the person answers, with input from a pipe (Phase 6)", () => {
-  it("is refused, never answered by the next line: a first handoff's grant stays ungiven", async () => {
-    const { id, chat } = await start(
-      toolCall("DawgSend", { to: "scout", message: "Check the sources." }),
-      text("Not handed."),
-      text("Noted."),
-      text("Noted again."),
-    );
-    await new DawgStore({ dataRoot: h.dawgHome }).create({
-      name: "Scout",
-      role: "Researcher",
-      description: "Finds things.",
-    });
-    // A program's lines: the second would answer "always" if it were taken as the answer.
-    const result = await chat(["rex"], "Have Scout check the sources\na\n");
-    expect(result.code).toBe(EXIT.ok);
-    expect(result.stdout).toContain("only the person answers this card");
-    const { record } = await new DawgStore({ dataRoot: h.dawgHome }).get(id);
-    expect(record.grants.dawgs).toEqual([]);
-  });
-
-  it("is refused for a dawg it suggests too: a line from a pipe makes none", async () => {
-    const { chat } = await start(
-      toolCall("DawgCreate", {
-        name: "Pepper",
-        role: "Tester",
-        description: "Tries each build.",
-        instructions: "You try things out.",
-      }),
-      text("Not made."),
-      text("Noted."),
-    );
-    const result = await chat(["rex"], "Make a tester\ny\n");
-    expect(result.code).toBe(EXIT.ok);
-    expect(result.stdout).toContain("only the person answers this card");
-    const { dawgs } = await new DawgStore({ dataRoot: h.dawgHome }).list();
-    expect(dawgs.map(({ record }) => record.name)).toEqual(["Rex"]);
   });
 });

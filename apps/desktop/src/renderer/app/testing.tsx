@@ -342,6 +342,13 @@ export function createTestStore(patch?: (state: AppState) => Partial<AppState>):
     bringDawgBranch: vi.fn(done),
     cancelBringDawgBranch: vi.fn(),
     revealDawgHome: vi.fn(done),
+    // Phase 6, milestone 15: the Jobs view.
+    readDawgJobs: vi.fn(done),
+    runJob: vi.fn(done),
+    setJobPaused: vi.fn(done),
+    setJobSchedule: vi.fn(async () => null),
+    deleteJob: vi.fn(async () => true),
+    openJobRun: vi.fn(),
   };
 
   const base = initialAppState(HOME);

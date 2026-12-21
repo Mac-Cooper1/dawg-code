@@ -33,6 +33,8 @@ import {
   type DawgRun,
   type DawgRunInfo,
   DawgRunSchema,
+  type PermissionMode,
+  PermissionModeSchema,
 } from "@dawg/protocol";
 import { z } from "zod";
 import { SessionStoreError } from "../session/errors.ts";
@@ -111,6 +113,11 @@ const MessageSchema = z
     message: z.string().min(1).max(DAWG_RUN_LIMITS.messageCharacters),
     sentAt: time,
     handoff: HandoffSchema.optional(),
+    /**
+     * Milestone 15: a job's run works in the mode the job was approved in, or the dawg's when that
+     * is stricter. Absent for any other message.
+     */
+    mode: PermissionModeSchema.optional(),
   })
   // Milestone 14: a teammate's handoff carries its chain, at its own version, and nothing else
   // does. One without it is no message, and never runs: it would have no limits of a chain.
@@ -171,7 +178,11 @@ export class DawgInbox {
     dawgId: string,
     message: string,
     run: DawgRun,
-    handoff?: InboxHandoff,
+    /**
+     * Milestone 14: a teammate's handoff that does not wait comes with its chain. Milestone 15: a
+     * job's run has its id chosen before it is left, and the job's mode.
+     */
+    options: { handoff?: InboxHandoff; id?: string; mode?: PermissionMode } = {},
   ): Promise<InboxMessage> {
     const { record } = await this.#store.get(dawgId);
     const text = message.trim();
@@ -187,12 +198,13 @@ export class DawgInbox {
       throw new DawgError("InvalidState", RUNS.inboxFull(record.name));
     }
     const left: InboxMessage = {
-      v: handoff === undefined ? VERSION : HANDOFF_VERSION,
-      id: newRunId(),
+      v: options.handoff === undefined ? VERSION : HANDOFF_VERSION,
+      id: options.id ?? newRunId(),
       run: DawgRunSchema.parse(run),
       message: text,
       sentAt: this.#now(),
-      ...(handoff === undefined ? {} : { handoff: HandoffSchema.parse(handoff) }),
+      ...(options.handoff === undefined ? {} : { handoff: HandoffSchema.parse(options.handoff) }),
+      ...(options.mode === undefined ? {} : { mode: options.mode }),
     };
     if (!MessageSchema.safeParse(left).success) {
       throw new DawgError("InvalidParams", RUNS.notAMessage);

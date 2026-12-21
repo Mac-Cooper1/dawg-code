@@ -172,6 +172,8 @@ export interface UserMessageItem extends ItemBase {
    * (`dawg.send`), and never the person's words in a chat.
    */
   sentFrom?: DawgRun["cause"];
+  /** Phase 6, milestone 15: the job whose prompt it is, for a job's run. */
+  sentJob?: { name: string; schedule: string };
   /**
    * Phase 6, milestone 8: in a group chat, a turn the person started with Continue after a pause:
    * drawn as a quiet line, not as words they typed.

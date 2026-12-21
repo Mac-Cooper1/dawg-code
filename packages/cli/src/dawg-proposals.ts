@@ -14,9 +14,14 @@ import {
   visibleLine,
 } from "@dawg/protocol";
 
-/** Whether the request carries a proposal: the card is this file's, whatever the tool is called. */
+/**
+ * Whether the request carries a proposal: the card is this file's, whatever the tool is called.
+ * Milestone 15: or a job a dawg asks for, shown whole and answered yes or no as these are.
+ */
 export function isProposal(request: PermissionRequest): boolean {
-  return request.dawg !== undefined || request.dawgEdit !== undefined;
+  return (
+    request.dawg !== undefined || request.dawgEdit !== undefined || request.dawgJob !== undefined
+  );
 }
 
 /**
@@ -24,15 +29,26 @@ export function isProposal(request: PermissionRequest): boolean {
  * card, and blocks nothing: a yes here ticks no box.
  */
 function problemsOf(request: PermissionRequest): [string, string][] {
-  const all = Object.entries(request.dawg?.problems ?? request.dawgEdit?.problems ?? {});
+  const all = Object.entries(
+    request.dawg?.problems ?? request.dawgEdit?.problems ?? request.dawgJob?.problems ?? {},
+  );
   return all.filter(([field]) => !field.startsWith("grants."));
 }
 
 /** The proposal as the terminal shows it, or null for any other request. */
 export function proposalLines(request: PermissionRequest): string[] | null {
-  const { dawg, dawgEdit } = request;
+  const { dawg, dawgEdit, dawgJob } = request;
   let lines: string[];
-  if (dawg !== undefined) {
+  if (dawgJob !== undefined) {
+    const by = visibleLine(dawgJob.by.name, 64);
+    lines = [
+      dawgJob.replaces === null
+        ? TERMINAL.jobAsked(by)
+        : TERMINAL.jobChange(by, visibleLine(dawgJob.replaces.name, 64)),
+      "",
+      ...TERMINAL.jobCard(dawgJob),
+    ];
+  } else if (dawg !== undefined) {
     lines = [
       TERMINAL.proposed(visibleLine(dawg.by?.name ?? "A dawg", 64)),
       "",
@@ -47,18 +63,35 @@ export function proposalLines(request: PermissionRequest): string[] | null {
   } else {
     return null;
   }
-  if ((dawg?.writtenOut ?? dawgEdit?.writtenOut ?? []).length > 0) lines.push(TERMINAL.writtenOut);
+  if ((dawg?.writtenOut ?? dawgEdit?.writtenOut ?? dawgJob?.writtenOut ?? []).length > 0) {
+    lines.push(TERMINAL.writtenOut);
+  }
   const problems = problemsOf(request);
   if (problems.length > 0) {
-    lines.push(dawg !== undefined ? TERMINAL.mendFirst : TERMINAL.mendChangeFirst);
+    lines.push(dawgEdit !== undefined ? TERMINAL.mendChangeFirst : TERMINAL.mendFirst);
     for (const [field, problem] of problems) lines.push(TERMINAL.problemAt(field, problem));
   }
   return lines;
 }
 
+/**
+ * Milestone 15 (review): what is said of a card only the person answers where input is not a
+ * terminal: that it waits for them, and where. A workflow's step (milestone 14) waits for nobody:
+ * its workflow ends with the session.
+ */
+export function leftToThePerson(request: PermissionRequest): string {
+  return request.dawgStep === undefined ? TERMINAL.onlyYouCanAnswer : TERMINAL.onlyYouCanAnswerStep;
+}
+
 /** What is asked: yes or not now, or only not now when it cannot be made as it stands. */
 export function proposalQuestion(request: PermissionRequest): string {
   const blocked = problemsOf(request).length > 0;
+  // Milestone 15: a job, under the name it shows; its name is changed in the app.
+  if (request.dawgJob !== undefined) {
+    return blocked
+      ? TERMINAL.cannotMakeJob
+      : TERMINAL.askJob(visibleLine(request.dawgJob.name, 64));
+  }
   if (request.dawg !== undefined) {
     return blocked
       ? TERMINAL.cannotMakeHere

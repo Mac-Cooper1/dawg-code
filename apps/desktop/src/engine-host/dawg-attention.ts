@@ -36,10 +36,14 @@ export interface DawgAttention {
   close(): void;
 }
 
-/** What a run was, by where it came from: never what it was asked. */
+/**
+ * What a run was, by where it came from: never what it was asked. Milestone 15: a job's run by its
+ * job's name, as the person approved it ("Rex finished: Weekly dependency check").
+ */
 export function runWhat(run: Pick<DawgRunInfo, "run">): string {
-  const { cause, from } = run.run;
+  const { cause, from, job } = run.run;
   if (from !== null) return DAWG_NOTICE_WORDS.handedOver(from.name);
+  if (job !== undefined) return DAWG_NOTICE_WORDS.jobNamed(job.name);
   if (cause === "job") return DAWG_NOTICE_WORDS.job;
   if (cause === "trigger") return DAWG_NOTICE_WORDS.trigger;
   return DAWG_NOTICE_WORDS.sent;

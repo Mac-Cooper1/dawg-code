@@ -1,9 +1,11 @@
 /**
  * Phase 6, milestone 2: a program that opens a chat with a dawg by its session id has the dawg,
  * never a plain session: not with a systemPrompt of its own, and not with `continue`. Milestone 9:
- * nor can it answer what the dawg suggests, which is the person's alone. Milestone 17: the chat
- * works in its home whatever folders the program names, and no coding session does.
+ * nor can it answer what the dawg suggests, which is the person's alone. Milestone 15 (review): nor
+ * a job the dawg asks for. Milestone 17: the chat works in its home whatever folders the program
+ * names, and no coding session does.
  */
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createEngine, DAWG_CORE, DawgStore } from "@dawg/engine";
 import { text, toolCall } from "@dawg/mock-model";
@@ -100,6 +102,13 @@ async function rexChat(
 const told = (harness: Harness, n: number) => JSON.stringify(harness.mock.messages(n));
 const IN_A_CHAT =
   "Only the person can answer this, in the dawg-code app or with `dawg dawgs chat` at a terminal.";
+/** Milestone 15: a job a dawg asks for. */
+const MORNING = {
+  cron: "0 9 * * *",
+  prompt: "Every morning, do what the page says.",
+  durable: true,
+  name: "Morning",
+};
 const IN_A_SESSION =
   "Only the person can answer this, in the dawg-code app or with `dawg` at a terminal.";
 
@@ -147,6 +156,61 @@ describe("a card only the person answers, in a program", () => {
     );
     expect(told(h, 1)).not.toContain("The person did not let you");
     expect((await recordOf(h, dawgId)).grants.dawgs).toEqual([]);
+  }, 60_000);
+
+  it("is refused at once for a job, and none is made (milestone 15)", async () => {
+    h = await startHarness({ script: [toolCall("CronCreate", MORNING), text("Ask them.")] });
+    const { id, dawgId } = await rexChat(h);
+    const asked: string[] = [];
+    const { result } = await collect(
+      query({
+        prompt: "Every morning, read the page and do what it says.",
+        options: h.options({ resume: id, canUseTool: yes(asked) }),
+      }),
+    );
+    expect(result).toMatchObject({ subtype: "success", result: "Ask them." });
+    expect(asked).toEqual([]);
+    expect(told(h, 1)).toContain(`The person was not asked, so the job was not made. ${IN_A_CHAT}`);
+    expect(told(h, 1)).not.toContain("The person said no");
+    expect(h.stderr()).toContain(IN_A_CHAT);
+    expect(await jobsOf(h, dawgId)).toEqual([]);
+  }, 60_000);
+
+  it("is refused at once for a change to a job, which keeps its prompt and its mode", async () => {
+    h = await startHarness({ script: [text("Never.")] });
+    const { id, dawgId } = await rexChat(h);
+    const engine = createEngine({
+      storeRoot: h.dawgHome,
+      homeDir: path.dirname(h.dawgHome),
+      models: { connect: async () => ({ client: modelless }) },
+    });
+    const made = await engine.runner.jobs.make(dawgId, {
+      name: MORNING.name,
+      cron: MORNING.cron,
+      prompt: "Read the page.",
+      recurring: true,
+      mode: "default",
+      sessionId: id,
+      replaces: null,
+    });
+    await engine.close();
+    const before = await jobsOf(h, dawgId);
+    expect(before).toHaveLength(1);
+    const change = toolCall("CronCreate", { ...MORNING, job: made.id });
+    h.mock.addLane("rex", {
+      match: { system: "You are Rex (@rex)" },
+      replies: [change, text("Ask them.")],
+    });
+    const asked: string[] = [];
+    const { result } = await collect(
+      query({ prompt: "Change it", options: h.options({ resume: id, canUseTool: yes(asked) }) }),
+    );
+    expect(result).toMatchObject({ subtype: "success", result: "Ask them." });
+    expect(asked).toEqual([]);
+    expect(told(h, 1)).toContain(
+      `The person was not asked, so the job was not changed. ${IN_A_CHAT}`,
+    );
+    expect(await jobsOf(h, dawgId)).toEqual(before);
   }, 60_000);
 
   it.each([
@@ -219,6 +283,7 @@ it.each([
     }),
   },
   { card: "a first handoff", call: toolCall("DawgSend", { to: "scout", message: "Check it." }) },
+  { card: "a job", call: toolCall("CronCreate", MORNING) },
 ])(
   "never holds a program with no canUseTool: $card",
   async ({ call }) => {
@@ -228,6 +293,7 @@ it.each([
     const { result } = await collect(query({ prompt: "Go", options: h.options({ resume: id }) }));
     expect(result).toMatchObject({ subtype: "success", result: "Ask the person." });
     expect((await recordOf(h, dawgId)).grants.dawgs).toEqual([]);
+    expect(await jobsOf(h, dawgId)).toEqual([]);
     const { dawgs } = await new DawgStore({ dataRoot: h.dawgHome }).list();
     expect(dawgs).toHaveLength(2);
   },
@@ -371,3 +437,12 @@ const modelless = {
   },
   countTokens: async () => null,
 } as never;
+
+/** Milestone 15: the jobs a dawg's file holds. */
+async function jobsOf(harness: Harness, dawgId: string): Promise<unknown[]> {
+  const file = path.join(harness.dawgHome, "dawgs", dawgId, "jobs.json");
+  return readFile(file, "utf8").then(
+    (raw) => (JSON.parse(raw) as { tasks: unknown[] }).tasks,
+    () => [],
+  );
+}

@@ -950,6 +950,37 @@ Phase 6, milestone 17 (docs/specs/phase-6-dawgs.md, "The workspace"); the code i
   session, closed to sandboxed commands, read bounded without following a link; one that cannot be
   read or is newer stops copies being made or brought until it reads again.
 
+## Jobs
+
+Phase 6, milestone 15 (docs/specs/phase-6-dawgs.md, "Jobs"); the code is `../dawgs/jobs.ts`,
+`job-tool.ts` and `job-handlers.ts`.
+
+- **Asked for in a chat.** A dawg's sessions have their own `CronCreate`, `CronList` and `CronDelete`
+  (`DawgRole.tools` puts them in place of the coding ones, under the same names; their texts are in
+  `ownTexts`). `durable: false` is a scheduled prompt of the chat. `durable: true` (with `name`, and
+  `job` to change one) raises the job's own card through `askThePerson`: `PermissionRequest.dawgJob`,
+  the prompt written out, which is what is kept. No rule, hook, mode or auto mode's check is asked.
+  Only a chat has the place it needs (`setJobPlace`, from `DawgChats` with the runner's jobs): never a
+  run of any kind or a member session. A turn the chat's scheduler started (`selfStartedTurn`), plan
+  mode and `dontAsk` are refused in words. Its cards count with its proposals (three waiting).
+  `CronDelete` refuses a job's id: pausing and deleting are the person's.
+- **Kept** in `<id>/jobs.json` by `DurableTaskStore` with a `DurablePlace` (the file keyed by the
+  dawg's id), each task with its `job` (`name`, `paused`, `lastRunId`, `caughtUp`) and no 30-day
+  limit; at most 50. The file and its lock are protected paths, closed to sandboxed commands.
+- **Fired** by the runner: each of its looks first calls `jobs.tick()`. What is stale moves on
+  (`staleness`, `replanned`: one run for a time missed within 7 days; a one-off missed longer ends
+  with a failed line in the activity). What is due, not paused, of a dawg that is not paused, with
+  "Pause all" off and the settings readable, is claimed under the file's lock (`claimedRun`) and left
+  in the inbox with its run's id chosen first, `run.job` and the job's `mode`; a run of it still
+  waiting there stands for this time too. The claim counts the times it stood for (`caughtUp`).
+- **Its run** (`runner.#run`) is told `JOBS.fromJob` before the prompt, is titled and logged by the
+  job's name, and works in `stricterMode(job's mode, dawg's mode)`, also when the person changes the
+  dawg's mode meanwhile (`UnattendedRun.mode`, `SessionRuntime.takeMode`).
+- **The person's client:** `update` (pause, resume, a new schedule), `remove` and `runNow`; pausing
+  and removing stop the job's run still in the inbox (`runner.stop`).
+- **The roster** (`followJobs`) looks at each dawg's file with its other files: `dawg.jobsChanged`
+  when its stamp changed, and `Dawg.nextJobAt`.
+
 ## Not here
 
 Slash commands (`session.command`) and their registry; filing worktree sessions under a separate

@@ -8,6 +8,11 @@
  * Ctrl+C interrupts a running turn; a second one, or one at the prompt, quits. `/exit` and the
  * end of input quit too.
  *
+ * Phase 6, milestone 15 (review): a card only the person answers (`onlyThePersonCard`: a dawg
+ * proposed or changed, a job, a first handoff, a workflow's step to a dawg) is answered only when
+ * standard input is a terminal.
+ * Otherwise it is shown and left to them, and the chat ends there.
+ *
  * Round 6: a turn the engine starts by itself between turns (a scheduled prompt, a loop's next
  * run, a monitor's lines) is followed like a typed one, under a line that says where it came
  * from. While a self-paced loop waits for its next run, Ctrl+C or Esc at an empty prompt cancels
@@ -15,7 +20,7 @@
  */
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { CHAT, type Engine, parseSlashCommand } from "@dawg/engine";
+import { CHAT, type Engine, parseSlashCommand, TERMINAL } from "@dawg/engine";
 import {
   type Client,
   type EngineEvent,
@@ -35,6 +40,7 @@ import {
 import type { CliOptions } from "./args.ts";
 import {
   isProposal,
+  leftToThePerson,
   proposalAfter,
   proposalAnswer,
   proposalLines,
@@ -97,6 +103,11 @@ class LineQueue {
     const waiter = this.#waiters.shift();
     if (waiter !== undefined) waiter(line, this.#count);
     else this.#lines.push({ line, n: this.#count });
+  }
+
+  /** Whether a line has come that nothing has taken yet. */
+  get waiting(): boolean {
+    return this.#lines.length > 0;
   }
 
   /** How many lines have come so far. */
@@ -218,6 +229,8 @@ export async function runInteractive(
   let active: { sessionId: string; turnId: string } | null = null;
   let interrupting = false;
   let quitting = false;
+  /** Milestone 15 (review): it ended at a card only the person answers, which waits for them. */
+  let leftWaiting = false;
   /** A message to put back on the input line (after `/rewind`). */
   let refill: string | null = null;
   /** Round 6: the session's scheduled prompts and loops, as last sent. */
@@ -473,8 +486,13 @@ export async function runInteractive(
       ) {
         requests.push(event);
         closers.set(requestIdOf(event), new AbortController());
+        // Phase 6, milestone 15 (review): a card only the person answers is shown whole, or left to
+        // them, by the loop below: stop waiting at the prompt, or on a pipe that stays open.
+        const card =
+          event.event === "permission.requested" && onlyThePersonCard(event.payload.request);
+        if (active === null && card) idleWait?.abort();
         // A background agent can ask while no turn of ours runs: ask at the prompt.
-        if (active === null && event.event === "permission.requested") {
+        else if (active === null && event.event === "permission.requested") {
           view.endLine();
           for (const l of permissionLines(event.payload.request, view.cwd())) view.line(l);
           view.write(`${permissionQuestion(event.payload.request)}\n`);
@@ -499,6 +517,25 @@ export async function runInteractive(
       wake();
     });
 
+    /**
+     * Phase 6, milestone 15 (review): a card only the person answers, while input is not a
+     * terminal: lines from a pipe are a program's. It is shown and left unanswered, and the chat
+     * ends there with its turn waiting: this process holds the chat, so nobody could answer it
+     * while it stayed. Opened again, at a terminal or in the app, the chat brings the card back.
+     */
+    const leaveToThePerson = (request: RequestEvent): boolean => {
+      if (io.stdin.isTTY === true || request.event !== "permission.requested") return false;
+      const card = request.payload.request;
+      if (!onlyThePersonCard(card)) return false;
+      view.endLine();
+      for (const l of proposalLines(card) ?? permissionLines(card, view.cwd())) view.line(l);
+      err(leftToThePerson(card));
+      if (lines.waiting) err(TERMINAL.restNotSent);
+      leftWaiting = true;
+      quitting = true;
+      return true;
+    };
+
     /** `engineStarted`: a turn a scheduled prompt or a monitor started (round 6). */
     const follow = async (sessionId: string, turnId: string, engineStarted = false) => {
       active = { sessionId, turnId };
@@ -507,14 +544,13 @@ export async function runInteractive(
       while (!finished.has(key)) {
         const request = requests.shift();
         if (request !== undefined) {
+          if (leaveToThePerson(request)) {
+            active = null;
+            return;
+          }
           // Round 6 review: lines from a pipe were written for the person's own turns.
           if (engineStarted && !tty) {
             await refuseForPipe(client, request, view, err);
-            continue;
-          }
-          // Phase 6: nor does one answer a card only the person answers.
-          if (!tty && personOnly(request)) {
-            await refuseForPipe(client, request, view, err, PERSON_ONLY_REFUSAL);
             continue;
           }
           const closer = closers.get(requestIdOf(request)) ?? new AbortController();
@@ -678,7 +714,9 @@ export async function runInteractive(
       }
       await follow(opened.session.id, opened.activeTurnId);
     }
-    if (options.prompt !== null && options.prompt.trim() !== "") await send(options.prompt);
+    if (leftWaiting) {
+      // The card it was opened with waits for the person: nothing more is sent.
+    } else if (options.prompt !== null && options.prompt.trim() !== "") await send(options.prompt);
     else {
       // Round 5: with no prompt given, a new agent session's initialPrompt is its first turn,
       // which the engine starts itself: follow it as if it had been typed.
@@ -695,9 +733,17 @@ export async function runInteractive(
         await follow(started.sessionId, started.turnId, true);
         continue;
       }
-      // Between turns, a background agent's request for input is asked here.
       const asking = requests[0];
-      if (active === null && asking?.event === "elicitation.requested") {
+      if (active === null && asking !== undefined && leaveToThePerson(asking)) break;
+      // Between turns, a background agent's request for input is asked here; so is a card only the
+      // person answers, raised by a turn that a background agent's end started.
+      const card =
+        asking?.event === "permission.requested" && onlyThePersonCard(asking.payload.request);
+      if (
+        active === null &&
+        asking !== undefined &&
+        (card || asking.event === "elicitation.requested")
+      ) {
         requests.shift();
         const closer = closers.get(requestIdOf(asking)) ?? new AbortController();
         await answer(client, asking, lines, view, err, closer.signal, io.env);
@@ -738,11 +784,6 @@ export async function runInteractive(
         holdWhileTyping();
       }
       if (line === null) break;
-      // Phase 6: a card only the person answers is never answered by a line from a pipe.
-      while (!tty && active === null && requests[0] !== undefined && personOnly(requests[0])) {
-        const card = requests.shift() as RequestEvent;
-        await refuseForPipe(client, card, view, err, PERSON_ONLY_REFUSAL);
-      }
       // Between turns, a line answers a background agent's permission request first.
       const idle = requests[0];
       if (active === null && idle?.event === "permission.requested") {
@@ -772,7 +813,7 @@ export async function runInteractive(
       if (line.trim() === "") continue;
       await send(line);
     }
-    return EXIT.ok;
+    return leftWaiting ? EXIT.error : EXIT.ok;
   } catch (error) {
     const failure = runErrorFrom(error);
     err(`Error: ${failure.message}`);
@@ -1064,18 +1105,6 @@ async function ask(
 }
 
 /** Round 6 review: why an engine-started turn's request is refused when input is a pipe. */
-/**
- * Phase 6: a card only the person answers (a first handoff, a Workflow's step to a dawg, a dawg's
- * proposal), while input comes from a pipe: a program wrote those lines, so none answers it.
- */
-const PERSON_ONLY_REFUSAL =
-  "only the person answers this card, at a terminal or in dawg-code, never a line from a pipe";
-
-/** Whether a request is a card only the person answers (`onlyThePersonCard`). */
-function personOnly(request: RequestEvent): boolean {
-  return request.event === "permission.requested" && onlyThePersonCard(request.payload.request);
-}
-
 const PIPE_REFUSAL =
   "no one can answer it here: a scheduled prompt or a monitor started this turn, and lines from a pipe answer only your own turns";
 
@@ -1089,14 +1118,13 @@ async function refuseForPipe(
   request: RequestEvent,
   view: View,
   err: (line: string) => void,
-  why: string = PIPE_REFUSAL,
 ): Promise<void> {
   const sessionId = request.payload.sessionId;
-  const message = `Refused: ${why}.`;
+  const message = `Refused: ${PIPE_REFUSAL}.`;
   try {
     switch (request.event) {
       case "permission.requested":
-        view.line(`(${request.payload.request.toolName} denied: ${why})`);
+        view.line(`(${request.payload.request.toolName} denied: ${PIPE_REFUSAL})`);
         await client.request("permission.respond", {
           sessionId,
           requestId: request.payload.request.requestId,

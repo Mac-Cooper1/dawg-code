@@ -116,11 +116,16 @@ export function setProposalPlace(state: SessionStateBag, place: ProposalPlace): 
   state.get<{ place: ProposalPlace | null }>(PLACE_KEY, () => ({ place: null })).place = place;
 }
 
-/** A request that carries a proposal, whichever tool raised it. */
+/**
+ * A request that carries a proposal, whichever tool raised it. Milestone 15: or a job a dawg asks
+ * for (./job-tool.ts), which its tool brings back after a restart as these are.
+ */
 export function isProposal(ask: PendingRequest | undefined): boolean {
   return (
     ask?.kind === "permission" &&
-    (ask.request.dawg !== undefined || ask.request.dawgEdit !== undefined)
+    (ask.request.dawg !== undefined ||
+      ask.request.dawgEdit !== undefined ||
+      ask.request.dawgJob !== undefined)
   );
 }
 
@@ -135,7 +140,9 @@ export function proposalsWaiting(
     for (const ask of session.pending()) {
       if (ask.kind !== "permission") continue;
       const { request } = ask;
-      const by = request.dawg?.by?.dawgId ?? request.dawgEdit?.by.dawgId;
+      // Milestone 15: a job it asks for counts as one of its cards.
+      const by =
+        request.dawg?.by?.dawgId ?? request.dawgEdit?.by.dawgId ?? request.dawgJob?.by.dawgId;
       if (by !== dawgId) continue;
       if (session.id === except.sessionId && request.toolCallId === except.toolCallId) continue;
       count += 1;

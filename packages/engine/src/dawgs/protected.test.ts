@@ -219,6 +219,8 @@ describe("the write denies for a session working in a dawg's folder", () => {
       "dawg.json",
       "INSTRUCTIONS.md",
       "jobs.json",
+      // Milestone 15: nor is a dawg's jobs held from being written.
+      "jobs.json.lock",
       "picture.png",
       "activity.jsonl",
       // Milestone 13: which of them the person has read.

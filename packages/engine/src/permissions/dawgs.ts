@@ -4,7 +4,8 @@
  *
  * Protected, under `<data root>/dawgs/`:
  * - each file a person's word is kept in, at its own place: `ABOUT.md`, `settings.json` and
- *   `host.lock`, `<id>/dawg.json`, `<id>/INSTRUCTIONS.md`, `<id>/picture.png` and `<id>/jobs.json`,
+ *   `host.lock`, `<id>/dawg.json`, `<id>/INSTRUCTIONS.md`, `<id>/picture.png` and `<id>/jobs.json`
+ *   (milestone 15: with its lock, `jobs.json.lock`),
  *   `groups/<id>/group.json`;
  * - the folders that hold them, as entries: making, renaming or removing one makes, swaps or
  *   removes a dawg. What else is in them is not: a file of the same name inside a dawg's home, its
@@ -58,6 +59,8 @@ const FILES: ReadonlySet<string> = new Set(
     "settings.json",
     "group.json",
     "jobs.json",
+    // Milestone 15: and its lock, so no session can hold a dawg's jobs from being written.
+    "jobs.json.lock",
     "host.lock",
     // Milestone 12: the reports of a dawg's runs.
     "activity.jsonl",

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { AutoModeCheckSchema } from "./auto-mode.ts";
 import { SessionGroupSchema } from "./dawg-group-fields.ts";
 import { DawgHandoffAskSchema, DawgLabelSchema, DawgStepAskSchema } from "./dawg-handoffs.ts";
+import { DawgJobAskSchema } from "./dawg-job-ask.ts";
 import { DawgEditProposalSchema, DawgProposalSchema } from "./dawg-proposals.ts";
 import {
   EditDiagnosticsSchema,
@@ -339,22 +340,29 @@ export const PermissionRequestSchema = z.object({
    * for the first time in the session (dawg-handoffs.ts).
    */
   dawgStep: DawgStepAskSchema.optional(),
+  /**
+   * Added (Phase 6, milestone 15): a dawg asks to make a job, or to change what one does, shown
+   * whole (dawg-job-ask.ts). Only the person answers it; a yes may carry the name they gave it.
+   */
+  dawgJob: DawgJobAskSchema.optional(),
 });
 export type PermissionRequest = z.infer<typeof PermissionRequestSchema>;
 
 /**
  * Added (Phase 6): whether a request is a card only the person answers: a dawg suggested or a
  * change a dawg suggests to itself (milestone 9), a first handoff (milestone 6), a coding
- * session's Workflow step to a dawg (milestone 14). No program answers one for them: not an SDK
- * program's `canUseTool` or hooks, piped input, an ACP client, a rule, a hook or a mode. A client
- * that cannot show it to the person refuses it at once, `unasked`, with `personOnlyRefusal`.
+ * session's Workflow step to a dawg (milestone 14), a job a dawg asks for (milestone 15). No
+ * program answers one for them: not an SDK program's `canUseTool` or hooks, piped input, an ACP
+ * client, a rule, a hook or a mode. A client whose engine nobody else can reach refuses it at once,
+ * `unasked`, with `personOnlyRefusal`; `dawg` with no terminal ends, with the card left waiting.
  */
 export function onlyThePersonCard(request: PermissionRequest): boolean {
   return (
     request.dawg !== undefined ||
     request.dawgEdit !== undefined ||
     request.dawgGrant !== undefined ||
-    request.dawgStep !== undefined
+    request.dawgStep !== undefined ||
+    request.dawgJob !== undefined
   );
 }
 

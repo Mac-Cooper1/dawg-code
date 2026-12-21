@@ -61,6 +61,12 @@ export interface UnattendedRun {
    * run does no more and its turn ends there; false: it goes on without the answer.
    */
   readonly stopWhenPaused?: () => boolean;
+  /**
+   * Milestone 15: a job's run works in the mode the job was approved in, or its dawg's mode when
+   * that is stricter (../schedule/durable.ts, `stricterMode`), whatever the dawg's mode becomes
+   * meanwhile. Absent for any other run.
+   */
+  readonly mode?: PermissionMode;
 }
 
 /** What the run's own session lends the chain it starts: its own place to ask. */

@@ -26,6 +26,7 @@ import { localDate } from "../runtime/known.ts";
 import { skillTool } from "../skills/tool.ts";
 import { CODE_TOOLS, CORE_TOOLS, SCHEDULING_TOOLS, WEB_TOOLS } from "../tools/index.ts";
 import { INTERACTIVE_TOOLS } from "../tools/interactive/index.ts";
+import { cronCreateTool, cronDeleteTool, cronListTool } from "../tools/schedule/index.ts";
 import { type ChatState, prefixOf, readChatState, writeChatState } from "./chat-state.ts";
 import { Confinement, type SessionConfinement } from "./confinement.ts";
 import { DAWG_CORE, memoryChangedNote, memoryText, movedNote, ownText, tidyNote } from "./core.ts";
@@ -33,6 +34,7 @@ import { readStart } from "./files.ts";
 import { HOME_DIR, isItself, LOG_DIR, MEMORY_DIR } from "./folders.ts";
 import { type SpokeEntry, spokeLine } from "./group-member.ts";
 import { DawgHandoffs, type RanEntry } from "./handoffs.ts";
+import { JOB_TOOLS, type JobHost, jobCreateTool, jobDeleteTool, jobListTool } from "./job-tool.ts";
 import { type DawgIndex, digestOf, logSummary, readIndex } from "./memory.ts";
 import type { ChatLink, ChatPlace, DawgMemoryBook } from "./memory-book.ts";
 import { PROPOSAL_TOOLS, type ProposalHost } from "./proposals.ts";
@@ -47,6 +49,12 @@ export const ABOUT_FILE = "ABOUT.md";
 const MAX_ABOUT_BYTES = 8 * 1024;
 /** Tools that change files without saying which; MCP tools are such too. */
 const UNTOLD = new Set(["Bash", "Monitor", "Skill", "Agent"]);
+/** Milestone 15: the coding session's scheduling tools, and a dawg's in their place. */
+const JOB_TOOL_FOR: ReadonlyMap<AnyTool, AnyTool> = new Map<AnyTool, AnyTool>([
+  [cronCreateTool as AnyTool, jobCreateTool as AnyTool],
+  [cronListTool as AnyTool, jobListTool as AnyTool],
+  [cronDeleteTool as AnyTool, jobDeleteTool as AnyTool],
+]);
 /** Milestone 5: the index is near what a prompt shows of it from this share of either limit on. */
 const NEAR = 0.9;
 /** Milestone 5: what a chat keeps of how it told its changes: as many as are kept. */
@@ -92,6 +100,8 @@ function ownTexts(): string {
     ...DawgHandoffs.tools,
     // Milestone 9.
     ...PROPOSAL_TOOLS,
+    // Milestone 15: its own CronCreate, CronList and CronDelete.
+    ...JOB_TOOLS,
   ];
   texts = digestOf(JSON.stringify([DAWG_CORE, ALL_GUIDANCE_TEXT, tools.map(toToolSchema)]));
   return texts;
@@ -129,6 +139,11 @@ export interface DawgRoleInput {
   now?: () => number;
   /** Milestone 9: what its proposals need (./proposals.ts). Absent: it can suggest nothing. */
   proposals?: ProposalHost;
+  /**
+   * Milestone 15: what asking for a job needs (./job-tool.ts). Given to a chat alone: never a run
+   * or a member session, where no job is asked for.
+   */
+  jobs?: JobHost;
 }
 
 export class DawgRole {
@@ -139,6 +154,8 @@ export class DawgRole {
   readonly chooseMode: (mode: Dawg["mode"]) => Promise<void>;
   /** Milestone 9: what its proposals need; null where it can suggest nothing. */
   readonly proposals: ProposalHost | null;
+  /** Milestone 15: what asking for a job needs; null but in a chat. */
+  readonly jobs: JobHost | null;
   /** Whether this is its dawg's main chat, for the listing. */
   main: boolean;
   /** Who the dawg is, its instructions and what the person says of themselves. */
@@ -187,6 +204,7 @@ export class DawgRole {
     this.home = path.join(input.store.folder(this.id), HOME_DIR);
     this.chooseMode = input.chooseMode;
     this.proposals = input.proposals ?? null;
+    this.jobs = input.jobs ?? null;
     this.main = input.main;
     this.#store = input.store;
     this.#dataRoot = input.dataRoot;
@@ -292,10 +310,12 @@ export class DawgRole {
    * stay, or it could not keep its memory. So does Skill, which the list of skills is about.
    */
   tools(offered: readonly AnyTool[]): AnyTool[] {
+    // Milestone 15: a dawg's own CronCreate, CronList and CronDelete, under the same names.
+    const own = offered.map((tool) => JOB_TOOL_FOR.get(tool) ?? tool);
     const list = this.#record.tools;
-    if (list === "all") return [...offered];
+    if (list === "all") return own;
     const kept = new Set([...list, ...MEMORY_TOOLS, skillTool.name]);
-    return offered.filter((tool) => kept.has(tool.name));
+    return own.filter((tool) => kept.has(tool.name));
   }
 
   /**

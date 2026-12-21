@@ -92,6 +92,11 @@ answer its asks by its session's id from any connection; `session.replay` reads 
 run. The host does not start the runner: the app's engine host does (`engine.runner.start()`).
 Milestone 13: `dawg.markRead` is the runner's too (`runner.markRead`); the app's engine host also
 watches the roster on a connection of its own, to tell main what to notify with no window open.
+Milestone 15: `dawg.jobs`, `dawg.job.update`, `dawg.job.remove` and `dawg.job.run` are the runner's
+jobs (`../dawgs/job-handlers.ts`, `../dawgs/jobs.ts`); the roster's watchers hear
+`dawg.jobsChanged`. None makes a job: a yes to a job's card in a chat is checked here first
+(`checkJobAnswer`: a name refused stands at `data.field` "name", and the card stays open), then
+reaches the chat's `CronCreate`, which makes it.
 
 Milestone 17: `dawg.workspace` and `dawg.clone.make`, `.branch`, `.diff` and `.bring` are the
 engine's workspace (`../dawgs/workspace-handlers.ts`, `../dawgs/workspace.ts`). Making a copy and

@@ -1255,6 +1255,41 @@ const REACH: Record<MethodName, Reach> = {
     wire: [{ action: "openRun", setup: team, call: openReport }],
     components: [{ file: "dawgs/ActivityView.tsx", action: "openRun" }],
   },
+  // Milestone 15: the Jobs view reads a dawg's jobs when it shows, and the person changes them
+  // there. Only a yes on the card in a chat makes one (permission.respond).
+  "dawg.jobs": {
+    wire: [
+      { action: "openDawg", setup: team, call: async (a) => a.openDawg(REX, "jobs") },
+      { action: "readDawgJobs", setup: team, call: (a) => a.readDawgJobs(REX) },
+    ],
+    components: [
+      { file: "dawgs/DawgPage.tsx", action: "openDawg" },
+      { file: "dawgs/JobAsk.tsx", action: "openDawg" },
+      { file: "dawgs/JobsView.tsx", action: "readDawgJobs" },
+    ],
+  },
+  "dawg.job.update": {
+    wire: [
+      { action: "setJobPaused", setup: team, call: (a) => a.setJobPaused(REX, "0a1b2c3d", true) },
+      {
+        action: "setJobSchedule",
+        setup: team,
+        call: (a) => a.setJobSchedule(REX, "0a1b2c3d", "30 8 * * *"),
+      },
+    ],
+    components: [
+      { file: "dawgs/JobsView.tsx", action: "setJobPaused" },
+      { file: "dawgs/JobsView.tsx", action: "setJobSchedule" },
+    ],
+  },
+  "dawg.job.remove": {
+    wire: [{ action: "deleteJob", setup: team, call: (a) => a.deleteJob(REX, "0a1b2c3d") }],
+    components: [{ file: "dawgs/JobsView.tsx", action: "deleteJob" }],
+  },
+  "dawg.job.run": {
+    wire: [{ action: "runJob", setup: team, call: (a) => a.runJob(REX, "0a1b2c3d") }],
+    components: [{ file: "dawgs/JobsView.tsx", action: "runJob" }],
+  },
   // Milestone 17: a dawg's Workspace view, its copies, and bringing a branch in.
   "dawg.workspace": {
     wire: [
