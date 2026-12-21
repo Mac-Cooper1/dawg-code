@@ -15,7 +15,9 @@
  *   watching, which only `dawg.send` and `dawg dawgs send` leave; and `<id>/activity.jsonl`, the
  *   reports of its runs, which nothing may rewrite to steer the person;
  * - milestone 13: `<id>/activity-read.json`, which of them the person read: a dawg must not mark
- *   its own report read before the person sees it.
+ *   its own report read before the person sees it;
+ * - milestone 17: `<id>/clones.json`, where its copies of the person's repositories came from, which
+ *   names the repository a branch is brought into.
  *
  * Names are compared as a disk that ignores case compares them, so `DAWG.JSON` is `dawg.json`.
  *
@@ -58,6 +60,8 @@ const FILES: ReadonlySet<string> = new Set(
     "activity.jsonl",
     // Milestone 13: which of them the person has read.
     "activity-read.json",
+    // Milestone 17: where its copies came from, and so where a branch is brought.
+    "clones.json",
   ].map(folded),
 );
 const GROUPS = "groups";

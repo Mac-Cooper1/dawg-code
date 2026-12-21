@@ -279,6 +279,18 @@ const PAIRS: Pair[] = [
   { fg: "ink-2", bg: "hover over bg", min: TEXT, where: "− and + on the form" },
   { fg: "ink-3", bg: "sel over panel", min: TEXT, where: "a picked dawg's role" },
   ...onEach("ink-3", ["panel", "active over panel"], TEXT, "a member's role in the @ menu"),
+  // Phase 6, milestone 17: the Workspace view. The meter's fill on its track, full or over; a
+  // copy's changed files hovered or open, with their counts; a diff's hunk lines; the line that
+  // says a branch was brought in.
+  { fg: "acc-text", bg: "hover over panel", min: UI, where: "the meter's fill" },
+  { fg: "red", bg: "hover over panel", min: UI, where: "the meter's fill over the limit" },
+  ...onEach("ink", ["hover over panel"], TEXT, "a copy's changed file, hovered or open"),
+  ...onEach("add-ink", ["panel", "hover over panel"], TEXT, "a changed file's +lines"),
+  ...onEach("del-ink", ["panel", "hover over panel"], TEXT, "a changed file's −lines"),
+  { fg: "ink-3", bg: "code", min: TEXT, where: "a diff's hunk line" },
+  { fg: "ink", bg: "ok-bg over panel", min: TEXT, where: "a branch brought in" },
+  { fg: "ink-2", bg: "ok-bg over panel", min: TEXT, where: "how to look at a branch brought in" },
+  { fg: "green", bg: "ok-bg over panel", min: UI, where: "a branch brought in, its check" },
 ];
 
 /** Under Increase contrast, lines and borders are strong enough to find a control by its edge. */

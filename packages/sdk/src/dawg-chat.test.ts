@@ -1,7 +1,8 @@
 /**
  * Phase 6, milestone 2: a program that opens a chat with a dawg by its session id has the dawg,
  * never a plain session: not with a systemPrompt of its own, and not with `continue`. Milestone 9:
- * nor can it answer what the dawg suggests, which is the person's alone.
+ * nor can it answer what the dawg suggests, which is the person's alone. Milestone 17: the chat
+ * works in its home whatever folders the program names, and no coding session does.
  */
 import path from "node:path";
 import { createEngine, DAWG_CORE } from "@dawg/engine";
@@ -17,7 +18,7 @@ afterEach(async () => {
 });
 
 it("a resumed chat is its dawg's, whatever the program asks for", async () => {
-  h = await startHarness({ script: [text("Still Rex."), text("I am dawg.")] });
+  h = await startHarness({ script: [text("Still Rex."), text("Rex, yes.")] });
   const engine = createEngine({
     storeRoot: h.dawgHome,
     homeDir: path.dirname(h.dawgHome),
@@ -43,12 +44,33 @@ it("a resumed chat is its dawg's, whatever the program asks for", async () => {
   expect(system(0)).not.toContain("pirate");
   expect(h.stderr()).toContain("a chat with a dawg, whose own instructions");
 
-  // Continuing in the dawg's own home starts a session of its own: no listing gave the chat.
-  const next = await collect(
-    query({ prompt: "And you?", options: h.options({ cwd, continue: true }) }),
+  // From its own home, and with folders named: it is in its home still, and is given neither.
+  const folders = [h.project, path.dirname(cwd)];
+  const again = await collect(
+    query({
+      prompt: "Still you?",
+      options: h.options({ resume: id, cwd, additionalDirectories: folders }),
+    }),
   );
-  expect(next.result?.session_id).not.toBe(id);
-  expect(system(1)).not.toContain("You are Rex");
+  expect(again.error).toBeNull();
+  expect(again.result?.session_id).toBe(id);
+  expect(again.messages[0]).toMatchObject({ type: "system", subtype: "init", cwd });
+  expect(system(1)).toBe(system(0));
+  expect(JSON.stringify(mock.messages(1))).not.toContain(h.project);
+  expect(h.stderr()).toContain("additionalDirectories is left out");
+}, 60_000);
+
+it("starts no coding session in a dawg's folder, nor gives one a dawg's folder (milestone 17)", async () => {
+  h = await startHarness({ script: [text("Never.")] });
+  const { cwd } = await rexChat(h);
+  // `continue` finds nothing there: no listing gives the dawg's chat, and none is started.
+  for (const asked of [{ cwd, continue: true }, { cwd }, { additionalDirectories: [cwd] }]) {
+    const { messages, error } = await collect(query({ prompt: "Hi", options: h.options(asked) }));
+    expect(messages).toEqual([]);
+    expect(String(error)).toContain("is a dawg's folder");
+    expect(String(error)).toContain("dawg-code opens none there");
+  }
+  expect(h.mock.chatRequests).toHaveLength(0);
 }, 60_000);
 
 /** A dawg and its main chat, made in the harness's data root; the chat's id and folder. */

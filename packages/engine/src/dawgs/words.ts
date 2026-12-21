@@ -716,6 +716,75 @@ export const SENDING = {
   unknownOption: (shown: string) => `There is no option ${shown}. Run dawg dawgs send --help.`,
 } as const;
 
+/** What git said, after a colon, or a full stop when it said nothing. */
+function saying(said: string): string {
+  return said === "" ? "." : `: ${said}`;
+}
+
+/** Milestone 17: a dawg's workspace, and its copies of the person's repositories. */
+export const WORKSPACE = {
+  // The list of copies (clones.json). ----------------------------------------------------------
+  clonesUnreadable:
+    "The list of its copies (clones.json) cannot be read, so no copy is made or brought in until it can.",
+  clonesNewer:
+    "The list of its copies was written by a newer dawg-code. Update dawg-code to use it.",
+  // Making a copy. -----------------------------------------------------------------------------
+  notAbsolute: "Name the repository by its whole path.",
+  notThere: (folder: string) => `${folder} is not there.`,
+  notRepository: (folder: string) =>
+    `${folder} is not a git repository: a copy is made of a folder with a .git folder in it.`,
+  tooMany: (name: string, most: number) =>
+    `${name} has ${most} copies already, the most it keeps. Delete one from its home first.`,
+  canChange: (name: string, folder: string) =>
+    `${name} may change ${folder} already: you gave it that in About. A copy is made of a repository it may only read, so take back “Can change” there first.`,
+  canChangeNow: (name: string, folder: string) =>
+    `${name} may change ${folder} now: you gave it that in About. Its .git is then not yours alone, so nothing is brought into it until you take back “Can change”. Nothing was changed.`,
+  homeNotItself: (name: string) =>
+    `${name}’s home is not where it should be, so no copy is made in it.`,
+  noSandbox: (reason: string) =>
+    `${reason} A dawg’s copies are made and read only in its sandbox, so nothing was done.`,
+  copyFailed: (said: string) => `The copy could not be made${saying(said)}`,
+  noName: (name: string) => `There is no free name for a copy of ${name} in its home.`,
+  // A coding session in a dawg's folder (review).
+  noCodingSession: (folder: string) =>
+    `${folder} is a dawg's folder. A coding session there would run its git settings as you, outside its sandbox, so dawg-code opens none there. Look at its work in its Workspace, and bring a branch into your own repository.`,
+  noCommit: "the repository has no commit yet",
+  // Reading one. -------------------------------------------------------------------------------
+  copyGone: "The copy is gone from its home.",
+  couldNotRead: (said: string) => `The copy could not be read${saying(said)}`,
+  saidTooMuch: "Git said more about this copy than dawg-code reads.",
+  tookTooLong: "Git took too long to read this copy.",
+  noCopy: (copy: string) => `There is no copy named ${copy}.`,
+  noBranch: (branch: string) => `The copy has no branch named ${branch}.`,
+  nameNotBrought: (name: string) =>
+    `Its name has characters dawg-code does not bring in. Ask ${name} for a branch named with letters, digits, dots, dashes, underscores and slashes.`,
+  notText: "Not text, so its changes are not shown.",
+  noNewline: "No line break at the end of the file.",
+  noDiff: "No changes to show in this file.",
+  diffTooLong: "Its changes are too long to show here.",
+  // Bringing a branch in. ----------------------------------------------------------------------
+  lookAgain:
+    "The name it would arrive as changed since you looked. Look at the branch again. Nothing was changed.",
+  moved: (branch: string) =>
+    `${branch} changed since you looked at it. Look at it again before you bring it in. Nothing was changed.`,
+  repositoryGone: (folder: string) =>
+    `${folder} is no longer a repository dawg-code can bring a branch into. Nothing was changed.`,
+  badName: (as: string) => `${as} is not a name git takes for a branch. Nothing was changed.`,
+  branchThere: (as: string) =>
+    `Your repository has a branch named ${as} already, and dawg-code never writes over one. Nothing was changed.`,
+  branchClash: (as: string, theirs: string) =>
+    `Your repository has a branch named ${theirs}, which ${as} would stand for or stand in, as a Mac's disk compares names. dawg-code never writes over one. Nothing was changed.`,
+  bundleTooLarge: (most: number) =>
+    `The branch is too large to bring in at once: over ${bytesInWords(most)}. Nothing was changed.`,
+  bundleFailed: (said: string) => `The branch could not be read from the copy${saying(said)}`,
+  notTheBranch: (branch: string) =>
+    `What the copy gave for ${branch} was not that branch alone, so it was not taken. Nothing was changed.`,
+  fetchFailed: (said: string) =>
+    `Your repository did not take the branch, and no branch was made${saying(said)}`,
+  notMade: (as: string, said: string) =>
+    `The branch ${as} could not be made, so its commits are in your repository on no branch${saying(said)}`,
+} as const;
+
 function plural(count: number, word: string): string {
   return `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
 }
