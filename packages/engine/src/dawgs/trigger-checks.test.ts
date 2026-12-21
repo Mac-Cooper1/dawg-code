@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { text, toolCall } from "@dawg/mock-model";
 import type { PermissionRequest, PullRequestCheck } from "@dawg/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PullRequestOptions } from "../pull-request/tracker.ts";
 import type { StoredTriggerEvent } from "../schedule/durable-trigger.ts";
 import { MAX_SEEN_CHECKS } from "../schedule/durable-trigger.ts";
@@ -27,7 +27,7 @@ import {
   waitingIn,
   watched,
 } from "./__fixtures__/triggers.ts";
-import { changedChecks, ENDED_LOOK_MS, LOOK_MS } from "./trigger-checks.ts";
+import { ChecksWatch, changedChecks, ENDED_LOOK_MS, LOOK_MS } from "./trigger-checks.ts";
 import { isNoSite, remotesIn, repositoryOf } from "./trigger-remote.ts";
 import { TRIGGERS } from "./words.ts";
 
@@ -425,6 +425,43 @@ describe.each([
     for (let i = 0; i < 5; i += 1) await h.engine.runner.look();
     expect(await gh.calls()).toHaveLength(2);
   });
+
+  it.each(["paused", "deleted"])(
+    "is not looked at again when it is %s in the middle of a look",
+    async (how) => {
+      // The looks are this test's own: the runner is not started.
+      const gh = await start({ start: false });
+      await gh.says(answer({ test: "SUCCESS" }));
+      const rex = await h.make();
+      await homeOf(h, rex);
+      const { jobs, triggers } = h.engine.runner;
+      const { id } = await triggers.make(rex, trigger(PULL));
+      const looks = vi.spyOn(ChecksWatch.prototype, "look");
+      // The look has read that it is on, and the person stops it before the look gets to it.
+      const read = jobs.read.bind(jobs);
+      const reads = vi.spyOn(jobs, "read").mockImplementationOnce(async (dawgId) => {
+        const known = await read(dawgId);
+        if (how === "paused") await triggers.update(rex, id, { paused: true });
+        else await triggers.remove(rex, id);
+        return known;
+      });
+      try {
+        await triggers.tick();
+        expect(reads).toHaveBeenCalled();
+        expect(looks).not.toHaveBeenCalled();
+        await triggers.tick();
+        expect(looks).not.toHaveBeenCalled();
+        if (how === "deleted") return;
+        // Resumed, it is looked at again.
+        await triggers.update(rex, id, { paused: false });
+        await triggers.tick();
+        expect(looks).toHaveBeenCalled();
+      } finally {
+        looks.mockRestore();
+        reads.mockRestore();
+      }
+    },
+  );
 
   it("takes nothing from a repository a rule of the person's closes, nor from an address", async () => {
     await start();
