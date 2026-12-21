@@ -1,0 +1,467 @@
+{
+  "started": "2026-12-18T04:31:27.631Z",
+  "window": 24576,
+  "cacheSettings": {
+    "cacheRamMiB": 4096,
+    "ctxCheckpoints": 8,
+    "checkpointMinStep": 256
+  },
+  "main": 10000,
+  "helper": 2000,
+  "rows": [
+    {
+      "name": "dawg settings",
+      "events": [
+        {
+          "session": {
+            "wallMs": 177410,
+            "promptMs": 177304,
+            "promptN": 10200,
+            "cacheN": 0,
+            "promptPerS": 57.5,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [
+            "3.29.226.526 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "3.29.226.555 I slot process_sing: id  2 | task -1 | saving idle slot to prompt cache",
+            "3.29.292.167 I srv        update:  - cache state: 2 prompts, 1648.032 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)"
+          ],
+          "helper": {
+            "wallMs": 38264,
+            "promptMs": 38031,
+            "promptN": 2200,
+            "cacheN": 0,
+            "promptPerS": 57.8,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [
+            "6.26.680.087 I slot process_sing: id  0 | task -1 | saving idle slot to prompt cache",
+            "6.26.680.689 I srv         alloc:  - removing obsolete cached prompt with length 10000",
+            "6.26.870.071 I srv        update:  - cache state: 2 prompts, 1660.537 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "6.26.870.717 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache"
+          ],
+          "memory": {
+            "footprintMiB": 5199,
+            "peakMiB": 5979,
+            "swapUsedMiB": 2148.56,
+            "freePct": 7
+          }
+        },
+        {
+          "session": {
+            "wallMs": 180854,
+            "promptMs": 180757,
+            "promptN": 10400,
+            "cacheN": 0,
+            "promptPerS": 57.5,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [
+            "7.05.123.590 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "7.05.123.619 I slot process_sing: id  2 | task -1 | saving idle slot to prompt cache",
+            "7.05.123.726 I srv         alloc:  - removing obsolete cached prompt with length 2000",
+            "7.05.179.092 I srv        update:  - cache state: 2 prompts, 1673.041 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)"
+          ],
+          "helper": {
+            "wallMs": 40535,
+            "promptMs": 40307,
+            "promptN": 2400,
+            "cacheN": 0,
+            "promptPerS": 59.5,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [
+            "10.05.998.395 I slot process_sing: id  0 | task -1 | saving idle slot to prompt cache",
+            "10.05.999.162 I srv         alloc:  - removing obsolete cached prompt with length 10200",
+            "10.06.196.817 I srv        update:  - cache state: 2 prompts, 1685.546 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "10.06.197.773 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache"
+          ],
+          "memory": {
+            "footprintMiB": 5218,
+            "peakMiB": 6008,
+            "swapUsedMiB": 2377.06,
+            "freePct": 7
+          }
+        },
+        {
+          "session": {
+            "wallMs": 185294,
+            "promptMs": 185211,
+            "promptN": 10600,
+            "cacheN": 0,
+            "promptPerS": 57.2,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [
+            "10.46.683.616 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "10.46.683.645 I slot process_sing: id  2 | task -1 | saving idle slot to prompt cache",
+            "10.46.683.749 I srv         alloc:  - removing obsolete cached prompt with length 2200",
+            "10.46.733.253 I srv        update:  - cache state: 2 prompts, 1698.050 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)"
+          ],
+          "helper": {
+            "wallMs": 44320,
+            "promptMs": 44103,
+            "promptN": 2600,
+            "cacheN": 0,
+            "promptPerS": 59,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [
+            "13.51.996.070 I slot process_sing: id  0 | task -1 | saving idle slot to prompt cache",
+            "13.51.996.433 I srv         alloc:  - removing obsolete cached prompt with length 10400",
+            "13.52.184.718 I srv        update:  - cache state: 2 prompts, 1710.555 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)",
+            "13.52.185.688 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache"
+          ],
+          "memory": {
+            "footprintMiB": 5243,
+            "peakMiB": 6045,
+            "swapUsedMiB": 2204.62,
+            "freePct": 7
+          }
+        }
+      ],
+      "loadMemory": {
+        "footprintMiB": 3166,
+        "peakMiB": 3166,
+        "swapUsedMiB": 1181.06,
+        "freePct": 11
+      },
+      "median": {
+        "sessionMs": 180854,
+        "helperMs": 40535
+      }
+    },
+    {
+      "name": "dawg settings + --no-cache-idle-slots",
+      "events": [
+        {
+          "session": {
+            "wallMs": 4293,
+            "promptMs": 4291,
+            "promptN": 200,
+            "cacheN": 10000,
+            "promptPerS": 46.6,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [],
+          "helper": {
+            "wallMs": 4008,
+            "promptMs": 4007,
+            "promptN": 200,
+            "cacheN": 2000,
+            "promptPerS": 49.9,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [],
+          "memory": {
+            "footprintMiB": 4436,
+            "peakMiB": 4443,
+            "swapUsedMiB": 1482.62,
+            "freePct": 9
+          }
+        },
+        {
+          "session": {
+            "wallMs": 4291,
+            "promptMs": 4288,
+            "promptN": 200,
+            "cacheN": 10200,
+            "promptPerS": 46.6,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [],
+          "helper": {
+            "wallMs": 3991,
+            "promptMs": 3988,
+            "promptN": 200,
+            "cacheN": 2200,
+            "promptPerS": 50.1,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [],
+          "memory": {
+            "footprintMiB": 5035,
+            "peakMiB": 5035,
+            "swapUsedMiB": 2089.62,
+            "freePct": 7
+          }
+        },
+        {
+          "session": {
+            "wallMs": 4288,
+            "promptMs": 4284,
+            "promptN": 200,
+            "cacheN": 10400,
+            "promptPerS": 46.7,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [],
+          "helper": {
+            "wallMs": 4001,
+            "promptMs": 3998,
+            "promptN": 200,
+            "cacheN": 2400,
+            "promptPerS": 50,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [],
+          "memory": {
+            "footprintMiB": 5334,
+            "peakMiB": 5341,
+            "swapUsedMiB": 2441.56,
+            "freePct": 8
+          }
+        }
+      ],
+      "loadMemory": {
+        "footprintMiB": 3165,
+        "peakMiB": 3165,
+        "swapUsedMiB": 1546.62,
+        "freePct": 16
+      },
+      "median": {
+        "sessionMs": 4291,
+        "helperMs": 4001
+      }
+    },
+    {
+      "name": "--cache-ram 0",
+      "events": [
+        {
+          "session": {
+            "wallMs": 4358,
+            "promptMs": 4355,
+            "promptN": 200,
+            "cacheN": 10000,
+            "promptPerS": 45.9,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [],
+          "helper": {
+            "wallMs": 3979,
+            "promptMs": 3978,
+            "promptN": 200,
+            "cacheN": 2000,
+            "promptPerS": 50.3,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [],
+          "memory": {
+            "footprintMiB": 4436,
+            "peakMiB": 4445,
+            "swapUsedMiB": 1584.38,
+            "freePct": 9
+          }
+        },
+        {
+          "session": {
+            "wallMs": 4302,
+            "promptMs": 4300,
+            "promptN": 200,
+            "cacheN": 10200,
+            "promptPerS": 46.5,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [],
+          "helper": {
+            "wallMs": 3968,
+            "promptMs": 3965,
+            "promptN": 200,
+            "cacheN": 2200,
+            "promptPerS": 50.4,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [],
+          "memory": {
+            "footprintMiB": 5035,
+            "peakMiB": 5038,
+            "swapUsedMiB": 1932.06,
+            "freePct": 7
+          }
+        },
+        {
+          "session": {
+            "wallMs": 4282,
+            "promptMs": 4280,
+            "promptN": 200,
+            "cacheN": 10400,
+            "promptPerS": 46.7,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [],
+          "helper": {
+            "wallMs": 3977,
+            "promptMs": 3975,
+            "promptN": 200,
+            "cacheN": 2400,
+            "promptPerS": 50.3,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [],
+          "memory": {
+            "footprintMiB": 5334,
+            "peakMiB": 5338,
+            "swapUsedMiB": 2327.88,
+            "freePct": 10
+          }
+        }
+      ],
+      "loadMemory": {
+        "footprintMiB": 3166,
+        "peakMiB": 3166,
+        "swapUsedMiB": 1736.38,
+        "freePct": 17
+      },
+      "median": {
+        "sessionMs": 4302,
+        "helperMs": 3977
+      }
+    },
+    {
+      "name": "--cache-ram 2048 (stands in for a longer session)",
+      "events": [
+        {
+          "session": {
+            "wallMs": 177590,
+            "promptMs": 177489,
+            "promptN": 10200,
+            "cacheN": 0,
+            "promptPerS": 57.5,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [
+            "3.29.212.785 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "3.29.212.832 I slot process_sing: id  2 | task -1 | saving idle slot to prompt cache",
+            "3.29.267.906 I srv        update:  - cache state: 2 prompts, 1648.032 MiB (limits: 2048.000 MiB, 40960 tokens, 40960 est)"
+          ],
+          "helper": {
+            "wallMs": 37284,
+            "promptMs": 37073,
+            "promptN": 2200,
+            "cacheN": 0,
+            "promptPerS": 59.3,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [
+            "6.26.886.384 I slot process_sing: id  0 | task -1 | saving idle slot to prompt cache",
+            "6.26.886.766 I srv         alloc:  - removing obsolete cached prompt with length 10000",
+            "6.27.064.861 I srv        update:  - cache state: 2 prompts, 1660.537 MiB (limits: 2048.000 MiB, 40960 tokens, 40960 est)",
+            "6.27.066.370 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache"
+          ],
+          "memory": {
+            "footprintMiB": 5196,
+            "peakMiB": 5975,
+            "swapUsedMiB": 2244.06,
+            "freePct": 7
+          }
+        },
+        {
+          "session": {
+            "wallMs": 181328,
+            "promptMs": 181220,
+            "promptN": 10400,
+            "cacheN": 0,
+            "promptPerS": 57.4,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [
+            "7.04.295.549 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "7.04.295.579 I slot process_sing: id  2 | task -1 | saving idle slot to prompt cache",
+            "7.04.295.676 I srv         alloc:  - removing obsolete cached prompt with length 2000",
+            "7.04.356.369 I srv        update:  - cache state: 2 prompts, 1673.041 MiB (limits: 2048.000 MiB, 40960 tokens, 40960 est)"
+          ],
+          "helper": {
+            "wallMs": 40387,
+            "promptMs": 40228,
+            "promptN": 2400,
+            "cacheN": 0,
+            "promptPerS": 59.7,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [
+            "10.05.683.064 I slot process_sing: id  0 | task -1 | saving idle slot to prompt cache",
+            "10.05.684.206 I srv         alloc:  - removing obsolete cached prompt with length 10200",
+            "10.05.798.099 I srv        update:  - cache state: 2 prompts, 1685.546 MiB (limits: 2048.000 MiB, 40960 tokens, 40960 est)",
+            "10.05.798.773 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache"
+          ],
+          "memory": {
+            "footprintMiB": 5218,
+            "peakMiB": 6015,
+            "swapUsedMiB": 2260.25,
+            "freePct": 7
+          }
+        },
+        {
+          "session": {
+            "wallMs": 185183,
+            "promptMs": 185080,
+            "promptN": 10600,
+            "cacheN": 0,
+            "promptPerS": 57.3,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "sessionLog": [
+            "10.46.219.843 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+            "10.46.219.862 I slot process_sing: id  2 | task -1 | saving idle slot to prompt cache",
+            "10.46.219.962 I srv         alloc:  - removing obsolete cached prompt with length 2200",
+            "10.46.283.767 I srv        update:  - cache state: 2 prompts, 1698.050 MiB (limits: 2048.000 MiB, 40960 tokens, 40960 est)"
+          ],
+          "helper": {
+            "wallMs": 44379,
+            "promptMs": 44132,
+            "promptN": 2600,
+            "cacheN": 0,
+            "promptPerS": 58.9,
+            "genN": 1,
+            "genPerS": 0
+          },
+          "helperLog": [
+            "13.51.432.420 I slot process_sing: id  0 | task -1 | saving idle slot to prompt cache",
+            "13.51.433.424 I srv         alloc:  - removing obsolete cached prompt with length 10400",
+            "13.51.633.305 I srv        update:  - cache state: 2 prompts, 1710.555 MiB (limits: 2048.000 MiB, 40960 tokens, 40960 est)",
+            "13.51.645.267 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache"
+          ],
+          "memory": {
+            "footprintMiB": 5243,
+            "peakMiB": 6045,
+            "swapUsedMiB": 2392.88,
+            "freePct": 7
+          }
+        }
+      ],
+      "loadMemory": {
+        "footprintMiB": 3166,
+        "peakMiB": 3166,
+        "swapUsedMiB": 1718.44,
+        "freePct": 17
+      },
+      "median": {
+        "sessionMs": 181328,
+        "helperMs": 40387
+      }
+    }
+  ]
+}
