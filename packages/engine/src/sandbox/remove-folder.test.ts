@@ -186,6 +186,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   "tools/bash/bash.ts": "a command with no sandbox, which has the person's rights anyway",
   "dawgs/store.ts": "renamed out of its commands' reach first, or never had any",
   "dawgs/group-store.ts": "in the data folder's `dawgs`, closed to every sandboxed command",
+  "dawgs/trigger-running.ts": "its own file there, closed to every sandboxed command too",
   "dawgs/bring.ts": "a bundle dawg-code wrote itself",
   "session/store.ts": "in the data folder",
   "plugins/manager.ts": "in the data folder",
