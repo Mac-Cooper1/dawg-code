@@ -13,6 +13,7 @@
  * The lists are names, matched without regard to case; a file is judged by where it really leads
  * as well as by the name it was given (decide.ts passes both).
  */
+import { diskFolded } from "../fold.ts";
 
 const CI_DIRECTORIES = new Set([
   ".github",
@@ -159,7 +160,7 @@ function segments(p: string): string[] {
   return p
     .split("/")
     .filter((s) => s !== "")
-    .map((s) => s.toLowerCase());
+    .map(diskFolded);
 }
 
 /** Whether an absolute path is continuous-integration configuration. Case is ignored. */
