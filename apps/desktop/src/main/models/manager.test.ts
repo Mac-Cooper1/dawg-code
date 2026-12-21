@@ -242,9 +242,9 @@ describe("downloads", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     const elapsed = Date.now() - started;
     expect(updates).toBeGreaterThan(0);
-    // One update per 250 ms interval, plus one already waiting and the first: a busy machine may
-    // take seconds over the 30 changes, so the bound follows the time they took.
-    expect(updates).toBeLessThanOrEqual(Math.ceil(elapsed / 250) + 2);
+    // One update per 40 ms interval (test-fakes.ts), plus one already waiting and the first: a busy
+    // machine may take a while over the 30 changes, so the bound follows the time they took.
+    expect(updates).toBeLessThanOrEqual(Math.ceil(elapsed / 40) + 2);
     expect((await h.manager.state()).downloads[0]?.bytesDone).toBe(300);
   });
 
