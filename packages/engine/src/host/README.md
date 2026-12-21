@@ -101,7 +101,9 @@ Milestone 15: `dawg.jobs`, `dawg.job.update`, `dawg.job.remove` and `dawg.job.ru
 jobs (`../dawgs/job-handlers.ts`, `../dawgs/jobs.ts`); the roster's watchers hear
 `dawg.jobsChanged`. None makes a job: a yes to a job's card in a chat is checked here first
 (`checkJobAnswer`: a name refused stands at `data.field` "name", and the card stays open), then
-reaches the chat's `CronCreate`, which makes it.
+reaches the chat's `CronCreate`, which makes it. Milestone 18: the same four methods serve jobs that
+start on an event (`../dawgs/triggers.ts`), listed with the others; `checkJobAnswer` also refuses a yes
+to one there is no room for.
 
 Milestone 17: `dawg.workspace` and `dawg.clone.make`, `.branch`, `.diff` and `.bring` are the
 engine's workspace (`../dawgs/workspace-handlers.ts`, `../dawgs/workspace.ts`). Making a copy and

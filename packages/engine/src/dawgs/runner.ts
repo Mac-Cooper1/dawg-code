@@ -40,6 +40,8 @@
  *   dawgs' jobs that are due, each into its dawg's inbox; on battery they wait, as messages do. A
  *   job's run is told it is that job, by its name, before its prompt, works in the mode the job was
  *   approved in or a stricter one, and its report names the job.
+ * - **Triggers** (milestone 18, ./triggers.ts) are jobs that start on an event: each look of the one
+ *   host watches for theirs too. Such a run is told what happened before its prompt, as data.
  */
 import path from "node:path";
 import {
@@ -107,8 +109,11 @@ import { SETTINGS_FILE } from "./shared-settings.ts";
 import type { DawgStore } from "./store.ts";
 import { storedWait } from "./stored.ts";
 import { mayHandTo } from "./team.ts";
+import { happenedText } from "./trigger-happened.ts";
+import type { TriggerEngine } from "./trigger-place.ts";
+import { DawgTriggers, type TriggersOptions } from "./triggers.ts";
 import type { UnattendedRun } from "./unattended.ts";
-import { CHAT, HANDOFFS, HOSTING, JOBS, NO_WAIT, RUNS } from "./words.ts";
+import { CHAT, HANDOFFS, HOSTING, JOBS, NO_WAIT, RUNS, TRIGGERS } from "./words.ts";
 
 /** How often the inboxes are looked at while the runner works. */
 export const RUNNER_LOOK_MS = 1000;
@@ -123,6 +128,8 @@ export interface RunnerHost {
   now(): number;
   /** The engine's wait for an answer, for a dawg and settings that set none. */
   askWaitMs: number;
+  /** Milestone 18: what of the engine its dawgs' triggers watch with. Absent: none is watched. */
+  engine?: TriggerEngine;
 }
 
 export interface RunnerOptions {
@@ -152,6 +159,8 @@ export interface RunnerOptions {
   walkFreshMs?: number;
   /** For tests: how a home is walked (`measureHome`). */
   measure?: (home: string, limits: { entries: number; ms: number }) => Promise<HomeMeasure>;
+  /** Milestone 18, for tests: how the dawgs' triggers watch. */
+  triggers?: TriggersOptions;
   /** Milestone 16: what this process says it is in `dawgs/host.lock`. Default "other". */
   host?: DawgHostKind;
   /** Milestone 16: how often a host lock another process holds is looked at (`HOST_CHECK_MS`). */
@@ -225,6 +234,8 @@ export class DawgRunner {
   readonly #reads: DawgReads;
   /** Milestone 15: the dawgs' jobs, fired at each look. */
   readonly #jobs: DawgJobs;
+  /** Milestone 18: those that start on an event, watched at each look. */
+  readonly #triggers: DawgTriggers;
   readonly #slots: number;
   readonly #lookMs: number;
   readonly #tickMs: number | undefined;
@@ -239,6 +250,8 @@ export class DawgRunner {
    * they are looked at again: their messages are never dropped.
    */
   readonly #blocked = new Map<string, number>();
+  /** Milestone 18: and why, as the roster says it, for the Jobs view. */
+  readonly #blockedWhy = new Map<string, string>();
   /** Second look: each dawg's walk of its home before a run, one at a time, and what it found. */
   readonly #walks = new Map<string, { done: HomeMeasure | null; at: number }>();
   /** Last check: how long a walk's result serves before the home is walked again. */
@@ -255,8 +268,8 @@ export class DawgRunner {
   #hosting: Promise<unknown> | null = null;
   /** Milestone 16: on battery with "Pause on battery" on: nothing starts by itself. */
   #onBattery = false;
-  /** Milestone 16 (review): whether the last look found this process the host. */
-  #hosted = false;
+  /** Milestone 16 (review): whether the last look found this process the host; null before any. */
+  #hosted: boolean | null = null;
   /** Milestone 16 (review): the runs are stopped because dawg-code is on its way out. */
   #leaving = false;
   #started = false;
@@ -287,6 +300,22 @@ export class DawgRunner {
       },
       changed: () => host.roster.workChanged(),
     });
+    this.#triggers = new DawgTriggers(
+      {
+        store: host.store,
+        inbox: this.#inbox,
+        jobs: this.#jobs,
+        engine: host.engine ?? null,
+        now: () => host.now(),
+        started: () => this.started,
+        hosts: () => this.#hosted,
+        onBattery: () => this.#onBattery,
+        look: () => void this.look(),
+        held: (dawgId) =>
+          this.#blocked.has(dawgId) ? (this.#blockedWhy.get(dawgId) ?? null) : null,
+      },
+      options.triggers,
+    );
     this.#slots = Math.max(1, Math.floor(options.slots ?? 1));
     this.#lookMs = options.lookMs ?? RUNNER_LOOK_MS;
     this.#tickMs = options.tickMs;
@@ -326,6 +355,11 @@ export class DawgRunner {
   /** Milestone 15: the dawgs' jobs, for the chats that ask for them, the host and the roster. */
   get jobs(): DawgJobs {
     return this.#jobs;
+  }
+
+  /** Milestone 18: their jobs that start on an event, for the same. */
+  get triggers(): DawgTriggers {
+    return this.#triggers;
   }
 
   /**
@@ -576,6 +610,7 @@ export class DawgRunner {
     const tickMs = this.#tickMs;
     return {
       watch: (session, onLimit) => {
+        this.#triggers.follow(dawgId, session);
         meter = new RunMeter(session, {
           now,
           limits: {
@@ -756,10 +791,11 @@ export class DawgRunner {
    */
   async stopRuns(): Promise<void> {
     this.#leaving = true;
-    const stopped = this.#letGo("closing");
+    // Milestone 18: nothing is watched any more either, and every watch command stops.
+    const stopped = Promise.all([this.#letGo("closing"), this.#triggers.close()]);
     // A look under way may have begun one more.
     await this.#looking?.catch(() => {});
-    await Promise.all([stopped, this.#letGo("closing")]);
+    await Promise.all([stopped, this.#letGo("closing"), this.#triggers.close()]);
   }
 
   /**
@@ -788,8 +824,11 @@ export class DawgRunner {
     this.#closed = true;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
+    // Milestone 18: nothing is watched any more, and every watch command stops: beside the runs, as
+    // the app gives its engine little time, and at once, whatever a look under way waits for.
+    const unwatched = this.#triggers.close();
     await this.#looking?.catch(() => {});
-    await this.#letGo("closing");
+    await Promise.all([unwatched, this.#letGo("closing"), this.#triggers.close()]);
     // Milestone 16: another process may host from now on.
     await this.#hostLock.release();
   }
@@ -828,7 +867,11 @@ export class DawgRunner {
     const { store, chats } = this.#host;
     // Milestone 15: what is due fires first, so its message is looked at in this same look.
     // Milestone 16: only by the one host, so two copies of dawg-code never run a job twice.
-    if (await this.#hosts()) await this.#jobs.tick();
+    if (await this.#hosts()) {
+      await this.#jobs.tick();
+      // Milestone 18: and what happened that a trigger waits for.
+      await this.#triggers.tick().catch(() => {});
+    }
     const { settings, problem } = await store.settings();
     const paused = (record: { paused: boolean } | null) =>
       record === null || record.paused || settings.pauseAll === true || problem !== null;
@@ -952,7 +995,7 @@ export class DawgRunner {
     await this.#hosting;
     if (
       (await this.#hostLock.stillHeld()) ||
-      (this.#hosted && (await this.#hostLock.take()).taken)
+      (this.#hosted === true && (await this.#hostLock.take()).taken)
     ) {
       this.#hosted = true;
       return true;
@@ -960,6 +1003,8 @@ export class DawgRunner {
     this.#hosted = false;
     this.#hostLock.follow(() => void this.look());
     void this.#letGo("lost");
+    // Milestone 18: its watch commands stop too; the one that hosts starts them.
+    this.#triggers.rest();
     return false;
   }
 
@@ -1059,6 +1104,7 @@ export class DawgRunner {
   /** A dawg's messages wait at a limit until `ms` from now, and the roster says why meanwhile. */
   #hold(dawgId: string, ms: number, shown: { state: Dawg["state"]; stateDetail: string }): void {
     this.#blocked.set(dawgId, Date.now() + ms);
+    this.#blockedWhy.set(dawgId, shown.stateDetail);
     this.#host.chats.queued(dawgId, shown);
   }
 
@@ -1151,15 +1197,22 @@ export class DawgRunner {
     const keptChain = handoff?.chain === undefined ? null : await chats.chains.read(handoff.chain);
     const from = message.run.from;
     // Milestone 15: a job's run is told it is that job, and works in its mode or a stricter one.
-    const job = message.run.cause === "job" ? (message.run.job ?? null) : null;
+    // Milestone 18: so is a trigger's, with what happened before its prompt.
+    const { cause } = message.run;
+    const job = cause === "job" || cause === "trigger" ? (message.run.job ?? null) : null;
+    const happened = cause === "trigger" ? (message.happened ?? null) : null;
     const unattended: UnattendedRun = {
       run: message.run,
       note:
         handoff !== null && from !== null
           ? NO_WAIT.fromTeammate({ name: from.name, handle: from.handle ?? from.name })
-          : job !== null
-            ? JOBS.fromJob(job.name, job.schedule)
-            : RUNS.fromElsewhere,
+          : job === null
+            ? RUNS.fromElsewhere
+            : cause === "job"
+              ? JOBS.fromJob(job.name, job.schedule)
+              : happened === null
+                ? TRIGGERS.fromEventByHand(job.name, job.schedule)
+                : TRIGGERS.fromEvent(job.name, job.schedule),
       ...(message.mode === undefined ? {} : { mode: message.mode }),
       label: { id: record.id, name: record.name, handle: record.handle },
       asked: askedText(message.message),
@@ -1228,6 +1281,7 @@ export class DawgRunner {
       return;
     }
     held.session = session;
+    this.#triggers.follow(dawgId, session);
     // Milestone 13 (review): paused while its session opened, before its turn: nothing starts.
     // The session goes, and its message stays in the inbox for when the person resumes.
     // Review (milestone 16): nor when dawg-code is on its way out, or no longer the host.
@@ -1310,8 +1364,15 @@ export class DawgRunner {
       // Stopped, or the engine closing, while its session opened: its turn never starts.
       if (held.stopping !== null) outcome = null;
       else if (started === null) {
+        const prompt = { type: "text" as const, text: message.message };
         const { turnId } = await session.prompt(
-          { content: [{ type: "text", text: message.message }] },
+          // Milestone 18: what happened is a part of its own, attached: nobody's words.
+          happened === null
+            ? { content: [prompt] }
+            : {
+                content: [{ type: "text", text: happenedText(happened) }, prompt],
+                attachedParts: [0],
+              },
           { dawgRun: { run: message.run, note: unattended.note } },
         );
         outcome = await this.#idle(held, session);

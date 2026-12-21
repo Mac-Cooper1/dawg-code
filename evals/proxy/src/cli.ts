@@ -44,6 +44,7 @@ Options:
 Clients:
   OpenAI format:     base URL http://127.0.0.1:<port>/v1
   Anthropic format:  base URL http://127.0.0.1:<port>  (POST /v1/messages is translated)
+  llama-server info: GET /props is passed to the upstream base URL without its /v1
 `;
 
 function fail(message: string, code = 2): never {

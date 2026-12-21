@@ -19,6 +19,7 @@ export * from "./dawg-proposals.ts";
 export * from "./dawg-runs.ts";
 export * from "./dawg-tab.ts";
 export * from "./dawg-transfer.ts";
+export * from "./dawg-triggers.ts";
 export * from "./dawg-workspace.ts";
 export * from "./dawgs.ts";
 export * from "./elicitation.ts";

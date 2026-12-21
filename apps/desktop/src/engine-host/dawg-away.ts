@@ -119,14 +119,15 @@ export function watchAway(options: DawgAwayOptions): DawgAway {
 
   /**
    * Milestone 15: how many jobs each dawg has that would run while dawg-code is open, read afresh: a
-   * paused job runs neither way, nor does one of a paused dawg's.
+   * paused job runs neither way, nor does one of a paused dawg's. Milestone 18: one that starts on an
+   * event is as much a job, though it has no next time.
    */
   const jobsSet = async (): Promise<Map<string, number>> => {
     const set = new Map<string, number>();
     const list = await client.request("dawg.list", {}).catch(() => null);
-    const due = (list?.dawgs ?? []).filter((dawg) => !dawg.paused && dawg.nextJobAt !== undefined);
+    const working = (list?.dawgs ?? []).filter((dawg) => !dawg.paused);
     await Promise.all(
-      due.map(async ({ id }) => {
+      working.map(async ({ id }) => {
         const answer = await client.request("dawg.jobs", { dawgId: id }).catch(() => null);
         const count = (answer?.jobs ?? []).filter((job) => !job.paused).length;
         if (count > 0) set.set(id, count);

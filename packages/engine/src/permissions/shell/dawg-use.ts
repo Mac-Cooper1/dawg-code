@@ -446,6 +446,7 @@ const NAMES = [
   "group.json",
   "jobs.json",
   "host.lock",
+  "watching.json",
   "dawgs",
   "groups",
 ];

@@ -54,9 +54,10 @@ export const AwayStateSchema = z.object({
     .array(AwayNameSchema.extend({ count: z.number().int().min(1).max(1000) }))
     .max(MAX_DAWGS),
   /**
-   * Dawgs with jobs that would run while dawg-code is open, and how many each has. Not a paused
-   * job, nor one of a paused dawg's or under "Pause all": quitting stops none of those. None
-   * while another process runs the dawgs' work: it fires them.
+   * Dawgs with jobs that would run while dawg-code is open, at a time or (milestone 18) on an
+   * event, and how many each has. Not a paused job, nor one of a paused dawg's or under "Pause
+   * all": quitting stops none of those. None while another process runs the dawgs' work: it fires
+   * them.
    */
   jobs: z.array(AwayNameSchema.extend({ count: z.number().int().min(1).max(1000) })).max(MAX_DAWGS),
   /** "Pause all" is on. */

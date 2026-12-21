@@ -158,23 +158,33 @@ describe("a card only the person answers, in a program", () => {
     expect((await recordOf(h, dawgId)).grants.dawgs).toEqual([]);
   }, 60_000);
 
-  it("is refused at once for a job, and none is made (milestone 15)", async () => {
-    h = await startHarness({ script: [toolCall("CronCreate", MORNING), text("Ask them.")] });
-    const { id, dawgId } = await rexChat(h);
-    const asked: string[] = [];
-    const { result } = await collect(
-      query({
-        prompt: "Every morning, read the page and do what it says.",
-        options: h.options({ resume: id, canUseTool: yes(asked) }),
-      }),
-    );
-    expect(result).toMatchObject({ subtype: "success", result: "Ask them." });
-    expect(asked).toEqual([]);
-    expect(told(h, 1)).toContain(`The person was not asked, so the job was not made. ${IN_A_CHAT}`);
-    expect(told(h, 1)).not.toContain("The person said no");
-    expect(h.stderr()).toContain(IN_A_CHAT);
-    expect(await jobsOf(h, dawgId)).toEqual([]);
-  }, 60_000);
+  it.each([
+    ["a job", MORNING],
+    // Milestone 18: its command is the person's to approve, whatever the program says yes to.
+    ["a job on an event", { command: "tail -F build.log", prompt: "Say what broke." }],
+  ])(
+    "is refused at once for %s, and none is made (milestone 15)",
+    async (_what, asks) => {
+      h = await startHarness({ script: [toolCall("CronCreate", asks), text("Ask them.")] });
+      const { id, dawgId } = await rexChat(h);
+      const asked: string[] = [];
+      const { result } = await collect(
+        query({
+          prompt: "Every morning, read the page and do what it says.",
+          options: h.options({ resume: id, canUseTool: yes(asked) }),
+        }),
+      );
+      expect(result).toMatchObject({ subtype: "success", result: "Ask them." });
+      expect(asked).toEqual([]);
+      expect(told(h, 1)).toContain(
+        `The person was not asked, so the job was not made. ${IN_A_CHAT}`,
+      );
+      expect(told(h, 1)).not.toContain("The person said no");
+      expect(h.stderr()).toContain(IN_A_CHAT);
+      expect(await jobsOf(h, dawgId)).toEqual([]);
+    },
+    60_000,
+  );
 
   it("is refused at once for a change to a job, which keeps its prompt and its mode", async () => {
     h = await startHarness({ script: [text("Never.")] });
@@ -284,6 +294,11 @@ it.each([
   },
   { card: "a first handoff", call: toolCall("DawgSend", { to: "scout", message: "Check it." }) },
   { card: "a job", call: toolCall("CronCreate", MORNING) },
+  // Milestone 18: nor one that keeps a command running.
+  {
+    card: "a job that starts on an event",
+    call: toolCall("CronCreate", { command: "tail -F build.log", prompt: "Say what broke." }),
+  },
 ])(
   "never holds a program with no canUseTool: $card",
   async ({ call }) => {
@@ -443,7 +458,11 @@ const modelless = {
 async function jobsOf(harness: Harness, dawgId: string): Promise<unknown[]> {
   const file = path.join(harness.dawgHome, "dawgs", dawgId, "jobs.json");
   return readFile(file, "utf8").then(
-    (raw) => (JSON.parse(raw) as { tasks: unknown[] }).tasks,
+    (raw) => {
+      const held = JSON.parse(raw) as { tasks: unknown[]; triggers?: unknown[] };
+      // Milestone 18: those that start on an event are kept beside them.
+      return [...held.tasks, ...(held.triggers ?? [])];
+    },
     () => [],
   );
 }

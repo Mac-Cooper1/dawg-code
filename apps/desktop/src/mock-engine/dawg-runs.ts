@@ -241,8 +241,15 @@ export class MockDawgRuns {
   // Milestone 15: jobs' runs (dawg-jobs.ts). -----------------------------------------------------
 
   /** A run of a job, left in the dawg's inbox as its schedule (or "Run now") would leave it. */
-  queueJob(dawgId: string, prompt: string, job: NonNullable<DawgRun["job"]>): DawgRunInfo {
+  queueJob(
+    dawgId: string,
+    prompt: string,
+    job: NonNullable<DawgRun["job"]>,
+    /** Milestone 18: "trigger" for a job that starts on an event. */
+    cause: "job" | "trigger" = "job",
+  ): DawgRunInfo {
     const run = this.#queue(dawgId, prompt, this.#host.now(), null, job);
+    run.info.run = { ...run.info.run, cause };
     this.#tell(run);
     this.#soon(dawgId);
     return { ...run.info };
@@ -255,10 +262,12 @@ export class MockDawgRuns {
     job: NonNullable<DawgRun["job"]>,
     at: number,
     report: Partial<DawgRunReport> & Pick<DawgRunReport, "outcome">,
+    cause: "job" | "trigger" = "job",
   ): DawgRunInfo {
     const run = this.#queue(dawgId, prompt, at, null, job);
     run.info = {
       ...run.info,
+      run: { ...run.info.run, cause },
       status: "ended",
       startedAt: at,
       endedAt: at + (report.workMs ?? 60_000),

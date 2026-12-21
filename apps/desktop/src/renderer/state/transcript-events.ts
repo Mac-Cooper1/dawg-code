@@ -13,6 +13,7 @@
  * Item ids are derived from protocol ids, so a replay rebuilds the same keys.
  */
 import type { EventPayload } from "@dawg/protocol";
+import { type Happened, readHappened } from "../dawgs/happened.ts";
 import {
   type Draft,
   type MutableSession,
@@ -145,9 +146,17 @@ export function turnStarted(
   // a scheduled prompt, a monitor's lines or a subagent's task stays text.
   const marked = new Set(p.origin === undefined ? (p.prompt.checkLogParts ?? []) : []);
   const logs: { title: string; lines: number }[] = [];
+  // Phase 6, milestone 18: what happened, beside the prompt of a run it started: only where the
+  // engine says the turn is such a run and marked the part.
+  const attached = new Set(p.dawgRun?.cause === "trigger" ? (p.prompt.attachedParts ?? []) : []);
+  let happened: Happened | null = null;
   const text = p.prompt.content
     .flatMap((part, index) => {
       if (part.type !== "text") return [];
+      if (attached.has(index) && happened === null) {
+        happened = readHappened(part.text);
+        if (happened !== null) return [];
+      }
       const log = marked.has(index) ? readCheckLogPart(part.text) : null;
       if (log === null) return [part.text];
       logs.push(log);
@@ -168,6 +177,7 @@ export function turnStarted(
     command: p.command,
   };
   if (logs.length > 0) item.logs = logs;
+  if (happened !== null) item.happened = happened;
   if (startedForAgent(session, text, p.command)) item.fromAgent = true;
   // Round 6: a scheduled prompt, a loop's run or a monitor's lines: nobody typed it.
   if (p.origin !== undefined) item.origin = p.origin;

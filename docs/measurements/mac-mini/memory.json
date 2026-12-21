@@ -1,0 +1,307 @@
+{
+  "started": "2026-12-18T05:47:10.177Z",
+  "window": 32768,
+  "cacheSettings": {
+    "cacheRamMiB": 4096,
+    "ctxCheckpoints": 8,
+    "checkpointMinStep": 256
+  },
+  "layouts": [
+    {
+      "name": "32k",
+      "window": 32768,
+      "helpers": 0,
+      "cacheTokens": 40960,
+      "helperTokens": 32768,
+      "fills": [
+        {
+          "slot": 0,
+          "n": 32256,
+          "wallMs": 626625,
+          "promptMs": 625576,
+          "promptN": 32256,
+          "cacheN": 0,
+          "promptPerS": 51.6,
+          "genN": 8,
+          "genPerS": 6.74,
+          "memory": [
+            {
+              "footprintMiB": 3436,
+              "peakMiB": 3459,
+              "swapUsedMiB": 1417.88,
+              "freePct": 18
+            },
+            {
+              "footprintMiB": 3436,
+              "peakMiB": 3459,
+              "swapUsedMiB": 1417.88,
+              "freePct": 18
+            },
+            {
+              "footprintMiB": 3436,
+              "peakMiB": 3459,
+              "swapUsedMiB": 1417.88,
+              "freePct": 18
+            }
+          ]
+        }
+      ],
+      "loaded": {
+        "footprintMiB": 3015,
+        "peakMiB": 3015,
+        "swapUsedMiB": 1609.88,
+        "freePct": 18
+      },
+      "buffers": [
+        "load_tensors:   CPU_Mapped model buffer size =   397.85 MiB",
+        "load_tensors:  MTL0_Mapped model buffer size =   682.05 MiB",
+        "load_tensors:  MTL0_Mapped model buffer size =  6943.74 MiB",
+        "llama_context:        CPU  output buffer size =     1.89 MiB",
+        "llama_kv_cache:       MTL0 KV buffer size =  2560.00 MiB",
+        "llama_memory_recurrent:       MTL0 RS buffer size =   299.25 MiB",
+        "sched_reserve:       MTL0 compute buffer size =   657.81 MiB",
+        "sched_reserve:        CPU compute buffer size =    80.34 MiB"
+      ],
+      "log": [
+        "0.00.275.493 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to -2, abort",
+        "0.01.595.652 I srv    load_model: prompt cache is enabled, size limit: 4096 MiB",
+        "0.01.595.652 I srv    load_model: use `--cache-ram 0` to disable the prompt cache",
+        "0.01.595.662 I srv          init: idle slots will be saved to prompt cache and cleared upon starting a new task",
+        "0.01.941.205 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache"
+      ]
+    },
+    {
+      "name": "16k+1x16k",
+      "window": 16384,
+      "helpers": 1,
+      "cacheTokens": 40960,
+      "helperTokens": 16384,
+      "fills": [
+        {
+          "slot": 0,
+          "n": 15872,
+          "wallMs": 283417,
+          "promptMs": 282426,
+          "promptN": 15872,
+          "cacheN": 0,
+          "promptPerS": 56.2,
+          "genN": 8,
+          "genPerS": 7.29,
+          "memory": [
+            {
+              "footprintMiB": 3547,
+              "peakMiB": 3563,
+              "swapUsedMiB": 1337.88,
+              "freePct": 13
+            },
+            {
+              "footprintMiB": 3547,
+              "peakMiB": 3563,
+              "swapUsedMiB": 1337.88,
+              "freePct": 13
+            },
+            {
+              "footprintMiB": 3503,
+              "peakMiB": 3563,
+              "swapUsedMiB": 1337.88,
+              "freePct": 13
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "n": 15872,
+          "wallMs": 284760,
+          "promptMs": 283469,
+          "promptN": 15872,
+          "cacheN": 0,
+          "promptPerS": 56,
+          "genN": 8,
+          "genPerS": 7.29,
+          "memory": [
+            {
+              "footprintMiB": 4986,
+              "peakMiB": 5009,
+              "swapUsedMiB": 2862.12,
+              "freePct": 12
+            },
+            {
+              "footprintMiB": 4986,
+              "peakMiB": 5009,
+              "swapUsedMiB": 2862.12,
+              "freePct": 12
+            },
+            {
+              "footprintMiB": 4986,
+              "peakMiB": 5009,
+              "swapUsedMiB": 2862.12,
+              "freePct": 12
+            }
+          ]
+        }
+      ],
+      "loaded": {
+        "footprintMiB": 3165,
+        "peakMiB": 3165,
+        "swapUsedMiB": 1417.88,
+        "freePct": 16
+      },
+      "buffers": [
+        "load_tensors:   CPU_Mapped model buffer size =   397.85 MiB",
+        "load_tensors:  MTL0_Mapped model buffer size =   682.05 MiB",
+        "load_tensors:  MTL0_Mapped model buffer size =  6943.74 MiB",
+        "llama_context:        CPU  output buffer size =     2.84 MiB",
+        "llama_kv_cache:       MTL0 KV buffer size =  2560.00 MiB",
+        "llama_memory_recurrent:       MTL0 RS buffer size =   448.88 MiB",
+        "sched_reserve:       MTL0 compute buffer size =   842.40 MiB",
+        "sched_reserve:        CPU compute buffer size =    80.65 MiB"
+      ],
+      "log": [
+        "0.00.194.851 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to -2, abort",
+        "0.01.391.421 I srv    load_model: prompt cache is enabled, size limit: 4096 MiB",
+        "0.01.391.421 I srv    load_model: use `--cache-ram 0` to disable the prompt cache",
+        "0.01.391.439 I srv          init: idle slots will be saved to prompt cache and cleared upon starting a new task",
+        "0.01.641.004 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+        "0.01.641.022 I slot process_sing: id  2 | task -1 | saving idle slot to prompt cache",
+        "4.46.370.676 I slot process_sing: id  0 | task -1 | saving idle slot to prompt cache",
+        "4.46.642.362 I srv        update:  - cache state: 1 prompts, 1441.680 MiB (limits: 4096.000 MiB, 40960 tokens, 45114 est)",
+        "4.46.644.250 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache"
+      ]
+    },
+    {
+      "name": "16k+2x8k",
+      "window": 16384,
+      "helpers": 2,
+      "cacheTokens": 40960,
+      "helperTokens": 8192,
+      "fills": [
+        {
+          "slot": 0,
+          "n": 15872,
+          "wallMs": 283703,
+          "promptMs": 282745,
+          "promptN": 15872,
+          "cacheN": 0,
+          "promptPerS": 56.1,
+          "genN": 8,
+          "genPerS": 7.35,
+          "memory": [
+            {
+              "footprintMiB": 3699,
+              "peakMiB": 3710,
+              "swapUsedMiB": 1294.38,
+              "freePct": 9
+            },
+            {
+              "footprintMiB": 3699,
+              "peakMiB": 3710,
+              "swapUsedMiB": 1294.38,
+              "freePct": 10
+            },
+            {
+              "footprintMiB": 3699,
+              "peakMiB": 3710,
+              "swapUsedMiB": 1294.38,
+              "freePct": 10
+            }
+          ]
+        },
+        {
+          "slot": 2,
+          "n": 7680,
+          "wallMs": 132636,
+          "promptMs": 131404,
+          "promptN": 7680,
+          "cacheN": 0,
+          "promptPerS": 58.4,
+          "genN": 8,
+          "genPerS": 7.75,
+          "memory": [
+            {
+              "footprintMiB": 5123,
+              "peakMiB": 5153,
+              "swapUsedMiB": 2333.69,
+              "freePct": 8
+            },
+            {
+              "footprintMiB": 5101,
+              "peakMiB": 5153,
+              "swapUsedMiB": 2333.69,
+              "freePct": 8
+            },
+            {
+              "footprintMiB": 5101,
+              "peakMiB": 5153,
+              "swapUsedMiB": 2333.69,
+              "freePct": 8
+            }
+          ]
+        },
+        {
+          "slot": 3,
+          "n": 7680,
+          "wallMs": 131884,
+          "promptMs": 130810,
+          "promptN": 7680,
+          "cacheN": 0,
+          "promptPerS": 58.7,
+          "genN": 8,
+          "genPerS": 7.78,
+          "memory": [
+            {
+              "footprintMiB": 6071,
+              "peakMiB": 6072,
+              "swapUsedMiB": 3308.62,
+              "freePct": 7
+            },
+            {
+              "footprintMiB": 6027,
+              "peakMiB": 6072,
+              "swapUsedMiB": 3308.62,
+              "freePct": 7
+            },
+            {
+              "footprintMiB": 6027,
+              "peakMiB": 6072,
+              "swapUsedMiB": 3308.62,
+              "freePct": 7
+            }
+          ]
+        }
+      ],
+      "loaded": {
+        "footprintMiB": 3338,
+        "peakMiB": 3338,
+        "swapUsedMiB": 1326.38,
+        "freePct": 11
+      },
+      "buffers": [
+        "load_tensors:   CPU_Mapped model buffer size =   397.85 MiB",
+        "load_tensors:  MTL0_Mapped model buffer size =   682.05 MiB",
+        "load_tensors:  MTL0_Mapped model buffer size =  6943.74 MiB",
+        "llama_context:        CPU  output buffer size =     3.79 MiB",
+        "llama_kv_cache:       MTL0 KV buffer size =  2560.00 MiB",
+        "llama_memory_recurrent:       MTL0 RS buffer size =   598.50 MiB",
+        "sched_reserve:       MTL0 compute buffer size =  1026.50 MiB",
+        "sched_reserve:        CPU compute buffer size =    80.65 MiB"
+      ],
+      "log": [
+        "0.00.319.675 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to -2, abort",
+        "0.01.843.159 I srv    load_model: prompt cache is enabled, size limit: 4096 MiB",
+        "0.01.843.159 I srv    load_model: use `--cache-ram 0` to disable the prompt cache",
+        "0.01.843.197 I srv          init: idle slots will be saved to prompt cache and cleared upon starting a new task",
+        "0.02.153.230 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+        "0.02.153.251 I slot process_sing: id  2 | task -1 | saving idle slot to prompt cache",
+        "0.02.153.265 I slot process_sing: id  3 | task -1 | saving idle slot to prompt cache",
+        "4.47.103.641 I slot process_sing: id  0 | task -1 | saving idle slot to prompt cache",
+        "4.47.387.139 I srv        update:  - cache state: 1 prompts, 1441.680 MiB (limits: 4096.000 MiB, 40960 tokens, 45114 est)",
+        "4.47.388.433 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+        "4.47.388.448 I slot process_sing: id  3 | task -1 | saving idle slot to prompt cache",
+        "7.01.102.841 I slot process_sing: id  0 | task -1 | saving idle slot to prompt cache",
+        "7.01.102.859 I slot process_sing: id  1 | task -1 | saving idle slot to prompt cache",
+        "7.01.102.873 I slot process_sing: id  2 | task -1 | saving idle slot to prompt cache",
+        "7.01.244.714 I srv        update:  - cache state: 2 prompts, 2371.172 MiB (limits: 4096.000 MiB, 40960 tokens, 40960 est)"
+      ]
+    }
+  ]
+}

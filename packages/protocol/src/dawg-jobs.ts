@@ -14,6 +14,9 @@
  * - **The person's own client** pauses, resumes, changes the schedule of, runs now and deletes a
  *   job. Changing what it does asks again, in a chat.
  * - Its runs work in the mode it was approved in, or the dawg's mode when that is stricter.
+ * - Milestone 18: a job may start on an event in place of a schedule (`DawgJob.trigger`,
+ *   dawg-triggers.ts). It is listed with the others and the same methods hold for it, but for a new
+ *   schedule, which it has none of.
  * - `dawg.jobsChanged` tells a connection that called `dawg.watch` that a dawg's jobs changed, by
  *   this engine or another process: `dawg.jobs` reads them again.
  */
@@ -21,6 +24,7 @@ import { z } from "zod";
 import { PermissionModeSchema, TimestampSchema } from "./common.ts";
 import { DAWG_JOB_ID_PATTERN, DAWG_JOB_LIMITS } from "./dawg-job-ask.ts";
 import { DawgRunInfoSchema } from "./dawg-runs.ts";
+import { DawgJobTriggerSchema } from "./dawg-triggers.ts";
 import { DawgEventBaseSchema, DawgIdSchema } from "./dawgs.ts";
 
 export const DawgJobIdSchema = z.string().regex(DAWG_JOB_ID_PATTERN);
@@ -57,6 +61,11 @@ export const DawgJobSchema = z.object({
    * asleep or on battery, the dawgs paused): how many, and when the one run was left in the inbox.
    */
   caughtUp: z.object({ missed: z.number().int().min(2), at: TimestampSchema }).nullable(),
+  /**
+   * Added (milestone 18): it starts on an event. `schedule` is then the event in words, `cron` is
+   * empty, `recurring` true and `nextAt` 0: it has no next time.
+   */
+  trigger: DawgJobTriggerSchema.optional(),
 });
 export type DawgJob = z.infer<typeof DawgJobSchema>;
 
@@ -72,7 +81,8 @@ export const DawgJobsMethod = {
 /**
  * The person pauses or resumes a job, or changes when it runs. A new schedule is five cron fields
  * in local time, checked as `CronCreate` checks them; one refused is an `InvalidParams` error whose
- * `data.field` is `cron`. What the job does never changes here.
+ * `data.field` is `cron`. What the job does never changes here. Milestone 18: a trigger takes no
+ * `cron`, refused the same way; what starts it changes on a card in a chat.
  */
 export const DawgJobUpdateMethod = {
   params: z.object({

@@ -30,7 +30,14 @@ const IN_A_DAWG = [
  * Milestone 12: and its inbox, so it cannot leave itself work that runs with nobody watching.
  */
 const KEPT_FOLDERS = ["memory-changes", "inbox"];
-const BESIDE_THEM = ["ABOUT.md", "host.lock", "settings.json"];
+// Milestone 18: and which watch commands run, so none can hide what it leaves running.
+const BESIDE_THEM = [
+  "ABOUT.md",
+  "host.lock",
+  "settings.json",
+  "watching.json",
+  "watching.json.lock",
+];
 /** Milestone 14 (second look): the records of chains of handoffs, which no dawg may give more. */
 const CHAINS = "chains";
 /** Far more dawgs and group chats than there can be. */

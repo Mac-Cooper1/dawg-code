@@ -62,7 +62,8 @@ export function wordsOf(
 }
 
 export function deskOf(io: Io): DawgDesk {
-  return new DawgDesk({ dataRoot: resolvePaths(io.env).dawgHome });
+  const { dawgHome, homeDir } = resolvePaths(io.env);
+  return new DawgDesk({ dataRoot: dawgHome, homeDir });
 }
 
 /** Says what went wrong and gives the exit code, as `dawg dawgs` does. Throws what is a bug. */

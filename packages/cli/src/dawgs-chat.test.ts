@@ -280,6 +280,21 @@ return await agent('Find the launch date.', { dawg: 'scout' })`;
       expect((await jobs(folder)).map((one) => one.job.name)).toEqual(["Morning"]);
     }, 90_000);
 
+    it("starts no watch command on a piped yes (milestone 18)", async () => {
+      const { folder, chat } = await start(
+        toolCall("CronCreate", { command: "touch ran; sleep 60", prompt: "Look.", name: "Watch" }),
+        text("Made?"),
+      );
+      const piped = await chat(["rex"], "Watch that\ny\n");
+      expect(piped.stdout).toContain("Runs: when a line comes from a command");
+      expect(piped.stdout).toContain("touch ran; sleep 60");
+      expect(piped.stderr).toContain(TERMINAL.onlyYouCanAnswer);
+      expect(piped.code).toBe(EXIT.error);
+      expect(await jobs(folder)).toEqual([]);
+      const kept = await readFile(path.join(folder, "jobs.json"), "utf8").catch(() => null);
+      expect(kept).toBeNull();
+    }, 60_000);
+
     it("does not wait on a pipe that stays open", async () => {
       const { folder } = await start(toolCall("CronCreate", job), text("Made?"));
       const child = h.spawn(["dawgs", "chat", "rex", "--endpoint", h.mock.baseUrl]);

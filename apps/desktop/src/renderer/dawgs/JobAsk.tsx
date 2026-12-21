@@ -11,9 +11,12 @@
  * - Every text is a dawg's: shown written out, never followed.
  * - The first job the person makes brings milestone 16's offer under its card, once: to keep dawgs
  *   working after Quit, and to open at login (./BackgroundOffer.tsx).
+ * - Milestone 18: one that starts on an event has the event where the schedule is, written out in
+ *   full in a block of its own: the folder, the whole command, or the repository and pull request.
  */
 import {
   type DawgJobAsk,
+  type DawgTrigger,
   type PermissionResponse,
   visibleDawgText,
   visibleText,
@@ -32,6 +35,7 @@ import { Button, Icon } from "../ui/index.ts";
 import { BackgroundOfferContainer } from "./BackgroundOffer.tsx";
 import { TextField } from "./Fields.tsx";
 import styles from "./JobAsk.module.css";
+import { eventInFull, eventLabel, jobIcon } from "./job-event.tsx";
 import { jobName } from "./job-schedule.ts";
 import { JOB_WORDS } from "./job-words.ts";
 import proposal from "./Proposal.module.css";
@@ -75,7 +79,7 @@ export const JobAskCard = memo(function JobAskCard(props: JobAskCardProps) {
   return (
     <div className={card.answered}>
       <DecisionRecord
-        icon="clock"
+        icon={jobIcon(ask.trigger)}
         text={jobRecord(item)}
         shown={props.shownAgain}
         onShowAgain={(shown) => env.showCardAgain(item.requestId, shown)}
@@ -104,13 +108,34 @@ function OpenJobs({ dawgId }: { dawgId: string }) {
 }
 
 /** The schedule in words beside its cron, over the whole prompt. */
-function Schedule(props: { heading: string; cron: string; prompt: string; label: string }) {
+function Schedule(props: {
+  heading: string;
+  cron: string;
+  prompt: string;
+  label: string;
+  event?: DawgTrigger | undefined;
+}) {
+  const { event } = props;
   return (
     <div className={styles.schedule}>
       <div className={styles.scheduleHead}>
         <span>{props.heading}</span>
         {props.cron !== "" && <span className={styles.cron}>{visibleText(props.cron)}</span>}
       </div>
+      {event !== undefined && (
+        <>
+          <section
+            aria-label={eventLabel(event)}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: a long command scrolls; keyboard users need to reach it
+            tabIndex={0}
+          >
+            <pre className={`${styles.prompt} ${styles.event}`}>{eventInFull(event)}</pre>
+          </section>
+          <div className={styles.scheduleHead}>
+            <span>{JOB_WORDS.prompt}</span>
+          </div>
+        </>
+      )}
       {/* A labelled region, so a long prompt can be reached and scrolled from the keyboard. */}
       <section
         aria-label={props.label}
@@ -131,6 +156,7 @@ function Now({ replaces }: { replaces: NonNullable<DawgJobAsk["replaces"]> }) {
       <Schedule
         heading={JOB_WORDS.nowJob(jobName(replaces.name), visibleText(replaces.schedule))}
         cron=""
+        event={replaces.trigger}
         prompt={replaces.prompt}
         label={`${JOB_WORDS.now}: ${JOB_WORDS.prompt}`}
       />
@@ -205,7 +231,9 @@ function PendingJobAsk(props: JobAskCardProps & { ask: DawgJobAsk }) {
         : (ask.problems.name ?? null);
   // Review: why no job can be made now, until an answer says otherwise. The button stays, since
   // the person may mend it and answer again.
-  const unread = ask.problems.jobs === undefined ? null : visibleText(ask.problems.jobs);
+  // Milestone 18: or why this one cannot, while there is no room for it.
+  const blocked = ask.problems.jobs ?? ask.problems.trigger;
+  const unread = blocked === undefined ? null : visibleText(blocked);
   const general =
     refusal === null ? unread : refusal.field === "name" ? null : visibleText(refusal.message);
   const nameNote = [
@@ -218,7 +246,7 @@ function PendingJobAsk(props: JobAskCardProps & { ask: DawgJobAsk }) {
 
   return (
     <DecisionFrame
-      icon="clock"
+      icon={jobIcon(ask.trigger)}
       heading={JOB_WORDS.permission}
       label={`${JOB_WORDS.permission}: ${request.title}`}
       shortcuts={busy ? null : shortcuts}
@@ -245,8 +273,13 @@ function PendingJobAsk(props: JobAskCardProps & { ask: DawgJobAsk }) {
         note={nameNote}
       />
       <Schedule
-        heading={JOB_WORDS.schedule(visibleText(ask.schedule))}
+        heading={
+          ask.trigger === undefined
+            ? JOB_WORDS.schedule(visibleText(ask.schedule))
+            : JOB_WORDS.event(visibleText(ask.schedule))
+        }
         cron={ask.cron}
+        event={ask.trigger}
         prompt={ask.prompt}
         label={JOB_WORDS.prompt}
       />
@@ -330,7 +363,7 @@ function JobShown({ item, ask }: { item: PermissionItem; ask: DawgJobAsk }) {
   const { request, response } = item;
   return (
     <DecisionFrame
-      icon="clock"
+      icon={jobIcon(ask.trigger)}
       heading="Permission"
       label={`Permission, answered: ${request.title}`}
       shortcuts={null}
@@ -345,8 +378,13 @@ function JobShown({ item, ask }: { item: PermissionItem; ask: DawgJobAsk }) {
         <dd>{answeredName(item, ask)}</dd>
       </dl>
       <Schedule
-        heading={JOB_WORDS.schedule(visibleText(ask.schedule))}
+        heading={
+          ask.trigger === undefined
+            ? JOB_WORDS.schedule(visibleText(ask.schedule))
+            : JOB_WORDS.event(visibleText(ask.schedule))
+        }
         cron={ask.cron}
+        event={ask.trigger}
         prompt={ask.prompt}
         label={JOB_WORDS.prompt}
       />

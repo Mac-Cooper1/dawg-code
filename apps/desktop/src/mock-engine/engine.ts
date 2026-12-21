@@ -211,9 +211,10 @@ class Engine implements MockEngine {
         this.#dawgs.get(dawgId);
       },
       name: (dawgId) => this.#dawgs.get(dawgId).dawg.name,
+      mayRun: (dawgId) => this.#dawgs.mayRun(dawgId),
       told: (dawgId) => this.#dawgs.tellJobs(dawgId),
       nextAt: (dawgId, at) => this.#dawgs.setNextJobAt(dawgId, at),
-      queue: (dawgId, prompt, job) => this.#dawgRuns.queueJob(dawgId, prompt, job),
+      queue: (...args) => this.#dawgRuns.queueJob(...args),
       run: (dawgId, runId) => this.#dawgRuns.info(dawgId, runId),
       stop: (dawgId, runId) => {
         this.#dawgRuns.stop({ dawgId, runId });
@@ -336,6 +337,7 @@ class Engine implements MockEngine {
   holdForBattery(on: boolean): void {
     this.#dawgs.holdForBattery(on);
     this.#dawgRuns.holdChanged();
+    this.#dawgJobs.holdChanged();
   }
 
   dispose(): void {
@@ -789,7 +791,10 @@ class Engine implements MockEngine {
         const answer = this.#dawgs.setSettings(params);
         // Milestone 13: "Pause all" stops a run at work; turned off, messages may start.
         const after = answer.settings.pauseAll === true;
-        if (after !== before) this.#dawgRuns.pauseAllChanged(after);
+        if (after !== before) {
+          this.#dawgRuns.pauseAllChanged(after);
+          this.#dawgJobs.holdChanged();
+        }
         return answer;
       },
       "dawg.setPicture": (params) => this.#dawgs.setPicture(params),

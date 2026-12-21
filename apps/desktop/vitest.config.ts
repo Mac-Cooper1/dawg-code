@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
@@ -9,6 +11,9 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [react()],
   test: {
+    // Phase 6, milestone 18: nothing outside the temporary folder is ever stopped as what a watch
+    // command left running (packages/engine/src/sandbox/marks.ts).
+    env: { DAWG_TEST_STOP_WITHIN: realpathSync(tmpdir()) },
     projects: [
       {
         extends: true,
